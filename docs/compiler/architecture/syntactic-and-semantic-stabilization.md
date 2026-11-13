@@ -2061,3 +2061,25 @@ bound type when choosing default-value versus reference-null emission. Keep the
 Raven algorithm unchanged. The emitter is not yet ported; its future translation
 must retain this correction. Native nullable-value emission remains a documented
 capability gap rather than a different equality rule.
+
+
+## Constructor-injected macro adapters and local partitioning
+
+The immutable full-port build at `983b1021e` failed because the compiler's own
+MethodMacroExecutorAdapter implements IMacroExecutor but requires constructor
+arguments. Lexical interface detection moved it into the local macro partition,
+where it lost access to ordinary internal helpers and produced RAV0500/RAVM003.
+Both classifiers now check for an implicit or explicit parameterless instance
+constructor shape before automatically selecting a contract implementation.
+Explicit LocalMacro markers retain their helper-selection semantics. Primary
+constructors, optional parameters, static initialization and initializer blocks
+are distinguished from actual parameterless constructors.
+
+Focused cases fail before the correction, and a .NET execution regression proves
+that a constructor-injected executor remains in the runtime assembly with its
+internal helper dependency. Shared classification tests execute against the C#
+and Raven sources. A source audit reports no macro partitions across 533 current
+Raven compiler source files outside build outputs. This is shared compiler phase
+selection, not target-specific nullable/exception policy; no native execution is
+claimed. No grammar or highlighting change is required, and the website's authoring
+source is updated without RavenDoc generation. Evidence: artifacts/compiler-port/macro-construction.

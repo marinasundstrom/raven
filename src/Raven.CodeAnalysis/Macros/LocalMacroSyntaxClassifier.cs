@@ -178,7 +178,33 @@ internal static class LocalMacroSyntaxClassifier
                 declaration,
                 DeclarationMarkerName,
                 DeclarationMarkerAttributeName) ||
-            ImplementsMacroInterface(declaration);
+            ImplementsMacroInterface(declaration) && HasParameterlessConstructionShape(declaration);
+
+    private static bool HasParameterlessConstructionShape(TypeDeclarationSyntax declaration)
+    {
+        // Implementing the contract does not make a constructor-injected adapter
+        // an activatable provider. Explicit LocalMacro markers still select helpers.
+        if (declaration.ParameterList?.Parameters.Count == 0)
+            return true;
+
+        var hasInstanceConstructor = declaration.ParameterList is not null;
+        foreach (var member in declaration.Members)
+        {
+            switch (member)
+            {
+                case ConstructorDeclarationSyntax constructor when
+                    !constructor.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.StaticKeyword):
+                    if (constructor.ParameterList.Parameters.Count == 0)
+                        return true;
+                    hasInstanceConstructor = true;
+                    break;
+                case ParameterlessConstructorDeclarationSyntax constructor when
+                    !constructor.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.StaticKeyword):
+                    return true;
+            }
+        }
+        return !hasInstanceConstructor;
+    }
 
     internal static bool IsMethodShapedMacroClass(ClassDeclarationSyntax declaration)
         => ImplementsInterface(declaration, nameof(IMacroDefinition)) &&

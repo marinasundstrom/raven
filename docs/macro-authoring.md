@@ -295,9 +295,12 @@ not require a service class. When an implementation grows, a clause may name a
 qualified static function such as `ShowServices.GetFragments`; the declaration
 still acts only as the macro entry point and capability manifest. A support
 class in the same project must be part of the compile-time macro partition;
-mark it with `[LocalMacro]` (or implement a macro contract) rather than allowing
-the compiler to pull an ordinary consumer class across that boundary
-implicitly. A class in a referenced macro assembly needs no local marker.
+mark it with `[LocalMacro]` rather than allowing the compiler to pull an ordinary
+consumer class across that boundary implicitly. A macro-contract implementation
+is also selected automatically when it has an implicit or declared parameterless
+constructor. Constructor-injected adapters remain ordinary runtime types unless
+explicitly marked as local helpers. A class in a referenced macro assembly needs
+no local marker.
 
 The supported clauses project directly onto the current contracts:
 

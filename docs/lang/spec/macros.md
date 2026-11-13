@@ -424,6 +424,17 @@ binding, excluded from runtime emit, and included in diagnostics and language
 services. Supporting types may be marked with `LocalMacro` when a source file
 contains both compile-time and runtime declarations.
 
+Automatic classification of a type implementing `IMacroDefinition` or
+`IMacroExecutor` requires an implicit or declared parameterless instance
+constructor shape. A primary constructor or explicit instance constructors with
+parameters alone do not qualify, even when their arguments have defaults: plugin
+activation uses a parameterless runtime constructor. Static initialization and
+primary initializer blocks do not supply one. Constructor-injected adapters
+therefore remain ordinary runtime declarations and may use runtime helpers.
+An explicit `[LocalMacro]` marker still selects a compile-time helper regardless
+of its constructor shape. This is syntax-level candidate selection; semantic and
+export validation still apply. The rule is shared across output targets.
+
 A reusable macro project marks its output with `RavenCompilerPlugin`. Consumers
 use an ordinary project, assembly, or package reference. The marked provider is
 activated as a compiler plugin rather than treated as an application runtime

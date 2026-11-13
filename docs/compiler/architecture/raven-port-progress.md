@@ -11,6 +11,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Integration correction: constructor-injected macro adapters
+
+The `983b1021e` integration snapshot terminated with Raven compilation errors
+rather than reaching full Raven parity. Macro interface-name classification had
+moved MethodMacroExecutorAdapter into the compile-time partition despite its
+required constructor arguments. Its ordinary internal dependencies then became
+inaccessible, with additional local-consumer diagnostics.
+
+Correct both classifiers to require implicit or declared parameterless instance
+construction for automatic contract-based selection. Explicit LocalMacro helpers
+still opt into the partition. Shared cases cover primary and explicit constructors,
+optional parameters, parameterless overloads, lifecycle initialization, primary
+initializer blocks, static initialization and record classes. Keep macro export
+construction requirements unchanged. Update the language spec and website
+source; no syntax/grammar, highlighting or target mapping changes are needed.
+
+Validation: 34 baseline cases; net10.0/net11.0 core builds; 2,755 C# parity cases;
+25 shared classifier cases against Raven; 45 focused/adjacent tests; four .NET
+runtime/integration tests including a constructor-injected executor calling an
+internal helper while retained in the runtime assembly. A classifier audit of
+533 current compiler Raven source files outside build outputs finds zero macro
+partitions. Formatting and diff checks pass. No RavenDoc generation or native
+neoCLR execution was performed. Evidence: `artifacts/compiler-port/macro-construction`.
+A fresh immutable full-port integration must qualify the fix; the previous failed
+snapshot remains preserved. Semantic macro lowering remains the next port slice.
+
 ## Macro-lowering syntax foundation
 
 Extract `MacroLoweringSyntax` from the maintained C# lowerer and port it to Raven.

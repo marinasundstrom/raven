@@ -127,7 +127,31 @@ internal static class LocalMacroSyntaxClassifier {
     }
 
     private static func IsLocalMacroDeclaration(declaration: TypeDeclarationSyntax) -> bool {
-        return HasMarkerAttribute(declaration, DeclarationMarkerName, DeclarationMarkerAttributeName) || ImplementsMacroInterface(declaration)
+        return HasMarkerAttribute(declaration, DeclarationMarkerName, DeclarationMarkerAttributeName) || (ImplementsMacroInterface(declaration) && HasParameterlessConstructionShape(declaration))
+    }
+
+    private static func HasParameterlessConstructionShape(declaration: TypeDeclarationSyntax) -> bool {
+        // Contract implementations with injected constructors are ordinary runtime types.
+        // An explicit LocalMacro marker can still select a compile-time helper.
+        if declaration.ParameterList?.Parameters.Count == 0 {
+            return true
+        }
+        var hasInstanceConstructor = declaration.ParameterList is not null
+        for member in declaration.Members {
+            member match {
+                ConstructorDeclarationSyntax constructor when !constructor.Modifiers.Any(static func(modifier) => modifier.Kind == SyntaxKind.StaticKeyword) => {
+                    if constructor.ParameterList.Parameters.Count == 0 {
+                        return true
+                    }
+                    hasInstanceConstructor = true
+                }
+                ParameterlessConstructorDeclarationSyntax constructor when !constructor.Modifiers.Any(static func(modifier) => modifier.Kind == SyntaxKind.StaticKeyword) => {
+                    return true
+                }
+                _ => {}
+            }
+        }
+        return !hasInstanceConstructor
     }
 
     internal static func IsMethodShapedMacroClass(declaration: ClassDeclarationSyntax) -> bool {

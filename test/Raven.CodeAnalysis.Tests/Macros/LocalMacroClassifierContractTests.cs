@@ -109,6 +109,28 @@ public sealed class LocalMacroClassifierContractTests
         Assert.Equal(expected, LocalMacroSyntaxClassifier.IsMethodShapedMacroClass(declaration));
     }
 
+    [Theory]
+    [InlineData("class Adapter : IMacroExecutor { init(value: int) {} }", false)]
+    [InlineData("class Adapter(value: int) : IMacroExecutor {}", false)]
+    [InlineData("class Adapter : IMacroDefinition { init(value: int = 1) {} }", false)]
+    [InlineData("class Provider : IMacroExecutor { init() {}\ninit(value: int) {} }", true)]
+    [InlineData("class Provider : IMacroExecutor { init {} }", true)]
+    [InlineData("[LocalMacro] class Helper : IMacroExecutor { init(value: int) {} }", true)]
+    [InlineData("class Adapter(value: int) : IMacroExecutor { init {} }", true)]
+    [InlineData("class Adapter : IMacroExecutor { static init {}\ninit(value: int) {} }", false)]
+    [InlineData("record class Adapter(value: int) : IMacroExecutor", false)]
+    [InlineData("class Adapter(value: int) : IMacroExecutor { { let x = value } }", false)]
+    public void AutomaticProvidersRequireParameterlessConstruction(string source, bool expected)
+    {
+        var tree = SyntaxTree.ParseText(source);
+        Assert.Empty(tree.GetDiagnostics());
+        Assert.Equal(expected, LocalMacroSyntaxClassifier.IsLocalMacroTree(tree));
+        var partition = LocalMacroSyntaxClassifier.Partition(tree);
+        Assert.Equal(expected, partition.MacroTree is not null);
+        Assert.Equal(!expected, partition.ConsumerTree is not null);
+        Assert.Equal(expected, LocalMacroSyntaxClassifier.IsLocalMacroPosition(tree, source.IndexOf("class", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public void InvalidInputsKeepArgumentDiagnostics()
     {

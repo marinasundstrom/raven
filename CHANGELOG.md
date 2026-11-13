@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Keep constructor-injected macro contract implementations in ordinary runtime
+  source instead of automatically moving them into the local macro partition.
+  Automatic candidates need an implicit or declared parameterless constructor;
+  explicit `[LocalMacro]` helpers retain their existing partition behavior.
+
 - Extract and port macro-lowering syntax helpers to Raven, preserving generated
   names, capability forwarders, attributes and expansion-contribution rewriting.
   Semantic lowering remains in the maintained C# entry point for the next slice.
