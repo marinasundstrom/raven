@@ -1,0 +1,37 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.*
+import System.Linq.*
+import System.Text.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal static partial class MacroLowering {
+    static func Lower(syntaxTree: SyntaxTree, services: MacroLoweringServices) -> SyntaxTree {
+        let macroDeclarations = syntaxTree.GetRoot().DescendantNodes().OfType<MacroDeclarationSyntax>().Cast<SyntaxNode>()
+        let methodShapedClasses = syntaxTree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>()
+            .Where(LocalMacroSyntaxClassifier.IsMethodShapedMacroClass).Cast<SyntaxNode>()
+        let declarations = macroDeclarations.Concat(methodShapedClasses)
+            .OrderByDescending(static func(declaration) => declaration.Span.Start).ToArray()
+        if declarations.Length == 0 {
+            return syntaxTree
+        }
+        let source = syntaxTree.GetText()!.ToString()
+        let lowered = StringBuilder(source)
+        for declaration in declarations {
+            lowered.Remove(declaration.Span.Start, declaration.Span.Length)
+            lowered.Insert(declaration.Span.Start, declaration match {
+                MacroDeclarationSyntax macro => MacroDeclarationLowering.Lower(source, macro, services)
+                ClassDeclarationSyntax methodClass => MacroMethodLowering.Lower(source, methodClass, services)
+                _ => throw InvalidOperationException()
+            })
+        }
+        return SyntaxTree.ParseText(SourceText.From(lowered.ToString(), syntaxTree.Encoding), syntaxTree.Options, syntaxTree.FilePath)
+    }
+
+    internal static func GetMacroAlias(declaration: MacroDeclarationSyntax) -> string? =>
+        MacroLoweringSyntax.GetMacroAlias(declaration)
+
+    internal static func GetMacroCarrier(declaration: MacroDeclarationSyntax) -> (CarrierKinds: string, BodyRequirement: string?)? =>
+        MacroLoweringSyntax.GetMacroCarrier(declaration)
+}

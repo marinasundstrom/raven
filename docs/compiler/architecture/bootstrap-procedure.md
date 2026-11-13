@@ -258,6 +258,11 @@ null with `null!`, a cast, or an inaccurate non-nullable declaration merely to
 make the translation compile. Reserve suppression for a justified invariant that
 the compiler cannot establish, and record that invariant at the relevant code.
 
+Check default-initialized value containers as well: `FirstOrDefault` on a tuple
+can produce null in a reference-typed element even if that element was declared
+non-nullable. Give that potentially absent intermediate a nullable annotation in
+both implementations before narrowing it; test both no match and a present value.
+
 Small local rewrites are appropriate: bind an optional result once, guard it,
 and pass the validated value onward. Preserve evaluation order, exception
 behavior and public API intent. Align annotations and applicable rewrites in

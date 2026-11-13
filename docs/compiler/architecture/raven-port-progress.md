@@ -11,6 +11,45 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Compact macro lowering and source replacement
+
+Extract `MacroDeclarationLowering` in C# and port it together with the
+`MacroLowering` coordinator. Keep the existing SemanticModel entry point as a
+thin maintained C# adapter to `MacroLoweringServices`. The two declaration forms
+now have separate lowerers; source replacement preserves descending span order,
+file path, encoding and parse settings. No output-target selection changes.
+
+Shared contracts cover executor identity, namespace, capability forwarding,
+alias/carrier and generic metadata, trailing expansion returns, collision-free
+names, semantic visibility and invocation flags, defaults/requiredness, attached
+context selection, unchanged-tree identity and multiple source replacements.
+Raven uses explicit nullable captures where C# relies on flow analysis. A missing
+`FirstOrDefault` tuple can contain a null Syntax element despite its annotation;
+both lowerers now bind that intermediate as `ParameterSyntax?` before narrowing.
+The initial Raven translation threw on absent targets; shared absent/present
+cases lock the correction and the porting procedure records this default-value
+review. The
+standalone harness reuses seed-owned enum and binding contracts because its
+preserved symbol interfaces expose those identities; this is harness assembly
+composition, not a compiler-source conversion or semantic workaround.
+
+The remaining C# files in the macro directory without Raven counterparts are
+Compilation/SemanticModel adapters. Their eventual port depends on those host
+services; macro lowering itself is no longer deferred.
+
+Validation: 67 focused baseline cases; core builds for net10.0/net11.0;
+2,780 C# parity cases; 61 shared contracts against the emitted Raven component
+(14 compact/coordinator, 11 method-shaped, 36 syntax-helper cases); 81 focused
+macro cases; three .NET macro-reference integration cases. Formatting and diff
+checks pass. Evidence: `artifacts/compiler-port/macro-compact-lowering`. The
+standalone component retains the preserved Raven syntax/symbol assembly and its
+aliased C# bootstrap dependency, so this is not independent self-hosting. No
+native execution or RavenDoc generation was performed.
+
+The older immutable `integration-e342f5fec` full Raven compile remains live after
+its required build and C# parity stages passed. It predates both semantic macro
+lowering ports and does not qualify them.
+
 ## Method-shaped semantic macro lowering
 
 Extract and port `MacroMethodLowering`, retaining compact-declaration lowering in

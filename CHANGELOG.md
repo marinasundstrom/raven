@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port compact macro-declaration lowering and source replacement to Raven,
+  preserving parameter metadata, capabilities, expansion contributions and
+  syntax-tree settings behind the shared declared-symbol service contract.
+
 - Port method-shaped macro lowering to Raven behind a declared-symbol service
   contract. Remove the authored `Expand` method by syntax identity when replacing
   it with the executor entry point, avoiding duplicate methods from fresh wrappers.
