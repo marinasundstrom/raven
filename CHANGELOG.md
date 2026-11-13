@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port overload-priority lookup to Raven, preserving source/metadata precedence,
+  provider fallbacks and least-derived override behavior.
+
 - Port runtime Self helpers behind target-owned services and preserve fixed array
   lengths during Self substitution in both compiler implementations.
 

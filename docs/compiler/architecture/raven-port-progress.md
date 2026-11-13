@@ -11,6 +11,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Overload-priority lookup
+
+Extract OverloadPriority from the C# resolver and port its complete lookup to
+Raven. Both retain source method/operator/conversion attributes, metadata
+namespace/name checks, integer payload validation, provider fallback, original
+method identity and least-derived source override traversal. Candidate grouping,
+selection and binder cancellation remain in the resolver; runtime encodings
+remain provider-owned through IMethodOverloadPriority. No target default or
+language rule changes.
+
+Shared C# contracts exercise ordinary and qualified source attributes, malformed
+payloads, operator declarations, metadata identity, constructed methods, negative
+and absent priorities, override chains and source precedence over providers.
+Component evidence is under `artifacts/compiler-port/overload-priority`, using
+the completed `e342f5fec` Raven symbol/syntax assembly. These are compiler-contract
+tests on .NET, not native neoCLR execution or a self-hosting gate.
+
+Validation: both compiler frameworks build; the 2-case source/metadata priority
+baseline passes, all 3,059 C# parity cases pass, all 21 shared priority cases pass
+against the emitted Raven helper, and all 84 adjacent method-overload/provider
+cases pass. Touched C# files pass the required whitespace formatter.
+
 ## Runtime Self helpers
 
 Port RuntimeSelfTypes directly behind RuntimeSelfTypeServices. Compilation retains

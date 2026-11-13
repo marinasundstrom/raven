@@ -1,0 +1,81 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class OverloadPriority {
+    internal static func Get(declaredMethod: MethodSymbol) -> int {
+        let method = GetLeastDerivedPriorityMethod(declaredMethod)
+        if TryGetSourceDeclaredOverloadResolutionPriority(method, out let sourcePriority) {
+            return sourcePriority
+        }
+        for attribute in method.GetAttributes() {
+            let attributeClass = attribute.AttributeClass
+            if attributeClass is null {
+                continue
+            }
+            let attributeNamespace = attributeClass.ContainingNamespace?.ToDisplayString()
+            let attributeName = attributeClass.Name
+            if !(string.Equals(attributeNamespace, "System.Runtime.CompilerServices", StringComparison.Ordinal) ||
+                 string.Equals(attributeNamespace, "CompilerServices", StringComparison.Ordinal) ||
+                 (attributeNamespace?.EndsWith(".CompilerServices", StringComparison.Ordinal) ?? false)) ||
+                !string.Equals(attributeName, "OverloadResolutionPriorityAttribute", StringComparison.Ordinal) {
+                continue
+            }
+            if attribute.ConstructorArguments.Length == 1 && attribute.ConstructorArguments[0].Value is int priority {
+                return priority
+            }
+        }
+        if method is IMethodOverloadPriority priorityProvider && priorityProvider.TryGetOverloadResolutionPriority(out let metadataPriority) {
+            return metadataPriority
+        }
+        if !ReferenceEquals(method.OriginalDefinition, method) && method.OriginalDefinition is IMethodOverloadPriority definitionProvider && definitionProvider.TryGetOverloadResolutionPriority(out let definitionPriority) {
+            return definitionPriority
+        }
+        return 0
+    }
+
+    private static func TryGetSourceDeclaredOverloadResolutionPriority(method: MethodSymbol, out priority: int) -> bool {
+        priority = 0
+        let syntax: SyntaxNode = method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() else {
+            return false
+        }
+        let attributes = match syntax {
+            MethodDeclarationSyntax methodDeclaration => methodDeclaration.AttributeLists.SelectMany(func(list) => list.Attributes)
+            OperatorDeclarationSyntax operatorDeclaration => operatorDeclaration.AttributeLists.SelectMany(func(list) => list.Attributes)
+            ConversionOperatorDeclarationSyntax conversionDeclaration => conversionDeclaration.AttributeLists.SelectMany(func(list) => list.Attributes)
+            _ => Enumerable.Empty<AttributeSyntax>()
+        }
+        for attribute in attributes {
+            let name = attribute.Name.ToString()
+            let simpleName = name.Split('.').LastOrDefault() ?? name
+            if !string.Equals(simpleName, "OverloadResolutionPriority", StringComparison.Ordinal) && !string.Equals(simpleName, "OverloadResolutionPriorityAttribute", StringComparison.Ordinal) {
+                continue
+            }
+            if attribute.ArgumentList?.Arguments.Count != 1 {
+                return false
+            }
+            let argumentText = attribute.ArgumentList!.Arguments[0].Expression.ToString()
+            return int.TryParse(argumentText, out priority)
+        }
+        return false
+    }
+
+    private static func GetLeastDerivedPriorityMethod(declaredMethod: MethodSymbol) -> MethodSymbol {
+        var method = declaredMethod.OriginalDefinition ?? declaredMethod
+        loop {
+            match method {
+                SourceMethodSymbol { OverriddenMethod: { } overriddenMethod } => {
+                    method = overriddenMethod.OriginalDefinition ?? overriddenMethod
+                    continue
+                }
+                _ => {
+                    return method
+                }
+            }
+        }
+    }
+}

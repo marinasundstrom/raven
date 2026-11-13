@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 
-using Raven.CodeAnalysis.Metadata;
 using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
@@ -119,8 +118,8 @@ internal sealed class OverloadResolver
             if (current.IsExtension == treatAsExtension &&
                 GetOverloadPriorityGroup(method, treatAsExtension) == GetOverloadPriorityGroup(bestMatch, current.IsExtension))
             {
-                var candidatePriority = GetOverloadResolutionPriority(method);
-                var bestPriority = GetOverloadResolutionPriority(bestMatch);
+                var candidatePriority = OverloadPriority.Get(method);
+                var bestPriority = OverloadPriority.Get(bestMatch);
 
                 if (candidatePriority > bestPriority)
                 {
@@ -241,7 +240,7 @@ internal sealed class OverloadResolver
             ThrowIfDiagnosticBindingCancellationRequested(binder);
 
             var group = GetOverloadPriorityGroup(candidate.Method, candidate.IsExtension);
-            var priority = GetOverloadResolutionPriority(candidate.Method);
+            var priority = OverloadPriority.Get(candidate.Method);
 
             if (!maxPriorityByGroup.TryGetValue(group, out var current) || priority > current)
                 maxPriorityByGroup[group] = priority;
@@ -254,7 +253,7 @@ internal sealed class OverloadResolver
             ThrowIfDiagnosticBindingCancellationRequested(binder);
 
             var group = GetOverloadPriorityGroup(candidate.Method, candidate.IsExtension);
-            var priority = GetOverloadResolutionPriority(candidate.Method);
+            var priority = OverloadPriority.Get(candidate.Method);
 
             if (maxPriorityByGroup.TryGetValue(group, out var maxPriority) && priority == maxPriority)
                 pruned.Add(candidate);
@@ -275,108 +274,6 @@ internal sealed class OverloadResolver
         return new OverloadPriorityGroupKey(
             IsExtension: false,
             DeclaringType: GetDeclaringTypeIdentity(definition.ContainingType));
-    }
-
-    private static int GetOverloadResolutionPriority(MethodSymbol method)
-    {
-        method = GetLeastDerivedPriorityMethod(method);
-
-        if (TryGetSourceDeclaredOverloadResolutionPriority(method, out var sourcePriority))
-            return sourcePriority;
-
-        foreach (var attribute in method.GetAttributes())
-        {
-            var attributeClass = attribute.AttributeClass;
-            if (attributeClass is null)
-                continue;
-
-            var attributeNamespace = attributeClass.ContainingNamespace?.ToDisplayString();
-            var attributeName = attributeClass.Name;
-
-            if (!(string.Equals(attributeNamespace, "System.Runtime.CompilerServices", StringComparison.Ordinal) ||
-                  string.Equals(attributeNamespace, "CompilerServices", StringComparison.Ordinal) ||
-                  (attributeNamespace?.EndsWith(".CompilerServices", StringComparison.Ordinal) ?? false)) ||
-                !string.Equals(attributeName, "OverloadResolutionPriorityAttribute", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (attribute.ConstructorArguments.Length == 1 &&
-                attribute.ConstructorArguments[0].Value is int priority)
-            {
-                return priority;
-            }
-        }
-
-        if (method is IMethodOverloadPriority priorityProvider &&
-            priorityProvider.TryGetOverloadResolutionPriority(out var metadataPriority))
-        {
-            return metadataPriority;
-        }
-
-        if (!ReferenceEquals(method.OriginalDefinition, method) &&
-            method.OriginalDefinition is IMethodOverloadPriority definitionProvider &&
-            definitionProvider.TryGetOverloadResolutionPriority(out metadataPriority))
-        {
-            return metadataPriority;
-        }
-
-        return 0;
-    }
-
-    private static bool TryGetSourceDeclaredOverloadResolutionPriority(MethodSymbol method, out int priority)
-    {
-        priority = 0;
-
-        var syntax = method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
-        if (syntax is null)
-            return false;
-
-        var attributes = syntax switch
-        {
-            MethodDeclarationSyntax methodDeclaration => methodDeclaration.AttributeLists.SelectMany(static list => list.Attributes),
-            OperatorDeclarationSyntax operatorDeclaration => operatorDeclaration.AttributeLists.SelectMany(static list => list.Attributes),
-            ConversionOperatorDeclarationSyntax conversionDeclaration => conversionDeclaration.AttributeLists.SelectMany(static list => list.Attributes),
-            _ => Enumerable.Empty<AttributeSyntax>()
-        };
-
-        foreach (var attribute in attributes)
-        {
-            var name = attribute.Name.ToString();
-            var simpleName = name.Split('.').LastOrDefault() ?? name;
-
-            if (!string.Equals(simpleName, "OverloadResolutionPriority", StringComparison.Ordinal) &&
-                !string.Equals(simpleName, "OverloadResolutionPriorityAttribute", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (attribute.ArgumentList?.Arguments.Count != 1)
-                return false;
-
-            var argumentText = attribute.ArgumentList.Arguments[0].Expression.ToString();
-            return int.TryParse(argumentText, out priority);
-        }
-
-        return false;
-    }
-
-    private static MethodSymbol GetLeastDerivedPriorityMethod(MethodSymbol method)
-    {
-        method = method.OriginalDefinition ?? method;
-
-        while (true)
-        {
-            switch (method)
-            {
-                case SourceMethodSymbol { OverriddenMethod: { } overriddenMethod }:
-                    method = overriddenMethod.OriginalDefinition ?? overriddenMethod;
-                    continue;
-
-                default:
-                    return method;
-            }
-        }
     }
 
     private readonly record struct ApplicableOverloadCandidate(
