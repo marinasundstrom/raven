@@ -413,6 +413,52 @@ concurrency, metadata, reflection, macro/plugin and toolchain dependencies, then
 provide native APIs or explicit host adapters behind their existing boundaries.
 Do not let missing host APIs become accidental language restrictions.
 
+### Host portability architecture
+
+Author direction, 2026-11-13: prepare for a native neoCLR compiler host after
+bootstrapping, while keeping the initial Raven translation equivalent to the C#
+bootstrap compiler. The host runtime and the compilation target are independent
+choices. A host abstraction must not decide source-language semantics, and a
+compilation-target contract must not assume that the compiler runs on that target.
+
+Keep shared syntax, binding, symbols and semantic algorithms independent of host
+integration. Introduce narrow host-service contracts where actual dependencies
+require them: file and path access, assembly/metadata loading, plugin execution,
+process invocation, concurrency and runtime/library facilities. Prefer existing
+boundaries; do not add an interface around every collection or pure function.
+Implement the .NET host first and preserve its observable behavior.
+
+Use conditional compilation for host-specific implementations, imports and
+composition roots when the language/build tooling supports it. Keep conditions
+out of shared semantic algorithms wherever possible. Record missing conditional
+compilation or build-selection support as a prerequisite, rather than assuming
+that a proposed directive or host symbol already exists. Host selection and
+output-target selection must have separate configuration and validation.
+
+Inventory each missing neoCLR API with its consumers, required behavior, proposed
+native implementation or adapter, owning layer and parity tests. Implement APIs
+in neoCLR when they are reusable runtime/library capabilities; keep compiler-only
+policy in the compiler. Track temporary adapters and the capability that will
+replace them. Reflection, dynamic loading and macro execution need explicit
+capability/error contracts, not silent omission when unavailable.
+
+neoCLR prefers `Optional` and `Result` over nullable values and exceptions. Review
+host-service boundaries accordingly: distinguish ordinary absence, recoverable
+failure, cancellation and compiler defects. Specify how .NET null/exception
+outcomes map into those contracts, including diagnostic details, cleanup and
+resource ownership. Do not collapse cancellation or internal bugs into ordinary
+absence. Adopt explicit absence/failure results in shared internals only as
+separately tested changes after the direct port; translate at host adapters where
+that is sufficient. This preference does not change the nullable or exception
+semantics of source programs being compiled, nor authorize a blanket rewrite of
+the .NET public compiler API.
+
+Validate host contracts against .NET and native neoCLR implementations, then
+qualify compiler behavior for each supported host/output-target combination.
+Retain the C# tests as the .NET oracle and port or provide equivalent native test
+harnesses where those tests cannot execute on neoCLR. Require native execution
+evidence for native-host claims; CLI bridge coverage alone is insufficient.
+
 Qualify the same compiler behavior and self-hosting chain on neoCLR, recording
 native runtime/library revisions and independently testing supported output
 targets. A .NET-hosted compiler emitting neoCLR artifacts does not establish that
