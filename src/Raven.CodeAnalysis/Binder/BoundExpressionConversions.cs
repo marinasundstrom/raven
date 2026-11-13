@@ -15,7 +15,16 @@ internal static class BoundExpressionConversions
             return Conversion.None;
 
         var conversion = compilation.ClassifyConversion(source, destination, includeUserDefined);
-        if (conversion.IsImplicit || source.UnwrapLiteralType().SpecialType != SpecialType.System_Int32)
+        var sourceKind = source.UnwrapLiteralType().SpecialType;
+        var enumDestination = Compilation.NormalizeExplicitNullableGeneric(destination);
+        if (enumDestination is NullableTypeSymbol nullable)
+            enumDestination = nullable.UnderlyingType;
+        var isEnumConstantCandidate = enumDestination.TypeKind == TypeKind.Enum &&
+            sourceKind is SpecialType.System_SByte or SpecialType.System_Byte or
+                SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Int32 or
+                SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64 or
+                SpecialType.System_IntPtr or SpecialType.System_UIntPtr;
+        if (conversion.IsImplicit || sourceKind != SpecialType.System_Int32 && !isEnumConstantCandidate)
             return conversion;
 
         // Constant conversions depend on the expression's value, not just its type.
@@ -23,7 +32,7 @@ internal static class BoundExpressionConversions
         var status = BoundNumericConstantEvaluator.Evaluate(expression,
             node => BlockBinder.IsCheckedContext(binder?.SemanticModel.GetSyntax(node), defaultValue: true),
             out var value);
-        if (status != BoundNumericConstantEvaluator.Status.Constant || value is not int)
+        if (status != BoundNumericConstantEvaluator.Status.Constant)
             return conversion;
 
         var constantConversion = compilation.ClassifyConversion(

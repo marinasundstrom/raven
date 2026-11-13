@@ -11,6 +11,21 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 [Trait("Target", "Shared")]
 public sealed class BoundBinaryRepresentationTests
 {
+    [Theory]
+    [InlineData(SpecialType.System_IntPtr, SyntaxKind.PlusToken, (int)BinaryOperatorKind.Addition)]
+    [InlineData(SpecialType.System_IntPtr, SyntaxKind.MinusToken, (int)BinaryOperatorKind.Subtraction)]
+    [InlineData(SpecialType.System_UIntPtr, SyntaxKind.PlusToken, (int)BinaryOperatorKind.Addition)]
+    [InlineData(SpecialType.System_UIntPtr, SyntaxKind.MinusToken, (int)BinaryOperatorKind.Subtraction)]
+    public void NativeIntegerArithmeticUsesPredefinedOperators(SpecialType type, SyntaxKind syntax, int expected)
+    {
+        var services = new Services();
+        var operand = services.GetSpecialType(type);
+        Assert.True(BoundBinaryOperator.TryLookup(services, syntax, operand, operand, out var op));
+        Assert.Equal((BinaryOperatorKind)expected, op.OperatorKind);
+        Assert.Null(op.MethodSymbol);
+        Assert.Same(operand, op.ResultType);
+    }
+
     [Fact]
     public void LiteralOperandsUseTheirUnderlyingType()
     {

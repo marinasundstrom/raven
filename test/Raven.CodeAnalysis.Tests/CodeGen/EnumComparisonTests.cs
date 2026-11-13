@@ -6,6 +6,36 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class EnumComparisonTests
 {
     [Theory]
+    [InlineData("byte")]
+    [InlineData("int")]
+    [InlineData("long")]
+    [InlineData("ulong")]
+    public void IntegerZeroConversionsAndFlagComparisonsExecute(string underlyingType)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            public enum Flags : {{underlyingType}} { None, One }
+            public class Probe {
+                static func Accept(value: Flags) -> Flags => value
+                static func Test() -> bool {
+                    let zero: Flags = 0
+                    let optional: Flags? = 0
+                    return zero == Accept(0) && optional == zero &&
+                        (Flags.One & zero) == 0 && 0 != Flags.One &&
+                        zero == (long)0 && (1 - 1) == zero &&
+                        zero == (nint)0 && zero == ((nint)1 - (nint)1) && zero == (nuint)0
+                }
+            }
+            """);
+        var compilation = Compilation.Create("EnumZeroExecution", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        Assert.Equal(true, loaded.Assembly.GetType("Probe")!.GetMethod("Test")!.Invoke(null, null));
+    }
+
+    [Theory]
     [InlineData("int", "-1", "1")]
     [InlineData("uint", "0", "2147483648")]
     [InlineData("long", "-1", "1")]

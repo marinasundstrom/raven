@@ -19146,3 +19146,28 @@ The native intent, temporary CLI representation, rank/owner restrictions and
 replacement by native metadata/codegen are unchanged. No new bridge behavior
 is introduced. Focused source-root, iteration-contract and provider tests run
 on the modern .NET host; this refactor does not claim native execution.
+
+### Folded native integer constants during compiler porting (2026-11-13)
+
+The shared binder recognizes native integer predefined arithmetic and the ordinary
+integer-constant-zero conversion to enums. The portable body planner now accepts
+folded `nint`/`nuint` values, representing them as a 64-bit constant followed by the
+existing signed/unsigned native-integer conversion. The .NET emitter uses the
+corresponding CLI representation. Constant evaluation admits native integer
+results only when representable on both 32- and 64-bit runtimes; width-dependent
+shifts remain runtime expressions. These are shared foundational semantics, not
+neoCLR-exclusive rules or permission to infer target pointer width from the host.
+
+Ownership: `BoundNumericConstantEvaluator` and `BoundExpressionConversions` own
+constant/conversion semantics; `BoundBinaryOperator` owns predefined operators;
+`LinearMethodBody` owns the portable encoding. Native backends remain responsible
+for their actual native-integer width and supported conversion capabilities.
+A direct native constant representation can replace this temporary encoding
+without changing the language contract. Unsupported backend capabilities must
+remain explicit failures.
+
+Validation is modern .NET execution, shared binder tests under both target
+policies with host metadata, and portable-body contract tests. Evidence is under
+`artifacts/compiler-port/macro-validation/` and
+`artifacts/compiler-port/native-enum-operators/`. No native neoCLR execution or
+expanded native API support is claimed by this compiler slice.

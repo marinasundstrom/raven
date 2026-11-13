@@ -210,6 +210,21 @@ public partial class Compilation
         {
             // Unwrap literal sources to their underlying numeric type.
             var underlying = literalSource.UnderlyingType;
+            // Integer constant zero has the standard implicit enumeration conversion.
+            // Nullable destinations recurse through this rule when classifying their underlying type.
+            if (destination.TypeKind == TypeKind.Enum &&
+                (IsIntegralType(underlying) || underlying.SpecialType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr) &&
+                literalSource.ConstantValue switch
+                {
+                    sbyte or byte or short or ushort or int or uint or long or ulong => System.Convert.ToDecimal(literalSource.ConstantValue) == 0,
+                    nint value => value == 0,
+                    nuint value => value == 0,
+                    _ => false,
+                })
+            {
+                return Finalize(new Conversion(isImplicit: true, isNumeric: true));
+            }
+
             if (underlying.SpecialType == SpecialType.System_Int32)
             {
                 if (TryGetInt32ConstantValue(literalSource.ConstantValue, out var intValue) &&

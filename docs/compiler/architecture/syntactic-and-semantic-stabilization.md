@@ -40,6 +40,34 @@ IL](dotnet-conformance-and-divergence.md). A mismatch should remain listed there
 as a gap until it is fixed or earns an explicit Raven rationale with interop
 evidence.
 
+## Integer constant zero and enum operators (2026-11-13)
+
+The direct `MacroSemanticValidator` translation exposed rejection of
+`(targets & actualTarget) == 0`. Restore the C# foundational conversion from
+integer constant zero to an enum, including nullable destinations and argument
+binding. Preserve ordinary semantic types for integer expressions; the
+expression-aware conversion path supplies the constant value. Enum operator
+binding uses that same conversion contract instead of an ad hoc numeric cast.
+Character and floating-point zero are not integer-zero enum conversions.
+
+Native-sized integer constants exposed a second gap: predefined arithmetic was
+missing from `BoundBinaryOperator`, causing CLR operator methods to be selected
+and blocking constant evaluation. Update the C# and Raven operator implementations
+together. The .NET emitter and portable body planner also accept folded native
+integer constants instead of failing on the boxed value. Evaluate native constants
+only within the range representable on both
+32- and 64-bit runtimes, leaving pointer-width-dependent shifts to runtime.
+The binder and compilation conversion implementations remain in C# until their
+porting slices; no Raven-side cast workaround is introduced.
+
+Semantic regression cases exercise .NET and neoCLR target policies using host
+metadata; runtime tests execute on modern .NET only. Shared operator contracts
+exercise both C# and translated Raven implementations. Evidence is recorded under
+`artifacts/compiler-port/macro-validation/` and
+`artifacts/compiler-port/native-enum-operators/`. This does not establish native
+neoCLR execution. No new syntax or highlighting rules are introduced; semantic
+queries use the shared compiler conversion and operator contracts.
+
 ## Macro loader image freshness and missing dependencies (2026-11-13)
 
 Shared `MacroReference` tests failed in both C# and Raven when a plugin file was

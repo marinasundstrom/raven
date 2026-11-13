@@ -8869,6 +8869,14 @@ internal partial class ExpressionGenerator : Generator
     {
         switch (value)
         {
+            case nint native:
+                ILGenerator.Emit(OpCodes.Ldc_I8, (long)native);
+                ILGenerator.Emit(OpCodes.Conv_I);
+                break;
+            case nuint native:
+                ILGenerator.Emit(OpCodes.Ldc_I8, unchecked((long)(ulong)native));
+                ILGenerator.Emit(OpCodes.Conv_U);
+                break;
             case byte b:
                 ILGenerator.Emit(OpCodes.Ldc_I4, b);
                 break;

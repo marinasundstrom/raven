@@ -929,6 +929,8 @@ internal partial class BoundBinaryOperator {
             SpecialType.System_UInt32 => true
             SpecialType.System_Int64 => true
             SpecialType.System_UInt64 => true
+            SpecialType.System_IntPtr => true
+            SpecialType.System_UIntPtr => true
             _ => false
         }
     }

@@ -4,6 +4,13 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Accept integer constant zero as an implicit enum conversion, including nullable
+  enum destinations, method arguments and enum operators. Preserve rejection of
+  nonconstant integers, nonzero integers and floating-point zero. The conversion
+  and binding rules are shared by .NET and neoCLR target policies. Recognize
+  predefined native-integer operators in both compiler sources and emit folded
+  native-integer constants through the .NET and portable backends.
+
 - Port macro registration, visibility and name resolution to Raven using syntax
   tree inputs. Compilation wrappers and symbol synthesis remain in the C# host
   partial; failed symbol lookup now has an explicitly nullable output contract.

@@ -2020,6 +2020,12 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                     instructions.Add(new(LinearInstructionKind.ConstantSingle, Syntax(expression), Integer: BitConverter.SingleToInt32Bits(single))); return true;
                 case BoundLiteralExpression { Value: double floating }:
                     instructions.Add(new(LinearInstructionKind.ConstantDouble, Syntax(expression), Long: BitConverter.DoubleToInt64Bits(floating))); return true;
+                case BoundLiteralExpression { Value: nint native }:
+                    instructions.Add(new(LinearInstructionKind.Constant64, Syntax(expression), Long: (long)native));
+                    Add(LinearInstructionKind.ConvertNativeInt, Syntax(expression)); return true;
+                case BoundLiteralExpression { Value: nuint native }:
+                    instructions.Add(new(LinearInstructionKind.Constant64, Syntax(expression), Long: unchecked((long)(ulong)native)));
+                    Add(LinearInstructionKind.ConvertNativeUInt, Syntax(expression)); return true;
                 case BoundLiteralExpression { Value: long value64 }:
                     instructions.Add(new(LinearInstructionKind.Constant64, Syntax(expression), Long: value64)); return true;
                 case BoundLiteralExpression { Value: ulong unsigned64 }:

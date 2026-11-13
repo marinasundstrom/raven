@@ -169,8 +169,21 @@ An explicit conversion exists from an enum type to its underlying type:
 let code: int = (int)ErrorCode.NotFound
 ```
 
-The reverse conversion—from the underlying type to the enum type—requires an
-explicit cast and is not validated for named membership at compile time.
+The reverse conversion—from the underlying type to the enum type—normally requires
+an explicit cast and is not validated for named membership at compile time.
+Integer constant zero is the exception: it converts implicitly to an enum or a
+nullable enum, including in arguments and enum comparisons. This includes named
+constants and constant expressions such as `1 - 1`. A nonconstant integer, a
+nonzero integer, or floating-point zero still requires an explicit conversion.
+Zero need not name a declared member; this conversion does not expand the enum's
+named set for exhaustiveness analysis. These conversion rules are shared across
+targets.
+
+```raven
+let flags: Flags = 0
+let optionalFlags: Flags? = 0
+let empty = (flags & Flags.Read) == 0
+```
 
 ### Enums vs. discriminated unions
 

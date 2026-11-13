@@ -9673,6 +9673,23 @@ partial class BlockBinder : Binder
             return new BoundBinaryExpression(left, WithCheckedContext(op, callSyntax ?? leftSyntax), right);
         }
 
+        // Enum operators accept integer constant zero through the ordinary conversion
+        // contract. Do not reinterpret arbitrary integers or user-defined conversions.
+        if (left.Type.TypeKind == TypeKind.Enum &&
+            BoundBinaryOperator.TryCreateEnumLikeOperator(Compilation, opKind, left.Type, left.Type, out var rightEnumOperator))
+        {
+            var conversion = BoundExpressionConversions.Classify(Compilation, right, left.Type, this, includeUserDefined: false);
+            if (conversion.IsImplicit)
+                return new BoundBinaryExpression(left, rightEnumOperator, new BoundConversionExpression(right, left.Type, conversion));
+        }
+        if (right.Type.TypeKind == TypeKind.Enum &&
+            BoundBinaryOperator.TryCreateEnumLikeOperator(Compilation, opKind, right.Type, right.Type, out var leftEnumOperator))
+        {
+            var conversion = BoundExpressionConversions.Classify(Compilation, left, right.Type, this, includeUserDefined: false);
+            if (conversion.IsImplicit)
+                return new BoundBinaryExpression(new BoundConversionExpression(left, right.Type, conversion), leftEnumOperator, right);
+        }
+
         // Metadata identity drift can produce distinct enum symbols for the same CLR enum type.
         // Keep common enum flag operations bindable when names/namespace align.
         if (BoundBinaryOperator.TryCreateEnumLikeOperator(Compilation, opKind, left.Type, right.Type, out var enumOp))

@@ -58,6 +58,11 @@ internal static class BoundNumericConstantEvaluator
                 var rightStatus = Evaluate(binary.Right, isChecked, out var right);
                 if (rightStatus != Status.Constant) return rightStatus;
                 var storageType = NumericStorageType(binary.Type);
+                // Native shift masks depend on pointer width; do not fold them using
+                // this evaluator's fixed-width integral arithmetic.
+                if (storageType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr &&
+                    kind is BinaryOperatorKind.ShiftLeft or BinaryOperatorKind.ShiftRight or BinaryOperatorKind.UnsignedShiftRight)
+                    return Status.NotConstant;
                 if (TryInteger(left, out var a) && TryInteger(right, out var b) && IsIntegral(storageType))
                 {
                     if (kind is BinaryOperatorKind.Division or BinaryOperatorKind.Modulo && b.IsZero)
@@ -163,12 +168,14 @@ internal static class BoundNumericConstantEvaluator
 
     private static bool IsIntegral(SpecialType type) => type is SpecialType.System_SByte or SpecialType.System_Byte or
         SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Int32 or SpecialType.System_UInt32 or
-        SpecialType.System_Int64 or SpecialType.System_UInt64;
+        SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_IntPtr or SpecialType.System_UIntPtr;
 
     private static bool TryInteger(object? value, out BigInteger number)
     {
         switch (value)
         {
+            case nint n: number = (long)n; return true;
+            case nuint n: number = (ulong)n; return true;
             case sbyte n: number = n; return true;
             case byte n: number = n; return true;
             case short n: number = n; return true;
@@ -190,8 +197,8 @@ internal static class BoundNumericConstantEvaluator
             SpecialType.System_Byte => (8, false),
             SpecialType.System_Int16 => (16, true),
             SpecialType.System_UInt16 => (16, false),
-            SpecialType.System_Int32 => (32, true),
-            SpecialType.System_UInt32 => (32, false),
+            SpecialType.System_Int32 or SpecialType.System_IntPtr => (32, true),
+            SpecialType.System_UInt32 or SpecialType.System_UIntPtr => (32, false),
             SpecialType.System_Int64 => (64, true),
             SpecialType.System_UInt64 => (64, false),
             _ => (0, false),
@@ -200,6 +207,10 @@ internal static class BoundNumericConstantEvaluator
         var modulus = BigInteger.One << bits;
         var min = signed ? -(modulus >> 1) : BigInteger.Zero;
         var max = signed ? (modulus >> 1) - 1 : modulus - 1;
+        // Native integer constants must be valid on both 32- and 64-bit hosts.
+        // Values outside this range require runtime evaluation, even when unchecked.
+        if (target is SpecialType.System_IntPtr or SpecialType.System_UIntPtr && (number < min || number > max))
+            return Status.NotConstant;
         if (isChecked && (number < min || number > max)) return Status.Overflow;
         number = ((number % modulus) + modulus) % modulus;
         if (signed && number > max) number -= modulus;
@@ -209,6 +220,8 @@ internal static class BoundNumericConstantEvaluator
             SpecialType.System_Byte => (byte)number,
             SpecialType.System_Int16 => (short)number,
             SpecialType.System_UInt16 => (ushort)number,
+            SpecialType.System_IntPtr => (nint)(int)number,
+            SpecialType.System_UIntPtr => (nuint)(uint)number,
             SpecialType.System_Int32 => (int)number,
             SpecialType.System_UInt32 => (uint)number,
             SpecialType.System_Int64 => (long)number,
