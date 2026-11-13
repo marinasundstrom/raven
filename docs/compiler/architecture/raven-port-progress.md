@@ -11,6 +11,36 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Remaining evaluator pattern dependencies
+
+Dependency review of MatchExhaustivenessEvaluator found missing
+BoundDeconstructPattern, BoundPropertyPattern and MatchCaseDisplay ports. Port
+the two nodes and BoundPropertySubpattern's readonly record struct directly;
+retain input/receiver/narrowed types, member/method identity, ordered outer and
+nested designators, discard filtering and DefaultVisit dispatch. Extend the
+bound generator selection so the closed BoundPattern family admits both nodes.
+
+Port case display with original-definition normalization, nested case payload
+spelling and keyword-aware ordinary payload formatting. Add shared C# contracts
+for the new display helper and extend composite-node contracts. Record tests
+exercise equality, hashing, deconstruction, with-copy behavior and a distinct
+member symbol implementing value equality rather than relying only on reference
+identity.
+
+The focused baseline passed 21 cases. All 2,842 shared C# parity cases pass.
+The required build with RavenDoc generation disabled and explicit port-bound
+regeneration pass; the build retains four existing Raven.Core MapEntry
+initialization warnings. The combined Raven component passes 73 shared C# tests:
+nine composite-node contracts, six case-display contracts, and 58 adjacent
+hierarchy, numeric and nested-coverage cases. This includes symbol-interface
+equality, record deconstruction and with-copy behavior against the emitted Raven
+record, not merely its C# counterpart.
+
+Evidence: `artifacts/compiler-port/remaining-pattern-nodes`, using a pinned C#
+compiler assembly and the preserved Raven symbol/syntax seed. Validation executes
+on .NET 11; no native execution or independent self-hosting is claimed. The full
+evaluator translation itself remains outstanding.
+
 ## Numeric exhaustiveness coverage and evaluator services
 
 Extract NumericPatternCoverage from MatchExhaustivenessEvaluator and port it to

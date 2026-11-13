@@ -1,0 +1,45 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+internal class BoundPropertyPattern : BoundPattern {
+    init(inputType: TypeSymbol, receiverType: TypeSymbol, narrowedType: TypeSymbol?,
+        designator: BoundDesignator?, properties: ImmutableArray<BoundPropertySubpattern>,
+        reason: BoundExpressionReason = BoundExpressionReason.None) : base(inputType, reason) {
+        InputType = inputType
+        ReceiverType = receiverType
+        NarrowedType = narrowedType
+        Designator = designator
+        Properties = properties
+    }
+
+    val InputType: TypeSymbol { get; }
+
+    val ReceiverType: TypeSymbol { get; }
+
+    val NarrowedType: TypeSymbol? { get; }
+
+    val Designator: BoundDesignator? { get; }
+
+    val Properties: ImmutableArray<BoundPropertySubpattern> { get; }
+
+    override func GetDesignators() -> IEnumerable<BoundDesignator> {
+        if let designator: BoundDesignator = Designator {
+            if designator is not BoundDiscardDesignator {
+                yield designator
+            }
+        }
+        for property in Properties {
+            for designator in property.Pattern.GetDesignators() {
+                yield designator
+            }
+        }
+    }
+
+    override func Accept(visitor: BoundTreeVisitor) => visitor.DefaultVisit(self)
+
+    override func Accept<TResult>(visitor: BoundTreeVisitor<TResult>) -> TResult => visitor.DefaultVisit(self)
+}
+
+internal readonly record struct BoundPropertySubpattern(Member: Symbol, Type: TypeSymbol, Pattern: BoundPattern)

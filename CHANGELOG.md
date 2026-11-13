@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port deconstruction and property bound patterns, their subpattern value record,
+  and match-case display to Raven, preserving capture order, closed-hierarchy
+  membership and C# symbol equality semantics.
+
 - Port numeric pattern coverage to Raven and isolate exhaustiveness evaluation
   behind canonical-null-type and conversion services. Numeric fallback now
   recognizes a later catch-all with a guaranteed-true guard, including after
