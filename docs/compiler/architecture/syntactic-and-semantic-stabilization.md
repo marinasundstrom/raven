@@ -40,6 +40,21 @@ IL](dotnet-conformance-and-divergence.md). A mismatch should remain listed there
 as a gap until it is fixed or earns an explicit Raven rationale with interop
 evidence.
 
+## Non-constructed collection inference (2026-11-14)
+
+A focused regression test discovered during the type-inference matcher port
+reproduced a NullReferenceException when a named parameter with null
+ConstructedFrom was compared with an array. The collection-interface recognition
+helper dereferenced that optional property without a fallback.
+
+Both maintained implementations now use the parameter type itself when no
+constructed definition is available, matching neighboring shape queries. The
+matcher can continue without evidence instead of crashing; later conversion and
+applicability checks retain responsibility for rejecting incompatible arguments.
+The shared regression verifies the result and unchanged empty inference bounds.
+This correction is shared across output targets and does not change the language's
+collection or generic-inference rules. Evidence: `artifacts/compiler-port/type-matcher`.
+
 ## Prefix negation survives normalization (2026-11-14)
 
 The inference-matcher port exposed a formatter defect: `if !condition` became

@@ -1,0 +1,175 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class TypeInferenceMatcher {
+    internal static func TryInferFromTypes(compilation: TypeInferenceMatchingServices, parameterTypeInput: TypeSymbol, argumentTypeInput: TypeSymbol, substitutions: TypeInferenceBounds, inferenceMethod: MethodSymbol?, boundKind: TypeInferenceBounds.BoundKind = TypeInferenceBounds.BoundKind.Lower, allowIdentityInference: bool = false) -> bool {
+        let parameterType = OverloadInferenceTypes.NormalizeType(parameterTypeInput)
+        var argumentType = OverloadInferenceTypes.NormalizeType(argumentTypeInput)
+        if argumentType.TypeKind == TypeKind.Error {
+            return false
+        }
+        if OverloadInferenceTypes.TryGetNullableInferenceUnderlyingType(parameterType, out let nullableParameterType) {
+            // An unconstrained T? is an annotation on T. A nullable value
+            // argument therefore contributes Nullable<V>, not V, as its bound.
+            let preserveNullableValueArgument = parameterType.GetNullableAbiProjection() == NullableAbiProjection.AnnotatedUnderlyingType && argumentType.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType
+            let nullableArgumentType = if !preserveNullableValueArgument && OverloadInferenceTypes.TryGetNullableInferenceUnderlyingType(argumentType, out let underlyingArgumentType) {
+                underlyingArgumentType!
+            } else {
+                argumentType
+            }
+            return TryInferFromTypes(compilation, nullableParameterType!, nullableArgumentType, substitutions, inferenceMethod, boundKind, allowIdentityInference)
+        }
+        if OverloadInferenceTypes.TryGetTupleInferenceElementTypes(parameterType, out let parameterTupleElements) && OverloadInferenceTypes.TryGetTupleInferenceElementTypes(argumentType, out let argumentTupleElements) {
+            if parameterTupleElements.Length != argumentTupleElements.Length {
+                return false
+            }
+            for i in 0..parameterTupleElements.Length {
+                if !TryInferFromTypes(compilation, parameterTupleElements[i], argumentTupleElements[i], substitutions, inferenceMethod, boundKind, allowIdentityInference) {
+                    return false
+                }
+            }
+            return true
+        }
+        if var typeParameter: TypeParameterSymbol = parameterType {
+            typeParameter = OverloadInferenceTypes.GetCanonicalTypeParameter(typeParameter, inferenceMethod)
+            argumentType = OverloadInferenceTypes.NormalizeType(argumentType)            // Contextual callback hints can still contain this method's own
+            // parameter. Such a placeholder supplies no new inference evidence.
+            // Ordinary arguments do: a recursive call may infer the enclosing T.
+            if  !allowIdentityInference && argumentType is TypeParameterSymbol argumentParameter && OverloadInferenceTypes.AreEquivalentTypeParameters(typeParameter, argumentParameter) {
+                return true
+            }            // A null literal does not provide a concrete type for type-parameter inference.
+            // Keep existing substitutions (if any), but do not infer a new substitution from null.
+            if  argumentType.TypeKind == TypeKind.Null {
+                return true
+            }
+            substitutions.AddBound(compilation, typeParameter, argumentType, boundKind)
+            return true
+        }
+        if parameterType is IStructuralFunctionIdentity parameterFunction && argumentType is IStructuralFunctionIdentity argumentFunction {
+            if !parameterFunction.ParameterRefKinds.SequenceEqual(argumentFunction.ParameterRefKinds) {
+                return false
+            }
+            for i in 0..parameterFunction.ParameterTypes.Length {
+                if !TryInferFromTypes(compilation, parameterFunction.ParameterTypes[i], argumentFunction.ParameterTypes[i], substitutions, inferenceMethod, TypeInferenceBounds.Reverse(boundKind), allowIdentityInference) {
+                    return false
+                }
+            }
+            return TryInferFromTypes(compilation, parameterFunction.ReturnType, argumentFunction.ReturnType, substitutions, inferenceMethod, boundKind, allowIdentityInference)
+        }
+        if let paramNamed: NamedTypeSymbol = parameterType {
+            if TryGetSpanTypeInfo(paramNamed, out let parameterElementType, out let parameterIsReadOnly) && TryGetSpanInferenceElementType(argumentType, parameterIsReadOnly, out let argumentElementType) {
+                return TryInferFromTypes(compilation, parameterElementType!, argumentElementType!, substitutions, inferenceMethod, boundKind, allowIdentityInference)
+            }
+            if let argNamed: NamedTypeSymbol = argumentType {
+                if TryUnifyNamedType(paramNamed, argNamed) {
+                    return true
+                }
+                for iface in argNamed.AllInterfaces {
+                    if TryUnifyNamedType(paramNamed, iface) {
+                        return true
+                    }
+                }
+                var baseType = argNamed.BaseType
+                while let currentBase: NamedTypeSymbol = baseType {
+                    if TryUnifyNamedType(paramNamed, currentBase) {
+                        return true
+                    }
+                    {
+                        baseType = currentBase.BaseType
+                        baseType
+                    }
+                }
+            } else {
+                if let arrayArgument: ArrayTypeSymbol = argumentType {
+                    let parameterArguments = TypeSubstitution.GetShallowTypeArguments(paramNamed)
+                    if (paramNamed.ConstructedFrom ?? paramNamed).SpecialType is SpecialType.System_Collections_Generic_IEnumerable_T or SpecialType.System_Collections_Generic_ICollection_T or SpecialType.System_Collections_Generic_IList_T || IsGenericCollectionInterface(paramNamed, "IReadOnlyCollection") || IsGenericCollectionInterface(paramNamed, "IReadOnlyList") {
+                        return !parameterArguments.IsDefaultOrEmpty && TryInferFromTypes(compilation, parameterArguments[0], arrayArgument.ElementType, substitutions, inferenceMethod, boundKind, allowIdentityInference)
+                    }
+                    for iface in arrayArgument.AllInterfaces {
+                        if TryUnifyNamedType(paramNamed, iface) {
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        if parameterType is ArrayTypeSymbol paramArray && argumentType is ArrayTypeSymbol argArray {
+            return TryInferFromTypes(compilation, paramArray.ElementType, argArray.ElementType, substitutions, inferenceMethod, boundKind, allowIdentityInference)
+        }
+        return true
+        func TryGetSpanInferenceElementType(type: TypeSymbol, allowReadOnlySpan: bool, [NotNullWhen(true)] out elementType: TypeSymbol?) -> bool {
+            if type is ArrayTypeSymbol { Rank: 1 } array {
+                elementType = array.ElementType
+                return true
+            }
+            if type.SpecialType == SpecialType.System_String && allowReadOnlySpan {
+                elementType = compilation.GetSpecialType(SpecialType.System_Char)
+                return true
+            }
+            if type is NamedTypeSymbol named && TryGetSpanTypeInfo(named, out elementType, out let argumentIsReadOnly) && (allowReadOnlySpan || !argumentIsReadOnly) {
+                return true
+            }
+            elementType = null
+            return false
+        }
+        func TryUnifyNamedType(parameterNamed: NamedTypeSymbol, argumentNamed: NamedTypeSymbol) -> bool {
+            let parameterDefinition = TypeSubstitution.GetDefinitionForSubstitution(parameterNamed)
+            let argumentDefinition = TypeSubstitution.GetDefinitionForSubstitution(argumentNamed)
+            if !SymbolEqualityComparer.Default.Equals(parameterDefinition, argumentDefinition) {
+                return false
+            }
+            var paramArguments = TypeSubstitution.GetShallowTypeArguments(parameterNamed)
+            var argArguments = TypeSubstitution.GetShallowTypeArguments(argumentNamed)
+            if paramArguments.IsDefault {
+                paramArguments = ImmutableArray<TypeSymbol>.Empty
+            }
+            if argArguments.IsDefault {
+                argArguments = ImmutableArray<TypeSymbol>.Empty
+            }
+            if paramArguments.Length != argArguments.Length {
+                return false
+            }
+            for i in 0..paramArguments.Length {
+                let variance = parameterDefinition.TypeParameters[i].Variance
+                let argumentBound = if boundKind == TypeInferenceBounds.BoundKind.Exact {
+                    boundKind
+                } else {
+                    (match variance {
+                        VarianceKind.Out => boundKind
+                        VarianceKind.In => TypeInferenceBounds.Reverse(boundKind)
+                        _ => TypeInferenceBounds.BoundKind.Exact
+                    })
+                }
+                if !TryInferFromTypes(compilation, paramArguments[i], argArguments[i], substitutions, inferenceMethod, argumentBound, allowIdentityInference) {
+                    return false
+                }
+            }
+            return true
+        }
+    }
+
+    private static func IsGenericCollectionInterface(parameterNamed: NamedTypeSymbol, interfaceName: string) -> bool {
+        let definition = parameterNamed.ConstructedFrom ?? parameterNamed
+        if !string.Equals(definition.Name, interfaceName, StringComparison.Ordinal) {
+            return false
+        }
+        let ns = definition.ContainingNamespace?.ToDisplayString()
+        return string.Equals(ns, "System.Collections.Generic", StringComparison.Ordinal)
+    }
+
+    internal static func TryGetSpanTypeInfo(type: TypeSymbol, [NotNullWhen(true)] out elementType: TypeSymbol?, out isReadOnly: bool) -> bool {
+        elementType = null
+        isReadOnly = false
+        if type is not NamedTypeSymbol named || named.TypeArguments.Length != 1 || named.ContainingNamespace?.ToDisplayString() != "System" || named.Name is not ("Span" or "ReadOnlySpan") {
+            return false
+        }
+        elementType = named.TypeArguments[0]
+        isReadOnly = named.Name == "ReadOnlySpan"
+        return true
+    }
+}

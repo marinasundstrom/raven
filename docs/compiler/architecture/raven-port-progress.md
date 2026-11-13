@@ -11,6 +11,36 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Recursive type-inference matching
+
+Extract and port TypeInferenceMatcher, preserving recursive inference through
+nullable, tuple, array, structural-callable and named-generic shapes, interface/
+base traversal, variance, contextual identity suppression and null-literal handling.
+The C# resolver delegates to the same component boundary. TypeInferenceMatchingServices
+extends the existing conversion contract only with special-type lookup, needed
+for string-to-readonly-span char evidence; Compilation implements that boundary.
+Structural callable signatures use the existing identity contract in both sources.
+
+The port uncovered a null-definition crash in collection-interface recognition:
+a named parameter with no ConstructedFrom could dereference null when compared
+with an array argument. A focused C# test reproduced the crash. Both sources now
+fall back to the named type itself; inference leaves compatibility/rejection to
+the existing subsequent conversion checks instead of crashing.
+
+Shared tests cover that regression, recursive tuple matching, null/error evidence,
+structural ref kinds, generic variance and the readonly-span char lookup boundary.
+The pre-change baseline and adjacent generic/inference/function-kind suite each
+pass 128 cases. Both compiler frameworks build. All 11 shared matcher tests
+pass against Raven; the combined parity run with the normalizer correction passes
+3,010 C# cases. Component evidence lives in `artifacts/compiler-port/type-matcher`.
+The component compiles the already-ported bounds, shape helpers and services with
+the matcher against the completed `e342f5fec` Raven symbol assembly.
+
+All validation runs on modern .NET; native callable shape coverage does not claim
+native neoCLR execution. Shared inference policy applies to both output targets,
+while .NET remains the default. Binding-driven lambda/candidate construction is
+still outside this slice.
+
 ## Inference type normalization and substitution
 
 Extract the resolver's symbol-only normalization, by-ref/tuple/nullable shape

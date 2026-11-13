@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port recursive type-inference matching behind shared conversion and special-type
+  services; fix a null-definition crash when comparing named parameters with arrays
+  in both implementations.
+
 - Preserve whitespace before keyword-led prefix operators during normalization,
   preventing `if !condition` from becoming macro-like `if!condition` in both compilers.
 

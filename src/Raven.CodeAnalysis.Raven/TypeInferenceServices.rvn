@@ -4,3 +4,7 @@ namespace Raven.CodeAnalysis
 internal interface TypeInferenceServices {
     func ClassifyConversion(source: TypeSymbol, destination: TypeSymbol, includeUserDefined: bool) -> Conversion
 }
+
+internal interface TypeInferenceMatchingServices : TypeInferenceServices {
+    func GetSpecialType(specialType: SpecialType) -> NamedTypeSymbol
+}

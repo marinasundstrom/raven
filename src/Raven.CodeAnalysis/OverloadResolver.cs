@@ -565,7 +565,7 @@ internal sealed class OverloadResolver
         else
         {
             var substitutions = new TypeInferenceBounds();
-            if (!TryInferFromTypes(compilation, containingType, receiverType, substitutions, inferenceMethod: null))
+            if (!TypeInferenceMatcher.TryInferFromTypes(compilation, containingType, receiverType, substitutions, inferenceMethod: null))
                 return false;
 
             var typeArguments = new TypeSymbol[containingType.TypeParameters.Length];
@@ -674,7 +674,7 @@ internal sealed class OverloadResolver
             if (receiver?.Type is null)
                 return null;
 
-            if (!TryInferFromTypes(compilation, parameters[parameterIndex].Type, receiver.Type, substitutions, method, allowIdentityInference: true))
+            if (!TypeInferenceMatcher.TryInferFromTypes(compilation, parameters[parameterIndex].Type, receiver.Type, substitutions, method, allowIdentityInference: true))
                 return null;
 
             parameterIndex++;
@@ -735,7 +735,7 @@ internal sealed class OverloadResolver
                 argumentType = OverloadInferenceTypes.GetByRefInferenceElementType(argumentType);
             }
 
-            if (!TryInferFromTypes(compilation, parameterType, argumentType, substitutions, method, allowIdentityInference: true))
+            if (!TypeInferenceMatcher.TryInferFromTypes(compilation, parameterType, argumentType, substitutions, method, allowIdentityInference: true))
                 return null;
         }
 
@@ -787,7 +787,7 @@ internal sealed class OverloadResolver
             if (receiver?.Type is null)
                 return null;
 
-            if (!TryInferFromTypes(compilation, parameters[parameterIndex].Type, receiver.Type, substitutions, method, allowIdentityInference: true))
+            if (!TypeInferenceMatcher.TryInferFromTypes(compilation, parameters[parameterIndex].Type, receiver.Type, substitutions, method, allowIdentityInference: true))
                 return null;
 
             parameterIndex++;
@@ -843,7 +843,7 @@ internal sealed class OverloadResolver
             if (argumentType is null || argumentType.TypeKind == TypeKind.Error)
                 continue;
 
-            if (!TryInferFromTypes(compilation, parameters[parameterIndex].Type, argumentType, substitutions, method, allowIdentityInference: true))
+            if (!TypeInferenceMatcher.TryInferFromTypes(compilation, parameters[parameterIndex].Type, argumentType, substitutions, method, allowIdentityInference: true))
                 return null;
         }
 
@@ -888,7 +888,7 @@ internal sealed class OverloadResolver
                 TryGetVarParamsElementType(paramsParameter.Type, out var parameterElementType) &&
                 TryGetVarParamsElementType(singleParamsType, out var argumentElementType))
             {
-                return TryInferFromTypes(compilation, parameterElementType, argumentElementType,
+                return TypeInferenceMatcher.TryInferFromTypes(compilation, parameterElementType, argumentElementType,
                     substitutions, inferenceMethod, allowIdentityInference: true);
             }
 
@@ -898,7 +898,7 @@ internal sealed class OverloadResolver
             // only when the inferred collection actually accepts the argument.
             var normalFormBounds = new TypeInferenceBounds();
             normalFormBounds.PreserveExistingFrom(substitutions);
-            if (TryInferFromTypes(compilation, paramsParameter.Type, singleParamsType,
+            if (TypeInferenceMatcher.TryInferFromTypes(compilation, paramsParameter.Type, singleParamsType,
                     normalFormBounds, inferenceMethod, allowIdentityInference: true) &&
                 BoundExpressionConversions.Classify(compilation, paramsArguments[0].Expression,
                     OverloadInferenceTypes.SubstituteType(paramsParameter.Type, normalFormBounds)).IsImplicit)
@@ -922,13 +922,13 @@ internal sealed class OverloadResolver
                 if (!TryGetVarParamsElementType(argumentType, out var spreadElementType))
                     continue;
 
-                if (!TryInferFromTypes(compilation, elementType, spreadElementType, substitutions, inferenceMethod, allowIdentityInference: true))
+                if (!TypeInferenceMatcher.TryInferFromTypes(compilation, elementType, spreadElementType, substitutions, inferenceMethod, allowIdentityInference: true))
                     return false;
 
                 continue;
             }
 
-            if (!TryInferFromTypes(compilation, elementType, argumentType, substitutions, inferenceMethod, allowIdentityInference: true))
+            if (!TypeInferenceMatcher.TryInferFromTypes(compilation, elementType, argumentType, substitutions, inferenceMethod, allowIdentityInference: true))
                 return false;
         }
 
@@ -974,7 +974,7 @@ internal sealed class OverloadResolver
             if (lambdaParameterType is TypeParameterSymbol)
                 continue;
 
-            if (!TryInferFromTypes(compilation, parameter.Type, lambdaParameterType, substitutions, inferenceMethod, TypeInferenceBounds.BoundKind.Exact))
+            if (!TypeInferenceMatcher.TryInferFromTypes(compilation, parameter.Type, lambdaParameterType, substitutions, inferenceMethod, TypeInferenceBounds.BoundKind.Exact))
                 return false;
         }
 
@@ -1072,12 +1072,12 @@ internal sealed class OverloadResolver
                         lambdaResult = collectedAsyncResult;
                 }
 
-                if (!TryInferFromTypes(compilation, expectedResult, lambdaResult, substitutions, inferenceMethod))
+                if (!TypeInferenceMatcher.TryInferFromTypes(compilation, expectedResult, lambdaResult, substitutions, inferenceMethod))
                     return false;
             }
             else
             {
-                if (!TryInferFromTypes(compilation, invoke.ReturnType, lambdaReturnType, substitutions, inferenceMethod))
+                if (!TypeInferenceMatcher.TryInferFromTypes(compilation, invoke.ReturnType, lambdaReturnType, substitutions, inferenceMethod))
                     return false;
             }
         }
@@ -1099,7 +1099,7 @@ internal sealed class OverloadResolver
         if (compilation.UsesStructuralFunctions && parameterType is TypeParameterSymbol parameter &&
             parameter.ConstraintKind.HasFlag(TypeParameterConstraintKind.FunctionType) &&
             methodGroup.DelegateType is StructuralFunctionTypeSymbol naturalFunction)
-            return TryInferFromTypes(compilation, parameterType, naturalFunction, substitutions, inferenceMethod);
+            return TypeInferenceMatcher.TryInferFromTypes(compilation, parameterType, naturalFunction, substitutions, inferenceMethod);
 
         // Method groups only participate in inference when the target parameter is a delegate type.
         if (parameterType is not NamedTypeSymbol delegateType ||
@@ -1154,7 +1154,7 @@ internal sealed class OverloadResolver
                     break;
                 }
 
-                if (!TryInferFromTypes(compilation, expectedParam.Type, candidateParam.Type, temp, inferenceMethod, TypeInferenceBounds.BoundKind.Upper))
+                if (!TypeInferenceMatcher.TryInferFromTypes(compilation, expectedParam.Type, candidateParam.Type, temp, inferenceMethod, TypeInferenceBounds.BoundKind.Upper))
                 {
                     ok = false;
                     break;
@@ -1165,7 +1165,7 @@ internal sealed class OverloadResolver
                 continue;
 
             // Unify return types as well so we can infer TResult from a method group like `Compute`.
-            if (!TryInferFromTypes(compilation, invoke.ReturnType, constructedCandidate.ReturnType, temp, inferenceMethod))
+            if (!TypeInferenceMatcher.TryInferFromTypes(compilation, invoke.ReturnType, constructedCandidate.ReturnType, temp, inferenceMethod))
                 continue;
 
             // A method group adapts to the delegate signature selected by the other
@@ -1277,226 +1277,6 @@ internal sealed class OverloadResolver
         }
 
         return builder.ToImmutable();
-    }
-
-    private static bool TryInferFromTypes(
-        Compilation compilation,
-        TypeSymbol parameterType,
-        TypeSymbol argumentType,
-        TypeInferenceBounds substitutions,
-        MethodSymbol? inferenceMethod,
-        TypeInferenceBounds.BoundKind boundKind = TypeInferenceBounds.BoundKind.Lower,
-        bool allowIdentityInference = false)
-    {
-        parameterType = OverloadInferenceTypes.NormalizeType(parameterType);
-        argumentType = OverloadInferenceTypes.NormalizeType(argumentType);
-
-        if (argumentType.TypeKind == TypeKind.Error)
-            return false;
-
-        if (OverloadInferenceTypes.TryGetNullableInferenceUnderlyingType(parameterType, out var nullableParameterType))
-        {
-            // An unconstrained T? is an annotation on T. A nullable value
-            // argument therefore contributes Nullable<V>, not V, as its bound.
-            var preserveNullableValueArgument = parameterType.GetNullableAbiProjection() == NullableAbiProjection.AnnotatedUnderlyingType &&
-                argumentType.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType;
-            var nullableArgumentType = !preserveNullableValueArgument &&
-                OverloadInferenceTypes.TryGetNullableInferenceUnderlyingType(argumentType, out var underlyingArgumentType)
-                ? underlyingArgumentType
-                : argumentType;
-
-            return TryInferFromTypes(
-                compilation,
-                nullableParameterType,
-                nullableArgumentType,
-                substitutions,
-                inferenceMethod, boundKind, allowIdentityInference);
-        }
-
-        if (OverloadInferenceTypes.TryGetTupleInferenceElementTypes(parameterType, out var parameterTupleElements) &&
-            OverloadInferenceTypes.TryGetTupleInferenceElementTypes(argumentType, out var argumentTupleElements))
-        {
-            if (parameterTupleElements.Length != argumentTupleElements.Length)
-                return false;
-
-            for (var i = 0; i < parameterTupleElements.Length; i++)
-            {
-                if (!TryInferFromTypes(
-                        compilation,
-                        parameterTupleElements[i],
-                        argumentTupleElements[i],
-                        substitutions,
-                        inferenceMethod, boundKind, allowIdentityInference))
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        if (parameterType is TypeParameterSymbol typeParameter)
-        {
-            typeParameter = OverloadInferenceTypes.GetCanonicalTypeParameter(typeParameter, inferenceMethod);
-            argumentType = OverloadInferenceTypes.NormalizeType(argumentType);
-
-            // Contextual callback hints can still contain this method's own
-            // parameter. Such a placeholder supplies no new inference evidence.
-            // Ordinary arguments do: a recursive call may infer the enclosing T.
-            if (!allowIdentityInference && argumentType is TypeParameterSymbol argumentParameter &&
-                OverloadInferenceTypes.AreEquivalentTypeParameters(typeParameter, argumentParameter))
-            {
-                return true;
-            }
-
-            // A null literal does not provide a concrete type for type-parameter inference.
-            // Keep existing substitutions (if any), but do not infer a new substitution from null.
-            if (argumentType.TypeKind == TypeKind.Null)
-                return true;
-
-            substitutions.AddBound(compilation, typeParameter, argumentType, boundKind);
-            return true;
-        }
-
-        if (parameterType is StructuralFunctionTypeSymbol parameterFunction && argumentType is StructuralFunctionTypeSymbol argumentFunction)
-        {
-            if (!parameterFunction.ParameterRefKinds.SequenceEqual(argumentFunction.ParameterRefKinds)) return false;
-            for (var i = 0; i < parameterFunction.ParameterTypes.Length; i++)
-                if (!TryInferFromTypes(compilation, parameterFunction.ParameterTypes[i], argumentFunction.ParameterTypes[i], substitutions, inferenceMethod, TypeInferenceBounds.Reverse(boundKind), allowIdentityInference)) return false;
-            return TryInferFromTypes(compilation, parameterFunction.ReturnType, argumentFunction.ReturnType, substitutions, inferenceMethod, boundKind, allowIdentityInference);
-        }
-
-        if (parameterType is NamedTypeSymbol paramNamed)
-        {
-            if (TryGetSpanTypeInfo(paramNamed, out var parameterElementType, out var parameterIsReadOnly) &&
-                TryGetSpanInferenceElementType(argumentType, parameterIsReadOnly, out var argumentElementType))
-            {
-                return TryInferFromTypes(
-                    compilation,
-                    parameterElementType,
-                    argumentElementType,
-                    substitutions,
-                    inferenceMethod, boundKind, allowIdentityInference);
-            }
-
-            if (argumentType is NamedTypeSymbol argNamed)
-            {
-                if (TryUnifyNamedType(paramNamed, argNamed))
-                    return true;
-
-                foreach (var iface in argNamed.AllInterfaces)
-                {
-                    if (TryUnifyNamedType(paramNamed, iface))
-                        return true;
-                }
-
-                for (var baseType = argNamed.BaseType; baseType is not null; baseType = baseType.BaseType)
-                {
-                    if (TryUnifyNamedType(paramNamed, baseType))
-                        return true;
-                }
-            }
-            else if (argumentType is ArrayTypeSymbol arrayArgument)
-            {
-                var parameterArguments = TypeSubstitution.GetShallowTypeArguments(paramNamed);
-                if ((paramNamed.ConstructedFrom ?? paramNamed).SpecialType is SpecialType.System_Collections_Generic_IEnumerable_T or
-                    SpecialType.System_Collections_Generic_ICollection_T or
-                    SpecialType.System_Collections_Generic_IList_T ||
-                    IsGenericCollectionInterface(paramNamed, "IReadOnlyCollection") ||
-                    IsGenericCollectionInterface(paramNamed, "IReadOnlyList"))
-                {
-                    return !parameterArguments.IsDefaultOrEmpty &&
-                        TryInferFromTypes(compilation, parameterArguments[0], arrayArgument.ElementType, substitutions, inferenceMethod, boundKind, allowIdentityInference);
-                }
-
-                foreach (var iface in arrayArgument.AllInterfaces)
-                {
-                    if (TryUnifyNamedType(paramNamed, iface))
-                        return true;
-                }
-            }
-        }
-
-        if (parameterType is ArrayTypeSymbol paramArray && argumentType is ArrayTypeSymbol argArray)
-            return TryInferFromTypes(compilation, paramArray.ElementType, argArray.ElementType, substitutions, inferenceMethod, boundKind, allowIdentityInference);
-
-        return true;
-
-        bool TryGetSpanInferenceElementType(
-            TypeSymbol type,
-            bool allowReadOnlySpan,
-            out TypeSymbol elementType)
-        {
-            if (type is ArrayTypeSymbol { Rank: 1 } array)
-            {
-                elementType = array.ElementType;
-                return true;
-            }
-
-            if (type.SpecialType == SpecialType.System_String && allowReadOnlySpan)
-            {
-                elementType = compilation.GetSpecialType(SpecialType.System_Char);
-                return true;
-            }
-
-            if (type is NamedTypeSymbol named &&
-                TryGetSpanTypeInfo(named, out elementType, out var argumentIsReadOnly) &&
-                (allowReadOnlySpan || !argumentIsReadOnly))
-            {
-                return true;
-            }
-
-            elementType = null!;
-            return false;
-        }
-
-        bool TryUnifyNamedType(NamedTypeSymbol parameterNamed, NamedTypeSymbol argumentNamed)
-        {
-            var parameterDefinition = TypeSubstitution.GetDefinitionForSubstitution(parameterNamed);
-            var argumentDefinition = TypeSubstitution.GetDefinitionForSubstitution(argumentNamed);
-            if (!SymbolEqualityComparer.Default.Equals(parameterDefinition, argumentDefinition))
-                return false;
-
-            var paramArguments = TypeSubstitution.GetShallowTypeArguments(parameterNamed);
-            var argArguments = TypeSubstitution.GetShallowTypeArguments(argumentNamed);
-
-            if (paramArguments.IsDefault)
-                paramArguments = ImmutableArray<TypeSymbol>.Empty;
-
-            if (argArguments.IsDefault)
-                argArguments = ImmutableArray<TypeSymbol>.Empty;
-
-            if (paramArguments.Length != argArguments.Length)
-                return false;
-
-            for (int i = 0; i < paramArguments.Length; i++)
-            {
-                var variance = parameterDefinition.TypeParameters[i].Variance;
-                var argumentBound = boundKind == TypeInferenceBounds.BoundKind.Exact
-                    ? boundKind
-                    : variance switch
-                    {
-                        VarianceKind.Out => boundKind,
-                        VarianceKind.In => TypeInferenceBounds.Reverse(boundKind),
-                        _ => TypeInferenceBounds.BoundKind.Exact
-                    };
-                if (!TryInferFromTypes(compilation, paramArguments[i], argArguments[i], substitutions, inferenceMethod, argumentBound, allowIdentityInference))
-                    return false;
-            }
-
-            return true;
-        }
-    }
-
-    private static bool IsGenericCollectionInterface(NamedTypeSymbol parameterNamed, string interfaceName)
-    {
-        var definition = parameterNamed.ConstructedFrom;
-
-        if (!string.Equals(definition.Name, interfaceName, StringComparison.Ordinal))
-            return false;
-
-        var ns = definition.ContainingNamespace?.ToDisplayString();
-        return string.Equals(ns, "System.Collections.Generic", StringComparison.Ordinal);
     }
 
     internal static bool SatisfiesMethodConstraints(
@@ -1906,8 +1686,8 @@ internal sealed class OverloadResolver
                 return false;
             }
 
-            if (TryGetSpanTypeInfo(candParamType, out var candidateSpanElement, out var candidateIsReadOnly) &&
-                TryGetSpanTypeInfo(currentParamType, out var currentSpanElement, out var currentIsReadOnly))
+            if (TypeInferenceMatcher.TryGetSpanTypeInfo(candParamType, out var candidateSpanElement, out var candidateIsReadOnly) &&
+                TypeInferenceMatcher.TryGetSpanTypeInfo(currentParamType, out var currentSpanElement, out var currentIsReadOnly))
             {
                 if (candidateIsReadOnly != currentIsReadOnly &&
                     SymbolEqualityComparer.Default.Equals(candidateSpanElement, currentSpanElement))
@@ -2050,36 +1830,15 @@ internal sealed class OverloadResolver
     {
         source = GetUnderlying(source);
 
-        if (!TryGetSpanTypeInfo(destination, out _, out var destinationIsReadOnly))
+        if (!TypeInferenceMatcher.TryGetSpanTypeInfo(destination, out _, out var destinationIsReadOnly))
             return false;
 
         var isSupportedSource =
             source is ArrayTypeSymbol { Rank: 1 } ||
-            TryGetSpanTypeInfo(source, out _, out _) ||
+            TypeInferenceMatcher.TryGetSpanTypeInfo(source, out _, out _) ||
             destinationIsReadOnly && source.SpecialType == SpecialType.System_String;
 
         return isSupportedSource && IsImplicitConversion(compilation, source, destination);
-    }
-
-    private static bool TryGetSpanTypeInfo(
-        TypeSymbol type,
-        out TypeSymbol elementType,
-        out bool isReadOnly)
-    {
-        elementType = null!;
-        isReadOnly = false;
-
-        if (type is not NamedTypeSymbol named ||
-            named.TypeArguments.Length != 1 ||
-            named.ContainingNamespace?.ToDisplayString() != "System" ||
-            named.Name is not ("Span" or "ReadOnlySpan"))
-        {
-            return false;
-        }
-
-        elementType = named.TypeArguments[0];
-        isReadOnly = named.Name == "ReadOnlySpan";
-        return true;
     }
 
     private static void LogComparison(

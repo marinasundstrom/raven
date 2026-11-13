@@ -5,3 +5,8 @@ internal interface TypeInferenceServices
 {
     Conversion ClassifyConversion(TypeSymbol source, TypeSymbol destination, bool includeUserDefined);
 }
+
+internal interface TypeInferenceMatchingServices : TypeInferenceServices
+{
+    NamedTypeSymbol GetSpecialType(SpecialType specialType);
+}

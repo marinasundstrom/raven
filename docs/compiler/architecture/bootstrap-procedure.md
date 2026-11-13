@@ -303,6 +303,10 @@ to prove the intended correspondence. Keep architectural migrations in separatel
 validated slices; this preference does not make every data object a record or
 justify broad idiomatic rewrites during a direct port.
 
+The existing porting guidelines, including preferred Raven syntax, formatting,
+visibility, nullability and parity requirements, remain in force. Modernization
+adds to those requirements; it does not replace or relax them.
+
 Author clarification, 2026-11-14: keep corresponding C# and Raven components
 recognizably similar. Apply refactorings to both codebases with comparable API
 boundaries and control flow. Local idiomatic forms are welcome when they preserve
