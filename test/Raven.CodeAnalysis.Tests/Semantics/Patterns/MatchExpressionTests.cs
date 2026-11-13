@@ -4450,6 +4450,21 @@ let result = match value {
     }
 
     [Fact]
+    public void MatchExpression_WithVariableRangeAndTrueGuardedCatchAll_IsExhaustive()
+    {
+        const string code = """
+            func IsEligible(year: int, lower: int, upper: int) -> bool {
+                return match year {
+                    lower..=upper => true
+                    _ when true => false
+                }
+            }
+            """;
+
+        AssertMatchExhaustiveness(code, expectedExhaustive: true);
+    }
+
+    [Fact]
     public void MatchExpression_WithRangePatternVariableBounds_BindsEndpointExpressions()
     {
         const string code = """

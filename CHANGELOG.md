@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port numeric pattern coverage to Raven and isolate exhaustiveness evaluation
+  behind canonical-null-type and conversion services. Numeric fallback now
+  recognizes a later catch-all with a guaranteed-true guard, including after
+  ranges whose endpoints are runtime values.
+
 - Port nested union-pattern coverage and composite case/positional bound nodes
   to Raven, preserving finite-domain limits, collective coverage, closed bound
   hierarchies and ordered capture traversal with shared C# parity tests.

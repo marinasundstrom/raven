@@ -95,6 +95,14 @@ unions, function values, tuples, and unit representation individually. Avoid
 designing a universal intermediate representation before these cases establish
 what is needed.
 
+The exhaustiveness port uses an internal `MatchExhaustivenessServices` contract
+for the canonical null symbol and conversion classification. `Compilation`
+implements it through existing semantic APIs; the evaluator owns coverage rules.
+`NumericPatternCoverage` is a pure bound-tree consumer with an explicit catch-all
+predicate supplied by that evaluator. These are compiler-service boundaries,
+not host adapters or separate target policies. Neither contract exposes caches,
+reflection objects or a host-runtime selector, and .NET remains the default.
+
 ## Initial source findings
 
 The inspected `neoclr` checkout has these starting points; audit main separately

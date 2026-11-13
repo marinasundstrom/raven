@@ -11,6 +11,42 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Numeric exhaustiveness coverage and evaluator services
+
+Extract NumericPatternCoverage from MatchExhaustivenessEvaluator and port it to
+Raven. The pure helper owns interval extraction, guard eligibility, combination,
+complement, missing-case formatting and conservative fallback; a caller-supplied
+catch-all predicate retains structural pattern policy in the evaluator. Existing
+NumericInterval, NumericPatternIntervals and NumericMatchCoverage ports remain
+the arithmetic dependencies. No output-target or host-runtime branching enters
+this algorithm.
+
+Replace the evaluator's Compilation dependency with MatchExhaustivenessServices:
+canonical null type and conversion classification, retaining the existing
+include-user-defined conversion policy. Compilation supplies the interface through
+its existing APIs. Define the matching Raven contract now; the full evaluator
+translation remains the next slice.
+
+The extraction exposed a numeric fallback inconsistency: a later catch-all arm
+with a constant-true guard was ignored even though ordinary arm traversal accepts
+it. Both maintained algorithms now use BoundNodeFacts' shared guard guarantee.
+Shared tests include runtime-dependent range endpoints, true/false guards and
+ignore-catch-all options, plus numeric endpoints, set operations and display.
+
+Validation: the baseline passed 373 pattern cases and 12 focused
+numeric/structural-union cases. All 2,830 shared C# parity cases pass. The combined
+Raven component passes 61 shared C# cases, including the 26 new numeric contracts,
+six existing numeric/result-value cases, and 29 nested-coverage/bound-family
+cases. Another 244 focused match/numeric/structural-union cases and the new public
+semantic-model regression pass. The compiler builds for .NET 10 and .NET 11;
+execution evidence is .NET 11. The component harness retains the immutable Raven
+symbol/syntax seed and re-emits numeric primitives, the bound family and coverage
+helpers; compile logs retain existing nullable-suppression warnings.
+
+Evidence: `artifacts/compiler-port/numeric-pattern-coverage`. No native-host
+execution or independent self-hosting is claimed. The full evaluator remains in
+C# behind the new service contract and is the next translation dependency.
+
 ## Nested union-pattern coverage and composite bound nodes
 
 Port the finite-domain enumeration and collective pattern coverage algorithm in

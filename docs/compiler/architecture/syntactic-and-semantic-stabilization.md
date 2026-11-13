@@ -40,6 +40,24 @@ IL](dotnet-conformance-and-divergence.md). A mismatch should remain listed there
 as a gap until it is fixed or earns an explicit Raven rationale with interop
 evidence.
 
+## Numeric fallback honors guaranteed guards (2026-11-13)
+
+When a numeric pattern cannot be represented as static intervals (for example,
+a range with variable endpoints), the fallback searches for a catch-all arm.
+It previously required that arm to have no guard, overlooking `when true` even
+though normal coverage traversal treats it as guaranteed. Use the existing
+BoundNodeFacts.MatchArmGuardGuaranteesMatch predicate in the fallback too.
+Maintain the correction in both C# and Raven NumericPatternCoverage and preserve
+the ignore-catch-all option. Constant-false guards remain non-covering.
+
+This is shared exhaustiveness semantics, not a target representation change.
+The extracted algorithm and the public semantic-model regression cover the
+correction; native neoCLR execution is not established by these .NET tests.
+No syntax, grammar or highlighting change is required. The focused guard case
+failed before the correction. Afterward, 26 numeric contracts pass against both
+implementations, along with the variable-range/true-guard source regression,
+244 adjacent cases and 2,830 C# parity cases.
+
 ## Pattern-coverage port: iterators and record collections (2026-11-13)
 
 The nested union-pattern coverage translation exposed two shared binder defects.

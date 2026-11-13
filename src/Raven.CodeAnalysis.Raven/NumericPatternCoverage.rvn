@@ -1,0 +1,149 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+
+// Pure numeric coverage; the caller owns structural catch-all semantics.
+internal static class NumericPatternCoverage {
+    static func GetMissingCases(scrutineeType: TypeSymbol, arms: ImmutableArray<BoundMatchArm>,
+        domain: NumericInterval, options: MatchExhaustivenessOptions,
+        isCatchAllPattern: Func<TypeSymbol, BoundPattern, bool>) -> ImmutableArray<string> {
+        let coverage = NumericMatchCoverage(domain)
+        for arm in arms {
+            if coverage.IsComplete {
+                break
+            }
+            if !BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard) {
+                continue
+            }
+            if options.IgnoreCatchAllPatterns && isCatchAllPattern(scrutineeType, arm.Pattern) {
+                continue
+            }
+            if !TryGetPatternIntervals(arm.Pattern, domain, out let covered) {
+                if isCatchAllPattern(scrutineeType, arm.Pattern) {
+                    return ImmutableArray<string>.Empty
+                }
+                let hasCatchAll = arms.Any(candidate => BoundNodeFacts.MatchArmGuardGuaranteesMatch(candidate.Guard) && isCatchAllPattern(scrutineeType, candidate.Pattern))
+                let hasCatchAllIgnoringOption = hasCatchAll && !options.IgnoreCatchAllPatterns
+                return if hasCatchAllIgnoringOption {
+                    ImmutableArray<string>.Empty
+                } else {
+                    ImmutableArray.Create("_")
+                }
+            }
+            for interval in covered {
+                coverage.Cover(interval)
+            }
+        }
+        return coverage.GetMissingCases(scrutineeType.SpecialType == SpecialType.System_Char)
+    }
+
+    private static func TryGetPatternIntervals(pattern: BoundPattern, domain: NumericInterval,
+        out intervals: IReadOnlyList<NumericInterval>) -> bool {
+        intervals = []
+        match pattern {
+            BoundGuardedPattern guarded => {
+                if !BoundNodeFacts.MatchArmGuardGuaranteesMatch(guarded.GuardExpression) ||
+                    !TryGetPatternIntervals(guarded.Pattern, domain, out let patternIntervals) {
+                    return false
+                }
+                let guardPattern: BoundPattern = guarded.GuardPattern else {
+                    intervals = patternIntervals
+                    return true
+                }
+                if !TryGetPatternIntervals(guardPattern, domain, out let guardIntervals) {
+                    return false
+                }
+                intervals = NumericPatternIntervals.Intersect(patternIntervals, guardIntervals)
+                return true
+            }
+            BoundDiscardPattern => {
+                intervals = [domain]
+                return true
+            }
+            BoundDeclarationPattern { Designator: BoundDiscardDesignator } => {
+                intervals = [domain]
+                return true
+            }
+            BoundRangePattern range => {
+                var low = domain.Low
+                if let lowerBound: BoundExpression = range.LowerBound {
+                    if !TryExtractNumericValue(lowerBound, out low) {
+                        return false
+                    }
+                }
+                var high = domain.High
+                if let upperBound: BoundExpression = range.UpperBound {
+                    if !TryExtractNumericValue(upperBound, out let upper) {
+                        return false
+                    }
+                    high = if range.IsUpperExclusive {
+                        upper - 1
+                    } else {
+                        upper
+                    }
+                }
+                intervals = NumericPatternIntervals.Range(domain, low, high)
+                return true
+            }
+            BoundComparisonPattern comparison => {
+                if !TryExtractNumericValue(comparison.Value, out let value) {
+                    return false
+                }
+                return NumericPatternIntervals.TryCompare(domain, comparison.Operator, value, out intervals)
+            }
+            BoundConstantPattern constant => {
+                if !NumericInterval.TryGetValue(constant.ConstantValue, out let value) {
+                    return false
+                }
+                intervals = NumericPatternIntervals.Range(domain, value, value)
+                return true
+            }
+            BoundOrPattern either => {
+                if !TryGetPatternIntervals(either.Left, domain, out let leftIntervals) {
+                    return false
+                }
+                if !TryGetPatternIntervals(either.Right, domain, out let rightIntervals) {
+                    return false
+                }
+                let combined = List<NumericInterval>(leftIntervals)
+                combined.AddRange(rightIntervals)
+                intervals = combined
+                return true
+            }
+            BoundAndPattern both => {
+                if !TryGetPatternIntervals(both.Left, domain, out let leftIntervals) {
+                    return false
+                }
+                if !TryGetPatternIntervals(both.Right, domain, out let rightIntervals) {
+                    return false
+                }
+                intervals = NumericPatternIntervals.Intersect(leftIntervals, rightIntervals)
+                return true
+            }
+            BoundNotPattern negated => {
+                if !TryGetPatternIntervals(negated.Pattern, domain, out let inner) {
+                    return false
+                }
+                intervals = NumericMatchCoverage.Complement(domain, inner)
+                return true
+            }
+            _ => {
+                return false
+            }
+        }
+    }
+
+    private static func TryExtractNumericValue(expression: BoundExpression, out value: Int128) -> bool {
+        let constant: object? = match expression {
+            BoundLiteralExpression literal => literal.Value
+            BoundConstantPattern pattern => pattern.ConstantValue
+            BoundFieldAccess access => access.Field.GetConstantValue()
+            BoundMemberAccessExpression { Member: FieldSymbol enumField } => enumField.GetConstantValue()
+            _ => null
+        }
+        return NumericInterval.TryGetValue(constant, out value)
+    }
+}
