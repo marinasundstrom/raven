@@ -1,0 +1,153 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class UseDisposalUtilities {
+    static func SupportsUseDisposal(compilation: UseDisposalServices, type: TypeSymbol, preferAsync: bool) -> bool {
+        return TryResolveUseDisposeMethod(compilation, type, preferAsync, out _, out _)
+    }
+
+    static func TryResolveUseDisposeMethod(compilation: UseDisposalServices, type: TypeSymbol, preferAsync: bool,
+        out disposeMethod: MethodSymbol?, out useAwait: bool) -> bool {
+        disposeMethod = null
+        useAwait = false
+        if type.TypeKind == TypeKind.Error {
+            return false
+        }
+        if compilation.DisposalContract is null && preferAsync &&
+            TryGetInterfaceMethod(compilation, type, "System.IAsyncDisposable", "DisposeAsync", out let asyncDisposeMethod) {
+            if let method: MethodSymbol = asyncDisposeMethod {
+                if AwaitablePattern.TryFind(method.ReturnType, null, out _, out _, out _) {
+                    disposeMethod = method
+                    useAwait = true
+                    return true
+                }
+            }
+        }
+        if TryGetDisposableMethod(compilation, type, out let syncDisposeMethod) {
+            disposeMethod = syncDisposeMethod
+            return true
+        }
+        return false
+    }
+
+    static func GetExpectedUseTargetDisplay(compilation: UseDisposalServices, preferAsync: bool) -> string {
+        if !preferAsync || compilation.DisposalContract is not null {
+            return GetDisposableDisplay(compilation)
+        }
+        let parts = List<string>()
+        if TryGetNamedType(compilation, "System.IAsyncDisposable", out let asyncDisposable) {
+            parts.Add(asyncDisposable!.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat))
+        }
+        let disposableDisplay = GetDisposableDisplay(compilation)
+        if !string.IsNullOrEmpty(disposableDisplay) {
+            parts.Add(disposableDisplay)
+        }
+        return match parts.Count {
+            0 => "IDisposable"
+            1 => parts[0]
+            _ => string.Join(" or ", parts.Distinct(StringComparer.Ordinal))
+        }
+    }
+
+    static func CreateDisposeInvocationExpression(compilation: UseDisposalServices, receiver: BoundExpression,
+        disposeMethod: MethodSymbol, useAwait: bool) -> BoundExpression {
+        let invocation = BoundInvocationExpression(disposeMethod, Array.Empty<BoundExpression>(), receiver)
+        if !useAwait {
+            return invocation
+        }
+        if !AwaitablePattern.TryFind(disposeMethod.ReturnType, null, out let awaitable, out _, out _) {
+            return invocation
+        }
+        var resultType = awaitable.GetResultMethod.ReturnType
+        if resultType.SpecialType == SpecialType.System_Void {
+            resultType = compilation.GetSpecialType(SpecialType.System_Unit)
+        }
+        return BoundAwaitExpression(invocation, resultType, awaitable.AwaiterType,
+            awaitable.GetAwaiterMethod, awaitable.GetResultMethod, awaitable.IsCompletedProperty)
+    }
+
+    static func CreateBlockingDisposeInvocationExpression(compilation: UseDisposalServices, receiver: BoundExpression,
+        disposeMethod: MethodSymbol, useAwait: bool) -> BoundExpression {
+        let invocation = BoundInvocationExpression(disposeMethod, Array.Empty<BoundExpression>(), receiver,
+            requiresReceiverAddress: receiver.Type?.IsValueType == true)
+        if !useAwait {
+            return invocation
+        }
+        if !AwaitablePattern.TryFind(disposeMethod.ReturnType, null, out let awaitable, out _, out _) {
+            return invocation
+        }
+        let getAwaiterInvocation = BoundInvocationExpression(awaitable.GetAwaiterMethod, Array.Empty<BoundExpression>(), invocation,
+            requiresReceiverAddress: invocation.Type?.IsValueType == true)
+        return BoundInvocationExpression(awaitable.GetResultMethod, Array.Empty<BoundExpression>(), getAwaiterInvocation,
+            requiresReceiverAddress: awaitable.AwaiterType.IsValueType)
+    }
+
+    private static func TryGetDisposableMethod(compilation: UseDisposalServices, type: TypeSymbol,
+        out disposeMethod: MethodSymbol?) -> bool {
+        if let contract: RuntimeDisposalContract = compilation.DisposalContract {
+            disposeMethod = null
+            let protocol = compilation.GetDisposalType(contract.InterfaceTypeName, contract.AssemblyName)
+            let named: NamedTypeSymbol = protocol else {
+                return false
+            }
+            if named.TypeKind != TypeKind.Interface || named.Arity != 0 || named.DeclaredAccessibility != Accessibility.Public ||
+                !ImplementsOrEquals(type, named) {
+                return false
+            }
+            disposeMethod = named.GetMembers("Dispose").OfType<MethodSymbol>().FirstOrDefault(method =>
+                !method.IsStatic && !method.IsGenericMethod && method.DeclaredAccessibility == Accessibility.Public &&
+                method.Parameters.Length == 0 && method.ReturnType.SpecialType is SpecialType.System_Void or SpecialType.System_Unit)
+            return disposeMethod is not null
+        }
+        return TryGetInterfaceMethod(compilation, type, "System.IDisposable", nameof(IDisposable.Dispose), out disposeMethod)
+    }
+
+    private static func TryGetInterfaceMethod(compilation: UseDisposalServices, type: TypeSymbol,
+        metadataName: string, methodName: string, out method: MethodSymbol?) -> bool {
+        method = null
+        if !TryGetNamedType(compilation, metadataName, out let interfaceType) {
+            return false
+        }
+        if !ImplementsOrEquals(type, interfaceType!) {
+            return false
+        }
+        method = interfaceType!.GetMembers(methodName).OfType<MethodSymbol>()
+            .FirstOrDefault(member => !member.IsStatic && member.Parameters.Length == 0)
+        return method is not null
+    }
+
+    private static func TryGetNamedType(compilation: UseDisposalServices, metadataName: string,
+        [NotNullWhen(true)] out namedType: NamedTypeSymbol?) -> bool {
+        namedType = compilation.GetDisposalType(metadataName)
+        let named: NamedTypeSymbol = namedType else {
+            return false
+        }
+        return named.TypeKind != TypeKind.Error
+    }
+
+    private static func ImplementsOrEquals(type: TypeSymbol, interfaceType: NamedTypeSymbol) -> bool {
+        if let named: NamedTypeSymbol = type {
+            if SymbolEqualityComparer.Default.Equals(named, interfaceType) {
+                return true
+            }
+        }
+        return SemanticFacts.ImplementsInterface(type, interfaceType, SymbolEqualityComparer.Default)
+    }
+
+    private static func GetDisposableDisplay(compilation: UseDisposalServices) -> string {
+        if let contract: RuntimeDisposalContract = compilation.DisposalContract {
+            return contract.InterfaceTypeName
+        }
+        let disposableType = compilation.GetSpecialType(SpecialType.System_IDisposable)
+        return if disposableType.TypeKind == TypeKind.Error {
+            "IDisposable"
+        } else {
+            disposableType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        }
+    }
+}

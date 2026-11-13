@@ -11,6 +11,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Scoped-resource disposal utilities
+
+Port UseDisposalUtilities after awaitable discovery. Extract UseDisposalServices
+in both languages and a C# Compilation adapter, retaining metadata lookup,
+local/preferred assembly ownership and special-type identity. Matching and
+invocation construction remain shared algorithms; .NET is still the default.
+The unsuccessful named-type lookup now explicitly returns a nullable out value
+with NotNullWhen(true) in both sources.
+
+Shared contracts cover ordinary synchronous resolution, configured protocol
+validation, async awaitability and failure, error-type short-circuiting,
+diagnostic fallback, async invocation result typing and blocking receiver
+addresses. The pre-change baseline and post-change adjacent suites each pass
+14 cases. All 14 new contracts pass against the emitted Raven component. The
+C# compiler builds for .NET 10 and 11; all 2,902 C# parity cases pass.
+
+Evidence: `artifacts/compiler-port/use-disposal`. The component uses the
+preserved Raven symbol/bound-node dependency assembly with local friend access;
+it does not claim independent self-hosting or native neoCLR execution. The
+selected runtime protocol is unchanged and no new native runtime API is needed
+by this pure matching helper. RavenDoc generation was not run.
+
 ## Full integration snapshot e342f5fec (completed 2026-11-13)
 
 The immutable snapshot `e342f5fec6a8a26a8b5314849afbadf125630ded`

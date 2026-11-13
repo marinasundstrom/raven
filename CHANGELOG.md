@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port scoped-resource disposal matching and invocation construction to Raven
+  behind runtime-contract and type-lookup services, preserving ordinary .NET
+  disposal and configured protocol behavior.
+
 - Port awaitable-pattern discovery to Raven, preserving member selection,
   accessibility filtering and failure details. Give its immutable discovery
   result explicit record-struct value semantics in both implementations.

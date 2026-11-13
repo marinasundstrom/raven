@@ -1,5 +1,21 @@
 # Runtime Contracts
 
+## Disposal service boundary (2026-11-13)
+
+`UseDisposalServices` supplies the selected `RuntimeDisposalContract`, metadata
+type lookup and canonical special types to the shared disposal algorithm. Its
+Compilation adapter retains local-assembly lookup for a contract owned by the
+compilation and preferred-assembly lookup otherwise. With no contract, ordinary
+.NET interface lookup remains unchanged. The service boundary does not select
+an exception model or infer the compiler host from the output target.
+
+Both maintained implementations preserve async preference and synchronous
+fallback, configured protocol validation, void-to-unit await results and
+receiver-address requirements for blocking cleanup. Shared C# contracts run
+against both implementations on modern .NET; they do not prove native neoCLR
+cleanup execution. This refactoring changes no CLI bridge encoding or runtime
+contract configuration.
+
 ## Async rethrow support (2026-11-13)
 
 Bare rethrow in a suspending catch, and exception propagation through a
