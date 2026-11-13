@@ -11,6 +11,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Candidate type-inference bounds
+
+Port TypeInferenceBounds and its private readonly Bound record directly.
+TypeInferenceServices supplies conversion classification from Compilation;
+both implementations explicitly preserve includeUserDefined=true. Candidate
+evidence, unresolved-bound retention, nullable annotation precedence and
+substitution dictionaries remain owned by each inference candidate. Failed
+TryGetValue results are explicitly nullable in both maintained sources.
+
+Shared contracts exercise a later unique common candidate, exact/upper-bound
+refinement, conflicting evidence, independent copy/replace lists, preserving
+only resolved substitutions, dictionary enumeration and nullable annotations.
+The focused pre-change baseline passes 30 inference tests. All 2,932 C# parity
+cases pass and the Raven component passes the same 11 new contracts. Adjacent
+post-change inference validation passes all 30 cases. C# compiler builds pass for .NET 10
+and 11. Evidence: `artifacts/compiler-port/inference-bounds`.
+
+The component depends on existing Raven symbol and nullability helpers, ordinary
+collections and LINQ. The service boundary preserves target-owned conversion
+policy and introduces no host-specific implementation. Modern .NET validation
+is not evidence of native neoCLR execution or complete compiler self-hosting.
+
 ## Lazy parameter-query helpers
 
 Port MethodParameterQueries and ParameterConversionQueries directly. Preserve

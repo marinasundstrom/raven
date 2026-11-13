@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Diagnostics.CodeAnalysis;
 
 using Raven.CodeAnalysis.Symbols;
 
@@ -23,13 +24,13 @@ internal sealed class TypeInferenceBounds : IReadOnlyDictionary<TypeParameterSym
     public IEnumerable<TypeSymbol> Values => _substitutions.Values;
     public TypeSymbol this[TypeParameterSymbol parameter] => _substitutions[parameter];
     public bool ContainsKey(TypeParameterSymbol parameter) => _substitutions.ContainsKey(parameter);
-    public bool TryGetValue(TypeParameterSymbol parameter, out TypeSymbol value) => _substitutions.TryGetValue(parameter, out value!);
+    public bool TryGetValue(TypeParameterSymbol parameter, [NotNullWhen(true)] out TypeSymbol? value) => _substitutions.TryGetValue(parameter, out value);
     public IEnumerator<KeyValuePair<TypeParameterSymbol, TypeSymbol>> GetEnumerator() => _substitutions.GetEnumerator();
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
     internal TypeInferenceBounds(TypeInferenceBounds source) : this() => ReplaceWith(source);
 
-    internal void AddBound(Compilation compilation, TypeParameterSymbol parameter, TypeSymbol type, BoundKind kind)
+    internal void AddBound(TypeInferenceServices compilation, TypeParameterSymbol parameter, TypeSymbol type, BoundKind kind)
     {
         if (!_bounds.TryGetValue(parameter, out var bounds))
             _bounds[parameter] = bounds = [];
@@ -41,7 +42,7 @@ internal sealed class TypeInferenceBounds : IReadOnlyDictionary<TypeParameterSym
             .ToArray();
         var best = candidates.Where(candidate => candidates.All(other =>
             SymbolEqualityComparer.Default.Equals(other, candidate) ||
-            compilation.ClassifyConversion(other, candidate).IsImplicit)).ToArray();
+            compilation.ClassifyConversion(other, candidate, includeUserDefined: true).IsImplicit)).ToArray();
         if (best.Length != 1)
         {
             // A later bound may supply a unique candidate; final fixing requires
@@ -73,8 +74,8 @@ internal sealed class TypeInferenceBounds : IReadOnlyDictionary<TypeParameterSym
                 return true;
             return bound.Kind switch
             {
-                BoundKind.Lower => compilation.ClassifyConversion(boundType, candidate).IsImplicit,
-                BoundKind.Upper => compilation.ClassifyConversion(candidate, boundType).IsImplicit,
+                BoundKind.Lower => compilation.ClassifyConversion(boundType, candidate, includeUserDefined: true).IsImplicit,
+                BoundKind.Upper => compilation.ClassifyConversion(candidate, boundType, includeUserDefined: true).IsImplicit,
                 _ => false
             };
         }

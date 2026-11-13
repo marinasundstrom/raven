@@ -16,7 +16,7 @@ using Raven.CodeAnalysis.Targets;
 
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : BinaryOperatorServices, FunctionExpressionServices, BoundNodeTypeProvider, MatchExhaustivenessServices
+public partial class Compilation : BinaryOperatorServices, FunctionExpressionServices, BoundNodeTypeProvider, MatchExhaustivenessServices, TypeInferenceServices
 {
     private readonly object _setupLock = new();
     private NamespaceSymbol? _globalNamespace;

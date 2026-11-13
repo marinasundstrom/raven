@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port per-candidate type-inference bounds to Raven behind conversion services,
+  preserving lower/upper/exact evidence, nullable annotation precedence and
+  independent speculative copies.
+
 - Port lazy method-parameter queries and provider-backed conversion scoring to
   Raven, preserving unavailable-provider results and avoiding eager signature
   materialization.

@@ -1,0 +1,6 @@
+namespace Raven.CodeAnalysis
+
+// Conversion policy belongs to Compilation; bounds belong to one candidate.
+internal interface TypeInferenceServices {
+    func ClassifyConversion(source: TypeSymbol, destination: TypeSymbol, includeUserDefined: bool) -> Conversion
+}
