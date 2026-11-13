@@ -1979,8 +1979,8 @@ internal sealed class OverloadResolver
 
         if (arguments.Any(static a => a.Expression is BoundFunctionExpression { Symbol: LambdaSymbol { IsAsync: true } }))
         {
-            var candidateTaskDepth = GetTaskDepth(candidate.ReturnType);
-            var currentTaskDepth = GetTaskDepth(current.ReturnType);
+            var candidateTaskDepth = OverloadSignatureComparison.GetTaskDepth(candidate.ReturnType);
+            var currentTaskDepth = OverloadSignatureComparison.GetTaskDepth(current.ReturnType);
 
             if (candidateTaskDepth < currentTaskDepth)
                 return true;
@@ -1998,9 +1998,9 @@ internal sealed class OverloadResolver
         // constructed signatures. Compare the original generic parameter shapes
         // so M<T>(Func<Task<T>>) wins over M<T>(Func<T>) for Func<Task<int>>.
         if (candidate.IsGenericMethod && current.IsGenericMethod &&
-            HaveEquivalentParameterTypes(candParams, currentParams, SymbolEqualityComparer.IgnoringNullability))
+            OverloadSignatureComparison.HaveEquivalentParameterTypes(candParams, currentParams, SymbolEqualityComparer.IgnoringNullability))
         {
-            var specificity = CompareGenericParameterSpecificity(candidate, current);
+            var specificity = OverloadSignatureComparison.CompareGenericParameterSpecificity(candidate, current);
             if (specificity != 0)
                 return specificity > 0;
         }
@@ -2146,7 +2146,7 @@ internal sealed class OverloadResolver
             if (arguments[i].Expression is BoundFunctionExpression { Symbol: not LambdaSymbol { IsAsync: true } } &&
                 GetLambdaTargetInvoke(candParamType) is { } candidateInvoke &&
                 GetLambdaTargetInvoke(currentParamType) is { } currentInvoke &&
-                HaveEquivalentParameterTypes(candidateInvoke.Parameters, currentInvoke.Parameters, SymbolEqualityComparer.IgnoringNullability))
+                OverloadSignatureComparison.HaveEquivalentParameterTypes(candidateInvoke.Parameters, currentInvoke.Parameters, SymbolEqualityComparer.IgnoringNullability))
             {
                 var candidateReturnsUnit = candidateInvoke.ReturnType.SpecialType is SpecialType.System_Void or SpecialType.System_Unit;
                 var currentReturnsUnit = currentInvoke.ReturnType.SpecialType is SpecialType.System_Void or SpecialType.System_Unit;
@@ -2270,7 +2270,7 @@ internal sealed class OverloadResolver
         // types.
         if (!better &&
             candidate.IsGenericMethod != current.IsGenericMethod &&
-            HaveEquivalentParameterTypes(candidate.Parameters, current.Parameters))
+            OverloadSignatureComparison.HaveEquivalentParameterTypes(candidate.Parameters, current.Parameters))
         {
             return !candidate.IsGenericMethod;
         }
@@ -2279,7 +2279,7 @@ internal sealed class OverloadResolver
         // declaration, including when their result types differ.
         if (!better && !candidateIsExtension && !currentIsExtension &&
             candidate.Arity == current.Arity &&
-            HaveEquivalentParameterTypes(candParams, currentParams, SymbolEqualityComparer.IgnoringNullability) &&
+            OverloadSignatureComparison.HaveEquivalentParameterTypes(candParams, currentParams, SymbolEqualityComparer.IgnoringNullability) &&
             candidate.ContainingType is { TypeKind: TypeKind.Class } candidateOwner &&
             current.ContainingType is { TypeKind: TypeKind.Class } currentOwner &&
             !SymbolEqualityComparer.Default.Equals(candidateOwner, currentOwner))
@@ -2324,97 +2324,6 @@ internal sealed class OverloadResolver
         if (TryGetExpressionTreeDelegateType(type, out var expressionDelegate))
             return expressionDelegate.GetDelegateInvokeMethod();
         return (type as NamedTypeSymbol)?.GetDelegateInvokeMethod();
-    }
-
-    private static bool HaveEquivalentParameterTypes(
-        ImmutableArray<ParameterSymbol> left,
-        ImmutableArray<ParameterSymbol> right,
-        SymbolEqualityComparer? comparer = null)
-    {
-        comparer ??= SymbolEqualityComparer.Default;
-        if (left.Length != right.Length)
-            return false;
-
-        for (var i = 0; i < left.Length; i++)
-        {
-            if (left[i].RefKind != right[i].RefKind ||
-                !comparer.Equals(left[i].Type, right[i].Type))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static int CompareGenericParameterSpecificity(MethodSymbol candidate, MethodSymbol current)
-    {
-        var candidateParameters = candidate.OriginalDefinition.Parameters;
-        var currentParameters = current.OriginalDefinition.Parameters;
-        var candidateBetter = false;
-        var currentBetter = false;
-        for (var i = 0; i < candidateParameters.Length; i++)
-            Compare(candidateParameters[i].Type, currentParameters[i].Type);
-
-        return candidateBetter == currentBetter ? 0 : candidateBetter ? 1 : -1;
-
-        void Compare(TypeSymbol left, TypeSymbol right)
-        {
-            if (left is NullableTypeSymbol { UnderlyingType.IsValueType: false } leftNullable)
-                left = leftNullable.UnderlyingType;
-            if (right is NullableTypeSymbol { UnderlyingType.IsValueType: false } rightNullable)
-                right = rightNullable.UnderlyingType;
-            if (left is TypeParameterSymbol || right is TypeParameterSymbol)
-            {
-                candidateBetter |= left is not TypeParameterSymbol;
-                currentBetter |= right is not TypeParameterSymbol;
-            }
-            else if (left is ArrayTypeSymbol leftArray && right is ArrayTypeSymbol rightArray &&
-                     leftArray.Rank == rightArray.Rank)
-            {
-                Compare(leftArray.ElementType, rightArray.ElementType);
-            }
-            else if (left is StructuralFunctionTypeSymbol leftFunction &&
-                     right is StructuralFunctionTypeSymbol rightFunction &&
-                     leftFunction.ParameterTypes.Length == rightFunction.ParameterTypes.Length &&
-                     leftFunction.ParameterRefKinds.SequenceEqual(rightFunction.ParameterRefKinds))
-            {
-                // Native function types have no nominal generic definition. Compare
-                // their declared signatures just as we compare delegate type arguments.
-                for (var i = 0; i < leftFunction.ParameterTypes.Length; i++)
-                    Compare(leftFunction.ParameterTypes[i], rightFunction.ParameterTypes[i]);
-                Compare(leftFunction.ReturnType, rightFunction.ReturnType);
-            }
-            else if (left is NamedTypeSymbol leftNamed && right is NamedTypeSymbol rightNamed &&
-                     leftNamed.OriginalDefinition.MetadataIdentityEquals(rightNamed.OriginalDefinition))
-            {
-                for (var i = 0; i < leftNamed.TypeArguments.Length; i++)
-                    Compare(leftNamed.TypeArguments[i], rightNamed.TypeArguments[i]);
-            }
-        }
-    }
-
-    private static int GetTaskDepth(TypeSymbol? type)
-    {
-        if (type is null)
-            return int.MaxValue;
-
-        var depth = 0;
-        var current = type;
-
-        while (current is NamedTypeSymbol named &&
-            (named.SpecialType == SpecialType.System_Threading_Tasks_Task ||
-             named.OriginalDefinition.SpecialType == SpecialType.System_Threading_Tasks_Task_T))
-        {
-            depth++;
-
-            if (named.SpecialType == SpecialType.System_Threading_Tasks_Task)
-                break;
-
-            current = named.TypeArguments.Length == 1 ? named.TypeArguments[0] : null;
-        }
-
-        return depth;
     }
 
     private static bool IsImplicitConversion(Compilation compilation, TypeSymbol source, TypeSymbol destination)

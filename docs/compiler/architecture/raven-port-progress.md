@@ -11,6 +11,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Overload signature comparison
+
+Extract and port the resolver's symbol-only parameter equivalence, recursive
+generic specificity and task-depth queries into OverloadSignatureComparison.
+The maintained C# resolver delegates to the extracted implementation. Retain
+reference-nullability normalization, ref-kind/rank checks, conflicting-evidence
+ties, original generic definitions and nested task behavior.
+
+Both sources now consume the existing IStructuralFunctionIdentity contract for
+native callable signatures rather than requiring the concrete implementation.
+This aligns comparison with symbol identity/substitution ownership and permits
+the Raven port to use the already-ported contract before porting the concrete
+function symbol. No native function rule or runtime representation changes.
+Existing non-null original-definition assumptions are explicit in both sources;
+Raven's stricter nullable checks do not justify changing their behavior silently.
+
+The focused baseline passes 115 overload/generic-method/inference tests. Shared
+C# contracts cover parameter equivalence, nullable annotations, arrays, generic
+arguments, structural function parameter/return evidence and nested tasks.
+Both core frameworks build; all 2,977 C# parity cases, 10 shared contracts
+against the emitted Raven implementation and 115 adjacent cases pass.
+Component evidence lives in `artifacts/compiler-port/signature-comparison`.
+This shared algorithm remains independent of output-target encoding. .NET is
+the default and tested host; native neoCLR execution is not claimed.
+
 ## Overload-resolution results
 
 Extract OverloadResolutionResult and TypeArgumentConstraintFailure from the C#
