@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port macro completion routing and result normalization to Raven behind tooling
+  host services. Preserve body-relative coordinates, provider ownership, ordering,
+  deduplication, cancellation and failure isolation. Port `CompletionItem` as an
+  open record class, retaining its C# copy, equality and inheritance contracts.
+
 - Port macro fragment-region discovery to Raven behind explicit tooling host
   services, preserving provider precedence, ordering, failure isolation and
   cancellation behavior.

@@ -1,0 +1,63 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal static class MacroCompletionService {
+    static func TryGetCompletions(services: MacroToolingServices, syntax: SyntaxNode, resolutionContext: SyntaxNode, position: int, cancellationToken: CancellationToken, out completions: ImmutableArray<CompletionItem>) -> bool {
+        completions = ImmutableArray<CompletionItem>.Empty
+        cancellationToken.ThrowIfCancellationRequested()
+        if !FreestandingMacroInvocation.TryCreate(syntax, out let invocation) ||
+            invocation.TokenTree is null ||
+            !invocation.TryGetMacroName(out let name) ||
+            !services.TryResolveFreestandingMacro(resolutionContext, name, out let loaded, out _) ||
+            !loaded.Descriptor.HasTokenBody {
+            return false
+        }
+        let provider: IMacroCompletionProvider = loaded.Macro else {
+            return false
+        }
+
+        let context = services.CreateTokenTreeContext(invocation, loaded.Macro, cancellationToken)
+        if position < context.BodySpan.Start || position > context.BodySpan.End {
+            return false
+        }
+
+        try {
+            let bodyRelativePosition = position - context.BodySpan.Start
+            let provided = provider.GetCompletions(context, bodyRelativePosition)
+            cancellationToken.ThrowIfCancellationRequested()
+            if provided.IsDefaultOrEmpty {
+                return true
+            }
+
+            completions = provided
+                .Where((item) => item is not null &&
+                    item.BodyRelativeReplacementSpan.Start >= 0 &&
+                    item.BodyRelativeReplacementSpan.End <= context.BodySpan.Length)
+                .Select((item) => CompletionItem(
+                    item.DisplayText,
+                    item.InsertionText,
+                    TextSpan(context.BodySpan.Start + item.BodyRelativeReplacementSpan.Start,
+                        item.BodyRelativeReplacementSpan.Length),
+                    item.CursorOffset,
+                    item.Description,
+                    item.Symbol))
+                .Distinct()
+                .OrderBy(static func(item) => item.DisplayText, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(static func(item) => item.DisplayText, StringComparer.Ordinal)
+                .ToImmutableArray()
+            return true
+        } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+            throw
+        } catch {
+            // Optional macro tooling must not break ordinary editor requests.
+            completions = ImmutableArray<CompletionItem>.Empty
+            return true
+        }
+    }
+}

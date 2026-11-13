@@ -1,0 +1,12 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Text.*
+
+/// A completion suggestion using an authored source replacement span.
+public open record class CompletionItem(
+    DisplayText: string,
+    InsertionText: string,
+    ReplacementSpan: TextSpan,
+    CursorOffset: int? = null,
+    Description: string? = null,
+    Symbol: Symbol? = null)

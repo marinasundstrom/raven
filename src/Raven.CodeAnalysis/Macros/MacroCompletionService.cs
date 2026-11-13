@@ -6,24 +6,10 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis.Macros;
 
-internal static class MacroCompletionService
+internal static partial class MacroCompletionService
 {
     public static bool TryGetCompletions(
-        SemanticModel semanticModel,
-        SyntaxNode syntax,
-        int position,
-        CancellationToken cancellationToken,
-        out ImmutableArray<CompletionItem> completions)
-        => TryGetCompletions(
-            semanticModel,
-            syntax,
-            syntax,
-            position,
-            cancellationToken,
-            out completions);
-
-    public static bool TryGetCompletions(
-        SemanticModel semanticModel,
+        MacroToolingServices services,
         SyntaxNode syntax,
         SyntaxNode resolutionContext,
         int position,
@@ -36,8 +22,7 @@ internal static class MacroCompletionService
         if (!FreestandingMacroInvocation.TryCreate(syntax, out var invocation) ||
             invocation.TokenTree is null ||
             !invocation.TryGetMacroName(out var name) ||
-            !semanticModel.Compilation.GetMacroRegistry().TryResolveFreestandingMacro(
-                semanticModel.Compilation,
+            !services.TryResolveFreestandingMacro(
                 resolutionContext,
                 name,
                 out var loaded,
@@ -48,9 +33,7 @@ internal static class MacroCompletionService
             return false;
         }
 
-        var context = new TokenTreeMacroContext(
-            semanticModel.Compilation,
-            semanticModel,
+        var context = services.CreateTokenTreeContext(
             invocation,
             loaded.Macro,
             cancellationToken);

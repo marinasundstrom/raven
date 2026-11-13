@@ -11,6 +11,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Macro completion and completion-value API
+
+Port `MacroCompletionService` using the existing `MacroToolingServices` boundary.
+Keep semantic-model entry points in the C# host partial; the translated core owns
+position checks, provider invocation, span mapping, filtering, deduplication and
+ordering. Completion does not request macro expansion. Preserve the distinction
+between an unavailable provider (not handled) and an available provider returning
+empty results or failing (handled), while requested cancellation propagates.
+
+Port the required `CompletionItem` value API as `open record class`, matching the
+unsealed C# record rather than narrowing inheritance. Shared C# tests derive a
+record from each implementation and check copy, init-only metadata, equality and
+hash behavior. Service contracts cover inclusive body boundaries, authored versus
+body-relative spans, optional symbol/documentation/cursor metadata, null and
+out-of-body entries, duplicate records, deterministic case ordering, unavailable
+capabilities, empty results, provider failures and cancellation.
+
+Validation: three focused baseline tests; net10.0/net11.0 C# core builds; 2,641
+C# parity cases; all 16 completion contracts against the emitted Raven component;
+and 20 adjacent contracts/editor tests, including incomplete markup completion
+through the semantic-model host. No language-rule change was needed. Logs and the
+isolated component harness are under `artifacts/compiler-port/macro-completion`.
+Both implementations executed on modern .NET; native neoCLR execution and full
+compiler-port parity remain separate validation work.
+
 ## Macro fragment-region discovery
 
 Port `MacroFragmentRegionService` behind `MacroToolingServices`, preserving the

@@ -383,7 +383,7 @@ positions; optional names, symbols and projections retain nullable results.
 Its replacement span is body-relative, while fragment regions expose both
 body-relative and absolute authored spans. Shared C# implementations exercise
 the Raven provider interfaces and completion-record copy/value behavior. This
-ports the contracts and fragment-region discovery core; remaining semantic-model
+ports the contracts, fragment-region discovery and completion cores; remaining semantic-model
 editor orchestration services still require their own translation and integration
 coverage.
 
@@ -447,3 +447,11 @@ explicit fragment provider over expansion metadata, filters null entries, sorts
 by source start and length, and isolates optional-provider failures. Requested
 cancellation still propagates. This boundary does not bypass semantic-model
 caches or introduce a separate source of semantic truth.
+
+Macro completion uses the same tooling host contract for resolution and context
+creation, without expanding the macro. The core accepts both body boundaries,
+maps body-relative replacement spans to authored source positions, filters invalid
+entries, deduplicates by completion value and applies deterministic case-insensitive
+then ordinal ordering. An available provider owns the position even when it returns
+no items or fails; requested cancellation propagates. `CompletionItem` is an open
+record in both implementations, preserving .NET record copying and derived records.
