@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port overload-resolution log records and the text logger to Raven, preserving
+  diagnostic formatting, synchronized writes and explicit writer ownership.
+
 - Port per-candidate type-inference bounds to Raven behind conversion services,
   preserving lower/upper/exact evidence, nullable annotation precedence and
   independent speculative copies.

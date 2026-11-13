@@ -11,6 +11,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Overload-resolution logging
+
+Port all overload log enums, readonly record structs, the log-entry record class
+and the TextWriter logger directly. Retain the public logger interface name,
+nullable data, default immutable-array handling, method/type display options,
+argument comparison details, selected/ambiguous candidates and one-based source
+coordinates. The C# implementation remains unchanged.
+
+Keep synchronized TextWriter wrapping and the surrounding lock around each
+write/flush pair. Dispose only an owned writer. Shared C# tests cover log text,
+constructed generic display, source locations, record equality/deconstruction/
+with-copy semantics, null writer rejection, ownership and concurrent whole-entry
+writes. The baseline passes 106 generic-method and extension-inference cases.
+The Raven component compiles and passes all 10 shared logger contracts;
+all 2,942 C# parity tests pass. Validation runs on modern .NET.
+Evidence: `artifacts/compiler-port/overload-log`.
+
+For native hosting, this logger needs TextWriter.Synchronized, Write/Flush/Dispose,
+StringBuilder, monitor synchronization and ordinary formatting APIs. Preserve
+write-error propagation and resource ownership at any future adapter boundary;
+do not turn logger failures into silently omitted entries. This is a host-library
+dependency, independent of the output target. .NET remains the default and native
+neoCLR logging execution is not claimed.
+
 ## Candidate type-inference bounds
 
 Port TypeInferenceBounds and its private readonly Bound record directly.
