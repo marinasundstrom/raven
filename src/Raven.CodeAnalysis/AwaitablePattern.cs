@@ -14,7 +14,7 @@ internal enum AwaitablePatternFailure
     GetResultMissing,
 }
 
-internal readonly struct AwaitablePatternInfo
+internal readonly record struct AwaitablePatternInfo
 {
     public AwaitablePatternInfo(
         MethodSymbol getAwaiterMethod,
@@ -39,7 +39,7 @@ internal readonly struct AwaitablePatternInfo
 internal static class AwaitablePattern
 {
     public static bool TryFind(
-        TypeSymbol type,
+        TypeSymbol? type,
         Func<Symbol, bool>? isAccessible,
         out AwaitablePatternInfo awaitable,
         out AwaitablePatternFailure failure,

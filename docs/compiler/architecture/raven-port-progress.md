@@ -11,6 +11,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Awaitable-pattern discovery
+
+Port AwaitablePattern and its failure enum directly, retaining lookup order,
+instance/parameterless method requirements, boolean completion-property
+selection, the optional accessibility callback and staged failure outputs.
+The input is intentionally nullable in both APIs. Raven uses explicit
+`let … else` captures because ordinary null tests do not refine nullable types.
+
+AwaitablePatternInfo is an immutable data object, now a readonly record struct
+in C# and Raven. Preserve its validating constructor, property-only body and
+stored awaiter return type; primary-constructor conversion would obscure the
+ordered validation and is not used here. Shared contracts check success,
+accessibility order, static and parameterized member rejection, invalid return
+types, equality/hash/operator behavior and all constructor null guards.
+
+The focused pre-change await/async baseline passes 37 cases; all 2,888 shared
+C# parity cases pass with 19 new discovery contracts. The Raven component
+compiles and passes the same 19 C# contracts; all 37 adjacent await/async
+cases pass after the change. The C# compiler builds for .NET 10 and .NET 11.
+Evidence is under `artifacts/compiler-port/awaitable-pattern`.
+
+This helper uses symbol-member lookup and an injected accessibility predicate;
+it performs no host I/O and introduces no target-specific policy. Both targets
+consume the shared discovery logic. Native neoCLR execution remains untested.
+
 ## Exhaustiveness evaluator
 
 Translate the full MatchExhaustivenessEvaluator into six Raven partials grouped
