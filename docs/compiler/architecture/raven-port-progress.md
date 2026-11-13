@@ -11,6 +11,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Overload conversion ranking
+
+Extract and port OverloadConversionRanking: conversion scores, descriptive log
+text and inheritance distance. The C# resolver delegates these queries while
+retaining candidate applicability and specificity orchestration. Both sources
+preserve conversion flag precedence, combined diagnostic descriptions, identity
+and missing-type handling. Raven uses explicit nullable pattern binding and
+multiline control-flow bodies.
+
+The shared regression exposed missing class-base edges when measuring interface
+distance. Fix both traversals together and cover inherited contracts, direct
+redeclarations, competing paths and interface cycles. The fix is target-independent;
+.NET remains the default and no neoCLR representation policy changes.
+
+Component evidence is under `artifacts/compiler-port/overload-ranking`, using
+the completed `e342f5fec` Raven dependency assembly. This validates the ported
+helper with shared C# tests on .NET, not the complete self-hosted compiler.
+
+Validation: the 86-case baseline passes; both compiler frameworks build; all
+3,075 C# parity cases, 16 Raven shared ranking cases and 177 adjacent overload,
+extension and signature-comparison cases pass. Touched C# files pass the required
+whitespace formatter. The inherited-interface regression failed before the fix
+with int.MaxValue instead of distance two.
+
 ## Overload-priority lookup
 
 Extract OverloadPriority from the C# resolver and port its complete lookup to

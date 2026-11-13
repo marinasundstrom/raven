@@ -40,6 +40,22 @@ IL](dotnet-conformance-and-divergence.md). A mismatch should remain listed there
 as a gap until it is fixed or earns an explicit Raven rationale with interop
 evidence.
 
+## Inherited interface reachability in overload ranking (2026-11-14)
+
+The overload conversion-ranking port exposed an incomplete interface traversal.
+The initial AllInterfaces check included inherited interfaces, but the subsequent
+breadth-first search followed only Interfaces edges. For Child : Parent where
+Parent implements IContract, the C# regression expected distance two and observed
+int.MaxValue (unreachable).
+
+Both implementations now traverse class bases and directly declared interfaces,
+with a visited set and breadth-first ordering. Direct declarations remain one
+edge away; competing paths use the shortest distance and cyclic interface graphs
+terminate. Class-only distance, conversion score ordering and descriptive log text
+are preserved. This repairs a shared symbol-graph query; conversion applicability
+and target-owned encodings remain unchanged. It does not establish comprehensive
+C# overload-resolution conformance or native neoCLR execution.
+
 ## Fixed-length arrays survive Self substitution (2026-11-14)
 
 Porting RuntimeSelfTypes exposed a loss of array shape: reconstructing an array

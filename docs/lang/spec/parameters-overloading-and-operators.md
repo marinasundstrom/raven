@@ -96,7 +96,8 @@ target for that argument. Inheritance-distance heuristics must not reverse
 that preference. This includes normal-form `params` array arguments: a derived
 reference-type array can prefer a base-element array parameter over an
 `IEnumerable<Base>` parameter. Other arguments must still agree on the best
-overload.
+overload. Inheritance-distance comparisons include interfaces inherited through
+base classes as well as interfaces declared directly on the argument type.
 
 ```raven
 class Printer {

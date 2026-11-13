@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port overload conversion ranking and descriptions to Raven; include interfaces
+  inherited through class bases in inheritance-distance comparisons in both compilers.
+
 - Port overload-priority lookup to Raven, preserving source/metadata precedence,
   provider fallbacks and least-derived override behavior.
 

@@ -1322,8 +1322,8 @@ internal sealed class OverloadResolver
                 return false;
             }
 
-            var candDist = GetInheritanceDistance(GetUnderlying(receiverType), GetUnderlying(candParamType));
-            var currDist = GetInheritanceDistance(GetUnderlying(receiverType), GetUnderlying(currentParamType));
+            var candDist = OverloadConversionRanking.GetInheritanceDistance(GetUnderlying(receiverType), GetUnderlying(candParamType));
+            var currDist = OverloadConversionRanking.GetInheritanceDistance(GetUnderlying(receiverType), GetUnderlying(currentParamType));
 
             if (candDist < currDist)
                 better = true;
@@ -1538,8 +1538,8 @@ internal sealed class OverloadResolver
             var currentType = GetUnderlying(currentParamType);
             var underlyingArgType = GetUnderlying(argType);
 
-            var candDist = GetInheritanceDistance(underlyingArgType, candType);
-            var currDist = GetInheritanceDistance(underlyingArgType, currentType);
+            var candDist = OverloadConversionRanking.GetInheritanceDistance(underlyingArgType, candType);
+            var currDist = OverloadConversionRanking.GetInheritanceDistance(underlyingArgType, currentType);
 
             if (candDist < currDist)
                 better = true;
@@ -1568,9 +1568,9 @@ internal sealed class OverloadResolver
             current.ContainingType is { TypeKind: TypeKind.Class } currentOwner &&
             !SymbolEqualityComparer.Default.Equals(candidateOwner, currentOwner))
         {
-            if (GetInheritanceDistance(candidateOwner, currentOwner) != int.MaxValue)
+            if (OverloadConversionRanking.GetInheritanceDistance(candidateOwner, currentOwner) != int.MaxValue)
                 return true;
-            if (GetInheritanceDistance(currentOwner, candidateOwner) != int.MaxValue)
+            if (OverloadConversionRanking.GetInheritanceDistance(currentOwner, candidateOwner) != int.MaxValue)
                 return false;
         }
 
@@ -1651,36 +1651,6 @@ internal sealed class OverloadResolver
             argumentType,
             result,
             detail));
-    }
-
-    private static string DescribeConversion(Conversion conversion)
-    {
-        if (!conversion.Exists)
-            return "conversion does not exist";
-
-        var parts = new List<string>();
-
-        if (conversion.IsIdentity)
-            parts.Add("identity");
-        if (conversion.IsNumeric)
-            parts.Add("numeric");
-        if (conversion.IsReference)
-            parts.Add("reference");
-        if (conversion.IsBoxing)
-            parts.Add("boxing");
-        if (conversion.IsUnboxing)
-            parts.Add("unboxing");
-        if (conversion.IsPointer)
-            parts.Add("pointer");
-        if (conversion.IsUnion)
-            parts.Add("union");
-        if (conversion.IsUserDefined)
-            parts.Add("user-defined");
-        if (conversion.IsAlias)
-            parts.Add("alias");
-
-        var kind = parts.Count == 0 ? "implicit" : string.Join(", ", parts);
-        return conversion.IsImplicit ? kind : $"explicit {kind}";
     }
 
     private static bool TryMatch(
@@ -1838,7 +1808,7 @@ internal sealed class OverloadResolver
 
         score += IsImplicitSpanConversion(compilation, argumentType, elementType)
             ? 2
-            : GetConversionScore(conversion);
+            : OverloadConversionRanking.GetConversionScore(conversion);
         LogComparison(comparisonLog, paramsParameter, argumentType, OverloadArgumentComparisonResult.Success, "params element conversion succeeded");
         return true;
     }
@@ -2132,12 +2102,12 @@ internal sealed class OverloadResolver
             var conversion = compilation.ClassifyConversion(argType, parameter.Type);
             if (!conversion.IsImplicit)
             {
-                LogComparison(comparisonLog, parameter, argType, OverloadArgumentComparisonResult.ConversionFailed, DescribeConversion(conversion));
+                LogComparison(comparisonLog, parameter, argType, OverloadArgumentComparisonResult.ConversionFailed, OverloadConversionRanking.DescribeConversion(conversion));
                 return false;
             }
 
-            score += GetConversionScore(conversion);
-            LogComparison(comparisonLog, parameter, argType, OverloadArgumentComparisonResult.Success, DescribeConversion(conversion));
+            score += OverloadConversionRanking.GetConversionScore(conversion);
+            LogComparison(comparisonLog, parameter, argType, OverloadArgumentComparisonResult.Success, OverloadConversionRanking.DescribeConversion(conversion));
             return true;
         }
 
@@ -2150,13 +2120,13 @@ internal sealed class OverloadResolver
                 : BoundExpressionConversions.Classify(compilation, argument, parameter.Type, binder);
             if (!conversion.IsImplicit)
             {
-                LogComparison(comparisonLog, parameter, argType, OverloadArgumentComparisonResult.ConversionFailed, DescribeConversion(conversion));
+                LogComparison(comparisonLog, parameter, argType, OverloadArgumentComparisonResult.ConversionFailed, OverloadConversionRanking.DescribeConversion(conversion));
                 return false;
             }
 
             var conversionScore = IsImplicitSpanConversion(compilation, argType, parameter.Type)
                 ? 2
-                : GetConversionScore(conversion);
+                : OverloadConversionRanking.GetConversionScore(conversion);
 
             if (argType.TypeKind == TypeKind.Delegate && parameter.Type.TypeKind == TypeKind.Delegate &&
                 SymbolEqualityComparer.IgnoringNullability.Equals(argType, parameter.Type))
@@ -2168,13 +2138,13 @@ internal sealed class OverloadResolver
             {
                 var liftedConversion = compilation.ClassifyConversion(argType, nullableParam.UnderlyingType);
                 if (liftedConversion.Exists)
-                    conversionScore = GetConversionScore(liftedConversion);
+                    conversionScore = OverloadConversionRanking.GetConversionScore(liftedConversion);
 
                 conversionScore++;
             }
 
             score += conversionScore;
-            LogComparison(comparisonLog, parameter, argType, OverloadArgumentComparisonResult.Success, DescribeConversion(conversion));
+            LogComparison(comparisonLog, parameter, argType, OverloadArgumentComparisonResult.Success, OverloadConversionRanking.DescribeConversion(conversion));
         }
         else
         {
@@ -2343,92 +2313,6 @@ internal sealed class OverloadResolver
         LiteralTypeSymbol lt => lt.UnderlyingType,
         _ => type,
     };
-
-    private static int GetInheritanceDistance(TypeSymbol? derived, TypeSymbol baseType)
-    {
-        if (derived is null)
-            return int.MaxValue;
-
-        if (SymbolEqualityComparer.Default.Equals(derived, baseType))
-            return 0;
-
-        // Non-interface target: walk the BaseType chain (class hierarchy).
-        if (baseType.TypeKind != TypeKind.Interface)
-        {
-            int distance = 1;
-            var current = derived.BaseType;
-            while (current is not null)
-            {
-                if (SymbolEqualityComparer.Default.Equals(current, baseType))
-                    return distance;
-                current = current.BaseType;
-                distance++;
-            }
-            return int.MaxValue;
-        }
-
-        // Interface target: BFS over directly-declared interfaces to find shortest path.
-        // Quick containment check first — if the interface isn't implemented at all, bail out.
-        if (baseType is NamedTypeSymbol baseNamed &&
-            !derived.AllInterfaces.Any(i => SymbolEqualityComparer.Default.Equals(i, baseNamed)))
-        {
-            return int.MaxValue;
-        }
-
-        var queue = new Queue<(NamedTypeSymbol iface, int depth)>();
-        var visited = new HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default);
-
-        // Seed with the derived type's directly-declared interfaces at depth 1.
-        foreach (var iface in derived.Interfaces)
-        {
-            if (visited.Add(iface))
-                queue.Enqueue((iface, 1));
-        }
-
-        while (queue.Count > 0)
-        {
-            var (iface, depth) = queue.Dequeue();
-            if (SymbolEqualityComparer.Default.Equals(iface, baseType))
-                return depth;
-
-            foreach (var parent in iface.Interfaces)
-            {
-                if (visited.Add(parent))
-                    queue.Enqueue((parent, depth + 1));
-            }
-        }
-
-        return int.MaxValue;
-    }
-
-    private static int GetConversionScore(Conversion conversion)
-    {
-        if (!conversion.Exists)
-            return int.MaxValue; // Not applicable, shouldn't occur during scoring
-
-        if (conversion.IsIdentity)
-            return 0;
-
-        if (conversion.IsNumeric)
-            return 1;
-
-        if (conversion.IsPointer)
-            return 1;
-
-        if (conversion.IsReference)
-            return 2;
-
-        if (conversion.IsBoxing)
-            return 3;
-
-        if (conversion.IsUserDefined)
-            return 4;
-
-        if (conversion.IsUnboxing)
-            return 5;
-
-        return 10; // fallback or unspecified conversion
-    }
 
     private static bool HasSufficientArguments(ImmutableArray<ParameterSymbol> parameters, int providedCount)
     {
