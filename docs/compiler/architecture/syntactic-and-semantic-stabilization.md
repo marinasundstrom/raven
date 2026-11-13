@@ -40,6 +40,31 @@ IL](dotnet-conformance-and-divergence.md). A mismatch should remain listed there
 as a gap until it is fixed or earns an explicit Raven rationale with interop
 evidence.
 
+## Source enum relational-pattern emission (2026-11-13)
+
+The full Raven compiler integration build reached `TupleStorageLayout.Describe`
+then failed when emitting comparisons against source-defined `SpecialType` enum
+members. `Comparer<T>` reflection cannot enumerate members when `T` is still an
+emission-time type builder. The .NET emitter now maps the comparer definition's
+methods onto that constructed type, retaining ordinary reflection for completed
+runtime types. This fixes the compiler rather than rewriting the Raven port's
+patterns. Syntax, binding and source-language comparison rules are unchanged.
+
+Runtime regression coverage checks signed and unsigned 32/64-bit enum storage,
+unsigned values above the signed range, strict/inclusive comparisons, composed
+patterns and nullable inputs (including null). The C# emitter has not yet been
+ported to Raven; there is no second emitter implementation to patch. The portable
+backend does not use reflection-based comparer construction; its current limited
+relational-pattern support is a separate native capability gap, not evidence of
+native runtime parity. This fix also applies wherever the CLI bridge selects the
+same .NET emission path, but validation here executes on modern .NET only.
+
+Follow-up discovered while constructing the fixture: the current lexer rejects
+`UL` literal suffixes, and an unsuffixed `9223372036854775808` is diagnosed as
+out of range. The runtime fixture supplies wide unsigned values through its C#
+harness to isolate enum comparison behavior. Review unsigned literal support
+against the documented Raven literal rules in a separate stabilization slice.
+
 ## Macro statement-position identity (2026-11-13)
 
 Expansion incorrectly compared red-node object references when checking whether

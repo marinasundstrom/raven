@@ -1,5 +1,22 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## Source enum relational comparers (2026-11-13)
+
+Relational patterns compare enum values according to their underlying ordering.
+The CLI emitter implements relational patterns through `System.Collections.Generic.Comparer<T>`;
+when `T` is a source enum still being emitted, it now maps the comparer methods
+from the generic definition instead of reflecting over an unfinished constructed
+type. `ExpressionGenerator.EmitCompare` owns this temporary CLI implementation.
+No source syntax or target policy changes accompany the correction.
+
+Native code generation must preserve the same enum ordering without relying on
+CLR reflection or `Comparer<T>` metadata. The portable backend currently restricts
+its relational-pattern path to supported integer inputs; enum relational patterns
+remain a capability gap there, not a permanent native language restriction.
+Regression validation executes source enum patterns on modern .NET, including
+signed/unsigned boundaries and nullable inputs. It does not establish native
+neoCLR execution or enable nullable source declarations in native profiles.
+
 ## Auto-property readonly storage (2026-11-05)
 
 Shared semantic intent gives get-only and init-only auto-properties readonly

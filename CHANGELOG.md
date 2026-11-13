@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fix .NET emission of relational patterns over source-defined enums, including
+  nullable enum inputs, by mapping comparer members while source types are still
+  under construction.
+
 - Port macro expansion execution and syntax contextualization behind host services.
   Fix statement and namespace-member recognition to use immutable syntax identity
   and position instead of red-node reference equality, in both compiler sources.

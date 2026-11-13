@@ -11,6 +11,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Full integration: source enum relational-pattern correction
+
+The immutable `01ee6ded6` integration snapshot completed the required build and
+C# parity, then failed during Raven assembly emission in
+`TupleStorageLayout.Describe`. Reduce that failure to source-enum relational
+patterns and fix the C# .NET emitter's construction-time comparer member lookup;
+keep the translated Raven algorithm unchanged. The emitter itself is not yet
+ported. See the stabilization record and CLI bridge notes for ownership and the
+separate portable-backend limitation.
+
+Validation: targeted core builds for net10.0/net11.0; four regression cases fail
+before the fix; all 43 focused enum/constant/range/logical-pattern runtime cases,
+373 pattern-suite cases and 2,608 C# parity cases pass afterward. Native execution
+and completion of the full Raven integration remain unproven. Retain logs under
+`artifacts/compiler-port/source-enum-patterns` and rerun integration from a fresh
+immutable source snapshot containing this fix and the latest macro slices.
+
 ## Macro expansion execution and contextualization
 
 Port the full `MacroExpansionService` core, including attached replacement

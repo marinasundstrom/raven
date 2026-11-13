@@ -2899,8 +2899,21 @@ internal partial class ExpressionGenerator
         ILGenerator.Emit(OpCodes.Stloc, leftLocal); // pop left
 
         var comparerType = typeof(System.Collections.Generic.Comparer<>).MakeGenericType(clr);
-        var defaultGetter = comparerType.GetProperty("Default")!.GetGetMethod()!;
-        var compareMethod = comparerType.GetMethod("Compare", new[] { clr, clr })!;
+        MethodInfo defaultGetter;
+        MethodInfo compareMethod;
+        try
+        {
+            defaultGetter = comparerType.GetProperty("Default")!.GetGetMethod()!;
+            compareMethod = comparerType.GetMethod("Compare", new[] { clr, clr })!;
+        }
+        catch (NotSupportedException)
+        {
+            // Source types are still being emitted. Map definition members rather
+            // than reflecting over a TypeBuilderInstantiation.
+            var definition = typeof(System.Collections.Generic.Comparer<>);
+            defaultGetter = TypeBuilder.GetMethod(comparerType, definition.GetProperty("Default")!.GetGetMethod()!);
+            compareMethod = TypeBuilder.GetMethod(comparerType, definition.GetMethod("Compare")!);
+        }
 
         ILGenerator.Emit(OpCodes.Call, defaultGetter);
         ILGenerator.Emit(OpCodes.Ldloc, leftLocal);
