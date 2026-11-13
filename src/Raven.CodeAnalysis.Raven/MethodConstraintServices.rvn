@@ -1,0 +1,5 @@
+namespace Raven.CodeAnalysis
+
+internal interface MethodConstraintServices {
+    func SatisfiesTypeConstraint(argument: TypeSymbol, constraint: TypeSymbol) -> bool
+}

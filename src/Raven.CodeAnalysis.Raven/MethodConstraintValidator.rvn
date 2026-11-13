@@ -1,0 +1,74 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class MethodConstraintValidator {
+    internal static func SatisfiesMethodConstraints(method: MethodSymbol, typeArguments: ImmutableArray<TypeSymbol>, services: MethodConstraintServices, out constraintFailure: TypeArgumentConstraintFailure?) -> bool {
+        constraintFailure = null
+        let typeParameters = method.TypeParameters
+        if typeParameters.Length != typeArguments.Length {
+            return true
+        }
+        let substitutions = Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default)
+        for i in 0..typeParameters.Length {
+            substitutions[typeParameters[i]] = typeArguments[i]
+        }
+        for i in 0..typeParameters.Length {
+            let typeParameter = typeParameters[i]
+            let typeArgument = typeArguments[i]
+            let constraintKind = typeParameter.ConstraintKind
+            if constraintKind.HasFlag(TypeParameterConstraintKind.FunctionType) && !SemanticFacts.SatisfiesFunctionTypeConstraint(typeArgument) {
+                constraintFailure = CreateConstraintFailure(method, typeArgument, "func", typeParameter)
+                return false
+            }
+            if (constraintKind & TypeParameterConstraintKind.ReferenceType) != 0 && !SemanticFacts.SatisfiesReferenceTypeConstraint(typeArgument) {
+                constraintFailure = CreateConstraintFailure(method, typeArgument, "class", typeParameter)
+                return false
+            }
+            if (constraintKind & TypeParameterConstraintKind.ValueType) != 0 && !SemanticFacts.SatisfiesValueTypeConstraint(typeArgument) {
+                constraintFailure = CreateConstraintFailure(method, typeArgument, "struct", typeParameter)
+                return false
+            }
+            if (constraintKind & TypeParameterConstraintKind.NotNull) != 0 && !SemanticFacts.SatisfiesNotNullConstraint(typeArgument) {
+                constraintFailure = CreateConstraintFailure(method, typeArgument, "notnull", typeParameter)
+                return false
+            }
+            if (constraintKind & TypeParameterConstraintKind.Constructor) != 0 && !SemanticFacts.SatisfiesConstructorConstraint(typeArgument) {
+                constraintFailure = CreateConstraintFailure(method, typeArgument, "new()", typeParameter)
+                return false
+            }
+            if (constraintKind & TypeParameterConstraintKind.TypeConstraint) == 0 {
+                continue
+            }
+            for constraintType in typeParameter.ConstraintTypes {
+                let substitutedConstraint = OverloadInferenceTypes.SubstituteConstraintType(constraintType, substitutions)
+                if substitutedConstraint is TypeParameterSymbol unsubstituted && !substitutions.ContainsKey(unsubstituted) {
+                    continue
+                }
+                if substitutedConstraint is ErrorTypeSymbol {
+                    continue
+                }
+                if let namedConstraint: NamedTypeSymbol = substitutedConstraint {
+                    if !services.SatisfiesTypeConstraint(typeArgument, namedConstraint) {
+                        constraintFailure = CreateConstraintFailure(method, typeArgument, namedConstraint.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), typeParameter)
+                        return false
+                    }
+                    continue
+                }
+                if !services.SatisfiesTypeConstraint(typeArgument, substitutedConstraint) {
+                    constraintFailure = CreateConstraintFailure(method, typeArgument, substitutedConstraint.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), typeParameter)
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    private static func CreateConstraintFailure(method: MethodSymbol, typeArgument: TypeSymbol, constraintDisplay: string, typeParameter: TypeParameterSymbol) -> TypeArgumentConstraintFailure {
+        let argumentDisplay = typeArgument.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        let genericDisplayName = method.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        return TypeArgumentConstraintFailure(argumentDisplay, constraintDisplay, typeParameter.Name, genericDisplayName)
+    }
+}

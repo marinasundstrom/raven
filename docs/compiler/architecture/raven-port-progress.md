@@ -11,6 +11,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Method constraint validation
+
+Extract MethodConstraintValidator and port it directly to Raven. The resolver
+still initializes failure evidence and resolves binder-owned constraint types
+before validation; the component retains arity handling, substitution, built-in
+constraint checks, failure ordering, unresolved/error constraint deferral and
+diagnostic display. Both implementations have the same service boundary.
+
+MethodConstraintServices delegates runtime-sensitive type-constraint checks to
+Compilation and its existing RuntimeSelfTypes implementation. This preserves
+neoCLR Self conformance policy without coupling the shared validator to binding
+or a particular target. The service does not replace shared SemanticFacts checks.
+
+Both core target frameworks build. The 125-case generic/function-kind baseline
+and adjacent suite pass, as do all 3,026 C# parity cases, 16 shared contracts
+against Raven and 16 separate NativeSelfContractTests cases. Shared C# contracts cover
+class/struct/notnull/new()/func constraints, callable guarantees, substituted
+constraints, first-failure evidence, arity deferral and unmapped parameters.
+Component evidence lives in `artifacts/compiler-port/method-constraints`, using
+previously ported inference helpers, result data and the completed `e342f5fec`
+Raven symbol/semantic assembly.
+
+Validation runs on modern .NET. The separate NativeSelfContractTests suite
+covers .NET rejection and neoCLR-target semantic/CLI-bridge behavior; it is not
+native neoCLR runtime execution. .NET remains the default output target.
+
 ## Recursive type-inference matching
 
 Extract and port TypeInferenceMatcher, preserving recursive inference through
