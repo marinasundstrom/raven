@@ -11,6 +11,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Macro fragment-region discovery
+
+Port `MacroFragmentRegionService` behind `MacroToolingServices`, preserving the
+existing semantic-model entry points in the C# host partial. The host owns macro
+resolution, token-context construction and expansion-cache access; the shared
+core owns capability selection, provider execution, region filtering and sorting,
+and cancellation/error behavior. Keep direct fragment-provider precedence over
+expansion metadata and return initialized empty arrays for unavailable capabilities.
+
+Shared C# contracts exercise real token contexts with injected host dependencies:
+provider precedence, null filtering and ordering, metadata fallback, unresolved
+and unsupported invocations, empty/default results, isolated failures and requested
+cancellation. The initial focused host baseline passed eight tests; the updated
+C# parity suite passes 2,625 tests and 24 adjacent host/contract tests pass.
+All 12 contracts pass against the emitted Raven implementation after correcting
+bare rethrow in compiler commit `96a091cb5`. The discovery also led to stack
+preservation fixes for suspending catch/finally paths and a metadata-context
+correction for async state-machine attributes. The existing Raven
+`ConstructedNamedTypeSymbol` cleanup rethrow now receives the same compiler fix;
+no source workaround was introduced. See the stabilization record for the 84
+focused/adjacent checks and 21 generator checks.
+
+Evidence is under `artifacts/compiler-port/macro-fragment-regions` and
+`artifacts/compiler-port/rethrow`. Full integration
+continues separately from immutable snapshot `983b1021e`, which predates this slice.
+
 ## Full integration: source enum relational-pattern correction
 
 The immutable `01ee6ded6` integration snapshot completed the required build and

@@ -1,0 +1,45 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class MacroFragmentRegionService {
+    static func GetFragmentRegions(services: MacroToolingServices, syntax: SyntaxNode, resolutionContext: SyntaxNode, cancellationToken: CancellationToken) -> ImmutableArray<MacroFragmentRegion> {
+        cancellationToken.ThrowIfCancellationRequested()
+        if !FreestandingMacroInvocation.TryCreate(syntax, out let invocation) ||
+            invocation.TokenTree is null ||
+            !invocation.TryGetMacroName(out let name) ||
+            !services.TryResolveFreestandingMacro(resolutionContext, name, out let loaded, out _) ||
+            !loaded.Descriptor.HasTokenBody {
+            return ImmutableArray<MacroFragmentRegion>.Empty
+        }
+
+        try {
+            let context = services.CreateTokenTreeContext(invocation, loaded.Macro, cancellationToken)
+            var regions = ImmutableArray<MacroFragmentRegion>.Empty
+            if let fragmentProvider: IMacroFragmentProvider = loaded.Macro {
+                regions = fragmentProvider.GetFragmentRegions(context)
+            } else if loaded.Macro is IMacroExpansionMetadataProvider {
+                regions = services.GetFreestandingMacroExpansion(syntax, cancellationToken)?.FragmentRegions ?? ImmutableArray<MacroFragmentRegion>.Empty
+            }
+            cancellationToken.ThrowIfCancellationRequested()
+            return if regions.IsDefaultOrEmpty {
+                ImmutableArray<MacroFragmentRegion>.Empty
+            } else {
+                regions
+                    .Where(static func(region) => region is not null)
+                    .OrderBy(static func(region) => region.Span.Start)
+                    .ThenBy(static func(region) => region.Span.Length)
+                    .ToImmutableArray()
+            }
+        } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+            throw
+        } catch {
+            // Tooling queries must remain available when an optional macro capability fails.
+            return ImmutableArray<MacroFragmentRegion>.Empty
+        }
+    }
+}

@@ -383,8 +383,9 @@ positions; optional names, symbols and projections retain nullable results.
 Its replacement span is body-relative, while fragment regions expose both
 body-relative and absolute authored spans. Shared C# implementations exercise
 the Raven provider interfaces and completion-record copy/value behavior. This
-ports the contracts; semantic-model-backed editor orchestration services still
-require their own translation and integration coverage.
+ports the contracts and fragment-region discovery core; remaining semantic-model
+editor orchestration services still require their own translation and integration
+coverage.
 
 ### Input snapshot lookup
 
@@ -438,3 +439,11 @@ a host adapter. Execution, category validation, diagnostics and contextualizatio
 remain shared compiler logic. Statement and namespace-member position checks use
 immutable syntax identity and position; callers need not retain a particular red
 wrapper returned by a traversal or property getter.
+
+Fragment-region discovery uses `MacroToolingServices` for freestanding resolution,
+token-context creation and cached expansion lookup. The semantic-model adapter
+retains the existing public query path. The shared C#/Raven core prefers an
+explicit fragment provider over expansion metadata, filters null entries, sorts
+by source start and length, and isolates optional-provider failures. Requested
+cancellation still propagates. This boundary does not bypass semantic-model
+caches or introduce a separate source of semantic truth.

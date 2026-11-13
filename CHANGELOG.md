@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port macro fragment-region discovery to Raven behind explicit tooling host
+  services, preserving provider precedence, ordering, failure isolation and
+  cancellation behavior.
+
 - Support bare `throw` in catch bodies, preserving the caught exception and its
   stack, including suspending async handlers and finally blocks. Reject invalid contexts with
   `RAV1029`; expose a nullable syntax/operation operand for rethrow. Keep the
