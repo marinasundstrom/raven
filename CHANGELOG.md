@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port lazy method-parameter queries and provider-backed conversion scoring to
+  Raven, preserving unavailable-provider results and avoiding eager signature
+  materialization.
+
 - Port scoped-resource disposal matching and invocation construction to Raven
   behind runtime-contract and type-lookup services, preserving ordinary .NET
   disposal and configured protocol behavior.

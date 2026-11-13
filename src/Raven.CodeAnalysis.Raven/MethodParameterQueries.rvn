@@ -1,0 +1,56 @@
+namespace Raven.CodeAnalysis
+
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Metadata.*
+
+internal static class MethodParameterQueries {
+    internal static func TryGetCount(method: MethodSymbol, out count: int) -> bool {
+        if let info: IMethodParameterInfo = method {
+            return info.TryGetParameterCount(out count)
+        }
+        count = method.Parameters.Length
+        return true
+    }
+
+    internal static func TryGetType(method: MethodSymbol, index: int, [NotNullWhen(true)] out type: TypeSymbol?) -> bool {
+        if let info: IMethodParameterInfo = method {
+            return info.TryGetParameterType(index, out type)
+        }
+        let parameters = method.Parameters
+        if index < 0 || index >= parameters.Length {
+            type = null
+            return false
+        }
+        type = parameters[index].Type
+        return type is not null
+    }
+
+    internal static func TryGetRequiredCount(method: MethodSymbol, parameterOffset: int, out requiredCount: int, out hasParams: bool) -> bool {
+        requiredCount = 0
+        hasParams = false
+        if !TryGetCount(method, out let parameterCount) || parameterOffset < 0 || parameterOffset > parameterCount {
+            return false
+        }
+        if let info: IMethodParameterInfo = method {
+            for i in parameterOffset..parameterCount {
+                if !info.TryGetParameterUsage(i, out let isOptional, out let isVariadic) {
+                    return false
+                }
+                hasParams |= isVariadic
+                if !isOptional && !isVariadic {
+                    requiredCount++
+                }
+            }
+            return true
+        }
+        let parameters = method.Parameters
+        for i in parameterOffset..parameters.Length {
+            let parameter = parameters[i]
+            hasParams |= parameter.IsVarParams
+            if !parameter.HasExplicitDefaultValue && !parameter.IsVarParams {
+                requiredCount++
+            }
+        }
+        return true
+    }
+}

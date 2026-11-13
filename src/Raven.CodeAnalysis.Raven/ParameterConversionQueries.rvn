@@ -1,0 +1,39 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Metadata.*
+
+internal static class ParameterConversionQueries {
+    internal static func TryScore(argumentType: TypeSymbol?, method: MethodSymbol, parameterIndex: int, ref score: int, out handled: bool) -> bool {
+        handled = false
+        let argument: TypeSymbol = argumentType else {
+            return false
+        }
+        if argument.TypeKind == TypeKind.Error {
+            return false
+        }
+        let classifier: IParameterConversionClassifier = method else {
+            return false
+        }
+        if !classifier.TryClassifyParameterConversion(argument, parameterIndex, out let conversion) {
+            return false
+        }
+        handled = true
+        match conversion {
+            ParameterConversionKind.Identity => {
+                score += 8
+                return true
+            }
+            ParameterConversionKind.ImplicitNumeric => {
+                score += 5
+                return true
+            }
+            ParameterConversionKind.ToObject => {
+                score += 4
+                return true
+            }
+            _ => {
+                return false
+            }
+        }
+    }
+}

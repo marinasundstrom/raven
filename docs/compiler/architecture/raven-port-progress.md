@@ -11,6 +11,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Lazy parameter-query helpers
+
+Port MethodParameterQueries and ParameterConversionQueries directly. Preserve
+provider-first count/type/usage queries without materializing Parameters when
+provider data is unavailable. Symbols without the capability retain full-symbol
+fallback, index bounds and optional/variadic counting. Conversion scoring keeps
+identity, numeric and object preferences, and distinguishes unavailable answers
+from a handled rejection without changing the caller's score on either failure.
+
+The 19 existing source/PE/provider tests pass as the focused baseline. New shared
+C# contracts use strict provider fixtures whose full signature is unavailable;
+all 2,921 C# parity tests pass, including 19 new query cases. Raven compilation
+and the same 19 C# contracts pass against the Raven component. Evidence is retained under
+`artifacts/compiler-port/parameter-queries`.
+
+The helpers consume already ported metadata capability contracts. They introduce
+no reflection, target policy or host-service dependency, and preserve the native
+provider extension points. The existing C# implementation needed no behavioral
+correction. Native neoCLR execution and full bootstrap qualification are not
+claimed by these .NET component tests.
+
 ## Scoped-resource disposal utilities
 
 Port UseDisposalUtilities after awaitable discovery. Extract UseDisposalServices
