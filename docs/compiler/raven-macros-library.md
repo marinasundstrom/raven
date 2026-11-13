@@ -499,3 +499,19 @@ both sources. Carrier selection dispatches directly to signature construction,
 avoiding partially initialized routing state. These local cleanups preserve the
 public signature-help API and do not execute macros. Native hosting must supply
 compatible resolution/construction services separately from the output target.
+
+
+### Macro-lowering syntax helpers
+
+`MacroLoweringSyntax` separates syntax-only source rewriting from semantic macro
+analysis. Both C# and Raven implementations preserve attribute recognition,
+namespace composition, generated-name reservation, type-parameter token erasure,
+string escaping, capability forwarding, target binding and contribution rewriting.
+Contributions are replaced from right to left so earlier authored spans remain
+valid; terminal `expand` contributions retain their result-building return.
+The internal contribution descriptor remains a readonly record struct.
+
+`MacroLowering` currently supplies semantic parameter and result-type analysis
+and calls these helpers. Its existing alias/carrier entry points remain available
+to compiler callers. The extraction preserves generated source; it does not
+replace the remaining semantic lowering or establish native macro execution.

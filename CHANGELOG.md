@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Extract and port macro-lowering syntax helpers to Raven, preserving generated
+  names, capability forwarders, attributes and expansion-contribution rewriting.
+  Semantic lowering remains in the maintained C# entry point for the next slice.
+
 - Port macro signature-help routing, parameter normalization and active-argument
   selection to Raven behind host contracts for macro resolution and constructed
   local parameter bindings. Preserve named arguments and generic display text.

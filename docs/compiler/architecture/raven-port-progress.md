@@ -11,6 +11,37 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Macro-lowering syntax foundation
+
+Extract `MacroLoweringSyntax` from the maintained C# lowerer and port it to Raven.
+Keep semantic declaration/parameter/result analysis in `MacroLowering`; preserve
+its alias/carrier entry points for existing compiler callers. The helper module
+owns syntax-only attribute recognition, namespace composition, generated-name
+reservation, token-based type erasure, escaping, capability forwarding, target
+binding, target-flag spelling and contribution-body rewriting. Preserve the
+readonly record-struct contribution descriptor and generated-source behavior.
+
+Validation: 17 focused baseline cases; net10.0/net11.0 core builds; 2,745 C# parity
+cases; all 36 new shared contracts against the Raven helper component; three
+end-to-end .NET macro compilation cases covering compact declarations, ordinary
+method-shaped classes and generic method-shaped classes. Shared contracts parse
+generated members/bodies and exercise terminal statements, nested expansion
+expressions, right-to-left replacement, ordinary statement preservation, attribute
+fallback, escaping round trips and collision reservation. No language-rule fix
+was required. Formatting and diff checks pass.
+
+Evidence: `artifacts/compiler-port/macro-lowering-syntax`. The standalone harness
+uses the preserved syntax reference and its bootstrap dependency; this does not
+claim complete macro-lowering parity, independent self-hosting or native neoCLR
+execution. The original full-port integration at `983b1021e` has now failed after
+67 minutes in Raven compilation. Required build and C# parity passed, but macro
+partitioning reports inaccessible internal helpers in MacroRegistry and
+MethodMacroExecutorAdapter, followed by local-consumer dependency diagnostics.
+The Raven assembly and full Raven parity were not completed. Preserve the snapshot
+and logs; investigate the apparent classification of compiler implementation
+classes as local macro providers before resuming semantic `MacroLowering` porting.
+The 17-case adjacent baseline also passes after extraction.
+
 ## Macro signature help
 
 Port `MacroSignatureHelpService` with `MacroSignatureServices` for syntax-tree
