@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Preserve whitespace before keyword-led prefix operators during normalization,
+  preventing `if !condition` from becoming macro-like `if!condition` in both compilers.
+
 - Port inference type normalization and substitution to Raven, preserving
   constraint reconstruction fallback and making failed lookup nullability explicit.
 

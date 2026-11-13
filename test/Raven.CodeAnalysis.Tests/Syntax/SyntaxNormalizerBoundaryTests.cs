@@ -21,6 +21,40 @@ public sealed class SyntaxNormalizerBoundaryTests
             SyntaxTree.ParseText(normalized).GetRoot().DescendantTokens().Select(token => token.Text));
     }
 
+    [Theory]
+    [InlineData("if !Check() { Work() }", "if !Check()")]
+    [InlineData("let value = if !Check() { 1 } else { 2 }", "if !Check()")]
+    [InlineData("while !Done() { Work() }", "while !Done()")]
+    [InlineData("func Check() -> bool { return !Other() }", "return !Other()")]
+    public void PrefixNegationStaysSeparateFromThePrecedingKeyword(string source, string expected)
+    {
+        var tree = SyntaxTree.ParseText(source);
+        Assert.Empty(tree.GetDiagnostics());
+        var normalized = new SyntaxNormalizer().Visit(tree.GetRoot()).ToFullString();
+        Assert.Contains(expected, normalized);
+        var reparsed = SyntaxTree.ParseText(normalized);
+        Assert.Empty(reparsed.GetDiagnostics());
+        Assert.Equal(tree.GetRoot().DescendantTokens().Select(token => token.Text),
+            reparsed.GetRoot().DescendantTokens().Select(token => token.Text));
+        Assert.Equal(tree.GetRoot().DescendantNodes().Select(node => node.Kind),
+            reparsed.GetRoot().DescendantNodes().Select(node => node.Kind));
+    }
+
+    [Theory]
+    [InlineData("let value = transform!()", "transform!()")]
+    [InlineData("let value = source!", "source!")]
+    public void MacroAndPostfixAdjacencyIsPreserved(string source, string expected)
+    {
+        var tree = SyntaxTree.ParseText(source);
+        Assert.Empty(tree.GetDiagnostics());
+        var normalized = new SyntaxNormalizer().Visit(tree.GetRoot()).ToFullString();
+        Assert.Contains(expected, normalized);
+        var reparsed = SyntaxTree.ParseText(normalized);
+        Assert.Empty(reparsed.GetDiagnostics());
+        Assert.Equal(tree.GetRoot().DescendantNodes().Select(node => node.Kind),
+            reparsed.GetRoot().DescendantNodes().Select(node => node.Kind));
+    }
+
     [Fact]
     public void NestedExpressionsKeepTheirTokensTogetherAndSeparateMembers()
     {

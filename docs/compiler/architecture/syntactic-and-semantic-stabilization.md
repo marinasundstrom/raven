@@ -40,6 +40,25 @@ IL](dotnet-conformance-and-divergence.md). A mismatch should remain listed there
 as a gap until it is fixed or earns an explicit Raven rationale with interop
 evidence.
 
+## Prefix negation survives normalization (2026-11-14)
+
+The inference-matcher port exposed a formatter defect: `if !condition` became
+`if!condition`. Inside a conditional expression this adjacency can trigger macro
+parsing, so formatting changed syntax rather than just whitespace. Four focused
+keyword/negation tests failed before the fix.
+
+Both C# and Raven normalizers now separate a word token from a following prefix
+operator. The rule uses the parsed operator role, preserving adjacent macro
+invocations and postfix suppression. Shared tests reparse the output and compare
+syntax/token shape for `if`, `while`, `return`, macro calls and postfix suppression.
+This is shared syntax behavior, independent of the output target; no language
+rule, grammar or macro precedence change is introduced.
+
+The five-case baseline passes. After the fix, all 11 shared normalizer contracts
+pass against Raven, all 24 adjacent normalizer tests pass, and the combined
+C# parity run passes 3,010 cases. Both compiler frameworks build. Evidence:
+`artifacts/compiler-port/normalizer-unary`.
+
 ## Discarded trailing conditionals in statement blocks (2026-11-13)
 
 The exhaustiveness evaluator port exposed a trailing `if` / `else if let`

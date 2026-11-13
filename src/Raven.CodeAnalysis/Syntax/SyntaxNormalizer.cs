@@ -519,6 +519,10 @@ public sealed class SyntaxNormalizer : SyntaxRewriter
             return true;
         }
 
+        // Keep keyword-led negation separate from adjacent macro spelling (if!()).
+        if (current.Parent is PrefixOperatorExpressionSyntax && IsWord(previous.Kind))
+            return true;
+
         if (IsOperator(previous) || IsOperator(current))
         {
             if (IsUnaryOperatorToken(previous) || IsUnaryOperatorToken(current))
