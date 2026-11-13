@@ -465,6 +465,52 @@ targets. A .NET-hosted compiler emitting neoCLR artifacts does not establish tha
 the compiler itself can run on neoCLR. A neoCLR-hosted compiler must still be able
 to produce .NET output where supported, with .NET remaining the default target.
 
+### Native-host preparation during component ports
+
+For each ported component that reaches outside shared compiler algorithms, record
+its host dependencies and retain a testable boundary. Extract a contract when a
+concrete dependency needs isolation; defer speculative framework-wide abstractions.
+The implementation sequence is:
+
+1. Inventory the component's runtime/library calls and identify which are pure
+   library dependencies versus host services or output-target policy.
+2. Preserve the .NET implementation and establish contract tests for success,
+   absence, failure, cancellation and resource disposal where applicable.
+3. Specify the missing neoCLR API or adapter, with its owner, required semantics,
+   temporary limitations and the test that will demonstrate parity. Reusable APIs
+   belong in neoCLR libraries; compiler-specific orchestration stays here.
+4. Select host implementations at build/composition boundaries. Add conditional
+   compilation only after its syntax, symbols and build behavior are specified
+   and tested. Do not infer the host from the requested compilation target.
+5. Execute the same contract cases natively before replacing a temporary adapter
+   or claiming native-host support.
+
+Use the following distinctions when designing future host contracts; these are
+outcome requirements, not a mandate to change all existing API signatures:
+
+| Outcome | Contract requirement |
+| --- | --- |
+| Expected absence | Use `Optional<T>` where absence is an ordinary outcome, such as an optional lookup. Preserve distinctions between no value and a present nullable payload where the API permits both. |
+| Expected operational failure | Use `Result<T, E>` with a structured error carrying actionable details. A failed read must not masquerade as an absent optional input. |
+| Source-program error | Preserve compiler diagnostics, locations and recovery. Invalid source is not a host failure. |
+| Cancellation | Preserve a distinct cancellation outcome and cleanup; never report it as success, absence or an ordinary source diagnostic. |
+| Internal invariant failure | Preserve defect reporting and debugging evidence. Do not catch every exception and convert it into `None` or a routine error. |
+
+Adapters may translate .NET exceptions and nulls into these outcomes, but must do
+so narrowly according to the operation's contract. Error transport must preserve
+resource lifetime, evaluation order and observable behavior. Any migration of
+shared internal signatures needs matching C#/Raven changes and parity tests while
+both implementations are maintained. The eventual frozen C# bootstrap need not
+acquire native-host adapters added after the freeze.
+
+Keep a dependency ledger with component, API, owning project, .NET behavior,
+neoCLR status, adapter/removal condition and validation evidence. Prioritize text,
+collections and deterministic metadata access before process execution, dynamic
+loading and macro/plugin hosting. An unavailable host capability must produce an
+explicit supported failure; it must not silently disable language processing.
+This ordering is a preparation plan, not a claim that those native APIs currently
+exist or that the compiler already runs on neoCLR.
+
 ## Artifact identity and build seeds
 
 An immutable build seed and a frozen development line are different things.
