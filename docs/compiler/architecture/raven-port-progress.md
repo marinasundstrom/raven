@@ -11,6 +11,36 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Method-shaped semantic macro lowering
+
+Extract and port `MacroMethodLowering`, retaining compact-declaration lowering in
+C# for the next slice. `MacroLoweringServices` supplies declared symbols through
+an ordinary SemanticModel adapter. Shared lowering retains parameter categories,
+invocation ordinals, erased generic metadata, authored defaults and capabilities,
+collision-free helper names and result normalization. The public compiler API
+and .NET default are unchanged.
+
+The shared tests found and fixed an authored-method exclusion bug in both
+implementations: compare green-node identity and position, not transient wrapper
+references. Compiling the port also exposed the nested lambda-block value bug
+recorded in the stabilization ledger and fixed separately.
+
+Validation: 56 focused pre-extraction baseline cases; net10.0/net11.0 core builds;
+2,766 shared C# parity cases; 47 shared contracts against the emitted Raven
+component (11 new method-lowering cases and 36 adjacent syntax-helper cases);
+67 focused macro tests and three .NET macro-reference integration cases covering
+method-shaped, generic method-shaped and compact declarations. Formatting and
+diff checks pass. Evidence: `artifacts/compiler-port/macro-method-lowering`.
+The isolated Raven component uses the preserved Raven syntax/symbol assembly and
+an aliased C# bootstrap dependency required by that preserved assembly; this is
+component parity, not an independently self-hosted compiler. No native execution
+or RavenDoc generation was performed.
+
+The immutable `integration-e342f5fec` snapshot passed its required build and C#
+parity stages and is still compiling the full Raven assembly. It predates this
+slice and the lambda fix; do not treat its eventual outcome as validation of
+these newer changes.
+
 ## Integration correction: constructor-injected macro adapters
 
 The `983b1021e` integration snapshot terminated with Raven compilation errors

@@ -40,6 +40,22 @@ IL](dotnet-conformance-and-divergence.md). A mismatch should remain listed there
 as a gap until it is fixed or earns an explicit Raven rationale with interop
 evidence.
 
+## Method-shaped macro member identity (2026-11-13)
+
+Shared lowering tests exposed another syntax-wrapper identity assumption. The
+method-shaped lowerer selected the authored Expand from one member enumeration
+but tried to exclude it from a subsequent enumeration using reference equality.
+Fresh wrappers retained that authored method beside the generated executor entry
+point. Compare the immutable green node and position instead, in both maintained
+C# and Raven implementations. Shared tests require exactly one public Expand in
+the generated class and preserve the authored body in its renamed helper.
+
+This changes macro host lowering, not output-target policy or syntax. No separate
+neoCLR lowering implementation needs the correction; native macro-host execution
+remains unqualified. Eleven new shared method-lowering cases pass against both
+implementations, including the failing-before duplicate-method regression. Three
+existing .NET macro-reference integration cases also pass.
+
 ## Nested block values in lambda binding (2026-11-13)
 
 The method-shaped macro lowering port exposed a shared binder defect: a
