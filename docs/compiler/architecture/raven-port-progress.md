@@ -11,6 +11,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Full integration snapshot e342f5fec (completed 2026-11-13)
+
+The immutable snapshot `e342f5fec6a8a26a8b5314849afbadf125630ded`
+completed its required build, 2,755 C# parity cases, full Raven assembly build,
+and 2,819 Raven parity cases. The Raven suite includes additional Raven-only
+coverage, so the totals differ. The Raven build reported 2,737 warnings and no
+errors; this is not a warning-free build. Logs, revision and binary build log
+are retained in `artifacts/compiler-port/integration-e342f5fec`.
+
+This is full assembly/test integration of the port at that snapshot, not full
+compiler self-hosting. It predates semantic macro lowering, exhaustiveness and
+awaitable discovery; those later slices retain their separately recorded
+component evidence and still need a newer integration snapshot. Validation
+used modern .NET and did not run native neoCLR or generate RavenDoc.
+
 ## Awaitable-pattern discovery
 
 Port AwaitablePattern and its failure enum directly, retaining lookup order,
@@ -218,9 +233,9 @@ standalone component retains the preserved Raven syntax/symbol assembly and its
 aliased C# bootstrap dependency, so this is not independent self-hosting. No
 native execution or RavenDoc generation was performed.
 
-The older immutable `integration-e342f5fec` full Raven compile remains live after
-its required build and C# parity stages passed. It predates both semantic macro
-lowering ports and does not qualify them.
+The older immutable `integration-e342f5fec` snapshot subsequently completed;
+see the integration result above. It predates both semantic macro lowering
+ports and does not qualify them.
 
 ## Method-shaped semantic macro lowering
 
@@ -248,8 +263,8 @@ component parity, not an independently self-hosted compiler. No native execution
 or RavenDoc generation was performed.
 
 The immutable `integration-e342f5fec` snapshot passed its required build and C#
-parity stages and is still compiling the full Raven assembly. It predates this
-slice and the lambda fix; do not treat its eventual outcome as validation of
+parity stages and subsequently completed the full Raven assembly and tests. It predates this
+slice and the lambda fix; do not treat its outcome as validation of
 these newer changes.
 
 ## Integration correction: constructor-injected macro adapters
