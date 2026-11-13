@@ -40,6 +40,26 @@ IL](dotnet-conformance-and-divergence.md). A mismatch should remain listed there
 as a gap until it is fixed or earns an explicit Raven rationale with interop
 evidence.
 
+## Nested block values in lambda binding (2026-11-13)
+
+The method-shaped macro lowering port exposed a shared binder defect: a
+conditional branch ending in `ordinal++` inside a lambda was bound as unit,
+producing RAV1503 instead of its integer value. FunctionExpressionBinder treated
+every block it received as a lambda body and discarded mutation-expression
+results. Restrict that statement-context handling to the actual lambda body;
+nested blocks retain ordinary expression semantics. Prefix increment has the
+same regression coverage, verifying the old versus updated values at runtime.
+
+This is a shared binding correction, independent of output representation. The
+Raven binder has not yet been ported; its eventual translation must preserve this
+distinction. Existing source-language semantics, grammar and editor highlighting
+are unchanged. Native neoCLR execution is not established by the .NET tests.
+
+Validation: 21 existing focused cases passed before the fix; both new mutation
+cases failed before it. After correction, core builds for net10.0/net11.0,
+24 increment/conditional/block cases and 2,766 C# parity cases pass. Whitespace
+formatting and diff checks pass. No RavenDoc generation was run.
+
 ## Contributed macro-token cancellation (2026-11-13)
 
 The token-information port's shared contracts found that expansion-provided token

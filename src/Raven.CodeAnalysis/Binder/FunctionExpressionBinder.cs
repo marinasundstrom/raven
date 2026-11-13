@@ -64,7 +64,10 @@ class FunctionExpressionBinder : BlockBinder
         // (including descendants) so bindings reflect the current lambda parameter scope.
         ClearCachedBoundNodes(expression);
 
-        if (expression is BlockSyntax block)
+        // Only the lambda body is a statement context. Nested block expressions
+        // must preserve their final value, including assignment and mutation values.
+        if (expression is BlockSyntax block &&
+            block.Parent is FunctionExpressionSyntax or ArrowExpressionClauseSyntax { Parent: FunctionExpressionSyntax })
             return BindBlock(block, allowReturn: true, isExpressionContext: false);
 
         return base.BindExpression(expression);

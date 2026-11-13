@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Preserve nested block-expression values inside lambdas, including prefix and
+  postfix increment results used by conditional expressions.
+
 - Keep constructor-injected macro contract implementations in ordinary runtime
   source instead of automatically moving them into the local macro partition.
   Automatic candidates need an implicit or declared parameterless constructor;
