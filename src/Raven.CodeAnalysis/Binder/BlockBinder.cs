@@ -4669,6 +4669,12 @@ partial class BlockBinder : Binder
         if (_containingSymbol is not MethodSymbol method)
             return false;
 
+        // Yield may occur only inside the trailing match, before any arm has bound.
+        // Iterator bodies yield elements; they do not implicitly return the sequence.
+        MarkIteratorFromEnclosingSyntax(matchStatement);
+        if (method.IsIterator)
+            return false;
+
         var returnType = GetReturnTargetType(method);
         if (returnType is null ||
             returnType.SpecialType is SpecialType.System_Void or SpecialType.System_Unit)

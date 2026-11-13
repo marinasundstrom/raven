@@ -40,6 +40,30 @@ IL](dotnet-conformance-and-divergence.md). A mismatch should remain listed there
 as a gap until it is fixed or earns an explicit Raven rationale with interop
 evidence.
 
+## Pattern-coverage port: iterators and record collections (2026-11-13)
+
+The nested union-pattern coverage translation exposed two shared binder defects.
+A trailing match was given the method's enumerable return type before its yield
+arms had been bound. Discover enclosing iterator syntax before deciding whether
+that match is an implicit return. Yielding arms remain statement control flow,
+with ordinary iterator element typing and execution order.
+
+A generated record copy constructor introduces another one-argument overload.
+When no common parameter type exists, collection argument contextual typing must
+also recognize collection-builder targets, not only arrays and dictionaries.
+This permits a spread collection to construct an ImmutableArray-valued record
+inside a captured local function without an authored temporary conversion.
+
+These are corrections to existing semantics, with no new syntax or highlighting
+rules. Both output targets use the shared binder; no separate neoCLR binder fix
+is needed. Runtime regression evidence is .NET-only and does not qualify native
+collection builders or iterator execution. The binder has not yet been ported to
+Raven; its fixes enable the direct Raven coverage source without workaround syntax.
+
+Validation: all three reduced runtime cases failed before the fix. Afterward,
+59 focused iterator, collection-builder and collection-inference cases pass on
+.NET 11; the compiler builds for .NET 10 and .NET 11.
+
 ## Method-shaped macro member identity (2026-11-13)
 
 Shared lowering tests exposed another syntax-wrapper identity assumption. The

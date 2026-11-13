@@ -4,6 +4,12 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Bind trailing iterator `match` statements as control flow rather than implicit
+  returns of the enumerable, including when the first `yield` is inside an arm.
+- Preserve collection-builder contextual typing for constructor arguments when
+  a generated record copy constructor is also a candidate, including spread
+  collections passed to `ImmutableArray` record properties.
+
 - Port compact macro-declaration lowering and source replacement to Raven,
   preserving parameter metadata, capabilities, expansion contributions and
   syntax-tree settings behind the shared declared-symbol service contract.

@@ -1605,7 +1605,8 @@ partial class BlockBinder
 
             if (plainType is NamedTypeSymbol namedType &&
                 (TryGetDictionaryInterfaceElementTypes(namedType, out _, out _) ||
-                 TryGetDictionaryAddSignature(namedType, out _, out _, out _)))
+                 TryGetDictionaryAddSignature(namedType, out _, out _, out _) ||
+                 TryGetCollectionBuilderInfo(namedType, out _, out _)))
             {
                 return type;
             }
