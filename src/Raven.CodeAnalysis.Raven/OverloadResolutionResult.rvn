@@ -1,0 +1,44 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+
+internal readonly struct OverloadResolutionResult {
+    init(method: MethodSymbol?) : self(method, ImmutableArray<MethodSymbol>.Empty, null, null) { }
+
+    internal init(method: MethodSymbol?, constraintFailure: TypeArgumentConstraintFailure?)
+        : self(method, ImmutableArray<MethodSymbol>.Empty, constraintFailure, null) { }
+
+    internal init(method: MethodSymbol?, constraintFailure: TypeArgumentConstraintFailure?, constraintFailureCandidate: MethodSymbol?)
+        : self(method, ImmutableArray<MethodSymbol>.Empty, constraintFailure, constraintFailureCandidate) { }
+
+    private init(method: MethodSymbol?, ambiguousCandidates: ImmutableArray<MethodSymbol>,
+        constraintFailure: TypeArgumentConstraintFailure?, constraintFailureCandidate: MethodSymbol?) : self() {
+        Method = method
+        AmbiguousCandidates = ambiguousCandidates
+        ConstraintFailure = constraintFailure
+        ConstraintFailureCandidate = constraintFailureCandidate
+    }
+
+    val Method: MethodSymbol? { get; }
+
+    val AmbiguousCandidates: ImmutableArray<MethodSymbol> { get; }
+
+    val ConstraintFailure: TypeArgumentConstraintFailure? { get; }
+
+    val ConstraintFailureCandidate: MethodSymbol? { get; }
+
+    val Success: bool => Method is not null && !IsAmbiguous
+
+    val IsAmbiguous: bool => !AmbiguousCandidates.IsDefaultOrEmpty && AmbiguousCandidates.Length > 0
+
+    static func Ambiguous(candidates: ImmutableArray<MethodSymbol>) -> OverloadResolutionResult {
+        let normalized = if candidates.IsDefault {
+            ImmutableArray<MethodSymbol>.Empty
+        } else {
+            candidates
+        }
+        return OverloadResolutionResult(null, normalized, null, null)
+    }
+}
+
+internal readonly record struct TypeArgumentConstraintFailure(TypeArgument: string, Constraint: string, TypeParameter: string, GenericName: string)

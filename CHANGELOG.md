@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port overload-resolution results and constraint-failure data to Raven, retaining
+  the result's readonly-struct shape and existing success/ambiguity semantics.
+
 - Use positional primary constructors for BoundArgument in C# and Raven, with
   matching deconstruction and immutable-copy behavior. Internal named callers
   now use the promoted member names.

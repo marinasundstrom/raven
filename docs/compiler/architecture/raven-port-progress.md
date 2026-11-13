@@ -11,6 +11,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Overload-resolution results
+
+Extract OverloadResolutionResult and TypeArgumentConstraintFailure from the C#
+resolver into their own source file and port both types directly to Raven.
+OverloadResolutionResult remains an ordinary readonly struct: the port does not
+introduce record equality, copying or deconstruction without a demonstrated need.
+TypeArgumentConstraintFailure retains its existing readonly-record contract.
+
+Shared tests preserve selected-method success, default results, normalization of
+default ambiguity arrays, candidate order/identity and optional constraint
+failure evidence. In particular, failure details do not independently redefine
+the existing Success property. The existing constraint record retains equality,
+copy and deconstruction behavior.
+
+The 106-case generic-method/extension-inference baseline passes. Both C# core
+frameworks build. All nine shared contracts run successfully against the emitted
+Raven implementation; the combined C# parity run passes 2,967 cases, with 37
+adjacent overload/named/params cases also passing. Evidence:
+`artifacts/compiler-port/overload-result`. Modern .NET is the tested host.
+These are shared resolution data contracts, without new target-specific policy;
+.NET remains the default, and no native neoCLR execution is claimed.
+
 ## BoundArgument primary constructor
 
 Replace the assignment-only constructor of the existing readonly BoundArgument
