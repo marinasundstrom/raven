@@ -11,6 +11,46 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Nested union-pattern coverage and composite bound nodes
+
+Port the finite-domain enumeration and collective pattern coverage algorithm in
+three Raven partials. Preserve Boolean/enum/tuple/union domains, recursive and
+Cartesian-product limits, short-circuiting, conservative unknown-domain answers,
+case identity and accumulation. Failed enum/case-expression lookup outputs are
+explicitly nullable with `NotNullWhen(true)` in maintained C# and Raven code.
+
+Dependency review found missing BoundCasePattern and BoundPositionalPattern nodes.
+Their Raven ports preserve fields, sequence-shape defaults, ordered designator
+traversal and visitor dispatch. Add both to the bound generator selection so the
+closed BoundPattern hierarchy declares them. Validate the whole bound family;
+external inheritance from a closed metadata base is correctly rejected by the
+compiler and is not bypassed for these ports.
+
+The feature baseline passed 373 patterns tests and the focused baseline passed
+28 coverage tests before edits. The required build with RavenDoc generation
+disabled and explicit bound-tree generation pass. All 2,804 C# parity cases pass,
+including 21 new coverage contracts and three composite-node contracts. The
+combined Raven bound-family/coverage assembly passes 29 shared C# tests: those
+24 new cases plus five closed-hierarchy/visitor cases. The component harness
+uses the preserved Raven seed for symbol and syntax dependencies, and explicitly
+aliases the newly emitted bound nodes and coverage implementation. Existing
+nullable-suppression warnings remain visible in its compile log.
+
+The direct port exposed trailing iterator-match contextual typing and record
+collection-builder constructor argument bugs. Commit `6ac38c392` fixes their
+shared binder ownership rather than changing the authored Raven algorithm.
+Three reduced runtime regressions and 56 adjacent cases pass; another 85 focused
+match, structural-union and component cases pass. See the
+[stabilization record](syntactic-and-semantic-stabilization.md#pattern-coverage-port-iterators-and-record-collections-2026-11-13).
+Evidence is retained in `artifacts/compiler-port/bound-composite-patterns`.
+Validation is .NET 11 execution with the compiler built for .NET 10 and .NET 11;
+independent self-hosting and native neoCLR execution are not established.
+
+Next dependency: MatchExhaustivenessEvaluator consumes this algorithm and needs
+only the null type and conversion classification from Compilation. Preserve
+those operations behind a narrow compiler-service contract when porting it;
+do not introduce host-runtime or output-target decisions into coverage rules.
+
 ## Compact macro lowering and source replacement
 
 Extract `MacroDeclarationLowering` in C# and port it together with the

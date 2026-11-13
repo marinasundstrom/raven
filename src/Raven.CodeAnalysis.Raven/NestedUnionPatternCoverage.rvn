@@ -1,0 +1,145 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static partial class NestedUnionPatternCoverage {
+    static func TryAreFiniteValuesCovered(type: TypeSymbol, patterns: IEnumerable<BoundPattern>, isTotalPattern: Func<TypeSymbol, BoundPattern, bool>, out areCovered: bool) -> bool {
+        if !TryEnumerateFiniteValues(type, depth: 0, out let values) {
+            areCovered = false
+            return false
+        }
+        let patternArray = patterns.ToImmutableArray()
+        areCovered = values.All(value => patternArray.Any(pattern => PatternCoversFiniteValue(type, pattern, value, isTotalPattern)))
+        return true
+    }
+
+    static func AccumulateAndRemoveCoveredCase(remaining: HashSet<UnionCaseTypeSymbol>, pattern: BoundPattern, unionSymbol: UnionSymbol,
+        patternsByCase: Dictionary<UnionCaseTypeSymbol, List<BoundCasePattern>>, isTotalPattern: Func<TypeSymbol, BoundPattern, bool>) -> unit {
+        for casePattern in EnumerateCasePatterns(pattern) {
+            let matchedCase: UnionCaseTypeSymbol = unionSymbol.DeclaredCaseTypes.FirstOrDefault(candidate => AreSameCase(candidate, casePattern.CaseSymbol)) else {
+                continue
+            }
+            var entry = patternsByCase.FirstOrDefault(pair => AreSameCase(pair.Key, matchedCase))
+            // FirstOrDefault can return a default pair with a null reference key.
+            let existingKey: UnionCaseTypeSymbol? = entry.Key
+            if existingKey is null {
+                entry = KeyValuePair<UnionCaseTypeSymbol, List<BoundCasePattern>>(matchedCase, [])
+                patternsByCase.Add(entry.Key, entry.Value)
+            }
+            entry.Value.Add(casePattern)
+            if CaseArgumentsAreCollectivelyCovered(matchedCase, entry.Value, isTotalPattern) {
+                remaining.RemoveWhere(candidate => AreSameCase(candidate, matchedCase))
+            }
+        }
+    }
+
+    private static func CaseArgumentsAreCollectivelyCovered(caseSymbol: UnionCaseTypeSymbol, patterns: IReadOnlyList<BoundCasePattern>, isTotalPattern: Func<TypeSymbol, BoundPattern, bool>) -> bool {
+        let parameters = caseSymbol.ConstructorParameters
+        if parameters.Length == 0 {
+            return true
+        }
+        if patterns.Any(pattern => ArgumentsAreTotal(parameters, pattern.Arguments, isTotalPattern)) {
+            return true
+        }
+        if FiniteArgumentCombinationsAreCovered(parameters, patterns, isTotalPattern) {
+            return true
+        }
+        // Multiple non-finite payloads remain conservative.
+        if parameters.Length != 1 {
+            return false
+        }
+        let arguments = patterns.Where(pattern => pattern.Arguments.Length == 1)
+            .SelectMany(pattern => ExpandOrPatterns(pattern.Arguments[0])).ToImmutableArray()
+        return PatternsCoverType(parameters[0].Type, arguments, isTotalPattern)
+    }
+
+    private static func FiniteArgumentCombinationsAreCovered(parameters: ImmutableArray<ParameterSymbol>, patterns: IReadOnlyList<BoundCasePattern>, isTotalPattern: Func<TypeSymbol, BoundPattern, bool>) -> bool {
+        let domains = ImmutableArray<FiniteValue>[](parameters.Length)
+        var combinationCount = 1
+        for i in 0..parameters.Length {
+            if !TryEnumerateFiniteValues(parameters[i].Type, depth: 0, out domains[i]) {
+                return false
+            }
+            if domains[i].Length == 0 || combinationCount > 256 / domains[i].Length {
+                return false
+            }
+            combinationCount *= domains[i].Length
+        }
+        let values = FiniteValue[](parameters.Length)
+        return AllCombinationsAreCovered(parameterIndex: 0)
+
+        func AllCombinationsAreCovered(parameterIndex: int) -> bool {
+            if parameterIndex == parameters.Length {
+                return patterns.Any(pattern => pattern.Arguments.Length == parameters.Length &&
+                    ArgumentsCoverValues(parameters, pattern.Arguments, values, isTotalPattern))
+            }
+            for value in domains[parameterIndex] {
+                values[parameterIndex] = value
+                if !AllCombinationsAreCovered(parameterIndex + 1) {
+                    return false
+                }
+            }
+            return true
+        }
+    }
+
+    private static func ArgumentsCoverValues(parameters: ImmutableArray<ParameterSymbol>, arguments: ImmutableArray<BoundPattern>, values: IReadOnlyList<FiniteValue>, isTotalPattern: Func<TypeSymbol, BoundPattern, bool>) -> bool {
+        for i in 0..parameters.Length {
+            if !PatternCoversFiniteValue(parameters[i].Type, arguments[i], values[i], isTotalPattern) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func PatternsCoverType(type: TypeSymbol, patterns: ImmutableArray<BoundPattern>, isTotalPattern: Func<TypeSymbol, BoundPattern, bool>) -> bool {
+        if patterns.Any(pattern => isTotalPattern(type, pattern)) {
+            return true
+        }
+        if TryEnumerateFiniteValues(type, depth: 0, out let values) {
+            return values.All(value => patterns.Any(pattern => PatternCoversFiniteValue(type, pattern, value, isTotalPattern)))
+        }
+        if UnwrapAlias(type).SpecialType == SpecialType.System_Boolean {
+            var coversTrue = false
+            var coversFalse = false
+            for pattern in patterns {
+                if !TryGetBooleanConstant(pattern, out let value) {
+                    continue
+                }
+                coversTrue |= value
+                coversFalse |= !value
+            }
+            return coversTrue && coversFalse
+        }
+        let unionSymbol: UnionSymbol = type.TryGetUnion() ?? type.TryGetUnionCase()?.Union else {
+            return false
+        }
+        if unionSymbol.DeclaredCaseTypes.IsDefaultOrEmpty {
+            return false
+        }
+        for nestedCase in unionSymbol.DeclaredCaseTypes {
+            let matchingPatterns = patterns.OfType<BoundCasePattern>()
+                .Where(pattern => AreSameUnion(pattern.CaseSymbol.Union, unionSymbol) && AreSameCase(pattern.CaseSymbol, nestedCase)).ToArray()
+            if matchingPatterns.Length == 0 || !CaseArgumentsAreCollectivelyCovered(nestedCase, matchingPatterns, isTotalPattern) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func ArgumentsAreTotal(parameters: ImmutableArray<ParameterSymbol>, arguments: ImmutableArray<BoundPattern>, isTotalPattern: Func<TypeSymbol, BoundPattern, bool>) -> bool {
+        if parameters.Length != arguments.Length {
+            return false
+        }
+        for i in 0..parameters.Length {
+            if !isTotalPattern(parameters[i].Type, arguments[i]) {
+                return false
+            }
+        }
+        return true
+    }
+}

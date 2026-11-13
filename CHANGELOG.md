@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port nested union-pattern coverage and composite case/positional bound nodes
+  to Raven, preserving finite-domain limits, collective coverage, closed bound
+  hierarchies and ordered capture traversal with shared C# parity tests.
+
 - Bind trailing iterator `match` statements as control flow rather than implicit
   returns of the enumerable, including when the first `yield` is inside an arm.
 - Preserve collection-builder contextual typing for constructor arguments when

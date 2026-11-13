@@ -1,0 +1,39 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+internal class BoundCasePattern : BoundPattern {
+    init(caseSymbol: UnionCaseTypeSymbol, tryGetMethod: MethodSymbol, arguments: ImmutableArray<BoundPattern>,
+        designator: BoundDesignator? = null, reason: BoundExpressionReason = BoundExpressionReason.None) : base(caseSymbol, reason) {
+        CaseSymbol = caseSymbol
+        TryGetMethod = tryGetMethod
+        Arguments = arguments
+        Designator = designator
+    }
+
+    val CaseSymbol: UnionCaseTypeSymbol { get; }
+
+    val TryGetMethod: MethodSymbol { get; }
+
+    val Arguments: ImmutableArray<BoundPattern> { get; }
+
+    val Designator: BoundDesignator? { get; }
+
+    override func GetDesignators() -> IEnumerable<BoundDesignator> {
+        if let designator: BoundDesignator = Designator {
+            if designator is not BoundDiscardDesignator {
+                yield designator
+            }
+        }
+        for argument in Arguments {
+            for designator in argument.GetDesignators() {
+                yield designator
+            }
+        }
+    }
+
+    override func Accept(visitor: BoundTreeVisitor) => visitor.DefaultVisit(self)
+
+    override func Accept<TResult>(visitor: BoundTreeVisitor<TResult>) -> TResult => visitor.DefaultVisit(self)
+}

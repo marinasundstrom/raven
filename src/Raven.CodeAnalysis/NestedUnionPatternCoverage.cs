@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 
 using Raven.CodeAnalysis.Symbols;
 
@@ -39,7 +40,9 @@ internal static class NestedUnionPatternCoverage
                 continue;
 
             var entry = patternsByCase.FirstOrDefault(pair => AreSameCase(pair.Key, matchedCase));
-            if (entry.Key is null)
+            // FirstOrDefault can return a default pair with a null reference key.
+            UnionCaseTypeSymbol? existingKey = entry.Key;
+            if (existingKey is null)
             {
                 entry = new KeyValuePair<UnionCaseTypeSymbol, List<BoundCasePattern>>(
                     matchedCase,
@@ -461,7 +464,7 @@ internal static class NestedUnionPatternCoverage
         }
     }
 
-    private static bool TryGetEnumField(BoundExpression? expression, out FieldSymbol field)
+    private static bool TryGetEnumField(BoundExpression? expression, [NotNullWhen(true)] out FieldSymbol? field)
     {
         switch (expression)
         {
@@ -474,7 +477,7 @@ internal static class NestedUnionPatternCoverage
             case BoundConversionExpression conversion:
                 return TryGetEnumField(conversion.Expression, out field);
             default:
-                field = null!;
+                field = null;
                 return false;
         }
     }
@@ -531,7 +534,7 @@ internal static class NestedUnionPatternCoverage
 
     public static bool TryGetParameterlessUnionCaseValue(
         BoundPattern pattern,
-        out UnionCaseTypeSymbol caseSymbol)
+        [NotNullWhen(true)] out UnionCaseTypeSymbol? caseSymbol)
     {
         if (pattern is BoundConstantPattern { Expression: { } expression } &&
             TryGetUnionCaseExpression(expression, out var unionCase) &&
@@ -541,13 +544,13 @@ internal static class NestedUnionPatternCoverage
             return true;
         }
 
-        caseSymbol = null!;
+        caseSymbol = null;
         return false;
     }
 
     private static bool TryGetUnionCaseExpression(
         BoundExpression expression,
-        out BoundUnionCaseExpression unionCase)
+        [NotNullWhen(true)] out BoundUnionCaseExpression? unionCase)
     {
         if (expression is BoundUnionCaseExpression directUnionCase)
         {
@@ -558,7 +561,7 @@ internal static class NestedUnionPatternCoverage
         if (expression is BoundConversionExpression conversion)
             return TryGetUnionCaseExpression(conversion.Expression, out unionCase);
 
-        unionCase = null!;
+        unionCase = null;
         return false;
     }
 

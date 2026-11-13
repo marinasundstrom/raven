@@ -1,0 +1,112 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static partial class NestedUnionPatternCoverage {
+    private static func TryEnumerateFiniteValues(type: TypeSymbol, depth: int, out values: ImmutableArray<FiniteValue>) -> bool {
+        if depth > 16 {
+            values = default
+            return false
+        }
+        let resolved = UnwrapAlias(type)
+        if resolved.SpecialType == SpecialType.System_Boolean {
+            values = [BooleanFiniteValue(false), BooleanFiniteValue(true)]
+            return true
+        }
+        if let enumType: NamedTypeSymbol = resolved {
+            if enumType.TypeKind == TypeKind.Enum {
+                values = enumType.GetMembers().OfType<FieldSymbol>()
+                    .Where(enumField => enumField.IsConst && SymbolEqualityComparer.Default.Equals(UnwrapAlias(enumField.Type), enumType))
+                    .Select<FieldSymbol, FiniteValue>(enumField => EnumFiniteValue(enumField)).ToImmutableArray()
+                return !values.IsDefaultOrEmpty
+            }
+        }
+        let tupleElementTypes = GetTupleElementTypes(resolved)
+        if !tupleElementTypes.IsDefaultOrEmpty {
+            let domains = ImmutableArray<FiniteValue>[](tupleElementTypes.Length)
+            var combinationCount = 1
+            for i in 0..tupleElementTypes.Length {
+                if !TryEnumerateFiniteValues(tupleElementTypes[i], depth + 1, out domains[i]) ||
+                    domains[i].Length == 0 || combinationCount > 256 / domains[i].Length {
+                    values = default
+                    return false
+                }
+                combinationCount *= domains[i].Length
+            }
+            let tupleBuilder = ImmutableArray.CreateBuilder<FiniteValue>(combinationCount)
+            let elements = FiniteValue[](tupleElementTypes.Length)
+            AddTupleCombinations(elementIndex: 0)
+            values = tupleBuilder.ToImmutable()
+            return true
+
+            func AddTupleCombinations(elementIndex: int) -> unit {
+                if elementIndex == tupleElementTypes.Length {
+                    tupleBuilder.Add(TupleFiniteValue([... elements]))
+                    return
+                }
+                for element in domains[elementIndex] {
+                    elements[elementIndex] = element
+                    AddTupleCombinations(elementIndex + 1)
+                }
+            }
+        }
+        let unionSymbol: UnionSymbol = resolved.TryGetUnion() ?? resolved.TryGetUnionCase()?.Union else {
+            values = default
+            return false
+        }
+        if unionSymbol.DeclaredCaseTypes.IsDefaultOrEmpty {
+            values = default
+            return false
+        }
+        let builder = ImmutableArray.CreateBuilder<FiniteValue>()
+        for caseSymbol in unionSymbol.DeclaredCaseTypes {
+            let parameters = caseSymbol.ConstructorParameters
+            if parameters.Length == 0 {
+                builder.Add(UnionCaseFiniteValue(caseSymbol, []))
+                continue
+            }
+            let domains = ImmutableArray<FiniteValue>[](parameters.Length)
+            var caseCombinationCount = 1
+            for i in 0..parameters.Length {
+                if !TryEnumerateFiniteValues(parameters[i].Type, depth + 1, out domains[i]) {
+                    values = default
+                    return false
+                }
+                if domains[i].Length == 0 || caseCombinationCount > (256 - builder.Count) / domains[i].Length {
+                    values = default
+                    return false
+                }
+                caseCombinationCount *= domains[i].Length
+            }
+            let arguments = FiniteValue[](parameters.Length)
+            AddCombinations(parameterIndex: 0)
+
+            func AddCombinations(parameterIndex: int) -> unit {
+                if parameterIndex == parameters.Length {
+                    builder.Add(UnionCaseFiniteValue(caseSymbol, [... arguments]))
+                    return
+                }
+                for argument in domains[parameterIndex] {
+                    arguments[parameterIndex] = argument
+                    AddCombinations(parameterIndex + 1)
+                }
+            }
+        }
+        values = builder.ToImmutable()
+        return true
+    }
+
+    private abstract record class FiniteValue { }
+
+    private record class BooleanFiniteValue(Value: bool) : FiniteValue
+
+    private record class EnumFiniteValue(Field: FieldSymbol) : FiniteValue
+
+    private record class TupleFiniteValue(Elements: ImmutableArray<FiniteValue>) : FiniteValue
+
+    private record class UnionCaseFiniteValue(CaseSymbol: UnionCaseTypeSymbol, Arguments: ImmutableArray<FiniteValue>) : FiniteValue
+}

@@ -1,0 +1,237 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static partial class NestedUnionPatternCoverage {
+    private static func PatternCoversFiniteValue(type: TypeSymbol, pattern: BoundPattern, value: FiniteValue, isTotalPattern: Func<TypeSymbol, BoundPattern, bool>) -> bool {
+        if isTotalPattern(type, pattern) {
+            return true
+        }
+        match pattern {
+            BoundGuardedPattern guarded => {
+                let guard = guarded.GuardPattern
+                return BoundNodeFacts.MatchArmGuardGuaranteesMatch(guarded.GuardExpression) &&
+                    PatternCoversFiniteValue(type, guarded.Pattern, value, isTotalPattern) &&
+                    (guard is null || PatternCoversFiniteValue(type, guard!, value, isTotalPattern))
+            }
+            BoundOrPattern either => {
+                return PatternCoversFiniteValue(type, either.Left, value, isTotalPattern) ||
+                    PatternCoversFiniteValue(type, either.Right, value, isTotalPattern)
+            }
+            BoundAndPattern both => {
+                return PatternCoversFiniteValue(type, both.Left, value, isTotalPattern) &&
+                    PatternCoversFiniteValue(type, both.Right, value, isTotalPattern)
+            }
+            BoundNotPattern negated => {
+                return !PatternCoversFiniteValue(type, negated.Pattern, value, isTotalPattern)
+            }
+            _ => { }
+        }
+        if let tupleValue: TupleFiniteValue = value {
+            if let positional: BoundPositionalPattern = pattern {
+                if positional.Elements.Length != tupleValue.Elements.Length {
+                    return false
+                }
+                let elementTypes = GetTupleElementTypes(type)
+                if elementTypes.Length != tupleValue.Elements.Length {
+                    return false
+                }
+                for i in 0..elementTypes.Length {
+                    if !PatternCoversFiniteValue(elementTypes[i], positional.Elements[i], tupleValue.Elements[i], isTotalPattern) {
+                        return false
+                    }
+                }
+                return true
+            }
+        }
+        if let booleanValue: BooleanFiniteValue = value {
+            return TryGetBooleanConstant(pattern, out let patternValue) && patternValue == booleanValue.Value
+        }
+        if let enumValue: EnumFiniteValue = value {
+            if let enumPattern: BoundConstantPattern = pattern {
+                return TryGetEnumField(enumPattern.Expression, out let patternField) && SymbolEqualityComparer.Default.Equals(patternField, enumValue.Field)
+            }
+        }
+        // A case type test covers every payload value of that case.
+        if let declaredUnionValue: UnionCaseFiniteValue = value {
+            if let declaration: BoundDeclarationPattern = pattern {
+                if let declaredCase: UnionCaseTypeSymbol = declaration.DeclaredType.TryGetUnionCase() {
+                    return AreSameCase(declaredCase, declaredUnionValue.CaseSymbol)
+                }
+            }
+            if TryGetParameterlessUnionCaseValue(pattern, out let constantCase) {
+                return declaredUnionValue.Arguments.IsEmpty && AreSameCase(constantCase!, declaredUnionValue.CaseSymbol)
+            }
+        }
+        let unionValue: UnionCaseFiniteValue = value else {
+            return false
+        }
+        let casePattern: BoundCasePattern = pattern else {
+            return false
+        }
+        if !AreSameCase(casePattern.CaseSymbol, unionValue.CaseSymbol) || casePattern.Arguments.Length != unionValue.Arguments.Length {
+            return false
+        }
+        let parameters = unionValue.CaseSymbol.ConstructorParameters
+        for i in 0..parameters.Length {
+            if !PatternCoversFiniteValue(parameters[i].Type, casePattern.Arguments[i], unionValue.Arguments[i], isTotalPattern) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func TryGetBooleanConstant(pattern: BoundPattern, out value: bool) -> bool {
+        if let constant: BoundConstantPattern = pattern {
+            if TryGetBooleanConstant(constant.Expression, out value) {
+                return true
+            }
+            if let constantValue: bool = constant.ConstantValue {
+                value = constantValue
+                return true
+            }
+        }
+        value = default
+        return false
+    }
+
+    private static func TryGetBooleanConstant(expression: BoundExpression?, out value: bool) -> bool {
+        match expression {
+            BoundLiteralExpression { Value: bool literalValue } => {
+                value = literalValue
+                return true
+            }
+            BoundConversionExpression conversion => {
+                return TryGetBooleanConstant(conversion.Expression, out value)
+            }
+            _ => {
+                value = default
+                return false
+            }
+        }
+    }
+
+    private static func TryGetEnumField(expression: BoundExpression?, [NotNullWhen(true)] out enumField: FieldSymbol?) -> bool {
+        match expression {
+            BoundFieldAccess fieldAccess when fieldAccess.Field.IsConst => {
+                enumField = fieldAccess.Field
+                return true
+            }
+            BoundMemberAccessExpression { Member: FieldSymbol memberField } when memberField.IsConst => {
+                enumField = memberField
+                return true
+            }
+            BoundConversionExpression conversion => {
+                return TryGetEnumField(conversion.Expression, out enumField)
+            }
+            _ => {
+                enumField = null
+                return false
+            }
+        }
+    }
+
+    private static func EnumerateCasePatterns(pattern: BoundPattern) -> IEnumerable<BoundCasePattern> {
+        match pattern {
+            BoundCasePattern casePattern => {
+                yield casePattern
+            }
+            BoundOrPattern either => {
+                for nested in EnumerateCasePatterns(either.Left) {
+                    yield nested
+                }
+                for nested in EnumerateCasePatterns(either.Right) {
+                    yield nested
+                }
+            }
+            _ => { }
+        }
+    }
+
+    private static func ExpandOrPatterns(pattern: BoundPattern) -> IEnumerable<BoundPattern> {
+        let either: BoundOrPattern = pattern else {
+            yield pattern
+            return
+        }
+        for nested in ExpandOrPatterns(either.Left) {
+            yield nested
+        }
+        for nested in ExpandOrPatterns(either.Right) {
+            yield nested
+        }
+    }
+
+    private static func Normalize(caseSymbol: UnionCaseTypeSymbol) -> UnionCaseTypeSymbol =>
+        caseSymbol.OriginalDefinition as UnionCaseTypeSymbol ?? caseSymbol
+
+    static func TryGetParameterlessUnionCaseValue(pattern: BoundPattern, [NotNullWhen(true)] out caseSymbol: UnionCaseTypeSymbol?) -> bool {
+        if let constant: BoundConstantPattern = pattern {
+            if let expression: BoundExpression = constant.Expression {
+                if TryGetUnionCaseExpression(expression, out let unionCase) {
+                    if let resolvedCase: UnionCaseTypeSymbol = unionCase!.CaseType.TryGetUnionCase() {
+                        if resolvedCase.ConstructorParameters.IsEmpty {
+                            caseSymbol = resolvedCase
+                            return true
+                        }
+                    }
+                }
+            }
+        }
+        caseSymbol = null
+        return false
+    }
+
+    private static func TryGetUnionCaseExpression(expression: BoundExpression, [NotNullWhen(true)] out unionCase: BoundUnionCaseExpression?) -> bool {
+        match expression {
+            BoundUnionCaseExpression direct => {
+                unionCase = direct
+                return true
+            }
+            BoundConversionExpression conversion => {
+                return TryGetUnionCaseExpression(conversion.Expression, out unionCase)
+            }
+            _ => {
+                unionCase = null
+                return false
+            }
+        }
+    }
+
+    static func AreSameCase(left: UnionCaseTypeSymbol, right: UnionCaseTypeSymbol) -> bool {
+        let normalizedLeft = Normalize(left)
+        let normalizedRight = Normalize(right)
+        return normalizedLeft.Ordinal == normalizedRight.Ordinal && AreSameUnion(normalizedLeft.Union, normalizedRight.Union)
+    }
+
+    private static func AreSameUnion(left: UnionSymbol, right: UnionSymbol) -> bool =>
+        SymbolEqualityComparer.Default.Equals(UnwrapAlias(left), UnwrapAlias(right))
+
+    private static func UnwrapAlias(type: TypeSymbol) -> TypeSymbol {
+        var current = type
+        while current.IsAlias {
+            let aliasedType: TypeSymbol = current.UnderlyingSymbol else {
+                break
+            }
+            current = aliasedType
+        }
+        return current
+    }
+
+    private static func GetTupleElementTypes(type: TypeSymbol) -> ImmutableArray<TypeSymbol> {
+        let resolved = UnwrapAlias(type)
+        if let namedTuple: NamedTypeSymbol = resolved {
+            if namedTuple.IsTupleType {
+                return namedTuple.TupleElements.Select(element => element.Type).ToImmutableArray()
+            }
+        }
+        if let tuple: TupleTypeSymbol = resolved {
+            return tuple.TupleElements.Select(element => element.Type).ToImmutableArray()
+        }
+        return []
+    }
+}
