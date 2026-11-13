@@ -1,0 +1,21 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface MacroExpansionServices : MacroResolutionServices {
+    func RecordAttachedExpansionInvocation() -> ()
+
+    func RecordFreestandingExpansionInvocation() -> ()
+
+    func CreateAttachedContext(attribute: AttributeSyntax, target: SyntaxNode, current: SyntaxNode, cancellationToken: CancellationToken) -> AttachedMacroContext
+
+    func CreateTokenTreeContext(invocation: FreestandingMacroInvocation, macro: IMacroDefinition, cancellationToken: CancellationToken) -> TokenTreeMacroContext
+
+    func CreateFreestandingContext(invocation: FreestandingMacroInvocation, cancellationToken: CancellationToken) -> FreestandingMacroContext
+
+    func ResolveMacroTypeArguments(name: TypeSyntax) -> ImmutableArray<TypeSymbol>
+
+    func RegisterGeneratedSyntaxTree(tree: SyntaxTree) -> ()
+}

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port macro expansion execution and syntax contextualization behind host services.
+  Fix statement and namespace-member recognition to use immutable syntax identity
+  and position instead of red-node reference equality, in both compiler sources.
+
 - Port macro semantic validation behind explicit resolution services, preserving
   target, carrier, body, argument and local-resolution diagnostics. Unsupported
   expression-header arguments now report their source location safely when no

@@ -1,0 +1,485 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+import System.Runtime.ExceptionServices.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class MacroExpansionService {
+    private static val s_macroReportedDiagnostic: DiagnosticDescriptor = DiagnosticDescriptor.Create("RAVM021", "Macro reported diagnostic", "", "", "Macro '{0}': {1}", "compiler", DiagnosticSeverity.Error, true)
+
+    private static val s_macroExpansionFailed: DiagnosticDescriptor = DiagnosticDescriptor.Create("RAVM020", "Macro expansion failed", "", "", "Macro '{0}' failed during expansion: {1}", "compiler", DiagnosticSeverity.Error, true)
+
+    private static val s_macroExpansionCategoryMismatch: DiagnosticDescriptor = DiagnosticDescriptor.Create("RAVM022", "Macro expansion has the wrong syntax category", "", "", "Macro '{0}' produced {1} syntax where {2} syntax is required.", "compiler", DiagnosticSeverity.Error, true)
+
+    static func ExpandAttachedMacros(services: MacroExpansionServices, targetDeclaration: SyntaxNode, diagnostics: DiagnosticBag, cancellationToken: CancellationToken = default) -> ImmutableDictionary<AttributeSyntax, MacroExpansionResult?> {
+        ArgumentNullException.ThrowIfNull(targetDeclaration)
+        let builder = ImmutableDictionary.CreateBuilder<AttributeSyntax, MacroExpansionResult?>()
+        var currentDeclaration = targetDeclaration
+        for attribute in GetAttachedMacroAttributes(targetDeclaration) {
+            cancellationToken.ThrowIfCancellationRequested()
+            services.RecordAttachedExpansionInvocation()
+            if !MacroSemanticValidator.TryResolveAttachedMacro(services, attribute, targetDeclaration, diagnostics, out let loaded) {
+                builder[attribute] = null
+                continue
+            }
+            try {
+                let context = services.CreateAttachedContext(attribute, targetDeclaration, currentDeclaration, cancellationToken)
+                if !MacroParameterBinder.ValidateArguments(loaded.Macro.Name, attribute.Name.GetLocation(), loaded.Descriptor.Parameters, context.Arguments, diagnostics) {
+                    builder[attribute] = MacroExpansionResult.Empty
+                    continue
+                }
+                var result = loaded.Executor.Expand(MacroExecutionContext(loaded.Executor, context, GetTypeArguments(services, attribute.Name), context.Arguments, diagnostics)).AttachedResult ?? throw InvalidOperationException("Macro '${loaded.Executor.Name}' returned a freestanding result for an attached invocation.")
+                result = AddReportedDiagnostics(result, context)
+                result = ContextualizeExpansionResult(targetDeclaration, result)
+                RegisterGeneratedSyntaxTrees(services, result)
+                ReportMacroDiagnostics(diagnostics, loaded.Macro.Name, attribute.Name.GetLocation(), result.MacroDiagnostics)
+                for diagnostic in result.Diagnostics {
+                    diagnostics.Report(diagnostic)
+                }
+                builder[attribute] = result
+                if let replacementDeclaration: SyntaxNode = result.ReplacementDeclaration {
+                    currentDeclaration = replacementDeclaration
+                }
+            } catch (Exception ex) {
+                let failure = UnwrapExpansionFailure(ex)
+                RethrowCancellation(failure, cancellationToken)
+                diagnostics.Report(Diagnostic.Create(s_macroExpansionFailed, attribute.Name.GetLocation(), loaded.Macro.Name, GetExpansionFailureMessage(failure)))
+                builder[attribute] = null
+            }
+        }
+        return builder.ToImmutable()
+    }
+
+    static func ExpandFreestandingMacro(services: MacroExpansionServices, expression: FreestandingMacroExpressionSyntax, diagnostics: DiagnosticBag, cancellationToken: CancellationToken = default, registerGeneratedSyntax: bool = true) -> FreestandingMacroExpansionResult? => ExpandFreestandingMacro(services, FreestandingMacroInvocation.Create(expression), diagnostics, cancellationToken, registerGeneratedSyntax)
+
+    static func ExpandFreestandingMacro(services: MacroExpansionServices, member: FreestandingMacroMemberDeclarationSyntax, diagnostics: DiagnosticBag, cancellationToken: CancellationToken = default) -> FreestandingMacroExpansionResult? => ExpandFreestandingMacro(services, FreestandingMacroInvocation.Create(member), diagnostics, cancellationToken, registerGeneratedSyntax: true)
+
+    static func ExpandFreestandingMacro(services: MacroExpansionServices, declaration: FreestandingMacroDeclarationSyntax, diagnostics: DiagnosticBag, cancellationToken: CancellationToken = default) -> FreestandingMacroExpansionResult? => ExpandFreestandingMacro(services, FreestandingMacroInvocation.Create(declaration), diagnostics, cancellationToken, registerGeneratedSyntax: true)
+
+    private static func ExpandFreestandingMacro(services: MacroExpansionServices, invocation: FreestandingMacroInvocation, diagnostics: DiagnosticBag, cancellationToken: CancellationToken, registerGeneratedSyntax: bool) -> FreestandingMacroExpansionResult? {
+        cancellationToken.ThrowIfCancellationRequested()
+        services.RecordFreestandingExpansionInvocation()
+        if !MacroSemanticValidator.TryResolveFreestandingMacro(services, invocation, diagnostics, out let loaded) {
+            return null
+        }
+        try {
+            var result = FreestandingMacroExpansionResult.Empty
+            if invocation.TokenTree is not null {
+                let context = services.CreateTokenTreeContext(invocation, loaded.Macro, cancellationToken)
+                result = ExecuteFreestanding(loaded.Executor, loaded.Descriptor, context, context.Arguments, services, invocation.Name, diagnostics)
+                result = AddReportedDiagnostics(result, context)
+                result.FileDependencies = MergeFileDependencies(result.FileDependencies, context.GetFileDependencies())
+            } else {
+                let context = services.CreateFreestandingContext(invocation, cancellationToken)
+                result = ExecuteFreestanding(loaded.Executor, loaded.Descriptor, context, context.Arguments, services, invocation.Name, diagnostics)
+                result = AddReportedDiagnostics(result, context)
+                result.FileDependencies = MergeFileDependencies(result.FileDependencies, context.GetFileDependencies())
+            }
+            result = ValidateExpansionCategory(loaded.Macro.Name, invocation, result, diagnostics)
+            result = ContextualizeExpansionResult(invocation, result)
+            result.ExpressionResultType = loaded.Descriptor.ExpressionResultType
+            if registerGeneratedSyntax {
+                RegisterGeneratedSyntaxTree(services, result.Node)
+                for member in result.Members {
+                    RegisterGeneratedSyntaxTree(services, member)
+                }
+            }
+            ReportMacroDiagnostics(diagnostics, loaded.Macro.Name, invocation.Name.GetLocation(), result.MacroDiagnostics)
+            for diagnostic in result.Diagnostics {
+                diagnostics.Report(diagnostic)
+            }
+            return result
+        } catch (Exception ex) {
+            let failure = UnwrapExpansionFailure(ex)
+            RethrowCancellation(failure, cancellationToken)
+            diagnostics.Report(Diagnostic.Create(s_macroExpansionFailed, invocation.Name.GetLocation(), loaded.Macro.Name, GetExpansionFailureMessage(failure)))
+            return null
+        }
+    }
+
+    private static func ExecuteFreestanding(executor: IMacroExecutor, descriptor: MacroDefinitionDescriptor, context: MacroContext, arguments: ImmutableArray<MacroArgument>, services: MacroExpansionServices, name: TypeSyntax, diagnostics: DiagnosticBag) -> FreestandingMacroExpansionResult {
+        let argumentsAreContextOwned = descriptor.Parameters.IsEmpty && descriptor.AcceptsArguments
+        if !argumentsAreContextOwned && !MacroParameterBinder.ValidateArguments(executor.Name, name.GetLocation(), descriptor.Parameters, arguments, diagnostics) {
+            return FreestandingMacroExpansionResult.Empty
+        }
+        return executor.Expand(MacroExecutionContext(executor, context, GetTypeArguments(services, name), arguments, diagnostics)).FreestandingResult ?? throw InvalidOperationException("Macro '${executor.Name}' returned an attached result for a freestanding invocation.")
+    }
+
+    private static func GetTypeArguments(services: MacroExpansionServices, name: TypeSyntax) -> ImmutableArray<TypeSymbol> {
+        return services.ResolveMacroTypeArguments(name)
+    }
+
+    private static func UnwrapExpansionFailure(initialException: Exception) -> Exception {
+        var exception = initialException
+        while let invocationException: TargetInvocationException = exception {
+            let inner: Exception = invocationException.InnerException else {
+                break
+            }
+            exception = inner
+        }
+        return exception
+    }
+
+    private static func MergeFileDependencies(first: ImmutableArray<MacroFileDependency>, second: ImmutableArray<MacroFileDependency>) -> ImmutableArray<MacroFileDependency> => first.AddRange(second).DistinctBy((dependency) => dependency.Path, StringComparer.OrdinalIgnoreCase).ToImmutableArray()
+
+    private static func RethrowCancellation(failure: Exception, cancellationToken: CancellationToken) -> () {
+        cancellationToken.ThrowIfCancellationRequested()
+        if failure is OperationCanceledException { CancellationToken.IsCancellationRequested : true } {
+            ExceptionDispatchInfo.Capture(failure).Throw()
+        }
+    }
+
+    private static func GetExpansionFailureMessage(exception: Exception) -> string {
+        return (if string.IsNullOrWhiteSpace(exception.Message) {
+            exception.GetType().Name
+        } else {
+            exception.Message
+        })
+    }
+
+    private static func AddReportedDiagnostics(initialResult: MacroExpansionResult, context: MacroContext) -> MacroExpansionResult {
+        var result = initialResult
+        let diagnostics = context.GetReportedDiagnostics()
+        let macroDiagnostics = context.GetReportedMacroDiagnostics()
+        if diagnostics.IsDefaultOrEmpty && macroDiagnostics.IsDefaultOrEmpty {
+            return result
+        }
+        if ReferenceEquals(result, MacroExpansionResult.Empty) {
+            result = MacroExpansionResult()
+        }
+        result.Diagnostics = Append(result.Diagnostics, diagnostics)
+        result.MacroDiagnostics = Append(result.MacroDiagnostics, macroDiagnostics)
+        return result
+    }
+
+    private static func AddReportedDiagnostics(initialResult: FreestandingMacroExpansionResult, context: MacroContext) -> FreestandingMacroExpansionResult {
+        var result = initialResult
+        let diagnostics = context.GetReportedDiagnostics()
+        let macroDiagnostics = context.GetReportedMacroDiagnostics()
+        if diagnostics.IsDefaultOrEmpty && macroDiagnostics.IsDefaultOrEmpty {
+            return result
+        }
+        if ReferenceEquals(result, FreestandingMacroExpansionResult.Empty) {
+            result = FreestandingMacroExpansionResult()
+        }
+        result.Diagnostics = Append(result.Diagnostics, diagnostics)
+        result.MacroDiagnostics = Append(result.MacroDiagnostics, macroDiagnostics)
+        return result
+    }
+
+    private static func Append<T>(existing: ImmutableArray<T>, additions: ImmutableArray<T>) -> ImmutableArray<T> => (if existing.IsDefault {
+        additions
+    } else {
+        existing.AddRange(additions)
+    })
+
+    private static func ContextualizeExpansionResult(targetDeclaration: SyntaxNode, result: MacroExpansionResult) -> MacroExpansionResult {
+        if result == MacroExpansionResult.Empty {
+            return result
+        }
+        let targetMember: MemberDeclarationSyntax = targetDeclaration else {
+            return result
+        }
+        let containingType: BaseTypeDeclarationSyntax = targetMember.Parent else {
+            return ContextualizeTopLevelReplacement(targetMember, result)
+        }
+        let containingMembers = GetContainingTypeMembers(containingType)
+        let rewrittenMembers = List<MemberDeclarationSyntax>(containingMembers.Count + result.IntroducedMembers.Length + result.PeerDeclarations.Length)
+        var introducedStartIndex = -1
+        var replacementIndex = -1
+        var peerStartIndex = -1
+        for member in containingMembers {
+            if !IsTargetMember(member, targetMember) {
+                rewrittenMembers.Add(member)
+                continue
+            }
+            introducedStartIndex = rewrittenMembers.Count
+            rewrittenMembers.AddRange(result.IntroducedMembers)
+            replacementIndex = rewrittenMembers.Count
+            rewrittenMembers.Add(result.ReplacementDeclaration as MemberDeclarationSyntax ?? targetMember)
+            peerStartIndex = rewrittenMembers.Count
+            rewrittenMembers.AddRange(result.PeerDeclarations)
+        }
+        if introducedStartIndex < 0 || replacementIndex < 0 {
+            return result
+        }
+        let rewrittenContainingType: BaseTypeDeclarationSyntax = RewriteContainingTypeMembers(containingType, SyntaxFactory.List(rewrittenMembers)) else {
+            return result
+        }
+        let contextualContainingType = (BaseTypeDeclarationSyntax)rewrittenContainingType.WithParent(containingType.Parent, containingType.Position)
+        let contextualMembers = GetContainingTypeMembers(contextualContainingType)
+        return MacroExpansionResult() {
+            ReplacementDeclaration = contextualMembers[replacementIndex],
+            IntroducedMembers = SliceMembers(contextualMembers, introducedStartIndex, result.IntroducedMembers.Length),
+            PeerDeclarations = SliceMembers(contextualMembers, peerStartIndex, result.PeerDeclarations.Length),
+            MacroDiagnostics = result.MacroDiagnostics,
+            Diagnostics = result.Diagnostics
+        }
+    }
+
+    private static func ContextualizeTopLevelReplacement(targetMember: MemberDeclarationSyntax, result: MacroExpansionResult) -> MacroExpansionResult {
+        let replacement = result.ReplacementDeclaration as MemberDeclarationSyntax
+        let contextualReplacement = (if replacement?.SyntaxTree is null && replacement is not null {
+            (MemberDeclarationSyntax)replacement!.WithParent(targetMember.Parent, targetMember.Position)
+        } else {
+            replacement
+        })
+        let containingType = contextualReplacement as BaseTypeDeclarationSyntax ?? targetMember as BaseTypeDeclarationSyntax
+        let introducedMembers = (if containingType is null {
+            result.IntroducedMembers
+        } else {
+            ContextualizeDetachedMembers(result.IntroducedMembers, containingType!, containingType!.OpenBraceToken.Span.End)
+        })
+        let peerDeclarations = ContextualizeDetachedMembers(result.PeerDeclarations, targetMember.Parent, targetMember.Position)
+        return MacroExpansionResult() {
+            ReplacementDeclaration = contextualReplacement,
+            IntroducedMembers = introducedMembers,
+            PeerDeclarations = peerDeclarations,
+            MacroDiagnostics = result.MacroDiagnostics,
+            Diagnostics = result.Diagnostics
+        }
+    }
+
+    private static func ContextualizeDetachedMembers(members: ImmutableArray<MemberDeclarationSyntax>, parent: SyntaxNode?, position: int) -> ImmutableArray<MemberDeclarationSyntax> {
+        if members.IsDefaultOrEmpty || parent is null {
+            return members
+        }
+        let builder = ImmutableArray.CreateBuilder<MemberDeclarationSyntax>(members.Length)
+        var index = 0
+        while index < members.Length {
+            let member = members[index]
+            builder.Add((if member.SyntaxTree is null {
+                (MemberDeclarationSyntax)member.WithParent(parent, position + index)
+            } else {
+                member
+            }))
+            index++
+        }
+        return builder.MoveToImmutable()
+    }
+
+    private static func IsTargetMember(candidate: MemberDeclarationSyntax, target: MemberDeclarationSyntax) -> bool {
+        if ReferenceEquals(candidate, target) {
+            return true
+        }
+        if candidate.Kind != target.Kind {
+            return false
+        }
+        if candidate.SyntaxTree is not null && target.SyntaxTree is not null && ReferenceEquals(candidate.SyntaxTree, target.SyntaxTree) && candidate.Span == target.Span {
+            return true
+        }
+        return candidate.Position == target.Position && candidate.FullSpan == target.FullSpan && string.Equals(candidate.ToFullString(), target.ToFullString(), StringComparison.Ordinal)
+    }
+
+    private static func SliceMembers(members: SyntaxList<MemberDeclarationSyntax>, startIndex: int, count: int) -> ImmutableArray<MemberDeclarationSyntax> {
+        if count <= 0 || startIndex < 0 {
+            return ImmutableArray<MemberDeclarationSyntax>.Empty
+        }
+        let builder = ImmutableArray.CreateBuilder<MemberDeclarationSyntax>(count)
+        var i = 0
+        while i < count {
+            builder.Add(members[startIndex + i])
+            i++
+        }
+        return builder.ToImmutable()
+    }
+
+    private static func RewriteContainingTypeMembers(containingType: BaseTypeDeclarationSyntax, members: SyntaxList<MemberDeclarationSyntax>) -> BaseTypeDeclarationSyntax? {
+        return containingType match {
+            ClassDeclarationSyntax classDeclaration => classDeclaration.WithMembers(members)
+            StructDeclarationSyntax structDeclaration => structDeclaration.WithMembers(members)
+            RecordDeclarationSyntax recordDeclaration => recordDeclaration.WithMembers(members)
+            InterfaceDeclarationSyntax interfaceDeclaration => interfaceDeclaration.WithMembers(members)
+            UnionDeclarationSyntax unionDeclaration => unionDeclaration.WithMembers(members)
+            _ => null
+        }
+    }
+
+    private static func GetContainingTypeMembers(containingType: BaseTypeDeclarationSyntax) -> SyntaxList<MemberDeclarationSyntax> => containingType match {
+        TypeDeclarationSyntax typeDeclaration => typeDeclaration.Members
+        UnionDeclarationSyntax unionDeclaration => unionDeclaration.Members
+        _ => default
+    }
+
+    private static func RegisterGeneratedSyntaxTrees(services: MacroExpansionServices, result: MacroExpansionResult) -> () {
+        RegisterSyntaxTree(services, result.ReplacementDeclaration)
+        for member in result.IntroducedMembers {
+            RegisterSyntaxTree(services, member)
+        }
+        for declaration in result.PeerDeclarations {
+            RegisterSyntaxTree(services, declaration)
+        }
+    }
+
+    private static func ContextualizeExpansionResult(invocation: FreestandingMacroInvocation, result: FreestandingMacroExpansionResult) -> FreestandingMacroExpansionResult {
+        if result.HasMemberExpansion {
+            let memberParent = GetMemberExpansionParent(invocation) ?? invocation.Syntax.Parent
+            let memberPosition = GetMemberExpansionPosition(invocation)
+            let members = result.Members.Select((member) => (MemberDeclarationSyntax)MacroSyntaxOrigin.MarkGeneratedSyntaxHidden(member, invocation.Syntax).WithParent(memberParent, memberPosition)).ToImmutableArray()
+            return CopyExpansionMetadata(result, FreestandingMacroExpansionResult() {
+                Members = members
+            })
+        }
+        if result.Node is null {
+            return result
+        }
+        let expansionNode = MacroSyntaxOrigin.MarkGeneratedSyntaxHidden(result.Node!, invocation.Syntax)
+        let isStatementPosition = invocation.Syntax is FreestandingMacroExpressionSyntax expression && IsStatementPosition(expression)
+        let isMemberResult = result.Node is MemberDeclarationSyntax
+        let parent = (if isMemberResult {
+            GetMemberExpansionParent(invocation) ?? invocation.Syntax.Parent
+        } else {
+            (if isStatementPosition {
+                invocation.Syntax.Parent?.Parent
+            } else {
+                invocation.Syntax.Parent
+            })
+        })
+        let position = (if isMemberResult {
+            GetMemberExpansionPosition(invocation)
+        } else {
+            (if isStatementPosition {
+                invocation.Syntax.Parent?.Position ?? invocation.Syntax.Position
+            } else {
+                invocation.Syntax.Position
+            })
+        })
+        let contextualNode = expansionNode.WithParent(parent, position)
+        return CopyExpansionMetadata(result, FreestandingMacroExpansionResult() {
+            Node = contextualNode
+        })
+    }
+
+    private static func ValidateExpansionCategory(macroName: string, invocation: FreestandingMacroInvocation, result: FreestandingMacroExpansionResult, diagnostics: DiagnosticBag) -> FreestandingMacroExpansionResult {
+        if invocation.Syntax is FreestandingMacroMemberDeclarationSyntax or FreestandingMacroDeclarationSyntax {
+            if result.HasMemberExpansion || result.Node is null or MemberDeclarationSyntax {
+                return result
+            }
+            diagnostics.Report(Diagnostic.Create(s_macroExpansionCategoryMismatch, invocation.Name.GetLocation(), macroName, DescribeExpansionCategory(result.Node!), "member"))
+            return WithoutExpansion(result)
+        }
+        let macroExpression = (FreestandingMacroExpressionSyntax)invocation.Syntax
+        if result.HasMemberExpansion {
+            if IsNamespaceMemberPosition(macroExpression) {
+                return result
+            }
+            diagnostics.Report(Diagnostic.Create(s_macroExpansionCategoryMismatch, macroExpression.Name.GetLocation(), macroName, "member-list", (if IsStatementPosition(macroExpression) {
+                "statement"
+            } else {
+                "expression"
+            })))
+            return WithoutExpansion(result)
+        }
+        if result.Node is null {
+            return result
+        }
+        if IsNamespaceMemberPosition(macroExpression) && result.Node is MemberDeclarationSyntax {
+            return result
+        }
+        let requiresStatement = IsStatementPosition(macroExpression)
+        let valid = (if requiresStatement {
+            result.Node is StatementSyntax
+        } else {
+            result.Node is ExpressionSyntax
+        })
+        if valid {
+            return result
+        }
+        diagnostics.Report(Diagnostic.Create(s_macroExpansionCategoryMismatch, macroExpression.Name.GetLocation(), macroName, (if result.Node is StatementSyntax {
+            "statement"
+        } else {
+            "non-expression"
+        }), (if requiresStatement {
+            "statement"
+        } else {
+            "expression"
+        })))
+        return WithoutExpansion(result)
+    }
+
+    private static func DescribeExpansionCategory(node: SyntaxNode) -> string => node match {
+        ExpressionSyntax => "expression"
+        StatementSyntax => "statement"
+        MemberDeclarationSyntax => "member"
+        _ => "incompatible"
+    }
+
+    private static func CopyExpansionMetadata(source: FreestandingMacroExpansionResult, destination: FreestandingMacroExpansionResult) -> FreestandingMacroExpansionResult {
+        destination.MacroDiagnostics = source.MacroDiagnostics
+        destination.Diagnostics = source.Diagnostics
+        destination.FragmentRegions = source.FragmentRegions
+        destination.TokenInfos = source.TokenInfos
+        destination.FileDependencies = source.FileDependencies
+        destination.ExpressionResultType = source.ExpressionResultType
+        return destination
+    }
+
+    private static func WithoutExpansion(result: FreestandingMacroExpansionResult) -> FreestandingMacroExpansionResult => FreestandingMacroExpansionResult() {
+        Diagnostics = result.Diagnostics,
+        MacroDiagnostics = result.MacroDiagnostics,
+        FragmentRegions = result.FragmentRegions,
+        TokenInfos = result.TokenInfos,
+        FileDependencies = result.FileDependencies,
+        ExpressionResultType = result.ExpressionResultType
+    }
+
+    private static func IsStatementPosition(expression: FreestandingMacroExpressionSyntax) -> bool => expression.TokenTree is not null && expression.Parent is ExpressionStatementSyntax statement && IsStatementExpression(statement, expression)
+
+    private static func IsStatementExpression(statement: ExpressionStatementSyntax, expression: FreestandingMacroExpressionSyntax) -> bool {
+        // Red-node views are not interned; preserve immutable syntax identity and position.
+        let candidate = statement.Expression
+        return ReferenceEquals(candidate.Green, expression.Green) && candidate.Position == expression.Position
+    }
+
+    private static func IsNamespaceMemberPosition(expression: FreestandingMacroExpressionSyntax) -> bool => GetNamespaceMemberCarrier(expression) is not null
+
+    private static func GetNamespaceMemberCarrier(expression: FreestandingMacroExpressionSyntax) -> GlobalStatementSyntax? => (if expression.Parent is ExpressionStatementSyntax statement && IsStatementExpression(statement, expression) && statement.Parent is GlobalStatementSyntax globalStatement && globalStatement.Parent is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax {
+        globalStatement
+    } else {
+        null
+    })
+
+    private static func GetMemberExpansionParent(invocation: FreestandingMacroInvocation) -> SyntaxNode? => invocation.Syntax match {
+        FreestandingMacroMemberDeclarationSyntax member => member.Parent
+        FreestandingMacroDeclarationSyntax declaration => declaration.Parent
+        FreestandingMacroExpressionSyntax expression => GetNamespaceMemberCarrier(expression)?.Parent
+        _ => null
+    }
+
+    private static func GetMemberExpansionPosition(invocation: FreestandingMacroInvocation) -> int => (if invocation.Syntax is FreestandingMacroExpressionSyntax expression && GetNamespaceMemberCarrier(expression) is { } globalStatement {
+        globalStatement.Position
+    } else {
+        invocation.Syntax.Position
+    })
+
+    private static func ReportMacroDiagnostics(diagnostics: DiagnosticBag, macroName: string, fallbackLocation: Location, macroDiagnostics: ImmutableArray<MacroExpansionDiagnostic>) -> () {
+        for macroDiagnostic in macroDiagnostics {
+            let location = macroDiagnostic.Location ?? fallbackLocation
+            let message = (if macroDiagnostic.Code is { Length : > 0 } {
+                "${macroDiagnostic.Code}: ${macroDiagnostic.Message}"
+            } else {
+                macroDiagnostic.Message
+            })
+            diagnostics.Report(Diagnostic.Create(s_macroReportedDiagnostic, location, macroDiagnostic.Severity, macroName, message))
+        }
+    }
+
+    private static func RegisterSyntaxTree(services: MacroExpansionServices, node: SyntaxNode?) -> () {
+        let syntaxTree: SyntaxTree = node?.SyntaxTree else {
+            return
+        }
+        services.RegisterGeneratedSyntaxTree(syntaxTree)
+    }
+
+    private static func RegisterGeneratedSyntaxTree(services: MacroExpansionServices, node: SyntaxNode?) -> () {
+        RegisterSyntaxTree(services, node)
+    }
+
+    private static func GetAttachedMacroAttributes(targetDeclaration: SyntaxNode) -> IEnumerable<AttributeSyntax> => targetDeclaration.ChildNodes().OfType<AttributeListSyntax>().SelectMany((list) => list.Attributes).Where((attribute) => attribute.IsMacroAttribute())
+}

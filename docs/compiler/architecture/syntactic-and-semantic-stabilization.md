@@ -40,6 +40,17 @@ IL](dotnet-conformance-and-divergence.md). A mismatch should remain listed there
 as a gap until it is fixed or earns an explicit Raven rationale with interop
 evidence.
 
+## Macro statement-position identity (2026-11-13)
+
+Expansion incorrectly compared red-node object references when checking whether
+a freestanding macro occupied a statement or namespace-member position. Syntax
+traversal and parent-property access can produce different wrappers for the same
+green node and position. Shared expansion tests reproduced rejection of a valid
+statement expansion as `RAVM022` in the C# reference. Compare immutable syntax
+identity and position in both implementations; do not require red-node interning.
+The same correction applies to namespace-member carrier recognition. Tests also
+retain rejection of actual expression/statement category mismatches.
+
 ## Macro argument diagnostic recovery (2026-11-13)
 
 The ported validator contract exposed an unsafe assumption in both sources:

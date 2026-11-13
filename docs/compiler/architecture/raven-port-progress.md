@@ -11,6 +11,45 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Macro expansion execution and contextualization
+
+Port the full `MacroExpansionService` core, including attached replacement
+chaining, freestanding/token-body execution, parameter validation, reported
+errors, cancellation, file-dependency merging, syntax-category validation,
+member ordering and generated-syntax contextualization. `MacroExpansionServices`
+extends resolution with context creation, type-argument resolution,
+instrumentation and generated-tree registration. Existing C# entry points remain
+in `MacroExpansionService.SemanticModel.cs`, backed by real compilation and
+semantic-model services; no substitute semantic model is introduced.
+
+Shared contracts discovered that red-node reference identity is not a valid
+statement-position test: traversal and property access can return different
+wrappers for the same immutable syntax. Both sources now compare green identity
+and position, preserving valid statement and namespace-member expansion.
+Raven's required local initializer is accommodated with the existing empty-result
+sentinel in both sources; both execution branches replace it before use.
+
+The shared tests cover execution context selection, registration control,
+replacement chaining and sibling order, result categories and metadata,
+diagnostic locations, failure unwrapping, cancellation identity, unresolved
+invocations and empty-result immutability. Evidence is under
+`artifacts/compiler-port/macro-expansion/`. Validation passes 14 shared contracts
+against Raven, 2,608 C# parity tests, 207 adjacent macro tests and 24 macro runtime
+tests. Core builds pass for net10.0 and net11.0. Component and runtime tests
+execute on modern .NET; they do not qualify a native neoCLR macro host.
+
+## Full integration checkpoint: snapshot `01ee6ded6`
+
+The immutable full-source integration run completed unsuccessfully after reaching
+emission of `TupleStorageLayout.Describe`. A relational pattern on the source
+`SpecialType` enum enters `EmitCompare`, which calls `GetProperty` on
+`Comparer<T>` while `T` is an unbaked source type. Reflection throws
+`NotSupportedException` from `TypeBuilderInstantiation.GetPropertyImpl`.
+The required build and C# parity stages passed; full Raven parity did not run.
+The snapshot predates the subsequent macro slices. Preserve its logs and reduce
+the source-enum comparison failure before launching a replacement integration
+run. Evidence: `artifacts/compiler-port/integration-01ee6ded6/`.
+
 ## Macro semantic validation
 
 Port `MacroSemanticValidator` and its narrow `MacroResolutionServices` contract.

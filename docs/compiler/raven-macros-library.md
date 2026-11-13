@@ -430,3 +430,11 @@ semantics. Validation preserves authored context, generic arity and the existing
 carrier/body/target rules. Argument rejection uses a parenthesized argument-list
 location when present, otherwise the expression-header argument location, with
 the invocation as a recovery fallback.
+
+Expansion uses the internal `MacroExpansionServices` host contract for context
+creation, type arguments, instrumentation and generated-tree registration. The
+existing compilation/semantic-model entry points retain their behavior through
+a host adapter. Execution, category validation, diagnostics and contextualization
+remain shared compiler logic. Statement and namespace-member position checks use
+immutable syntax identity and position; callers need not retain a particular red
+wrapper returned by a traversal or property getter.

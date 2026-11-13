@@ -10,7 +10,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Macros;
 
-internal static class MacroExpansionService
+internal static partial class MacroExpansionService
 {
     private static readonly DiagnosticDescriptor s_macroReportedDiagnostic = DiagnosticDescriptor.Create(
         "RAVM021",
@@ -43,8 +43,7 @@ internal static class MacroExpansionService
         true);
 
     public static ImmutableDictionary<AttributeSyntax, MacroExpansionResult?> ExpandAttachedMacros(
-        Compilation compilation,
-        SemanticModel semanticModel,
+        MacroExpansionServices services,
         SyntaxNode targetDeclaration,
         DiagnosticBag diagnostics,
         CancellationToken cancellationToken = default)
@@ -57,9 +56,9 @@ internal static class MacroExpansionService
         foreach (var attribute in GetAttachedMacroAttributes(targetDeclaration))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            compilation.PerformanceInstrumentation.Macros.RecordAttachedExpansionInvocation();
+            services.RecordAttachedExpansionInvocation();
 
-            if (!MacroSemanticValidator.TryResolveAttachedMacro(compilation, attribute, targetDeclaration, diagnostics, out var loaded))
+            if (!MacroSemanticValidator.TryResolveAttachedMacro(services, attribute, targetDeclaration, diagnostics, out var loaded))
             {
                 builder[attribute] = null;
                 continue;
@@ -67,9 +66,7 @@ internal static class MacroExpansionService
 
             try
             {
-                var context = new AttachedMacroContext(
-                    compilation,
-                    semanticModel,
+                var context = services.CreateAttachedContext(
                     attribute,
                     targetDeclaration,
                     currentDeclaration,
@@ -88,14 +85,14 @@ internal static class MacroExpansionService
                 var result = loaded.Executor.Expand(new MacroExecutionContext(
                         loaded.Executor,
                         context,
-                        GetTypeArguments(semanticModel, attribute.Name),
+                        GetTypeArguments(services, attribute.Name),
                         context.Arguments,
                         diagnostics))
                     .AttachedResult ?? throw new InvalidOperationException(
                         $"Macro '{loaded.Executor.Name}' returned a freestanding result for an attached invocation.");
                 result = AddReportedDiagnostics(result, context);
                 result = ContextualizeExpansionResult(targetDeclaration, result);
-                RegisterGeneratedSyntaxTrees(compilation, semanticModel, result);
+                RegisterGeneratedSyntaxTrees(services, result);
 
                 ReportMacroDiagnostics(diagnostics, loaded.Macro.Name, attribute.Name.GetLocation(), result.MacroDiagnostics);
 
@@ -124,70 +121,61 @@ internal static class MacroExpansionService
     }
 
     public static FreestandingMacroExpansionResult? ExpandFreestandingMacro(
-        Compilation compilation,
-        SemanticModel semanticModel,
+        MacroExpansionServices services,
         FreestandingMacroExpressionSyntax expression,
         DiagnosticBag diagnostics,
         CancellationToken cancellationToken = default,
         bool registerGeneratedSyntax = true)
         => ExpandFreestandingMacro(
-            compilation,
-            semanticModel,
+            services,
             FreestandingMacroInvocation.Create(expression),
             diagnostics,
             cancellationToken,
             registerGeneratedSyntax);
 
     public static FreestandingMacroExpansionResult? ExpandFreestandingMacro(
-        Compilation compilation,
-        SemanticModel semanticModel,
+        MacroExpansionServices services,
         FreestandingMacroMemberDeclarationSyntax member,
         DiagnosticBag diagnostics,
         CancellationToken cancellationToken = default)
         => ExpandFreestandingMacro(
-            compilation,
-            semanticModel,
+            services,
             FreestandingMacroInvocation.Create(member),
             diagnostics,
             cancellationToken,
             registerGeneratedSyntax: true);
 
     public static FreestandingMacroExpansionResult? ExpandFreestandingMacro(
-        Compilation compilation,
-        SemanticModel semanticModel,
+        MacroExpansionServices services,
         FreestandingMacroDeclarationSyntax declaration,
         DiagnosticBag diagnostics,
         CancellationToken cancellationToken = default)
         => ExpandFreestandingMacro(
-            compilation,
-            semanticModel,
+            services,
             FreestandingMacroInvocation.Create(declaration),
             diagnostics,
             cancellationToken,
             registerGeneratedSyntax: true);
 
     private static FreestandingMacroExpansionResult? ExpandFreestandingMacro(
-        Compilation compilation,
-        SemanticModel semanticModel,
+        MacroExpansionServices services,
         FreestandingMacroInvocation invocation,
         DiagnosticBag diagnostics,
         CancellationToken cancellationToken,
         bool registerGeneratedSyntax)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        compilation.PerformanceInstrumentation.Macros.RecordFreestandingExpansionInvocation();
+        services.RecordFreestandingExpansionInvocation();
 
-        if (!MacroSemanticValidator.TryResolveFreestandingMacro(compilation, invocation, diagnostics, out var loaded))
+        if (!MacroSemanticValidator.TryResolveFreestandingMacro(services, invocation, diagnostics, out var loaded))
             return null;
 
         try
         {
-            FreestandingMacroExpansionResult result;
+            var result = FreestandingMacroExpansionResult.Empty;
             if (invocation.TokenTree is not null)
             {
-                var context = new TokenTreeMacroContext(
-                    compilation,
-                    semanticModel,
+                var context = services.CreateTokenTreeContext(
                     invocation,
                     loaded.Macro,
                     cancellationToken);
@@ -196,7 +184,7 @@ internal static class MacroExpansionService
                     loaded.Descriptor,
                     context,
                     context.Arguments,
-                    semanticModel,
+                    services,
                     invocation.Name,
                     diagnostics);
                 result = AddReportedDiagnostics(result, context);
@@ -206,9 +194,7 @@ internal static class MacroExpansionService
             }
             else
             {
-                var context = new FreestandingMacroContext(
-                    compilation,
-                    semanticModel,
+                var context = services.CreateFreestandingContext(
                     invocation,
                     cancellationToken);
                 result = ExecuteFreestanding(
@@ -216,7 +202,7 @@ internal static class MacroExpansionService
                     loaded.Descriptor,
                     context,
                     context.Arguments,
-                    semanticModel,
+                    services,
                     invocation.Name,
                     diagnostics);
                 result = AddReportedDiagnostics(result, context);
@@ -230,9 +216,9 @@ internal static class MacroExpansionService
             result.ExpressionResultType = loaded.Descriptor.ExpressionResultType;
             if (registerGeneratedSyntax)
             {
-                RegisterGeneratedSyntaxTree(compilation, semanticModel, result.Node);
+                RegisterGeneratedSyntaxTree(services, result.Node);
                 foreach (var member in result.Members)
-                    RegisterGeneratedSyntaxTree(compilation, semanticModel, member);
+                    RegisterGeneratedSyntaxTree(services, member);
             }
 
             ReportMacroDiagnostics(diagnostics, loaded.Macro.Name, invocation.Name.GetLocation(), result.MacroDiagnostics);
@@ -260,7 +246,7 @@ internal static class MacroExpansionService
         MacroDefinitionDescriptor descriptor,
         MacroContext context,
         ImmutableArray<MacroArgument> arguments,
-        SemanticModel semanticModel,
+        MacroExpansionServices services,
         TypeSyntax name,
         DiagnosticBag diagnostics)
     {
@@ -278,7 +264,7 @@ internal static class MacroExpansionService
         return executor.Expand(new MacroExecutionContext(
                 executor,
                 context,
-                GetTypeArguments(semanticModel, name),
+                GetTypeArguments(services, name),
                 arguments,
                 diagnostics))
             .FreestandingResult ?? throw new InvalidOperationException(
@@ -286,10 +272,10 @@ internal static class MacroExpansionService
     }
 
     private static ImmutableArray<TypeSymbol> GetTypeArguments(
-        SemanticModel semanticModel,
+        MacroExpansionServices services,
         TypeSyntax name)
     {
-        return semanticModel.ResolveMacroTypeArguments(name);
+        return services.ResolveMacroTypeArguments(name);
     }
 
     private static Exception UnwrapExpansionFailure(Exception exception)
@@ -537,17 +523,16 @@ internal static class MacroExpansionService
         };
 
     private static void RegisterGeneratedSyntaxTrees(
-        Compilation compilation,
-        SemanticModel semanticModel,
+        MacroExpansionServices services,
         MacroExpansionResult result)
     {
-        RegisterSyntaxTree(compilation, semanticModel, result.ReplacementDeclaration);
+        RegisterSyntaxTree(services, result.ReplacementDeclaration);
 
         foreach (var member in result.IntroducedMembers)
-            RegisterSyntaxTree(compilation, semanticModel, member);
+            RegisterSyntaxTree(services, member);
 
         foreach (var declaration in result.PeerDeclarations)
-            RegisterSyntaxTree(compilation, semanticModel, declaration);
+            RegisterSyntaxTree(services, declaration);
     }
 
     private static FreestandingMacroExpansionResult ContextualizeExpansionResult(
@@ -692,7 +677,15 @@ internal static class MacroExpansionService
     private static bool IsStatementPosition(FreestandingMacroExpressionSyntax expression)
         => expression.TokenTree is not null &&
            expression.Parent is ExpressionStatementSyntax statement &&
-           ReferenceEquals(statement.Expression, expression);
+           IsStatementExpression(statement, expression);
+
+    private static bool IsStatementExpression(ExpressionStatementSyntax statement, FreestandingMacroExpressionSyntax expression)
+    {
+        // Red-node views are not interned. Compare the immutable syntax identity
+        // and position rather than the wrapper returned by traversal or a getter.
+        var candidate = statement.Expression;
+        return ReferenceEquals(candidate.Green, expression.Green) && candidate.Position == expression.Position;
+    }
 
     private static bool IsNamespaceMemberPosition(FreestandingMacroExpressionSyntax expression)
         => GetNamespaceMemberCarrier(expression) is not null;
@@ -700,7 +693,7 @@ internal static class MacroExpansionService
     private static GlobalStatementSyntax? GetNamespaceMemberCarrier(
         FreestandingMacroExpressionSyntax expression)
         => expression.Parent is ExpressionStatementSyntax statement &&
-           ReferenceEquals(statement.Expression, expression) &&
+           IsStatementExpression(statement, expression) &&
            statement.Parent is GlobalStatementSyntax globalStatement &&
            globalStatement.Parent is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax
             ? globalStatement
@@ -744,22 +737,20 @@ internal static class MacroExpansionService
     }
 
     private static void RegisterSyntaxTree(
-        Compilation compilation,
-        SemanticModel semanticModel,
+        MacroExpansionServices services,
         SyntaxNode? node)
     {
         if (node?.SyntaxTree is not { } syntaxTree)
             return;
 
-        compilation.RegisterGeneratedSyntaxTree(syntaxTree, semanticModel);
+        services.RegisterGeneratedSyntaxTree(syntaxTree);
     }
 
     private static void RegisterGeneratedSyntaxTree(
-        Compilation compilation,
-        SemanticModel semanticModel,
+        MacroExpansionServices services,
         SyntaxNode? node)
     {
-        RegisterSyntaxTree(compilation, semanticModel, node);
+        RegisterSyntaxTree(services, node);
     }
 
     private static IEnumerable<AttributeSyntax> GetAttachedMacroAttributes(SyntaxNode targetDeclaration)
