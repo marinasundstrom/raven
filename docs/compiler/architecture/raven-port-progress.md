@@ -11,6 +11,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Overload argument mapping
+
+Extract OverloadArgumentMapper from OverloadResolver, retaining forwarding
+entry points for existing consumers. Port the same placement algorithm without
+conversion or binder dependencies: case-insensitive argument labels, named/
+positional order restrictions, extension-receiver exclusion, optional slots,
+variadic collection and spread markers. Conversion classification still decides
+normal versus expanded collector form after mapping.
+
+Port BoundArgument as a readonly record struct in both implementations. Preserve
+its constructor and stored expression/syntax identities; annotate its derived
+Type property as nullable, matching BoundExpression.Type. Record equality and
+hashing retain field-value semantics while exposing the conventional operators.
+This data object does not change the generated bound visitor/node model.
+
+The pre-change baseline passes 28 named/params/nullable-overload tests. Both
+compiler core target frameworks build. All 2,957 C# parity cases and 15 shared
+contracts against the emitted Raven mapper pass. All 28 adjacent post-change
+cases pass. Evidence: `artifacts/compiler-port/argument-mapping`.
+
+This is shared argument placement for both output targets and has no host-service
+or runtime-encoding dependency. .NET remains the default. The component harness
+uses the preserved Raven bound-expression/symbol assembly; native execution and
+complete self-hosting are not claimed. Overload resolution's inference,
+conversion comparison and binder interactions remain later slices.
+
 ## Overload-resolution logging
 
 Port all overload log enums, readonly record structs, the log-entry record class

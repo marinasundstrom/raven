@@ -3,8 +3,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-// NOTE: For potential future use
-internal readonly struct BoundArgument
+internal readonly record struct BoundArgument
 {
     public BoundArgument(BoundExpression expression, RefKind refKind, string? name, SyntaxNode? syntax = null, bool isSpread = false) : this()
     {
@@ -22,5 +21,5 @@ internal readonly struct BoundArgument
     public BoundExpression Expression { get; }
     public SyntaxNode? Syntax { get; }
     public bool IsSpread { get; }
-    public TypeSymbol Type => Expression.Type;
+    public TypeSymbol? Type => Expression.Type;
 }

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Extract and port overload argument mapping to Raven, preserving named,
+  optional, extension-receiver and variadic placement. Give BoundArgument
+  explicit readonly record-struct value semantics in both implementations.
+
 - Port overload-resolution log records and the text logger to Raven, preserving
   diagnostic formatting, synchronized writes and explicit writer ownership.
 

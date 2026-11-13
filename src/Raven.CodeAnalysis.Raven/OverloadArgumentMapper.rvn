@@ -1,0 +1,113 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+// Argument placement is independent of conversion classification and binding.
+internal static class OverloadArgumentMapper {
+    internal static func TryMapArguments(parameters: ImmutableArray<ParameterSymbol>, arguments: IReadOnlyList<BoundArgument>,
+        treatAsExtension: bool, out orderedArguments: BoundArgument?[]) -> bool {
+        return TryMapArguments(parameters, arguments, treatAsExtension, out orderedArguments, out _, out _)
+    }
+
+    internal static func TryMapArguments(parameters: ImmutableArray<ParameterSymbol>, arguments: IReadOnlyList<BoundArgument>,
+        treatAsExtension: bool, out orderedArguments: BoundArgument?[], out paramsArguments: BoundArgument[], out paramsParameterIndex: int) -> bool {
+        orderedArguments = BoundArgument?[](parameters.Length)
+        paramsArguments = Array.Empty<BoundArgument>()
+        paramsParameterIndex = -1
+        var nextPositional = if treatAsExtension {
+            1
+        } else {
+            0
+        }
+        var maxNamedIndex = -1
+        var seenNamed = false
+        let paramsBuilder = List<BoundArgument>()
+        let hasParamsParameter = parameters.Length > nextPositional && parameters[^1].IsVarParams
+        if hasParamsParameter {
+            paramsParameterIndex = parameters.Length - 1
+        }
+        for argument in arguments {
+            if let name: string = argument.Name {
+                let parameterIndex = FindParameterIndex(parameters, name)
+                if parameterIndex < 0 {
+                    return false
+                }
+                if treatAsExtension && parameterIndex == 0 {
+                    return false
+                }
+                if parameterIndex == paramsParameterIndex {
+                    if orderedArguments[parameterIndex] is not null || paramsBuilder.Count > 0 {
+                        return false
+                    }
+                    // Conversion classification chooses normal or expanded collector form.
+                    paramsBuilder.Add(argument)
+                } else {
+                    if orderedArguments[parameterIndex] is not null || argument.IsSpread {
+                        return false
+                    }
+                    orderedArguments[parameterIndex] = argument
+                }
+                seenNamed = true
+                if parameterIndex > maxNamedIndex {
+                    maxNamedIndex = parameterIndex
+                }
+                continue
+            }
+            while nextPositional < parameters.Length && nextPositional != paramsParameterIndex && orderedArguments[nextPositional] is not null {
+                nextPositional++
+            }
+            if nextPositional >= parameters.Length {
+                if paramsParameterIndex >= 0 && orderedArguments[paramsParameterIndex] is null {
+                    paramsBuilder.Add(argument)
+                    continue
+                }
+                return false
+            }
+            if nextPositional == paramsParameterIndex {
+                if orderedArguments[paramsParameterIndex] is not null {
+                    return false
+                }
+                if seenNamed && nextPositional <= maxNamedIndex {
+                    return false
+                }
+                paramsBuilder.Add(argument)
+                continue
+            }
+            if seenNamed && nextPositional <= maxNamedIndex {
+                return false
+            }
+            if argument.IsSpread {
+                return false
+            }
+            orderedArguments[nextPositional] = argument
+            nextPositional++
+        }
+        let requiredStart = if treatAsExtension {
+            1
+        } else {
+            0
+        }
+        for i in requiredStart..parameters.Length {
+            if i == paramsParameterIndex {
+                continue
+            }
+            if orderedArguments[i] is null && !parameters[i].HasExplicitDefaultValue {
+                return false
+            }
+        }
+        paramsArguments = paramsBuilder.ToArray()
+        return true
+    }
+
+    private static func FindParameterIndex(parameters: ImmutableArray<ParameterSymbol>, name: string) -> int {
+        // Primary-constructor labels accept PascalCase or camelCase, as in C# Raven.
+        for i in 0..parameters.Length {
+            if string.Equals(parameters[i].Name, name, StringComparison.OrdinalIgnoreCase) {
+                return i
+            }
+        }
+        return -1
+    }
+}
