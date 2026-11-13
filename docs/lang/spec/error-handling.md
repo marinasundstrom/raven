@@ -34,6 +34,24 @@ expression form can appear in an `if` or `match` branch, a null-coalescing
 operand, or another value position. It does not contribute a type because that
 path never completes normally.
 
+A bare `throw` inside a catch body rethrows the currently handled exception,
+preserving its identity and original stack. It also works after an `await` in an
+async catch body. A newline or statement terminator after `throw` ends the
+statement; put an explicit exception operand on the same line.
+
+```raven
+try {
+    run()
+} catch {
+    logFailure()
+    throw
+}
+```
+
+A bare throw outside a catch body, inside a nested function, or inside a nested
+`finally` block reports `RAV1029`. An inner catch establishes its own current
+exception. The expression form always requires an operand.
+
 ### Throw rules
 
 * Statement-form `throw` is valid only in a statement context. Using it directly

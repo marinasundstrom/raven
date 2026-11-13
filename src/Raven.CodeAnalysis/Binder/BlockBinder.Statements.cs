@@ -2379,6 +2379,25 @@ partial class BlockBinder
         if (_expressionContextDepth > 0)
             _diagnostics.ReportThrowStatementInExpression(location);
 
+        if (throwStatement.Expression is null)
+        {
+            var allowed = false;
+            for (var ancestor = throwStatement.Parent; ancestor is not null; ancestor = ancestor.Parent)
+            {
+                if (ancestor is FunctionStatementSyntax or FunctionExpressionSyntax or MethodDeclarationSyntax or
+                    ConstructorDeclarationSyntax or AccessorDeclarationSyntax or FinallyClauseSyntax)
+                    break;
+                if (ancestor is CatchClauseSyntax clause)
+                {
+                    allowed = clause.Block.Span.Contains(throwStatement.Span);
+                    break;
+                }
+            }
+            if (!allowed)
+                _diagnostics.ReportRethrowOutsideCatch(location);
+            return new BoundThrowStatement(null);
+        }
+
         var exceptionBase = Compilation.GetTypeByMetadataName("System.Exception")
             ?? Compilation.ErrorTypeSymbol;
         var expression = BindThrowValueExpression(BindExpression(throwStatement.Expression), throwStatement.Expression, exceptionBase);

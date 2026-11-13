@@ -771,6 +771,10 @@
     Title="Catch type must derive from System.Exception"
     Message="Type '{typeName}' is not derived from System.Exception" Category="compiler"
     Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV1029" Identifier="RethrowOutsideCatch"
+    Title="Rethrow requires a catch body"
+    Message="A bare throw is only valid in a catch body, outside nested functions and finally blocks"
+    Category="compiler" Severity="Error" />
   <Descriptor Id="RAV1020" Identifier="ThrowExpressionMustBeException"
     Title="Thrown expression must be an exception type"
     Message="Expression of type '{typeName}' cannot be thrown because it does not derive from System.Exception"

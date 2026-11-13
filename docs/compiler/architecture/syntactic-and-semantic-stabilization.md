@@ -40,6 +40,39 @@ IL](dotnet-conformance-and-divergence.md). A mismatch should remain listed there
 as a gap until it is fixed or earns an explicit Raven rationale with interop
 evidence.
 
+## Catch-context rethrow discovered during macro fragment port (2026-11-13)
+
+The translated fragment service exposed a rethrow gap: bare `throw` emitted a
+null exception rather than rethrowing the current exception. The syntax model
+previously required an operand, and parser, binder and emitter assumed one. The
+same spelling also appears in translated `ConstructedNamedTypeSymbol` cleanup.
+
+The syntax and bound statement now carry an explicitly nullable operand in both
+C# and Raven sources. Bare throw is valid only inside a lexical catch body, not
+inside a nested function or finally; invalid contexts report `RAV1029`. A newline
+terminates bare throw. The syntax factory supports the operand-free form, walkers
+and rewriters preserve it, and the public throw operation has no exception child.
+The ordinary CLR path emits rethrow after required cleanup.
+
+Suspending catches retain `ExceptionDispatchInfo`, capturing before filters can
+reassign a named exception local. Filtered unnamed catches receive an internal
+capture. Suspending finally lowering also preserves dispatch state instead of
+throwing the saved exception object again, fixing loss of original stack frames.
+Native exception handling remains a separate capability gap documented in the
+CLI bridge notes; the C# async lowerer and emitter are not yet ported.
+
+Async validation also exposed state-machine attribute lookup mixing host and
+metadata reflection types. Constructor selection now matches the one-System.Type
+parameter signature within the attribute's own context.
+
+Validation: required build without RavenDoc generation, targeted net10.0/net11.0
+core builds, 84 focused/adjacent runtime and semantic tests, 21 generator tests,
+and 12 shared fragment contracts against the emitted Raven component. Regression
+cases assert original exception identity and stack frames, filtered handlers,
+suspending finally, cleanup, invalid lexical contexts and nullable operation
+shape. Generated C# and Raven outputs were refreshed. Full compiler-port and
+native-runtime parity are not established by these component tests.
+
 ## Source enum relational-pattern emission (2026-11-13)
 
 The full Raven compiler integration build reached `TupleStorageLayout.Describe`

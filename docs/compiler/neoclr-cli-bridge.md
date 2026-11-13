@@ -1,5 +1,22 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## Catch-context rethrow (2026-11-13)
+
+Shared intent: bare `throw` resumes propagation of the currently handled exception,
+retaining identity and stack history. Syntax and bound models represent the absent
+operand explicitly. The .NET CLI emitter uses CLR rethrow for synchronous handlers;
+suspending async catches capture `ExceptionDispatchInfo` before moving the handler
+body and replay it afterward. Filtered handlers capture before evaluating the
+guard. Suspending finally blocks also preserve dispatch state across cleanup. This requires the .NET dispatch-info runtime API.
+The API operation has no exception operand for a rethrow.
+
+The portable native backend does not yet support general exception handlers or
+rethrow. Native exception metadata, handler dispatch, suspension-safe captured
+exception state and cleanup must replace this CLI encoding. This limitation does
+not make rethrow permanently .NET-exclusive or translate it into an ordinary
+`Result` failure. Native validation remains outstanding; .NET runtime tests cover
+the CLI behavior.
+
 ## Source enum relational comparers (2026-11-13)
 
 Relational patterns compare enum values according to their underlying ordering.

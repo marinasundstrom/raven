@@ -4,6 +4,13 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Support bare `throw` in catch bodies, preserving the caught exception and its
+  stack, including suspending async handlers and finally blocks. Reject invalid contexts with
+  `RAV1029`; expose a nullable syntax/operation operand for rethrow. Keep the
+  C# and Raven parser and bound-node sources aligned.
+- Resolve state-machine attribute constructors within their metadata context,
+  avoiding reflection-context mismatch failures for async compilation.
+
 - Fix .NET emission of relational patterns over source-defined enums, including
   nullable enum inputs, by mapping comparer members while source types are still
   under construction.

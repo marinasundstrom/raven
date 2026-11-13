@@ -411,7 +411,8 @@ LocalVariableDeclarators ::= LocalVariableDeclarator {',' LocalVariableDeclarato
 LocalVariableDeclarator  ::= Identifier (':' Type)? '=' Expression ;
 
 ReturnStatement          ::= 'return' Expression? ;
-ThrowStatement           ::= 'throw' Expression ;
+ThrowStatement           ::= 'throw' Expression? ;
+(* An omitted operand rethrows in a catch body. A line break terminates bare throw. *)
 BreakStatement           ::= 'break' [Identifier] ;
 ContinueStatement        ::= 'continue' [Identifier] ;
 MacroContributionStatement

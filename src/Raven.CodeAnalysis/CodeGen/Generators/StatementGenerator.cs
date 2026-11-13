@@ -382,6 +382,12 @@ internal class StatementGenerator : Generator
     {
         var localsToDispose = EnumerateLocalsToDispose().ToImmutableArray();
         var expression = throwStatement.Expression;
+        if (expression is null)
+        {
+            EmitDispose(localsToDispose);
+            ILGenerator.Emit(OpCodes.Rethrow);
+            return;
+        }
         var expressionType = expression.Type;
 
         IILocal? resultTemp = null;

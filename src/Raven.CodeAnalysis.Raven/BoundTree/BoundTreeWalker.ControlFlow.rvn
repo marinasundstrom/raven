@@ -28,7 +28,11 @@ internal open partial class BoundTreeWalker {
         }
     }
 
-    override func VisitThrowStatement(node: BoundThrowStatement) => VisitExpression(node.Expression)
+    override func VisitThrowStatement(node: BoundThrowStatement) {
+        if let expression: BoundExpression = node.Expression {
+            VisitExpression(expression)
+        }
+    }
 
     override func VisitConditionalGotoStatement(node: BoundConditionalGotoStatement) => VisitExpression(node.Condition)
 

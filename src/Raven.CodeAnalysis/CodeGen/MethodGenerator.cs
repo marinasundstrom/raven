@@ -458,13 +458,12 @@ internal class MethodGenerator
             if (systemTypeSymbol is ErrorTypeSymbol)
                 return;
 
-            var systemType = codeGen.RuntimeSymbolResolver.GetType(systemTypeSymbol);
-
             var stateMachineAttributeSymbol = compilation.GetSpecialType(SpecialType.System_Runtime_CompilerServices_AsyncStateMachineAttribute);
             if (stateMachineAttributeSymbol is not ErrorTypeSymbol)
             {
                 var attributeType = codeGen.RuntimeSymbolResolver.GetType(stateMachineAttributeSymbol);
-                var stateMachineCtor = attributeType.GetConstructor(new[] { systemType });
+                var stateMachineCtor = attributeType.GetConstructors().SingleOrDefault(constructor =>
+                    constructor.GetParameters() is [{ ParameterType.FullName: "System.Type" }]);
                 if (stateMachineCtor is not null)
                 {
                     var stateMachineTypeName = GetAssemblyQualifiedMetadataName(stateMachine);
@@ -476,7 +475,8 @@ internal class MethodGenerator
             if (builderAttributeSymbol is not null && builderAttributeSymbol.TypeKind != TypeKind.Error)
             {
                 var attributeType = codeGen.RuntimeSymbolResolver.GetType(builderAttributeSymbol);
-                var builderCtor = attributeType.GetConstructor(new[] { systemType });
+                var builderCtor = attributeType.GetConstructors().SingleOrDefault(constructor =>
+                    constructor.GetParameters() is [{ ParameterType.FullName: "System.Type" }]);
                 if (builderCtor is not null)
                 {
                     var builderTypeSymbol = stateMachine.SubstituteStateMachineTypeParameters(stateMachine.BuilderField.Type);
@@ -508,9 +508,9 @@ internal class MethodGenerator
             if (stateMachineAttributeSymbol is null or ErrorTypeSymbol)
                 return;
 
-            var systemType = codeGen.RuntimeSymbolResolver.GetType(systemTypeSymbol);
             var attributeType = codeGen.RuntimeSymbolResolver.GetType(stateMachineAttributeSymbol);
-            var stateMachineCtor = attributeType.GetConstructor(new[] { systemType });
+            var stateMachineCtor = attributeType.GetConstructors().SingleOrDefault(constructor =>
+                    constructor.GetParameters() is [{ ParameterType.FullName: "System.Type" }]);
             if (stateMachineCtor is null)
                 return;
 

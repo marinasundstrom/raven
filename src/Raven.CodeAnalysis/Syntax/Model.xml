@@ -447,7 +447,7 @@
   </Node>
   <Node Name="ThrowStatement" Inherits="Statement">
     <Slot Name="ThrowKeyword" Type="Token" DefaultToken="ThrowKeyword" />
-    <Slot Name="Expression" Type="Expression" />
+    <Slot Name="Expression" Type="Expression" IsNullable="true" />
     <Slot Name="TerminatorToken" Type="Token" IsOptionalToken="true" DefaultToken="None" />
   </Node>
   <Node Name="ForStatement" Inherits="Statement">

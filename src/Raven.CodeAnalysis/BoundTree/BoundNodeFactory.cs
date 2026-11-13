@@ -311,7 +311,7 @@ internal sealed partial class BoundNodeFactory
     public BoundSpreadElement CreateSpreadElement(BoundExpression expression)
         => new(expression);
 
-    public BoundThrowStatement CreateThrowStatement(BoundExpression expression)
+    public BoundThrowStatement CreateThrowStatement(BoundExpression? expression)
         => new(expression);
 
     public BoundTryExpression CreateTryExpression(

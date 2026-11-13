@@ -1,5 +1,21 @@
 # Runtime Contracts
 
+## Async rethrow support (2026-11-13)
+
+Bare rethrow in a suspending catch, and exception propagation through a
+suspending finally, require preserved exception state. The .NET
+async protected-region lowerer uses
+`System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(Exception)` and
+its instance `Throw()` method. Ordinary synchronous handlers use CLR rethrow and
+do not need this helper API. Native backends must provide equivalent exception
+state when adding handler/suspension support; compiler-host `Optional`/`Result`
+preferences do not change the source program's exception behavior.
+
+State-machine attribute constructor lookup matches the one-`System.Type`
+parameter signature within the attribute's own reflection context. Mixing a host
+`System.Type` with a metadata-load-context attribute type previously failed while
+emitting async methods against reference assemblies.
+
 ## Deeply nested source types (2026-11-13)
 
 CLI type-builder discovery uses recursive type enumeration, including helper

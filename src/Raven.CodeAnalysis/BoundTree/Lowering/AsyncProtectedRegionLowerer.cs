@@ -137,6 +137,22 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
             }
 
             var handlerStatements = new List<BoundStatement>();
+            var handlerException = clause.Local is null ? null : handlerMap[clause.Local];
+            LocalSymbol? dispatchInfo = null;
+            MethodSymbol? dispatchThrow = null;
+            BoundStatement? captureDispatch = null;
+            if (RethrowFinder.Contains(clause.Block))
+            {
+                handlerException ??= CreateLocal("asyncRethrowException", clause.ExceptionType);
+                var (dispatchType, capture, throwMethod) = GetExceptionDispatchMethods();
+                dispatchThrow = throwMethod;
+                dispatchInfo = CreateLocal("asyncRethrowDispatch", dispatchType);
+                declarations.Add(new BoundVariableDeclarator(dispatchInfo, new BoundDefaultValueExpression(dispatchType)));
+                captureDispatch = CreateAssignment(dispatchInfo,
+                    new BoundInvocationExpression(capture, [new BoundLocalAccess(handlerException)]));
+                if (clause.Guard is null)
+                    handlerStatements.Add(captureDispatch);
+            }
             foreach (var pair in storageMap)
             {
                 handlerStatements.Add(CreateAssignment(
@@ -146,15 +162,28 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
             handlerStatements.Add(CreateAssignment(catchId, CreateIntLiteral(nextCatchId)));
 
             var handlerMapper = new LocalSubstitutionRewriter(handlerMap);
+            var handlerPattern = (BoundPattern?)handlerMapper.Visit(clause.Pattern);
+            var handlerGuard = (BoundExpression?)handlerMapper.Visit(clause.Guard);
+            if (captureDispatch is not null && handlerGuard is not null)
+            {
+                // Capture the original exception before a filter can reassign its named local.
+                handlerPattern = new BoundDeclarationPattern(clause.ExceptionType, new BoundSingleVariableDesignator(handlerException!));
+                handlerGuard = new BoundBlockExpression(
+                    [captureDispatch, new BoundExpressionStatement(handlerGuard)],
+                    _compilation.GetSpecialType(SpecialType.System_Unit));
+            }
             rewrittenCatches.Add(new BoundCatchClause(
                 clause.ExceptionType,
-                clause.Local is null ? null : handlerMap[clause.Local],
-                (BoundPattern?)handlerMapper.Visit(clause.Pattern),
-                (BoundExpression?)handlerMapper.Visit(clause.Guard),
+                handlerException,
+                handlerPattern,
+                handlerGuard,
                 new BoundBlockStatement(handlerStatements)));
 
             var movedBody = (BoundBlockStatement)new LocalSubstitutionRewriter(storageMap)
                 .VisitBlockStatement(clause.Block)!;
+            if (dispatchInfo is not null)
+                movedBody = (BoundBlockStatement)new RethrowRewriter(dispatchInfo, dispatchThrow!, _compilation)
+                    .VisitBlockStatement(movedBody)!;
             dispatches.Add(new BoundIfStatement(
                 CreateIntEquality(catchId, nextCatchId),
                 movedBody));
@@ -170,6 +199,48 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
         return new BoundBlockStatement(statements);
     }
 
+    private (NamedTypeSymbol Type, MethodSymbol Capture, MethodSymbol Throw) GetExceptionDispatchMethods()
+    {
+        var type = _compilation.GetTypeByMetadataName("System.Runtime.ExceptionServices.ExceptionDispatchInfo")
+            ?? throw new InvalidOperationException("Suspending exception handlers require ExceptionDispatchInfo.");
+        var capture = type.GetMembers("Capture").OfType<MethodSymbol>()
+            .Single(method => method.IsStatic && method.Parameters.Length == 1);
+        var throwMethod = type.GetMembers("Throw").OfType<MethodSymbol>()
+            .Single(method => !method.IsStatic && method.Parameters.IsEmpty);
+        return (type, capture, throwMethod);
+    }
+
+    private sealed class RethrowFinder : BoundTreeWalker
+    {
+        private bool _found;
+        public static bool Contains(BoundBlockStatement block)
+        {
+            var finder = new RethrowFinder();
+            finder.VisitBlockStatement(block);
+            return finder._found;
+        }
+        public override void VisitThrowStatement(BoundThrowStatement node)
+        {
+            if (node.Expression is null) _found = true;
+        }
+        public override void VisitCatchClause(BoundCatchClause node) { }
+        public override void VisitFunctionExpression(BoundFunctionExpression node) { }
+        public override void VisitFunctionStatement(BoundFunctionStatement node) { }
+    }
+
+    private sealed class RethrowRewriter(LocalSymbol dispatchInfo, MethodSymbol dispatchThrow, Compilation compilation) : BoundTreeRewriter
+    {
+        public override BoundNode? VisitCatchClause(BoundCatchClause node) => node;
+        public override BoundNode? VisitFunctionExpression(BoundFunctionExpression node) => node;
+        public override BoundNode? VisitFunctionStatement(BoundFunctionStatement node) => node;
+        public override BoundNode? VisitThrowStatement(BoundThrowStatement node)
+            => node.Expression is not null ? base.VisitThrowStatement(node) : new BoundBlockStatement([
+                new BoundExpressionStatement(new BoundInvocationExpression(dispatchThrow, [], new BoundLocalAccess(dispatchInfo))),
+                // ExceptionDispatchInfo.Throw never returns; retain a terminal verifier path.
+                new BoundThrowStatement(new BoundDefaultValueExpression(compilation.GetSpecialType(SpecialType.System_Exception)))
+            ]);
+    }
+
     private BoundStatement RewriteSuspendingFinally(
         BoundStatement protectedBody,
         BoundBlockStatement finallyBlock,
@@ -183,7 +254,8 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
         var intType = _compilation.GetSpecialType(SpecialType.System_Int32);
         var exceptionType = _compilation.GetSpecialType(SpecialType.System_Exception);
         var exitKind = CreateLocal("asyncFinallyExit", intType);
-        var pendingException = CreateLocal("asyncFinallyException", exceptionType);
+        var (dispatchType, capture, dispatchThrow) = GetExceptionDispatchMethods();
+        var pendingDispatch = CreateLocal("asyncFinallyDispatch", dispatchType);
         var returnValue = exits.ReturnType is null ? null : CreateLocal("asyncFinallyReturn", exits.ReturnType);
         var exitLabel = CreateProtectedRegionExitLabel("asyncFinallyExit");
         var gotoIds = new Dictionary<LabelSymbol, int>(SymbolEqualityComparer.Default);
@@ -199,7 +271,7 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
 
         var caughtException = CreateLocal("asyncFinallyCaught", exceptionType);
         var catchBlock = new BoundBlockStatement([
-            CreateAssignment(pendingException, new BoundLocalAccess(caughtException))
+            CreateAssignment(pendingDispatch, new BoundInvocationExpression(capture, [new BoundLocalAccess(caughtException)]))
         ]);
         var catchClause = new BoundCatchClause(
             exceptionType,
@@ -211,7 +283,7 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
         var declarations = new List<BoundVariableDeclarator>
         {
             new(exitKind, CreateIntLiteral(0)),
-            new(pendingException, new BoundDefaultValueExpression(exceptionType))
+            new(pendingDispatch, new BoundDefaultValueExpression(dispatchType))
         };
         if (returnValue is not null)
             declarations.Add(new BoundVariableDeclarator(returnValue, new BoundDefaultValueExpression(returnValue.Type)));
@@ -226,9 +298,10 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
                 kind),
             new BoundLabeledStatement(exitLabel, finallyBlock),
             new BoundIfStatement(
-                CreateNotNull(pendingException),
+                CreateNotNull(pendingDispatch),
                 new BoundBlockStatement([
-                    new BoundThrowStatement(new BoundLocalAccess(pendingException))
+                    new BoundExpressionStatement(new BoundInvocationExpression(dispatchThrow, [], new BoundLocalAccess(pendingDispatch))),
+                    new BoundThrowStatement(new BoundDefaultValueExpression(exceptionType))
                 ]))
         };
 

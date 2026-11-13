@@ -8,6 +8,19 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 public sealed class BoundControlFlowContractTests
 {
     [Fact]
+    public void RethrowHasNoOperandAndSurvivesTraversalAndRewrite()
+    {
+        var rethrow = new BoundThrowStatement(null);
+        var walker = new RecordingWalker();
+        walker.Visit(rethrow);
+        Assert.Empty(walker.Values);
+        Assert.Null(rethrow.Expression);
+        Assert.Null(rethrow.CompilerFailure);
+        Assert.Same(rethrow, rethrow.Update(null, null));
+        Assert.Same(rethrow, new IdentityRewriter().Visit(rethrow));
+    }
+
+    [Fact]
     public void BlocksSnapshotStatementsAndNormalizeOptionalCollections()
     {
         var first = new BoundReturnStatement(null);
@@ -86,6 +99,8 @@ public sealed class BoundControlFlowContractTests
         Assert.Null(new BoundThrowStatement(expression).CompilerFailure);
         Assert.Same(failure, failure.Update(expression, failure.CompilerFailure));
     }
+
+    private sealed class IdentityRewriter : BoundTreeRewriter;
 
     private sealed class RecordingWalker : BoundTreeWalker
     {

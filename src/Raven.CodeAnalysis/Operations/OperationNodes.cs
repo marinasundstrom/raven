@@ -433,7 +433,9 @@ internal sealed class ThrowOperationImplementation : OperationBase, ThrowOperati
         _bound = bound;
     }
 
-    public Operation? Exception => _exception ??= SemanticModel.GetOperation(((ThrowStatementSyntax)Syntax).Expression);
+    public Operation? Exception => ((ThrowStatementSyntax)Syntax).Expression is { } expression
+        ? _exception ??= SemanticModel.GetOperation(expression)
+        : null;
 
     protected override ImmutableArray<Operation> GetChildrenCore()
     {

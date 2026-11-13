@@ -72,7 +72,8 @@ internal class BoundTreeWalker : BoundTreeVisitor
 
     public override void VisitThrowStatement(BoundThrowStatement node)
     {
-        VisitExpression(node.Expression);
+        if (node.Expression is { } expression)
+            VisitExpression(expression);
     }
 
     public override void VisitThrowExpression(BoundThrowExpression node)

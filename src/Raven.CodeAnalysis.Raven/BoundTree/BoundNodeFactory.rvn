@@ -317,7 +317,7 @@ internal partial class BoundNodeFactory {
     func CreateSpreadElement(expression: BoundExpression) -> BoundSpreadElement =>
         BoundSpreadElement(expression)
 
-    func CreateThrowStatement(expression: BoundExpression) -> BoundThrowStatement =>
+    func CreateThrowStatement(expression: BoundExpression?) -> BoundThrowStatement =>
         BoundThrowStatement(expression)
 
     func CreateTryExpression(
