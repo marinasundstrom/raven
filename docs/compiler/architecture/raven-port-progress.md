@@ -11,6 +11,34 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Macro signature help
+
+Port `MacroSignatureHelpService` with `MacroSignatureServices` for syntax-tree
+access, loaded macro resolution and constructed local parameter bindings. The
+semantic-model adapter retains kind validation and local generic construction;
+the core keeps local precedence, invocation-parameter filtering/ordering,
+token-body detection, display formatting, loaded generic substitution and named
+or positional active-parameter selection. Carrier dispatch uses C# switch and
+Raven match; a shared signature-construction helper avoids partially initialized
+routing state. Missing loaded descriptors use nullable results in both sources.
+
+Validation: five existing service baseline cases; net10.0/net11.0 core builds;
+2,709 C# parity cases; 70 adjacent cases; all 26 new shared service contracts and
+eight existing value/metadata contracts against the emitted Raven component.
+Coverage includes attached/free carriers, local precedence, empty/unavailable
+signatures, generic arity mismatches, parameter-source mappings, named arguments,
+comma clamping, display defaults, equality and getter-only metadata. Existing
+signature value-object tests remain unchanged. Formatting and diff checks pass.
+No compiler semantic fix was needed; the translation imports the symbol-display
+extension namespace explicitly.
+
+Evidence: `artifacts/compiler-port/macro-signature`. Component tests use the
+preserved syntax reference and its C# bootstrap dependency; they do not prove
+independent self-hosting or native neoCLR execution. The immutable integration
+run at `983b1021e` remains active and predates this slice. Next: `MacroLowering`,
+the remaining macro core file without a Raven counterpart, followed by the
+semantic-model/compilation adapters as their host dependencies become available.
+
 ## Embedded-language projection
 
 Port `MacroEmbeddedLanguageProjectionService` with `MacroProjectionServices` for

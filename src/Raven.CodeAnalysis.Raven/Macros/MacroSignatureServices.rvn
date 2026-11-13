@@ -1,0 +1,14 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface MacroSignatureServices {
+    val SyntaxTree: SyntaxTree { get; }
+
+    func TryGetLocalParameterBindings(invocation: SyntaxNode, name: string, nameSyntax: TypeSyntax, expectedKind: MacroKind, out bindings: ImmutableArray<MacroParameterBinding>) -> bool
+
+    func TryResolveAttachedMacro(context: SyntaxNode, name: string, out macro: LoadedAttachedMacro, out isAmbiguous: bool) -> bool
+
+    func TryResolveFreestandingMacro(context: SyntaxNode, name: string, out macro: LoadedFreestandingMacro, out isAmbiguous: bool) -> bool
+}

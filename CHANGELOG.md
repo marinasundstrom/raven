@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port macro signature-help routing, parameter normalization and active-argument
+  selection to Raven behind host contracts for macro resolution and constructed
+  local parameter bindings. Preserve named arguments and generic display text.
+
 - Port embedded-language projection lookup to Raven behind explicit host services
   for syntax snapshots and fragment parser contexts. Preserve authored offsets,
   nested lookup, provider validation, cancellation and optional failure isolation.

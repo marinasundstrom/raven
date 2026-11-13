@@ -6,73 +6,51 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Macros;
 
-internal static class MacroSignatureHelpService
+internal static partial class MacroSignatureHelpService
 {
-    public static MacroSignatureHelp? GetSignatureHelp(SemanticModel semanticModel, int position)
+    public static MacroSignatureHelp? GetSignatureHelp(MacroSignatureServices services, int position)
     {
-        var root = semanticModel.SyntaxTree.GetRoot();
+        var root = services.SyntaxTree.GetRoot();
         var argumentList = FindArgumentList(root, position);
         if (argumentList is null)
             return null;
 
-        string name;
-        TypeSyntax nameSyntax;
-        SyntaxNode invocation;
-        MacroKind expectedKind;
         switch (argumentList.Parent)
         {
-            case AttributeSyntax attribute when attribute.TryGetMacroName(out name):
-                nameSyntax = attribute.Name;
-                invocation = attribute;
-                expectedKind = MacroKind.AttachedDeclaration;
-                break;
-
+            case AttributeSyntax attribute when attribute.TryGetMacroName(out var name):
+                return CreateSignature(services, argumentList, position, name, attribute.Name, attribute, MacroKind.AttachedDeclaration);
             case ParenthesizedMacroCarrierSyntax { Parent: { } carrier }
-                when FreestandingMacroInvocation.TryCreate(carrier, out var macroInvocation) &&
-                    macroInvocation.TryGetMacroName(out name):
-                nameSyntax = macroInvocation.Name;
-                invocation = carrier;
-                expectedKind = MacroKind.Freestanding;
-                break;
-
+                when FreestandingMacroInvocation.TryCreate(carrier, out var invocation) && invocation.TryGetMacroName(out var name):
+                return CreateSignature(services, argumentList, position, name, invocation.Name, carrier, MacroKind.Freestanding);
             default:
                 return null;
         }
+    }
 
-        if (semanticModel.Compilation.TryResolveLocalMacroDeclarationSymbol(
-                invocation,
-                name,
-                nameSyntax.GetMacroArity(),
-                out var localDefinition,
-                out _) &&
-            localDefinition.MacroKind == expectedKind)
+    private static MacroSignatureHelp? CreateSignature(MacroSignatureServices services, ArgumentListSyntax argumentList,
+        int position, string name, TypeSyntax nameSyntax, SyntaxNode invocation, MacroKind expectedKind)
+    {
+        if (services.TryGetLocalParameterBindings(invocation, name, nameSyntax, expectedKind, out var bindings))
         {
-            var localMacro = semanticModel.ConstructLocalMacroSymbol(nameSyntax, localDefinition);
-            var localParameters = localMacro.ParameterBindings
+            var localParameters = bindings
                 .Where(static binding => binding.InvocationArgumentOrdinal is not null)
                 .OrderBy(static binding => binding.InvocationArgumentOrdinal)
                 .Select(static binding => CreateParameter(binding))
                 .ToImmutableArray();
             var localActiveParameter = GetActiveParameter(argumentList, localParameters, position);
-            var hasLocalTokenTreeBody = localMacro.ParameterBindings.Any(
+            var hasLocalTokenTreeBody = bindings.Any(
                 static binding => binding.Source == MacroParameterSource.TokenBody);
             return new MacroSignatureHelp(
                 nameSyntax.ToString(),
-                localMacro.MacroKind,
+                expectedKind,
                 localParameters,
                 localActiveParameter,
                 hasLocalTokenTreeBody);
         }
 
-        if (!TryResolveLoadedMacro(
-                semanticModel,
-                invocation,
-                name,
-                expectedKind,
-                out var descriptor))
-        {
+        var descriptor = ResolveLoadedMacro(services, invocation, name, expectedKind);
+        if (descriptor is null)
             return null;
-        }
 
         var parameters = descriptor.Parameters.Select(parameter => CreateParameter(
                 parameter,
@@ -88,42 +66,35 @@ internal static class MacroSignatureHelpService
             descriptor.HasTokenBody);
     }
 
-    private static bool TryResolveLoadedMacro(
-        SemanticModel semanticModel,
+    private static MacroDefinitionDescriptor? ResolveLoadedMacro(
+        MacroSignatureServices services,
         SyntaxNode invocation,
         string name,
-        MacroKind expectedKind,
-        out MacroDefinitionDescriptor descriptor)
+        MacroKind expectedKind)
     {
-        var registry = semanticModel.Compilation.GetMacroRegistry();
         if (expectedKind == MacroKind.AttachedDeclaration &&
             invocation is AttributeSyntax attribute &&
-            registry.TryResolveAttachedMacro(
-                semanticModel.Compilation,
+            services.TryResolveAttachedMacro(
                 attribute,
                 name,
                 out var attached,
                 out _))
         {
-            descriptor = attached.Descriptor;
-            return true;
+            return attached.Descriptor;
         }
 
         if (expectedKind == MacroKind.Freestanding &&
             FreestandingMacroInvocation.TryCreate(invocation, out _) &&
-            registry.TryResolveFreestandingMacro(
-                semanticModel.Compilation,
+            services.TryResolveFreestandingMacro(
                 invocation,
                 name,
                 out var freestanding,
                 out _))
         {
-            descriptor = freestanding.Descriptor;
-            return true;
+            return freestanding.Descriptor;
         }
 
-        descriptor = null!;
-        return false;
+        return null;
     }
 
     private static MacroSignatureParameter CreateParameter(MacroParameterBinding binding)
@@ -225,7 +196,7 @@ internal static class MacroSignatureHelpService
     {
         foreach (var candidatePosition in GetCandidatePositions(position, root.FullSpan.End))
         {
-            SyntaxToken token;
+            SyntaxToken token = default;
             try
             {
                 token = root.FindToken(candidatePosition);

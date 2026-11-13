@@ -251,5 +251,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroCompletionContractTests.cs" Link="Macros/MacroCompletionContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroTokenInfoContractTests.cs" Link="Macros/MacroTokenInfoContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroProjectionContractTests.cs" Link="Macros/MacroProjectionContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroSignatureServiceContractTests.cs" Link="Macros/MacroSignatureServiceContractTests.cs" />
   </ItemGroup>
 </Project>

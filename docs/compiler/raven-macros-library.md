@@ -482,3 +482,20 @@ contract. The semantic-model adapter retains snapshot/cache ownership and existi
 public entry points. Native hosts must eventually provide equivalent services;
 this abstraction alone does not establish native macro execution. Requested
 cancellation propagates; optional provider failures return no projection.
+
+
+### Signature-help host boundary
+
+`MacroSignatureHelpService` is maintained in C# and Raven. `MacroSignatureServices`
+provides the syntax tree, loaded-macro resolution and invocation-specific local
+parameter bindings. The semantic-model adapter checks declaration kind and
+constructs local macro symbols using the invocation's type arguments; local
+bindings take precedence over loaded definitions. The shared core filters and
+orders invocation parameters, retains token-body information, formats local types
+and loaded generic metadata, and selects named or positional active arguments.
+
+Missing loaded definitions are represented explicitly as nullable results in
+both sources. Carrier selection dispatches directly to signature construction,
+avoiding partially initialized routing state. These local cleanups preserve the
+public signature-help API and do not execute macros. Native hosting must supply
+compatible resolution/construction services separately from the output target.

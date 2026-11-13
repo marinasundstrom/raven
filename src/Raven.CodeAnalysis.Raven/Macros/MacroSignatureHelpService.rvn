@@ -1,0 +1,145 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class MacroSignatureHelpService {
+    static func GetSignatureHelp(services: MacroSignatureServices, position: int) -> MacroSignatureHelp? {
+        let root = services.SyntaxTree.GetRoot()
+        let argumentList: ArgumentListSyntax = FindArgumentList(root, position) else {
+            return null
+        }
+        return argumentList.Parent match {
+            AttributeSyntax attribute when attribute.TryGetMacroName(out let name) =>
+                CreateSignature(services, argumentList, position, name, attribute.Name, attribute, MacroKind.AttachedDeclaration)
+            ParenthesizedMacroCarrierSyntax { Parent: SyntaxNode carrier } when
+                FreestandingMacroInvocation.TryCreate(carrier, out let invocation) && invocation.TryGetMacroName(out let name) =>
+                CreateSignature(services, argumentList, position, name, invocation.Name, carrier, MacroKind.Freestanding)
+            _ => null
+        }
+    }
+
+    private static func CreateSignature(services: MacroSignatureServices, argumentList: ArgumentListSyntax, position: int, name: string, nameSyntax: TypeSyntax, invocation: SyntaxNode, expectedKind: MacroKind) -> MacroSignatureHelp? {
+        if services.TryGetLocalParameterBindings(invocation, name, nameSyntax, expectedKind, out let bindings) {
+            let localParameters = bindings
+                .Where(static func(binding) => binding.InvocationArgumentOrdinal is not null)
+                .OrderBy(static func(binding) => binding.InvocationArgumentOrdinal)
+                .Select(static func(binding) => CreateParameter(binding))
+                .ToImmutableArray()
+            let localActiveParameter = GetActiveParameter(argumentList, localParameters, position)
+            let hasLocalTokenTreeBody = bindings.Any(static func(binding) => binding.Source == MacroParameterSource.TokenBody)
+            return MacroSignatureHelp(nameSyntax.ToString(), expectedKind, localParameters, localActiveParameter, hasLocalTokenTreeBody)
+        }
+        let descriptor: MacroDefinitionDescriptor = ResolveLoadedMacro(services, invocation, name, expectedKind) else {
+            return null
+        }
+        let parameters = descriptor.Parameters.Select((parameter) => CreateParameter(parameter, descriptor.Definition as IMacroExecutor, nameSyntax)).ToImmutableArray()
+        let activeParameter = GetActiveParameter(argumentList, parameters, position)
+        return MacroSignatureHelp(nameSyntax.ToString(), expectedKind, parameters, activeParameter, descriptor.HasTokenBody)
+    }
+
+    private static func ResolveLoadedMacro(services: MacroSignatureServices, invocation: SyntaxNode, name: string, expectedKind: MacroKind) -> MacroDefinitionDescriptor? {
+        if expectedKind == MacroKind.AttachedDeclaration {
+            if let attribute: AttributeSyntax = invocation {
+                if services.TryResolveAttachedMacro(attribute, name, out let attached, out _) {
+                    return attached.Descriptor
+                }
+            }
+        }
+        if expectedKind == MacroKind.Freestanding && FreestandingMacroInvocation.TryCreate(invocation, out _) &&
+            services.TryResolveFreestandingMacro(invocation, name, out let freestanding, out _) {
+            return freestanding.Descriptor
+        }
+        return null
+    }
+
+    private static func CreateParameter(binding: MacroParameterBinding) -> MacroSignatureParameter {
+        let parameter = binding.Parameter
+        return MacroSignatureParameter(parameter.Name,
+            parameter.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            parameter.MacroRole, binding.Source, binding.InvocationArgumentOrdinal!, !parameter.IsOptional, parameter.ExplicitDefaultValue)
+    }
+
+    private static func CreateParameter(parameter: MacroParameterDescriptor, executor: IMacroExecutor?, nameSyntax: TypeSyntax) -> MacroSignatureParameter =>
+        MacroSignatureParameter(parameter.Name, GetConstructedTypeDisplay(parameter.TypeDisplayName, executor, nameSyntax),
+            parameter.Role, GetSource(parameter.Role), parameter.Ordinal, parameter.IsRequired, parameter.DefaultValue, parameter.DefaultValueDisplay)
+
+    private static func GetConstructedTypeDisplay(typeDisplayName: string, executor: IMacroExecutor?, nameSyntax: TypeSyntax) -> string {
+        let provider: IMacroExecutor = executor else {
+            return typeDisplayName
+        }
+        if provider.TypeParameters.IsDefaultOrEmpty || !nameSyntax.TryGetMacroTypeArgumentList(out let typeArgumentList) ||
+            typeArgumentList.Arguments.Count != provider.TypeParameters.Length {
+            return typeDisplayName
+        }
+        var display = typeDisplayName
+        var index = 0
+        while index < provider.TypeParameters.Length {
+            let parameterName = provider.TypeParameters[index]
+            let argumentDisplay = typeArgumentList.Arguments[index].Type.ToString()
+            if string.Equals(display, parameterName, StringComparison.Ordinal) {
+                return argumentDisplay
+            }
+            display = display.Replace("<${parameterName}>", "<${argumentDisplay}>", StringComparison.Ordinal)
+            index++
+        }
+        return display
+    }
+
+    private static func GetSource(role: MacroParameterRole) -> MacroParameterSource => role match {
+        MacroParameterRole.SyntaxInput => MacroParameterSource.SyntaxInput
+        MacroParameterRole.Context => MacroParameterSource.Context
+        MacroParameterRole.TokenBody => MacroParameterSource.TokenBody
+        MacroParameterRole.AttachedTarget => MacroParameterSource.AttachedTarget
+        MacroParameterRole.DeclarationInput => MacroParameterSource.DeclarationInput
+        _ => MacroParameterSource.Value
+    }
+
+    private static func GetActiveParameter(argumentList: ArgumentListSyntax, parameters: ImmutableArray<MacroSignatureParameter>, position: int) -> int {
+        if parameters.IsDefaultOrEmpty {
+            return 0
+        }
+        let argument = argumentList.Arguments.FirstOrDefault((candidate) => position >= candidate.FullSpan.Start && position <= candidate.FullSpan.End)
+        let namedArgument = argument?.NameColon?.Name.Identifier.ValueText
+        if !string.IsNullOrEmpty(namedArgument) {
+            var index = 0
+            while index < parameters.Length {
+                if string.Equals(parameters[index].Name, namedArgument, StringComparison.Ordinal) {
+                    return index
+                }
+                index++
+            }
+        }
+        let commaCount = argumentList.Arguments.GetSeparators().Count((separator) => separator.Span.Start < position)
+        return Math.Clamp(commaCount, 0, parameters.Length - 1)
+    }
+
+    private static func FindArgumentList(root: SyntaxNode, position: int) -> ArgumentListSyntax? {
+        for candidatePosition in GetCandidatePositions(position, root.FullSpan.End) {
+            var token = default(SyntaxToken)
+            try {
+                token = root.FindToken(candidatePosition)
+            } catch (ArgumentOutOfRangeException) {
+                continue
+            }
+            if let argumentList: ArgumentListSyntax = token.Parent?.AncestorsAndSelf()
+                .OfType<ArgumentListSyntax>()
+                .FirstOrDefault((candidate) => candidatePosition >= candidate.OpenParenToken.Span.Start && candidatePosition <= candidate.CloseParenToken.Span.End) {
+                return argumentList
+            }
+        }
+        return null
+    }
+
+    private static func GetCandidatePositions(position: int, end: int) -> IEnumerable<int> {
+        let clamped = Math.Clamp(position, 0, end)
+        yield clamped
+        if clamped > 0 {
+            yield clamped - 1
+        }
+    }
+}
