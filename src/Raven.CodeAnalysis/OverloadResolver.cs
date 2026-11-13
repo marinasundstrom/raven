@@ -1225,7 +1225,7 @@ internal sealed class OverloadResolver
             arguments[i] = new BoundArgument(
                 new BoundDefaultValueExpression(parameterType),
                 delegateParameter.RefKind,
-                name: null);
+                Name: null);
         }
 
         return ApplyTypeArgumentInference(

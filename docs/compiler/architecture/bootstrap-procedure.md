@@ -275,6 +275,16 @@ annotation and semantic corrections separate from whitespace-only commits;
 formatting alone is not validation of null handling. See the
 [post-port checklist](post-port-raven-idioms.md#nullability-and-formatting-review).
 
+### Review the API while porting
+
+Author direction, 2026-11-13: review each component's API during translation and
+make appropriate local improvements when needed. The maintained C# source is the
+behavioral reference, not an immutable API template. Prefer the smallest safe
+adaptation to Raven syntax and the closest useful modern C# equivalent. Update
+both implementations, callers and shared contracts together; document intentional
+semantic or compatibility changes. Keep unrelated API migrations in their own
+passes rather than mixing them into a direct component port.
+
 ### Prefer primary constructors when they clarify initialization
 
 Author direction, 2026-11-07: use primary constructors where they simplify a
@@ -292,8 +302,18 @@ visibility and construction behavior in modern C#. Keep explicit construction
 when positional member promotion would change the existing named-argument or
 property contract without a useful reason.
 
-Evaluate records separately: use a record class or record struct when value
-semantics fit, preserving the reference/value representation. A primary
+For a record whose constructor only assigns its parameters to stored members,
+prefer positional primary-constructor members (`val` in Raven) and the equivalent
+C# positional record. Make the smallest safe adaptation as part of the slice.
+Update named callers together when member casing changes constructor parameter
+names. Test any added deconstruction/init-copy behavior; retain explicit
+construction when it carries validation or meaningful initialization order.
+
+Evaluate records separately: being expressible as a record is not sufficient
+reason to convert a type. Choose record equality and copying deliberately based
+on the API's intended usage, identity and invariants, preserving the reference/value
+representation. Keep ordinary classes and structs when record semantics offer no
+clear benefit. A primary
 constructor alone does not imply value equality. Compiler IR objects that carry
 identity may use primary constructors while remaining ordinary classes. Keep
 explicit constructors when overloads, validation or construction order are clearer

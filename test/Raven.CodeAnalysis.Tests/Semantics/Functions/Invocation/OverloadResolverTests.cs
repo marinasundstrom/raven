@@ -200,8 +200,8 @@ public sealed class OverloadResolverTests : CompilationTestBase
             intType);
         var arguments = new[]
         {
-            new BoundArgument(stringArgument, RefKind.None, name: null),
-            new BoundArgument(outArgument, RefKind.Out, name: null),
+            new BoundArgument(stringArgument, RefKind.None, Name: null),
+            new BoundArgument(outArgument, RefKind.Out, Name: null),
         };
 
         var result = OverloadResolver.ResolveOverload(
@@ -270,7 +270,7 @@ public sealed class OverloadResolverTests : CompilationTestBase
 
     private static BoundArgument[] CreateArguments(params BoundExpression[] expressions)
         => expressions
-            .Select(expr => new BoundArgument(expr, RefKind.None, name: null))
+            .Select(expr => new BoundArgument(expr, RefKind.None, Name: null))
             .ToArray();
 
     private abstract class FakeSymbol : Symbol

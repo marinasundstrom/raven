@@ -2,24 +2,12 @@ namespace Raven.CodeAnalysis
 
 import Raven.CodeAnalysis.Syntax.*
 
-internal readonly record struct BoundArgument {
-    init(expression: BoundExpression, refKind: RefKind, name: string?, syntax: SyntaxNode? = null, isSpread: bool = false) : self() {
-        Name = name
-        RefKind = refKind
-        Expression = expression
-        Syntax = syntax
-        IsSpread = isSpread
-    }
-
-    val Name: string? { get; }
-
-    val RefKind: RefKind { get; }
-
-    val Expression: BoundExpression { get; }
-
-    val Syntax: SyntaxNode? { get; }
-
-    val IsSpread: bool { get; }
-
+internal readonly record struct BoundArgument(
+    val Expression: BoundExpression,
+    val RefKind: RefKind,
+    val Name: string?,
+    val Syntax: SyntaxNode? = null,
+    val IsSpread: bool = false
+) {
     val Type: TypeSymbol? => Expression.Type
 }

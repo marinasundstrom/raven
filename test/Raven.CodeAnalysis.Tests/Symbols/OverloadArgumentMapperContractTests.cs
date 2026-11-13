@@ -110,6 +110,25 @@ public sealed class OverloadArgumentMapperContractTests
         Assert.Null(argument.Syntax);
     }
 
+    [Fact]
+    public void PrimaryConstructorSupportsDeconstructionAndImmutableCopies()
+    {
+        var argument = Argument("value", spread: true);
+        var (expression, refKind, name, syntax, isSpread) = argument;
+        Assert.Same(argument.Expression, expression);
+        Assert.Equal(RefKind.None, refKind);
+        Assert.Equal("value", name);
+        Assert.Null(syntax);
+        Assert.True(isSpread);
+        var copy = argument with { Name = "other", IsSpread = false };
+        Assert.Equal("value", argument.Name);
+        Assert.True(argument.IsSpread);
+        Assert.Equal("other", copy.Name);
+        Assert.False(copy.IsSpread);
+        Assert.Same(argument.Expression, copy.Expression);
+        Assert.NotEqual(argument, copy);
+    }
+
     private static ParameterSymbol Parameter(string name, bool optional = false, bool variadic = false)
     {
         var parameter = Make<ParameterSymbol>(SymbolKind.Parameter, name);
@@ -121,6 +140,6 @@ public sealed class OverloadArgumentMapperContractTests
     private static BoundArgument Argument(string? name = null, bool spread = false)
     {
         var type = Make<TypeSymbol>(SymbolKind.Type, "unit", TypeKind.Struct);
-        return new BoundArgument(new BoundUnitExpression(type), RefKind.None, name, isSpread: spread);
+        return new BoundArgument(new BoundUnitExpression(type), RefKind.None, name, IsSpread: spread);
     }
 }

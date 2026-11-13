@@ -1,25 +1,13 @@
-
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal readonly record struct BoundArgument
+internal readonly record struct BoundArgument(
+    BoundExpression Expression,
+    RefKind RefKind,
+    string? Name,
+    SyntaxNode? Syntax = null,
+    bool IsSpread = false)
 {
-    public BoundArgument(BoundExpression expression, RefKind refKind, string? name, SyntaxNode? syntax = null, bool isSpread = false) : this()
-    {
-        Name = name;
-        RefKind = refKind;
-        Expression = expression;
-        Syntax = syntax;
-        IsSpread = isSpread;
-    }
-
-    public string? Name { get; }
-
-    // Currently handled by the expression
-    public RefKind RefKind { get; }
-    public BoundExpression Expression { get; }
-    public SyntaxNode? Syntax { get; }
-    public bool IsSpread { get; }
     public TypeSymbol? Type => Expression.Type;
 }

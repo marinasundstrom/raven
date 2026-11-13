@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Use positional primary constructors for BoundArgument in C# and Raven, with
+  matching deconstruction and immutable-copy behavior. Internal named callers
+  now use the promoted member names.
+
 - Extract and port overload argument mapping to Raven, preserving named,
   optional, extension-receiver and variadic placement. Give BoundArgument
   explicit readonly record-struct value semantics in both implementations.

@@ -4524,7 +4524,7 @@ partial class BlockBinder : Binder
         {
             var parameter = invoke.Parameters[i];
             var expression = new BoundDefaultValueExpression(parameter.Type);
-            arguments[i] = new BoundArgument(expression, parameter.RefKind, name: null);
+            arguments[i] = new BoundArgument(expression, parameter.RefKind, Name: null);
         }
 
         return OverloadResolver.ResolveOverload(methods, arguments, Compilation, binder: this, receiver: receiver);
@@ -10203,7 +10203,7 @@ partial class BlockBinder : Binder
         if (!staticCandidates.IsDefaultOrEmpty)
         {
             var totalArguments = new BoundArgument[boundArguments.Length + 1];
-            totalArguments[0] = new BoundArgument(pipelineValue, RefKind.None, name: null, pipelineSyntax);
+            totalArguments[0] = new BoundArgument(pipelineValue, RefKind.None, Name: null, pipelineSyntax);
             Array.Copy(boundArguments, 0, totalArguments, 1, boundArguments.Length);
 
             var resolution = OverloadResolver.ResolveOverload(staticCandidates, totalArguments, Compilation, binder: this, canBindLambda: EnsureLambdaCompatible, callSyntax: callSyntax);
@@ -18474,7 +18474,7 @@ partial class BlockBinder : Binder
                 return false;
             }
 
-            var args = new[] { new BoundArgument(assignment.Value, RefKind.None, name: null, syntax) };
+            var args = new[] { new BoundArgument(assignment.Value, RefKind.None, Name: null, syntax) };
             var resolution = OverloadResolver.ResolveOverload(applicable, args, Compilation, binder: this, receiver: receiver, canBindLambda: EnsureLambdaCompatible, callSyntax: syntax);
 
             if (resolution.IsAmbiguous)

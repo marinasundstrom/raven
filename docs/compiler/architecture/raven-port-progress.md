@@ -11,6 +11,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## BoundArgument primary constructor
+
+Replace the assignment-only constructor of the existing readonly BoundArgument
+record struct with positional primary-constructor members in C# and Raven.
+Preserve property order, nullability and defaults; update named C# callers to
+match the promoted member names. Shared tests cover deconstruction and immutable
+copies as well as existing mapping and equality behavior.
+
+The 15-case pre-change mapper baseline passes. Both compiler core frameworks
+build, and all 16 shared mapper contracts pass against the emitted Raven type.
+The combined run with the following resolver-result slice passes all 2,967 C#
+parity cases. All 37 adjacent overload/named/params tests pass.
+Evidence: `artifacts/compiler-port/argument-mapping`.
+Validation runs on modern .NET; native neoCLR execution is not claimed.
+
+The porting procedure now explicitly separates primary-constructor cleanup from
+record selection: record equality/copying must suit intended API usage, identity
+and invariants. Expressibility as a record is not sufficient reason to convert.
+
 ## Overload argument mapping
 
 Extract OverloadArgumentMapper from OverloadResolver, retaining forwarding
