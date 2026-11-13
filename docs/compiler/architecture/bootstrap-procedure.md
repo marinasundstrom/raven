@@ -285,6 +285,24 @@ both implementations, callers and shared contracts together; document intentiona
 semantic or compatibility changes. Keep unrelated API migrations in their own
 passes rather than mixing them into a direct component port.
 
+### Use current language features deliberately
+
+Author direction, 2026-11-14: prefer supported C# 15 and .NET 11 features when
+they improve the maintained compiler and have an appropriate Raven counterpart.
+Review older constructs encountered during porting for local modernization, while
+retaining regression coverage that verifies those supported older forms still
+work. Validate availability with the repository's actual compiler/SDK and keep
+all supported framework builds working; a newer host does not by itself authorize
+dropping an older output target or framework.
+
+Consider unions and closed hierarchies where they express the intended alternatives
+or inheritance restrictions. Evaluate C# and Raven semantics independently rather
+than assuming spelling or encoding implies identical behavior. Preserve identity,
+value semantics, nullability and extensibility deliberately, and use shared tests
+to prove the intended correspondence. Keep architectural migrations in separately
+validated slices; this preference does not make every data object a record or
+justify broad idiomatic rewrites during a direct port.
+
 ### Prefer primary constructors when they clarify initialization
 
 Author direction, 2026-11-07: use primary constructors where they simplify a
