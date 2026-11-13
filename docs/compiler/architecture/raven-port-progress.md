@@ -11,6 +11,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Structural function symbols
+
+Port StructuralFunctionTypeSymbol directly, retaining its identity-bearing class
+shape, structural signature contract, generated Invoke method/parameters,
+non-nominal type properties and substitution behavior. Identity substitution
+returns the original instance; changed parameter or result references rebuild
+the signature without modifying the original. This is not a record conversion.
+
+Replace the C# symbol's Compilation dependency with the already-existing
+SourceDeclarationServices contract, preserving the optional constructor argument
+and live function-contract member lookup. Substituted symbols retain that service
+and query it with their own owner identity. The Raven source uses the same contract.
+
+The 43-case native-function/constraint/accessibility baseline passes. Both core
+frameworks build; all 2,982 C# parity cases, five shared contracts against Raven
+and 43 adjacent cases pass. Shared C#
+tests cover callable metadata shape, Invoke ownership and ref kinds, independent
+parameter/result substitution and live service-provided members. The component
+uses a private reference copy of the completed `e342f5fec` full Raven assembly,
+which includes the source-method and declaration-service dependencies missing
+from the older component seed. Evidence: `artifacts/compiler-port/structural-function`.
+
+The native callable representation remains neoCLR-specific. These tests execute
+compiler symbol contracts on modern .NET, not generated code on native neoCLR;
+.NET remains the default language target. No target runtime semantics change.
+
 ## Overload signature comparison
 
 Extract and port the resolver's symbol-only parameter equivalence, recursive

@@ -7,10 +7,10 @@ namespace Raven.CodeAnalysis.Symbols;
 internal sealed class StructuralFunctionTypeSymbol : SymbolBase, NamedTypeSymbol, StructuralFunctionSubstitution
 {
     private readonly ImmutableArray<Symbol> _members;
-    private readonly Compilation? _compilation;
+    private readonly SourceDeclarationServices? _compilation;
 
     internal StructuralFunctionTypeSymbol(ImmutableArray<TypeSymbol> parameters,
-        ImmutableArray<RefKind> refKinds, TypeSymbol result, NamedTypeSymbol objectType, Compilation? compilation = null)
+        ImmutableArray<RefKind> refKinds, TypeSymbol result, NamedTypeSymbol objectType, SourceDeclarationServices? compilation = null)
         : base(SymbolKind.Type, string.Empty, null, null, null, [], [], Accessibility.Public, addAsMember: false)
     {
         _compilation = compilation;

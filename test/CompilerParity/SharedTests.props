@@ -8,6 +8,7 @@
   <ItemGroup>
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/OverloadResolutionResultContractTests.cs" Link="Symbols/OverloadResolutionResultContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/OverloadArgumentMapperContractTests.cs" Link="Symbols/OverloadArgumentMapperContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/StructuralFunctionTypeContractTests.cs" Link="Symbols/StructuralFunctionTypeContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/OverloadSignatureComparisonContractTests.cs" Link="Symbols/OverloadSignatureComparisonContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/OverloadResolutionLogContractTests.cs" Link="Symbols/OverloadResolutionLogContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/TypeInferenceBoundsContractTests.cs" Link="Symbols/TypeInferenceBoundsContractTests.cs" />

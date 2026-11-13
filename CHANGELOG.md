@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port structural function symbols to Raven, preserving Invoke signatures and
+  substitution while sharing declaration services with the C# implementation.
+
 - Extract and port overload signature comparison to Raven, preserving generic
   specificity and using the shared structural-function identity contract.
 
