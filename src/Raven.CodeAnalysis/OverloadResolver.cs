@@ -575,7 +575,7 @@ internal sealed class OverloadResolver
                 if (!substitutions.TryGetValue(typeParameter, out var typeArgument))
                     return false;
 
-                typeArguments[i] = NormalizeType(typeArgument);
+                typeArguments[i] = OverloadInferenceTypes.NormalizeType(typeArgument);
             }
 
             if (containingType.Construct(typeArguments) is not NamedTypeSymbol inferredContaining)
@@ -636,7 +636,7 @@ internal sealed class OverloadResolver
             {
                 ThrowIfDiagnosticBindingCancellationRequested(binder);
 
-                var normalized = NormalizeType(explicitTypeArguments[i]);
+                var normalized = OverloadInferenceTypes.NormalizeType(explicitTypeArguments[i]);
                 if (normalized.TypeKind == TypeKind.Error)
                     return null;
 
@@ -655,7 +655,7 @@ internal sealed class OverloadResolver
         var offset = arity - explicitTypeArguments.Length;
         for (int i = 0; i < explicitTypeArguments.Length; i++)
         {
-            fixedArgs[offset + i] = NormalizeType(explicitTypeArguments[i]);
+            fixedArgs[offset + i] = OverloadInferenceTypes.NormalizeType(explicitTypeArguments[i]);
         }
 
         var substitutions = new TypeInferenceBounds();
@@ -731,8 +731,8 @@ internal sealed class OverloadResolver
             var parameterType = parameters[parameterIndex].Type;
             if (parameters[parameterIndex].RefKind is RefKind.Ref or RefKind.Out or RefKind.In)
             {
-                parameterType = GetByRefInferenceElementType(parameterType);
-                argumentType = GetByRefInferenceElementType(argumentType);
+                parameterType = OverloadInferenceTypes.GetByRefInferenceElementType(parameterType);
+                argumentType = OverloadInferenceTypes.GetByRefInferenceElementType(argumentType);
             }
 
             if (!TryInferFromTypes(compilation, parameterType, argumentType, substitutions, method, allowIdentityInference: true))
@@ -749,14 +749,14 @@ internal sealed class OverloadResolver
 
             if (fixedArgs[i] is { } fixedType)
             {
-                finalArgs[i] = NormalizeType(fixedType);
+                finalArgs[i] = OverloadInferenceTypes.NormalizeType(fixedType);
                 continue;
             }
 
             if (!substitutions.TryGetValue(tp, out var inferred2))
                 return null;
 
-            finalArgs[i] = NormalizeType(inferred2);
+            finalArgs[i] = OverloadInferenceTypes.NormalizeType(inferred2);
         }
 
         var immutableArguments = ImmutableArray.CreateRange(finalArgs);
@@ -853,10 +853,10 @@ internal sealed class OverloadResolver
             ThrowIfDiagnosticBindingCancellationRequested(binder);
 
             var typeParameter = method.TypeParameters[i];
-            if (!TryGetInferredTypeArgument(typeParameter, substitutions, out var inferred))
+            if (!OverloadInferenceTypes.TryGetInferredTypeArgument(typeParameter, substitutions, out var inferred))
                 return null;
 
-            inferredArguments[i] = NormalizeType(inferred);
+            inferredArguments[i] = OverloadInferenceTypes.NormalizeType(inferred);
         }
 
         var immutableArguments = ImmutableArray.CreateRange(inferredArguments);
@@ -901,7 +901,7 @@ internal sealed class OverloadResolver
             if (TryInferFromTypes(compilation, paramsParameter.Type, singleParamsType,
                     normalFormBounds, inferenceMethod, allowIdentityInference: true) &&
                 BoundExpressionConversions.Classify(compilation, paramsArguments[0].Expression,
-                    SubstituteType(paramsParameter.Type, normalFormBounds)).IsImplicit)
+                    OverloadInferenceTypes.SubstituteType(paramsParameter.Type, normalFormBounds)).IsImplicit)
             {
                 substitutions.ReplaceWith(normalFormBounds);
                 return true;
@@ -1221,7 +1221,7 @@ internal sealed class OverloadResolver
             var delegateParameter = delegateInvoke.Parameters[i];
             var parameterType = knownTargetSubstitutions is null
                 ? delegateParameter.Type
-                : SubstituteType(delegateParameter.Type, knownTargetSubstitutions);
+                : OverloadInferenceTypes.SubstituteType(delegateParameter.Type, knownTargetSubstitutions);
             arguments[i] = new BoundArgument(
                 new BoundDefaultValueExpression(parameterType),
                 delegateParameter.RefKind,
@@ -1288,20 +1288,20 @@ internal sealed class OverloadResolver
         TypeInferenceBounds.BoundKind boundKind = TypeInferenceBounds.BoundKind.Lower,
         bool allowIdentityInference = false)
     {
-        parameterType = NormalizeType(parameterType);
-        argumentType = NormalizeType(argumentType);
+        parameterType = OverloadInferenceTypes.NormalizeType(parameterType);
+        argumentType = OverloadInferenceTypes.NormalizeType(argumentType);
 
         if (argumentType.TypeKind == TypeKind.Error)
             return false;
 
-        if (TryGetNullableInferenceUnderlyingType(parameterType, out var nullableParameterType))
+        if (OverloadInferenceTypes.TryGetNullableInferenceUnderlyingType(parameterType, out var nullableParameterType))
         {
             // An unconstrained T? is an annotation on T. A nullable value
             // argument therefore contributes Nullable<V>, not V, as its bound.
             var preserveNullableValueArgument = parameterType.GetNullableAbiProjection() == NullableAbiProjection.AnnotatedUnderlyingType &&
                 argumentType.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType;
             var nullableArgumentType = !preserveNullableValueArgument &&
-                TryGetNullableInferenceUnderlyingType(argumentType, out var underlyingArgumentType)
+                OverloadInferenceTypes.TryGetNullableInferenceUnderlyingType(argumentType, out var underlyingArgumentType)
                 ? underlyingArgumentType
                 : argumentType;
 
@@ -1313,8 +1313,8 @@ internal sealed class OverloadResolver
                 inferenceMethod, boundKind, allowIdentityInference);
         }
 
-        if (TryGetTupleInferenceElementTypes(parameterType, out var parameterTupleElements) &&
-            TryGetTupleInferenceElementTypes(argumentType, out var argumentTupleElements))
+        if (OverloadInferenceTypes.TryGetTupleInferenceElementTypes(parameterType, out var parameterTupleElements) &&
+            OverloadInferenceTypes.TryGetTupleInferenceElementTypes(argumentType, out var argumentTupleElements))
         {
             if (parameterTupleElements.Length != argumentTupleElements.Length)
                 return false;
@@ -1337,14 +1337,14 @@ internal sealed class OverloadResolver
 
         if (parameterType is TypeParameterSymbol typeParameter)
         {
-            typeParameter = GetCanonicalTypeParameter(typeParameter, inferenceMethod);
-            argumentType = NormalizeType(argumentType);
+            typeParameter = OverloadInferenceTypes.GetCanonicalTypeParameter(typeParameter, inferenceMethod);
+            argumentType = OverloadInferenceTypes.NormalizeType(argumentType);
 
             // Contextual callback hints can still contain this method's own
             // parameter. Such a placeholder supplies no new inference evidence.
             // Ordinary arguments do: a recursive call may infer the enclosing T.
             if (!allowIdentityInference && argumentType is TypeParameterSymbol argumentParameter &&
-                AreEquivalentTypeParameters(typeParameter, argumentParameter))
+                OverloadInferenceTypes.AreEquivalentTypeParameters(typeParameter, argumentParameter))
             {
                 return true;
             }
@@ -1563,7 +1563,7 @@ internal sealed class OverloadResolver
 
             foreach (var constraintType in typeParameter.ConstraintTypes)
             {
-                var substitutedConstraint = SubstituteConstraintType(constraintType, substitutions);
+                var substitutedConstraint = OverloadInferenceTypes.SubstituteConstraintType(constraintType, substitutions);
 
                 if (substitutedConstraint is TypeParameterSymbol unsubstituted &&
                     !substitutions.ContainsKey(unsubstituted))
@@ -1650,295 +1650,6 @@ internal sealed class OverloadResolver
         var argumentDisplay = typeArgument.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat);
         var genericDisplayName = method.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
         return new TypeArgumentConstraintFailure(argumentDisplay, constraintDisplay, typeParameter.Name, genericDisplayName);
-    }
-
-    private static TypeSymbol NormalizeType(TypeSymbol type)
-    {
-        return type switch
-        {
-            LiteralTypeSymbol literal => literal.UnderlyingType,
-            AddressTypeSymbol addressType => NormalizeType(addressType.ReferencedType),
-            RefTypeSymbol refType => NormalizeType(refType.ElementType),
-            _ => type,
-        };
-    }
-
-    private static TypeSymbol GetByRefInferenceElementType(TypeSymbol type)
-        => type switch
-        {
-            AddressTypeSymbol addressType => addressType.ReferencedType,
-            RefTypeSymbol refType => refType.ElementType,
-            _ => type,
-        };
-
-    private static bool TryGetTupleInferenceElementTypes(
-        TypeSymbol type,
-        out ImmutableArray<TypeSymbol> elementTypes)
-    {
-        if (type is TupleTypeSymbol tuple)
-        {
-            elementTypes = tuple.TupleElements.Select(static element => element.Type).ToImmutableArray();
-            return true;
-        }
-
-        if (type is NamedTypeSymbol named &&
-            (named.ConstructedFrom ?? named).SpecialType is >= SpecialType.System_ValueTuple_T1 and <= SpecialType.System_ValueTuple_TRest)
-        {
-            elementTypes = TypeSubstitution.GetShallowTypeArguments(named);
-            return !elementTypes.IsDefaultOrEmpty;
-        }
-
-        elementTypes = default;
-        return false;
-    }
-
-    private static bool TryGetNullableInferenceUnderlyingType(
-        TypeSymbol type,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out TypeSymbol? underlyingType)
-    {
-        if (type is NullableTypeSymbol nullable)
-        {
-            underlyingType = nullable.UnderlyingType;
-            return true;
-        }
-
-        if (type is NamedTypeSymbol named &&
-            (named.ConstructedFrom ?? named).SpecialType == SpecialType.System_Nullable_T)
-        {
-            var arguments = TypeSubstitution.GetShallowTypeArguments(named);
-            if (arguments.Length == 1)
-            {
-                underlyingType = arguments[0];
-                return true;
-            }
-        }
-
-        underlyingType = null;
-        return false;
-    }
-
-    private static TypeParameterSymbol GetCanonicalTypeParameter(TypeParameterSymbol typeParameter, MethodSymbol? inferenceMethod)
-    {
-        if (inferenceMethod is null)
-            return typeParameter;
-
-        if (typeParameter.ContainingSymbol is MethodSymbol &&
-            typeParameter.Ordinal >= 0 &&
-            typeParameter.Ordinal < inferenceMethod.TypeParameters.Length)
-        {
-            return inferenceMethod.TypeParameters[typeParameter.Ordinal];
-        }
-
-        return typeParameter;
-    }
-
-    private static TypeSymbol SubstituteConstraintType(
-        TypeSymbol type,
-        Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
-    {
-        switch (type)
-        {
-            case TypeParameterSymbol typeParameter:
-                if (substitutions.TryGetValue(typeParameter, out var substitutedType))
-                    return substitutedType;
-
-                return type;
-
-            case NullableTypeSymbol nullable:
-                {
-                    var underlyingType = SubstituteType(nullable.UnderlyingType, substitutions);
-                    return SymbolEqualityComparer.Default.Equals(underlyingType, nullable.UnderlyingType)
-                        ? type
-                        : underlyingType.ApplySubstitutedNullability(nullable);
-                }
-
-            case ArrayTypeSymbol array:
-                {
-                    var elementType = SubstituteType(array.ElementType, substitutions);
-                    return SymbolEqualityComparer.Default.Equals(elementType, array.ElementType)
-                        ? type
-                        : new ArrayTypeSymbolImplementation(array.BaseType, elementType, array.ContainingSymbol, array.ContainingType, array.ContainingNamespace, [], array.Rank, array.FixedLength);
-                }
-
-            case FunctionReturnTypeSymbolImplementation projection:
-                return projection.Substitute(t => SubstituteType(t, substitutions));
-
-            case StructuralFunctionTypeSymbol function:
-                return function.Substitute(t => SubstituteType(t, substitutions));
-
-            case TupleTypeSymbol tuple:
-                return TypeSubstitution.SubstituteTupleElements(
-                    tuple,
-                    element => SubstituteType(element, substitutions));
-
-            case NamedTypeSymbol named:
-                {
-                    var typeArguments = TypeSubstitution.GetShallowTypeArguments(named);
-                    if (typeArguments.IsDefaultOrEmpty)
-                        return type;
-
-                    var rewritten = new TypeSymbol[typeArguments.Length];
-                    var changed = false;
-
-                    for (int i = 0; i < typeArguments.Length; i++)
-                    {
-                        var substitutedArg = SubstituteConstraintType(typeArguments[i], substitutions);
-                        rewritten[i] = substitutedArg;
-                        changed |= !ReferenceEquals(substitutedArg, typeArguments[i]);
-                    }
-
-                    if (!changed)
-                        return type;
-
-                    try
-                    {
-                        var definition = TypeSubstitution.GetDefinitionForSubstitution(named);
-                        if (definition.Arity == rewritten.Length)
-                            return definition.Construct(rewritten);
-                    }
-                    catch
-                    {
-                        // Keep the original constraint type if reconstruction fails.
-                    }
-
-                    return type;
-                }
-        }
-
-        return type;
-    }
-
-    private static TypeSymbol SubstituteType(
-        TypeSymbol type,
-        IReadOnlyDictionary<TypeParameterSymbol, TypeSymbol> substitutions)
-    {
-        switch (type)
-        {
-            case TypeParameterSymbol typeParameter:
-                if (substitutions.TryGetValue(typeParameter, out var substitutedType) ||
-                    TypeSubstitution.TryGetEquivalentTypeParameterSubstitution(typeParameter, substitutions, out substitutedType))
-                {
-                    return substitutedType;
-                }
-
-                return type;
-
-            case NullableTypeSymbol nullable:
-                {
-                    var underlyingType = SubstituteType(nullable.UnderlyingType, substitutions);
-                    return SymbolEqualityComparer.Default.Equals(underlyingType, nullable.UnderlyingType)
-                        ? type
-                        : underlyingType.ApplySubstitutedNullability(nullable);
-                }
-
-            case ArrayTypeSymbol array:
-                {
-                    var elementType = SubstituteType(array.ElementType, substitutions);
-                    return SymbolEqualityComparer.Default.Equals(elementType, array.ElementType)
-                        ? type
-                        : new ArrayTypeSymbolImplementation(array.BaseType, elementType, array.ContainingSymbol, array.ContainingType, array.ContainingNamespace, [], array.Rank, array.FixedLength);
-                }
-
-            case FunctionReturnTypeSymbolImplementation projection:
-                return projection.Substitute(t => SubstituteType(t, substitutions));
-
-            case StructuralFunctionTypeSymbol function:
-                return function.Substitute(t => SubstituteType(t, substitutions));
-
-            case NamedTypeSymbol named:
-                {
-                    var typeArguments = TypeSubstitution.GetShallowTypeArguments(named);
-                    if (typeArguments.IsDefaultOrEmpty)
-                        return type;
-
-                    var rewritten = new TypeSymbol[typeArguments.Length];
-                    var changed = false;
-
-                    for (var i = 0; i < typeArguments.Length; i++)
-                    {
-                        var substitutedArgument = SubstituteType(typeArguments[i], substitutions);
-                        rewritten[i] = substitutedArgument;
-                        changed |= !SymbolEqualityComparer.Default.Equals(substitutedArgument, typeArguments[i]);
-                    }
-
-                    if (!changed)
-                        return type;
-
-                    var definition = TypeSubstitution.GetDefinitionForSubstitution(named);
-                    return definition.Arity == rewritten.Length
-                        ? definition.Construct(rewritten)
-                        : type;
-                }
-
-            default:
-                return type;
-        }
-    }
-
-    private static bool TryGetInferredTypeArgument(
-        TypeParameterSymbol typeParameter,
-        IReadOnlyDictionary<TypeParameterSymbol, TypeSymbol> substitutions,
-        out TypeSymbol inferredType)
-    {
-        if (substitutions.TryGetValue(typeParameter, out inferredType!))
-            return true;
-
-        foreach (var entry in substitutions)
-        {
-            if (!AreEquivalentTypeParameters(typeParameter, entry.Key))
-                continue;
-
-            inferredType = entry.Value;
-            return true;
-        }
-
-        inferredType = null!;
-        return false;
-    }
-
-    private static bool AreEquivalentTypeParameters(
-        TypeParameterSymbol left,
-        TypeParameterSymbol right)
-    {
-        if (SymbolEqualityComparer.Default.Equals(left, right))
-            return true;
-
-        if (left.OwnerKind != right.OwnerKind ||
-            left.Ordinal != right.Ordinal)
-        {
-            return false;
-        }
-
-        return HaveEquivalentTypeParameterOwners(left.ContainingSymbol, right.ContainingSymbol);
-    }
-
-    private static bool HaveEquivalentTypeParameterOwners(
-        Symbol? leftOwner,
-        Symbol? rightOwner)
-    {
-        if (leftOwner is null || rightOwner is null)
-            return false;
-
-        if (SymbolEqualityComparer.Default.Equals(leftOwner, rightOwner))
-            return true;
-
-        if (leftOwner is NamedTypeSymbol leftType &&
-            rightOwner is NamedTypeSymbol rightType)
-        {
-            return SymbolEqualityComparer.Default.Equals(
-                TypeSubstitution.GetDefinitionForSubstitution(leftType),
-                TypeSubstitution.GetDefinitionForSubstitution(rightType));
-        }
-
-        if (leftOwner is MethodSymbol leftMethod &&
-            rightOwner is MethodSymbol rightMethod)
-        {
-            return SymbolEqualityComparer.Default.Equals(
-                leftMethod.OriginalDefinition ?? leftMethod,
-                rightMethod.OriginalDefinition ?? rightMethod);
-        }
-
-        return false;
     }
 
     private static void AddCandidateIfMissing(ImmutableArray<MethodSymbol>.Builder builder, MethodSymbol candidate)

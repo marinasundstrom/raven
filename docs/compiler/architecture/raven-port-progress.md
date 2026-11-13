@@ -11,6 +11,35 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Inference type normalization and substitution
+
+Extract the resolver's symbol-only normalization, by-ref/tuple/nullable shape
+queries, canonical type-parameter lookup, substitution and owner-equivalence
+helpers into OverloadInferenceTypes and port them directly to Raven. Retain the
+separate ordinary and constraint substitution paths: constraint reconstruction
+failure keeps the original constraint, while ordinary reconstruction propagates
+the failure. Preserve the existing comparison rules for deciding whether a
+reconstruction is needed, array rank/fixed length and tuple names.
+
+Both implementations use StructuralFunctionSubstitution for callable rebuilding,
+matching the existing type-substitution contract. Failed inferred-type lookup now
+explicitly returns a nullable out value with NotNullWhen(true), replacing null
+suppression without changing runtime behavior. Raven uses exhaustive match arms
+and typed guard captures while preserving the C# algorithm.
+
+The 128-case generic-method/inference/function-kind baseline passes. Both core
+frameworks build; all 2,993 C# parity cases, 11 shared contracts against the emitted
+Raven implementation and 128 adjacent cases pass. Shared coverage includes
+normalization depth, nominal/structural shapes, missing/direct substitutions,
+array dimensions, reconstruction failure policy, method ordinals, owner identity,
+callable reconstruction and tuple-name preservation.
+Evidence: `artifacts/compiler-port/inference-types`, using the completed
+`e342f5fec` Raven assembly for already-ported symbol dependencies.
+
+These are shared compiler algorithms, including handling of native structural
+shapes. Validation runs on modern .NET and does not claim native neoCLR execution.
+.NET remains the default target; binding-driven inference remains a later slice.
+
 ## Structural function symbols
 
 Port StructuralFunctionTypeSymbol directly, retaining its identity-bearing class

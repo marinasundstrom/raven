@@ -303,6 +303,13 @@ to prove the intended correspondence. Keep architectural migrations in separatel
 validated slices; this preference does not make every data object a record or
 justify broad idiomatic rewrites during a direct port.
 
+Author clarification, 2026-11-14: keep corresponding C# and Raven components
+recognizably similar. Apply refactorings to both codebases with comparable API
+boundaries and control flow. Local idiomatic forms are welcome when they preserve
+behavior, do not complicate continued porting and remain covered by shared parity
+tests. Do not use modernization as a reason to let the implementations drift;
+keep larger structural changes separate and easy to review across both sources.
+
 ### Prefer primary constructors when they clarify initialization
 
 Author direction, 2026-11-07: use primary constructors where they simplify a

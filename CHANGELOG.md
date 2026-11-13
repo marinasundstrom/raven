@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port inference type normalization and substitution to Raven, preserving
+  constraint reconstruction fallback and making failed lookup nullability explicit.
+
 - Port structural function symbols to Raven, preserving Invoke signatures and
   substitution while sharing declaration services with the C# implementation.
 
