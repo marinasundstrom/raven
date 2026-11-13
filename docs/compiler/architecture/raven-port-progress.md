@@ -11,6 +11,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Macro semantic validation
+
+Port `MacroSemanticValidator` and its narrow `MacroResolutionServices` contract.
+The validator retains attached-target checks, freestanding carrier/body/argument
+rules, local-macro deferral, ambiguity diagnostics and source locations. The C#
+`Compilation` partial implements actual registry and local-symbol resolution;
+no fake compilation or replacement symbol model is introduced. These services
+separate validation from compilation ownership, not language semantics by target.
+
+Both sources now report unsupported expression-header arguments at the expression
+location instead of dereferencing an absent parenthesized argument list. Shared
+C# contracts cover accepted/rejected forms, diagnostic IDs and spans, local
+fallback/arity/context, silent validation and null guards. All 21 contracts pass
+against the emitted Raven implementation; the C# parity suite passes 2,594 tests.
+The combined enum/operator/macro regression run passes 254 tests. Compiler builds
+pass for net10.0 and net11.0. Evidence: `artifacts/compiler-port/macro-validation/`.
+
+This port exposed integer-zero enum conversion and native-integer constant gaps,
+fixed in the preceding stabilization slice without a cast workaround in Raven.
+The changed operator helper also passes 31 shared contracts against Raven under
+`artifacts/compiler-port/native-enum-operators/`. The standalone harness uses
+namespace-local aliases to ensure tests select translated types rather than the
+preserved reference assembly's types. These are component parity results on .NET,
+not completion of the full compiler integration build or native neoCLR execution.
+
 ## Macro registration and name resolution
 
 `MacroRegistry` now has a Raven implementation of registration, diagnostics,

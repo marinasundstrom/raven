@@ -419,3 +419,14 @@ label, and `SourceProjectFilePath` for source-project provenance. In-memory
 contexts start with an empty dependency list, so an unresolved dependency falls
 through to ordinary missing-assembly reporting rather than failing while
 enumerating an uninitialized immutable array.
+
+### Compiler validation boundary
+
+Macro validation consumes the internal `MacroResolutionServices` contract for
+imported descriptors and local declaration kind/ambiguity. `Compilation` retains
+registry ownership and real local-symbol lookup. This boundary is shared by the
+C# bootstrap and Raven validator; it does not change public macro APIs or target
+semantics. Validation preserves authored context, generic arity and the existing
+carrier/body/target rules. Argument rejection uses a parenthesized argument-list
+location when present, otherwise the expression-header argument location, with
+the invocation as a recovery fallback.

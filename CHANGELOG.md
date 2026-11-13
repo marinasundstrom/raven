@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port macro semantic validation behind explicit resolution services, preserving
+  target, carrier, body, argument and local-resolution diagnostics. Unsupported
+  expression-header arguments now report their source location safely when no
+  parenthesized argument list exists, in both compiler sources.
+
 - Accept integer constant zero as an implicit enum conversion, including nullable
   enum destinations, method arguments and enum operators. Preserve rejection of
   nonconstant integers, nonzero integers and floating-point zero. The conversion

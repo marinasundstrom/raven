@@ -57,16 +57,16 @@ internal static class MacroSemanticValidator
         true);
 
     public static void ValidateAttribute(
-        Compilation compilation,
+        MacroResolutionServices services,
         AttributeSyntax attribute,
         SyntaxNode targetDeclaration,
         DiagnosticBag diagnostics)
     {
-        _ = TryResolveAttachedMacro(compilation, attribute, targetDeclaration, diagnostics, out _);
+        _ = TryResolveAttachedMacro(services, attribute, targetDeclaration, diagnostics, out _);
     }
 
     public static bool TryResolveAttachedMacro(
-        Compilation compilation,
+        MacroResolutionServices services,
         AttributeSyntax attribute,
         SyntaxNode targetDeclaration,
         DiagnosticBag? diagnostics,
@@ -84,21 +84,19 @@ internal static class MacroSemanticValidator
             return false;
         }
 
-        var registry = compilation.GetMacroRegistry();
-        if (!registry.TryResolveAttachedMacro(
-                compilation,
+        if (!services.TryResolveAttachedMacro(
                 attribute,
                 macroName,
                 out loaded,
                 out var isAmbiguous))
         {
-            if (compilation.TryResolveLocalMacroDeclarationSymbol(
+            if (services.TryResolveLocalMacro(
                     attribute,
                     macroName,
                     attribute.Name.GetMacroArity(),
-                    out var localMacro,
+                    out var localKind,
                     out var localIsAmbiguous) &&
-                localMacro.MacroKind == MacroKind.AttachedDeclaration)
+                localKind == MacroKind.AttachedDeclaration)
             {
                 return false;
             }
@@ -135,40 +133,40 @@ internal static class MacroSemanticValidator
     }
 
     public static bool TryResolveFreestandingMacro(
-        Compilation compilation,
+        MacroResolutionServices services,
         FreestandingMacroExpressionSyntax expression,
         DiagnosticBag? diagnostics,
         out LoadedFreestandingMacro loaded)
         => TryResolveFreestandingMacro(
-            compilation,
+            services,
             FreestandingMacroInvocation.Create(expression),
             diagnostics,
             out loaded);
 
     public static bool TryResolveFreestandingMacro(
-        Compilation compilation,
+        MacroResolutionServices services,
         FreestandingMacroMemberDeclarationSyntax member,
         DiagnosticBag? diagnostics,
         out LoadedFreestandingMacro loaded)
         => TryResolveFreestandingMacro(
-            compilation,
+            services,
             FreestandingMacroInvocation.Create(member),
             diagnostics,
             out loaded);
 
     public static bool TryResolveFreestandingMacro(
-        Compilation compilation,
+        MacroResolutionServices services,
         FreestandingMacroDeclarationSyntax declaration,
         DiagnosticBag? diagnostics,
         out LoadedFreestandingMacro loaded)
         => TryResolveFreestandingMacro(
-            compilation,
+            services,
             FreestandingMacroInvocation.Create(declaration),
             diagnostics,
             out loaded);
 
     internal static bool TryResolveFreestandingMacro(
-        Compilation compilation,
+        MacroResolutionServices services,
         FreestandingMacroInvocation invocation,
         DiagnosticBag? diagnostics,
         out LoadedFreestandingMacro loaded)
@@ -179,21 +177,19 @@ internal static class MacroSemanticValidator
             return false;
         }
 
-        var registry = compilation.GetMacroRegistry();
-        if (!registry.TryResolveFreestandingMacro(
-                compilation,
+        if (!services.TryResolveFreestandingMacro(
                 invocation.Syntax,
                 macroName,
                 out loaded,
                 out var isAmbiguous))
         {
-            if (compilation.TryResolveLocalMacroDeclarationSymbol(
+            if (services.TryResolveLocalMacro(
                     invocation.Syntax,
                     macroName,
                     invocation.Name.GetMacroArity(),
-                    out var localMacro,
+                    out var localKind,
                     out var localIsAmbiguous) &&
-                localMacro.MacroKind == MacroKind.Freestanding)
+                localKind == MacroKind.Freestanding)
             {
                 return false;
             }
@@ -229,13 +225,13 @@ internal static class MacroSemanticValidator
             return false;
         }
 
-        if (invocation.TokenTree is not null)
+        if (invocation.TokenTree is { } tokenTree)
         {
             if (loaded.Descriptor.BodyRequirement == MacroBodyRequirement.None)
             {
                 diagnostics?.Report(Diagnostic.Create(
                     s_macroInvocationFormNotSupported,
-                    invocation.TokenTree.GetLocation(),
+                    tokenTree.GetLocation(),
                     macroName,
                     "does not accept a token-tree body"));
                 return false;
@@ -245,7 +241,7 @@ internal static class MacroSemanticValidator
             {
                 diagnostics?.Report(Diagnostic.Create(
                     s_macroArgumentsNotSupported,
-                    invocation.ArgumentList.GetLocation(),
+                    GetArgumentsLocation(invocation),
                     macroName));
                 return false;
             }
@@ -267,13 +263,16 @@ internal static class MacroSemanticValidator
         {
             diagnostics?.Report(Diagnostic.Create(
                 s_macroArgumentsNotSupported,
-                invocation.ArgumentList.GetLocation(),
+                GetArgumentsLocation(invocation),
                 macroName));
             return false;
         }
 
         return true;
     }
+
+    private static Location GetArgumentsLocation(FreestandingMacroInvocation invocation)
+        => invocation.ArgumentList?.GetLocation() ?? invocation.ExpressionArgument?.GetLocation() ?? invocation.Syntax.GetLocation();
 
     private static bool HasArguments(FreestandingMacroInvocation invocation)
         => invocation.ExpressionArgument is not null ||

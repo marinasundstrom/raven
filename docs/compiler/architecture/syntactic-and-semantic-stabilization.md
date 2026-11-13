@@ -40,6 +40,15 @@ IL](dotnet-conformance-and-divergence.md). A mismatch should remain listed there
 as a gap until it is fixed or earns an explicit Raven rationale with interop
 evidence.
 
+## Macro argument diagnostic recovery (2026-11-13)
+
+The ported validator contract exposed an unsafe assumption in both sources:
+rejection of expression-header arguments dereferenced `ArgumentList`, which is
+absent for that carrier. Choose the parenthesized list location when available,
+then the expression argument, then the invocation for recovery. Shared tests
+validate `RAVM012` and the exact expression span with and without a body. Normal
+macro descriptor normalization and language acceptance rules are unchanged.
+
 ## Integer constant zero and enum operators (2026-11-13)
 
 The direct `MacroSemanticValidator` translation exposed rejection of
