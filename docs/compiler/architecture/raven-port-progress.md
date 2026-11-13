@@ -11,6 +11,35 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Macro registration and name resolution
+
+`MacroRegistry` now has a Raven implementation of registration, diagnostics,
+loaded descriptors, namespace enumeration, scoped lookup and visible-name
+enumeration. Core lookup takes syntax trees and an authored syntax context;
+existing `Compilation` entry points remain as thin C# wrappers. Symbol creation
+stays in `MacroRegistry.Compilation.cs` with real compilation namespace/type
+services, and a nullable failure output annotated with `NotNullWhen(true)`.
+No substitute symbol host is introduced or claimed as ported.
+
+The registry retains reference identity. `LoadedAttachedMacro` and
+`LoadedFreestandingMacro` remain readonly record structs with their value
+contracts in both sources. Registration preserves provider definition identity,
+method-to-executor adaptation, separate application-kind dictionaries and
+first-registration retention on duplicates. Lookup preserves exact case,
+scoped/deduplicated aliases, qualified-name bypass, attached-only suffix
+matching, ambiguity and import visibility. Iterator enumeration retains the
+existing order and descriptor identity.
+
+Shared contracts cover those behaviors, namespace/current/global imports,
+provider failures and diagnostic codes, and loaded-record equality/hash
+consistency. Validation passes all 17 shared contracts against emitted Raven,
+all 2,569 C# parity tests, 98 focused/adjacent tests after the 81-test baseline,
+and both compiler-core framework builds. The first translation used C#'s
+`yield return` spelling; correcting it to Raven's existing `yield` form required
+no language change. Evidence: `artifacts/compiler-port/macro-registry/`.
+Compilation symbol synthesis remains unported; these component contracts do not
+establish full compiler or native neoCLR execution parity.
+
 ## Macro reference loading and snapshots
 
 `MacroReference` is translated in full, including constructor delegation, lazy

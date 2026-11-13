@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port macro registration, visibility and name resolution to Raven using syntax
+  tree inputs. Compilation wrappers and symbol synthesis remain in the C# host
+  partial; failed symbol lookup now has an explicitly nullable output contract.
+
 - Port `MacroReference` loading, snapshots and caching to Raven. Fix stale plugin
   images after atomic file replacement by loading current bytes in both sources;
   explicitly listed dependency changes also create fresh loaded images. Provider

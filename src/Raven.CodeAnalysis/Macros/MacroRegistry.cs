@@ -3,12 +3,11 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 
-using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Macros;
 
-internal sealed class MacroRegistry
+internal sealed partial class MacroRegistry
 {
     private static readonly DiagnosticDescriptor s_macroLoadFailed = DiagnosticDescriptor.Create(
         "RAVM001",
@@ -155,13 +154,13 @@ internal sealed class MacroRegistry
     }
 
     public bool TryResolveAttachedMacro(
-        Compilation compilation,
+        IEnumerable<SyntaxTree> syntaxTrees,
         SyntaxNode context,
         string macroName,
         out LoadedAttachedMacro macro,
         out bool isAmbiguous)
         => TryResolveMacro(
-            compilation,
+            syntaxTrees,
             context,
             macroName,
             _attachedMacros,
@@ -172,13 +171,13 @@ internal sealed class MacroRegistry
             allowSuffix: true);
 
     public bool TryResolveFreestandingMacro(
-        Compilation compilation,
+        IEnumerable<SyntaxTree> syntaxTrees,
         SyntaxNode context,
         string macroName,
         out LoadedFreestandingMacro macro,
         out bool isAmbiguous)
         => TryResolveMacro(
-            compilation,
+            syntaxTrees,
             context,
             macroName,
             _freestandingMacros,
@@ -195,88 +194,22 @@ internal sealed class MacroRegistry
             _ => []
         };
 
-    public bool TryResolveMacroSymbol(
-        Compilation compilation,
-        SyntaxNode context,
-        string macroName,
-        out MacroSymbol symbol,
-        out bool isAmbiguous)
-    {
-        var hasAttached = TryResolveAttachedMacro(
-            compilation,
-            context,
-            macroName,
-            out var attached,
-            out var attachedAmbiguous);
-        var hasFreestanding = TryResolveFreestandingMacro(
-            compilation,
-            context,
-            macroName,
-            out var freestanding,
-            out var freestandingAmbiguous);
-
-        isAmbiguous = attachedAmbiguous || freestandingAmbiguous || (hasAttached && hasFreestanding);
-        if (isAmbiguous || (!hasAttached && !hasFreestanding))
-        {
-            symbol = null!;
-            return false;
-        }
-
-        var canonicalName = hasAttached
-            ? attached.CanonicalName
-            : freestanding.CanonicalName;
-        var aliases = hasAttached
-            ? attached.Aliases
-            : freestanding.Aliases;
-        var descriptor = hasAttached
-            ? attached.Descriptor
-            : freestanding.Descriptor;
-        var declaredName = GetSimpleName(canonicalName);
-        var resolvedName = IsQualifiedName(macroName) ||
-            (hasAttached && !aliases.Contains(macroName, StringComparer.Ordinal) &&
-             MacroNaming.MatchesDeclaredName(declaredName, macroName, allowSuffix: true))
-                ? declaredName
-                : macroName;
-        var macroNamespace = GetNamespace(canonicalName);
-        var containingNamespace = string.IsNullOrEmpty(macroNamespace)
-            ? compilation.GetSourceGlobalNamespace()
-            : compilation.GetOrCreateNamespaceSymbol(macroNamespace)
-                ?? compilation.GetSourceGlobalNamespace();
-        var implementationTypeName = descriptor.Definition.GetType().FullName;
-        var implementationType = string.IsNullOrWhiteSpace(implementationTypeName)
-            ? null
-            : compilation.GetTypeByMetadataName(implementationTypeName);
-        var expressionResultType = descriptor.ExpressionResultType is { } runtimeResultType
-            ? MacroExpressionTypeFacts.ResolveConstraint(compilation, runtimeResultType)
-            : null;
-
-        symbol = new SynthesizedMacroSymbol(
-            resolvedName,
-            canonicalName,
-            aliases,
-            descriptor,
-            containingNamespace,
-            implementationType,
-            expressionResultType);
-        return true;
-    }
-
     public IEnumerable<(string Name, MacroDefinitionDescriptor Descriptor)> GetVisibleMacros(
-        Compilation compilation,
+        IEnumerable<SyntaxTree> syntaxTrees,
         SyntaxNode context,
         MacroKind kind)
     {
         return kind switch
         {
             MacroKind.AttachedDeclaration => GetVisibleMacros(
-                compilation,
+                syntaxTrees,
                 context,
                 _attachedMacros.Values,
                 static loaded => loaded.Descriptor,
                 static loaded => loaded.CanonicalName,
                 static loaded => loaded.Aliases),
             MacroKind.Freestanding => GetVisibleMacros(
-                compilation,
+                syntaxTrees,
                 context,
                 _freestandingMacros.Values,
                 static loaded => loaded.Descriptor,
@@ -303,7 +236,7 @@ internal sealed class MacroRegistry
             .ToImmutableArray();
 
     private static bool TryResolveMacro<TMacro>(
-        Compilation compilation,
+        IEnumerable<SyntaxTree> syntaxTrees,
         SyntaxNode context,
         string macroName,
         ImmutableDictionary<string, TMacro> macros,
@@ -318,7 +251,7 @@ internal sealed class MacroRegistry
             .Where(candidate => qualified
                 ? MacroNaming.MatchesDeclaredName(getCanonicalName(candidate), macroName, allowSuffix)
                 : IsNamespaceInScope(
-                    compilation,
+                    syntaxTrees,
                     context,
                     GetNamespace(getCanonicalName(candidate))) &&
                 (MacroNaming.MatchesDeclaredName(GetSimpleName(getCanonicalName(candidate)), macroName, allowSuffix) ||
@@ -331,7 +264,7 @@ internal sealed class MacroRegistry
     }
 
     private static IEnumerable<(string Name, MacroDefinitionDescriptor Descriptor)> GetVisibleMacros<TMacro>(
-        Compilation compilation,
+        IEnumerable<SyntaxTree> syntaxTrees,
         SyntaxNode context,
         IEnumerable<TMacro> macros,
         Func<TMacro, MacroDefinitionDescriptor> getDescriptor,
@@ -341,7 +274,7 @@ internal sealed class MacroRegistry
         foreach (var loaded in macros)
         {
             var canonicalName = getCanonicalName(loaded);
-            if (!IsNamespaceInScope(compilation, context, GetNamespace(canonicalName)))
+            if (!IsNamespaceInScope(syntaxTrees, context, GetNamespace(canonicalName)))
                 continue;
 
             yield return (GetSimpleName(canonicalName), getDescriptor(loaded));
@@ -351,7 +284,7 @@ internal sealed class MacroRegistry
     }
 
     internal static bool IsNamespaceInScope(
-        Compilation compilation,
+        IEnumerable<SyntaxTree> syntaxTrees,
         SyntaxNode context,
         string macroNamespace)
     {
@@ -362,7 +295,7 @@ internal sealed class MacroRegistry
         if (string.Equals(currentNamespace, macroNamespace, StringComparison.Ordinal))
             return true;
 
-        foreach (var import in EnumerateEffectiveImports(compilation, context))
+        foreach (var import in EnumerateEffectiveImports(syntaxTrees, context))
         {
             var importedName = import.Name.ToValueString();
             if (importedName.EndsWith(".*", StringComparison.Ordinal))
@@ -383,7 +316,7 @@ internal sealed class MacroRegistry
     }
 
     private static IEnumerable<ImportDirectiveSyntax> EnumerateEffectiveImports(
-        Compilation compilation,
+        IEnumerable<SyntaxTree> syntaxTrees,
         SyntaxNode context)
     {
         if (context.SyntaxTree?.GetRoot() is CompilationUnitSyntax root)
@@ -399,7 +332,7 @@ internal sealed class MacroRegistry
                 yield return import;
         }
 
-        foreach (var syntaxTree in compilation.SyntaxTrees)
+        foreach (var syntaxTree in syntaxTrees)
         {
             foreach (var globalImport in syntaxTree.GetRoot()
                          .Members
