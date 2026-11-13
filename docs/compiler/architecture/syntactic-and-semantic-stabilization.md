@@ -40,6 +40,30 @@ IL](dotnet-conformance-and-divergence.md). A mismatch should remain listed there
 as a gap until it is fixed or earns an explicit Raven rationale with interop
 evidence.
 
+## Discarded trailing conditionals in statement blocks (2026-11-13)
+
+The exhaustiveness evaluator port exposed a trailing `if` / `else if let`
+inside a statement match arm that incorrectly required a value-compatible pair
+of branches and a final `else`. The parser deliberately represents trailing
+conditionals as expressions so value-bearing blocks can use them. Binding must
+respect the enclosing statement context instead of imposing expression-result
+requirements on these branches.
+
+The shared binder now propagates discarded-value context through conditional
+branches, retaining pattern-local scope and restoration. Value-bearing
+conditionals keep their existing requirements. Semantic-model caches retain
+an invocation's intrinsic return type even when its result is discarded.
+Three runtime cases failed before the correction; regression coverage checks
+both branch execution and null-input fallthrough. Additional semantic-model
+cases query invocation types before and after diagnostics. The final focused
+run passes all 77 regression and adjacent conditional, match-statement and
+increment/decrement cases on .NET 11; the compiler builds for .NET 10 and 11.
+
+This correction belongs to shared binding for .NET and neoCLR output targets;
+the binder has not yet been ported. Validation executes on modern .NET and does
+not establish native neoCLR execution. Syntax and highlighting are unchanged;
+editor clients receive the correction through public semantic APIs.
+
 ## Numeric fallback honors guaranteed guards (2026-11-13)
 
 When a numeric pattern cannot be represented as static intervals (for example,

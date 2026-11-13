@@ -49,6 +49,60 @@ public sealed class CompilerPortPatternRegressionTests
         Assert.Equal(1, Run<int>(source));
     }
 
+    [Theory]
+    [InlineData(true, "yes", 1)]
+    [InlineData(false, "yes", 0)]
+    [InlineData(false, null, 2)]
+    public void StatementMatchArmAllowsConditionalMutationWithIfLet(bool remove, string? text, int expected)
+    {
+        Assert.Equal(expected, Run<int>(ConditionalMutationSource, remove, text!));
+    }
+
+    private const string ConditionalMutationSource = """
+            import System.Collections.Generic.*
+            class Probe {
+                static func Apply(values: HashSet<int>, remove: bool, text: string?) -> unit {
+                    match 1 {
+                        1 => {
+                            if remove {
+                                values.RemoveWhere(value => value == 1)
+                            } else if let message: string = text {
+                                if message.Length > 0 {
+                                    values.Clear()
+                                }
+                            }
+                        }
+                        _ => { }
+                    }
+                }
+                static func Run(remove: bool, text: string?) -> int {
+                    let values = HashSet<int>()
+                    values.Add(1)
+                    values.Add(2)
+                    Apply(values, remove, text)
+                    return values.Count
+                }
+            }
+            """;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DiscardedConditionalPreservesInvocationTypeInfo(bool queryFirst)
+    {
+        var tree = SyntaxTree.ParseText(ConditionalMutationSource);
+        var compilation = Compilation.Create("DiscardedConditional", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var invocation = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single(node =>
+            node.Expression is MemberAccessExpressionSyntax { Name: IdentifierNameSyntax { Identifier.ValueText: "RemoveWhere" } });
+        if (queryFirst)
+            Assert.Equal(SpecialType.System_Int32, model.GetTypeInfo(invocation).Type!.SpecialType);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        Assert.Equal(SpecialType.System_Int32, model.GetTypeInfo(invocation).Type!.SpecialType);
+        Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(invocation).Symbol);
+    }
+
     private static T Run<T>(string source, params object[] arguments)
     {
         var references = TestMetadataReferences.Default;

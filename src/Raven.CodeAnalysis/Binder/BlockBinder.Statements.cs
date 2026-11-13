@@ -47,6 +47,14 @@ partial class BlockBinder
                 _ => false
             };
 
+        // Expression blocks reparse trailing conditionals as expressions. When
+        // this block is used as statements, bind their branches for effects only.
+        if (!preserveValue && !isImplicitReturnTarget &&
+            expressionStmt.Expression is IfExpressionSyntax or IfPatternExpressionSyntax)
+        {
+            return ExpressionToStatement(BindDiscardedBranchExpression(expressionStmt.Expression));
+        }
+
         var expressionTargetType = contextualTargetType ??
             (isImplicitReturnTarget && _containingSymbol is MethodSymbol method
                 ? GetReturnTargetType(method)
@@ -91,6 +99,29 @@ partial class BlockBinder
         }
 
         return preserveValue ? new BoundExpressionStatement(expr) : ExpressionToStatement(expr);
+    }
+
+    private BoundExpression BindDiscardedBranchExpression(ExpressionSyntax syntax)
+    {
+        var expression = syntax switch
+        {
+            IfExpressionSyntax conditional => BindIfExpression(conditional, discardValue: true),
+            IfPatternExpressionSyntax conditional => BindIfPatternExpression(conditional, discardValue: true),
+            BlockSyntax block => BindBlock(block, allowReturn: true, isExpressionContext: false),
+            _ => BindExpression(syntax, allowReturn: true)
+        };
+
+        // Discarding a value changes the enclosing control flow, not the
+        // intrinsic type reported for the original invocation or expression.
+        CacheBoundNode(syntax, expression);
+        var unitType = Compilation.GetSpecialType(SpecialType.System_Unit);
+        if (expression.Type?.SpecialType is not SpecialType.System_Unit and not SpecialType.System_Void)
+        {
+            expression = new BoundBlockExpression(
+                [ExpressionToStatement(expression), new BoundExpressionStatement(BoundFactory.UnitExpression())],
+                unitType);
+        }
+        return expression;
     }
 
     private BoundStatement BindIfStatement(IfStatementSyntax ifStmt)

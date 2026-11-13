@@ -26,8 +26,10 @@ single-statement bodies. For symmetry, statement-form `if` accepts `then` as
 well; when present, an unbraced body may begin on the same line.
 
 Expression contexts include assignment right-hand sides, call arguments,
-`match` scrutinees and arms, `if` expression branches, and the final position of
-a block expression. Statements appear in bodies and other positions that do not
+`match` scrutinees and value-producing arms, `if` expression branches, and the final position of
+a block expression. A trailing conditional in a statement block, including a
+statement-form match arm, runs for its effects: its branches need not produce
+a common value, and an `else if let` chain need not end with `else`. Statements appear in bodies and other positions that do not
 pass a value outward.
 
 `return`, `yield`, `break`, `continue`, statement-form

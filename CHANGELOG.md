@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Bind discarded trailing conditionals in statement blocks for their effects,
+  including partial `else if let` branches inside match arms. Preserve the
+  intrinsic invocation type returned by semantic-model queries.
+
 - Port deconstruction and property bound patterns, their subpattern value record,
   and match-case display to Raven, preserving capture order, closed-hierarchy
   membership and C# symbol equality semantics.
