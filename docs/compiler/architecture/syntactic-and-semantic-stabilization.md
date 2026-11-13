@@ -40,6 +40,21 @@ IL](dotnet-conformance-and-divergence.md). A mismatch should remain listed there
 as a gap until it is fixed or earns an explicit Raven rationale with interop
 evidence.
 
+## Contributed macro-token cancellation (2026-11-13)
+
+The token-information port's shared contracts found that expansion-provided token
+metadata returned directly after normalization, without observing cancellation
+requested during expansion. The equivalent streamed-token checks already passed.
+Both C# and Raven cores now check cancellation before publishing normalized token
+metadata and before returning the completed stream snapshot. Requested cancellation
+continues to propagate; optional provider failures retain their existing fallbacks.
+
+This is compiler tooling behavior, independent of the program output target. No
+source-language rule, highlighting grammar or target runtime representation changes.
+Regression coverage includes pre-cancellation, expansion metadata, last-token
+providers and empty streams, alongside provider fallback and normalization cases.
+The original C# metadata case failed before the fix.
+
 ## Catch-context rethrow discovered during macro fragment port (2026-11-13)
 
 The translated fragment service exposed a rethrow gap: bare `throw` emitted a
@@ -2034,3 +2049,15 @@ exists. Do not re-enter completion or qualify names in the translated compiler.
 Regression coverage asserts source-symbol identity as well as diagnostics.
 This is shared binder behavior; no target-specific mapping changed. The binder
 has not yet been ported, so there is no duplicate Raven implementation to update.
+
+
+## Synthesized nullable-value literals during token-info porting
+
+Fragment-local token lookup exposed invalid CLI code: a synthesized nullable
+TextSpan null guard stored a reference null into nullable struct storage, causing
+the .NET JIT to crash. The bound literal already has its nullable storage type,
+but the emitter inspected only its optional converted type. Fall back to the
+bound type when choosing default-value versus reference-null emission. Keep the
+Raven algorithm unchanged. The emitter is not yet ported; its future translation
+must retain this correction. Native nullable-value emission remains a documented
+capability gap rather than a different equality rule.

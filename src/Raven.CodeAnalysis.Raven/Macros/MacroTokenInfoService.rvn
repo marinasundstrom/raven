@@ -1,0 +1,129 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal static class MacroTokenInfoService {
+    static func GetTokens(services: MacroTokenInfoServices, syntax: SyntaxNode, resolutionContext: SyntaxNode, cancellationToken: CancellationToken) -> ImmutableArray<MacroTokenInfo> {
+        cancellationToken.ThrowIfCancellationRequested()
+        if !FreestandingMacroInvocation.TryCreate(syntax, out let invocation) ||
+            invocation.TokenTree is null ||
+            !invocation.TryGetMacroName(out let name) ||
+            !services.TryResolveFreestandingMacro(resolutionContext, name, out let loaded, out _) ||
+            !loaded.Descriptor.HasTokenBody {
+            return ImmutableArray<MacroTokenInfo>.Empty
+        }
+
+        try {
+            let context = services.CreateTokenTreeContext(invocation, loaded.Macro, cancellationToken)
+            if loaded.Macro is IMacroExpansionMetadataProvider {
+                let contributed = services.GetFreestandingMacroExpansion(syntax, cancellationToken)?.TokenInfos ?? ImmutableArray<MacroTokenInfo>.Empty
+                if !contributed.IsDefaultOrEmpty {
+                    let normalized = NormalizeContributedTokens(context, contributed)
+                    cancellationToken.ThrowIfCancellationRequested()
+                    return normalized
+                }
+            }
+
+            let classifier = loaded.Macro as IMacroTokenClassifier
+            let kindProvider = loaded.Macro as IMacroTokenKindProvider
+            let symbolProvider = loaded.Macro as IMacroTokenSymbolProvider
+            let fragmentRegions = if ReferenceEquals(resolutionContext, syntax) {
+                services.GetFragmentRegions(syntax, cancellationToken)
+            } else {
+                MacroFragmentRegionService.GetFragmentRegions(services, syntax, resolutionContext, cancellationToken)
+            }
+            let stream = context.CreateTokenStream()
+            let builder = ImmutableArray.CreateBuilder<MacroTokenInfo>()
+            while !stream.IsEndOfFile {
+                cancellationToken.ThrowIfCancellationRequested()
+                let token = stream.ReadToken()
+                let kindName = GetKindName(kindProvider, token)
+                let classification = GetClassification(classifier, context, token)
+                let symbol = GetSymbol(symbolProvider, context, token) ?? GetDeclaredFragmentLocalSymbol(services, syntax, fragmentRegions, token)
+                builder.Add(context.CreateTokenInfo(token, kindName, classification, symbol))
+            }
+            cancellationToken.ThrowIfCancellationRequested()
+            return builder.ToImmutable()
+        } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+            throw
+        } catch {
+            return ImmutableArray<MacroTokenInfo>.Empty
+        }
+    }
+
+    private static func NormalizeContributedTokens(context: TokenTreeMacroContext, tokens: ImmutableArray<MacroTokenInfo>) -> ImmutableArray<MacroTokenInfo> => tokens
+        .Where((token) => token is not null && token.BodyRelativeSpan.Start >= 0 &&
+            token.BodyRelativeSpan.End <= context.BodySpan.Length &&
+            token.Span == TextSpan(context.BodySpan.Start + token.BodyRelativeSpan.Start, token.BodyRelativeSpan.Length))
+        .OrderBy(static func(token) => token.Span.Start)
+        .ThenBy(static func(token) => token.Span.Length)
+        .ToImmutableArray()
+
+    private static func GetKindName(provider: IMacroTokenKindProvider?, token: SyntaxToken) -> string? {
+        if let kindProvider: IMacroTokenKindProvider = provider {
+            try {
+                let name = kindProvider.GetTokenKindName(token.RawKind)
+                if !string.IsNullOrWhiteSpace(name) {
+                    return name
+                }
+            } catch {
+                // Optional tooling metadata must not invalidate the token snapshot.
+            }
+        }
+        return if Enum.IsDefined(typeof(SyntaxKind), token.RawKind) {
+            ((SyntaxKind)token.RawKind).ToString()
+        } else {
+            null
+        }
+    }
+
+    private static func GetClassification(classifier: IMacroTokenClassifier?, context: TokenTreeMacroContext, token: SyntaxToken) -> MacroTokenClassification {
+        var classification = MacroTokenClassification.Default
+        if let provider: IMacroTokenClassifier = classifier {
+            try {
+                classification = provider.ClassifyToken(context, token)
+            } catch {
+                // Fall through to compiler-owned keyword classification.
+            }
+        }
+        if !Enum.IsDefined(classification) {
+            classification = MacroTokenClassification.Default
+        }
+        return if classification == MacroTokenClassification.Default {
+            context.GetKeywordClassification(token)
+        } else {
+            classification
+        }
+    }
+
+    private static func GetSymbol(provider: IMacroTokenSymbolProvider?, context: TokenTreeMacroContext, token: SyntaxToken) -> Symbol? {
+        let symbolProvider: IMacroTokenSymbolProvider = provider else {
+            return null
+        }
+        try {
+            return symbolProvider.GetTokenSymbol(context, token)
+        } catch {
+            // Optional semantic metadata must not invalidate the token snapshot.
+            return null
+        }
+    }
+
+    private static func GetDeclaredFragmentLocalSymbol(services: MacroTokenInfoServices, syntax: SyntaxNode, regions: ImmutableArray<MacroFragmentRegion>, token: SyntaxToken) -> Symbol? {
+        let tokenSpan = TextSpan(if FreestandingMacroInvocation.TryCreate(syntax, out let invocation) {
+            invocation.TokenTree!.OpenBraceToken.Span.End + token.Span.Start
+        } else {
+            token.Span.Start
+        }, token.Span.Length)
+        let local: MacroFragmentLocal = regions
+            .SelectMany(static func(region) => region.Locals)
+            .FirstOrDefault((candidate) => candidate.DeclarationSpan == tokenSpan) else {
+            return null
+        }
+        return services.CreateFragmentLocalSymbol(syntax, local, tokenSpan)
+    }
+}

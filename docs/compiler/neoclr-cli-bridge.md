@@ -1,5 +1,19 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## Synthesized nullable-value guards (2026-11-13)
+
+Lifted equality must distinguish an absent value from the underlying struct value.
+The CLI literal emitter now uses the bound literal type when no converted type is
+present, emitting an initialized `System.Nullable<T>` rather than a reference null
+for synthesized nullable guards. The binder already records the required type in
+both maintained sources; no source-language or target-policy change is involved.
+
+The portable backend does not currently admit nullable-value storage through its
+`LowerTypedNull` path. Native nullable-value representation and lifted equality
+remain capability work; this correction does not enable nullable declarations on
+neoCLR or replace its Optional preference. Validation executes CLI comparisons
+and the token-info component on modern .NET, not native neoCLR.
+
 ## Catch-context rethrow (2026-11-13)
 
 Shared intent: bare `throw` resumes propagation of the currently handled exception,

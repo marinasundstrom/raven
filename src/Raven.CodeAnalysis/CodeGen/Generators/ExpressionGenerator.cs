@@ -8847,7 +8847,8 @@ internal partial class ExpressionGenerator : Generator
 
             case BoundLiteralExpressionKind.NullLiteral:
                 {
-                    var convertedType = literalExpression.GetConvertedType();
+                    // Synthesized null guards already carry their storage type without a conversion.
+                    var convertedType = literalExpression.GetConvertedType() ?? literalExpression.Type;
                     if (convertedType is not null &&
                         (convertedType.IsValueType || convertedType.GetNonNullableType() is TypeParameterSymbol))
                     {

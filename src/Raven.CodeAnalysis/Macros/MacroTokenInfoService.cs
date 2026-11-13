@@ -1,28 +1,15 @@
 using System.Collections.Immutable;
 using System.Threading;
 
-using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis.Macros;
 
-internal static class MacroTokenInfoService
+internal static partial class MacroTokenInfoService
 {
     public static ImmutableArray<MacroTokenInfo> GetTokens(
-        SemanticModel semanticModel,
-        FreestandingMacroExpressionSyntax expression,
-        CancellationToken cancellationToken)
-        => GetTokens(semanticModel, expression, expression, cancellationToken);
-
-    public static ImmutableArray<MacroTokenInfo> GetTokens(
-        SemanticModel semanticModel,
-        FreestandingMacroDeclarationSyntax declaration,
-        CancellationToken cancellationToken)
-        => GetTokens(semanticModel, declaration, declaration, cancellationToken);
-
-    public static ImmutableArray<MacroTokenInfo> GetTokens(
-        SemanticModel semanticModel,
+        MacroTokenInfoServices services,
         SyntaxNode syntax,
         SyntaxNode resolutionContext,
         CancellationToken cancellationToken)
@@ -32,8 +19,7 @@ internal static class MacroTokenInfoService
         if (!FreestandingMacroInvocation.TryCreate(syntax, out var invocation) ||
             invocation.TokenTree is null ||
             !invocation.TryGetMacroName(out var name) ||
-            !semanticModel.Compilation.GetMacroRegistry().TryResolveFreestandingMacro(
-                semanticModel.Compilation,
+            !services.TryResolveFreestandingMacro(
                 resolutionContext,
                 name,
                 out var loaded,
@@ -45,27 +31,29 @@ internal static class MacroTokenInfoService
 
         try
         {
-            var context = new TokenTreeMacroContext(
-                semanticModel.Compilation,
-                semanticModel,
+            var context = services.CreateTokenTreeContext(
                 invocation,
                 loaded.Macro,
                 cancellationToken);
             if (loaded.Macro is IMacroExpansionMetadataProvider)
             {
-                var contributed = semanticModel.GetFreestandingMacroExpansion(syntax, cancellationToken)?.TokenInfos ??
+                var contributed = services.GetFreestandingMacroExpansion(syntax, cancellationToken)?.TokenInfos ??
                     ImmutableArray<MacroTokenInfo>.Empty;
                 if (!contributed.IsDefaultOrEmpty)
-                    return NormalizeContributedTokens(context, contributed);
+                {
+                    var normalized = NormalizeContributedTokens(context, contributed);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return normalized;
+                }
             }
 
             var classifier = loaded.Macro as IMacroTokenClassifier;
             var kindProvider = loaded.Macro as IMacroTokenKindProvider;
             var symbolProvider = loaded.Macro as IMacroTokenSymbolProvider;
             var fragmentRegions = ReferenceEquals(resolutionContext, syntax)
-                ? semanticModel.GetMacroFragmentRegionsCore(syntax, cancellationToken)
+                ? services.GetFragmentRegions(syntax, cancellationToken)
                 : MacroFragmentRegionService.GetFragmentRegions(
-                    semanticModel,
+                    services,
                     syntax,
                     resolutionContext,
                     cancellationToken);
@@ -79,11 +67,12 @@ internal static class MacroTokenInfoService
                 var kindName = GetKindName(kindProvider, token);
                 var classification = GetClassification(classifier, context, token);
                 var symbol = GetSymbol(symbolProvider, context, token) ??
-                    GetDeclaredFragmentLocalSymbol(semanticModel, syntax, fragmentRegions, token);
+                    GetDeclaredFragmentLocalSymbol(services, syntax, fragmentRegions, token);
 
                 builder.Add(context.CreateTokenInfo(token, kindName, classification, symbol));
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             return builder.ToImmutable();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -180,7 +169,7 @@ internal static class MacroTokenInfoService
     }
 
     private static Symbol? GetDeclaredFragmentLocalSymbol(
-        SemanticModel semanticModel,
+        MacroTokenInfoServices services,
         SyntaxNode syntax,
         ImmutableArray<MacroFragmentRegion> regions,
         SyntaxToken token)
@@ -196,16 +185,6 @@ internal static class MacroTokenInfoService
         if (local is null)
             return null;
 
-        var binder = semanticModel.GetBinder(syntax);
-        var containingSymbol = binder.ContainingSymbol ?? semanticModel.Compilation.GlobalNamespace;
-        return new SourceLocalSymbol(
-            local.Name,
-            local.Type,
-            isMutable: false,
-            containingSymbol,
-            containingSymbol.ContainingType,
-            containingSymbol as NamespaceSymbol ?? containingSymbol.ContainingNamespace,
-            [Location.Create(semanticModel.SyntaxTree, tokenSpan)],
-            declaringSyntaxReferences: []);
+        return services.CreateFragmentLocalSymbol(syntax, local, tokenSpan);
     }
 }

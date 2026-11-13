@@ -383,7 +383,7 @@ positions; optional names, symbols and projections retain nullable results.
 Its replacement span is body-relative, while fragment regions expose both
 body-relative and absolute authored spans. Shared C# implementations exercise
 the Raven provider interfaces and completion-record copy/value behavior. This
-ports the contracts, fragment-region discovery and completion cores; remaining semantic-model
+ports the contracts, fragment-region discovery, completion and token-information cores; remaining semantic-model
 editor orchestration services still require their own translation and integration
 coverage.
 
@@ -455,3 +455,12 @@ entries, deduplicates by completion value and applies deterministic case-insensi
 then ordinal ordering. An available provider owns the position even when it returns
 no items or fails; requested cancellation propagates. `CompletionItem` is an open
 record in both implementations, preserving .NET record copying and derived records.
+
+Token information uses `MacroTokenInfoServices` to retain semantic-model fragment
+cache lookup and source-local creation in the host adapter. The shared core owns
+contributed-token validation, authored-span matching, ordering, token streaming,
+optional provider fallbacks, keyword classification and declaration-span lookup.
+Provider symbols take precedence over fragment-local fallback symbols. A nested
+resolution context uses the fragment service instead of the owning-tree cache.
+Both contributed and streamed snapshots check cancellation before returning;
+optional-provider error isolation must not publish a canceled successful snapshot.

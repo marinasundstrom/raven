@@ -16,6 +16,38 @@ public sealed class NullableValueMemberTests
     }
 
     [Theory]
+    [InlineData("left == right", true, false)]
+    [InlineData("left != right", false, true)]
+    [InlineData("right == left", true, false)]
+    [InlineData("right != left", false, true)]
+    public void LiftedStructEquality_ExecutesForPresentAndAbsentValues(string expression, bool equal, bool unequal)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            import Raven.CodeAnalysis.Text.*
+            import System.*
+            class Candidate(val DeclarationSpan: TextSpan?)
+            class Probe {
+                static func Compare(left: TextSpan?, right: TextSpan) -> bool {
+                    let compare: Func<Candidate, bool> = (candidate) => {{expression.Replace("left", "candidate.DeclarationSpan")}}
+                    return compare(Candidate(left))
+                }
+            }
+            """);
+        var compilation = Compilation.Create("LiftedStructEquality", [tree],
+            [.. TestMetadataReferences.Default, MetadataReference.CreateFromFile(typeof(Raven.CodeAnalysis.Text.TextSpan).Assembly.Location)],
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var method = loaded.Assembly.GetType("Probe")!.GetMethod("Compare")!;
+        var value = new Raven.CodeAnalysis.Text.TextSpan(10, 3);
+        Assert.Equal(equal, method.Invoke(null, new object?[] { value, value }));
+        Assert.Equal(unequal, method.Invoke(null, new object?[] { new Raven.CodeAnalysis.Text.TextSpan(11, 3), value }));
+        Assert.Equal(unequal, method.Invoke(null, new object?[] { null, value }));
+    }
+
+    [Theory]
     [InlineData("GetValueOrDefault()", 0)]
     [InlineData("GetValueOrDefault(7)", 7)]
     public void NullableRuntimeMethods_ExecuteForPresentAndAbsentValues(string call, int absent)

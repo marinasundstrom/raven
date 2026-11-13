@@ -11,6 +11,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Macro token-information routing and fragment-local symbols
+
+Port `MacroTokenInfoService` behind `MacroTokenInfoServices`, retaining the
+semantic-model entry points in a C# host partial. Keep cached fragment lookup and
+source-local symbol creation in the host adapter; share token normalization,
+provider fallback, classification, authored-span matching and cancellation rules.
+The C# contracts run unchanged against both implementations and cover metadata
+precedence/filtering, optional provider failures, keyword fallback, local-symbol
+lookup, explicit symbol precedence, alternate resolution contexts and cancellation.
+
+Fix cancellation after expansion-provided token metadata in both sources. The
+Raven fragment-local cases also exposed invalid CLI null storage in a synthesized
+nullable TextSpan guard. Correct the literal emitter to use its bound type when
+no converted type is present; retain the direct Raven lookup expression. The
+emitter has not yet been ported. The portable native backend's nullable-value
+storage gap is recorded in the CLI bridge documentation.
+
+Validation: 11 macro and 13 nullable baseline cases; net10.0/net11.0 core builds;
+2,659 C# parity cases; all 18 shared token-info contracts against the emitted Raven
+component; 62 focused/adjacent tests including four nullable equality closure
+cases. The original Raven component crashed in fragment-local lookup before the
+emitter fix and now passes. Formatting and diff checks pass. Evidence is under
+`artifacts/compiler-port/macro-token-info`; native neoCLR execution is not claimed.
+The immutable full-port integration run at `983b1021e` remains active and predates
+this slice. Next: embedded-language projection and signature-help host boundaries.
+
 ## Macro completion and completion-value API
 
 Port `MacroCompletionService` using the existing `MacroToolingServices` boundary.

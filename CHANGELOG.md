@@ -4,6 +4,14 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Emit synthesized nullable-value null literals using their declared storage type
+  when no conversion type is present, preventing invalid CLI code in lifted
+  struct equality guards discovered during the macro token-info port.
+
+- Port macro token-information processing to Raven behind tooling services for
+  fragment lookup and symbol creation. Contributed token snapshots now honor
+  cancellation before returning, matching streamed-token behavior in both sources.
+
 - Port macro completion routing and result normalization to Raven behind tooling
   host services. Preserve body-relative coordinates, provider ownership, ordering,
   deduplication, cancellation and failure isolation. Port `CompletionItem` as an
