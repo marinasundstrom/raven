@@ -11,6 +11,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Embedded-language projection
+
+Port `MacroEmbeddedLanguageProjectionService` with `MacroProjectionServices` for
+host syntax-tree access, cached input-fragment regions and parser-context creation.
+Retain semantic-model entry points in a C# partial and snapshot ownership in the
+host adapter. Keep provider selection, projection validation, nested syntax
+traversal, original resolution context, inclusive body boundaries and the existing
+16-iteration traversal limit in the shared core. No language-rule change was
+needed; explicit syntax/text namespace imports complete the direct translation.
+
+Validation: five baseline cases; net10.0/net11.0 core builds; 2,683 C# parity cases;
+39 adjacent/core contracts; all 24 new shared projection contracts against the
+emitted Raven component. Tests cover unavailable carriers/providers, invalid
+language/span/length, optional failures, requested and unrequested cancellation,
+body boundaries, block/expression/statement fragments, authored offsets, original
+resolution context and depth limits. Formatting and diff checks pass.
+
+Evidence: `artifacts/compiler-port/macro-projection`. The standalone test harness
+explicitly includes the C# bootstrap dependency still used by token lookup in the
+preserved syntax reference. These are component parity tests on modern .NET, not
+proof of a fully independent Raven compiler or native neoCLR execution. The
+immutable integration build at `983b1021e` remains running and predates this slice.
+Next: macro signature help and local-macro symbol construction boundaries.
+
 ## Macro token-information routing and fragment-local symbols
 
 Port `MacroTokenInfoService` behind `MacroTokenInfoServices`, retaining the

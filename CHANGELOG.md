@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port embedded-language projection lookup to Raven behind explicit host services
+  for syntax snapshots and fragment parser contexts. Preserve authored offsets,
+  nested lookup, provider validation, cancellation and optional failure isolation.
+
 - Emit synthesized nullable-value null literals using their declared storage type
   when no conversion type is present, preventing invalid CLI code in lifted
   struct equality guards discovered during the macro token-info port.

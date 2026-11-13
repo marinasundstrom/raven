@@ -464,3 +464,21 @@ Provider symbols take precedence over fragment-local fallback symbols. A nested
 resolution context uses the fragment service instead of the owning-tree cache.
 Both contributed and streamed snapshots check cancellation before returning;
 optional-provider error isolation must not publish a canceled successful snapshot.
+
+
+### Embedded-language projection host boundary
+
+`MacroEmbeddedLanguageProjectionService` is maintained in C# and Raven. Its core
+owns projection-provider selection, validation of language ID/body span/text
+length, inclusive body-position lookup and nested fragment traversal (bounded to
+16 iterations). The authored outer invocation remains the resolution context
+while nested syntax comes from parsed fragments. Calling the projection provider does not itself request macro expansion.
+Nested lookup may use expansion-provided fragment metadata through the existing
+snapshot or fragment-region service.
+
+`MacroProjectionServices` supplies the host syntax tree, cached input-fragment
+regions and fragment parser contexts, extending the shared macro tooling service
+contract. The semantic-model adapter retains snapshot/cache ownership and existing
+public entry points. Native hosts must eventually provide equivalent services;
+this abstraction alone does not establish native macro execution. Requested
+cancellation propagates; optional provider failures return no projection.

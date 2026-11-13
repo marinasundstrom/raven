@@ -1,0 +1,13 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface MacroProjectionServices : MacroToolingServices {
+    val SyntaxTree: SyntaxTree { get; }
+
+    func GetInputFragmentRegions(syntax: SyntaxNode, cancellationToken: CancellationToken) -> ImmutableArray<MacroFragmentRegion>
+
+    func CreateFragmentContext(syntax: SyntaxNode, cancellationToken: CancellationToken) -> TokenTreeMacroContext
+}

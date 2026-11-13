@@ -7,7 +7,7 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis.Macros;
 
-internal sealed class SemanticModelMacroToolingServices(SemanticModel semanticModel) : MacroTokenInfoServices
+internal sealed partial class SemanticModelMacroToolingServices(SemanticModel semanticModel) : MacroTokenInfoServices
 {
     public bool TryResolveFreestandingMacro(SyntaxNode context, string name, out LoadedFreestandingMacro macro, out bool isAmbiguous)
         => ((MacroResolutionServices)semanticModel.Compilation).TryResolveFreestandingMacro(context, name, out macro, out isAmbiguous);
