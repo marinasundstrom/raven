@@ -1,0 +1,191 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal partial class MatchExhaustivenessEvaluator {
+    private readonly field _services: MatchExhaustivenessServices
+
+    private readonly field _getBoundNode: Func<SyntaxNode, BoundNode?>
+
+    init(services: MatchExhaustivenessServices, getBoundNode: Func<SyntaxNode, BoundNode?>) {
+        _services = services
+        _getBoundNode = getBoundNode
+    }
+
+    func Evaluate(matchSyntax: SyntaxNode, matchExpression: BoundMatchExpression, options: MatchExhaustivenessOptions) -> MatchExhaustivenessInfo =>
+        Evaluate(matchSyntax, matchExpression.Expression, matchExpression.Arms, options)
+
+    func Evaluate(matchSyntax: SyntaxNode, matchStatement: BoundMatchStatement, options: MatchExhaustivenessOptions) -> MatchExhaustivenessInfo =>
+        Evaluate(matchSyntax, matchStatement.Expression, matchStatement.Arms, options)
+
+    internal func Evaluate(matchSyntax: SyntaxNode, scrutinee: BoundExpression, arms: ImmutableArray<BoundMatchArm>, options: MatchExhaustivenessOptions) -> MatchExhaustivenessInfo {
+        let initialType: TypeSymbol = scrutinee.Type else {
+            return MatchExhaustivenessInfo(true, ImmutableArray<string>.Empty, false)
+        }
+        let scrutineeType = UnwrapAlias(initialType)
+        if scrutineeType.TypeKind == TypeKind.Error {
+            return MatchExhaustivenessInfo(true, ImmutableArray<string>.Empty, false)
+        }
+        let hasCatchAll = arms.Any(arm => BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard) && IsCatchAllPattern(scrutineeType, arm.Pattern))
+        let nullableUnderlyingType = scrutineeType.GetNonNullableType()
+        let nullableUnderlyingUnion: UnionSymbol? = if !SymbolEqualityComparer.Default.Equals(nullableUnderlyingType, scrutineeType) {
+            nullableUnderlyingType.TryGetUnion() ?? nullableUnderlyingType.TryGetUnionCase()?.Union
+        } else {
+            null
+        }
+        let missingCases = if let unionSymbol: UnionSymbol = nullableUnderlyingUnion {
+            GetMissingNullableUnionCases(matchSyntax, scrutinee, scrutineeType, nullableUnderlyingType, arms, unionSymbol, options)
+        } else if !SymbolEqualityComparer.Default.Equals(nullableUnderlyingType, scrutineeType) {
+            GetMissingNullableCases(matchSyntax, scrutinee, scrutineeType, nullableUnderlyingType, arms, options)
+        } else {
+            GetMissingNonNullableCases(matchSyntax, scrutinee, scrutineeType, arms, options)
+        }
+        return MatchExhaustivenessInfo(missingCases.IsDefaultOrEmpty, missingCases, hasCatchAll)
+    }
+
+    private func GetMissingNonNullableCases(matchSyntax: SyntaxNode, scrutinee: BoundExpression, scrutineeType: TypeSymbol,
+        arms: ImmutableArray<BoundMatchArm>, options: MatchExhaustivenessOptions) -> ImmutableArray<string> {
+        if IsBooleanType(scrutineeType) {
+            return GetMissingBooleanCases(scrutineeType, arms, options)
+        }
+        if scrutineeType.SpecialType == SpecialType.System_Unit {
+            return GetMissingSingletonCase(scrutineeType, arms, options, "()", pattern => IsTotalPattern(scrutineeType, pattern))
+        }
+        if scrutineeType.TypeKind == TypeKind.Null {
+            return GetMissingSingletonCase(scrutineeType, arms, options, "null", pattern => PatternCoversNull(scrutineeType, pattern))
+        }
+        if let structuralUnion: StructuralUnionTypeSymbol = scrutineeType {
+            return GetMissingUnionMemberCases(scrutineeType, arms, structuralUnion.ConstituentTypes, options)
+        }
+        if let discriminatedUnion: UnionSymbol = scrutineeType.TryGetUnion() ?? scrutineeType.TryGetUnionCase()?.Union {
+            return GetMissingDiscriminatedUnionCases(matchSyntax, scrutinee, scrutineeType, arms, discriminatedUnion, options)
+        }
+        if let enumType: NamedTypeSymbol = scrutineeType {
+            if enumType.TypeKind == TypeKind.Enum {
+                return GetMissingEnumCases(scrutineeType, arms, enumType, options)
+            }
+        }
+        if TypeCoverageHelper.TryGetSealedHierarchy(scrutineeType, out let sealedRoot) {
+            return GetMissingSealedHierarchyCases(scrutineeType, arms, sealedRoot!, options)
+        }
+        if TryGetMissingFiniteStructuralCases(scrutineeType, arms, options, out let finiteMissingCases) {
+            return finiteMissingCases
+        }
+        if NumericInterval.TryGetDomain(scrutineeType.SpecialType, out let domain) {
+            return GetMissingNumericRangeCases(scrutineeType, arms, domain, options)
+        }
+        let hasCatchAll = arms.Any(arm => BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard) && IsCatchAllPattern(scrutineeType, arm.Pattern))
+        return if hasCatchAll && !options.IgnoreCatchAllPatterns {
+            ImmutableArray<string>.Empty
+        } else {
+            ImmutableArray.Create("_")
+        }
+    }
+
+    private static func GetMissingSingletonCase(scrutineeType: TypeSymbol, arms: ImmutableArray<BoundMatchArm>,
+        options: MatchExhaustivenessOptions, display: string, coversValue: Func<BoundPattern, bool>) -> ImmutableArray<string> {
+        for arm in arms {
+            if !BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard) {
+                continue
+            }
+            if options.IgnoreCatchAllPatterns && IsCatchAllPattern(scrutineeType, arm.Pattern) {
+                continue
+            }
+            if coversValue(arm.Pattern) {
+                return ImmutableArray<string>.Empty
+            }
+        }
+        return ImmutableArray.Create(display)
+    }
+
+    private func GetMissingBooleanCases(scrutineeType: TypeSymbol, arms: ImmutableArray<BoundMatchArm>, options: MatchExhaustivenessOptions) -> ImmutableArray<string> {
+        var remaining = BooleanCoverage.All
+        for arm in arms {
+            if !BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard) {
+                continue
+            }
+            if options.IgnoreCatchAllPatterns && IsCatchAllPattern(scrutineeType, arm.Pattern) {
+                continue
+            }
+            remaining &= ~GetBooleanCoverage(arm.Pattern)
+            if remaining == BooleanCoverage.None {
+                break
+            }
+        }
+        if remaining == BooleanCoverage.None {
+            return ImmutableArray<string>.Empty
+        }
+        let builder = ImmutableArray.CreateBuilder<string>()
+        if (remaining & BooleanCoverage.True) != BooleanCoverage.None {
+            builder.Add("true")
+        }
+        if (remaining & BooleanCoverage.False) != BooleanCoverage.None {
+            builder.Add("false")
+        }
+        return builder.ToImmutable()
+    }
+
+    private func GetMissingNullableCases(matchSyntax: SyntaxNode, scrutinee: BoundExpression, nullableType: TypeSymbol,
+        underlyingType: TypeSymbol, arms: ImmutableArray<BoundMatchArm>, options: MatchExhaustivenessOptions) -> ImmutableArray<string> {
+        var nullRemaining = true
+        var valueRemaining = true
+        for arm in arms {
+            if !BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard) {
+                continue
+            }
+            if options.IgnoreCatchAllPatterns && IsCatchAllPattern(nullableType, arm.Pattern) {
+                continue
+            }
+            nullRemaining &= !PatternCoversNull(nullableType, arm.Pattern)
+            valueRemaining &= !IsTotalPattern(underlyingType, arm.Pattern, assumeNonNull: true)
+        }
+        let builder = ImmutableArray.CreateBuilder<string>()
+        if valueRemaining {
+            builder.AddRange(GetMissingNonNullableCases(matchSyntax, scrutinee, underlyingType, arms, options))
+        }
+        if nullRemaining {
+            builder.Add("null")
+        }
+        return builder.ToImmutable()
+    }
+
+    private func TryGetMissingFiniteStructuralCases(scrutineeType: TypeSymbol, arms: ImmutableArray<BoundMatchArm>,
+        options: MatchExhaustivenessOptions, out missingCases: ImmutableArray<string>) -> bool {
+        let patterns = arms.Where(arm => BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard))
+            .Where(arm => !options.IgnoreCatchAllPatterns || !IsCatchAllPattern(scrutineeType, arm.Pattern)).Select(arm => arm.Pattern)
+        if !NestedUnionPatternCoverage.TryAreFiniteValuesCovered(scrutineeType, patterns,
+            (type, pattern) => IsTotalPattern(type, pattern), out let areCovered) {
+            missingCases = default
+            return false
+        }
+        missingCases = if areCovered {
+            ImmutableArray<string>.Empty
+        } else {
+            ImmutableArray.Create("_")
+        }
+        return true
+    }
+
+    internal func GetMissingNumericRangeCases(scrutineeType: TypeSymbol, arms: ImmutableArray<BoundMatchArm>,
+        domain: NumericInterval, options: MatchExhaustivenessOptions) -> ImmutableArray<string> =>
+        NumericPatternCoverage.GetMissingCases(scrutineeType, arms, domain, options, IsCatchAllPattern)
+
+    [Flags]
+    private enum BooleanCoverage : byte {
+        None = 0,
+        False = 1,
+        True = 2,
+        All = False | True,
+    }
+
+    private enum TypePatternCoverage : byte {
+        None,
+        Some,
+        All,
+    }
+}

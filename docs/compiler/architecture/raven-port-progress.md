@@ -11,6 +11,47 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Exhaustiveness evaluator
+
+Translate the full MatchExhaustivenessEvaluator into six Raven partials grouped
+by dispatch, union domains, pattern coverage, member coverage, case resolution
+and type identity. Preserve finite-domain limits, guard handling, reference
+identity comparers, sorted missing-case reports and conversion-service calls.
+Both match-expression and match-statement entry points use the same algorithm.
+The C# implementation remains the maintained reference.
+
+The evaluator consumes MatchExhaustivenessServices for canonical null identity
+and conversion classification. Semantic null recognition uses TypeKind.Null in
+both implementations rather than depending on a concrete C# symbol class.
+Annotate unsuccessful enum-field lookups as intentionally nullable, retaining
+NotNullWhen(true) in both sources. Port the missing GetByRefElementType symbol
+extension needed to resolve deconstruction output parameters.
+
+Shared C# contracts cover boolean, unit, numeric, enum, nullable, tuple,
+structural-union, declared-union, parenthesized-union and closed-hierarchy
+coverage; guard/catch-all policy; conversion direction; and deconstruction.
+The focused pre-change baseline passed 219 cases. All 2,869 C# parity cases
+pass, including 27 focused evaluator contracts and the parenthesized-union
+case. The Raven component compiles and passes all 100 shared C# contracts:
+27 evaluator cases and 73 adjacent bound-pattern, display, numeric, nested
+coverage and hierarchy cases. Evidence is retained under
+`artifacts/compiler-port/match-exhaustiveness`; its compiler reference was pinned
+before the probe started. These are component results, not full bootstrap
+qualification.
+
+This component requires collections, immutable arrays, LINQ, iterator support,
+ordinal string comparison and reference-identity hashing from the host library.
+It performs no file, process or dynamic-loading operations. Keep these reusable
+library requirements in the future neoCLR API inventory; no new host service or
+conditional compilation is needed for its pure coverage algorithms. Target
+conversion policy remains behind the existing services contract. Native neoCLR
+execution is not claimed by the .NET component harness.
+
+The translation exposed discarded trailing conditionals being bound as value
+expressions. That shared binder correction is committed separately as
+`a636fc711`, with 77 focused regression and adjacent tests passing. The binder
+itself has not yet been ported.
+
 ## Remaining evaluator pattern dependencies
 
 Dependency review of MatchExhaustivenessEvaluator found missing

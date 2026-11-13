@@ -1,0 +1,347 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal partial class MatchExhaustivenessEvaluator {
+    internal static func IsDiscardPattern(pattern: BoundPattern) -> bool =>
+        pattern is BoundDiscardPattern || pattern is BoundDeclarationPattern { Designator: BoundDiscardDesignator }
+
+    internal static func IsCatchAllPattern(scrutineeType: TypeSymbol, pattern: BoundPattern) -> bool {
+        if pattern is BoundConstantPattern || pattern is BoundComparisonPattern || pattern is BoundRangePattern {
+            return false
+        }
+        match pattern {
+            BoundGuardedPattern guarded => {
+                return BoundNodeFacts.MatchArmGuardGuaranteesMatch(guarded.GuardExpression) &&
+                    IsCatchAllPattern(scrutineeType, guarded.Pattern) &&
+                    (guarded.GuardPattern is null || IsCatchAllPattern(scrutineeType, guarded.GuardPattern!))
+            }
+            BoundDiscardPattern => {
+                return true
+            }
+            BoundDeclarationPattern declaration => {
+                let declaredType = UnwrapAlias(declaration.DeclaredType)
+                if ArePatternTypesEquivalent(declaredType, scrutineeType) {
+                    return true
+                }
+                return declaredType.SpecialType == SpecialType.System_Object
+            }
+            BoundOrPattern either => {
+                return IsCatchAllPattern(scrutineeType, either.Left) || IsCatchAllPattern(scrutineeType, either.Right)
+            }
+            BoundPositionalPattern tuplePattern => {
+                if IsTotalRestOnlySequencePattern(scrutineeType, tuplePattern) {
+                    return true
+                }
+                let elementTypes = GetTupleElementTypes(scrutineeType)
+                if elementTypes.Length == 0 && tuplePattern.Elements.Length == 0 {
+                    return true
+                }
+                if elementTypes.Length != tuplePattern.Elements.Length {
+                    return false
+                }
+                for i in 0..tuplePattern.Elements.Length {
+                    if !IsCatchAllPattern(elementTypes[i], tuplePattern.Elements[i]) {
+                        return false
+                    }
+                }
+                return true
+            }
+            _ => {
+                return false
+            }
+        }
+    }
+
+    private func GetBooleanCoverage(pattern: BoundPattern) -> BooleanCoverage {
+        match pattern {
+            BoundGuardedPattern guarded => {
+                if !BoundNodeFacts.MatchArmGuardGuaranteesMatch(guarded.GuardExpression) {
+                    return BooleanCoverage.None
+                }
+                let coverage = GetBooleanCoverage(guarded.Pattern)
+                return if let guardPattern: BoundPattern = guarded.GuardPattern {
+                    coverage & GetBooleanCoverage(guardPattern)
+                } else {
+                    coverage
+                }
+            }
+            BoundDiscardPattern => {
+                return BooleanCoverage.All
+            }
+            BoundDeclarationPattern declaration when IsBooleanType(declaration.DeclaredType) => {
+                return BooleanCoverage.All
+            }
+            BoundConstantPattern constant when TryGetLiteralBoolConstant(constant, out let value) => {
+                return if value {
+                    BooleanCoverage.True
+                } else {
+                    BooleanCoverage.False
+                }
+            }
+            BoundOrPattern either => {
+                return GetBooleanCoverage(either.Left) | GetBooleanCoverage(either.Right)
+            }
+            BoundAndPattern both => {
+                return GetBooleanCoverage(both.Left) & GetBooleanCoverage(both.Right)
+            }
+            BoundNotPattern negated => {
+                return BooleanCoverage.All & ~GetBooleanCoverage(negated.Pattern)
+            }
+            _ => {
+                return BooleanCoverage.None
+            }
+        }
+    }
+
+    private func IsTotalPattern(sourceType: TypeSymbol, pattern: BoundPattern, assumeNonNull: bool = false) -> bool {
+        let inputType = UnwrapAlias(sourceType)
+        match pattern {
+            BoundGuardedPattern guarded => {
+                return BoundNodeFacts.MatchArmGuardGuaranteesMatch(guarded.GuardExpression) &&
+                    IsTotalPattern(inputType, guarded.Pattern, assumeNonNull) &&
+                    (guarded.GuardPattern is null || IsTotalPattern(inputType, guarded.GuardPattern!, assumeNonNull))
+            }
+            BoundDiscardPattern => {
+                return true
+            }
+            BoundConstantPattern constant => {
+                return inputType.SpecialType == SpecialType.System_Unit && constant.Expression is BoundUnitExpression
+            }
+            BoundDeclarationPattern declaration => {
+                let declaredType = UnwrapAlias(declaration.DeclaredType)
+                if declaredType.TypeKind == TypeKind.Error || inputType.TypeKind == TypeKind.Error {
+                    return true
+                }
+                if ArePatternTypesEquivalent(declaredType, inputType) {
+                    return true
+                }
+                return IsAssignable(declaredType, inputType)
+            }
+            BoundPositionalPattern tuplePattern => {
+                if IsTotalRestOnlySequencePattern(inputType, tuplePattern) {
+                    return true
+                }
+                let elementTypes = GetTupleElementTypes(inputType)
+                if elementTypes.Length == 0 {
+                    return inputType.SpecialType == SpecialType.System_Unit && tuplePattern.Elements.Length == 0
+                }
+                if elementTypes.Length != tuplePattern.Elements.Length {
+                    return false
+                }
+                for i in 0..tuplePattern.Elements.Length {
+                    if !IsTotalPattern(elementTypes[i], tuplePattern.Elements[i], assumeNonNull) {
+                        return false
+                    }
+                }
+                return true
+            }
+            BoundPropertyPattern propertyPattern => {
+                if !assumeNonNull && CanBeNull(inputType) {
+                    return false
+                }
+                if let narrowedType: TypeSymbol = propertyPattern.NarrowedType {
+                    if !IsAssignable(narrowedType, inputType) && !(assumeNonNull && ArePatternTypesEquivalent(narrowedType, inputType)) {
+                        return false
+                    }
+                }
+                for property in propertyPattern.Properties {
+                    if !IsTotalPattern(property.Type, property.Pattern, assumeNonNull) {
+                        return false
+                    }
+                }
+                return true
+            }
+            BoundDeconstructPattern deconstructPattern => {
+                if !assumeNonNull && CanBeNull(inputType) {
+                    return false
+                }
+                if let narrowedType: TypeSymbol = deconstructPattern.NarrowedType {
+                    if !IsAssignable(narrowedType, inputType) && !(assumeNonNull && ArePatternTypesEquivalent(narrowedType, inputType)) {
+                        return false
+                    }
+                }
+                let parameters = deconstructPattern.DeconstructMethod.Parameters
+                let parameterOffset = if deconstructPattern.DeconstructMethod.IsExtensionMethod {
+                    1
+                } else {
+                    0
+                }
+                let parameterCount = parameters.Length - parameterOffset
+                for i in 0..parameterCount {
+                    if !IsTotalPattern(parameters[i + parameterOffset].Type, deconstructPattern.Arguments[i], assumeNonNull) {
+                        return false
+                    }
+                }
+                return true
+            }
+            BoundOrPattern either => {
+                return IsTotalPattern(inputType, either.Left, assumeNonNull) || IsTotalPattern(inputType, either.Right, assumeNonNull)
+            }
+            BoundAndPattern both => {
+                return IsTotalPattern(inputType, both.Left, assumeNonNull) && IsTotalPattern(inputType, both.Right, assumeNonNull)
+            }
+            BoundNotPattern negated when assumeNonNull && IsNullPattern(negated.Pattern) => {
+                return true
+            }
+            _ => {
+                return false
+            }
+        }
+    }
+
+    private static func TryGetLiteralBoolConstant(pattern: BoundPattern, out value: bool) -> bool {
+        value = default
+        let constant: BoundConstantPattern = pattern else {
+            return false
+        }
+        if TryGetExpressionBoolConstant(constant.Expression, out value) {
+            return true
+        }
+        let boolean: bool = constant.ConstantValue else {
+            return false
+        }
+        value = boolean
+        return true
+    }
+
+    private static func TryGetExpressionBoolConstant(expression: BoundExpression?, out value: bool) -> bool {
+        match expression {
+            BoundLiteralExpression { Value: bool boolean } => {
+                value = boolean
+                return true
+            }
+            BoundConversionExpression conversion => {
+                return TryGetExpressionBoolConstant(conversion.Expression, out value)
+            }
+            _ => {
+                value = default
+                return false
+            }
+        }
+    }
+
+    private func GetTypePatternCoverage(inputType: TypeSymbol, pattern: BoundPattern) -> TypePatternCoverage {
+        let candidateType = UnwrapAlias(inputType)
+        match pattern {
+            BoundGuardedPattern guarded => {
+                if !BoundNodeFacts.MatchArmGuardGuaranteesMatch(guarded.GuardExpression) {
+                    return TypePatternCoverage.Some
+                }
+                let coverage = GetTypePatternCoverage(candidateType, guarded.Pattern)
+                return if let guardPattern: BoundPattern = guarded.GuardPattern {
+                    AndCoverage(coverage, GetTypePatternCoverage(candidateType, guardPattern))
+                } else {
+                    coverage
+                }
+            }
+            BoundDiscardPattern => {
+                return TypePatternCoverage.All
+            }
+            BoundDeclarationPattern declaration => {
+                let declaredType = UnwrapAlias(declaration.DeclaredType)
+                if IsTotalPattern(candidateType, declaration) {
+                    return TypePatternCoverage.All
+                }
+                if candidateType.TypeKind == TypeKind.Null || declaredType.TypeKind == TypeKind.Null {
+                    return TypePatternCoverage.None
+                }
+                if IsAssignable(candidateType, declaredType) {
+                    return TypePatternCoverage.Some
+                }
+                if candidateType.IsValueType || candidateType is NamedTypeSymbol { IsClosed: true } {
+                    return TypePatternCoverage.None
+                }
+                return TypePatternCoverage.Some
+            }
+            BoundConstantPattern constant => {
+                if IsNullPattern(constant) {
+                    return if candidateType.TypeKind == TypeKind.Null {
+                        TypePatternCoverage.All
+                    } else {
+                        TypePatternCoverage.None
+                    }
+                }
+                if IsBooleanType(candidateType) {
+                    return match GetBooleanCoverage(constant) {
+                        BooleanCoverage.All => TypePatternCoverage.All
+                        BooleanCoverage.None => TypePatternCoverage.None
+                        _ => TypePatternCoverage.Some
+                    }
+                }
+                if let literalType: TypeSymbol = constant.LiteralType {
+                    if !TypeCoverageHelper.LiteralBelongsToType((LiteralTypeSymbol)UnwrapAlias(literalType), candidateType) {
+                        return TypePatternCoverage.None
+                    }
+                }
+                if let expressionType: TypeSymbol = constant.Expression?.Type {
+                    let normalizedType = UnwrapAlias(expressionType)
+                    if !IsAssignable(candidateType, normalizedType) && !IsAssignable(normalizedType, candidateType) &&
+                        (candidateType.IsValueType || candidateType is NamedTypeSymbol { IsClosed: true }) {
+                        return TypePatternCoverage.None
+                    }
+                }
+                return TypePatternCoverage.Some
+            }
+            BoundUnionMemberPattern unionMemberPattern => {
+                let memberType = UnionContentNullability.GetNonNullContentType(UnwrapAlias(unionMemberPattern.MemberType), out _)
+                let nonNullCandidate = UnionContentNullability.GetNonNullContentType(candidateType, out _)
+                if !ArePatternTypesEquivalent(nonNullCandidate, memberType) {
+                    return TypePatternCoverage.None
+                }
+                return if IsTotalPattern(nonNullCandidate, unionMemberPattern.Pattern, assumeNonNull: true) {
+                    TypePatternCoverage.All
+                } else {
+                    TypePatternCoverage.Some
+                }
+            }
+            BoundPositionalPattern or BoundDeconstructPattern or BoundPropertyPattern => {
+                return if IsTotalPattern(candidateType, pattern) {
+                    TypePatternCoverage.All
+                } else {
+                    TypePatternCoverage.Some
+                }
+            }
+            BoundOrPattern either => {
+                return OrCoverage(GetTypePatternCoverage(candidateType, either.Left), GetTypePatternCoverage(candidateType, either.Right))
+            }
+            BoundAndPattern both => {
+                return AndCoverage(GetTypePatternCoverage(candidateType, both.Left), GetTypePatternCoverage(candidateType, both.Right))
+            }
+            BoundNotPattern negated => {
+                return match GetTypePatternCoverage(candidateType, negated.Pattern) {
+                    TypePatternCoverage.None => TypePatternCoverage.All
+                    TypePatternCoverage.All => TypePatternCoverage.None
+                    _ => TypePatternCoverage.Some
+                }
+            }
+            _ => {
+                return TypePatternCoverage.Some
+            }
+        }
+    }
+
+    private static func OrCoverage(left: TypePatternCoverage, right: TypePatternCoverage) -> TypePatternCoverage {
+        if left == TypePatternCoverage.All || right == TypePatternCoverage.All {
+            return TypePatternCoverage.All
+        }
+        if left == TypePatternCoverage.None && right == TypePatternCoverage.None {
+            return TypePatternCoverage.None
+        }
+        return TypePatternCoverage.Some
+    }
+
+    private static func AndCoverage(left: TypePatternCoverage, right: TypePatternCoverage) -> TypePatternCoverage {
+        if left == TypePatternCoverage.None || right == TypePatternCoverage.None {
+            return TypePatternCoverage.None
+        }
+        if left == TypePatternCoverage.All && right == TypePatternCoverage.All {
+            return TypePatternCoverage.All
+        }
+        return TypePatternCoverage.Some
+    }
+}

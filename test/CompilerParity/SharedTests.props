@@ -80,6 +80,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/InterfaceConstraintContractTests.cs" Link="InterfaceConstraintContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/NestedUnionCoverageContractTests.cs" Link="Symbols/NestedUnionCoverageContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/MatchCaseDisplayContractTests.cs" Link="Symbols/MatchCaseDisplayContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/MatchExhaustivenessContractTests.cs" Link="Symbols/MatchExhaustivenessContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/PatternCoverageContractTests.cs" Link="PatternCoverageContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/SealedHierarchyLookupTests.cs" Link="SealedHierarchyLookupTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Patterns/NumericIntervalTests.cs" Link="NumericIntervalTests.cs" />

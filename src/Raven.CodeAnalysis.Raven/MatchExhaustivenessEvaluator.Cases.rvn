@@ -1,0 +1,207 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal partial class MatchExhaustivenessEvaluator {
+    private func RemoveCoveredCases(remaining: HashSet<UnionCaseTypeSymbol>, pattern: BoundPattern, unionSymbol: UnionSymbol) -> unit {
+        match pattern {
+            BoundGuardedPattern guarded => {
+                if BoundNodeFacts.MatchArmGuardGuaranteesMatch(guarded.GuardExpression) &&
+                    (guarded.GuardPattern is null || IsTotalPattern(unionSymbol, guarded.GuardPattern!)) {
+                    RemoveCoveredCases(remaining, guarded.Pattern, unionSymbol)
+                }
+            }
+            BoundDiscardPattern => {
+                remaining.Clear()
+            }
+            BoundDeclarationPattern declaration => {
+                let declaredType = UnwrapAlias(declaration.DeclaredType)
+                if declaredType.SpecialType == SpecialType.System_Object || ArePatternTypesEquivalent(declaredType, UnwrapAlias(unionSymbol)) {
+                    remaining.Clear()
+                    return
+                }
+                let declarationCase = declaredType.TryGetUnionCase()
+                if declarationCase is not null && AreSameUnionPatternTarget(UnwrapAlias(declarationCase!.Union), UnwrapAlias(unionSymbol)) {
+                    let matchedCase = declarationCase!.OriginalDefinition as UnionCaseTypeSymbol ?? declarationCase!
+                    remaining.RemoveWhere(candidate => candidate.Ordinal == matchedCase.Ordinal || SymbolEqualityComparer.Default.Equals(candidate, matchedCase))
+                } else if let declarationUnion: UnionSymbol = declaredType.TryGetUnion() {
+                    if AreSameUnionPatternTarget(UnwrapAlias(declarationUnion), UnwrapAlias(unionSymbol)) {
+                        remaining.Clear()
+                    }
+                }
+            }
+            BoundCasePattern casePattern => {
+                if let matchedCase: UnionCaseTypeSymbol = unionSymbol.DeclaredCaseTypes.FirstOrDefault(candidate => NestedUnionPatternCoverage.AreSameCase(candidate, casePattern.CaseSymbol)) {
+                    if CasePatternCoversAllArguments(matchedCase, casePattern) {
+                        remaining.RemoveWhere(candidate => NestedUnionPatternCoverage.AreSameCase(candidate, matchedCase))
+                    }
+                }
+            }
+            BoundUnionMemberPattern unionMemberPattern => {
+                if let matchedCase: UnionCaseTypeSymbol = TryResolveCoveredUnionCase(unionSymbol, unionMemberPattern.MemberType, unionMemberPattern.TryGetMethod) {
+                    if IsTotalPattern(unionMemberPattern.MemberType, unionMemberPattern.Pattern, assumeNonNull: true) {
+                        remaining.RemoveWhere(candidate => candidate.Ordinal == matchedCase.Ordinal || SymbolEqualityComparer.Default.Equals(candidate, matchedCase))
+                    }
+                }
+            }
+            BoundOrPattern either => {
+                RemoveCoveredCases(remaining, either.Left, unionSymbol)
+                RemoveCoveredCases(remaining, either.Right, unionSymbol)
+            }
+            BoundAndPattern both => {
+                let leftUncovered = CreateUnionCaseDomain(unionSymbol)
+                RemoveCoveredCases(leftUncovered, both.Left, unionSymbol)
+                let rightUncovered = CreateUnionCaseDomain(unionSymbol)
+                RemoveCoveredCases(rightUncovered, both.Right, unionSymbol)
+                leftUncovered.UnionWith(rightUncovered)
+                remaining.RemoveWhere(candidate => !leftUncovered.Contains(candidate))
+            }
+            BoundNotPattern negated => {
+                let coveredByNot = CreateUnionCaseDomain(unionSymbol)
+                RemoveCoveredCases(coveredByNot, negated.Pattern, unionSymbol)
+                remaining.ExceptWith(coveredByNot)
+            }
+            _ => { }
+        }
+    }
+
+    private static func CreateUnionCaseDomain(unionSymbol: UnionSymbol) -> HashSet<UnionCaseTypeSymbol> =>
+        HashSet<UnionCaseTypeSymbol>(unionSymbol.DeclaredCaseTypes, SymbolReferenceComparer<UnionCaseTypeSymbol>.Instance)
+
+    private static func GetEnumMembers(enumType: NamedTypeSymbol) -> IEnumerable<FieldSymbol> {
+        let normalizedEnum = (NamedTypeSymbol)UnwrapAlias(enumType)
+        return normalizedEnum.GetMembers().OfType<FieldSymbol>()
+            .Where(enumField => enumField.IsConst && ArePatternTypesEquivalent(UnwrapAlias(enumField.Type), normalizedEnum))
+    }
+
+    private func RemoveCoveredEnumMembers(remaining: HashSet<FieldSymbol>, inputEnumType: NamedTypeSymbol, pattern: BoundPattern) -> unit {
+        let enumType = (NamedTypeSymbol)UnwrapAlias(inputEnumType)
+        if IsCatchAllPattern(enumType, pattern) {
+            remaining.Clear()
+            return
+        }
+        match pattern {
+            BoundGuardedPattern guarded => {
+                if BoundNodeFacts.MatchArmGuardGuaranteesMatch(guarded.GuardExpression) &&
+                    (guarded.GuardPattern is null || IsTotalPattern(enumType, guarded.GuardPattern!)) {
+                    RemoveCoveredEnumMembers(remaining, enumType, guarded.Pattern)
+                }
+            }
+            BoundConstantPattern constant => {
+                if TryGetEnumField(constant.Expression, enumType, out let enumField) {
+                    remaining.Remove(enumField!)
+                }
+            }
+            BoundOrPattern either => {
+                RemoveCoveredEnumMembers(remaining, enumType, either.Left)
+                RemoveCoveredEnumMembers(remaining, enumType, either.Right)
+            }
+            BoundAndPattern both => {
+                let leftUncovered = CreateEnumDomain(enumType)
+                RemoveCoveredEnumMembers(leftUncovered, enumType, both.Left)
+                let rightUncovered = CreateEnumDomain(enumType)
+                RemoveCoveredEnumMembers(rightUncovered, enumType, both.Right)
+                leftUncovered.UnionWith(rightUncovered)
+                remaining.RemoveWhere(candidate => !leftUncovered.Contains(candidate))
+            }
+            BoundNotPattern negated => {
+                let coveredByNot = CreateEnumDomain(enumType)
+                RemoveCoveredEnumMembers(coveredByNot, enumType, negated.Pattern)
+                remaining.ExceptWith(coveredByNot)
+            }
+            _ => { }
+        }
+    }
+
+    private static func CreateEnumDomain(enumType: NamedTypeSymbol) -> HashSet<FieldSymbol> =>
+        HashSet<FieldSymbol>(GetEnumMembers(enumType), SymbolReferenceComparer<FieldSymbol>.Instance)
+
+    private static func TryGetEnumField(expression: BoundExpression?, enumType: NamedTypeSymbol,
+        [NotNullWhen(true)] out enumField: FieldSymbol?) -> bool {
+        enumField = null
+        return match expression {
+            BoundFieldAccess access => TryBindEnumField(access.Field, enumType, out enumField)
+            BoundMemberAccessExpression { Member: FieldSymbol memberField } => TryBindEnumField(memberField, enumType, out enumField)
+            _ => false
+        }
+    }
+
+    private static func TryBindEnumField(candidate: FieldSymbol, enumType: NamedTypeSymbol,
+        [NotNullWhen(true)] out enumField: FieldSymbol?) -> bool {
+        enumField = null
+        if !candidate.IsConst || !ArePatternTypesEquivalent(UnwrapAlias(candidate.Type), enumType) {
+            return false
+        }
+        enumField = candidate
+        return true
+    }
+
+    private func CasePatternCoversAllArguments(casePattern: BoundCasePattern) -> bool =>
+        CasePatternCoversAllArguments(casePattern.CaseSymbol, casePattern)
+
+    private func CasePatternCoversAllArguments(caseSymbol: UnionCaseTypeSymbol, casePattern: BoundCasePattern) -> bool {
+        let parameters = caseSymbol.ConstructorParameters
+        let boundCaseParameters = casePattern.CaseSymbol.ConstructorParameters
+        let argumentCount = Math.Min(parameters.Length, casePattern.Arguments.Length)
+        for i in 0..argumentCount {
+            let argument = casePattern.Arguments[i]
+            if IsTotalPattern(parameters[i].Type, argument) {
+                continue
+            }
+            // Projected case and union type parameters can have different owners.
+            if argument is BoundDeclarationPattern && i < boundCaseParameters.Length && IsTotalPattern(boundCaseParameters[i].Type, argument) {
+                continue
+            }
+            return false
+        }
+        return true
+    }
+
+    private static func TryResolveCoveredUnionCase(unionSymbol: UnionSymbol, memberType: TypeSymbol,
+        tryGetMethod: MethodSymbol? = null) -> UnionCaseTypeSymbol? {
+        if let method: MethodSymbol = tryGetMethod {
+            if method.Parameters.Length == 1 {
+                let parameterType = method.Parameters[0].GetByRefElementType()
+                if let parameterCase: UnionCaseTypeSymbol = parameterType.TryGetUnionCase() {
+                    if AreSameUnionPatternTarget(UnwrapAlias(parameterCase.Union), UnwrapAlias(unionSymbol)) {
+                        return parameterCase.OriginalDefinition as UnionCaseTypeSymbol ?? parameterCase
+                    }
+                }
+                if let namedParameterType: NamedTypeSymbol = parameterType {
+                    if let nameMatch: UnionCaseTypeSymbol = unionSymbol.DeclaredCaseTypes.FirstOrDefault(caseType => string.Equals(caseType.Name, namedParameterType.Name, StringComparison.Ordinal)) {
+                        return nameMatch.OriginalDefinition as UnionCaseTypeSymbol ?? nameMatch
+                    }
+                }
+            }
+        }
+        let normalizedMemberType = UnwrapAlias(memberType)
+        if let memberCase: UnionCaseTypeSymbol = normalizedMemberType.TryGetUnionCase() {
+            if AreSameUnionPatternTarget(UnwrapAlias(memberCase.Union), UnwrapAlias(unionSymbol)) {
+                return memberCase.OriginalDefinition as UnionCaseTypeSymbol ?? memberCase
+            }
+        }
+        for caseType in unionSymbol.DeclaredCaseTypes {
+            let normalizedCaseType = UnwrapAlias(caseType.OriginalDefinition as UnionCaseTypeSymbol ?? caseType)
+            if ArePatternTypesEquivalent(normalizedCaseType, normalizedMemberType) {
+                return caseType.OriginalDefinition as UnionCaseTypeSymbol ?? caseType
+            }
+        }
+        for i in 0..Math.Min(unionSymbol.MemberTypes.Length, unionSymbol.DeclaredCaseTypes.Length) {
+            if ArePatternTypesEquivalent(UnwrapAlias(unionSymbol.MemberTypes[i]), normalizedMemberType) {
+                let caseType = unionSymbol.DeclaredCaseTypes[i]
+                return caseType.OriginalDefinition as UnionCaseTypeSymbol ?? caseType
+            }
+        }
+        if let namedMemberType: NamedTypeSymbol = normalizedMemberType {
+            if let nameMatch: UnionCaseTypeSymbol = unionSymbol.DeclaredCaseTypes.FirstOrDefault(caseType => string.Equals(caseType.Name, namedMemberType.Name, StringComparison.Ordinal)) {
+                return nameMatch.OriginalDefinition as UnionCaseTypeSymbol ?? nameMatch
+            }
+        }
+        return null
+    }
+}

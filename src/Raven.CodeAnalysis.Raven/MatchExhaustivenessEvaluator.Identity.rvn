@@ -1,0 +1,138 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Runtime.CompilerServices.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal partial class MatchExhaustivenessEvaluator {
+    private static func IsBooleanType(sourceType: TypeSymbol) -> bool {
+        let type = UnwrapAlias(sourceType)
+        if type.SpecialType == SpecialType.System_Boolean {
+            return true
+        }
+        if let literal: LiteralTypeSymbol = type {
+            return IsBooleanType(literal.UnderlyingType)
+        }
+        return false
+    }
+
+    private static func CanBeNull(sourceType: TypeSymbol) -> bool {
+        let type = UnwrapAlias(sourceType)
+        if type.TypeKind == TypeKind.Error || type.TypeKind == TypeKind.Null || type.IsNullable {
+            return true
+        }
+        return type.TryGetUnion() is { ContentMayBeNull: true }
+    }
+
+    private func IsAssignable(targetType: TypeSymbol, sourceType: TypeSymbol) -> bool {
+        if targetType.ContainsErrorType() || sourceType.ContainsErrorType() {
+            return true
+        }
+        let conversion = _services.ClassifyConversion(sourceType, targetType, includeUserDefined: true)
+        return conversion.Exists && conversion.IsImplicit
+    }
+
+    private static func GetTupleElementTypes(sourceType: TypeSymbol) -> ImmutableArray<TypeSymbol> {
+        let type = UnwrapAlias(sourceType)
+        if let namedTuple: NamedTypeSymbol = type {
+            if namedTuple.IsTupleType {
+                let elements = namedTuple.TupleElements
+                if !elements.IsDefaultOrEmpty {
+                    return elements.Select(element => element.Type).ToImmutableArray()
+                }
+            }
+        }
+        if let tuple: TupleTypeSymbol = type {
+            return tuple.TupleElements.Select(element => element.Type).ToImmutableArray()
+        }
+        return ImmutableArray<TypeSymbol>.Empty
+    }
+
+    private static func IsTotalRestOnlySequencePattern(inputType: TypeSymbol, pattern: BoundPositionalPattern) -> bool {
+        if GetTupleElementTypes(inputType).Length > 0 || pattern.RestIndex != 0 || pattern.Elements.Length != 1 ||
+            pattern.ElementKinds.Length != 1 || pattern.ElementKinds[0] != BoundPositionalPattern.SequenceElementKind.RestSegment {
+            return false
+        }
+        return IsCatchAllPattern(pattern.Elements[0].Type, pattern.Elements[0])
+    }
+
+    private static func AreSameUnionPatternTarget(left: TypeSymbol, right: TypeSymbol) -> bool {
+        if ReferenceEquals(left, right) {
+            return true
+        }
+        let leftType: NamedTypeSymbol = left else {
+            return false
+        }
+        let rightType: NamedTypeSymbol = right else {
+            return false
+        }
+        let leftNamed = leftType.OriginalDefinition as NamedTypeSymbol ?? leftType
+        let rightNamed = rightType.OriginalDefinition as NamedTypeSymbol ?? rightType
+        if !string.Equals(leftNamed.Name, rightNamed.Name, StringComparison.Ordinal) {
+            return false
+        }
+        if leftNamed.TypeParameters.Length != rightNamed.TypeParameters.Length {
+            return false
+        }
+        let leftNs = leftNamed.ContainingNamespace?.ToDisplayString()
+        let rightNs = rightNamed.ContainingNamespace?.ToDisplayString()
+        return string.Equals(leftNs, rightNs, StringComparison.Ordinal)
+    }
+
+    private static func ArePatternTypesEquivalent(sourceLeft: TypeSymbol, sourceRight: TypeSymbol) -> bool {
+        if ReferenceEquals(sourceLeft, sourceRight) {
+            return true
+        }
+        let left = UnwrapAlias(sourceLeft)
+        let right = UnwrapAlias(sourceRight)
+        if left.SpecialType != SpecialType.None && left.SpecialType == right.SpecialType {
+            return true
+        }
+        if let leftType: NamedTypeSymbol = left {
+            if let rightType: NamedTypeSymbol = right {
+                let leftNamed = leftType.OriginalDefinition as NamedTypeSymbol ?? leftType
+                let rightNamed = rightType.OriginalDefinition as NamedTypeSymbol ?? rightType
+                if !string.Equals(leftNamed.Name, rightNamed.Name, StringComparison.Ordinal) {
+                    return false
+                }
+                if leftNamed.TypeParameters.Length != rightNamed.TypeParameters.Length {
+                    return false
+                }
+                let leftNs = leftNamed.ContainingNamespace?.ToDisplayString()
+                let rightNs = rightNamed.ContainingNamespace?.ToDisplayString()
+                return string.Equals(leftNs, rightNs, StringComparison.Ordinal)
+            }
+        }
+        return false
+    }
+
+    private class TypeSymbolReferenceComparer : IEqualityComparer<TypeSymbol> {
+        static val Instance: TypeSymbolReferenceComparer { get; } = TypeSymbolReferenceComparer()
+
+        func Equals(x: TypeSymbol?, y: TypeSymbol?) -> bool => ReferenceEquals(x, y)
+
+        func GetHashCode(obj: TypeSymbol) -> int => RuntimeHelpers.GetHashCode(obj)
+    }
+
+    private class SymbolReferenceComparer<TSymbol> : IEqualityComparer<TSymbol> where TSymbol: class, Symbol {
+        static val Instance: SymbolReferenceComparer<TSymbol> { get; } = SymbolReferenceComparer<TSymbol>()
+
+        func Equals(x: TSymbol?, y: TSymbol?) -> bool => ReferenceEquals(x, y)
+
+        func GetHashCode(obj: TSymbol) -> int => RuntimeHelpers.GetHashCode(obj)
+    }
+
+    private static func UnwrapAlias(sourceType: TypeSymbol) -> TypeSymbol {
+        var type = sourceType
+        while type.IsAlias {
+            let aliasedType: TypeSymbol = type.UnderlyingSymbol else {
+                break
+            }
+            type = aliasedType
+        }
+        return type
+    }
+}

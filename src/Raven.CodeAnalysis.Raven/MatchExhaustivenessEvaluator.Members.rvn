@@ -1,0 +1,258 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal partial class MatchExhaustivenessEvaluator {
+    private func RemoveCoveredUnionMembers(remaining: HashSet<TypeSymbol>, pattern: BoundPattern,
+        literalCoverage: Dictionary<TypeSymbol, HashSet<object?>>? = null) -> unit {
+        UpdateBooleanLiteralCoverage(remaining, pattern, literalCoverage)
+        match pattern {
+            BoundGuardedPattern => {
+                RemoveMembersWithTotalTypeCoverage(remaining, pattern, literalCoverage)
+            }
+            BoundDiscardPattern => {
+                remaining.Clear()
+                literalCoverage?.Clear()
+            }
+            BoundDeclarationPattern declaration => {
+                let declaredType = UnwrapAlias(declaration.DeclaredType)
+                if declaredType.TypeKind == TypeKind.Null {
+                    RemoveNullMember(remaining, literalCoverage)
+                } else {
+                    RemoveMembersAssignableToPattern(remaining, declaredType, literalCoverage)
+                }
+            }
+            BoundConstantPattern constant => {
+                if let expression: BoundExpression = constant.Expression {
+                    if IsNullLiteralPatternExpression(expression) {
+                        RemoveNullMember(remaining, literalCoverage)
+                    }
+                    return
+                }
+                let declaredLiteral: TypeSymbol = constant.LiteralType else {
+                    return
+                }
+                let literalType = (LiteralTypeSymbol)UnwrapAlias(declaredLiteral)
+                if TryUpdateLiteralCoverage(remaining, literalCoverage, literalType) {
+                    return
+                }
+                if constant.ConstantValue is null {
+                    RemoveNullMember(remaining, literalCoverage)
+                    return
+                }
+                for candidate in remaining.ToArray() {
+                    if ArePatternTypesEquivalent(UnwrapAlias(candidate), literalType) {
+                        remaining.Remove(candidate)
+                        literalCoverage?.Remove(candidate)
+                    }
+                }
+            }
+            BoundUnionMemberPattern unionMemberPattern => {
+                RemoveUnionMemberPatternCoverage(remaining, unionMemberPattern, literalCoverage)
+            }
+            BoundOrPattern either => {
+                RemoveCoveredUnionMembers(remaining, either.Left, literalCoverage)
+                RemoveCoveredUnionMembers(remaining, either.Right, literalCoverage)
+            }
+            BoundAndPattern or BoundNotPattern => {
+                RemoveMembersWithTotalTypeCoverage(remaining, pattern, literalCoverage)
+            }
+            BoundPositionalPattern or BoundDeconstructPattern or BoundPropertyPattern => {
+                RemoveMembersCoveredByTotalPattern(remaining, pattern, literalCoverage)
+            }
+            _ => { }
+        }
+    }
+
+    private func UpdateBooleanLiteralCoverage(remaining: HashSet<TypeSymbol>, pattern: BoundPattern,
+        literalCoverage: Dictionary<TypeSymbol, HashSet<object?>>?) -> unit {
+        let literals: Dictionary<TypeSymbol, HashSet<object?>> = literalCoverage else {
+            return
+        }
+        let coverage = GetBooleanCoverage(pattern)
+        if coverage == BooleanCoverage.None {
+            return
+        }
+        for candidate in remaining.ToArray() {
+            if !IsBooleanType(candidate) || !literals.TryGetValue(candidate, out let constants) {
+                continue
+            }
+            if (coverage & BooleanCoverage.True) != BooleanCoverage.None {
+                constants.Add(true)
+            }
+            if (coverage & BooleanCoverage.False) != BooleanCoverage.None {
+                constants.Add(false)
+            }
+            if constants.Contains(true) && constants.Contains(false) {
+                remaining.Remove(candidate)
+                literals.Remove(candidate)
+            }
+        }
+    }
+
+    private func RemoveMembersWithTotalTypeCoverage(remaining: HashSet<TypeSymbol>, pattern: BoundPattern,
+        literalCoverage: Dictionary<TypeSymbol, HashSet<object?>>?) -> unit {
+        for candidate in remaining.ToArray() {
+            if GetTypePatternCoverage(UnwrapAlias(candidate), pattern) != TypePatternCoverage.All {
+                continue
+            }
+            remaining.Remove(candidate)
+            literalCoverage?.Remove(candidate)
+        }
+    }
+
+    private static func RemoveNullMember(remaining: HashSet<TypeSymbol>, literalCoverage: Dictionary<TypeSymbol, HashSet<object?>>?) -> unit {
+        for candidate in remaining.ToArray() {
+            if UnwrapAlias(candidate).TypeKind == TypeKind.Null {
+                remaining.Remove(candidate)
+                literalCoverage?.Remove(candidate)
+            }
+        }
+    }
+
+    private static func NullableNullCovered(nullableScrutineeType: TypeSymbol, arms: ImmutableArray<BoundMatchArm>,
+        options: MatchExhaustivenessOptions) -> bool {
+        for arm in arms {
+            if !BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard) {
+                continue
+            }
+            if options.IgnoreCatchAllPatterns && IsCatchAllPattern(nullableScrutineeType, arm.Pattern) {
+                continue
+            }
+            if PatternCoversNull(nullableScrutineeType, arm.Pattern) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func PatternCoversNull(scrutineeType: TypeSymbol, pattern: BoundPattern) -> bool {
+        if IsCatchAllPattern(scrutineeType, pattern) || IsNullPattern(pattern) {
+            return true
+        }
+        return match pattern {
+            BoundGuardedPattern guarded => BoundNodeFacts.MatchArmGuardGuaranteesMatch(guarded.GuardExpression) &&
+                PatternCoversNull(scrutineeType, guarded.Pattern) &&
+                (guarded.GuardPattern is null || PatternCoversNull(scrutineeType, guarded.GuardPattern!))
+            BoundOrPattern either => PatternCoversNull(scrutineeType, either.Left) || PatternCoversNull(scrutineeType, either.Right)
+            BoundAndPattern both => PatternCoversNull(scrutineeType, both.Left) && PatternCoversNull(scrutineeType, both.Right)
+            BoundNotPattern negated => !PatternCoversNull(scrutineeType, negated.Pattern)
+            _ => false
+        }
+    }
+
+    private static func IsNullPattern(pattern: BoundPattern) -> bool {
+        if pattern is BoundConstantPattern { Expression: null, ConstantValue: null } {
+            return true
+        }
+        if let constant: BoundConstantPattern = pattern {
+            if let expression: BoundExpression = constant.Expression {
+                return IsNullLiteralPatternExpression(expression)
+            }
+        }
+        return false
+    }
+
+    private static func IsNullLiteralPatternExpression(expression: BoundExpression) -> bool => match expression {
+        BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NullLiteral } => true
+        BoundTypeExpression { Type: { TypeKind: TypeKind.Null } } => true
+        BoundConversionExpression conversion => IsNullLiteralPatternExpression(conversion.Expression)
+        _ => false
+    }
+
+    private func RemoveUnionMemberPatternCoverage(remaining: HashSet<TypeSymbol>, unionMemberPattern: BoundUnionMemberPattern,
+        literalCoverage: Dictionary<TypeSymbol, HashSet<object?>>?) -> unit {
+        let patternMemberType = UnionContentNullability.GetNonNullContentType(UnwrapAlias(unionMemberPattern.MemberType), out _)
+        for candidate in remaining.ToArray() {
+            let candidateType = UnionContentNullability.GetNonNullContentType(UnwrapAlias(candidate), out _)
+            if !ArePatternTypesEquivalent(candidateType, patternMemberType) {
+                continue
+            }
+            if !IsTotalPattern(candidateType, unionMemberPattern.Pattern, assumeNonNull: true) {
+                continue
+            }
+            remaining.Remove(candidate)
+            literalCoverage?.Remove(candidate)
+        }
+    }
+
+    private func RemoveMembersAssignableToPattern(remaining: HashSet<TypeSymbol>, inputPatternType: TypeSymbol,
+        literalCoverage: Dictionary<TypeSymbol, HashSet<object?>>? = null) -> unit {
+        let patternType = UnionContentNullability.GetNonNullContentType(UnwrapAlias(inputPatternType), out _)
+        if patternType.TypeKind == TypeKind.Error {
+            return
+        }
+        for candidate in remaining.ToArray() {
+            let candidateType = UnwrapAlias(candidate)
+            if candidateType.TypeKind == TypeKind.Error {
+                remaining.Remove(candidate)
+                literalCoverage?.Remove(candidate)
+                continue
+            }
+            if candidateType.TypeKind == TypeKind.Null {
+                continue
+            }
+            if IsAssignable(patternType, candidateType) {
+                remaining.Remove(candidate)
+                literalCoverage?.Remove(candidate)
+                continue
+            }
+        }
+    }
+
+    private func RemoveMembersCoveredByTotalPattern(remaining: HashSet<TypeSymbol>, pattern: BoundPattern,
+        literalCoverage: Dictionary<TypeSymbol, HashSet<object?>>?) -> unit {
+        for candidate in remaining.ToArray() {
+            if !IsTotalPattern(UnwrapAlias(candidate), pattern) {
+                continue
+            }
+            remaining.Remove(candidate)
+            literalCoverage?.Remove(candidate)
+        }
+    }
+
+    private static func CreateLiteralCoverage(members: IEnumerable<TypeSymbol>) -> Dictionary<TypeSymbol, HashSet<object?>>? {
+        var coverage: Dictionary<TypeSymbol, HashSet<object?>>? = null
+        for member in members {
+            if TypeCoverageHelper.RequiresLiteralCoverage(UnwrapAlias(member)) {
+                coverage ??= Dictionary<TypeSymbol, HashSet<object?>>(TypeSymbolReferenceComparer.Instance)
+                (coverage!)[member] = HashSet<object?>()
+            }
+        }
+        return coverage
+    }
+
+    private static func TryUpdateLiteralCoverage(remaining: HashSet<TypeSymbol>, literalCoverage: Dictionary<TypeSymbol, HashSet<object?>>?,
+        literal: LiteralTypeSymbol) -> bool {
+        let coverage: Dictionary<TypeSymbol, HashSet<object?>> = literalCoverage else {
+            return false
+        }
+        if coverage.Count == 0 {
+            return false
+        }
+        var updated = false
+        for entry in coverage.ToArray() {
+            let candidate = entry.Key
+            if !remaining.Contains(candidate) {
+                coverage.Remove(candidate)
+                continue
+            }
+            let targetType = UnwrapAlias(candidate)
+            if !TypeCoverageHelper.LiteralBelongsToType(literal, targetType) {
+                continue
+            }
+            updated = true
+            let constants = entry.Value
+            constants.Add(literal.ConstantValue)
+            if TypeCoverageHelper.LiteralsCoverType(targetType, constants) {
+                remaining.Remove(candidate)
+                coverage.Remove(candidate)
+            }
+        }
+        return updated
+    }
+}

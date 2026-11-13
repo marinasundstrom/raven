@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
 using Raven.CodeAnalysis.Symbols;
@@ -1158,7 +1159,7 @@ internal sealed class MatchExhaustivenessEvaluator
         => expression switch
         {
             BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NullLiteral } => true,
-            BoundTypeExpression { Type: NullTypeSymbol } => true,
+            BoundTypeExpression { Type.TypeKind: TypeKind.Null } => true,
             BoundConversionExpression conversion => IsNullLiteralPatternExpression(conversion.Expression),
             _ => false
         };
@@ -1428,9 +1429,9 @@ internal sealed class MatchExhaustivenessEvaluator
     private static bool TryGetEnumField(
         BoundExpression? expression,
         NamedTypeSymbol enumType,
-        out FieldSymbol field)
+        [NotNullWhen(true)] out FieldSymbol? field)
     {
-        field = null!;
+        field = null;
 
         return expression switch
         {
@@ -1444,9 +1445,9 @@ internal sealed class MatchExhaustivenessEvaluator
     private static bool TryBindEnumField(
         FieldSymbol candidate,
         NamedTypeSymbol enumType,
-        out FieldSymbol field)
+        [NotNullWhen(true)] out FieldSymbol? field)
     {
-        field = null!;
+        field = null;
 
         if (!candidate.IsConst ||
             !ArePatternTypesEquivalent(UnwrapAlias(candidate.Type), enumType))
@@ -1685,7 +1686,7 @@ internal sealed class MatchExhaustivenessEvaluator
         if (type.TypeKind == TypeKind.Error)
             return true;
 
-        if (type is NullTypeSymbol)
+        if (type.TypeKind == TypeKind.Null)
             return true;
 
         if (type.IsNullable)

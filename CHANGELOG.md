@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port match exhaustiveness evaluation to Raven, preserving finite-domain,
+  union, nullable, enum and closed-hierarchy coverage behind shared conversion
+  services. Recognize semantic null types through their type-kind contract in
+  both compiler implementations.
+
 - Bind discarded trailing conditionals in statement blocks for their effects,
   including partial `else if let` branches inside match arms. Preserve the
   intrinsic invocation type returned by semantic-model queries.

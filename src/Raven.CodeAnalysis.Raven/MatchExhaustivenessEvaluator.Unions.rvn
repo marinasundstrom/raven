@@ -1,0 +1,296 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal partial class MatchExhaustivenessEvaluator {
+    private func GetMissingDiscriminatedUnionCases(matchSyntax: SyntaxNode, scrutinee: BoundExpression, scrutineeType: TypeSymbol,
+        arms: ImmutableArray<BoundMatchArm>, unionSymbol: UnionSymbol, options: MatchExhaustivenessOptions) -> ImmutableArray<string> {
+        if unionSymbol.DeclaredCaseTypes.IsDefaultOrEmpty && !unionSymbol.MemberTypes.IsDefaultOrEmpty {
+            return GetMissingParenthesizedUnionCases(matchSyntax, scrutinee, scrutineeType, arms, unionSymbol, options)
+        }
+        let finitePatterns = arms.Where(arm => BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard))
+            .Where(arm => !options.IgnoreCatchAllPatterns || !IsCatchAllPattern(scrutineeType, arm.Pattern)).Select(arm => arm.Pattern)
+        if NestedUnionPatternCoverage.TryAreFiniteValuesCovered(scrutineeType, finitePatterns,
+            (type, pattern) => IsTotalPattern(type, pattern), out let finiteValuesCovered) && finiteValuesCovered {
+            return ImmutableArray<string>.Empty
+        }
+        let remaining = HashSet<UnionCaseTypeSymbol>(unionSymbol.DeclaredCaseTypes, SymbolReferenceComparer<UnionCaseTypeSymbol>.Instance)
+        let casePatterns = Dictionary<UnionCaseTypeSymbol, List<BoundCasePattern>>(SymbolReferenceComparer<UnionCaseTypeSymbol>.Instance)
+        for arm in arms {
+            if !BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard) {
+                continue
+            }
+            if options.IgnoreCatchAllPatterns && IsCatchAllPattern(scrutineeType, arm.Pattern) {
+                continue
+            }
+            RemoveCoveredCases(remaining, arm.Pattern, unionSymbol)
+            NestedUnionPatternCoverage.AccumulateAndRemoveCoveredCase(remaining, arm.Pattern, unionSymbol, casePatterns,
+                (type, pattern) => IsTotalPattern(type, pattern))
+            if remaining.Count == 0 {
+                break
+            }
+        }
+        let builder = ImmutableArray.CreateBuilder<string>()
+        for caseSymbol in remaining {
+            let boundCasePatterns = arms.Where(arm => BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard)).Select(arm => arm.Pattern)
+                .OfType<BoundCasePattern>().Where(pattern => string.Equals(pattern.CaseSymbol.Name, caseSymbol.Name, StringComparison.Ordinal)).ToArray()
+            let payloadPatterns = arms.Where(arm => BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard))
+                .SelectMany(arm => EnumerateCasePayloadPatterns(arm.Pattern, unionSymbol, caseSymbol.Name)).ToArray()
+            if caseSymbol.ConstructorParameters.Length == 1 &&
+                (boundCasePatterns.Length == 0 || boundCasePatterns.All(pattern => pattern.Arguments.Length == 1)) &&
+                TryGetMissingCasePayloads(scrutineeType,
+                    boundCasePatterns.FirstOrDefault()?.CaseSymbol.ConstructorParameters.FirstOrDefault()?.Type ?? caseSymbol.ConstructorParameters[0].Type,
+                    payloadPatterns, out let missingPayloads) {
+                builder.AddRange(missingPayloads.Select(payload => MatchCaseDisplay.ForDiscriminatedUnionCasePayload(caseSymbol, payload)))
+            } else {
+                builder.Add(MatchCaseDisplay.ForDiscriminatedUnionCase(caseSymbol))
+            }
+        }
+        return builder.OrderBy(name => name, StringComparer.Ordinal).ToImmutableArray()
+    }
+
+    private func EnumerateCasePayloadPatterns(pattern: BoundPattern, unionSymbol: UnionSymbol, caseName: string) -> IEnumerable<BoundPattern> {
+        match pattern {
+            BoundCasePattern casePattern when string.Equals(casePattern.CaseSymbol.Name, caseName, StringComparison.Ordinal) => {
+                for argument in casePattern.Arguments {
+                    yield argument
+                }
+            }
+            BoundUnionMemberPattern unionMemberPattern => {
+                if let matchedCase: UnionCaseTypeSymbol = TryResolveCoveredUnionCase(unionSymbol, unionMemberPattern.MemberType, unionMemberPattern.TryGetMethod) {
+                    if string.Equals(matchedCase.Name, caseName, StringComparison.Ordinal) {
+                        if let memberDeconstructPattern: BoundDeconstructPattern = unionMemberPattern.Pattern {
+                            for argument in memberDeconstructPattern.Arguments {
+                                yield argument
+                            }
+                        }
+                    }
+                }
+            }
+            BoundDeconstructPattern deconstructPattern => {
+                let deconstructedType = UnwrapAlias(deconstructPattern.NarrowedType ?? deconstructPattern.ReceiverType)
+                if string.Equals(deconstructedType.Name, caseName, StringComparison.Ordinal) {
+                    for argument in deconstructPattern.Arguments {
+                        yield argument
+                    }
+                }
+            }
+            BoundOrPattern either => {
+                for nested in EnumerateCasePayloadPatterns(either.Left, unionSymbol, caseName) {
+                    yield nested
+                }
+                for nested in EnumerateCasePayloadPatterns(either.Right, unionSymbol, caseName) {
+                    yield nested
+                }
+            }
+            _ => { }
+        }
+    }
+
+    private func TryGetMissingCasePayloads(scrutineeType: TypeSymbol, declaredPayloadType: TypeSymbol?,
+        patterns: IReadOnlyList<BoundPattern>, out missingPayloads: ImmutableArray<TypeSymbol>) -> bool {
+        var payloadType: TypeSymbol? = declaredPayloadType ?? patterns.OfType<BoundUnionMemberPattern>()
+            .Select(pattern => pattern.UnionType).FirstOrDefault() ?? patterns.FirstOrDefault()?.Type
+        if let typeParameter: TypeParameterSymbol = payloadType {
+            if let namedScrutinee: NamedTypeSymbol = scrutineeType {
+                if typeParameter.Ordinal < namedScrutinee.TypeArguments.Length {
+                    payloadType = namedScrutinee.TypeArguments[typeParameter.Ordinal]
+                }
+            }
+        }
+        let resolvedPayload: TypeSymbol = payloadType else {
+            missingPayloads = default
+            return false
+        }
+        let normalizedPayload = UnwrapAlias(resolvedPayload)
+        let allPayloads = if let payloadUnion: UnionSymbol = normalizedPayload.TryGetUnion() {
+            UnionContentNullability.GetPatternDomainTypes(payloadUnion, _services.NullTypeSymbol)
+        } else {
+            ImmutableArray<TypeSymbol>.Empty
+        }
+        if allPayloads.IsDefaultOrEmpty {
+            missingPayloads = default
+            return false
+        }
+        // Empty means successful complete coverage, not an unsupported domain.
+        missingPayloads = allPayloads.Where(payload => !patterns.Any(pattern => PatternCoversPayloadType(payload, pattern))).ToImmutableArray()
+        return true
+    }
+
+    private func PatternCoversPayloadType(payloadType: TypeSymbol, pattern: BoundPattern) -> bool {
+        if NestedUnionPatternCoverage.TryGetParameterlessUnionCaseValue(pattern, out let constantCase) {
+            if let constantPayloadCase: UnionCaseTypeSymbol = payloadType.TryGetUnionCase() {
+                if NestedUnionPatternCoverage.AreSameCase(constantPayloadCase, constantCase!) {
+                    return true
+                }
+            }
+        }
+        if let casePattern: BoundCasePattern = pattern {
+            if let payloadCase: UnionCaseTypeSymbol = payloadType.TryGetUnionCase() {
+                if payloadCase.Ordinal == casePattern.CaseSymbol.Ordinal &&
+                    AreSameUnionPatternTarget(UnwrapAlias(payloadCase.Union), UnwrapAlias(casePattern.CaseSymbol.Union)) {
+                    return CasePatternCoversAllArguments(payloadCase, casePattern)
+                }
+            }
+        }
+        return GetTypePatternCoverage(payloadType, pattern) == TypePatternCoverage.All
+    }
+
+    private func GetMissingNullableUnionCases(matchSyntax: SyntaxNode, scrutinee: BoundExpression, nullableScrutineeType: TypeSymbol,
+        underlyingScrutineeType: TypeSymbol, arms: ImmutableArray<BoundMatchArm>, unionSymbol: UnionSymbol, options: MatchExhaustivenessOptions) -> ImmutableArray<string> {
+        if unionSymbol.DeclaredCaseTypes.IsDefaultOrEmpty && !unionSymbol.MemberTypes.IsDefaultOrEmpty {
+            return GetMissingNullableParenthesizedUnionCases(nullableScrutineeType, arms, unionSymbol, options)
+        }
+        let builder = ImmutableArray.CreateBuilder<string>()
+        builder.AddRange(GetMissingDiscriminatedUnionCases(matchSyntax, scrutinee, underlyingScrutineeType, arms, unionSymbol, options))
+        if !NullableNullCovered(nullableScrutineeType, arms, options) {
+            builder.Add("null")
+        }
+        return builder.ToImmutable()
+    }
+
+    private func GetMissingNullableParenthesizedUnionCases(nullableScrutineeType: TypeSymbol, arms: ImmutableArray<BoundMatchArm>,
+        unionSymbol: UnionSymbol, options: MatchExhaustivenessOptions) -> ImmutableArray<string> {
+        var memberTypes = UnionContentNullability.GetPatternDomainTypes(unionSymbol, _services.NullTypeSymbol)
+        if !memberTypes.Any(type => UnwrapAlias(type).TypeKind == TypeKind.Null) {
+            memberTypes = memberTypes.Add(_services.NullTypeSymbol)
+        }
+        let remaining = HashSet<TypeSymbol>(memberTypes, TypeSymbolReferenceComparer.Instance)
+        let literalCoverage = CreateLiteralCoverage(remaining)
+        for arm in arms {
+            if !BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard) {
+                continue
+            }
+            if options.IgnoreCatchAllPatterns && IsCatchAllPattern(nullableScrutineeType, arm.Pattern) {
+                continue
+            }
+            RemoveCoveredUnionMembers(remaining, arm.Pattern, literalCoverage)
+            if remaining.Count == 0 {
+                break
+            }
+        }
+        if let coverage: Dictionary<TypeSymbol, HashSet<object?>> = literalCoverage {
+            if coverage.Count > 0 {
+                for let (type, constants) in coverage {
+                    if remaining.Contains(type) {
+                        let literalMissing = GetMissingLiteralCoverage(type, constants)
+                        if !literalMissing.IsDefaultOrEmpty {
+                            return literalMissing
+                        }
+                    }
+                }
+            }
+        }
+        return remaining.Select(member => member.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat))
+            .OrderBy(name => name, StringComparer.Ordinal).ToImmutableArray()
+    }
+
+    private func GetMissingParenthesizedUnionCases(matchSyntax: SyntaxNode, scrutinee: BoundExpression, scrutineeType: TypeSymbol,
+        arms: ImmutableArray<BoundMatchArm>, unionSymbol: UnionSymbol, options: MatchExhaustivenessOptions) -> ImmutableArray<string> {
+        let memberTypes = UnionContentNullability.GetPatternDomainTypes(unionSymbol, _services.NullTypeSymbol)
+        return GetMissingUnionMemberCases(scrutineeType, arms, memberTypes, options)
+    }
+
+    private func GetMissingUnionMemberCases(scrutineeType: TypeSymbol, arms: ImmutableArray<BoundMatchArm>,
+        memberTypes: ImmutableArray<TypeSymbol>, options: MatchExhaustivenessOptions) -> ImmutableArray<string> {
+        let remaining = HashSet<TypeSymbol>(memberTypes, TypeSymbolReferenceComparer.Instance)
+        let literalCoverage = CreateLiteralCoverage(remaining)
+        for arm in arms {
+            if !BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard) {
+                continue
+            }
+            if options.IgnoreCatchAllPatterns && IsCatchAllPattern(scrutineeType, arm.Pattern) {
+                continue
+            }
+            RemoveCoveredUnionMembers(remaining, arm.Pattern, literalCoverage)
+            if remaining.Count == 0 {
+                break
+            }
+        }
+        let builder = ImmutableArray.CreateBuilder<string>()
+        if let coverage: Dictionary<TypeSymbol, HashSet<object?>> = literalCoverage {
+            if coverage.Count > 0 {
+                for let (type, constants) in coverage {
+                    if remaining.Contains(type) {
+                        let literalMissing = GetMissingLiteralCoverage(type, constants)
+                        if !literalMissing.IsDefaultOrEmpty {
+                            builder.AddRange(literalMissing)
+                            return builder.ToImmutable()
+                        }
+                    }
+                }
+            }
+        }
+        builder.AddRange(remaining.Select(member => member.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)).OrderBy(name => name, StringComparer.Ordinal))
+        return builder.ToImmutable()
+    }
+
+    private func GetMissingEnumCases(scrutineeType: TypeSymbol, arms: ImmutableArray<BoundMatchArm>, enumType: NamedTypeSymbol,
+        options: MatchExhaustivenessOptions) -> ImmutableArray<string> {
+        let remaining = HashSet<FieldSymbol>(GetEnumMembers(enumType), SymbolReferenceComparer<FieldSymbol>.Instance)
+        if remaining.Count == 0 {
+            return ImmutableArray<string>.Empty
+        }
+        for arm in arms {
+            if !BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard) {
+                continue
+            }
+            if options.IgnoreCatchAllPatterns && IsCatchAllPattern(scrutineeType, arm.Pattern) {
+                continue
+            }
+            RemoveCoveredEnumMembers(remaining, enumType, arm.Pattern)
+            if remaining.Count == 0 {
+                break
+            }
+        }
+        return remaining.Select(enumField => enumField.Name).OrderBy(name => name, StringComparer.Ordinal).ToImmutableArray()
+    }
+
+    private func GetMissingSealedHierarchyCases(scrutineeType: TypeSymbol, arms: ImmutableArray<BoundMatchArm>, sealedRoot: NamedTypeSymbol,
+        options: MatchExhaustivenessOptions) -> ImmutableArray<string> {
+        let projectedHierarchy = if TypeCoverageHelper.TryGetSealedHierarchy(scrutineeType, out _, out let constrainedHierarchy) {
+            constrainedHierarchy
+        } else {
+            sealedRoot
+        }
+        let leafTypes = TypeCoverageHelper.GetSealedHierarchyCoverageTypes(sealedRoot, projectedHierarchy)
+        if leafTypes.IsEmpty {
+            return ImmutableArray<string>.Empty
+        }
+        let remaining = HashSet<TypeSymbol>(leafTypes.Cast<TypeSymbol>(), TypeSymbolReferenceComparer.Instance)
+        for arm in arms {
+            if !BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard) {
+                continue
+            }
+            if options.IgnoreCatchAllPatterns && IsCatchAllPattern(scrutineeType, arm.Pattern) {
+                continue
+            }
+            RemoveCoveredUnionMembers(remaining, arm.Pattern)
+            if remaining.Count == 0 {
+                break
+            }
+        }
+        return remaining.Select(member => member.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat))
+            .OrderBy(name => name, StringComparer.Ordinal).ToImmutableArray()
+    }
+
+    private func GetMissingLiteralCoverage(type: TypeSymbol, constants: HashSet<object?>) -> ImmutableArray<string> {
+        let targetType = UnwrapAlias(type)
+        if targetType.SpecialType != SpecialType.System_Boolean {
+            return ImmutableArray<string>.Empty
+        }
+        let builder = ImmutableArray.CreateBuilder<string>()
+        if !constants.Contains(true) {
+            builder.Add("true")
+        }
+        if !constants.Contains(false) {
+            builder.Add("false")
+        }
+        return builder.ToImmutable()
+    }
+}

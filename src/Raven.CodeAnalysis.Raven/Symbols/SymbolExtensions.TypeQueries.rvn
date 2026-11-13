@@ -8,6 +8,15 @@ import Raven.CodeAnalysis.Symbols.*
 
 public static partial class SymbolExtensions {
     [Extension]
+    static func GetByRefElementType(parameter: ParameterSymbol) -> TypeSymbol {
+        return if let refType: RefTypeSymbol = parameter.Type {
+            refType.ElementType
+        } else {
+            parameter.Type
+        }
+    }
+
+    [Extension]
     static func ToFullyQualifiedMetadataName(typeSymbol: NamedTypeSymbol) -> string {
         if typeSymbol is null {
             throw ArgumentNullException(nameof(typeSymbol))
