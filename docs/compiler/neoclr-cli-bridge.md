@@ -195,6 +195,14 @@ implementation gaps, not Raven language restrictions. Semantic coverage retains
 Base-returning inheritance and overrides. Native positive signature fixtures use
 identity bodies for generic methods; they do not claim generic Self dispatch.
 
+The compiler port routes Self lookup/substitution through RuntimeSelfTypeServices,
+with capability and marker configuration still supplied by the target-owned
+Compilation contract. Recursive array substitution retains rank and compile-time
+fixed length in both maintained implementations. This corrects semantic shape
+loss; it introduces no new CLI marker or native signature encoding. Shared tests
+run on the .NET compiler host and do not establish native array storage/layout or
+resolve the native metadata-library gaps above.
+
 ## Generic function signature investigation 2026-10-29
 
 The [investigation](generic-function-methods.md) proposes native method signatures

@@ -1,7 +1,13 @@
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation
+public partial class Compilation : RuntimeSelfTypeServices
 {
+    bool RuntimeSelfTypeServices.HasNativeSelfContract => HasNativeSelfContract;
+
+    RuntimeSelfTypeContract? RuntimeSelfTypeServices.RuntimeSelfTypeContract => Options.RuntimeSelfTypeContract;
+
+    TypeSymbol RuntimeSelfTypeServices.SelfImplementingType(TypeSymbol type) => SelfImplementingType(type);
+
     internal bool HasNativeSelfContract => _target.RuntimeContract.HasNativeSelfContract;
 
     internal TypeSymbol SelfImplementingType(TypeSymbol type)

@@ -1774,6 +1774,8 @@ instance-value meaning. Interfaces gain no hidden generic parameter. Constrained
 member lookup substitutes Self with the constrained type parameter, including
 static properties and operators; implementation checking substitutes the concrete
 implementer. Arrays and constructed generic signatures substitute recursively.
+Array substitution retains rank and any compile-time fixed-length annotation;
+substituting the element type must not erase that shape information.
 Semantic member results expose the substituted signature. Emission retains the
 original interface member and marker so the neoCLR importer can preserve native
 Self dispatch. Inherited interfaces such as `ComparableTo<Self>` are concretized

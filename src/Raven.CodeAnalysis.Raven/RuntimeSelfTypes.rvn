@@ -1,0 +1,83 @@
+namespace Raven.CodeAnalysis
+
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class RuntimeSelfTypes {
+    internal static func ConformanceOwner(type: NamedTypeSymbol, contract: NamedTypeSymbol) -> NamedTypeSymbol {
+        var current: NamedTypeSymbol? = type
+        while let owner: NamedTypeSymbol = current {
+            if owner.Interfaces.Any(i => i.MetadataIdentityEquals(contract) || i.AllInterfaces.Any(inherited => inherited.MetadataIdentityEquals(contract))) {
+                return owner
+            }
+            current = owner.BaseType
+        }
+        return type
+    }
+
+    internal static func SatisfiesConstraint(compilation: RuntimeSelfTypeServices, argument: TypeSymbol, constraint: TypeSymbol) -> bool => SatisfiesConstraintCore(compilation, argument, constraint, 0)
+
+    private static func SatisfiesConstraintCore(compilation: RuntimeSelfTypeServices, argument: TypeSymbol, constraint: TypeSymbol, depth: int) -> bool {
+        if depth > 64 {
+            return false
+        }
+        func Satisfies(type: TypeSymbol, bound: TypeSymbol) -> bool => SatisfiesConstraintCore(compilation, type, bound, depth + 1)
+        if let sourceUnion: StructuralUnionTypeSymbol = argument {
+            return sourceUnion.ConstituentTypes.All(func(t) => Satisfies(t, constraint))
+        }
+        if let intersection: IntersectionTypeSymbol = constraint {
+            return intersection.ConstituentTypes.All(func(t) => Satisfies(argument, t))
+        }
+        if argument is TypeParameterSymbol parameterArgument && (constraint is StructuralUnionTypeSymbol || parameterArgument.ConstraintTypes.Any(func(t) => t is StructuralUnionTypeSymbol or IntersectionTypeSymbol)) {
+            return parameterArgument.ConstraintTypes.Any(func(t) => Satisfies(t, constraint))
+        }
+        if let @union: StructuralUnionTypeSymbol = constraint {
+            return @union.ConstituentTypes.Any(func(t) => Satisfies(argument, t))
+        }
+        if let sourceIntersection: IntersectionTypeSymbol = argument {
+            return sourceIntersection.ConstituentTypes.Any(func(t) => Satisfies(t, constraint))
+        }
+        if !SemanticFacts.SatisfiesTypeConstraint(argument, constraint) {
+            return false
+        }
+        if !compilation.HasNativeSelfContract || constraint is not NamedTypeSymbol { TypeKind: TypeKind.Interface } contract {
+            return true
+        }
+        if !HasSelfContract(compilation, contract) {
+            return true
+        }
+        if let parameter: TypeParameterSymbol = argument {
+            return parameter.ConstraintTypes.Any(func(bound) => bound is NamedTypeSymbol { TypeKind: TypeKind.Interface } i && (i.MetadataIdentityEquals(contract) || i.AllInterfaces.Any(func(parent) => parent.MetadataIdentityEquals(contract))))
+        }
+        return argument is NamedTypeSymbol { TypeKind: not TypeKind.Interface } named && ConformanceOwner(named, contract).MetadataIdentityEquals(named)
+    }
+
+    internal static func HasSelfContract(compilation: RuntimeSelfTypeServices, contract: NamedTypeSymbol) -> bool => compilation.HasNativeSelfContract && contract.AllInterfaces.Prepend(contract).Any(func(i) => Contains(compilation, i) || i.GetMembers().Any(func(member) => match member {
+        MethodSymbol method => Contains(compilation, method)
+        PropertySymbol property => Contains(compilation, property.Type)
+        _ => false
+    }
+    ))
+
+    internal static func IsSelf(compilation: RuntimeSelfTypeServices, type: TypeSymbol) -> bool => compilation.HasNativeSelfContract && compilation.RuntimeSelfTypeContract is { } contract && type.ContainingAssembly?.Name == contract.AssemblyName && type.ToFullyQualifiedMetadataName() == contract.TypeName
+
+    internal static func Substitute(compilation: RuntimeSelfTypeServices, type: TypeSymbol, implementingType: TypeSymbol) -> TypeSymbol {
+        if !Contains(compilation, type) {
+            return type
+        }
+        if IsSelf(compilation, type) {
+            return compilation.SelfImplementingType(implementingType)
+        }
+        if let array: ArrayTypeSymbol = type {
+            return compilation.CreateArrayTypeSymbol(Substitute(compilation, array.ElementType, implementingType), array.Rank, array.FixedLength)
+        }
+        if type is NamedTypeSymbol named && !named.TypeArguments.IsDefaultOrEmpty {
+            return ((NamedTypeSymbol)named.ConstructedFrom!).Construct(named.TypeArguments.Select(func(t) => Substitute(compilation, t, implementingType)).ToArray())
+        }
+        return type
+    }
+
+    internal static func Contains(compilation: RuntimeSelfTypeServices, type: TypeSymbol) -> bool => IsSelf(compilation, type) || type is ArrayTypeSymbol array && Contains(compilation, array.ElementType) || type is NamedTypeSymbol named && named.TypeArguments.Any(func(t) => Contains(compilation, t))
+
+    internal static func Contains(compilation: RuntimeSelfTypeServices, method: MethodSymbol) -> bool => Contains(compilation, method.ReturnType) || method.Parameters.Any(func(p) => Contains(compilation, p.Type))
+}

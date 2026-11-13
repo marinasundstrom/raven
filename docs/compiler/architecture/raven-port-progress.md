@@ -11,6 +11,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Runtime Self helpers
+
+Port RuntimeSelfTypes directly behind RuntimeSelfTypeServices. Compilation retains
+ownership of target capability, marker configuration, canonical primitive mapping
+and array creation. Both sources preserve exact assembly/metadata identity checks,
+conformance ownership, recursive signature detection/substitution, compound-bound
+quantifiers and the depth guard. Disabled capability leaves signatures unchanged.
+
+A focused regression reproduced loss of fixed array length during Self element
+substitution. Both implementations now preserve rank and FixedLength; no runtime
+encoding or native capability changes. Shared contracts also verify generic
+reconstruction, method/property signature detection, inherited versus redeclared
+conformance, union/intersection rules and cyclic compound-bound termination.
+
+Both compiler frameworks build. The 16-case NativeSelfContractTests baseline and
+adjacent suite pass, along with all 3,038 C# parity cases and 12 shared contracts
+against the emitted Raven implementation. Component evidence lives in
+`artifacts/compiler-port/runtime-self`, using the completed `e342f5fec` Raven
+symbol/semantic assembly. Tests run on the modern .NET host; target-specific
+semantic/native-metadata tests are not native neoCLR runtime execution. .NET
+remains the default output target and does not enable the Self contract.
+
 ## Method constraint validation
 
 Extract MethodConstraintValidator and port it directly to Raven. The resolver

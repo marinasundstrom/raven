@@ -40,6 +40,19 @@ IL](dotnet-conformance-and-divergence.md). A mismatch should remain listed there
 as a gap until it is fixed or earns an explicit Raven rationale with interop
 evidence.
 
+## Fixed-length arrays survive Self substitution (2026-11-14)
+
+Porting RuntimeSelfTypes exposed a loss of array shape: reconstructing an array
+with a substituted Self element passed its rank but omitted FixedLength. A shared
+C# regression expected a length of 12 and observed null before the fix; the
+ordinary rank-two case already passed. Both implementations now forward the
+fixed-length annotation along with rank when creating the substituted array.
+
+This preserves existing semantic type information without changing Self target
+availability, marker identity or runtime encoding. The shared test exercises the
+compiler on .NET, not native array storage. See `artifacts/compiler-port/runtime-self`
+and the runtime-contract/neoCLR bridge notes for the validation boundary.
+
 ## Non-constructed collection inference (2026-11-14)
 
 A focused regression test discovered during the type-inference matcher port

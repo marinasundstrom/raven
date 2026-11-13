@@ -1,0 +1,11 @@
+namespace Raven.CodeAnalysis
+
+internal interface RuntimeSelfTypeServices {
+    val HasNativeSelfContract: bool { get; }
+
+    val RuntimeSelfTypeContract: RuntimeSelfTypeContract? { get; }
+
+    func SelfImplementingType(type: TypeSymbol) -> TypeSymbol
+
+    func CreateArrayTypeSymbol(elementType: TypeSymbol, rank: int = 1, fixedLength: int? = null) -> TypeSymbol
+}
