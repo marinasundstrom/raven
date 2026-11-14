@@ -1,5 +1,21 @@
 # Syntactic and semantic stabilization
 
+## Class field initialization before base construction (2026-11-14)
+
+Entry-point symbol parity exposed a default ImmutableArray during a base-constructor
+callback into SourceMethodSymbol.Parameters. Reduced explicit and primary class
+constructor tests reproduced the underlying compiler bug: a base virtual call saw
+zero instead of the derived field initializer value. Move class initialization
+before base construction in the .NET emitter and portable plan, sharing the ordering
+policy. Preserve same-type delegation, value-type zeroing and lifecycle block order.
+Existing emitted Raven dependency snapshots require recompilation to acquire this
+fix; changing new source alone cannot repair their constructor bodies.
+Validation: 34-test constructor baseline; both reduced cases fail before the fix
+with actual zero versus expected 42; 119 focused constructor and entry-point cases
+pass afterward. Portable-plan admission is covered on the .NET host; native
+execution is not claimed. No syntax, grammar or highlighting change is needed;
+the website language reference now states the initialization order.
+
 ## Entry-point array rank (2026-11-14)
 
 A .NET source regression failed because Main(args: string[,]) was accepted as

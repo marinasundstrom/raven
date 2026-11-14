@@ -1,3 +1,4 @@
+using Raven.CodeAnalysis.CodeGen.Portable;
 using Raven.CodeAnalysis.Semantics.Tests;
 using Raven.CodeAnalysis.Syntax;
 
@@ -40,6 +41,55 @@ public sealed class FieldInitializerBindingTests : CompilationTestBase
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
         using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
         Assert.Equal(1, loaded.Assembly.GetType("Values")!.GetMethod("Read")!.Invoke(null, null));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BaseConstructorObservesDerivedFieldInitializers(bool primaryConstructor)
+    {
+        var derived = primaryConstructor
+            ? """
+                public class Derived() : Parent {
+                    private field value: int = 42
+
+                    override func Read() -> int => value
+                }
+                """
+            : """
+                public class Derived : Parent {
+                    private field value: int = 42
+
+                    init() : base() {}
+
+                    override func Read() -> int => value
+                }
+                """;
+        var source = """
+            public open class Parent {
+                val Observed: int { get; }
+                init() { Observed = Read() }
+                virtual func Read() -> int => 0
+            }
+            """ + "\n" + derived;
+        var (compilation, _) = CreateCompilation(source);
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var capabilities = new EmissionCapabilities(
+            Enum.GetValues<EmissionPrimitiveType>(),
+            Enum.GetValues<LinearInstructionKind>(),
+            Enum.GetValues<EmissionDeclarationKind>(),
+            Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(),
+            allowsRootClassLocals: true, allowsRootClassSignatures: true,
+            allowsClassVirtualSlots: true, allowsLocalClassInheritance: true);
+        var constructor = compilation.GetTypeByMetadataName("Derived")!.Constructors.Single();
+        Assert.True(SourceCallablePlan.TryCreate(constructor, out var plan, capabilities));
+        Assert.True(plan!.TryLowerBody(compilation, _ => false, out _, out var failure, capabilities), failure?.Detail);
+        var type = loaded.Assembly.GetType("Derived")!;
+        var instance = Activator.CreateInstance(type)!;
+        Assert.Equal(42, type.GetProperty("Observed")!.GetValue(instance));
     }
 
     [Fact]

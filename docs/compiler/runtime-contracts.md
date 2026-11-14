@@ -1,5 +1,17 @@
 # Runtime Contracts
 
+## Constructor initialization order (2026-11-14)
+
+FieldInitializationPlan owns the class-before-base initialization policy used by
+the .NET constructor driver and portable lowering consumed by neoCLR. Ordinary
+class fields and stored-property initializers run before the base constructor;
+lifecycle blocks remain after it. Same-type delegation skips repeated initializers,
+and implicit struct zeroing remains before declared initializers. This fixes base
+constructor virtual dispatch observing uninitialized derived fields. The emitter
+and portable driver are still C# bootstrap components; there is no separate Raven
+implementation to update yet. Host runtime tests and portable-plan admission are
+validation of these layers, not evidence of native neoCLR execution.
+
 ## Entry-point services (2026-11-14)
 
 EntryPointSignature consumes internal EntryPointServices in C# and Raven. The

@@ -3,9 +3,13 @@ using Raven.CodeAnalysis.Symbols;
 namespace Raven.CodeAnalysis.CodeGen;
 
 // Preserve the compiler's canonical field order and bound initializer expressions.
-// Constructor chaining/base initialization remain the target constructor driver's responsibility.
+// Constructor drivers share the class-before-base ordering policy below.
 internal static class FieldInitializationPlan
 {
+    internal static bool RunsBeforeBaseConstructor(MethodSymbol method) =>
+        !method.IsStatic && method.MethodKind == MethodKind.Constructor &&
+        method.ContainingType is { IsReferenceType: true };
+
     internal static IEnumerable<BoundAssignmentStatement> Create(Compilation compilation, MethodSymbol method)
     {
         if (method is SourceMethodSymbol { DelegatesToSameTypeConstructor: true } source &&

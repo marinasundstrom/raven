@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Run class field and stored-property initializers before base constructors, matching
+  C# semantics and making derived values visible to base-constructor virtual calls.
+  Apply the same ordering to the portable constructor plan used by neoCLR.
+
 - Port entry-point signature analysis to Raven behind explicit services, keeping
   .NET startup bridges and target-owned startup distinct. Reject multidimensional
   String-array entry-point parameters; only rank-one `string[]` is supported.

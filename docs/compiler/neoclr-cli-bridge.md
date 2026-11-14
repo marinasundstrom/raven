@@ -6469,7 +6469,9 @@ The native adapter opts into `AllowsLocalClassInheritance`, bounded to ordinary
 nongeneric source classes in the same output. The shared type plan carries the
 semantic base identity; declarations are ordered by dependencies rather than source
 order. Shared lowering carries `BaseConstructorCall` with the bound constructor and
-argument expressions, before field initializers. The native adapter resolves its
+argument expressions. Class field initializers precede the base constructor call
+(as corrected during the source port on 2026-11-14); implicit value-type zeroing
+still precedes declared initializers. The native adapter resolves its
 own output method builder and emits Call through IILGenerator; it does not consult
 metadata loader objects. Root Object initialization remains adapter policy.
 

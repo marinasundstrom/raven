@@ -1327,15 +1327,11 @@ internal partial class MethodBodyGenerator
                 break;
 
             case BaseConstructorDeclarationSyntax constructorDeclaration:
-                if (!MethodSymbol.IsStatic)
-                {
-                    EmitConstructorInitializer();
-                }
+                EmitConstructorAndFieldInitializers();
 
                 if (MethodSymbol is not SourceMethodSymbol { DelegatesToSameTypeConstructor: true } delegating ||
                     delegating.ConstructorInitializer!.Constructor.OriginalDefinition?.UnderlyingSymbol is SynthesizedDefaultValueTypeConstructorSymbol)
                 {
-                    EmitFieldInitializers(MethodSymbol.IsStatic);
                     EmitLifecycleInitBlocks(semanticModel, MethodSymbol.IsStatic);
                     EmitPrimaryInitializerBlocks(semanticModel);
                 }
@@ -1354,12 +1350,7 @@ internal partial class MethodBodyGenerator
                 break;
 
             case ParameterlessConstructorDeclarationSyntax:
-                if (!MethodSymbol.IsStatic)
-                {
-                    EmitConstructorInitializer();
-                }
-
-                EmitFieldInitializers(MethodSymbol.IsStatic);
+                EmitConstructorAndFieldInitializers();
                 EmitLifecycleInitBlocks(semanticModel, MethodSymbol.IsStatic);
                 EmitPrimaryInitializerBlocks(semanticModel);
 
@@ -1367,12 +1358,7 @@ internal partial class MethodBodyGenerator
                 break;
 
             case InitializerBlockDeclarationSyntax:
-                if (!MethodSymbol.IsStatic)
-                {
-                    EmitConstructorInitializer();
-                }
-
-                EmitFieldInitializers(MethodSymbol.IsStatic);
+                EmitConstructorAndFieldInitializers();
                 EmitLifecycleInitBlocks(semanticModel, MethodSymbol.IsStatic);
                 EmitPrimaryInitializerBlocks(semanticModel);
 
@@ -1471,12 +1457,7 @@ internal partial class MethodBodyGenerator
             case ClassDeclarationSyntax:
             case RecordDeclarationSyntax:
             case StructDeclarationSyntax:
-                if (!MethodSymbol.IsStatic)
-                {
-                    EmitConstructorInitializer();
-                }
-
-                EmitFieldInitializers(MethodSymbol.IsStatic);
+                EmitConstructorAndFieldInitializers();
                 EmitLifecycleInitBlocks(semanticModel, MethodSymbol.IsStatic);
                 EmitPrimaryInitializerBlocks(semanticModel);
 
@@ -2224,6 +2205,19 @@ internal partial class MethodBodyGenerator
             ILGenerator.Emit(OpCodes.Ldarg, position);
             ILGenerator.Emit(OpCodes.Stfld, fieldBuilder);
         }
+    }
+
+    private void EmitConstructorAndFieldInitializers()
+    {
+        var beforeBase = FieldInitializationPlan.RunsBeforeBaseConstructor(MethodSymbol);
+        if (beforeBase)
+            EmitFieldInitializers(MethodSymbol.IsStatic);
+
+        if (!MethodSymbol.IsStatic)
+            EmitConstructorInitializer();
+
+        if (!beforeBase)
+            EmitFieldInitializers(MethodSymbol.IsStatic);
     }
 
     private void EmitFieldInitializers(bool isStatic)

@@ -342,6 +342,14 @@ elements require nullable element types, such as `Node?[]`. The selected constru
 constructor's body. Instance field and lifecycle initializers run once, in the
 constructor that does not delegate through `self`.
 
+For classes, instance field initializers (including stored-property initializers)
+run before the base constructor, following C# initialization order. A virtual call
+from a base constructor therefore observes the derived class's initialized fields.
+Lifecycle initializer blocks and the constructor body run after base construction.
+For value types, implicit `self()` zero-initialization still precedes declared
+field initializers. Delegating through `self(...)` does not run initializers twice.
+
+
 ```raven
 class Label {
     val Text: string

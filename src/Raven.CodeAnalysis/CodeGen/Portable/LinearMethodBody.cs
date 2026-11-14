@@ -152,6 +152,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                 model.GetBoundNode(bodySyntax, BoundTreeView.Original) is BoundBlockStatement extensionBody
                 ? Lowerer.LowerBlock(source, extensionBody)
             : model.GetBoundNode(bodySyntax, BoundTreeView.Lowered) as BoundBlockStatement);
+        BoundBlockStatement? beforeBaseInitialization = null;
         if (body is not null && source.MethodKind == MethodKind.Constructor)
         {
             var initializers = FieldInitializationPlan.Create(model.Compilation, source);
@@ -164,11 +165,18 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                         model.Compilation.GetSpecialType(SpecialType.System_Unit))))
                     .Concat(initializers);
             var initialization = Lowerer.LowerBlock(source, new BoundBlockStatement(initializers.ToArray()));
-            body = new BoundBlockStatement([initialization, body]);
+            if (FieldInitializationPlan.RunsBeforeBaseConstructor(source))
+                beforeBaseInitialization = initialization;
+            else
+                body = new BoundBlockStatement([initialization, body]);
         }
         if (body is not null && (capabilities?.AllowsArrays == true || capabilities?.AllowsRangeEnumeration == true))
             body = Lowerer.LowerPortableLoops(source, body, capabilities!.AllowsArrays, capabilities.AllowsRangeEnumeration);
-        var success = body is not null ? LowerBaseInitializer() && LowerBody(body) : Reject("lowered block body unavailable", bodySyntax);
+        if (beforeBaseInitialization is not null && (capabilities?.AllowsArrays == true || capabilities?.AllowsRangeEnumeration == true))
+            beforeBaseInitialization = Lowerer.LowerPortableLoops(source, beforeBaseInitialization, capabilities!.AllowsArrays, capabilities.AllowsRangeEnumeration);
+        var success = body is not null
+            ? (beforeBaseInitialization is null || LowerStatements(beforeBaseInitialization)) && LowerBaseInitializer() && LowerBody(body)
+            : Reject("lowered block body unavailable", bodySyntax);
         bool LowerBaseInitializer()
         {
             if (source is SourceMethodSymbol { DelegatesToSameTypeConstructor: true, ConstructorInitializer: { } selfInitializer })
