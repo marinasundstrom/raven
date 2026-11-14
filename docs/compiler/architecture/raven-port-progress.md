@@ -11,6 +11,34 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async return utilities and bound-body collection
+
+Port AsyncReturnTypeUtilities and ReturnTypeCollector together. The existing
+Compilation-owned special types, metadata lookup, error type and iteration
+configuration are supplied through AsyncReturnTypeServices. Both sources retain
+Task/ValueTask recognition, result extraction, suggested return types, body-type
+normalization and the explicit runtime generator gate. No target default or
+runtime encoding changes.
+
+The bound walker preserves explicit returns, values erased by unit conversions,
+tail values, conditional branches and nested-lambda boundaries. Nullable failure
+outputs now carry NotNullWhen(true) annotations in both sources instead of an
+unannotated null suppression. Raven uses explicit nullable captures, immutable
+locals where possible, and the established multiline formatting style.
+
+Shared C# tests cover task-shape preservation, missing generic task fallback,
+ValueTask and async-iterator metadata identity, generator capability/assembly
+checks, return-display arguments, literal normalization and bound-body traversal.
+The formatter defect found while porting was committed separately as `24bf5e497`.
+Evidence is under `artifacts/compiler-port/async-return`, with the completed
+`e342f5fec` Raven symbol/bound-tree dependency assembly. These tests run on the
+modern .NET host; native neoCLR and complete self-hosting remain unproven.
+
+Validation: the 77-case baseline passes; both compiler frameworks build; all
+3,108 C# parity cases, all 17 shared contracts against the emitted Raven helpers,
+and all 132 adjacent async/runtime-iteration/callback-inference cases pass. Touched
+C# files pass the required whitespace formatter.
+
 ## Generic receiver method construction
 
 Extract and port MethodReceiverConstruction using the existing

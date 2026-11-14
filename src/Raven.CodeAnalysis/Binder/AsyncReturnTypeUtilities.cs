@@ -5,12 +5,12 @@ namespace Raven.CodeAnalysis;
 internal static class AsyncReturnTypeUtilities
 {
     // This is a backend capability, separate from selecting consumption interfaces.
-    internal static bool TryGetRuntimeIterator(Compilation compilation, TypeSymbol? type,
+    internal static bool TryGetRuntimeIterator(AsyncReturnTypeServices compilation, TypeSymbol? type,
         out IteratorMethodKind kind, out TypeSymbol element)
     {
         kind = IteratorMethodKind.None;
         element = compilation.ErrorTypeSymbol;
-        if (compilation.Options.RuntimeIterationContract is not { Async: { AllowGeneratorBodies: true } selected } contract ||
+        if (compilation.RuntimeIterationContract is not { Async: { AllowGeneratorBodies: true } selected } contract ||
             type is not NamedTypeSymbol { TypeArguments.Length: 1 } named)
             return false;
         var definition = named.OriginalDefinition;
@@ -26,14 +26,15 @@ internal static class AsyncReturnTypeUtilities
         return true;
     }
 
-    internal static bool IsNonGenericTaskLike(TypeSymbol type)
+    internal static bool IsNonGenericTaskLike(TypeSymbol typeInput)
     {
-        type = type.GetNonNullableType();
+        var type = typeInput.GetNonNullableType();
         return type.SpecialType == SpecialType.System_Threading_Tasks_Task || IsNonGenericValueTask(type);
     }
 
-    public static bool IsValidAsyncReturnType(TypeSymbol? type, bool allowErrorType = true)
+    public static bool IsValidAsyncReturnType(TypeSymbol? typeInput, bool allowErrorType = true)
     {
+        var type = typeInput;
         if (type is null)
             return false;
 
@@ -85,7 +86,7 @@ internal static class AsyncReturnTypeUtilities
         return false;
     }
 
-    public static string GetSuggestedAsyncReturnTypeDisplay(Compilation compilation, TypeSymbol? returnType)
+    public static string GetSuggestedAsyncReturnTypeDisplay(AsyncReturnTypeServices compilation, TypeSymbol? returnType)
     {
         var taskType = compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task);
         var normalized = returnType?.GetNonNullableType();
@@ -111,13 +112,13 @@ internal static class AsyncReturnTypeUtilities
         return taskType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
     }
 
-    public static TypeSymbol InferAsyncReturnType(Compilation compilation, BoundNode body)
+    public static TypeSymbol InferAsyncReturnType(AsyncReturnTypeServices compilation, BoundNode body)
     {
         return ReturnTypeCollector.InferAsync(compilation, body)
             ?? compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task);
     }
 
-    public static TypeSymbol InferAsyncReturnType(Compilation compilation, TypeSymbol? bodyType)
+    public static TypeSymbol InferAsyncReturnType(AsyncReturnTypeServices compilation, TypeSymbol? bodyType)
     {
         var taskType = compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task);
 
@@ -160,14 +161,14 @@ internal static class AsyncReturnTypeUtilities
         return taskType;
     }
 
-    public static TypeSymbol? ExtractAsyncResultType(Compilation compilation, TypeSymbol asyncReturnType)
+    public static TypeSymbol? ExtractAsyncResultType(AsyncReturnTypeServices compilation, TypeSymbol asyncReturnType)
     {
-        asyncReturnType = asyncReturnType.GetNonNullableType();
+        var normalizedReturnType = asyncReturnType.GetNonNullableType();
 
-        if (asyncReturnType.SpecialType == SpecialType.System_Threading_Tasks_Task)
+        if (normalizedReturnType.SpecialType == SpecialType.System_Threading_Tasks_Task)
             return compilation.GetSpecialType(SpecialType.System_Unit);
 
-        if (asyncReturnType is NamedTypeSymbol named &&
+        if (normalizedReturnType is NamedTypeSymbol named &&
             (named.OriginalDefinition as NamedTypeSymbol ?? named.ConstructedFrom as NamedTypeSymbol ?? named)
                 .SpecialType == SpecialType.System_Threading_Tasks_Task_T &&
             named.TypeArguments.Length == 1)
@@ -175,10 +176,10 @@ internal static class AsyncReturnTypeUtilities
             return named.TypeArguments[0];
         }
 
-        if (IsNonGenericValueTask(asyncReturnType))
+        if (IsNonGenericValueTask(normalizedReturnType))
             return compilation.GetSpecialType(SpecialType.System_Unit);
 
-        if (asyncReturnType is NamedTypeSymbol valueTaskNamed &&
+        if (normalizedReturnType is NamedTypeSymbol valueTaskNamed &&
             IsGenericValueTask(valueTaskNamed) &&
             valueTaskNamed.TypeArguments.Length == 1)
         {

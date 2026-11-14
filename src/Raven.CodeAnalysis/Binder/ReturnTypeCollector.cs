@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Diagnostics.CodeAnalysis;
 
 using Raven.CodeAnalysis.Symbols;
 
@@ -7,7 +8,7 @@ namespace Raven.CodeAnalysis;
 
 internal static class ReturnTypeCollector
 {
-    public static TypeSymbol? InferAsync(Compilation compilation, BoundNode node)
+    public static TypeSymbol? InferAsync(AsyncReturnTypeServices compilation, BoundNode node)
     {
         var inferred = Infer(node);
         return AsyncReturnTypeUtilities.InferAsyncReturnType(compilation, inferred);
@@ -132,7 +133,7 @@ internal static class ReturnTypeCollector
         {
         }
 
-        private static bool TryGetReturnExpressionType(BoundExpression? expression, out TypeSymbol type)
+        private static bool TryGetReturnExpressionType(BoundExpression? expression, [NotNullWhen(true)] out TypeSymbol? type)
         {
             if (expression is BoundConversionExpression
                 {
@@ -150,12 +151,13 @@ internal static class ReturnTypeCollector
                 return true;
             }
 
-            type = null!;
+            type = null;
             return false;
         }
 
-        private void AddType(TypeSymbol type)
+        private void AddType(TypeSymbol typeInput)
         {
+            var type = typeInput;
             // Collapse literal types to their underlying primitive types so return
             // type inference doesn't treat each distinct literal as its own type.
             if (type is LiteralTypeSymbol literal)

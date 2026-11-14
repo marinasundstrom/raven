@@ -1,0 +1,153 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import System.Collections.Generic.*
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class AsyncReturnTypeUtilities {
+    // This is a backend capability, separate from selecting consumption interfaces.
+
+    internal static func TryGetRuntimeIterator(compilation: AsyncReturnTypeServices, type: TypeSymbol?, out kind: IteratorMethodKind, out element: TypeSymbol) -> bool {
+        kind = IteratorMethodKind.None
+        element = compilation.ErrorTypeSymbol
+        if compilation.RuntimeIterationContract is not { Async: { AllowGeneratorBodies: true } selected } contract || type is not NamedTypeSymbol { TypeArguments.Length: 1 } named {
+            return false
+        }
+        let definition = named.OriginalDefinition!
+        if definition.ContainingAssembly?.Name != contract.AssemblyName || definition.TypeKind != TypeKind.Interface {
+            return false
+        }
+        if SymbolEqualityComparer.Default.Equals(definition, compilation.GetTypeByMetadataName(selected.IterableTypeName)) {
+            kind = IteratorMethodKind.AsyncEnumerable
+        } else if SymbolEqualityComparer.Default.Equals(definition, compilation.GetTypeByMetadataName(selected.IteratorTypeName)) {
+            kind = IteratorMethodKind.AsyncEnumerator
+        } else {
+            return false
+        }
+        element = named.TypeArguments[0]
+        return true
+    }
+
+    internal static func IsNonGenericTaskLike(typeInput: TypeSymbol) -> bool {
+        let type = typeInput.GetNonNullableType()
+        return type.SpecialType == SpecialType.System_Threading_Tasks_Task || IsNonGenericValueTask(type)
+    }
+
+    static func IsValidAsyncReturnType(typeInput: TypeSymbol?, allowErrorType: bool = true) -> bool {
+        let input: TypeSymbol = typeInput else {
+            return false
+        }
+        var type = input
+        if type.TypeKind == TypeKind.Error {
+            return allowErrorType
+        }
+        if let nullable: NullableTypeSymbol = type {
+            type = nullable.UnderlyingType
+        }
+        if type.SpecialType == SpecialType.System_Threading_Tasks_Task {
+            return true
+        }
+        if type is NamedTypeSymbol named && (named.OriginalDefinition as NamedTypeSymbol ?? named.ConstructedFrom as NamedTypeSymbol ?? named).SpecialType == SpecialType.System_Threading_Tasks_Task_T {
+            return true
+        }
+        if IsNonGenericValueTask(type) || IsGenericValueTask(type) {
+            return true
+        }
+        if let namedType: NamedTypeSymbol = type {
+            let definition = namedType.OriginalDefinition as NamedTypeSymbol ?? namedType.ConstructedFrom as NamedTypeSymbol ?? namedType
+            if (definition.MetadataName == "IAsyncEnumerable`1" || definition.MetadataName == "IAsyncEnumerator`1") && definition.ContainingNamespace is { Name: "Generic", ContainingNamespace: { Name: "Collections", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } } {
+                return true
+            }
+        }
+        return false
+    }
+
+    static func GetSuggestedAsyncReturnTypeDisplay(compilation: AsyncReturnTypeServices, returnType: TypeSymbol?) -> string {
+        let taskType = compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task)
+        var normalized: TypeSymbol = returnType?.GetNonNullableType() else {
+            return taskType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        }
+        if normalized.TypeKind == TypeKind.Error || SymbolEqualityComparer.Default.Equals(normalized, compilation.GetSpecialType(SpecialType.System_Unit)) || normalized.SpecialType == SpecialType.System_Void {
+            return taskType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        }
+        if let literal: LiteralTypeSymbol = normalized {
+            normalized = literal.UnderlyingType
+        }
+        if compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task_T) is NamedTypeSymbol taskOfT && taskOfT.TypeKind != TypeKind.Error {
+            return taskOfT.Construct(normalized).ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+        }
+        return taskType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+    }
+
+    static func InferAsyncReturnType(compilation: AsyncReturnTypeServices, body: BoundNode) -> TypeSymbol {
+        return ReturnTypeCollector.InferAsync(compilation, body) ?? compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task)
+    }
+
+    static func InferAsyncReturnType(compilation: AsyncReturnTypeServices, bodyType: TypeSymbol?) -> TypeSymbol {
+        let taskType = compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task)
+        let source: TypeSymbol = bodyType else {
+            return taskType
+        }
+        if source.TypeKind == TypeKind.Error {
+            return taskType
+        }
+        var normalized = TypeSymbolNormalization.NormalizeForInference(source)
+
+        // If the body already produces a task-shaped value, keep it as-is instead of wrapping it
+        // again. This prevents double-tasking async lambdas such as `async () => 42` when generic
+        // delegate inference substitutes `Task<T>` into the body type.
+        normalized = normalized.GetNonNullableType()
+        if normalized.SpecialType == SpecialType.System_Threading_Tasks_Task || normalized is NamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Threading_Tasks_Task_T } || IsNonGenericValueTask(normalized) || IsGenericValueTask(normalized) {
+            return normalized
+        }
+        let unitType = compilation.GetSpecialType(SpecialType.System_Unit)
+        if SymbolEqualityComparer.Default.Equals(normalized, unitType) || normalized.SpecialType == SpecialType.System_Void {
+            return taskType
+        }
+        if let literal: LiteralTypeSymbol = normalized {
+            normalized = literal.UnderlyingType
+        }
+        if compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task_T) is NamedTypeSymbol taskGeneric && taskGeneric.TypeKind != TypeKind.Error {
+            return taskGeneric.Construct(normalized)
+        }
+        return taskType
+    }
+
+    static func ExtractAsyncResultType(compilation: AsyncReturnTypeServices, asyncReturnType: TypeSymbol) -> TypeSymbol? {
+        let normalizedReturnType = asyncReturnType.GetNonNullableType()
+        if normalizedReturnType.SpecialType == SpecialType.System_Threading_Tasks_Task {
+            return compilation.GetSpecialType(SpecialType.System_Unit)
+        }
+        if normalizedReturnType is NamedTypeSymbol named && (named.OriginalDefinition as NamedTypeSymbol ?? named.ConstructedFrom as NamedTypeSymbol ?? named).SpecialType == SpecialType.System_Threading_Tasks_Task_T && named.TypeArguments.Length == 1 {
+            return named.TypeArguments[0]
+        }
+        if IsNonGenericValueTask(normalizedReturnType) {
+            return compilation.GetSpecialType(SpecialType.System_Unit)
+        }
+        if normalizedReturnType is NamedTypeSymbol valueTaskNamed && IsGenericValueTask(valueTaskNamed) && valueTaskNamed.TypeArguments.Length == 1 {
+            return valueTaskNamed.TypeArguments[0]
+        }
+        return null
+    }
+
+    internal static func IsNonGenericValueTask(type: TypeSymbol) -> bool {
+        let named: NamedTypeSymbol = type else {
+            return false
+        }
+        return named.MetadataName == "ValueTask" && named.TypeArguments.IsDefaultOrEmpty && IsSystemThreadingTasksNamespace(named.ContainingNamespace)
+    }
+
+    internal static func IsGenericValueTask(type: TypeSymbol) -> bool {
+        let named: NamedTypeSymbol = type else {
+            return false
+        }
+        let definition = named.OriginalDefinition as NamedTypeSymbol ?? named.ConstructedFrom as NamedTypeSymbol ?? named
+        return definition.MetadataName == "ValueTask`1" && definition.Arity == 1 && IsSystemThreadingTasksNamespace(definition.ContainingNamespace)
+    }
+
+    private static func IsSystemThreadingTasksNamespace(ns: NamespaceSymbol?) -> bool {
+        return ns is { Name: "Tasks", ContainingNamespace: { Name: "Threading", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } }
+    }
+}

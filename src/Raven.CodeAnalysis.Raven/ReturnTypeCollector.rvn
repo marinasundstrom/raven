@@ -1,0 +1,140 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import System.Collections.Generic.*
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class ReturnTypeCollector {
+    static func InferAsync(compilation: AsyncReturnTypeServices, node: BoundNode) -> TypeSymbol? {
+        let inferred = Infer(node)
+        return AsyncReturnTypeUtilities.InferAsyncReturnType(compilation, inferred)
+    }
+
+    static func Infer(node: BoundNode) -> TypeSymbol? {
+        let collector = Collector()
+        collector.Visit(node)
+        if let blockStatement: BoundBlockStatement = node {
+            CollectTailStatementTypes(blockStatement.Statements, collector)
+        } else if let blockExpression: BoundBlockExpression = node {
+            CollectTailStatementTypes(blockExpression.Statements, collector)
+        }
+        let collected = collector.GetResult()
+        if collected is null && node is BoundExpression expression && expression.Type is TypeSymbol { TypeKind: not TypeKind.Error } type {
+            return TypeSymbolNormalization.NormalizeForInference(type)
+        }
+        return collected
+    }
+
+    private static func IsValueReturningExpressionForInference(statement: BoundExpressionStatement) -> bool {
+        return statement.Expression is not (BoundAssignmentExpression or BoundErrorExpression)
+    }
+
+    private static func CollectTailStatementTypes(statements: IEnumerable<BoundStatement>, collector: Collector) {
+        let statementList = statements as IReadOnlyList<BoundStatement> ?? statements.ToArray()
+        if statementList.Count == 0 {
+            return
+        }
+        if statementList[^1] is BoundExpressionStatement exprStmt && IsValueReturningExpressionForInference(exprStmt) && exprStmt.Expression.Type is TypeSymbol tailType {
+            collector.AddInferredType(tailType)
+            return
+        }
+        if let tailIf: BoundIfStatement = statementList[^1] {
+            CollectTailIfBranchTypes(tailIf, collector)
+        }
+    }
+
+    private static func CollectTailIfBranchTypes(ifStatement: BoundIfStatement, collector: Collector) -> bool {
+        let elseNode: BoundStatement = ifStatement.ElseNode else {
+            return false
+        }
+        let thenCollected = TryCollectBranchType(ifStatement.ThenNode, collector)
+        let elseCollected = TryCollectBranchType(elseNode, collector)
+        return thenCollected && elseCollected
+    }
+
+    private static func TryCollectBranchType(branch: BoundStatement, collector: Collector) -> bool {
+        match branch {
+            BoundExpressionStatement expressionStatement when IsValueReturningExpressionForInference(expressionStatement) && expressionStatement.Expression.Type is TypeSymbol expressionType && expressionType.TypeKind is not TypeKind.Error && expressionType.SpecialType is not SpecialType.System_Void and not SpecialType.System_Unit => {
+                collector.AddInferredType(expressionType)
+                return true
+            }
+            BoundBlockStatement block when block.Statements.LastOrDefault()is { } lastStatement => {
+                return TryCollectBranchType(lastStatement, collector)
+            }
+            BoundIfStatement nestedIf => {
+                return CollectTailIfBranchTypes(nestedIf, collector)
+            }
+            _ => {
+                return false
+            }
+        }
+    }
+    private class Collector : BoundTreeWalker {
+        private readonly field _types: HashSet<TypeSymbol> = HashSet<TypeSymbol>(SymbolEqualityComparer.Default)
+
+        override func VisitExpression(node: BoundExpression) {
+            if let ifExpr: BoundIfExpression = node {
+                VisitExpression(ifExpr.Condition)
+                VisitExpression(ifExpr.ThenBranch)
+                if let elseBranch: BoundExpression = ifExpr.ElseBranch {
+                    VisitExpression(elseBranch)
+                }
+            } else {
+                base.VisitExpression(node)
+            }
+        }
+
+        override func VisitReturnStatement(node: BoundReturnStatement) {
+            if TryGetReturnExpressionType(node.Expression, out let type) {
+                AddType(type!)
+            }
+            base.VisitReturnStatement(node)
+        }
+
+        override func VisitFunctionExpression(node: BoundFunctionExpression) {
+            // Do not traverse nested lambdas.
+        }
+
+        override func VisitExpressionStatement(node: BoundExpressionStatement) {
+        }
+
+        private static func TryGetReturnExpressionType(expression: BoundExpression?, [NotNullWhen(true)] out type: TypeSymbol?) -> bool {
+            if expression is BoundConversionExpression { Type.SpecialType: SpecialType.System_Unit or SpecialType.System_Void, Expression.Type: { SpecialType: not (SpecialType.System_Unit or SpecialType.System_Void) } sourceType } {
+                type = sourceType
+                return true
+            }
+            if expression?.Type is { } expressionType {
+                type = expressionType
+                return true
+            }
+            type = null
+            return false
+        }
+
+        private func AddType(typeInput: TypeSymbol) {
+            var type = typeInput
+            // Collapse literal types to their underlying primitive types so return
+            // type inference doesn't treat each distinct literal as its own type.
+            if let literal: LiteralTypeSymbol = type {
+                type = literal.UnderlyingType
+            }
+            _types.Add(type)
+        }
+
+        func AddInferredType(type: TypeSymbol) {
+            AddType(type)
+        }
+
+        func GetResult() -> TypeSymbol? {
+            if _types.Count == 0 {
+                return null
+            }
+            if _types.Count == 1 {
+                return TypeSymbolNormalization.NormalizeForInference(_types.First())
+            }
+            return TypeSymbolNormalization.GetBestCommonType(_types)
+        }
+    }
+}

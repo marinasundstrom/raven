@@ -1,0 +1,11 @@
+namespace Raven.CodeAnalysis
+
+internal interface AsyncReturnTypeServices {
+    val RuntimeIterationContract: RuntimeIterationContract? { get; }
+
+    val ErrorTypeSymbol: TypeSymbol { get; }
+
+    func GetSpecialType(specialType: SpecialType) -> NamedTypeSymbol
+
+    func GetTypeByMetadataName(metadataName: string) -> NamedTypeSymbol?
+}

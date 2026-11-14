@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port async-return utilities and bound-body return collection to Raven behind
+  shared symbol services, preserving task shapes and runtime generator capability checks.
+
 - Preserve adjacent from-end index syntax during normalization in both compilers;
   `^1` no longer becomes the invalid `^ 1`. Binary XOR spacing is unchanged.
 

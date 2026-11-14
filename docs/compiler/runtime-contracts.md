@@ -1,5 +1,20 @@
 # Runtime Contracts
 
+## Async return service boundary (2026-11-14)
+
+AsyncReturnTypeServices supplies canonical special types, the error type, metadata
+lookup and the selected RuntimeIterationContract to the shared async-return
+utilities. Compilation retains ownership of those values. ReturnTypeCollector
+continues to inspect bound returns and tail values; nested lambda bodies do not
+contribute to the enclosing return type. The C# and Raven implementations share
+these semantics and preserve Task/ValueTask shapes rather than wrapping them twice.
+
+Runtime iterator recognition still requires the explicit AllowGeneratorBodies
+capability, the configured assembly, an interface definition and one type argument.
+No async backend or generator capability is enabled by porting the helpers. Shared
+component tests and runtime-contract semantic tests execute on .NET; they are not
+native neoCLR generator execution or a change to the CLI bridge.
+
 ## Disposal service boundary (2026-11-13)
 
 `UseDisposalServices` supplies the selected `RuntimeDisposalContract`, metadata

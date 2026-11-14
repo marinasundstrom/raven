@@ -10585,6 +10585,12 @@ switch. neoCLR's runtime-async experiment owns cross-mode executable evidence.
 
 ### Native retained-body generator production (2026-10-11)
 
+Porting note (2026-11-14): async-return recognition now consumes
+AsyncReturnTypeServices in both maintained compiler sources. Compilation still
+owns the selected iteration contract and canonical symbol lookup; capability,
+assembly and interface checks are unchanged. The port adds shared .NET-hosted
+contract coverage, not native generator execution or a replacement for this bridge.
+
 The explicit runtime-async POC selection now enables
 `RuntimeIterationContract.Async.AllowGeneratorBodies`. Shared main commit `8d787feca` is deliberately carried; the binder recognizes
 selected async iterable/iterator returns, including module functions and delegation.
