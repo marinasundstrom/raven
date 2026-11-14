@@ -77,5 +77,7 @@ output replaces the destination directory, retains hashed member paths and emits
 the version-1 manifest with its existing camel-case field names. XML output orders
 member IDs ordinally, escapes names, normalizes valid XML fragments and converts
 Markdown sections into XML documentation elements. Invalid XML content falls back
-to escaped summary text. Compilation-owned collection and filtering remain a
-separate C# partial pending the host port. These writer tests do not run RavenDoc.
+to escaped summary text. The ported collector traverses source namespaces/types before additional macro
+symbols, filters entries and deduplicates IDs ordinally. Compilation root access,
+macro semantic lookup and per-compilation caching remain a separate C# partial
+pending the host port. These writer tests do not run RavenDoc.

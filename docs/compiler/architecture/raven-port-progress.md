@@ -11,6 +11,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Documentation symbol entry collection
+
+Port the collector behind explicit source-namespace and additional-symbol inputs.
+The C# host adapter lazily supplies semantic macro symbols after source traversal;
+per-compilation caches remain host-owned. Preserve recursive namespace/nested-type
+order, accessor and implicit-symbol filtering, XML-looking Markdown inclusion,
+ordinal ID deduplication and source-before-macro precedence. Each enumeration owns
+its duplicate set. Annotate failed TryCreateEntry outputs as nullable in C# and
+Raven; Raven captures the successful entry explicitly. Its exhaustive match adds
+an empty fallback for the C# switch's ignored member kinds.
+
+Validation: 52-case baseline; compiler build; 3,714 C# parity cases; seven collection
+contracts against emitted Raven; 59 adjacent identity/sidecar cases. A combined
+Raven assembly containing collection, output, ID builders and documentation models
+passes all 15 collection/writer contracts. Coverage includes lazy source/additional
+ordering, repeated enumeration, implicit containers with documented children,
+filtered duplicates, case-sensitive IDs, macros and unsupported symbols. Formatting
+and diff checks pass. Evidence: `artifacts/compiler-port/doc-collect/logs`.
+Modern .NET only; no native neoCLR execution or RavenDoc generation. Integration
+a47e746a5 remains live on its earlier snapshot. Next: port the lazy entry cache
+behind a function-type factory, retaining compilation/semantic lookup adapters.
+
 ## External documentation output core
 
 Port ExternalDocumentationEmitter's complete file-writing and rendering core:

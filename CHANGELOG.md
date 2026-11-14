@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port documentation symbol collection to Raven, preserving lazy traversal,
+  filtering and source-before-macro duplicate precedence.
+
 - Port external documentation file writing and rendering to Raven behind explicit
   entry inputs, preserving Markdown sidecar schema and XML rendering behavior.
 

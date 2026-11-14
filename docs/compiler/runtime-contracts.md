@@ -1,11 +1,24 @@
 # Runtime Contracts
 
+## Documentation symbol collection boundary (2026-11-14)
+
+The shared collector accepts a source namespace and a lazy sequence of additional
+symbols in C# and Raven. It preserves namespace/nested-type traversal, source-before-
+macro precedence, ordinal ID deduplication, implicit-symbol/accessor filtering and
+XML-looking Markdown inclusion. Failed entry creation is explicitly nullable;
+Raven uses a typed capture after success rather than assuming NotNullWhen flow.
+Compilation supplies roots and macro semantic symbols and owns the lazy cache.
+The target's existing documentation identity policy is unchanged. Modern .NET
+component tests exercise iterator behavior in both implementations; native neoCLR
+execution is not claimed.
+
 ## External documentation output boundary (2026-11-14)
 
 ExternalDocumentationEmitter now has C# and Raven output cores accepting an assembly
-name, output path and documentation entries. The C# Compilation partial retains
-symbol discovery, target identity, Markdown filtering and per-compilation lazy
-caches; its Raven counterpart remains outstanding. Writer tests use actual temporary
+name, output path and documentation entries. The C# Compilation partial supplies the source root and semantic-model macro
+symbols and retains per-compilation lazy caches; its Raven counterpart remains
+outstanding. Symbol traversal, target identity and Markdown filtering are ported
+alongside output generation. Writer tests use actual temporary
 files and parse emitted JSON/XML, without invoking RavenDoc.
 
 The named manifest model serializes the same camel-case JSON schema. Its locale
