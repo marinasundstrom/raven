@@ -1,5 +1,14 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## Initializer closure lexical ownership (2026-11-14)
+
+Shared lambda binding now preserves a type initializer's lexical owner rather than
+its enclosing type. The existing CLI closure frame can therefore nest in the
+correct type and access private primary-parameter storage. This adds no bridge
+encoding and does not widen captured fields. Native closure lowering must likewise
+preserve the lexical owner and generic context; native execution is not validated
+by the modern .NET runtime tests.
+
 ## Optional-before-params declaration validation (2026-11-14)
 
 The shared binder no longer rejects a variadic parameter merely because a previous

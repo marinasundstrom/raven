@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fix initializer lambdas losing their lexical containing type, causing private
+  primary-parameter captures to fail at runtime or use the wrong generic context.
+
 - Port documentation symbol collection to Raven, preserving lazy traversal,
   filtering and source-before-macro duplicate precedence.
 

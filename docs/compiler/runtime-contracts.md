@@ -1,5 +1,15 @@
 # Runtime Contracts
 
+## Initializer lambda lexical ownership (2026-11-14)
+
+Lambdas bound directly within a type initializer now retain that type as their
+containing type, including contextual replay and generic-lambda parameter setup.
+Closure frames consequently nest under the correct type and can access its private
+captured primary parameters. The fix is in shared binding; closure emission and
+private-field accessibility are unchanged. Regression coverage checks symbol
+ownership and observable execution for ordinary, generic and nested classes on
+modern .NET. No native neoCLR execution is claimed.
+
 ## Documentation symbol collection boundary (2026-11-14)
 
 The shared collector accepts a source namespace and a lazy sequence of additional

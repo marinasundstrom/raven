@@ -182,7 +182,7 @@ partial class BlockBinder
             parameters: [],
             initialReturnType,
             _containingSymbol,
-            _containingSymbol.ContainingType as NamedTypeSymbol,
+            _containingSymbol as NamedTypeSymbol ?? _containingSymbol.ContainingType as NamedTypeSymbol,
             _containingSymbol.ContainingNamespace,
             [syntax.GetLocation()],
             GetDeclaringSyntaxReferences(syntax),
@@ -215,7 +215,7 @@ partial class BlockBinder
 
         if (lambdaTypeParameterList is not null && lambdaTypeParameterList.Parameters.Count > 0)
         {
-            var containingType = _containingSymbol.ContainingType as NamedTypeSymbol
+            var containingType = _containingSymbol as NamedTypeSymbol ?? _containingSymbol.ContainingType as NamedTypeSymbol
                 ?? Compilation.GetSpecialType(SpecialType.System_Object) as NamedTypeSymbol;
 
             if (containingType is not null)
@@ -1830,7 +1830,7 @@ partial class BlockBinder
             parameters: [],
             invoke.ReturnType,
             _containingSymbol,
-            _containingSymbol.ContainingType as NamedTypeSymbol,
+            _containingSymbol as NamedTypeSymbol ?? _containingSymbol.ContainingType as NamedTypeSymbol,
             _containingSymbol.ContainingNamespace,
             [syntax.GetLocation()],
             GetDeclaringSyntaxReferences(syntax),

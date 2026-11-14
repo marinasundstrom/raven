@@ -1,5 +1,22 @@
 # Syntactic and semantic stabilization
 
+## Lexical ownership of initializer lambdas (2026-11-14)
+
+Porting the lazy documentation cache exposed FieldAccessException when its factory
+lambda read a captured primary-constructor parameter. Initializer binding used the
+owner type's enclosing type as the lambda's containing type, leaving top-level
+initializer closures at namespace scope. Initial binding, contextual replay and
+lambda type-parameter setup now use the owner itself when it is a named type.
+This retains private-member access and generic type context without widening field
+accessibility or rewriting the Raven port. The shared binder has not yet been
+ported; no duplicate Raven binder exists to update. Grammar/highlighting are
+unchanged, and semantic-model consumers receive the corrected lambda ownership.
+
+Validation: 96-case baseline; all three reduced ownership cases fail before the
+fix and pass afterward; 99 focused symbol/runtime cases pass. The original cache
+port no longer throws FieldAccessException, exposing a separate duplicate-lambda-
+name issue to fix next. Evidence: `artifacts/compiler-port/doc-entry-cache/logs`.
+
 ## Optional parameters before variadic parameters (2026-11-14)
 
 The emitter port exposed RAV0317 for an optional argument followed by a params
