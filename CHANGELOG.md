@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port the alias-symbol family to Raven. Fix aliases losing logical-module
+  identity, field ref-kind/association, method association and property definition,
+  index-parameter, mutability and extension/interface metadata in both compilers.
+
 - Port native Self method/property adapters to Raven using the existing runtime
   Self services contract, with shared tests for substitution, parameter metadata
   and accessor caching. Preserve default .NET behavior and nullable ownership.

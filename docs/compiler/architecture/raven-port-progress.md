@@ -11,6 +11,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Alias symbol family
+
+Port AliasSymbolImplementation, its six namespace/type/member wrappers and
+AliasSymbolFactory. Keep the factory's most-specific-first dispatch (named types
+before general types), alias names distinct from target metadata names, underlying
+symbol identity/equality and visitor forwarding. Matching C#/Raven primary
+constructors remove repetitive wrapper initialization; the Raven factory uses a
+match expression corresponding to the C# switch expression. Wrappers remain
+ordinary classes, with one Raven file per type.
+
+Four new C# regressions failed before the fixes. Both implementations now forward
+logical-module identity, field ref-kind and associated symbols, method associated
+symbols, and property original definitions, explicit interface implementations,
+index parameters, mutability and extension-property status. These contracts must
+not silently revert to default interface values when a symbol is aliased.
+
+Validation: 66-test imports/namespaces baseline and post-change suite, compiler
+build, 3,546 C# parity tests, eleven shared contracts against emitted Raven and
+58 adjacent alias/equality tests. Execution is on .NET 11; preserving the logical
+module marker is a shared API check, not native runtime execution. Component
+artifacts and pre-fix failures are in `artifacts/compiler-port/aliases`. The
+component uses the completed 513d0c0ae Raven integration dependency seed.
+
 ## Native Self method and property adapters
 
 Port NativeSelfMethodSymbol and NativeSelfPropertySymbol using the already ported

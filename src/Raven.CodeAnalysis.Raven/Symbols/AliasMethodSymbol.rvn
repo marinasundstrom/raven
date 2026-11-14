@@ -1,0 +1,62 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.Collections.Immutable.*
+
+internal class AliasMethodSymbol(name: string, underlying: MethodSymbol)
+    : AliasSymbolImplementation(name, underlying), MethodSymbol {
+    private readonly field _method: MethodSymbol = underlying
+
+    val MethodKind: MethodKind => _method.MethodKind
+
+    val AssociatedSymbol: Symbol? => _method.AssociatedSymbol
+
+    val ReturnType: TypeSymbol => _method.ReturnType
+
+    val Parameters: ImmutableArray<ParameterSymbol> => _method.Parameters
+
+    val OriginalDefinition: MethodSymbol? => _method.OriginalDefinition
+
+    val IsAbstract: bool => _method.IsAbstract
+
+    val IsAsync: bool => _method.IsAsync
+
+    val IsCheckedBuiltin: bool => _method.IsCheckedBuiltin
+
+    val IsDefinition: bool => _method.IsDefinition
+
+    val IsExtensionMethod: bool => _method.IsExtensionMethod
+
+    val IsExtern: bool => _method.IsExtern
+
+    val IsUnsafe: bool => _method.IsUnsafe
+
+    val IsGenericMethod: bool => _method.IsGenericMethod
+
+    val IsOverride: bool => _method.IsOverride
+
+    val IsReadOnly: bool => _method.IsReadOnly
+
+    val IsFinal: bool => _method.IsFinal
+
+    val IsVirtual: bool => _method.IsVirtual
+
+    val IsIterator: bool => _method.IsIterator
+
+    val IteratorKind: IteratorMethodKind => _method.IteratorKind
+
+    val IteratorElementType: TypeSymbol? => _method.IteratorElementType
+
+    val ExplicitInterfaceImplementations: ImmutableArray<MethodSymbol> => _method.ExplicitInterfaceImplementations
+
+    val TypeParameters: ImmutableArray<TypeParameterSymbol> => _method.TypeParameters
+
+    val TypeArguments: ImmutableArray<TypeSymbol> => _method.TypeArguments
+
+    val ConstructedFrom: MethodSymbol? => _method.ConstructedFrom
+
+    val SetsRequiredMembers: bool => _method.SetsRequiredMembers
+
+    func GetReturnTypeAttributes() -> ImmutableArray<AttributeData> => _method.GetReturnTypeAttributes()
+
+    func Construct(params typeArguments: TypeSymbol[]) -> MethodSymbol => _method.Construct(typeArguments)
+}

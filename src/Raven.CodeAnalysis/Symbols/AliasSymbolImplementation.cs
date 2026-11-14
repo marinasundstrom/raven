@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Documentation;
@@ -58,15 +57,10 @@ internal abstract class AliasSymbolImplementation : AliasSymbol
     public TResult Accept<TResult>(SymbolVisitor<TResult> visitor) => UnderlyingSymbol.Accept(visitor);
 }
 
-internal sealed class AliasNamespaceSymbol : AliasSymbolImplementation, NamespaceSymbol
+internal sealed class AliasNamespaceSymbol(string name, NamespaceSymbol underlying)
+    : AliasSymbolImplementation(name, underlying), NamespaceSymbol
 {
-    private readonly NamespaceSymbol _namespace;
-
-    public AliasNamespaceSymbol(string name, NamespaceSymbol underlying)
-        : base(name, underlying)
-    {
-        _namespace = underlying;
-    }
+    private readonly NamespaceSymbol _namespace = underlying;
 
     public bool IsNamespace => _namespace.IsNamespace;
 
@@ -82,20 +76,17 @@ internal sealed class AliasNamespaceSymbol : AliasSymbolImplementation, Namespac
 
     public bool IsGlobalNamespace => _namespace.IsGlobalNamespace;
 
+    public bool IsModule => _namespace.IsModule;
+
     public NamespaceSymbol? LookupNamespace(string name) => _namespace.LookupNamespace(name);
 
     public string? ToMetadataName() => _namespace.ToMetadataName();
 }
 
-internal sealed class AliasNamedTypeSymbol : AliasSymbolImplementation, NamedTypeSymbol
+internal sealed class AliasNamedTypeSymbol(string name, NamedTypeSymbol underlying)
+    : AliasSymbolImplementation(name, underlying), NamedTypeSymbol
 {
-    private readonly NamedTypeSymbol _type;
-
-    public AliasNamedTypeSymbol(string name, NamedTypeSymbol underlying)
-        : base(name, underlying)
-    {
-        _type = underlying;
-    }
+    private readonly NamedTypeSymbol _type = underlying;
 
     public bool IsNamespace => _type.IsNamespace;
 
@@ -164,15 +155,10 @@ internal sealed class AliasNamedTypeSymbol : AliasSymbolImplementation, NamedTyp
     public TypeSymbol Construct(params TypeSymbol[] typeArguments) => _type.Construct(typeArguments);
 }
 
-internal sealed class AliasTypeSymbol : AliasSymbolImplementation, TypeSymbol
+internal sealed class AliasTypeSymbol(string name, TypeSymbol underlying)
+    : AliasSymbolImplementation(name, underlying), TypeSymbol
 {
-    private readonly TypeSymbol _type;
-
-    public AliasTypeSymbol(string name, TypeSymbol underlying)
-        : base(name, underlying)
-    {
-        _type = underlying;
-    }
+    private readonly TypeSymbol _type = underlying;
 
     public bool IsNamespace => _type.IsNamespace;
 
@@ -203,17 +189,14 @@ internal sealed class AliasTypeSymbol : AliasSymbolImplementation, TypeSymbol
     public ImmutableArray<NamedTypeSymbol> AllInterfaces => _type.AllInterfaces;
 }
 
-internal sealed class AliasMethodSymbol : AliasSymbolImplementation, MethodSymbol
+internal sealed class AliasMethodSymbol(string name, MethodSymbol underlying)
+    : AliasSymbolImplementation(name, underlying), MethodSymbol
 {
-    private readonly MethodSymbol _method;
-
-    public AliasMethodSymbol(string name, MethodSymbol underlying)
-        : base(name, underlying)
-    {
-        _method = underlying;
-    }
+    private readonly MethodSymbol _method = underlying;
 
     public MethodKind MethodKind => _method.MethodKind;
+
+    public Symbol? AssociatedSymbol => _method.AssociatedSymbol;
 
     public TypeSymbol ReturnType => _method.ReturnType;
 
@@ -266,17 +249,22 @@ internal sealed class AliasMethodSymbol : AliasSymbolImplementation, MethodSymbo
     public MethodSymbol Construct(params TypeSymbol[] typeArguments) => _method.Construct(typeArguments);
 }
 
-internal sealed class AliasPropertySymbol : AliasSymbolImplementation, PropertySymbol
+internal sealed class AliasPropertySymbol(string name, PropertySymbol underlying)
+    : AliasSymbolImplementation(name, underlying), PropertySymbol
 {
-    private readonly PropertySymbol _property;
-
-    public AliasPropertySymbol(string name, PropertySymbol underlying)
-        : base(name, underlying)
-    {
-        _property = underlying;
-    }
+    private readonly PropertySymbol _property = underlying;
 
     public TypeSymbol Type => _property.Type;
+
+    public PropertySymbol? OriginalDefinition => _property.OriginalDefinition;
+
+    public ImmutableArray<ParameterSymbol> Parameters => _property.Parameters;
+
+    public ImmutableArray<PropertySymbol> ExplicitInterfaceImplementations => _property.ExplicitInterfaceImplementations;
+
+    public bool IsExtensionProperty => _property.IsExtensionProperty;
+
+    public bool IsMutable => _property.IsMutable;
 
     public MethodSymbol? GetMethod => _property.GetMethod;
 
@@ -287,17 +275,16 @@ internal sealed class AliasPropertySymbol : AliasSymbolImplementation, PropertyS
     public bool IsRequired => _property.IsRequired;
 }
 
-internal sealed class AliasFieldSymbol : AliasSymbolImplementation, FieldSymbol
+internal sealed class AliasFieldSymbol(string name, FieldSymbol underlying)
+    : AliasSymbolImplementation(name, underlying), FieldSymbol
 {
-    private readonly FieldSymbol _field;
-
-    public AliasFieldSymbol(string name, FieldSymbol underlying)
-        : base(name, underlying)
-    {
-        _field = underlying;
-    }
+    private readonly FieldSymbol _field = underlying;
 
     public TypeSymbol Type => _field.Type;
+
+    public RefKind RefKind => _field.RefKind;
+
+    public Symbol? AssociatedSymbol => _field.AssociatedSymbol;
 
     public bool IsConst => _field.IsConst;
 

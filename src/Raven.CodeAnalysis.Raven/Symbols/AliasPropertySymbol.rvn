@@ -1,0 +1,28 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.Collections.Immutable.*
+
+internal class AliasPropertySymbol(name: string, underlying: PropertySymbol)
+    : AliasSymbolImplementation(name, underlying), PropertySymbol {
+    private readonly field _property: PropertySymbol = underlying
+
+    val Type: TypeSymbol => _property.Type
+
+    val OriginalDefinition: PropertySymbol? => _property.OriginalDefinition
+
+    val Parameters: ImmutableArray<ParameterSymbol> => _property.Parameters
+
+    val ExplicitInterfaceImplementations: ImmutableArray<PropertySymbol> => _property.ExplicitInterfaceImplementations
+
+    val IsExtensionProperty: bool => _property.IsExtensionProperty
+
+    val IsMutable: bool => _property.IsMutable
+
+    val GetMethod: MethodSymbol? => _property.GetMethod
+
+    val SetMethod: MethodSymbol? => _property.SetMethod
+
+    val IsIndexer: bool => _property.IsIndexer
+
+    val IsRequired: bool => _property.IsRequired
+}

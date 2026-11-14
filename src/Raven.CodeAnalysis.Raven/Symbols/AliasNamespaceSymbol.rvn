@@ -1,0 +1,28 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.Collections.Immutable.*
+
+internal class AliasNamespaceSymbol(name: string, underlying: NamespaceSymbol)
+    : AliasSymbolImplementation(name, underlying), NamespaceSymbol {
+    private readonly field _namespace: NamespaceSymbol = underlying
+
+    val IsNamespace: bool => _namespace.IsNamespace
+
+    val IsType: bool => _namespace.IsType
+
+    func GetMembers() -> ImmutableArray<Symbol> => _namespace.GetMembers()
+
+    func GetMembers(name: string) -> ImmutableArray<Symbol> => _namespace.GetMembers(name)
+
+    func LookupType(name: string) -> TypeSymbol? => _namespace.LookupType(name)
+
+    func IsMemberDefined(name: string, out symbol: Symbol?) -> bool => _namespace.IsMemberDefined(name, out symbol)
+
+    val IsGlobalNamespace: bool => _namespace.IsGlobalNamespace
+
+    val IsModule: bool => _namespace.IsModule
+
+    func LookupNamespace(name: string) -> NamespaceSymbol? => _namespace.LookupNamespace(name)
+
+    func ToMetadataName() -> string? => _namespace.ToMetadataName()
+}

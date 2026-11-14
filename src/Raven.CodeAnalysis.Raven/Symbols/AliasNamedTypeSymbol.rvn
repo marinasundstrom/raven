@@ -1,0 +1,74 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.Collections.Immutable.*
+
+internal class AliasNamedTypeSymbol(name: string, underlying: NamedTypeSymbol)
+    : AliasSymbolImplementation(name, underlying), NamedTypeSymbol {
+    private readonly field _type: NamedTypeSymbol = underlying
+
+    val IsNamespace: bool => _type.IsNamespace
+
+    val IsType: bool => _type.IsType
+
+    func GetMembers() -> ImmutableArray<Symbol> => _type.GetMembers()
+
+    func GetMembers(name: string) -> ImmutableArray<Symbol> => _type.GetMembers(name)
+
+    func LookupType(name: string) -> TypeSymbol? => _type.LookupType(name)
+
+    func IsMemberDefined(name: string, out symbol: Symbol?) -> bool => _type.IsMemberDefined(name, out symbol)
+
+    val BaseType: NamedTypeSymbol? => _type.BaseType
+
+    val OriginalDefinition: TypeSymbol? => _type.OriginalDefinition
+
+    val SpecialType: SpecialType => _type.SpecialType
+
+    val TypeKind: TypeKind => _type.TypeKind
+
+    val IsReferenceType: bool => _type.IsReferenceType
+
+    val IsValueType: bool => _type.IsValueType
+
+    val IsTupleType: bool => _type.IsTupleType
+
+    val IsUnion: bool => _type.IsUnion
+
+    val IsUnionCase: bool => _type.IsUnionCase
+
+    val UnderlyingUnionType: NamedTypeSymbol? => _type.UnderlyingUnionType
+
+    val Interfaces: ImmutableArray<NamedTypeSymbol> => _type.Interfaces
+
+    val AllInterfaces: ImmutableArray<NamedTypeSymbol> => _type.AllInterfaces
+
+    val Arity: int => _type.Arity
+
+    val Constructors: ImmutableArray<MethodSymbol> => _type.Constructors
+
+    val StaticConstructor: MethodSymbol? => _type.StaticConstructor
+
+    val UnderlyingTupleType: NamedTypeSymbol? => _type.UnderlyingTupleType
+
+    val TupleElements: ImmutableArray<FieldSymbol> => _type.TupleElements
+
+    val TypeArguments: ImmutableArray<TypeSymbol> => _type.TypeArguments
+
+    val TypeParameters: ImmutableArray<TypeParameterSymbol> => _type.TypeParameters
+
+    val ConstructedFrom: TypeSymbol? => _type.ConstructedFrom
+
+    val IsAbstract: bool => _type.IsAbstract
+
+    val IsClosed: bool => _type.IsClosed
+
+    val IsRefLikeType: bool => _type.IsRefLikeType
+
+    val IsGenericType: bool => _type.IsGenericType
+
+    val IsUnboundGenericType: bool => _type.IsUnboundGenericType
+
+    val InstanceConstructors: ImmutableArray<MethodSymbol> => _type.InstanceConstructors
+
+    func Construct(params typeArguments: TypeSymbol[]) -> TypeSymbol => _type.Construct(typeArguments)
+}

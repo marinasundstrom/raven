@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Alias wrapper forwarding (2026-11-14)
+
+Four regression cases failed against the C# implementation before porting fixes:
+aliases lost logical-module identity, field ref-kind/association, method association
+and property definition/member metadata through default interface members.
+Forward those contracts explicitly in both source versions, including declared
+index parameters, explicit property implementations, mutability and extension
+status. Eleven shared C# tests pass against both C# and emitted Raven wrappers.
+This repairs semantic API behavior without changing alias syntax or introducing
+a distinct runtime identity for aliases.
+
 ## Extension-property port findings (2026-11-14)
 
 A new property construction contract failed before the fix: constructing a

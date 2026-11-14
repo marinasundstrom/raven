@@ -1,0 +1,61 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Documentation.*
+
+internal abstract class AliasSymbolImplementation : AliasSymbol {
+    protected init(name: string, underlying: Symbol) {
+        Name = name
+        UnderlyingSymbol = underlying
+    }
+
+    val Kind: SymbolKind => UnderlyingSymbol.Kind
+
+    val Name: string { get; }
+
+    val MetadataName: string => UnderlyingSymbol.MetadataName
+
+    val ContainingSymbol: Symbol? => UnderlyingSymbol.ContainingSymbol
+
+    val ContainingAssembly: AssemblySymbol? => UnderlyingSymbol.ContainingAssembly
+
+    val ContainingModule: ModuleSymbol? => UnderlyingSymbol.ContainingModule
+
+    val ContainingType: NamedTypeSymbol? => UnderlyingSymbol.ContainingType
+
+    val ContainingNamespace: NamespaceSymbol? => null
+
+    val Locations: ImmutableArray<Location> => UnderlyingSymbol.Locations
+
+    val DeclaredAccessibility: Accessibility => UnderlyingSymbol.DeclaredAccessibility
+
+    val DeclaringSyntaxReferences: ImmutableArray<SyntaxReference> => UnderlyingSymbol.DeclaringSyntaxReferences
+
+    val IsImplicitlyDeclared: bool => UnderlyingSymbol.IsImplicitlyDeclared
+
+    val IsStatic: bool => UnderlyingSymbol.IsStatic
+
+    val UnderlyingSymbol: Symbol { get; }
+
+    val IsAlias: bool => true
+
+    func GetAttributes() -> ImmutableArray<AttributeData> => UnderlyingSymbol.GetAttributes()
+
+    func GetDocumentationComment() -> DocumentationComment? => UnderlyingSymbol.GetDocumentationComment()
+
+    func Equals(other: Symbol?) -> bool => UnderlyingSymbol.Equals((if let alias: AliasSymbol = other {
+        alias.UnderlyingSymbol
+    } else {
+        other
+    }))
+
+    func Equals(other: Symbol?, comparer: SymbolEqualityComparer) -> bool => UnderlyingSymbol.Equals((if let alias: AliasSymbol = other {
+        alias.UnderlyingSymbol
+    } else {
+        other
+    }), comparer)
+
+    func Accept(visitor: SymbolVisitor) => UnderlyingSymbol.Accept(visitor)
+
+    func Accept<TResult>(visitor: SymbolVisitor<TResult>) -> TResult => UnderlyingSymbol.Accept(visitor)
+}

@@ -1,0 +1,15 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+
+internal static class AliasSymbolFactory {
+    static func Create(name: string, underlying: Symbol) -> AliasSymbol => match underlying {
+        NamespaceSymbol n => AliasNamespaceSymbol(name, n)
+        NamedTypeSymbol t => AliasNamedTypeSymbol(name, t)
+        TypeSymbol t => AliasTypeSymbol(name, t)
+        MethodSymbol m => AliasMethodSymbol(name, m)
+        PropertySymbol p => AliasPropertySymbol(name, p)
+        FieldSymbol f => AliasFieldSymbol(name, f)
+        _ => throw ArgumentException("Unsupported alias target", nameof(underlying))
+    }
+}

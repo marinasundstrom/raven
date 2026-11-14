@@ -197,6 +197,10 @@ PrintLine("Hi")
 let tmp = IO.Path.GetTempPath()
 ```
 
+An alias changes the name used to refer to a symbol, not its member contract.
+Reference-field kinds, property index parameters, accessor associations and
+logical module identity remain those of the aliased target.
+
 Aliasing a method binds a specific overload. Multiple directives using the
 same alias name may appear to alias additional overloads, forming an overload
 set.

@@ -1,5 +1,16 @@
 # Runtime Contracts
 
+## Alias metadata forwarding (2026-11-14)
+
+Alias wrappers now preserve NamespaceSymbol.IsModule, field RefKind and
+AssociatedSymbol, method AssociatedSymbol, and property OriginalDefinition,
+Parameters, ExplicitInterfaceImplementations, IsMutable and IsExtensionProperty.
+These semantic contracts previously fell back to interface defaults. C# and Raven
+share regression coverage. Alias names remain local names while MetadataName and
+UnderlyingSymbol retain target identity; factory ordering and visitor delegation
+are unchanged. This is shared compiler behavior, including logical module markers
+used by neoCLR, with no new native metadata encoding.
+
 ## Native Self adapter services (2026-11-14)
 
 NativeSelfMethodSymbol and NativeSelfPropertySymbol now consume
