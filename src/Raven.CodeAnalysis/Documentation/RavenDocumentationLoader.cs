@@ -40,8 +40,8 @@ public static class RavenDocumentationLoader
         DocumentationSectionKind kind,
         string? content)
     {
-        if (!string.IsNullOrWhiteSpace(content))
-            sections.Add(new DocumentationSection(kind, content.Trim()));
+        if (content is string text && !string.IsNullOrWhiteSpace(text))
+            sections.Add(new DocumentationSection(kind, text.Trim()));
     }
 
     private static void AddAssociations(

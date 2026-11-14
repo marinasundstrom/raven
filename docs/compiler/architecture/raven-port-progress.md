@@ -11,6 +11,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Format-neutral documentation model and loader
+
+Port RavenDocumentation and RavenDocumentationLoader, the section/association
+record classes and their role enums. Move the existing Markdown/XML normalization
+test from the semantic test class into a shared C# contract suite instead of
+copying it. Preserve role mapping, first-section lookup, association source order,
+source format/text and inheritance references. AddSection uses explicit nullable
+captures in both sources.
+
+RavenDocumentation is an immutable data object. Give both implementations explicit
+IEquatable, object equality, hash and ==/!= behavior over provenance and ordered
+section/association values. Keep it a sealed class with its internal constructor:
+default record equality would compare immutable-array storage identity, and the
+construction API should remain unchanged. Two regressions failed against the old
+reference equality. Section/association records retain their existing semantics.
+
+Validation: 27-case baseline; compiler build; 3,668 C# parity cases; nine shared
+model/loader cases against emitted Raven; 60 adjacent documentation cases. Tests
+cover independent allocations, every equality component, ordering, null/object
+comparisons, hash consistency, lookup behavior and public constructor absence.
+Evidence: `artifacts/compiler-port/doc-model/logs`. Modern .NET only; no native
+execution, generators or RavenDoc generation. Integration 5403077b7 remains live
+on its earlier immutable snapshot. Next: the remaining documentation identity
+builder and its symbol/reflection contracts, before metadata-dependent emission.
+
 ## Documentation display formatting
 
 Port DocumentationDisplayFormatter over the already ported structure extractors.

@@ -5,7 +5,7 @@ namespace Raven.CodeAnalysis.Documentation;
 /// <summary>
 /// Represents documentation independently of its authored or projected format.
 /// </summary>
-public sealed class RavenDocumentation
+public sealed class RavenDocumentation : IEquatable<RavenDocumentation>
 {
     internal RavenDocumentation(
         DocumentationFormat sourceFormat,
@@ -35,6 +35,32 @@ public sealed class RavenDocumentation
 
     /// <summary>Gets the optional symbol reference from which documentation is inherited.</summary>
     public string? InheritedFrom { get; }
+
+    /// <summary>Compares provenance and ordered documentation content.</summary>
+    public bool Equals(RavenDocumentation? other)
+        => other is RavenDocumentation value && SourceFormat == value.SourceFormat &&
+            SourceText == value.SourceText && InheritedFrom == value.InheritedFrom &&
+            Sections.SequenceEqual(value.Sections) && Associations.SequenceEqual(value.Associations);
+
+    public override bool Equals(object? obj) => obj is RavenDocumentation value && Equals(value);
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(SourceFormat);
+        hash.Add(SourceText);
+        hash.Add(InheritedFrom);
+        foreach (var section in Sections)
+            hash.Add(section);
+        foreach (var association in Associations)
+            hash.Add(association);
+        return hash.ToHashCode();
+    }
+
+    public static bool operator ==(RavenDocumentation? left, RavenDocumentation? right)
+        => ReferenceEquals(left, right) || left is RavenDocumentation value && value.Equals(right);
+
+    public static bool operator !=(RavenDocumentation? left, RavenDocumentation? right) => !(left == right);
 
     /// <summary>Gets the content for the first section with the specified <paramref name="kind"/>.</summary>
     /// <param name="kind">The narrative role to find.</param>

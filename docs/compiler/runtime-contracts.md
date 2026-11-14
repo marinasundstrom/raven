@@ -1,5 +1,15 @@
 # Runtime Contracts
 
+## Format-neutral documentation values (2026-11-14)
+
+RavenDocumentation and its loader now have C# and Raven implementations. The model
+implements value equality and hashing over provenance and ordered section and
+association contents, while retaining an internal constructor and get-only public
+API. The record children keep their reference-type value semantics. Immutable
+collections, LINQ and hashing are host dependencies for future native hosting; this
+shared API cleanup does not change target language policy. Validation executes both
+implementations on modern .NET, without native neoCLR execution.
+
 ## Documentation display formatting (2026-11-14)
 
 DocumentationDisplayFormatter now has matching C# and Raven implementations for

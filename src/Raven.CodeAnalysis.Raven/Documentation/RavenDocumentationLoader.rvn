@@ -1,0 +1,51 @@
+namespace Raven.CodeAnalysis.Documentation
+
+import System.*
+import System.Collections.Immutable.*
+
+/// Loads supported documentation inputs into the format-neutral model.
+public static class RavenDocumentationLoader {
+    /// Loads a documentation comment, or an empty value for null input.
+    static func Load(documentation: DocumentationComment?) -> RavenDocumentation {
+        let structure = DocumentationStructureExtractor.Extract(documentation)
+        let sections = ImmutableArray.CreateBuilder<DocumentationSection>()
+        let associations = ImmutableArray.CreateBuilder<DocumentationAssociation>()
+        AddSection(sections, DocumentationSectionKind.Summary, structure.Summary)
+        AddSection(sections, DocumentationSectionKind.Details, structure.AdditionalBody)
+        AddSection(sections, DocumentationSectionKind.Result, structure.Returns)
+        AddSection(sections, DocumentationSectionKind.Value, structure.Value)
+        AddSection(sections, DocumentationSectionKind.Remarks, structure.Remarks)
+        AddSection(sections, DocumentationSectionKind.Example, structure.Example)
+        AddAssociations(associations, DocumentationAssociationKind.TypeParameter, structure.TypeParameters)
+        AddAssociations(associations, DocumentationAssociationKind.Parameter, structure.Parameters)
+        AddAssociations(associations, DocumentationAssociationKind.Error, structure.Exceptions)
+        AddAssociations(associations, DocumentationAssociationKind.Link, structure.See)
+        AddAssociations(associations, DocumentationAssociationKind.RelatedLink, structure.SeeAlso)
+        return RavenDocumentation(structure.SourceFormat, documentation?.Content ?? string.Empty, sections.ToImmutable(), associations.ToImmutable(), structure.InheritDocReference)
+    }
+
+    private static func AddSection(sections: ImmutableArray<DocumentationSection>.Builder, kind: DocumentationSectionKind, content: string?) {
+        if let text: string = content {
+            if !string.IsNullOrWhiteSpace(text) {
+                sections.Add(DocumentationSection(kind, text.Trim()))
+            }
+        }
+    }
+
+    private static func AddAssociations(associations: ImmutableArray<DocumentationAssociation>.Builder, kind: DocumentationAssociationKind, entries: ImmutableArray<DocumentationEntry>) {
+        for entry in entries {
+            let isNamedSubject = kind is DocumentationAssociationKind.Parameter or DocumentationAssociationKind.TypeParameter
+            associations.Add(DocumentationAssociation(kind, (if isNamedSubject {
+                entry.Name
+            } else {
+                null
+            }
+            ), (if isNamedSubject {
+                null
+            } else {
+                entry.Reference
+            }
+            ), entry.Content))
+        }
+    }
+}

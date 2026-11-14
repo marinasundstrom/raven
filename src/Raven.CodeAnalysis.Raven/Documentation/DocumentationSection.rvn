@@ -1,0 +1,4 @@
+namespace Raven.CodeAnalysis.Documentation
+
+/// Represents an ordered narrative section.
+public record class DocumentationSection(Kind: DocumentationSectionKind, Content: string)

@@ -58,3 +58,23 @@ running RavenDoc or generating a site.
 The language server's DocumentationMarkdownFormatter remains a presentation wrapper
 around this API. XML, regex and URI APIs are host dependencies; this port validates
 modern .NET and does not establish native neoCLR hosting.
+
+## Format-neutral model values
+
+RavenDocumentationLoader projects XML and Markdown into the same section and
+association roles, preserving original format/text and optional inheritance
+reference. Lookup returns the first matching section and associations in source
+order. Null input produces a model with initialized empty collections.
+
+RavenDocumentation now has explicit value equality in C# and Raven. Equals,
+IEquatable, ==/!= and hashing include SourceFormat, SourceText, InheritedFrom and
+ordered section/association values. Independent loads of the same content compare
+equal; differing source formats or text remain significant even when their role
+projections match. This changes the former reference-equality behavior. The class
+retains its internal constructor and get-only members; it is not converted to a
+record because default immutable-array equality would use storage identity.
+DocumentationSection and DocumentationAssociation remain record classes.
+
+The original loader normalization test now belongs to the shared model contract
+suite alongside equality, null handling, ordering and lookup cases. Both source
+implementations execute these C# tests on modern .NET.

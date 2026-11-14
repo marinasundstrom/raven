@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port the format-neutral documentation model and loader to Raven. **Breaking API
+  behavior:** RavenDocumentation now uses value equality and hashing over provenance
+  and ordered content in both implementations, replacing reference equality.
+
 - Port documentation display formatting to Raven, preserving XML fallback,
   Markdown sections and encoded documentation links under shared C# tests.
 
