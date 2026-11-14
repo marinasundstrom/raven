@@ -1,0 +1,21 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Metadata.*
+// Transitional rules for the experimental CLI transport.Explicit neoCLR selection
+
+// coexists with legacy assembly-name triggers until controlled callers migrate.
+internal  static partial class NeoClrCliCompatibility {
+    private const CoreAssemblyName: string = NeoClrCliProfile.CoreAssemblyName
+
+    internal static func UsesLegacyContract(options: CompilationOptions) -> bool => options.TargetCoreAssemblyName == CoreAssemblyName
+
+    internal static func GetSpecialTypeMetadataName(assemblyName: string?, isValueType: bool, fullName: string?) -> string? {
+        if assemblyName == CoreAssemblyName && isValueType && fullName?.StartsWith("System.Tuple`", StringComparison.Ordinal) == true {
+            return fullName!.Replace("System.Tuple`", "System.ValueTuple`", StringComparison.Ordinal)
+        }
+        return fullName
+    }
+}

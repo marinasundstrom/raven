@@ -1,10 +1,10 @@
 namespace Raven.CodeAnalysis.Targets
 
-// Legacy CLI fault recognition. Other compatibility policies are not yet ported.
+// Legacy CLI fault recognition uses the same explicit bridge core identity.
 internal static partial class NeoClrCliCompatibility {
     internal static func IsTerminalRuntimeFault(method: MethodSymbol) -> bool {
         if method.Name != "Panic" || !method.IsStatic || method.IsGenericMethod ||
-            method.ContainingAssembly?.Name != "NeoCLR.CoreProbe" ||
+            method.ContainingAssembly?.Name != CoreAssemblyName ||
             method.ContainingNamespace?.ToMetadataName() != "System" ||
             method.Parameters.Length != 1 ||
             method.Parameters[0].RefKind != RefKind.None ||

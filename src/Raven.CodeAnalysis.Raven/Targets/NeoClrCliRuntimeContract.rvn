@@ -1,0 +1,36 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Metadata.*
+// Shared neoCLR semantic policy for the CLI bridge and bounded native metadata path.
+
+// Broader native marker, type-handle and representation contracts remain incremental.
+internal  partial class NeoClrCliRuntimeContract(options: CompilationOptions): CliRuntimeContract(options) {
+    protected override val ArraySliceMethodName: string => "GetSlice"
+
+    protected override func IsArraySliceResultType(resultType: TypeSymbol, elementType: TypeSymbol) -> bool => resultType is NamedTypeSymbol { IsRefLikeType: true, Arity: 1 } view && view.OriginalDefinition!.ToFullyQualifiedMetadataName() == "System.Slice`1" && SymbolEqualityComparer.Default.Equals(view.TypeArguments[0], elementType)
+
+    internal override val UnionInterfaceTypeName: string => "System.Runtime.CompilerServices.UnionValue"
+
+    internal override val AsyncStateMachineTypeName: string => "System.Runtime.CompilerServices.AsyncStateMachine"
+
+    internal override val RecordEquatableTypeName: string => "System.EquatableTo`1"
+
+    internal override val TupleTypeName: string => "System.Tuple"
+
+    internal override val UsesStructuralTuples: bool => true
+
+    internal override val UsesStructuralFunctions: bool => true
+
+    internal override val UsesStructuralCompositions: bool => true
+
+    internal override val UsesInhabitedDelegateResults: bool => true
+
+    internal override val HasNativeSelfContract: bool => Options.RuntimeSelfTypeContract is not null
+
+    internal override val UsesSourceObjectRoot: bool => Options.MetadataImportOptions?.UseSourceObjectRoot == true
+
+    protected override func GetPlatformConfigurationError() -> string? => NeoClrCliProfile.GetConfigurationError(Options)
+}

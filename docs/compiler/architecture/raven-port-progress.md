@@ -11,6 +11,48 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Runtime contracts and target policies
+
+Port the complete CliRuntimeContract partials, DotNetRuntimeContract and
+NeoClrCliRuntimeContract, including configuration checks, special-type metadata
+names, feature capabilities, successful-type normalization, nullable lookup,
+source-member/pointer policy, slices and runtime introspection. Port the remaining
+NeoClrCliCompatibility policies and use their shared core-name constant in the
+already translated legacy fault helper. Move RuntimeRangeSliceMembers to matching
+standalone record files; preserve its descriptor value semantics.
+
+Replace concrete Compilation parameters with RuntimeContractServices in both
+sources. Compilation implements the narrow semantic boundary, inheriting the
+existing intrinsic-type operations and retaining lookup/source-completion ownership.
+The contract implementations keep their distinct target policies and do not cache
+snapshot symbols. No default target, configuration diagnostic or native capability
+changes. Remaining native metadata/codegen and full Compilation composition ports
+are still pending.
+
+Correct translation artifacts before validation: virtual member spelling, primary
+constructor forwarding, mutable local copies of immutable Raven parameters and
+explicit nullable captures. Preserve lookup/evaluation order when introducing those
+captures. The qualified-property-pattern compiler defect was fixed in its own slice
+in both parsers; no source workaround was retained. Raven layout repairs after
+normalization preserve identical token kind/text sequences and restore declaration
+spacing and comment lines.
+
+Validation: 61 configuration/target baseline tests and 32 separately run runtime baseline
+cases; 89 configuration/new-contract cases; 53 adjacent nullable/source-root/failure/
+Self policy cases; all 4,270 C# parity cases; and 158 emitted Raven component
+contracts pass. The new shared target fixture contributes 28 cases, including
+configuration-before-service-access, capabilities, legacy distinctions, tuple/task
+names, unit normalization/validation, introspection uniqueness and slice policies.
+Both modern .NET core builds and exact C# formatting pass. Evidence:
+artifacts/compiler-port/runtime-contracts and /tmp/raven-runtime-contract-*.log.
+No generator inputs changed and no RavenDoc generation ran. Record repeated
+runtime-member enumeration as a profiling candidate without introducing caches.
+
+These validate compiler policy on modern .NET; they do not establish native neoCLR
+execution or full self-hosting. The immutable ff96759d4 integration remains active
+on its earlier snapshot. Next: remaining semantic-loader and target-composition
+dependencies before the full Compilation port.
+
 ## Qualified property patterns in control-flow headers
 
 The pending runtime-contract port exposes a shared parser defect: a qualified

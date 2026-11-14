@@ -1,0 +1,46 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Metadata.*
+
+internal abstract partial class CliRuntimeContract {
+    protected abstract val ArraySliceMethodName: string {
+        get;
+    }
+
+    // The .NET path retains its existing runtime-helper signature policy. Native
+    // contracts additionally require their target-specific view result shape.
+
+    protected  virtual func IsArraySliceResultType(resultType: TypeSymbol, elementType: TypeSymbol) -> bool => true
+
+    // Resolve runtime representation only. Range syntax, conversions, rank checks
+    // and source diagnostics remain with the binder. Do not cache snapshot symbols.
+
+    internal  func ResolveArraySliceMethod(compilation: RuntimeContractServices, arrayType: ArrayTypeSymbol, rangeType: TypeSymbol) -> MethodSymbol? {
+        let runtimeHelpers: NamedTypeSymbol = compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.RuntimeHelpers")else {
+            return null
+        }
+        if runtimeHelpers.TypeKind == TypeKind.Error || rangeType.TypeKind == TypeKind.Error {
+            return null
+        }
+        for candidate in runtimeHelpers.GetMembers(ArraySliceMethodName).OfType<MethodSymbol>() {
+            if !candidate.IsStatic || !candidate.IsGenericMethod || candidate.TypeParameters.Length != 1 || candidate.Parameters.Length != 2 {
+                continue
+            }
+            if candidate.Parameters[0].Type is not ArrayTypeSymbol parameterArray || parameterArray.Rank != 1 {
+                continue
+            }
+            if !SymbolEqualityComparer.Default.Equals(candidate.Parameters[1].Type, rangeType) {
+                continue
+            }
+            let constructed = candidate.Construct(arrayType.ElementType)
+            if !IsArraySliceResultType(constructed.ReturnType, arrayType.ElementType) {
+                continue
+            }
+            return constructed
+        }
+        return null
+    }
+}

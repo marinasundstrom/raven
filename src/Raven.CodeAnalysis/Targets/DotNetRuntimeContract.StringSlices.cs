@@ -4,10 +4,10 @@ namespace Raven.CodeAnalysis.Targets;
 
 internal sealed partial class DotNetRuntimeContract
 {
-    internal override RuntimeRangeSliceMembers? ResolveStringSliceMembers(Compilation compilation, TypeSymbol rangeType)
+    internal override RuntimeRangeSliceMembers? ResolveStringSliceMembers(RuntimeContractServices compilation, TypeSymbol rangeType)
         => ResolveRangeSliceMembers(compilation, compilation.GetSpecialType(SpecialType.System_String), rangeType, "Substring");
 
-    internal override RuntimeRangeSliceMembers? ResolveSpanSliceMembers(Compilation compilation, TypeSymbol receiverType, TypeSymbol rangeType)
+    internal override RuntimeRangeSliceMembers? ResolveSpanSliceMembers(RuntimeContractServices compilation, TypeSymbol receiverType, TypeSymbol rangeType)
     {
         if (receiverType is not NamedTypeSymbol { Arity: 1 } named)
             return null;
@@ -19,7 +19,7 @@ internal sealed partial class DotNetRuntimeContract
         return ResolveRangeSliceMembers(compilation, receiverType, rangeType, "Slice");
     }
 
-    private static RuntimeRangeSliceMembers? ResolveRangeSliceMembers(Compilation compilation,
+    private static RuntimeRangeSliceMembers? ResolveRangeSliceMembers(RuntimeContractServices compilation,
         TypeSymbol receiverType, TypeSymbol rangeType, string sliceMethodName)
     {
         var intType = compilation.GetSpecialType(SpecialType.System_Int32);

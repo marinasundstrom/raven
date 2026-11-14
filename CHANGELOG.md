@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port CLI runtime contracts and their .NET/neoCLR policies to Raven behind an
+  internal semantic-services boundary. Preserve configuration validation, target
+  capabilities, special-type mappings, normalization, slice helpers and runtime
+  introspection member selection; .NET remains the default target.
+
 - Parse qualified property patterns in control-flow headers, including negated
   and generic type heads, without mistaking the member clause for the statement
   body. Apply the correction to both C# and Raven parsers and retain empty-body

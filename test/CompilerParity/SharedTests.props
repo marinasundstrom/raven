@@ -364,5 +364,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/CompilationOptionsContractTests.cs" Link="CompilationOptionsContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/RuntimeFailurePolicyContractTests.cs" Link="RuntimeFailurePolicyContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/AnalyzerNameSetContractTests.cs" Link="AnalyzerNameSetContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/RuntimeTargetContractTests.cs" Link="RuntimeTargetContractTests.cs" />
   </ItemGroup>
 </Project>

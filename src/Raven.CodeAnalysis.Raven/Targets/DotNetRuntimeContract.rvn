@@ -1,0 +1,44 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Metadata.*
+
+internal partial class DotNetRuntimeContract(options: CompilationOptions): CliRuntimeContract(options) {
+    protected override val ArraySliceMethodName: string => "GetSubArray"
+
+    // Controlled callers still use the historical probe-core trigger without
+    // selecting NeoCLR. Preserve that transport ABI without enabling native Self.
+    internal  override val TupleTypeName: string => (if NeoClrCliCompatibility.UsesLegacyContract(Options) {
+        "System.Tuple"
+    } else {
+        "System.ValueTuple"
+    }
+    )
+
+    internal override val AsyncStateMachineTypeName: string => (if NeoClrCliCompatibility.UsesLegacyContract(Options) {
+        "System.Runtime.CompilerServices.AsyncStateMachine"
+    } else {
+        base.AsyncStateMachineTypeName
+    }
+    )
+
+    internal override val UnionInterfaceTypeName: string => (if NeoClrCliCompatibility.UsesLegacyContract(Options) {
+        "System.Runtime.CompilerServices.UnionValue"
+    } else {
+        base.UnionInterfaceTypeName
+    }
+    )
+
+    internal override val UsesInhabitedDelegateResults: bool => NeoClrCliCompatibility.UsesLegacyContract(Options)
+
+    internal override val HasNativeSelfContract: bool => false
+
+    protected override func GetPlatformConfigurationError() -> string? => (if Options.RuntimeSelfTypeContract is not null {
+        "native Self requires TargetPlatform.NeoCLR; it is not supported by the .NET target"
+    } else {
+        null
+    }
+    )
+}

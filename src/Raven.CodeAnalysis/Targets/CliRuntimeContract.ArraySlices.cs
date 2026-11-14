@@ -13,7 +13,7 @@ internal abstract partial class CliRuntimeContract
     // Resolve runtime representation only. Range syntax, conversions, rank checks
     // and source diagnostics remain with the binder. Do not cache snapshot symbols.
     internal MethodSymbol? ResolveArraySliceMethod(
-        Compilation compilation, ArrayTypeSymbol arrayType, TypeSymbol rangeType)
+        RuntimeContractServices compilation, ArrayTypeSymbol arrayType, TypeSymbol rangeType)
     {
         var runtimeHelpers = compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.RuntimeHelpers");
         if (runtimeHelpers is null || runtimeHelpers.TypeKind == TypeKind.Error || rangeType.TypeKind == TypeKind.Error)

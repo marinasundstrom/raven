@@ -1,0 +1,52 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Metadata.*
+
+internal partial class DotNetRuntimeContract {
+    internal override func ResolveStringSliceMembers(compilation: RuntimeContractServices, rangeType: TypeSymbol) -> RuntimeRangeSliceMembers? => ResolveRangeSliceMembers(compilation, compilation.GetSpecialType(SpecialType.System_String), rangeType, "Substring")
+
+    internal override func ResolveSpanSliceMembers(compilation: RuntimeContractServices, receiverType: TypeSymbol, rangeType: TypeSymbol) -> RuntimeRangeSliceMembers? {
+        if receiverType is not NamedTypeSymbol { Arity: 1 } named {
+            return null
+        }
+        let definition = named.OriginalDefinition ?? named
+        let metadataName = definition.ToFullyQualifiedMetadataName()
+        if metadataName is not("System.Span`1" or "System.ReadOnlySpan`1") || !SymbolEqualityComparer.Default.Equals(definition, compilation.GetTypeByMetadataName(metadataName)) {
+            return null
+        }
+        return ResolveRangeSliceMembers(compilation, receiverType, rangeType, "Slice")
+    }
+
+    private static func ResolveRangeSliceMembers(compilation: RuntimeContractServices, receiverType: TypeSymbol, rangeType: TypeSymbol, sliceMethodName: string) -> RuntimeRangeSliceMembers? {
+        let intType = compilation.GetSpecialType(SpecialType.System_Int32)
+        func IsInt(type: TypeSymbol) -> bool => SymbolEqualityComparer.Default.Equals(type, intType)
+        func IsPublicInstance(method: MethodSymbol) -> bool => !method.IsStatic && method.DeclaredAccessibility == Accessibility.Public && !method.IsGenericMethod
+        let getLength = receiverType.GetMembers("Length").OfType<PropertySymbol>().FirstOrDefault(func(property) => IsInt(property.Type) && property.Parameters.Length == 0)?.GetMethod
+        let offsets = rangeType.GetMembers("GetOffsetAndLength").OfType<MethodSymbol>().FirstOrDefault(func(method) => IsPublicInstance(method) && method.Parameters.Length == 1 && IsInt(method.Parameters[0].Type))
+        let slice = receiverType.GetMembers(sliceMethodName).OfType<MethodSymbol>().FirstOrDefault(func(method) => IsPublicInstance(method) && method.Parameters.Length == 2 && method.Parameters.All(func(parameter) => IsInt(parameter.Type)) && SymbolEqualityComparer.Default.Equals(method.ReturnType, receiverType))
+        let offset = offsets?.ReturnType.GetMembers("Item1").OfType<FieldSymbol>().FirstOrDefault(func(@field) => !@field.IsStatic && @field.DeclaredAccessibility == Accessibility.Public && IsInt(@field.Type))
+        let length = offsets?.ReturnType.GetMembers("Item2").OfType<FieldSymbol>().FirstOrDefault(func(@field) => !@field.IsStatic && @field.DeclaredAccessibility == Accessibility.Public && IsInt(@field.Type))
+        let lengthGetter: MethodSymbol = getLength else {
+            return null
+        }
+        if !IsPublicInstance(lengthGetter) {
+            return null
+        }
+        let offsetsMethod: MethodSymbol = offsets else {
+            return null
+        }
+        let sliceMethod: MethodSymbol = slice else {
+            return null
+        }
+        let offsetField: FieldSymbol = offset else {
+            return null
+        }
+        let lengthField: FieldSymbol = length else {
+            return null
+        }
+        return RuntimeRangeSliceMembers(lengthGetter, offsetsMethod, offsetField, lengthField, sliceMethod)
+    }
+}

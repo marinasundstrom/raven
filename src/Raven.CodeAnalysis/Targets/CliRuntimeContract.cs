@@ -84,7 +84,7 @@ internal abstract partial class CliRuntimeContract(CompilationOptions options)
         return null;
     }
 
-    internal string? GetResolvedConfigurationError(Compilation compilation, string? metadataCoreName)
+    internal string? GetResolvedConfigurationError(RuntimeContractServices compilation, string? metadataCoreName)
     {
         if (GetConfigurationError() is { } error)
             return error;

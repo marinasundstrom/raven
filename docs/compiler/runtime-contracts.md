@@ -6143,3 +6143,22 @@ TargetPlatform and TargetDiagnostics are also ported with stable values and
 RAVT003/RAVT005/RAVT006/RAVT007 identities. Shared diagnostic contracts do not imply
 execution on both runtimes. The concrete generator and Compilation adapter remain
 C# dependencies until their own ports are complete.
+
+
+## Runtime-contract semantic services during compiler porting
+
+`RuntimeContractServices` is an internal semantic input boundary for
+`CliRuntimeContract`, `DotNetRuntimeContract` and `NeoClrCliRuntimeContract`.
+It extends the existing intrinsic-type services with selected assembly/namespace
+facts, metadata-name lookup, source Object validation, native Self selection and
+explicit source-declaration completion. Compilation implements the boundary and
+continues to own those operations. The contracts retain configuration validation,
+special-type names, capabilities, normalization and slice/introspection member
+selection; they do not retain symbols across compilation snapshots.
+
+The C# and Raven target implementations use the same boundary. This does not
+change public compiler APIs or select a different host/backend. .NET remains the
+default. The legacy CLI profile and explicit neoCLR policy remain identifiable in
+separate classes, including the distinction between runtime representation and
+language availability. RuntimeRangeSliceMembers remains an immutable value record
+of selected methods/fields; moving it to its own file does not change its meaning.

@@ -6,7 +6,7 @@ internal sealed record RuntimeTypeOfBinding(TypeSymbol Type, MethodSymbol Curren
 
 internal abstract partial class CliRuntimeContract
 {
-    internal RuntimeTypeOfBinding? ResolveTypeOf(Compilation compilation)
+    internal RuntimeTypeOfBinding? ResolveTypeOf(RuntimeContractServices compilation)
     {
         if (Options.RuntimeTypeOfContract is not { } contract
             || string.IsNullOrWhiteSpace(contract.AssemblyName)
@@ -42,7 +42,7 @@ internal abstract partial class CliRuntimeContract
     }
     // Optional neoCLR capability of the explicitly selected introspection context.
     // Ordinary .NET function/delegate semantics do not acquire this member.
-    internal RuntimeTypeOfBinding? ResolveFunctionInfo(Compilation compilation)
+    internal RuntimeTypeOfBinding? ResolveFunctionInfo(RuntimeContractServices compilation)
     {
         if (!UsesStructuralFunctions || ResolveTypeOf(compilation) is not { } typeOf)
             return null;

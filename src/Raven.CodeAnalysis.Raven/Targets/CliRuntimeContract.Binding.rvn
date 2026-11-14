@@ -1,0 +1,42 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Metadata.*
+
+internal abstract partial class CliRuntimeContract {
+// Language availability is separate from runtime representation. Defaults
+    // preserve .NET; concrete targets opt into exclusive language capabilities.
+
+    internal  virtual func SupportsCovariantMethodReturns(compilation: RuntimeContractServices) -> bool => compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.RuntimeFeature")?.GetMembers("CovariantReturnsOfClasses").Any() == true && compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.PreserveBaseOverridesAttribute")?.Constructors.Any(func(method) => !method.IsStatic && method.Parameters.IsEmpty) == true
+
+    internal virtual val SupportsFunctionTypeMethods: bool => false
+
+    internal virtual val SupportsFunctionReturnTypeProjection: bool => false
+
+    internal virtual val SupportsIntersectionTypes: bool => false
+
+    internal virtual val SupportsCharKeyword: bool => true
+
+    protected virtual val CharacterMetadataName: string => "System.Char"
+
+    // The binder owns lookup, failures and diagnostics. Target normalization
+    // receives only successful semantic results, never syntax or binder state.
+
+    internal  virtual func NormalizeResolvedType(compilation: RuntimeContractServices, type: TypeSymbol, definition: NamedTypeSymbol?) -> (Type: TypeSymbol, Definition: NamedTypeSymbol?) {
+        var normalizedType = type
+        if normalizedType.SpecialType == SpecialType.System_Void && Options.RuntimeUnitContract is { MapClrVoidToUnit: true } {
+            normalizedType = compilation.GetSpecialType(SpecialType.System_Unit)
+        }
+        return (normalizedType, definition)
+    }
+
+    internal virtual func GetNullableValueMemberLookupType(compilation: RuntimeContractServices, type: TypeSymbol, memberName: string) -> NamedTypeSymbol? => null
+
+    internal virtual func GetPointerElementType(compilation: RuntimeContractServices, type: TypeSymbol) -> TypeSymbol => type
+
+    // Source declaration shells have already been established by the binder.
+
+    internal  virtual func GetSourceMemberLookupType(compilation: RuntimeContractServices, type: NamedTypeSymbol) -> NamedTypeSymbol? => type
+}

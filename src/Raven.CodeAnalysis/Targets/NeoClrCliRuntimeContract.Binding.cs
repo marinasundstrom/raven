@@ -9,7 +9,7 @@ internal sealed partial class NeoClrCliRuntimeContract
     protected override string CharacterMetadataName => "System.Character";
 
     internal override (TypeSymbol Type, NamedTypeSymbol? Definition) NormalizeResolvedType(
-        Compilation compilation, TypeSymbol type, NamedTypeSymbol? definition)
+        RuntimeContractServices compilation, TypeSymbol type, NamedTypeSymbol? definition)
     {
         // Namespace spelling must select the explicitly owned Object, even when
         // namespace lookup encounters the bootstrap declaration first.
@@ -50,7 +50,7 @@ internal sealed partial class NeoClrCliRuntimeContract
         return base.NormalizeResolvedType(compilation, type, definition);
     }
 
-    internal override TypeSymbol GetPointerElementType(Compilation compilation, TypeSymbol type)
+    internal override TypeSymbol GetPointerElementType(RuntimeContractServices compilation, TypeSymbol type)
     {
         // Existing CLI bridge rule: a pointer to the selected Void unit is PTR
         // VOID, not a pointer to its nominal storage carrier.
@@ -61,7 +61,7 @@ internal sealed partial class NeoClrCliRuntimeContract
         return type;
     }
 
-    internal override NamedTypeSymbol? GetSourceMemberLookupType(Compilation compilation, NamedTypeSymbol type)
+    internal override NamedTypeSymbol? GetSourceMemberLookupType(RuntimeContractServices compilation, NamedTypeSymbol type)
     {
         if (Options.MetadataImportOptions?.SourcePrimitiveTypes.Contains(type.SpecialType) != true)
             return type;

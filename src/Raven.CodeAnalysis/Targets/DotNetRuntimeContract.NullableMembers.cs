@@ -4,7 +4,7 @@ namespace Raven.CodeAnalysis.Targets;
 
 internal sealed partial class DotNetRuntimeContract
 {
-    internal override NamedTypeSymbol? GetNullableValueMemberLookupType(Compilation compilation, TypeSymbol type, string memberName)
+    internal override NamedTypeSymbol? GetNullableValueMemberLookupType(RuntimeContractServices compilation, TypeSymbol type, string memberName)
     {
         if (type is not NullableTypeSymbol
             {

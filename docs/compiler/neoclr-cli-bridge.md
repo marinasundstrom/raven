@@ -19499,3 +19499,26 @@ resolved static member. Existing CLI/native losses and replacement requirements
 are unchanged. Validation includes neoCLR semantic queries using host references
 and profile/failure-policy contracts in the 130-case Raven component run; actual
 native execution is not claimed. See the compilation-options port-progress entry.
+
+
+## Ported CLI target policies and semantic services
+
+CliRuntimeContract and its .NET/neoCLR implementations are now translated to Raven
+against RuntimeContractServices. Compilation continues to own semantic symbols,
+lookup and source completion; policies retain the same configuration diagnostics
+and mapping choices. Legacy probe-core detection remains separate from explicit
+neoCLR feature availability. The fault helper shares the compatibility core-name
+constant. No symbols are retained across compilation snapshots by these policies.
+
+The port preserves the temporary CLI representations: native Void-unit pointers
+map to CLI void pointers, neoCLR array slicing requires the selected ref-like Slice
+shape, native function/tuple/composition capabilities remain target-selected, and
+native string/span slicing does not silently borrow .NET helpers. Existing native
+metadata/codegen replacements and bridge restrictions remain unchanged. Moving
+policy to Raven does not complete any native runtime capability.
+
+Evidence: 28 new shared policy contracts run against C# and emitted Raven (158
+component cases total), plus C# configuration, nullable/source-root/failure/Self and
+runtime regression coverage. Tests execute on a modern .NET compiler host; no
+native neoCLR execution is claimed. The parser gap exposed by qualified negative
+property patterns is shared and fixed in both source parsers separately.

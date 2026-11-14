@@ -29,6 +29,14 @@ scope. Record the behavior, mutation, concurrency or invalidation checks that ma
 the change safe. Prefer local reuse before extending cache lifetime; keep equivalent
 C# and Raven implementations aligned while both are maintained.
 
+- `CliRuntimeContract.ResolveTypeOf` / `ResolveFunctionInfo` and .NET slice member
+  selection: measure repeated configuration/emission calls and member enumeration
+  before sharing resolved descriptors. Candidate descriptors contain snapshot-owned
+  symbols and can depend on source completion; a cache must not live on a reused
+  target contract or hide later declarations. Local uniqueness scans may avoid
+  temporary arrays, but preserve ambiguity rejection and query/evaluation order.
+  No hot-path frequency or allocation reduction has been measured for this port.
+
 - `BlockBinder.TryBindSameNamedStaticDataReceiver`: profile type-name lookup on
   ordinary member receivers now that collision handling also covers static fields
   and properties. Any shortcut must preserve aliases, keyword type names, generic
