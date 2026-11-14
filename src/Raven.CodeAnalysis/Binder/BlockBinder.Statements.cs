@@ -2186,7 +2186,7 @@ partial class BlockBinder
                     {
                         expr = BindLambdaToDelegateIfNeeded(expr, targetType);
 
-                        if (!IsAssignable(targetType, expr.Type, out var conversion))
+                        if (!IsAssignable(targetType, expr, out var conversion))
                         {
                             ReportCannotConvertExpressionToType(expr, targetType, expressionSyntax!.GetLocation());
                         }
@@ -2231,7 +2231,7 @@ partial class BlockBinder
             {
                 expr = BindLambdaToDelegateIfNeeded(expr, propertyType);
 
-                if (!IsAssignable(propertyType, expr.Type, out var conversion))
+                if (!IsAssignable(propertyType, expr, out var conversion))
                 {
                     ReportCannotConvertExpressionToType(expr, propertyType, expressionSyntax!.GetLocation());
                 }

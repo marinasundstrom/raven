@@ -17985,7 +17985,7 @@ partial class BlockBinder : Binder
 
                         returnTargetType = targetType;
 
-                        if (!expressionBinder.IsAssignable(targetType, converted.Type, out var conversion))
+                        if (!expressionBinder.IsAssignable(targetType, converted, out var conversion))
                         {
                             expressionBinder.ReportCannotConvertExpressionToType(
                                 converted,

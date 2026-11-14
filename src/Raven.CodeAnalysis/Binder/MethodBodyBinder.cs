@@ -109,7 +109,7 @@ class MethodBodyBinder : BlockBinder
                 !targetType.ContainsErrorType() &&
                 !sourceType.ContainsErrorType())
             {
-                if (!IsAssignable(targetType, sourceType, out var conversion))
+                if (!IsAssignable(targetType, convertedExpression, out var conversion))
                 {
                     ReportCannotConvertFromTypeToType(
                         sourceType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
@@ -164,7 +164,7 @@ class MethodBodyBinder : BlockBinder
                 exprStmt.Expression.Type is TypeSymbol t &&
                 !_methodSymbol.ReturnType.ContainsErrorType() &&
                 !t.ContainsErrorType() &&
-                !IsAssignable(GetTrailingExpressionTargetType(_methodSymbol), t, out _))
+                !IsAssignable(GetTrailingExpressionTargetType(_methodSymbol), exprStmt.Expression, out _))
             {
                 var exprLocation = bodySyntax switch
                 {

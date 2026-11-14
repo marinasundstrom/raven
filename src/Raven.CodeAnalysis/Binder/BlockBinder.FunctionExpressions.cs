@@ -1075,7 +1075,7 @@ partial class BlockBinder
             var expression = boundReturns.Expressions[index];
             var expressionSyntax = syntaxReturns[index].Expression!;
             if (!ShouldAttemptConversion(expression) ||
-                IsAssignable(expectedReturnType, expression.Type, out _))
+                IsAssignable(expectedReturnType, expression, out _))
             {
                 continue;
             }

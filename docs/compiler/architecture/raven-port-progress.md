@@ -11,6 +11,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reflection loader in progress: constant return conversion
+
+Reduce the loader's `byte` return diagnostic to integer constants in return
+positions. Both target selections incorrectly rejected 0 and 255; use the existing
+expression-aware conversion classifier instead of type-only assignment checks in
+return binding, method/local expression bodies, trailing-expression validation and
+lambda return diagnostics. Preserve out-of-range and nonconstant rejection.
+The expression classifier already has matching C#/Raven implementations; the
+affected BlockBinder/MethodBodyBinder sources have not yet been ported.
+
+Validation: 16 constant-argument baseline cases; four reduced failures before
+fixing; 92 adjacent return/lambda/async/conversion cases and a final 34-case focused
+run pass, including folded constants, nonconstant controls and .NET runtime/metadata
+coverage. All 4,131 C# parity cases pass. Both core framework builds and exact-file
+formatting pass. neoCLR coverage checks diagnostics, not native execution. Evidence:
+/tmp/raven-byte-return-*.log. Commit this stabilization separately; the loader's
+next component compile uses the corrected binder and remains pending.
+
 ## Reflection loader in progress: composite array allocation
 
 The loader translation is in progress against ReflectionTypeServices, with eight

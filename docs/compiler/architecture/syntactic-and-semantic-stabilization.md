@@ -1,5 +1,22 @@
 # Syntactic and semantic stabilization
 
+## Constant conversion in return positions (2026-11-14)
+
+The reflection loader's byte-valued nullable metadata helper exposed rejection of
+`return 0`. Return binding checked the source type alone, losing the constant
+value required for implicit narrowing. Use the existing expression conversion
+classifier for explicit returns, property returns, local expression bodies,
+method expression bodies and lambda return diagnostics. Trailing-expression
+validation uses the same expression-aware rule. The classifier and its Raven port
+already implement the value/range rules; BlockBinder and MethodBodyBinder are not
+yet ported, so there is no duplicate Raven binder implementation to change.
+
+Reduced tests reproduce rejection of 0 and 255 for byte returns under both target
+selections. Preserve rejection of -1 and 256, and validate adjacent callable forms
+and .NET byte return metadata/runtime values. This changes shared binding, not
+neoCLR encoding. Native runtime execution is not claimed. No new syntax, grammar
+production, TextMate scope or language-service node is required.
+
 ## Tuple element array allocation (2026-11-14)
 
 The reflection-loader port allocates `(string?, TypeSymbol)[]` storage. Both

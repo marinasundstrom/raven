@@ -25,6 +25,9 @@ func log(message: string) {
 
 Every returned value must be implicitly convertible to the callable's declared
 return type. Property accessors follow the same rule using the property's type.
+This includes implicit constant conversions: a function returning `byte` may
+return the `int` constant `255`, but cannot implicitly return `256`, `-1`, or an
+ordinary `int` variable. Expression-bodied callables follow the same rule.
 
 Raven also supports `return` as an abrupt expression. This makes early exit
 available inside `if` and `match` branches, null-coalescing expressions, and

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Apply value-aware constant conversions to return values and expression-bodied
+  methods, accepting in-range integer constants for narrower return types while
+  retaining range checks and rejecting nonconstant narrowing.
+
 - Parse tuple-element array allocations such as `(string?, int)[](count)` as
   type invocations, preserving tuple shape and default-initialized storage.
 
