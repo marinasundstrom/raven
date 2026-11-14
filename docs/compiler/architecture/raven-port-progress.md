@@ -11,6 +11,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Documentation display formatting
+
+Port DocumentationDisplayFormatter over the already ported structure extractors.
+Share the existing C# display tests and extend them for empty input, malformed or
+unrecognized XML fallback, paragraph boundaries, inline references, named-section
+filtering and independently encoded documentation targets/labels. Preserve the
+existing XML and Markdown output paths, xref link option and section ordering.
+
+Use explicit nullable captures and XName.Get in both source versions. Raven uses
+if let for captured XML nodes and nullable strings, and match expressions where
+C# uses switches. The existing imported XAttribute casts now work through the
+previously stabilized shared conversion classifier. The language server's thin
+formatter continues to delegate to this compiler API; no protocol, target policy,
+syntax or highlighting change is introduced by this slice.
+
+Validation: 14-case baseline; compiler build; 3,659 C# parity cases; 12 shared
+display cases against emitted Raven; 52 adjacent documentation cases. Evidence:
+`artifacts/compiler-port/doc-display/logs`. Modern .NET only; no native execution,
+generator changes or RavenDoc generation. Integration 5403077b7 remains live on its
+earlier immutable snapshot. Next: RavenDocumentation's format-neutral model and
+loader, including an explicit review of value equality for the immutable model.
+
 ## Markdown documentation classification
 
 Port DocumentationMarkdownClassifier, DocumentationMarkdownKind and the readonly

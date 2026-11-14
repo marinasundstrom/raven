@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## Documentation display formatting (2026-11-14)
+
+DocumentationDisplayFormatter now has matching C# and Raven implementations for
+Markdown sections, XML rendering/fallback and optional raven-doc links. Explicit
+nullable captures and XName.Get preserve the established interop boundary; this
+slice does not alter target runtime policy. XML, regex and URI escaping remain
+compiler-host APIs for future native hosting. Shared C# tests execute the emitted
+Raven implementation on modern .NET, not native neoCLR.
+
 ## Documentation structure extraction (2026-11-14)
 
 C# and Raven share record-class documentation models and XML/Markdown extraction

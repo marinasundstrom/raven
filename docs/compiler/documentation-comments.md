@@ -27,9 +27,8 @@ The Raven implementation preserves the C# parsing and normalization behavior:
   a list while preserving interior blank lines.
 
 Shared C# tests cover these contracts against both implementations. Existing
-trivia tests also run against the selected syntax implementation. Semantic symbol
-attachment and display-formatting tests remain C# tests until those dependent
-components are ported. This work does not generate RavenDoc output or qualify
+trivia tests also run against the selected syntax implementation. Display-formatting tests now also run against both implementations. Semantic symbol
+attachment still uses the C# compiler until its dependent components are ported. This work does not generate RavenDoc output or qualify
 native neoCLR execution; the values and parsing rules are target-independent.
 
 ## Markdown source classification
@@ -45,3 +44,17 @@ token kinds; no client protocol or TextMate grammar change is required.
 Shared tests exercise LF/CRLF offsets, mismatched fence characters, ordinary trivia,
 incomplete constructs, code/link precedence and classification value semantics.
 They execute on modern .NET, without RavenDoc generation or native neoCLR hosting.
+
+## Display formatting
+
+DocumentationDisplayFormatter has parallel C# and Raven implementations. Markdown
+sections use the shared structure extractor; XML is rendered with its existing
+paragraph, inline-reference and named-section rules. Malformed XML or content with
+no recognized sections falls back to an XML code fence. Empty input returns null.
+The optional link mode preserves labels and independently URI-encodes labels and
+reference targets in raven-doc links. Shared tests check these outputs without
+running RavenDoc or generating a site.
+
+The language server's DocumentationMarkdownFormatter remains a presentation wrapper
+around this API. XML, regex and URI APIs are host dependencies; this port validates
+modern .NET and does not establish native neoCLR hosting.

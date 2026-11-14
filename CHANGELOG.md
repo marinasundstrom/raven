@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port documentation display formatting to Raven, preserving XML fallback,
+  Markdown sections and encoded documentation links under shared C# tests.
+
 - Port Markdown documentation classification to Raven. Fix link-like text inside
   inline code being highlighted as a link, in both implementations.
 

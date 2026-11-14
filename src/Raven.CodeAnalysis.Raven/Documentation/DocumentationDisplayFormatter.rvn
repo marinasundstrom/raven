@@ -1,0 +1,324 @@
+namespace Raven.CodeAnalysis.Documentation
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Text.*
+import System.Text.RegularExpressions.*
+import System.Xml.Linq.*
+
+public static class DocumentationDisplayFormatter {
+    static func FormatForMarkdown(documentation: DocumentationComment?, linkXrefs: bool = false) -> string? {
+        let comment: DocumentationComment = documentation else {
+            return null
+        }
+        if string.IsNullOrWhiteSpace(comment.Content) {
+            return null
+        }
+        return comment.Format match {
+            DocumentationFormat.Markdown => FormatMarkdownForDisplay(comment, linkXrefs)
+            DocumentationFormat.Xml => FormatXmlForMarkdown(comment.Content)
+            _ => comment.Content.Trim()
+        }
+    }
+
+    private static func FormatMarkdownForDisplay(documentation: DocumentationComment, linkXrefs: bool) -> string {
+        let structure = DocumentationStructureExtractor.Extract(documentation)
+        let sections = List<string>()
+        if !string.IsNullOrWhiteSpace(structure.Summary) {
+            sections.Add(RewriteXrefsForDisplay(structure.Summary.Trim(), linkXrefs))
+        }
+        if !string.IsNullOrWhiteSpace(structure.AdditionalBody) {
+            sections.Add(RewriteXrefsForDisplay(structure.AdditionalBody.Trim(), linkXrefs))
+        }
+        AppendEntrySection(sections, "Type Parameters", structure.TypeParameters, includeName: true, linkXrefs)
+        AppendEntrySection(sections, "Parameters", structure.Parameters, includeName: true, linkXrefs)
+        AppendSingleSection(sections, "Returns", structure.Returns, linkXrefs)
+        AppendSingleSection(sections, "Value", structure.Value, linkXrefs)
+        AppendSingleSection(sections, "Remarks", structure.Remarks, linkXrefs)
+        AppendSingleSection(sections, "Example", structure.Example, linkXrefs)
+        AppendEntrySection(sections, "Exceptions", structure.Exceptions, includeName: true, linkXrefs)
+        AppendEntrySection(sections, "See Also", structure.See.Concat(structure.SeeAlso), includeName: true, linkXrefs)
+        AppendSingleSection(sections, "Inherited Documentation", (if structure.InheritDocReference is null {
+            null
+        } else {
+            "xref:${structure.InheritDocReference}"
+        }
+        ), linkXrefs)
+        return string.Join("\n\n", sections.Where(func(s) => !string.IsNullOrWhiteSpace(s)))
+    }
+
+    private static func FormatXmlForMarkdown(content: string) -> string {
+        if !TryRenderXmlDocumentation(content, out let rendered) {
+            return "```xml\n${content.Trim()}\n```"
+        }
+        return rendered
+    }
+
+    private static func TryRenderXmlDocumentation(content: string, out rendered: string) -> bool {
+        rendered = string.Empty
+        try {
+            let document = XDocument.Parse("<doc>${content}</doc>", LoadOptions.PreserveWhitespace)
+            let root: XElement = document.Root else {
+                return false
+            }
+            let sections = List<string>()
+            let summary = GetFirstElementBody(root, "summary")
+            if let summaryText: string = summary {
+                if !string.IsNullOrWhiteSpace(summaryText) {
+                    sections.Add(summaryText)
+                }
+            }
+            AppendNamedSection(root, "remarks", "Remarks", sections)
+            AppendNamedSection(root, "returns", "Returns", sections)
+            AppendNamedSection(root, "value", "Value", sections)
+            AppendNamedSection(root, "example", "Example", sections)
+            let typeParameters = root.Elements(XName.Get("typeparam")).Select(func(element) => {
+                let name = (string?)element.Attribute(XName.Get("name"))
+                let body = RenderBlockContent(element)
+                return if string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(body) {
+                    null
+                } else {
+                    "- `${name}`: ${body}"
+                }
+            }).Where(func(entry) => !string.IsNullOrWhiteSpace(entry)).Cast<string>().ToList()
+            if typeParameters.Count > 0 {
+                sections.Add("**Type Parameters**\n\n${string.Join("\n", typeParameters)}")
+            }
+            let parameters = root.Elements(XName.Get("param")).Select(func(element) => {
+                let name = (string?)element.Attribute(XName.Get("name"))
+                let body = RenderBlockContent(element)
+                return if string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(body) {
+                    null
+                } else {
+                    "- `${name}`: ${body}"
+                }
+            }).Where(func(entry) => !string.IsNullOrWhiteSpace(entry)).Cast<string>().ToList()
+            if parameters.Count > 0 {
+                sections.Add("**Parameters**\n\n${string.Join("\n", parameters)}")
+            }
+            let exceptions = root.Elements(XName.Get("exception")).Select(func(element) => {
+                let cref = RenderCref((string?)element.Attribute(XName.Get("cref")))
+                let body = RenderBlockContent(element)
+                if string.IsNullOrWhiteSpace(cref) && string.IsNullOrWhiteSpace(body) {
+                    return null
+                }
+                return if string.IsNullOrWhiteSpace(body) {
+                    "- ${cref}"
+                } else {
+                    "- ${cref}: ${body}"
+                }
+            }).Where(func(entry) => !string.IsNullOrWhiteSpace(entry)).Cast<string>().ToList()
+            if exceptions.Count > 0 {
+                sections.Add("**Exceptions**\n\n${string.Join("\n", exceptions)}")
+            }
+            if sections.Count == 0 {
+                return false
+            }
+            rendered = string.Join("\n\n", sections)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func AppendNamedSection(root: XElement, elementName: string, heading: string, sections: List<string>) {
+        let body = GetFirstElementBody(root, elementName)
+        if !string.IsNullOrWhiteSpace(body) {
+            sections.Add("**${heading}**\n\n${body}")
+        }
+    }
+
+    private static func GetFirstElementBody(root: XElement, elementName: string) -> string? {
+        let element: XElement = root.Element(XName.Get(elementName)) else {
+            return null
+        }
+        let body = RenderBlockContent(element)
+        return if string.IsNullOrWhiteSpace(body) {
+            null
+        } else {
+            body
+        }
+    }
+
+    private static func RenderBlockContent(element: XElement) -> string {
+        let paragraphs = List<string>()
+        let inlineBuffer = StringBuilder()
+        func FlushInline() {
+            let inline = NormalizeWhitespace(inlineBuffer.ToString())
+            if !string.IsNullOrWhiteSpace(inline) {
+                paragraphs.Add(inline)
+            }
+            inlineBuffer.Clear()
+        }
+        for node in element.Nodes() {
+            if let child: XElement = node {
+                if child.Name.LocalName == "para" {
+                    FlushInline()
+                    let paragraph = RenderBlockContent(child)
+                    if !string.IsNullOrWhiteSpace(paragraph) {
+                        paragraphs.Add(paragraph)
+                    }
+                    continue
+                }
+            }
+            inlineBuffer.Append(RenderInlineNode(node))
+        }
+        FlushInline()
+        return string.Join("\n\n", paragraphs)
+    }
+
+    private static func RenderInlineNode(node: XNode) -> string {
+        return node match {
+            XText text => text.Value
+            XElement element => RenderInlineElement(element)
+            _ => string.Empty
+        }
+    }
+
+    private static func RenderInlineElement(element: XElement) -> string {
+        let body = string.Concat(element.Nodes().Select(RenderInlineNode))
+        return element.Name.LocalName match {
+            "c" => "`${NormalizeWhitespace(body)}`"
+            "code" => "\n```text\n${body.Trim()}\n```\n"
+            "see" => RenderSeeElement(element)
+            "seealso" => RenderSeeElement(element)
+            "paramref" => "`${(string?)element.Attribute(XName.Get("name")) ?? NormalizeWhitespace(body)}`"
+            "typeparamref" => "`${(string?)element.Attribute(XName.Get("name")) ?? NormalizeWhitespace(body)}`"
+            "br" => "\n"
+            _ => body
+        }
+    }
+
+    private static func RenderSeeElement(element: XElement) -> string {
+        let cref = (string?)element.Attribute(XName.Get("cref"))
+        if !string.IsNullOrWhiteSpace(cref) {
+            return RenderCref(cref)
+        }
+        let href = (string?)element.Attribute(XName.Get("href"))
+        let body = NormalizeWhitespace(string.Concat(element.Nodes().Select(RenderInlineNode)))
+        if let target: string = href {
+            if !string.IsNullOrWhiteSpace(target) {
+                return if string.IsNullOrWhiteSpace(body) {
+                    target
+                } else {
+                    "[${body}](${target})"
+                }
+            }
+        }
+        return body
+    }
+
+    private static func RenderCref(cref: string?) -> string {
+        let reference: string = cref else {
+            return string.Empty
+        }
+        if string.IsNullOrWhiteSpace(reference) {
+            return string.Empty
+        }
+        var value = reference.Trim()
+        let colon = value.IndexOf(':')
+        if colon >= 0 && colon < value.Length - 1 {
+            value = value[(colon + 1)..]
+        }
+        return "`${value}`"
+    }
+
+    private static func NormalizeWhitespace(text: string) -> string {
+        return System.Text.RegularExpressions.Regex.Replace(text, "\\s+", " ").Trim()
+    }
+
+    private static func AppendSingleSection(sections: List<string>, heading: string, content: string?, linkXrefs: bool) {
+        let value: string = content else {
+            return
+        }
+        if string.IsNullOrWhiteSpace(value) {
+            return
+        }
+        sections.Add("**${heading}**\n\n${RewriteXrefsForDisplay(value.Trim(), linkXrefs)}")
+    }
+
+    private static func AppendEntrySection(sections: List<string>, heading: string, entries: IEnumerable<DocumentationEntry>, includeName: bool, linkXrefs: bool) {
+        let lines = entries.Select(func(entry) => {
+            let label = if includeName && !string.IsNullOrWhiteSpace(entry.Name) {
+                FormatTagArgument((if entry.Reference is null {
+                    entry.Name!
+                } else {
+                    "xref:${entry.Reference}"
+                }
+                ), linkXrefs, preserveLabel: (if entry.Reference is null {
+                    entry.Name
+                } else {
+                    null
+                }
+                ))
+            } else {
+                null
+            }
+            if string.IsNullOrWhiteSpace(entry.Content) {
+                return if label is null {
+                    null
+                } else {
+                    "- ${label}"
+                }
+            }
+            let content = RewriteXrefsForDisplay(entry.Content.Trim(), linkXrefs)
+            return if label is null {
+                "- ${content}"
+            } else {
+                "- ${label}: ${content}"
+            }
+        }).Where(func(entry) => !string.IsNullOrWhiteSpace(entry)).Cast<string>().ToList()
+        if lines.Count == 0 {
+            return
+        }
+        sections.Add("**${heading}**\n\n${string.Join("\n", lines)}")
+    }
+
+    private static func FormatTagArgument(argument: string, linkXrefs: bool, preserveLabel: string? = null) -> string {
+        if argument.StartsWith("xref:", StringComparison.OrdinalIgnoreCase) {
+            return FormatXrefTarget(argument["xref:".Length..], linkXrefs, preserveLabel)
+        }
+        return "`${argument}`"
+    }
+
+    private static func RewriteXrefsForDisplay(markdown: string, linkXrefs: bool) -> string {
+        if string.IsNullOrWhiteSpace(markdown) {
+            return markdown
+        }
+        let rewrittenLinks = Regex.Replace(markdown, "\\[(?<label>[^\\]]+)\\]\\(xref:(?<target>[^)]+)\\)", func(@match) => {
+            let label = @match.Groups["label"].Value
+            let target = @match.Groups["target"].Value
+            return if linkXrefs {
+                "[${label}](${CreateDocumentationUri(target, label)})"
+            } else {
+                "`${label}`"
+            }
+        })
+        return Regex.Replace(rewrittenLinks, "(?<!\\()xref:(?<target>[A-Z]:[^\\s)]+)", func(@match) => FormatXrefTarget(@match.Groups["target"].Value, linkXrefs))
+    }
+
+    private static func FormatXrefTarget(target: string, linkXrefs: bool, preserveLabel: string? = null) -> string {
+        var value = target.Trim()
+        let colon = value.IndexOf(':')
+        if colon >= 0 && colon < value.Length - 1 {
+            value = value[(colon + 1)..]
+        }
+        if let label: string = preserveLabel {
+            if !string.IsNullOrWhiteSpace(label) {
+                value = label
+            }
+        }
+        return if linkXrefs {
+            "[${value}](${CreateDocumentationUri(target.Trim(), value)})"
+        } else {
+            "`${value}`"
+        }
+    }
+
+    private static func CreateDocumentationUri(target: string, label: string) -> string {
+        let encodedTarget = Uri.EscapeDataString(target)
+        let encodedLabel = Uri.EscapeDataString(label)
+        return "raven-doc:///xref.md?target=${encodedTarget}&label=${encodedLabel}"
+    }
+}
