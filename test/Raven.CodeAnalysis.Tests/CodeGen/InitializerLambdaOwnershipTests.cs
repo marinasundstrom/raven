@@ -6,6 +6,29 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 [Trait("Target", "DotNet")]
 public sealed class InitializerLambdaOwnershipTests : CompilationTestBase
 {
+    [Fact]
+    public void SeparateInitializerLambdasKeepTheirOwnBodies()
+    {
+        var (compilation, _) = CreateCompilation("""
+            import System.*
+            class Box(value: int) {
+                val First: Func<int> { get; } = () => value
+                val Other: Func<int> { get; } = () => value + 1
+            }
+            public class Runner {
+                static func Run() -> int {
+                    let box = Box(42)
+                    return box.First() + box.Other()
+                }
+            }
+            """);
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        Assert.Equal(85, loaded.Assembly.GetType("Runner")!.GetMethod("Run")!.Invoke(null, null));
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]

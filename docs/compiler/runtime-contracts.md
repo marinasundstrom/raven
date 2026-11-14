@@ -1,5 +1,15 @@
 # Runtime Contracts
 
+## Initializer lambda identity (2026-11-14)
+
+SourceLambdaSymbol's C# and Raven implementations assign distinct ordinals across
+the owner's declarations, using tree identity to distinguish equal source offsets
+in different partial files. Generated closure names consequently distinguish
+separate initializer bodies. This corrects compiler-internal identity without
+changing source syntax, delegate contracts or member accessibility. Shared symbol
+contracts exercise both implementations; observable runtime checks use modern .NET.
+No native neoCLR execution is claimed.
+
 ## Initializer lambda lexical ownership (2026-11-14)
 
 Lambdas bound directly within a type initializer now retain that type as their

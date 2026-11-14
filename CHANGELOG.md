@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fix initializer lambdas sharing a generated identity and executing the wrong
+  callback body; apply declaration-aware naming in both C# and Raven implementations.
+
 - Fix initializer lambdas losing their lexical containing type, causing private
   primary-parameter captures to fail at runtime or use the wrong generic context.
 

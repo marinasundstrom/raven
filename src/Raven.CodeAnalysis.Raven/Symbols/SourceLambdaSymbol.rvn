@@ -247,25 +247,26 @@ internal partial class SourceLambdaSymbol : SourceSymbol, LambdaSymbol {
         if sourceLocations.Length == 0 {
             return 0
         }
-        let first: Location = sourceLocations[0]else {
+        let first: Location = sourceLocations[0] else {
             return 0
         }
         if first.SourceSpan.Start < 0 {
             return 0
         }
         let targetStart = first.SourceSpan.Start
-        let method: MethodSymbol = containingSymbol else {
-            return 0
-        }
-        for syntaxRef in method.DeclaringSyntaxReferences {
+        var ordinalBase = 0
+        for syntaxRef in containingSymbol.DeclaringSyntaxReferences {
             let root: SyntaxNode = syntaxRef.GetSyntax() else {
                 continue
             }
             let starts = root.DescendantNodesAndSelf().Where(func(node) => node is FunctionExpressionSyntax).Select(func(lambda) => lambda.Span.Start).Distinct().OrderBy(func(start) => start).ToArray()
-            let index = Array.IndexOf(starts, targetStart)
-            if index >= 0 {
-                return index
+            if ReferenceEquals(root.SyntaxTree, first.SourceTree) {
+                let index = Array.IndexOf(starts, targetStart)
+                if index >= 0 {
+                    return ordinalBase + index
+                }
             }
+            ordinalBase += starts.Length
         }
         return 0
     }

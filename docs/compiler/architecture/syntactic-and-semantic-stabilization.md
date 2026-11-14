@@ -1,5 +1,21 @@
 # Syntactic and semantic stabilization
 
+## Distinct initializer lambda ordinals (2026-11-14)
+
+After correcting lexical ownership, both lazy-cache initializer callbacks executed
+the first callback body. SourceLambdaSymbol only enumerated method-owned lambda
+locations and assigned ordinal zero to every type initializer. C# and Raven now
+enumerate the owning symbol's declaration references, accumulating offsets across
+declarations and matching source-tree identity as well as source position. This
+keeps separate initializer bodies distinct, including equal offsets in different
+partial files. Existing method/nested-lambda naming conventions are retained.
+
+Validation: 17-case symbol baseline; two shared name regressions fail before the
+fix; 12 symbol cases pass against emitted Raven; 112 focused compiler cases pass,
+including runtime separation of two initializer bodies. All six original Raven
+cache contracts now pass. Evidence: `artifacts/compiler-port/initializer-names/logs`
+and `artifacts/compiler-port/doc-entry-cache/logs`.
+
 ## Lexical ownership of initializer lambdas (2026-11-14)
 
 Porting the lazy documentation cache exposed FieldAccessException when its factory

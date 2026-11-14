@@ -236,10 +236,8 @@ internal sealed partial class SourceLambdaSymbol : SourceSymbol, LambdaSymbol
         }
 
         var targetStart = first.SourceSpan.Start;
-        if (containingSymbol is not MethodSymbol method)
-            return 0;
-
-        foreach (var syntaxRef in method.DeclaringSyntaxReferences)
+        var ordinalBase = 0;
+        foreach (var syntaxRef in containingSymbol.DeclaringSyntaxReferences)
         {
             if (syntaxRef.GetSyntax() is not SyntaxNode root)
                 continue;
@@ -252,9 +250,14 @@ internal sealed partial class SourceLambdaSymbol : SourceSymbol, LambdaSymbol
                 .OrderBy(static start => start)
                 .ToArray();
 
-            var index = Array.IndexOf(starts, targetStart);
-            if (index >= 0)
-                return index;
+            if (ReferenceEquals(root.SyntaxTree, first.SourceTree))
+            {
+                var index = Array.IndexOf(starts, targetStart);
+                if (index >= 0)
+                    return ordinalBase + index;
+            }
+
+            ordinalBase += starts.Length;
         }
 
         return 0;

@@ -1,5 +1,14 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## Initializer lambda identity (2026-11-14)
+
+The shared C# and Raven symbol implementations now distinguish initializer lambdas
+by declaration order and source tree, including partial declarations. The CLI
+backend uses these identities for separate closure carriers and callback bodies.
+Native closure metadata/codegen must preserve distinct lambda identities too;
+this fix introduces no new CLI encoding or permanent native restriction. Evidence
+covers shared symbols and modern .NET execution, not native neoCLR execution.
+
 ## Initializer closure lexical ownership (2026-11-14)
 
 Shared lambda binding now preserves a type initializer's lexical owner rather than
