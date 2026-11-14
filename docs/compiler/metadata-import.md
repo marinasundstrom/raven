@@ -1614,3 +1614,11 @@ identity is read once per classification; no new cross-symbol cache is introduce
 Indexer arguments must produce values even when an enclosing assignment discards
 its result. The CLI emitter preserves block-expression results for ordinary setters
 and by-ref getters such as Span<T>.Item, including side effects in argument order.
+
+### Union import helper parity
+
+UnionFacts and UnionFieldUtilities are maintained in C# and Raven. They retain
+ordinal legacy/separated case-name interpretation, backing-field normalization and
+public static provider factory validation. UnionCompanionSymbol remains the small
+metadata-independent association contract. This component port does not establish
+that the full Raven PE union importer or native neoCLR metadata loader is complete.

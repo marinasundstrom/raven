@@ -11,6 +11,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Union import helpers
+
+Port UnionFacts, UnionFieldUtilities and UnionCompanionSymbol as prerequisites for
+the connected PE named-type/union importer. Preserve ordinal metadata-name and
+backing-field recognition, legacy case-name compatibility, provider/factory shape
+checks and standard-carrier-only widening. Use Raven's existing postfix increment
+syntax directly for the span normalization loop; keep the stack allocation and
+slicing behavior recognizable against C#.
+
+Shared tests initially exposed InvalidProgramException in six normalization/payload
+cases. The CLI indexer argument fix in 19447804c addresses the underlying discarded
+value context; a reduced block-expression argument regression covers that failure.
+The direct postfix form also failed before the emitter fix and passes afterward.
+
+Validation: targeted compiler build; 4,060 C# parity cases and 29 shared contracts
+against emitted Raven pass. The adjacent indexer fix passed 230 runtime cases after
+219 baseline cases. Exact C# test whitespace formatting and Raven layout review are
+complete. Evidence: artifacts/compiler-port/union-import-facts and
+/tmp/raven-union-import-facts-*; no documentation generation. These shared contracts
+run on modern .NET, not native neoCLR. The full named-type importer remains in progress;
+its field tuple-assignment gap is reduced but not fixed by this slice.
+
 ## Named-type provider and special-type classification
 
 Introduce ReflectionNamedTypeProvider in C# and Raven, separating named-type

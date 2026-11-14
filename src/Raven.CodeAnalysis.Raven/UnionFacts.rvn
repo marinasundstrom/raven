@@ -1,0 +1,90 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Globalization.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static partial class UnionFacts {
+    static func GetMemberProvider(type: NamedTypeSymbol) -> NamedTypeSymbol? => type.GetMembers("IUnionMembers").OfType<NamedTypeSymbol>().FirstOrDefault(func(member) => member.TypeKind == TypeKind.Interface && member.DeclaredAccessibility == Accessibility.Public && member.Arity == 0)
+
+    static func GetProviderFactories(type: NamedTypeSymbol) -> ImmutableArray<MethodSymbol> => GetMemberProvider(type)?.GetMembers("Create").OfType<MethodSymbol>().Where(func(method) => method.IsStatic && method.DeclaredAccessibility == Accessibility.Public && method.TypeParameters.IsDefaultOrEmpty && method.Parameters.Length == 1 && method.Parameters[0].RefKind is RefKind.None or RefKind.In && SymbolEqualityComparer.Default.Equals(method.ReturnType, type)).ToImmutableArray() ?? ImmutableArray<MethodSymbol>.Empty
+
+    // Only the standard ad-hoc carrier has structural alternative-set conversion.
+    // Named user unions retain their declared identity.
+    static func IsStandardCarrierWidening(source: TypeSymbol, destination: TypeSymbol) -> bool => source is NamedTypeSymbol from && destination is NamedTypeSymbol to && IsStandardCarrier(from) && IsStandardCarrier(to) && from.TypeArguments.All(func(part) => to.TypeArguments.Any(func(candidate) => SymbolEqualityComparer.Default.Equals(part, candidate)))
+
+    private static func IsStandardCarrier(type: NamedTypeSymbol) -> bool => type.IsValueType && type.Arity is >= 2 and <= 5 && type.Name == "Union" && type.ContainingNamespace?.ToDisplayString() == "System" && type.TryGetUnion() is not null
+
+    private const CaseMetadataSeparator: char = '_'
+
+    static func IsUnionType(type: TypeSymbol?) -> bool {
+        return type?.IsUnion == true
+    }
+
+    static func IsUnionCaseType(type: TypeSymbol?) -> bool {
+        return type?.IsUnionCase == true
+    }
+
+    static func TryGetCaseUnionType(caseType: TypeSymbol?, out unionType: TypeSymbol?) -> bool {
+        unionType = caseType?.UnderlyingUnionType
+        return unionType is not null
+    }
+
+    static func UsesCarrierRepresentation(type: TypeSymbol?) -> bool {
+        let named = type?.GetNonNullableType() as NamedTypeSymbol
+        let @union = named?.TryGetUnion()
+        return named is not null && @union is not null
+    }
+
+    static func GetCasePropertyName(parameterName: string) -> string {
+        if string.IsNullOrEmpty(parameterName) {
+            return parameterName
+        }
+        if char.IsUpper(parameterName[0]) {
+            return parameterName
+        }
+        let buffer: Span<char> = stackalloc char[parameterName.Length]
+        parameterName.AsSpan().CopyTo(buffer)
+        buffer[0] = char.ToUpperInvariant(buffer[0])
+        return string(buffer)
+    }
+
+    static func GetCaseParameterName(declaredName: string, ordinal: int, parameterCount: int) -> string {
+        if !string.IsNullOrEmpty(declaredName) {
+            return declaredName
+        }
+        if parameterCount == 1 {
+            return "value"
+        }
+        return "item" + (ordinal + 1).ToString(CultureInfo.InvariantCulture)
+    }
+
+    static func GetCaseMetadataBaseName(unionName: string, caseName: string) -> string => "${unionName}${CaseMetadataSeparator}${caseName}"
+
+    static func TryGetLogicalCaseNameFromMetadata(unionName: string, metadataCaseName: string, out logicalCaseName: string) -> bool {
+        let separatedPrefix = unionName + CaseMetadataSeparator
+        if metadataCaseName.StartsWith(separatedPrefix, StringComparison.Ordinal) && metadataCaseName.Length > separatedPrefix.Length {
+            logicalCaseName = StripGenericArity(metadataCaseName.Substring(separatedPrefix.Length))
+            return true
+        }
+
+        // Compatibility: support historical metadata names without a separator.
+        if metadataCaseName.StartsWith(unionName, StringComparison.Ordinal) && metadataCaseName.Length > unionName.Length {
+            logicalCaseName = StripGenericArity(metadataCaseName.Substring(unionName.Length))
+            return true
+        }
+        logicalCaseName = StripGenericArity(metadataCaseName)
+        return false
+    }
+
+    private static func StripGenericArity(metadataName: string) -> string {
+        let arityIndex = metadataName.IndexOf('`', StringComparison.Ordinal)
+        return if arityIndex >= 0 {
+            metadataName[..arityIndex]
+        } else {
+            metadataName
+        }
+    }
+}

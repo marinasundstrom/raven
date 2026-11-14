@@ -22,6 +22,13 @@ mechanically to every conditional or pattern.
 
 ## Performance candidates to profile
 
+- `UnionFieldUtilities.TryGetPayloadField`: a failed case-specific lookup scans
+  members again for the first payload field and normalizes names again. Consider
+  retaining the first fallback in one scan. Preserve case-specific precedence,
+  first-field fallback ordering and lazy member completion; add lookup-count
+  coverage before changing the shared C# and Raven implementations. Also measure
+  long metadata names before selecting a bounded stack-allocation strategy.
+
 - `PENamedTypeSymbol.SpecialType`: profile repeated provider classification before
   caching its result per symbol. Preserve target/import options, metadata load-context
   lifetime, exception behavior and the distinction between an uncached value and

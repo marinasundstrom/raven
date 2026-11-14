@@ -1,0 +1,50 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class UnionFieldUtilities {
+    internal const TagFieldName: string = "<Tag>"
+
+    internal const TagFieldOffset: int = 0
+
+    internal const PayloadFieldOffset: int = 8
+
+    internal static func GetPayloadFieldName(caseName: string) -> string => "<${caseName}Payload>"
+
+    internal static func IsTagFieldName(name: string) -> bool => string.Equals(NormalizeFieldName(name), "Tag", StringComparison.Ordinal)
+
+    internal static func IsPayloadFieldName(name: string) -> bool {
+        let normalized = NormalizeFieldName(name)
+        return normalized.EndsWith("Payload", StringComparison.Ordinal)
+    }
+
+    internal static func TryGetPayloadField(unionType: NamedTypeSymbol, caseSymbol: UnionCaseTypeSymbol) -> FieldSymbol? {
+        let target = "${caseSymbol.Name}Payload"
+        for @field in unionType.GetMembers().OfType<FieldSymbol>() {
+            if string.Equals(NormalizeFieldName(@field.Name), target, StringComparison.Ordinal) {
+                return @field
+            }
+        }
+        return TryGetAnyPayloadField(unionType)
+    }
+
+    internal static func TryGetAnyPayloadField(unionType: NamedTypeSymbol) -> FieldSymbol? => unionType.GetMembers().OfType<FieldSymbol>().FirstOrDefault(func(@field) => IsPayloadFieldName(@field.Name))
+
+    internal static func GetRequiredPayloadField(unionType: NamedTypeSymbol, caseSymbol: UnionCaseTypeSymbol) -> FieldSymbol {
+        return TryGetPayloadField(unionType, caseSymbol) ?? throw InvalidOperationException("Union '${unionType.Name}' is missing backing field for case '${caseSymbol.Name}'.")
+    }
+
+    internal static func NormalizeFieldName(name: string) -> string {
+        let buffer: Span<char> = stackalloc char[name.Length]
+        var index = 0
+        for ch in name {
+            if ch is '<' or '>' or '_' {
+                continue
+            }
+            buffer[index++] = ch
+        }
+        return string(buffer[..index])
+    }
+}
