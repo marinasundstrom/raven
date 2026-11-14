@@ -11,6 +11,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Lazy documentation entry cache
+
+Extract DocumentationEmissionEntryCache from the compilation adapter and port it
+with matching primary constructors. Raven uses a function-type collection factory;
+C# retains the equivalent Func contract. Keep the cache as a class with identity
+semantics because it owns two independent lazy initialization states. Preserve
+ExecutionAndPublication, immutable materialization, deferred enumeration, cached
+exceptions and mode independence. Compilation retains only weak association,
+source-root access and semantic macro lookup.
+
+This port exposed two shared defects: incorrect initializer-lambda lexical
+ownership (3052e5b47) and duplicate initializer lambda identities (419c1b831).
+Fix the binder and both source-symbol implementations rather than rewriting the
+cache to avoid lambdas or primary constructors. Both findings and their failed-
+before regressions are recorded in the stabilization log.
+
+Validation: 48-case baseline; compiler builds; 3,722 C# parity cases; all six cache
+contracts pass against emitted Raven after both fixes; 54 adjacent documentation
+cases pass with the corrected compiler. Tests cover independent modes, immutable
+snapshots, factory/enumeration failures, concurrent readers and separate instances.
+The identity fix also passes 12 emitted-Raven symbol cases and 112 focused compiler
+cases. Formatting and diff checks pass. Evidence:
+`artifacts/compiler-port/doc-entry-cache/logs` and
+`artifacts/compiler-port/initializer-names/logs`. Modern .NET only; no native neoCLR
+execution or RavenDoc generation. Integration a47e746a5 remains live on its earlier
+snapshot. Next: PE explicit-interface name formatting and remaining PE foundations.
+
 ## Documentation symbol entry collection
 
 Port the collector behind explicit source-namespace and additional-symbol inputs.

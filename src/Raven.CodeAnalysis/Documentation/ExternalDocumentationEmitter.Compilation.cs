@@ -49,24 +49,8 @@ internal static partial class ExternalDocumentationEmitter
 
     private static ImmutableArray<DocumentationEmissionEntry> GetEntries(Compilation compilation, bool includeMarkdown)
     {
-        var cache = s_entryCache.GetValue(compilation, static compilation => new DocumentationEmissionEntryCache(compilation));
+        var cache = s_entryCache.GetValue(compilation, static compilation => new DocumentationEmissionEntryCache(includeMarkdown => Collect(compilation, includeMarkdown)));
         return includeMarkdown ? cache.WithMarkdown.Value : cache.WithoutMarkdown.Value;
     }
 
-    private sealed class DocumentationEmissionEntryCache
-    {
-        public DocumentationEmissionEntryCache(Compilation compilation)
-        {
-            WithMarkdown = new Lazy<ImmutableArray<DocumentationEmissionEntry>>(
-                () => Collect(compilation, includeMarkdown: true).ToImmutableArray(),
-                LazyThreadSafetyMode.ExecutionAndPublication);
-            WithoutMarkdown = new Lazy<ImmutableArray<DocumentationEmissionEntry>>(
-                () => Collect(compilation, includeMarkdown: false).ToImmutableArray(),
-                LazyThreadSafetyMode.ExecutionAndPublication);
-        }
-
-        public Lazy<ImmutableArray<DocumentationEmissionEntry>> WithMarkdown { get; }
-
-        public Lazy<ImmutableArray<DocumentationEmissionEntry>> WithoutMarkdown { get; }
-    }
 }

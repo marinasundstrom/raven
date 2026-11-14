@@ -1,5 +1,17 @@
 # Runtime Contracts
 
+## Documentation entry cache factory (2026-11-14)
+
+DocumentationEmissionEntryCache is now a shared C#/Raven class with a factory
+boundary. C# uses Func<bool, IEnumerable<DocumentationEmissionEntry>>; Raven uses
+(bool) -> IEnumerable<DocumentationEmissionEntry>. Both primary constructors create
+independent Lazy immutable snapshots for the two Markdown modes, retaining
+ExecutionAndPublication, exception caching and deferred enumeration. The cache
+retains identity semantics because it owns initialization state. Compilation still
+owns weak cache association and supplies source/macro discovery through its adapter.
+Tests execute both implementations on modern .NET; native hosting needs equivalent
+lazy/threading APIs, and no native execution is claimed.
+
 ## Initializer lambda identity (2026-11-14)
 
 SourceLambdaSymbol's C# and Raven implementations assign distinct ordinals across

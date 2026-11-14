@@ -1,0 +1,16 @@
+namespace Raven.CodeAnalysis.Documentation
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Threading.*
+
+internal class DocumentationEmissionEntryCache(collect: (bool) -> IEnumerable<DocumentationEmissionEntry>) {
+    val WithMarkdown: Lazy<ImmutableArray<DocumentationEmissionEntry>> { get; } =
+        Lazy<ImmutableArray<DocumentationEmissionEntry>>(
+            () => collect(true).ToImmutableArray(), LazyThreadSafetyMode.ExecutionAndPublication)
+
+    val WithoutMarkdown: Lazy<ImmutableArray<DocumentationEmissionEntry>> { get; } =
+        Lazy<ImmutableArray<DocumentationEmissionEntry>>(
+            () => collect(false).ToImmutableArray(), LazyThreadSafetyMode.ExecutionAndPublication)
+}

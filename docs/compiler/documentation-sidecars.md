@@ -79,5 +79,7 @@ member IDs ordinally, escapes names, normalizes valid XML fragments and converts
 Markdown sections into XML documentation elements. Invalid XML content falls back
 to escaped summary text. The ported collector traverses source namespaces/types before additional macro
 symbols, filters entries and deduplicates IDs ordinally. Compilation root access,
-macro semantic lookup and per-compilation caching remain a separate C# partial
-pending the host port. These writer tests do not run RavenDoc.
+macro semantic lookup and weak per-compilation cache association remain a separate
+C# partial pending the host port. The ported entry cache uses independent lazy
+snapshots for including/excluding Markdown, with one factory evaluation per mode
+and cached failures. These writer tests do not run RavenDoc.
