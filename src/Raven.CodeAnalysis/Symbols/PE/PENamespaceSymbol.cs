@@ -11,9 +11,9 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
 {
     internal override string DocumentationMemberId => IsGlobalNamespace ? string.Empty : "N:" + this.ToMetadataName();
 
-    private readonly ReflectionTypeLoader _reflectionTypeLoader;
-    private readonly PEModuleSymbol _module = default!;
-    private readonly List<Symbol> _members = new(); // new(SymbolEqualityComparer.Default);
+    private readonly ReflectionNamespaceTypeProvider _reflectionTypeLoader;
+    private readonly ReflectionNamespaceModule? _module;
+    private readonly List<Symbol> _members = new();
     private readonly object _membersGate = new();
     private readonly HashSet<string> _memberNamesLoaded = new(StringComparer.Ordinal);
     private readonly HashSet<string> _memberNamesLoading = new(StringComparer.Ordinal);
@@ -21,14 +21,14 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
     private bool _membersLoading;
     private bool _membersLoaded;
 
-    public PENamespaceSymbol(ReflectionTypeLoader reflectionTypeLoader, string name, Symbol containingSymbol, NamespaceSymbol? containingNamespace)
+    public PENamespaceSymbol(ReflectionNamespaceTypeProvider reflectionTypeLoader, string name, Symbol containingSymbol, NamespaceSymbol? containingNamespace)
         : base(containingSymbol, null, containingNamespace, [])
     {
         _reflectionTypeLoader = reflectionTypeLoader;
         _name = name;
     }
 
-    public PENamespaceSymbol(ReflectionTypeLoader reflectionTypeLoader, PEModuleSymbol containingModule, string name, Symbol containingSymbol, NamespaceSymbol? containingNamespace)
+    public PENamespaceSymbol(ReflectionNamespaceTypeProvider reflectionTypeLoader, ReflectionNamespaceModule containingModule, string name, Symbol containingSymbol, NamespaceSymbol? containingNamespace)
         : base(containingSymbol, null, containingNamespace, [])
     {
         _reflectionTypeLoader = reflectionTypeLoader;
@@ -52,7 +52,7 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
         }
     }
 
-    public bool IsModule => _reflectionTypeLoader.Compilation.Options.TargetPlatform == TargetPlatform.NeoCLR;
+    public bool IsModule => _reflectionTypeLoader.UsesModuleDeclarations;
     public bool IsNamespace => true;
     public bool IsType => false;
     public bool IsGlobalNamespace => ContainingNamespace is null;
@@ -64,17 +64,9 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
         lock (_membersGate)
             _members.Add(member);
 
-        /*
-        if (!_members.Add(member))
-        {
-            throw new InvalidOperationException($"Member '{member.ToDisplayString()}' has already been added to namespace '{this.ToDisplayString()}'");
-        }
-        */
     }
 
-    private bool IsSelectedDeclaration(Symbol symbol) => symbol is not TypeSymbol type ||
-        _reflectionTypeLoader.Compilation.Options.MetadataImportOptions?.PrimitiveAssemblies.TryGetValue(type.SpecialType, out var provider) != true ||
-        type.ContainingAssembly?.Name == provider;
+    private bool IsSelectedDeclaration(Symbol symbol) => _reflectionTypeLoader.IsSelectedDeclaration(symbol);
 
     public ImmutableArray<Symbol> GetMembers()
     {
@@ -122,7 +114,7 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
 
         var namespaceName = MetadataName;
         var fullName = string.IsNullOrEmpty(namespaceName) ? name : namespaceName + "." + name;
-        var fallback = (ContainingAssembly as PEAssemblySymbol)?.GetTypeByMetadataName(fullName);
+        var fallback = (ContainingAssembly as ReflectionAssemblySymbol)?.GetTypeByMetadataName(fullName);
         return fallback is not null && IsSelectedDeclaration(fallback) ? fallback : null;
     }
 
@@ -139,7 +131,7 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
         if (string.IsNullOrWhiteSpace(methodName))
             return ImmutableArray<NamedTypeSymbol>.Empty;
 
-        var module = (PEModuleSymbol)ContainingModule;
+        var module = (ReflectionNamespaceModule)ContainingModule;
         var builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
 
         foreach (var type in module.GetExtensionMethodContainersInNamespace(MetadataName, methodName))
@@ -175,11 +167,13 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
             _membersLoading = true;
         }
 
+        var loaded = false;
         try
         {
-            var module = (PEModuleSymbol)ContainingModule;
+            var namespaceName = MetadataName;
+            var module = (ReflectionNamespaceModule)ContainingModule;
 
-            foreach (var type in module.GetTopLevelTypesInNamespace(MetadataName))
+            foreach (var type in module.GetTopLevelTypesInNamespace(namespaceName))
             {
                 // IMPORTANT: Always intern types via the module's Type-based cache.
                 // Creating symbols directly here bypasses the module cache and can create duplicate type symbols
@@ -187,26 +181,27 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
                 _ = module.GetType(type);
             }
 
-            foreach (var childName in module.GetDirectNestedNamespaceNames(MetadataName))
+            foreach (var childName in module.GetDirectNestedNamespaceNames(namespaceName))
             {
-                var fullName = string.IsNullOrEmpty(MetadataName)
+                var fullName = string.IsNullOrEmpty(namespaceName)
                     ? childName
-                    : MetadataName + "." + childName;
+                    : namespaceName + "." + childName;
                 _ = module.GetOrCreateNamespaceSymbol(fullName);
             }
 
-            ImmutableArray<PEAssemblySymbol> assemblyMembers;
+            ImmutableArray<ReflectionAssemblySymbol> assemblyMembers;
             lock (_membersGate)
-                assemblyMembers = _members.OfType<PEAssemblySymbol>().ToImmutableArray();
+                assemblyMembers = _members.OfType<ReflectionAssemblySymbol>().ToImmutableArray();
 
             foreach (var member in assemblyMembers)
                 member.Complete();
+            loaded = true;
         }
         finally
         {
             lock (_membersGate)
             {
-                _membersLoaded = true;
+                _membersLoaded = loaded;
                 _membersLoading = false;
                 Monitor.PulseAll(_membersGate);
             }
@@ -232,25 +227,29 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
             _memberNamesLoading.Add(name);
         }
 
+        var loaded = false;
         try
         {
-            var module = (PEModuleSymbol)ContainingModule;
+            var namespaceName = MetadataName;
+            var module = (ReflectionNamespaceModule)ContainingModule;
 
-            foreach (var type in module.GetTopLevelTypesInNamespace(MetadataName, name))
+            foreach (var type in module.GetTopLevelTypesInNamespace(namespaceName, name))
                 _ = module.GetType(type);
 
-            var childNamespaceName = string.IsNullOrEmpty(MetadataName)
+            var childNamespaceName = string.IsNullOrEmpty(namespaceName)
                 ? name
-                : MetadataName + "." + name;
+                : namespaceName + "." + name;
 
             if (module.MetadataNamespaceExists(childNamespaceName))
                 _ = module.GetOrCreateNamespaceSymbol(childNamespaceName);
+            loaded = true;
         }
         finally
         {
             lock (_membersGate)
             {
-                _memberNamesLoaded.Add(name);
+                if (loaded)
+                    _memberNamesLoaded.Add(name);
                 _memberNamesLoading.Remove(name);
                 Monitor.PulseAll(_membersGate);
             }

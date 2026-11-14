@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port imported namespace lookup to Raven behind explicit provider/module
+  contracts. Retry failed metadata loads instead of caching an incomplete
+  namespace, and reuse qualified namespace names within each load in both sources.
+
 - Port imported method symbols to Raven behind a reflection method-resolution
   contract, preserving lazy metadata/signature behavior. Read reflected async
   return types once per classification in both implementations.

@@ -1,0 +1,7 @@
+namespace Raven.CodeAnalysis.Metadata
+
+internal interface ReflectionNamespaceTypeProvider {
+    val UsesModuleDeclarations: bool { get; }
+
+    func IsSelectedDeclaration(symbol: Symbol) -> bool
+}

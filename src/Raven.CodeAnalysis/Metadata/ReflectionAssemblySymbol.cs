@@ -8,5 +8,7 @@ internal interface ReflectionAssemblySymbol : AssemblySymbol
 {
     Assembly GetAssemblyInfo();
 
+    void Complete();
+
     string? AssemblyPath { get; }
 }

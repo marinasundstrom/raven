@@ -26,6 +26,23 @@ function signatures and tuple order. Union/intersection constituents are sorted
 ordinally so declaration order does not change a set-shaped key. These internal
 keys are neither public symbol equality nor persistent metadata identities.
 
+## Imported namespaces
+
+PENamespaceSymbol is maintained in C# and Raven. ReflectionNamespaceTypeProvider
+owns the module-declaration flag and primitive-provider selection policy;
+ReflectionNamespaceModule exposes indexed type/namespace discovery and module-owned
+type interning. ReflectionAssemblySymbol supplies assembly completion and the
+ordinary assembly symbol lookup contract supplies fallback type resolution.
+These contracts keep concrete loader/module types out of namespace lookup.
+
+Named and full enumeration remain separate and synchronized. A failed enumeration
+or assembly completion releases waiters but does not mark that load successful;
+a later query retries. Already interned types remain owned by the module, avoiding
+duplicate symbols when a failure follows partial progress. Each load computes its
+namespace metadata name once for type and child-namespace queries. The optional
+stored module reference is explicitly nullable in both sources. These importer
+rules apply to both target policies; .NET remains the default namespace model.
+
 ## Imported method resolution
 
 PEMethodSymbol uses ReflectionMethodTypeProvider in both compiler sources. The

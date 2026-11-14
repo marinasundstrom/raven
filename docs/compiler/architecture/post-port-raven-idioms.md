@@ -22,6 +22,14 @@ mechanically to every conditional or pattern.
 
 ## Performance candidates to profile
 
+- `PENamespaceSymbol.GetMembers(name)` / `LookupType` / `IsMemberDefined`: named
+  metadata discovery is cached, but each query still scans the member list.
+  Profile namespace sizes and repeated name queries before adding a name index.
+  An index must stay synchronized with AddMember during partial loads and retries,
+  preserve overload ordering and provider selection, and avoid freezing incomplete
+  results. Extend namespace contracts with concurrent registration and ambiguity
+  cases before changing storage.
+
 - `PEMethodSymbol.ExplicitInterfaceImplementations` / `HasSameSignature`: the result
   is already cached per symbol, but the first lookup may repeatedly read method
   signatures while scanning interface candidates. Profile candidate counts and

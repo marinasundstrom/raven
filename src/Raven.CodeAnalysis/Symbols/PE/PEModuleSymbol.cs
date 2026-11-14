@@ -6,7 +6,7 @@ using Raven.CodeAnalysis.Metadata;
 
 namespace Raven.CodeAnalysis.Symbols;
 
-internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionModuleSymbol
+internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamespaceModule
 {
     readonly ConcurrentDictionary<Type, TypeSymbol> _typeSymbolTypeInfoMapping = new();
     readonly ConcurrentDictionary<string, NamedTypeSymbol> _metadataIdentityTypeMapping = new(StringComparer.Ordinal);
@@ -256,19 +256,19 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionModule
         return null;
     }
 
-    internal ImmutableArray<Type> GetTopLevelTypesInNamespace(string namespaceMetadataName)
+    public ImmutableArray<Type> GetTopLevelTypesInNamespace(string namespaceMetadataName)
         => _assembly.MetadataState.GetTopLevelTypes(namespaceMetadataName);
 
-    internal ImmutableArray<Type> GetTopLevelTypesInNamespace(string namespaceMetadataName, string name)
+    public ImmutableArray<Type> GetTopLevelTypesInNamespace(string namespaceMetadataName, string name)
         => _assembly.MetadataState.GetTopLevelTypes(namespaceMetadataName, name);
 
-    internal bool MetadataNamespaceExists(string metadataName)
+    public bool MetadataNamespaceExists(string metadataName)
         => _assembly.MetadataState.NamespaceExists(metadataName);
 
-    internal ImmutableArray<string> GetDirectNestedNamespaceNames(string namespaceMetadataName)
+    public ImmutableArray<string> GetDirectNestedNamespaceNames(string namespaceMetadataName)
         => _assembly.MetadataState.GetDirectNestedNamespaceNames(namespaceMetadataName);
 
-    internal ImmutableArray<Type> GetExtensionMethodContainersInNamespace(string namespaceMetadataName, string methodName)
+    public ImmutableArray<Type> GetExtensionMethodContainersInNamespace(string namespaceMetadataName, string methodName)
         => PEMetadataAssemblyState.GetExtensionMethodContainers(_assembly.GetAssemblyInfo(), namespaceMetadataName, methodName);
 
     /*
@@ -382,7 +382,7 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionModule
         return $"{assemblyName}:{metadataName}";
     }
 
-    internal NamespaceSymbol GetOrCreateNamespaceSymbol(string? ns)
+    public NamespaceSymbol GetOrCreateNamespaceSymbol(string? ns)
     {
         if (string.IsNullOrEmpty(ns))
             return GlobalNamespace;

@@ -11,6 +11,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Imported namespace lookup and retry recovery
+
+Port PENamespaceSymbol through ReflectionNamespaceTypeProvider and
+ReflectionNamespaceModule, retaining module-owned interning and indexed discovery.
+Extend the reflection assembly contract with completion, register namespace visitor
+partials, and explicitly annotate the optional stored module in both sources.
+Keep module-declaration and primitive-provider policies at the loader boundary.
+
+Two regressions establish that failed full/name loads were incorrectly marked
+complete. Both implementations now mark only successful loads complete, release
+waiters in finally, and permit retries. A later-completion failure test proves that
+retry preserves already interned type identity without duplicate registration.
+Compute the qualified namespace name once per load; record repeated member-list
+scans as a profiling candidate with synchronization and partial-load constraints.
+
+Validation: required generator/build script passed; 64 focused and 66 feature-suite
+baseline cases; two failing
+retry regressions before the fix; 4,001 C# parity cases, 11 shared contracts against
+emitted Raven and 115 adjacent namespace/import/module cases pass. Exact C#
+whitespace formatting, Raven layout review and diff checks are complete. Evidence:
+artifacts/compiler-port/pe-namespace and /tmp/raven-pe-namespace-*.
+The baseline feature script emitted macro documentation through build defaults;
+subsequent required-build validation disables documentation generation. No
+RavenDoc end-to-end tests were run. The component proves modern .NET behavior,
+including the module-policy flag, not native neoCLR execution or full self-hosting.
+Next: the remaining PE named-type, module and assembly importer dependencies.
+
 ## Imported methods and local reflection review
 
 Port PEMethodSymbol and its conversion/overload-priority partials through

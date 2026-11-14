@@ -6,5 +6,7 @@ import System.Reflection.*
 internal interface ReflectionAssemblySymbol : AssemblySymbol {
     func GetAssemblyInfo() -> Assembly
 
+    func Complete() -> unit
+
     val AssemblyPath: string? { get; }
 }

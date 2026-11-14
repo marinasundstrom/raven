@@ -1,5 +1,20 @@
 # Syntactic and semantic stabilization
 
+## Imported namespace load recovery (2026-11-14)
+
+The namespace port found full and named loads marking their cache state complete
+in finally blocks even when metadata enumeration threw. The next lookup then
+returned a silently incomplete namespace. Two focused regressions fail before the
+fix. Both sources now record completion only after success, always clear loading
+state and wake waiters, and allow retry through the existing module interning
+cache. Shared coverage also retries a failure during assembly completion after a
+type has already been registered, proving that the type is not duplicated.
+
+The namespace's qualified name is computed once per load instead of repeatedly
+walking parents for child lookups. This is a local reduction of repeated work,
+not a measured end-to-end performance claim. Module-declaration and primitive
+selection policies remain explicit provider-owned contracts, with .NET default.
+
 ## PE method port identity and lookup review (2026-11-14)
 
 The direct translation initially dropped the C# GUID interpolation format from

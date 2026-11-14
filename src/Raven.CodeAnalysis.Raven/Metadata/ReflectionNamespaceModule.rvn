@@ -1,0 +1,18 @@
+namespace Raven.CodeAnalysis.Metadata
+
+import System.*
+import System.Collections.Immutable.*
+
+internal interface ReflectionNamespaceModule : ReflectionModuleSymbol {
+    func GetTopLevelTypesInNamespace(namespaceMetadataName: string) -> ImmutableArray<Type>
+
+    func GetTopLevelTypesInNamespace(namespaceMetadataName: string, name: string) -> ImmutableArray<Type>
+
+    func MetadataNamespaceExists(metadataName: string) -> bool
+
+    func GetDirectNestedNamespaceNames(namespaceMetadataName: string) -> ImmutableArray<string>
+
+    func GetExtensionMethodContainersInNamespace(namespaceMetadataName: string, methodName: string) -> ImmutableArray<Type>
+
+    func GetOrCreateNamespaceSymbol(namespaceName: string?) -> NamespaceSymbol
+}

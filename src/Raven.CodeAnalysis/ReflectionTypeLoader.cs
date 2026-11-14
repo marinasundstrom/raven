@@ -10,7 +10,7 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflection.TypeInfo, ImmutableArray<DotNetInterfaceDeclaration>>? readInterfaces = null) : ReflectionGenericParameterTypeProvider, ReflectionFieldTypeProvider, ReflectionEventTypeProvider, ReflectionPropertyTypeProvider, ReflectionMethodTypeProvider
+internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflection.TypeInfo, ImmutableArray<DotNetInterfaceDeclaration>>? readInterfaces = null) : ReflectionGenericParameterTypeProvider, ReflectionFieldTypeProvider, ReflectionEventTypeProvider, ReflectionPropertyTypeProvider, ReflectionMethodTypeProvider, ReflectionNamespaceTypeProvider
 {
     private readonly ConcurrentDictionary<Type, TypeSymbol> _cache = new();
     private readonly ConcurrentDictionary<string, TypeSymbol> _metadataCache = new(StringComparer.Ordinal);
@@ -18,6 +18,12 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
     private readonly object _nullabilityContextGate = new();
     private readonly ConcurrentDictionary<MethodIdentity, MethodSymbol> _methodSymbols = new();
     private readonly ConcurrentDictionary<(MethodSymbol method, Type parameter), TypeParameterSymbol> _methodTypeParameters = new();
+
+    bool ReflectionNamespaceTypeProvider.UsesModuleDeclarations => compilation.Options.TargetPlatform == TargetPlatform.NeoCLR;
+
+    bool ReflectionNamespaceTypeProvider.IsSelectedDeclaration(Symbol symbol) => symbol is not TypeSymbol type ||
+        compilation.Options.MetadataImportOptions?.PrimitiveAssemblies.TryGetValue(type.SpecialType, out var provider) != true ||
+        type.ContainingAssembly?.Name == provider;
 
     internal Compilation Compilation => compilation;
 

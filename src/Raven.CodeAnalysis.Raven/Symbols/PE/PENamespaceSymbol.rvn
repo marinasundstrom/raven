@@ -1,0 +1,274 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Metadata.*
+import System.Threading.*
+
+internal partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INamespaceExtensionLookup, SymbolMemberContainer {
+    internal override val DocumentationMemberId: string => if IsGlobalNamespace {
+        string.Empty
+    } else {
+        "N:" + self.ToMetadataName()
+    }
+
+    private readonly field _reflectionTypeLoader: ReflectionNamespaceTypeProvider
+
+    private readonly field _module: ReflectionNamespaceModule? = null
+
+    private readonly field _members: List<Symbol> = List<Symbol>()
+
+    private readonly field _membersGate: object = object()
+
+    private readonly field _memberNamesLoaded: HashSet<string> = HashSet<string>(StringComparer.Ordinal)
+
+    private readonly field _memberNamesLoading: HashSet<string> = HashSet<string>(StringComparer.Ordinal)
+
+    private readonly field _name: string
+
+    private field _membersLoading: bool = false
+
+    private field _membersLoaded: bool = false
+
+    init(reflectionTypeLoader: ReflectionNamespaceTypeProvider, name: string, containingSymbol: Symbol, containingNamespace: NamespaceSymbol?) : base(containingSymbol, null, containingNamespace, []) {
+        _reflectionTypeLoader = reflectionTypeLoader
+        _name = name
+    }
+
+    init(reflectionTypeLoader: ReflectionNamespaceTypeProvider, containingModule: ReflectionNamespaceModule, name: string, containingSymbol: Symbol, containingNamespace: NamespaceSymbol?) : base(containingSymbol, null, containingNamespace, []) {
+        _reflectionTypeLoader = reflectionTypeLoader
+        _module = containingModule
+        _name = name
+    }
+
+    override val ContainingAssembly: AssemblySymbol => ContainingModule!.ContainingAssembly!
+
+    override val ContainingModule: ModuleSymbol => _module ?? ContainingNamespace!.ContainingModule!
+
+    override val Name: string => _name
+
+    override val Kind: SymbolKind => SymbolKind.Namespace
+
+    override val MetadataName: string => if IsGlobalNamespace {
+        ""
+    } else {
+        ToMetadataName()
+    }
+
+    internal val IsLoadingMembers: bool {
+        get {
+            lock _membersGate {
+                return _membersLoading
+            }
+        }
+    }
+
+    val IsModule: bool => _reflectionTypeLoader.UsesModuleDeclarations
+
+    val IsNamespace: bool => true
+
+    val IsType: bool => false
+
+    val IsGlobalNamespace: bool => ContainingNamespace is null
+
+    func SymbolMemberContainer.AddMember(member: Symbol) => AddMember(member)
+
+    internal func AddMember(member: Symbol) {
+        lock _membersGate {
+            _members.Add(member)
+        }
+    }
+
+    private func IsSelectedDeclaration(symbol: Symbol) -> bool => _reflectionTypeLoader.IsSelectedDeclaration(symbol)
+
+    func GetMembers() -> ImmutableArray<Symbol> {
+        EnsureMembersLoaded()
+        lock _membersGate {
+            return _members.Where(IsSelectedDeclaration).ToImmutableArray()
+        }
+    }
+
+    func GetMembers(name: string) -> ImmutableArray<Symbol> {
+        EnsureMemberWithNameLoaded(name)
+        lock _membersGate {
+            return _members.Where(func(m) => m.Name == name && IsSelectedDeclaration(m)).ToImmutableArray()
+        }
+    }
+
+    func LookupNamespace(name: string) -> NamespaceSymbol? {
+        EnsureMemberWithNameLoaded(name)
+        lock _membersGate {
+            return _members.OfType<NamespaceSymbol>().FirstOrDefault(func(ns) => ns.Name == name)
+        }
+    }
+
+    func LookupType(name: string) -> TypeSymbol? {
+        EnsureMemberWithNameLoaded(name)
+        var first: NamedTypeSymbol? = null
+        var multiple: List<TypeSymbol>? = null
+        lock _membersGate {
+            for member in _members {
+                let candidate: NamedTypeSymbol = member else {
+                    continue
+                }
+                if candidate.Name != name || !IsSelectedDeclaration(candidate) {
+                    continue
+                }
+                if let existing: NamedTypeSymbol = first {
+                    multiple ??= [existing]
+                    multiple!.Add(candidate)
+                } else {
+                    first = candidate
+                }
+            }
+        }
+        let type = if let candidates: List<TypeSymbol> = multiple {
+            TypeLookupUtilities.SelectBestTypeByName(candidates)
+        } else {
+            first
+        }
+        if type is not null {
+            return type
+        }
+        let namespaceName = MetadataName
+        let fullName = if string.IsNullOrEmpty(namespaceName) {
+            name
+        } else {
+            namespaceName + "." + name
+        }
+        let fallback = (ContainingAssembly as ReflectionAssemblySymbol)?.GetTypeByMetadataName(fullName)
+        if let selected: NamedTypeSymbol = fallback {
+            if IsSelectedDeclaration(selected) {
+                return selected
+            }
+        }
+        return null
+    }
+
+    func IsMemberDefined(name: string, out symbol: Symbol?) -> bool {
+        EnsureMemberWithNameLoaded(name)
+        lock _membersGate {
+            symbol = _members.FirstOrDefault(func(m) => m.Name == name && IsSelectedDeclaration(m))
+        }
+        return symbol is not null
+    }
+
+    func GetExtensionMethodContainers(methodName: string) -> ImmutableArray<NamedTypeSymbol> {
+        if string.IsNullOrWhiteSpace(methodName) {
+            return ImmutableArray<NamedTypeSymbol>.Empty
+        }
+        let module = (ReflectionNamespaceModule)ContainingModule
+        let builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
+        for type in module.GetExtensionMethodContainersInNamespace(MetadataName, methodName) {
+            if let typeSymbol: NamedTypeSymbol = module.GetType(type) {
+                builder.Add(typeSymbol)
+            }
+        }
+        return builder.ToImmutable()
+    }
+
+    override func ToString() -> string => if IsGlobalNamespace {
+        "<global>"
+    } else {
+        ToMetadataName()
+    }
+
+    func ToMetadataName() -> string {
+        let parts = Stack<string>()
+        var current: NamespaceSymbol = self
+        while !current.IsGlobalNamespace {
+            parts.Push(current.Name)
+            current = current.ContainingNamespace!
+        }
+        return string.Join(".", parts)
+    }
+
+    private func EnsureMembersLoaded() {
+        lock _membersGate {
+            while _membersLoading || _memberNamesLoading.Count > 0 {
+                Monitor.Wait(_membersGate)
+            }
+            if _membersLoaded {
+                return
+            }
+            _membersLoading = true
+        }
+        var loaded = false
+        try {
+            let namespaceName = MetadataName
+            let module = (ReflectionNamespaceModule)ContainingModule
+            for type in module.GetTopLevelTypesInNamespace(namespaceName) {
+                // IMPORTANT: Always intern types via the module's Type-based cache.
+                // Creating symbols directly here bypasses the module cache and can create duplicate type symbols
+                // (e.g., two instances of Result`2 with different loaded states).
+                _ = module.GetType(type)
+            }
+            for childName in module.GetDirectNestedNamespaceNames(namespaceName) {
+                let fullName = if string.IsNullOrEmpty(namespaceName) {
+                    childName
+                } else {
+                    namespaceName + "." + childName
+                }
+                _ = module.GetOrCreateNamespaceSymbol(fullName)
+            }
+            var assemblyMembers = ImmutableArray<ReflectionAssemblySymbol>.Empty
+            lock _membersGate {
+                assemblyMembers = _members.OfType<ReflectionAssemblySymbol>().ToImmutableArray()
+            }
+            for member in assemblyMembers {
+                member.Complete()
+            }
+            loaded = true
+        } finally {
+            lock _membersGate {
+                _membersLoaded = loaded
+                _membersLoading = false
+                Monitor.PulseAll(_membersGate)
+            }
+        }
+    }
+
+    private func EnsureMemberWithNameLoaded(name: string) {
+        if string.IsNullOrEmpty(name) {
+            EnsureMembersLoaded()
+            return
+        }
+        lock _membersGate {
+            while _membersLoading || _memberNamesLoading.Contains(name) {
+                Monitor.Wait(_membersGate)
+            }
+            if _membersLoaded || _memberNamesLoaded.Contains(name) {
+                return
+            }
+            _memberNamesLoading.Add(name)
+        }
+        var loaded = false
+        try {
+            let namespaceName = MetadataName
+            let module = (ReflectionNamespaceModule)ContainingModule
+            for type in module.GetTopLevelTypesInNamespace(namespaceName, name) {
+                _ = module.GetType(type)
+            }
+            let childNamespaceName = if string.IsNullOrEmpty(namespaceName) {
+                name
+            } else {
+                namespaceName + "." + name
+            }
+            if module.MetadataNamespaceExists(childNamespaceName) {
+                _ = module.GetOrCreateNamespaceSymbol(childNamespaceName)
+            }
+            loaded = true
+        } finally {
+            lock _membersGate {
+                if loaded {
+                    _memberNamesLoaded.Add(name)
+                }
+                _memberNamesLoading.Remove(name)
+                Monitor.PulseAll(_membersGate)
+            }
+        }
+    }
+}
