@@ -46,6 +46,23 @@ Assignments associate from right to left. Other binary operators associate from
 left to right unless their feature article states otherwise. Use parentheses
 when they make the intended grouping clearer to a reader.
 
+## Nullable numeric comparisons
+
+With .NET nullable value types, `<`, `>`, `<=`, and `>=` produce `bool`, including
+when just one operand is nullable. The result is `false` if either operand is
+null. Otherwise, Raven compares the values using the ordinary numeric promotion
+rules. Both operands are evaluated once, left to right, even when the first is
+null. Floating-point comparisons with NaN remain false, including `<=` and `>=`.
+
+```raven
+let count: int? = null
+let hasItems = count > 0 // false
+let withinLimit = count <= 10 // false, not true
+```
+
+This describes nullable numeric values; it does not unwrap `Optional` or `Result`
+carriers. See [nullable types](type-system.md#nullable-types) for target availability.
+
 ## From-end indexes
 
 Prefix an integer expression with `^` to create a `System.Index` that counts

@@ -6523,7 +6523,8 @@ internal partial class ExpressionGenerator : Generator
             return;
         }
 
-        if (TryEmitLiftedNullableValueEquality(binaryExpression, operatorKind))
+        if (TryEmitLiftedNullableValueEquality(binaryExpression, operatorKind) ||
+            TryEmitLiftedNullableValueRelational(binaryExpression, operatorKind))
             return;
 
         if (TryEmitPointerArithmeticBinary(binaryExpression, operatorKind))
@@ -6538,6 +6539,12 @@ internal partial class ExpressionGenerator : Generator
         EmitPreservedValue(binaryExpression.Right);
         EmitBinaryOperandConversionIfNeeded(binaryExpression.Right.Type, op.RightType);
 
+        EmitBinaryOperation(op);
+    }
+
+    private void EmitBinaryOperation(BoundBinaryOperator op)
+    {
+        var operatorKind = op.OperatorKind & ~(BinaryOperatorKind.Lifted | BinaryOperatorKind.Checked);
         // DECIMAL PATH
         if (IsDecimalBinary(op))
         {
@@ -6691,6 +6698,63 @@ internal partial class ExpressionGenerator : Generator
             SpecialType.System_UIntPtr => true,
             _ => false,
         };
+    }
+
+    private bool TryEmitLiftedNullableValueRelational(BoundBinaryExpression binary, BinaryOperatorKind kind)
+    {
+        var syntaxKind = kind switch
+        {
+            BinaryOperatorKind.LessThan => SyntaxKind.LessThanToken,
+            BinaryOperatorKind.GreaterThan => SyntaxKind.GreaterThanToken,
+            BinaryOperatorKind.LessThanOrEqual => SyntaxKind.LessThanOrEqualsToken,
+            BinaryOperatorKind.GreaterThanOrEqual => SyntaxKind.GreaterThanOrEqualsToken,
+            _ => SyntaxKind.None
+        };
+        if (syntaxKind == SyntaxKind.None || (binary.Operator.OperatorKind & BinaryOperatorKind.Lifted) == 0)
+            return false;
+
+        var leftType = NormalizeRuntimeType(binary.Left.Type ?? binary.Operator.LeftType);
+        var rightType = NormalizeRuntimeType(binary.Right.Type ?? binary.Operator.RightType);
+        var leftNullable = leftType as NullableTypeSymbol;
+        var rightNullable = rightType as NullableTypeSymbol;
+        var leftIsNullableValue = leftNullable is { UnderlyingType.IsValueType: true };
+        var rightIsNullableValue = rightNullable is { UnderlyingType.IsValueType: true };
+        if (!leftIsNullableValue && !rightIsNullableValue)
+            return false;
+        var leftValueType = leftIsNullableValue ? leftNullable!.UnderlyingType : leftType;
+        var rightValueType = rightIsNullableValue ? rightNullable!.UnderlyingType : rightType;
+        if (!BoundBinaryOperator.TryLookup(Compilation, syntaxKind, leftValueType, rightValueType, out var comparison))
+            return false;
+
+        var leftClrType = ResolveClrType(leftType);
+        var rightClrType = ResolveClrType(rightType);
+        var leftLocal = ILGenerator.DeclareLocal(leftClrType);
+        var rightLocal = ILGenerator.DeclareLocal(rightClrType);
+        // Both operands run once in source order, even when the first is absent.
+        EmitExpression(binary.Left);
+        ILGenerator.Emit(OpCodes.Stloc, leftLocal);
+        EmitExpression(binary.Right);
+        ILGenerator.Emit(OpCodes.Stloc, rightLocal);
+        var absent = ILGenerator.DefineLabel();
+        var done = ILGenerator.DefineLabel();
+        if (leftIsNullableValue)
+        {
+            EmitNullableHasValue(leftLocal, leftClrType);
+            ILGenerator.Emit(OpCodes.Brfalse, absent);
+        }
+        if (rightIsNullableValue)
+        {
+            EmitNullableHasValue(rightLocal, rightClrType);
+            ILGenerator.Emit(OpCodes.Brfalse, absent);
+        }
+        EmitComparableValue(leftLocal, leftType, comparison.LeftType);
+        EmitComparableValue(rightLocal, rightType, comparison.RightType);
+        EmitBinaryOperation(comparison);
+        ILGenerator.Emit(OpCodes.Br, done);
+        ILGenerator.MarkLabel(absent);
+        ILGenerator.Emit(OpCodes.Ldc_I4_0);
+        ILGenerator.MarkLabel(done);
+        return true;
     }
 
     private bool TryEmitLiftedNullableValueEquality(BoundBinaryExpression binaryExpression, BinaryOperatorKind operatorKind)

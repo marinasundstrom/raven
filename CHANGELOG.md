@@ -4,6 +4,14 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port synthesized and constructed extension-property symbols to Raven with
+  shared C# tests. Constructed properties retain the original definition,
+  documentation provider and declared recovery type.
+- Fix nullable numeric relational comparisons: mixed nullable/non-nullable
+  operands bind, paired nullable operands return `bool`, and .NET execution
+  returns false when either operand is null. Preserve operand evaluation order,
+  numeric promotion, unsigned comparisons, decimal operators and NaN behavior.
+
 - Port the standard framework-projection catalog loader and lookup layer to Raven,
   embedding the same catalog JSON as the C# compiler. Keep concrete Compilation/PE
   adapters separate from shared service-based lookup and resolution. Annotate

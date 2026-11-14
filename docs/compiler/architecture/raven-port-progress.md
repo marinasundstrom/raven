@@ -11,6 +11,37 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Extension-property symbols and nullable comparison stabilization
+
+Port SynthesizedExtensionPropertySymbol and ConstructedExtensionPropertySymbol
+with matching identity-bearing classes. Preserve indexer parameter projection,
+getter/setter type selection, accessor attachment cache invalidation, metadata
+forwarding, documentation callbacks and accessor-less recovery. Raven uses a
+nullable function type for the callback and val/internal-set properties.
+
+The construction contract exposed loss of OriginalDefinition/documentation/type
+recovery when Construct returned a new synthesized definition. Both sources now
+construct the existing wrapper around the definition and rebound accessors.
+The IsIndexer translation also exposed nullable relational gaps: mixed operands
+were rejected and paired operands returned bool?. Fix the shared C#/Raven operator
+lookup and .NET emission. Both operands execute exactly once before null checking;
+absence returns false, otherwise existing numeric conversions/comparisons apply.
+
+Validation: the 20-test extension baseline and 19-test operator/nullable baseline
+passed. The new construction test and all four runtime comparison cases failed
+before their fixes. The required codex-build.sh pass completed with RavenDoc
+generation disabled. All 3,524 C# parity tests, eight shared contracts against the
+Raven property component, four shared contracts against the Raven operator table,
+57 focused/adjacent tests and the 146-test extension feature suite pass. Runtime
+comparison coverage includes null/non-null pairs, mixed operands in both directions,
+decimal, unsigned values, numeric promotion, NaN and evaluation order. Component
+artifacts/logs are in artifacts/compiler-port/extension-properties and
+artifacts/compiler-port/nullable-relational.
+The .NET emitter is still C#; the operator table and both property classes are
+compiled from Raven and exercised with shared C# contracts. The native portable
+path and nullable policy were reviewed; no new native nullable storage execution
+is claimed. The full 51bc30e4e integration remains a separate running snapshot.
+
 ## Standard projection catalog host
 
 Port FrameworkProjectionCatalog's assembly-owned lazy JSON loading, first-match

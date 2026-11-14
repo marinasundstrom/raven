@@ -9,7 +9,7 @@ namespace Raven.CodeAnalysis.Symbols;
 
 sealed partial class SynthesizedExtensionPropertySymbol : SymbolBase, PropertySymbol
 {
-    private TypeSymbol? _type;
+    private TypeSymbol? _type = null;
     private readonly TypeSymbol? _declaredType;
     private string? _name;
     private readonly Func<Symbol, DocumentationComment?>? _documentationProvider;
@@ -148,12 +148,8 @@ sealed partial class SynthesizedExtensionPropertySymbol : SymbolBase, PropertySy
         _type = null;
     }
 
-    public PropertySymbol Construct(params TypeSymbol[] typeArguments)
-    {
-        var constructed = new SynthesizedExtensionPropertySymbol(ContainingType, [], [], name: _name);
-        constructed.SetAccessors(
+    public PropertySymbol Construct(params TypeSymbol[] typeArguments) =>
+        new ConstructedExtensionPropertySymbol(this,
             GetMethod?.Construct(typeArguments),
             SetMethod?.Construct(typeArguments));
-        return constructed;
-    }
 }

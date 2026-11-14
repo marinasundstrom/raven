@@ -122,7 +122,7 @@ internal partial class BoundBinaryOperator
             }
         }
 
-        // Try lifting for nullable/nullable.
+        // Nullable comparisons produce bool; arithmetic keeps nullable results.
         if (left.IsNullable && right.IsNullable)
         {
             var underlyingLeft = left.GetNullableUnderlyingType() ?? left;
@@ -131,7 +131,9 @@ internal partial class BoundBinaryOperator
             if (TryLookup(compilation, kind, underlyingLeft, underlyingRight, out var lifted))
             {
                 var liftedKind = lifted.OperatorKind & ~(BinaryOperatorKind.Lifted | BinaryOperatorKind.Checked);
-                var resultType = liftedKind is BinaryOperatorKind.Equality or BinaryOperatorKind.Inequality
+                var resultType = liftedKind is BinaryOperatorKind.Equality or BinaryOperatorKind.Inequality or
+                    BinaryOperatorKind.LessThan or BinaryOperatorKind.GreaterThan or
+                    BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.GreaterThanOrEqual
                     ? boolType
                     : compilation.CreateNullableType(lifted.ResultType);
 
@@ -146,14 +148,18 @@ internal partial class BoundBinaryOperator
 
         // Try lifting for nullable-value/non-nullable and non-nullable/nullable-value.
         // Example: int? == int, int == int?, FooStruct? != FooStruct.
-        if (kind is SyntaxKind.EqualsEqualsToken or SyntaxKind.NotEqualsToken)
+        if (kind is SyntaxKind.EqualsEqualsToken or SyntaxKind.NotEqualsToken or
+            SyntaxKind.LessThanToken or SyntaxKind.GreaterThanToken or
+            SyntaxKind.LessThanOrEqualsToken or SyntaxKind.GreaterThanOrEqualsToken)
         {
             if (left is INullableTypeIdentity { UnderlyingType: { IsValueType: true } leftValueUnderlying } &&
                 right is not INullableTypeIdentity &&
                 TryLookup(compilation, kind, leftValueUnderlying, right, out var leftLiftedBase))
             {
                 var liftedBaseKind = leftLiftedBase.OperatorKind & ~(BinaryOperatorKind.Lifted | BinaryOperatorKind.Checked);
-                if (liftedBaseKind is BinaryOperatorKind.Equality or BinaryOperatorKind.Inequality)
+                if (liftedBaseKind is BinaryOperatorKind.Equality or BinaryOperatorKind.Inequality or
+                    BinaryOperatorKind.LessThan or BinaryOperatorKind.GreaterThan or
+                    BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.GreaterThanOrEqual)
                 {
                     op = new BoundBinaryOperator(
                         liftedBaseKind | BinaryOperatorKind.Lifted,
@@ -169,7 +175,9 @@ internal partial class BoundBinaryOperator
                 TryLookup(compilation, kind, left, rightValueUnderlying, out var rightLiftedBase))
             {
                 var liftedBaseKind = rightLiftedBase.OperatorKind & ~(BinaryOperatorKind.Lifted | BinaryOperatorKind.Checked);
-                if (liftedBaseKind is BinaryOperatorKind.Equality or BinaryOperatorKind.Inequality)
+                if (liftedBaseKind is BinaryOperatorKind.Equality or BinaryOperatorKind.Inequality or
+                    BinaryOperatorKind.LessThan or BinaryOperatorKind.GreaterThan or
+                    BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.GreaterThanOrEqual)
                 {
                     op = new BoundBinaryOperator(
                         liftedBaseKind | BinaryOperatorKind.Lifted,

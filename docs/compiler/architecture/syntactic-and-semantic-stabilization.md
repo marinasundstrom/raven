@@ -1,5 +1,24 @@
 # Syntactic and semantic stabilization
 
+## Extension-property port findings (2026-11-14)
+
+A new property construction contract failed before the fix: constructing a
+SynthesizedExtensionPropertySymbol created a new definition and discarded its
+original-definition link, documentation provider and declared recovery type.
+Construct the existing wrapper around the definition and rebound accessors in both
+sources. Keep these identity-bearing symbols as classes.
+
+The translated IsIndexer check also exposed missing nullable numeric relational
+support. Four runtime tests failed before the fix: mixed comparisons reported
+RAV0024, while paired comparisons produced bool? and failed conversion to bool.
+Correct shared lookup in C# and Raven and .NET emission, testing null/non-null
+pairs, mixed operands in both directions, decimal, unsigned, numeric promotion,
+NaN and once-only left-to-right evaluation. A dedicated shared operator contract
+also verifies ordinary Boolean result identity and retained lifting flags.
+Raven's val/internal-set spelling is used for the restricted accessor setters;
+its nullable function type replaces the C# documentation Func without changing ABI.
+
+
 ## Catalog loader translation and nullable resources (2026-11-14)
 
 The direct `using var stream = GetManifestResourceStream(...)` translation hit

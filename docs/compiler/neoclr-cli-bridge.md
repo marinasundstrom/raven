@@ -19265,3 +19265,16 @@ Validation: the optional .NET 10-hosted driver builds; NeoClrMetadataProbe
 `--managed-resources` passes for binary and JSON, including ProjectResourceInfo
 providers pointing to nonexistent files. Both reject before opening a stream and
 preserve caller output. No native runtime resource execution is claimed.
+
+
+## Nullable relational semantics found during extension-property port (2026-11-14)
+
+Shared C#/Raven operator lookup now gives nullable numeric relational comparisons
+a Boolean result and admits mixed operands. The .NET emission path implements
+nullable value storage checks and underlying comparison. The native portable
+primitive path was reviewed: it does not erase Lifted flags or admit nullable
+numeric storage as an ordinary primitive comparison. Native nullable-value policy
+and storage/codegen capabilities remain unchanged; this is not a claim of native
+execution. A future native nullable-value implementation must preserve false for
+an absent operand, evaluation of both operands exactly once, numeric promotion
+and NaN behavior. Optional/Result carriers retain their separate semantics.

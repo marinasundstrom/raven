@@ -1,0 +1,136 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Documentation.*
+
+internal partial class SynthesizedExtensionPropertySymbol : SymbolBase, PropertySymbol {
+    private field _type: TypeSymbol? = null
+
+    private readonly field _declaredType: TypeSymbol?
+
+    private field _name: string?
+
+    private readonly field _documentationProvider: ((Symbol) -> DocumentationComment?)?
+
+    init(containingType: NamedTypeSymbol, locations: Location[], declaringReferences: SyntaxReference[],
+        getMethod: MethodSymbol? = null, setMethod: MethodSymbol? = null, name: string? = null,
+        documentationProvider: ((Symbol) -> DocumentationComment?)? = null, declaredType: TypeSymbol? = null)
+        : base(containingType, containingType, containingType.ContainingNamespace, locations, declaringReferences) {
+        GetMethod = getMethod
+        SetMethod = setMethod
+        _name = name
+        _documentationProvider = documentationProvider
+        _declaredType = declaredType
+    }
+
+    override func GetDocumentationComment() -> DocumentationComment? =>
+        _documentationProvider?(self) ?? DocumentationCommentUtilities.GetMergedDocumentationComment(
+            DeclaringSyntaxReferences, ParseOptions())
+
+    override val Kind: SymbolKind => SymbolKind.Property
+
+    override val ContainingAssembly: AssemblySymbol? => ContainingType?.ContainingAssembly
+
+    override val ContainingModule: ModuleSymbol? => ContainingType?.ContainingModule
+
+    override val Name: string {
+        get {
+            if let cached: string = _name {
+                return cached
+            }
+            let method: MethodSymbol = GetMethod ?? SetMethod else {
+                // An accessor-less error-recovery symbol may have no known name yet.
+                return string.Empty
+            }
+            let name = GetPropertyNameFromAccessor(method.Name)
+            _name = name
+            return name
+        }
+    }
+
+    val Type: TypeSymbol {
+        get {
+            if let cached: TypeSymbol = _type {
+                return cached
+            }
+            if let getter: MethodSymbol = GetMethod {
+                let type = getter.ReturnType
+                _type = type
+                return type
+            }
+            // Before accessors attach, preserve the declared recovery type.
+            let setter: MethodSymbol = SetMethod else {
+                return _declaredType ?? throw InvalidOperationException("Synthesized extension property has no accessors attached.")
+            }
+            if setter.Parameters.IsDefaultOrEmpty {
+                throw InvalidOperationException("Setter-only synthesized property has no parameters to determine the value type.")
+            }
+            let type = setter.Parameters[^1].Type
+            _type = type
+            return type
+        }
+    }
+
+    val GetMethod: MethodSymbol? { get; internal set; }
+
+    val SetMethod: MethodSymbol? { get; internal set; }
+
+    val OriginalDefinition: PropertySymbol => self
+
+    val IsRequired: bool => false
+
+    override val DeclaredAccessibility: Accessibility =>
+        GetMethod?.DeclaredAccessibility ?? SetMethod?.DeclaredAccessibility ?? Accessibility.NotApplicable
+
+    override val IsStatic: bool => false
+
+    val IsIndexer: bool => Name == "Item" && (GetMethod?.Parameters.Length > 1 || SetMethod?.Parameters.Length > 2)
+
+    val Parameters: ImmutableArray<ParameterSymbol> => if !IsIndexer {
+        []
+    } else if let getter: MethodSymbol = GetMethod {
+        getter.Parameters.RemoveAt(0)
+    } else {
+        SetMethod!.Parameters.RemoveAt(SetMethod!.Parameters.Length - 1).RemoveAt(0)
+    }
+
+    val IsExtensionProperty: bool => true
+
+    val ExplicitInterfaceImplementations: ImmutableArray<PropertySymbol> => ImmutableArray<PropertySymbol>.Empty
+
+    override func Accept(visitor: SymbolVisitor) -> unit => visitor.VisitProperty(self)
+
+    override func Accept<TResult>(visitor: SymbolVisitor<TResult>) -> TResult => visitor.VisitProperty(self)
+
+    private static func GetPropertyNameFromAccessor(accessorName: string) -> string {
+        var name = accessorName
+        // Strip an explicit-interface prefix, such as IFoo.get_Bar.
+        let dot = name.LastIndexOf('.')
+        if dot >= 0 && dot + 1 < name.Length {
+            name = name[(dot + 1)..]
+        }
+        const getPrefix: string = "get_"
+        const setPrefix: string = "set_"
+        if name.StartsWith(getPrefix, StringComparison.Ordinal) {
+            return name[getPrefix.Length..]
+        }
+        if name.StartsWith(setPrefix, StringComparison.Ordinal) {
+            return name[setPrefix.Length..]
+        }
+        return name
+    }
+
+    internal func SetAccessors(getMethod: MethodSymbol?, setMethod: MethodSymbol?) -> unit {
+        GetMethod = getMethod
+        SetMethod = setMethod
+        if getMethod is not null || setMethod is not null {
+            _name = null
+        }
+        _type = null
+    }
+
+    func Construct(params typeArguments: TypeSymbol[]) -> PropertySymbol =>
+        ConstructedExtensionPropertySymbol(self,
+            GetMethod?.Construct(typeArguments), SetMethod?.Construct(typeArguments))
+}

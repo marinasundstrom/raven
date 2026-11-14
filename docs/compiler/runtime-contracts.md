@@ -1,5 +1,30 @@
 # Runtime Contracts
 
+## Nullable relational operators and extension-property construction (2026-11-14)
+
+The shared C#/Raven BoundBinaryOperator lookup now admits mixed nullable-value and
+non-nullable numeric relational comparisons. Both mixed and nullable-pair forms
+return Boolean rather than nullable Boolean. Their bound operators retain Lifted,
+original operand types and ordinary comparison kind. The .NET emitter saves both
+operands once in source order, tests nullable presence, returns false for absence,
+and applies the existing underlying comparison/conversion implementation otherwise.
+Decimal, unsigned and floating inclusive comparison behavior therefore stays owned
+by the existing primitive emit path. This does not implement lifted arithmetic or
+change Optional/Result semantics.
+
+SynthesizedExtensionPropertySymbol.Construct now creates a
+ConstructedExtensionPropertySymbol around its definition and constructed accessors,
+retaining OriginalDefinition, documentation delegation and accessor-less declared
+types. Both symbol classes are directly ported, retaining their symbol identity
+semantics rather than becoming records. The Raven documentation callback uses a
+nullable function type instead of Func. The existing restricted-setter rule uses
+val with internal set; explicit caches and SetAccessors invalidation remain intact.
+Validation includes the required build, 3,524 C# parity tests, eight emitted-Raven
+property contracts, four emitted-Raven operator contracts, 57 focused/adjacent tests
+and 146 extension-suite tests. Runtime execution uses .NET 11; core/driver builds
+also cover net10.0. No native nullable-value runtime execution is claimed.
+
+
 ## Standard catalog loading in both source languages (2026-11-14)
 
 FrameworkProjectionCatalog now has equivalent C#/Raven lazy resource loading,
