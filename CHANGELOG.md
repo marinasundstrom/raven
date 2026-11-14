@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port .NET compilation-service composition to Raven with explicit metadata and
+  emission dependencies shared by both implementations. Preserve lazy setup,
+  metadata reuse ownership and the default .NET target.
+
 - Port semantic-reference dispatch and compilation references to Raven, retaining
   native-only input rejection, composite CLI dispatch, provider failure propagation,
   compilation ownership and equality. The reference-provider contract is unchanged.

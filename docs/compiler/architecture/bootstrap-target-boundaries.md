@@ -32,6 +32,14 @@ handles and CLI emitter. Native semantic import does not open a .NET metadata
 session. Both modes retain the existing setup ordering and host compatibility
 accessors, including rejection of reflection `CoreAssembly` in native mode.
 
+The C# and Raven compositions accept reference inputs, metadata import options,
+`ReflectionTypeServices` and `DotNetEmissionServices` explicitly. They do not
+capture `Compilation`; `CompilationTarget` supplies the existing compiler-owned
+services and emission adapter. Metadata reuse continues to delegate to
+`DotNetMetadataServices`, retaining compilation-independent metadata while creating
+new projectors and semantic symbols. Constructing the composition or using its
+emitter does not enumerate references or initialize a metadata session.
+
 This extraction does not make the entire compiler host-independent. The shared
 composition still exposes existing .NET compatibility services, and runtime
 contracts still contain policies that need finer ownership. Moving or removing

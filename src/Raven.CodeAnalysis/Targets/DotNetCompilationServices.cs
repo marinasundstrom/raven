@@ -10,10 +10,11 @@ internal sealed class DotNetCompilationServices
 {
     private readonly DotNetMetadataServices _metadata;
 
-    internal DotNetCompilationServices(Compilation compilation)
+    internal DotNetCompilationServices(IEnumerable<MetadataReference> references, MetadataImportOptions? importOptions,
+        ReflectionTypeServices reflectionServices, DotNetEmissionServices emissionServices)
     {
-        Emitter = new DotNetCompilationEmitter(new DotNetCompilationEmissionServices(compilation));
-        _metadata = new(compilation.References, compilation.Options.MetadataImportOptions, compilation);
+        Emitter = new DotNetCompilationEmitter(emissionServices);
+        _metadata = new(references, importOptions, reflectionServices);
     }
 
     internal ICompilationEmitter Emitter { get; }

@@ -1,0 +1,40 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.Collections.Generic.*
+import System.Reflection.*
+import Raven.CodeAnalysis.Metadata.*
+
+// Per-compilation composition. Metadata lifecycle and artifact emission have
+// separate owners; platform policy remains in CompilationTarget.
+internal class DotNetCompilationServices {
+    private readonly field _metadata: DotNetMetadataServices
+
+    internal init(references: IEnumerable<MetadataReference>, importOptions: MetadataImportOptions?, reflectionServices: ReflectionTypeServices, emissionServices: DotNetEmissionServices) {
+        Emitter = DotNetCompilationEmitter(emissionServices)
+        _metadata = DotNetMetadataServices(references, importOptions, reflectionServices)
+    }
+
+    internal val Emitter: ICompilationEmitter { get; }
+
+    internal val ReflectionTypeLoader: ReflectionTypeLoader => _metadata.ReflectionTypeLoader
+
+    internal val HostRuntime: DotNetHostRuntime => _metadata.HostRuntime
+
+    internal val CoreAssembly: Assembly => _metadata.CoreAssembly!
+
+    internal val RuntimeCoreAssembly: Assembly => _metadata.RuntimeCoreAssembly!
+
+    internal val EmitCoreAssembly: Assembly => _metadata.EmitCoreAssembly!
+
+    internal func AdoptMetadataReuseFrom(previous: DotNetCompilationServices) {
+        _metadata.AdoptMetadataReuseFrom(previous._metadata)
+    }
+
+    internal func BeginSetup() {
+        _metadata.BeginSetup()
+    }
+
+    internal func InitializeSemanticData() -> ISemanticDataLoader {
+        return _metadata.InitializeSemanticData()
+    }
+}

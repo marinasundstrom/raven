@@ -19,7 +19,8 @@ internal sealed class CompilationTarget
         RuntimeContract = compilation.Options.TargetPlatform == TargetPlatform.NeoCLR
             ? new NeoClrCliRuntimeContract(compilation.Options)
             : new DotNetRuntimeContract(compilation.Options);
-        _dotNet = new DotNetCompilationServices(compilation);
+        _dotNet = new DotNetCompilationServices(compilation.References, compilation.Options.MetadataImportOptions,
+            compilation, new DotNetCompilationEmissionServices(compilation));
         _usesNativeMetadata = compilation.Options.MetadataImportOptions?.UseNativeMetadata == true;
     }
 
