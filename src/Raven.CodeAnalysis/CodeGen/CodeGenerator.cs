@@ -1628,6 +1628,7 @@ internal class CodeGenerator
             PrintUncreatedModuleTypeBuilders();
 
             MetadataBuilder metadataBuilder = AssemblyBuilder.GenerateMetadata(out BlobBuilder ilStream, out _, out MetadataBuilder pdbBuilder);
+            var managedResources = CreateManagedResources(metadataBuilder);
             PrintDebug("Generated assembly metadata.");
             MethodDefinitionHandle entryPointHandle = EntryPoint is not null
                 ? MetadataTokens.MethodDefinitionHandle(EntryPoint.MetadataToken)
@@ -1655,6 +1656,7 @@ internal class CodeGenerator
                             header: new PEHeaderBuilder(imageCharacteristics: imageCharacteristics, subsystem: Subsystem.WindowsCui),
                             metadataRootBuilder: new MetadataRootBuilder(metadataBuilder),
                             ilStream: ilStream,
+                            managedResources: managedResources,
                             debugDirectoryBuilder: debugDirectoryBuilder,
                             entryPoint: entryPointHandle);
 
@@ -1719,6 +1721,30 @@ internal class CodeGenerator
             _stopwatch.Stop();
             PrintDebug($"Emitted code in {_stopwatch.ElapsedMilliseconds} ms");
         }
+    }
+
+    private BlobBuilder? CreateManagedResources(MetadataBuilder metadata)
+    {
+        if (_emitOptions is null || _emitOptions.ManifestResources.IsDefaultOrEmpty)
+            return null;
+
+        var resources = new BlobBuilder();
+        foreach (var resource in _emitOptions.ManifestResources)
+        {
+            using var input = resource.OpenStream();
+            if (input is null || !input.CanRead)
+                throw new InvalidOperationException($"Resource '{resource.ResourceName}' must supply a readable stream.");
+            using var buffer = new MemoryStream();
+            input.CopyTo(buffer);
+            resources.Align(8);
+            var offset = checked((uint)resources.Count);
+            var length = checked((int)buffer.Length);
+            resources.WriteInt32(length);
+            resources.WriteBytes(buffer.GetBuffer(), 0, length);
+            metadata.AddManifestResource(resource.IsPublic ? ManifestResourceAttributes.Public : ManifestResourceAttributes.Private,
+                metadata.GetOrAddString(resource.ResourceName), default, offset);
+        }
+        return resources;
     }
 
     private void WriteFinalPe(

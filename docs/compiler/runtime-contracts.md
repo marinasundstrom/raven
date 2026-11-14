@@ -1,5 +1,30 @@
 # Runtime Contracts
 
+## Managed manifest resources (.NET only, 2026-11-14)
+
+`new EmitOptions().WithManifestResources(resources)` embeds resources into the
+emitted assembly. Each ResourceDescription supplies an exact manifest name, a
+public/private flag and a lazy stream factory (`Func<Stream>` in C#, `() -> Stream`
+in Raven). The compiler opens and disposes a fresh readable stream per emission;
+callers retain ownership of PE/PDB output streams. Non-seekable resource inputs
+are supported. Provider and I/O failures propagate. Resource names must be
+nonempty and ordinally unique; options reject null descriptions/duplicate names
+without invoking providers and copy the input sequence.
+
+The .NET backend writes aligned CLI manifest-resource data and metadata before
+final PE normalization. Payloads and visibility survive core-reference rewriting
+and optional portable PDB emission. Target-core option resolution preserves resource
+configuration. WithBackend and WithTargetCoreLibraryIdentity retain the resource
+snapshot. Resource descriptions identify factories, not resource-content values,
+so they deliberately remain ordinary reference types rather than records.
+
+The native neoCLR backend rejects this option with NEOMETA002 before consuming
+providers or changing output. Native resource metadata and loader/reflection
+support are future capabilities. No Raven language syntax changed. This slice
+adds the compiler API; CLI/project EmbeddedResource item integration and the
+ported compiler catalog's resource packaging remain follow-up work.
+
+
 ## Framework projection resolution services (2026-11-14)
 
 FrameworkProjectionResolver consumes catalog descriptors and semantic symbols.

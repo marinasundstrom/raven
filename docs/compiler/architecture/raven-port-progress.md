@@ -11,6 +11,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Managed resource emission prerequisite
+
+Porting the remaining catalog wrapper exposed missing embedded-resource emission.
+Add matching ResourceDescription APIs (Raven uses `() -> Stream`) and immutable
+EmitOptions.WithManifestResources configuration. The .NET emitter writes managed
+resource payloads/metadata, preserving them through core-reference normalization,
+selected-core option resolution and PDB emission. Providers stay lazy, support
+non-seekable streams and are opened/disposed per emission. Resource descriptors
+retain factory identity rather than implying resource-content equality.
+
+Validation: the 18-case pre-change emission baseline and optional native backend
+baseline build passed. Both net10.0/net11.0 core builds, all 3,508 C# parity tests,
+three shared contracts against the Raven descriptor, and 37 focused runtime,
+metadata, PDB and core-selection tests pass. The optional native adapter build and
+`NeoClrMetadataProbe --managed-resources` pass; binary and JSON modes reject the
+option before opening providers or changing output. This is .NET-hosted capability
+validation, not native resource execution.
+
+The emission backend/EmitOptions have not yet been ported. The resource descriptor
+is present in both languages; project/CLI resource wiring and catalog resource
+packaging are the next prerequisites. The independent `51bc30e4e` integration
+snapshot predates this slice and remains separate from these focused results.
+
 ## Full-source integration status (2026-11-14)
 
 The immutable snapshot `513d0c0ae2be53da9d3df9db3ce92141eebf5864` completed its

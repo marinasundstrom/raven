@@ -4,7 +4,7 @@ namespace Raven.CodeAnalysis.NeoClr;
 /// <remarks>
 /// Binding supports an explicit CLI primitive bootstrap or opt-in native-only semantic references.
 /// This selects artifact production only. The supported source subset is the same as
-/// NeoClrCompilationEmitter. Debug output and CLI core-reference rewriting are unsupported.
+/// NeoClrCompilationEmitter. Debug output, managed resources and CLI core-reference rewriting are unsupported.
 /// </remarks>
 public sealed class NeoClrEmissionBackend : ICompilationEmissionBackend
 {
@@ -31,6 +31,9 @@ public sealed class NeoClrEmissionBackend : ICompilationEmissionBackend
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(options);
         if (!output.CanWrite) throw new ArgumentException("Output must be writable", nameof(output));
+        if (!options.ManifestResources.IsDefaultOrEmpty)
+            return new(false, [Diagnostic.Create(Configuration, Location.None,
+                "managed manifest resources require native resource metadata and loader support")]);
         if (debugOutput is not null || options.TargetCoreLibraryIdentity is not null)
             return new(false, [Diagnostic.Create(Configuration, Location.None,
                 "debug output and CLI core-reference rewriting are unsupported; configure the native core through NeoClrEmitOptions")]);

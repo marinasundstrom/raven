@@ -7,6 +7,15 @@ requires an explicit `NeoClrMetadataProject` build property and is not part of t
 default solution. Hosts select it explicitly through `EmitOptions.WithBackend`; the
 opt-in compiler driver exposes the `neoclr` command. Ordinary .NET remains the default.
 
+## Managed resources
+
+`EmitOptions.WithManifestResources` is currently supported by the .NET CLI
+emitter only. Both native artifact modes reject nonempty resource descriptions
+with NEOMETA002 before invoking providers or changing output. Native resource
+metadata and loader support remain a capability gap. The regression probe is
+`tools/NeoClrMetadataProbe --managed-resources` with the usual explicit metadata
+project reference; this is a host-side rejection check, not native execution.
+
 ## Public API
 
 All types below are in `Raven.CodeAnalysis.NeoClr`:

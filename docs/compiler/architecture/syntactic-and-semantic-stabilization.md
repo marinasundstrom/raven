@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Port finding: managed resource emission (2026-11-14)
+
+The projection catalog relies on an embedded JSON resource, but Raven emission
+had no managed-resource path. Add ResourceDescription in both source languages
+and .NET EmitOptions/PE support, preserving payloads through the final Cecil
+rewrite. Keep the native backend explicit: resource options must be rejected
+before consuming providers until native storage/loader support exists. Project
+item/driver wiring is still needed before porting the complete catalog loader.
+
+
 ## Port finding: reflected projection signature identity (2026-11-14)
 
 Two focused tests failed before correcting framework projection formatting.

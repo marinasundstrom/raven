@@ -35,7 +35,7 @@ internal sealed class DotNetCompilationEmitter(Compilation compilation) : ICompi
         if (requested?.TargetCoreLibraryIdentity is { } explicitIdentity && explicitIdentity.FullName != identity.FullName)
             return TargetDiagnostics.InvalidConfiguration("explicit emission options conflict with the project's target core identity");
 
-        effective = new EmitOptions(identity);
+        effective = (requested ?? new EmitOptions()).WithTargetCoreLibraryIdentity(identity);
         return null;
     }
 }

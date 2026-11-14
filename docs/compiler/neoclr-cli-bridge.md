@@ -1,5 +1,20 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## Managed manifest resources (2026-11-14)
+
+ResourceDescription/EmitOptions express named binary payloads with visibility and
+lazy input providers. The CLI emitter stores these as ManifestResource rows and
+length-prefixed managed resource data; final PE rewriting preserves them. This
+allows .NET Assembly.GetManifestResourceStream to consume compiler catalog data.
+The native binary and JSON backends currently reject resource options with
+NEOMETA002 before reading providers or writing output. Native named-resource
+metadata, payload storage and loader/reflection APIs must replace that CLI
+representation; lack of those capabilities is not a permanent language rule.
+Validation: modern .NET resource reflection, including PDB/retargeting paths,
+and the optional `NeoClrMetadataProbe --managed-resources` rejection checks. The
+latter validate host-side capability rejection, not native runtime execution.
+
+
 ## Synthesized nullable-value guards (2026-11-13)
 
 Lifted equality must distinguish an absent value from the underlying struct value.

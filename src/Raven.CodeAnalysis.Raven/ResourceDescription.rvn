@@ -1,0 +1,28 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.IO.*
+
+/// <summary>Describes a managed resource embedded in an emitted .NET assembly.</summary>
+/// <remarks>The provider is invoked for each emission and must return a fresh readable stream.
+/// The compiler disposes that stream. Descriptor identity does not imply equal resource contents.</remarks>
+public class ResourceDescription {
+    private readonly field _dataProvider: () -> Stream
+
+    /// <summary>Creates a lazy resource description without reading its contents.</summary>
+    init(resourceName: string, dataProvider: () -> Stream, isPublic: bool) {
+        ArgumentException.ThrowIfNullOrEmpty(resourceName)
+        ArgumentNullException.ThrowIfNull(dataProvider)
+        ResourceName = resourceName
+        _dataProvider = dataProvider
+        IsPublic = isPublic
+    }
+
+    /// <summary>Gets the exact manifest name used by reflection resource lookup.</summary>
+    val ResourceName: string { get; }
+
+    /// <summary>Gets whether the manifest resource has public visibility.</summary>
+    val IsPublic: bool { get; }
+
+    internal func OpenStream() -> Stream => _dataProvider()
+}

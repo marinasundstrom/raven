@@ -4,6 +4,12 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Add managed manifest-resource emission through `EmitOptions.WithManifestResources`
+  (.NET only), with lazy `ResourceDescription` stream providers in C# and Raven.
+  Preserve payloads through PE/core-reference rewriting and PDB emission. Native
+  neoCLR backends explicitly reject resources until native metadata/loader support
+  exists; Raven project-item and CLI resource wiring remain follow-up work.
+
 - Port framework projection resolution to Raven behind explicit type-lookup and
   signature-validation services, retaining bridge-ID checks, generic construction,
   failure reporting and projected adapter identity with shared C# tests.
