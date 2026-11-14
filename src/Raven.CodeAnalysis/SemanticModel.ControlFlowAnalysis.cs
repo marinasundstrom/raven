@@ -292,6 +292,12 @@ internal sealed partial class ControlFlowWalker : SyntaxWalker
                 _endPointIsReachable = false;
                 return false;
             case ExpressionStatementSyntax expressionStatement:
+                if (expressionStatement.Expression is IfExpressionSyntax or IfPatternExpressionSyntax)
+                {
+                    _endPointIsReachable = AnalyzeBranchExpression(expressionStatement.Expression, null, isReachable);
+                    return _endPointIsReachable;
+                }
+
                 base.VisitExpressionStatement(expressionStatement);
                 CollectReturnExpressions(expressionStatement.Expression);
 
@@ -441,7 +447,7 @@ internal sealed partial class ControlFlowWalker : SyntaxWalker
             var arm = matchStatement.Arms[index];
             Visit(arm.Pattern);
             Visit(arm.WhenClause);
-            anyArmCompletes |= AnalyzeMatchArmExpression(
+            anyArmCompletes |= AnalyzeBranchExpression(
                 arm.Expression,
                 boundMatch.Arms[index].Expression,
                 scrutineeReachable);
@@ -456,13 +462,18 @@ internal sealed partial class ControlFlowWalker : SyntaxWalker
         return _endPointIsReachable;
     }
 
-    private bool AnalyzeMatchArmExpression(
+    private bool AnalyzeBranchExpression(
         ExpressionSyntax expression,
-        BoundExpression boundExpression,
+        BoundExpression? boundExpression,
         bool isReachable)
     {
         switch (expression)
         {
+            case IfExpressionSyntax conditional:
+                return AnalyzeConditionalBranches(conditional.Condition, conditional.Expression, conditional.ElseClause, isReachable);
+            case IfPatternExpressionSyntax conditional:
+                Visit(conditional.Pattern);
+                return AnalyzeConditionalBranches(conditional.Value, conditional.Expression, conditional.ElseClause, isReachable);
             case BlockSyntax block:
                 return AnalyzeBlockStatements(block.Statements, isReachable);
             case ReturnExpressionSyntax returnExpression:
@@ -473,12 +484,30 @@ internal sealed partial class ControlFlowWalker : SyntaxWalker
                 Visit(throwExpression.Expression);
                 return false;
             case ParenthesizedExpressionSyntax parenthesized:
-                return AnalyzeMatchArmExpression(parenthesized.Expression, boundExpression, isReachable);
+                return AnalyzeBranchExpression(parenthesized.Expression, boundExpression, isReachable);
             default:
                 Visit(expression);
                 CollectReturnExpressions(expression);
-                return !BoundNodeFacts.IsAbruptExpression(boundExpression);
+                return isReachable && !BoundNodeFacts.IsAbruptExpression(boundExpression
+                    ?? _semanticModel.TryGetCachedBoundNode(expression) as BoundExpression);
         }
+    }
+
+    private bool AnalyzeConditionalBranches(
+        ExpressionSyntax condition,
+        ExpressionSyntax thenExpression,
+        ElseExpressionClauseSyntax? elseClause,
+        bool isReachable)
+    {
+        // Discarded branches may have synthetic unit tails in the bound tree.
+        // Walk source statements so those tails cannot reopen a returning path.
+        var beforeBranches = AnalyzeRequiredExpression(condition, isReachable);
+        var thenReachable = AnalyzeBranchExpression(thenExpression, null, beforeBranches);
+        var elseReachable = elseClause is null
+            ? beforeBranches
+            : AnalyzeBranchExpression(elseClause.Expression, null, beforeBranches);
+        _endPointIsReachable = thenReachable || elseReachable;
+        return _endPointIsReachable;
     }
 
     private bool AnalyzeTryStatement(TryStatementSyntax tryStatement, bool isReachable)

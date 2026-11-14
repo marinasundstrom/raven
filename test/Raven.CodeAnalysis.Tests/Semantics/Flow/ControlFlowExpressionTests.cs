@@ -11,6 +11,35 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class ControlFlowExpressionTests : CompilationTestBase
 {
+    [Theory]
+    [InlineData("if flag { return 1 } else { return 2 }", false)]
+    [InlineData("if let captured: int = value { return captured } else { return 2 }", false)]
+    [InlineData("if flag { return 1 } else { _ = value }", true)]
+    public void DiscardedConditionalInMatchArmPreservesReturnPaths(string conditional, bool reachable)
+    {
+        var source = $$"""
+            func Compute(ch: char, flag: bool, value: int?) -> int {
+                if flag {
+                    match ch {
+                        'a' => { {{conditional}} }
+                        _ => { return 3 }
+                    }
+                } else {
+                    return 4
+                }
+            }
+            """;
+        var (compilation, tree) = CreateCompilation(source);
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.Equal(reachable, diagnostics.Any(d => d.Id == CompilerDiagnostics.NotAllCodePathsReturnAValue.Id));
+        Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error && d.Id != CompilerDiagnostics.NotAllCodePathsReturnAValue.Id);
+        var model = compilation.GetSemanticModel(tree);
+        var body = tree.GetRoot().DescendantNodes().OfType<BlockStatementSyntax>().First();
+        var analysis = model.AnalyzeControlFlow(body);
+        Assert.True(analysis.Succeeded);
+        Assert.Equal(reachable, analysis.EndPointIsReachable);
+    }
+
     [Fact]
     public void BreakExpressionInMatch_MakesInfiniteLoopEndpointReachable()
     {

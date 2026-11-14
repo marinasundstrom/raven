@@ -40,6 +40,31 @@ IL](dotnet-conformance-and-divergence.md). A mismatch should remain listed there
 as a gap until it is fixed or earns an explicit Raven rationale with interop
 evidence.
 
+## Return paths in discarded conditional match arms (2026-11-14)
+
+Full Raven integration at `4e8aa9b78` failed with RAV0175 in the translated lexer's
+ReadCharacterLiteralValue method. A reduction to a returning conditional inside a
+match-arm block reproduced the failure with the current bootstrap compiler.
+Binding correctly retains explicit returns, but converting the branch to a
+discarded statement appends synthetic unit tails. Last-bound-expression checks
+therefore incorrectly considered the method endpoint reachable.
+
+ControlFlowWalker now analyzes discarded ordinary and pattern conditional
+branches through their source statements, sharing the existing match-arm branch
+walk. Both branches must terminate; a genuine fall-through still reports a missing
+return. The walk retains condition evaluation, return/jump collection and cached
+bound facts for ordinary expressions. This corrects SemanticModel endpoint
+analysis and missing-return diagnostics without altering parsing or runtime
+representations. SemanticModel is not yet ported; the Raven lexer remains a direct
+translation without a compensating return or other workaround.
+
+Focused tests cover ordinary `if`, `if let`, a reachable fall-through control and
+observable .NET execution of both branches and alternate match arms. The original
+extracted lexer function is checked without changing its control flow. Shared
+analysis applies to both targets; neoCLR fault-flow semantic tests run on the .NET
+host and do not claim native neoCLR execution. The 35-case baseline, both compiler
+framework builds, 66 focused cases and 56 adjacent flow cases pass after the fix.
+
 ## Coalescing assignment through value-parameter references (2026-11-14)
 
 Executing the method-group inference port exposed invalid code for

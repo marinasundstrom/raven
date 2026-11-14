@@ -11,6 +11,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Lexer integration return-path repair
+
+The `4e8aa9b78` integration failure was reduced to a returning `if`/`if let` in a
+match-arm block. Discarded branch binding introduces unit tails after explicit
+returns, so the last bound node cannot establish reachability for this syntax.
+ControlFlowWalker now walks the source conditional branches using the match-arm
+branch traversal, preserving true fall-through and return/jump ownership. No
+lexer workaround or Raven syntax change was needed. SemanticModel itself remains
+unported; its compiler fix applies to the Raven sources compiled by the bootstrap.
+
+The original extracted ReadCharacterLiteralValue function now analyzes without
+RAV0175. Focused diagnostics and public control-flow tests distinguish terminating
+ordinary/pattern conditionals from a reachable branch; .NET runtime tests execute
+both branches and alternate match arms. Artifacts and logs are under
+`artifacts/compiler-port/lexer-return`. These tests repair the known integration
+failure but do not prove a complete Raven source build or self-hosting; rerun the
+full immutable snapshot after committing this repair.
+
+Validation: the 35-case baseline, both compiler framework builds, all 66 focused
+diagnostic/control-flow/runtime cases and all 56 adjacent flow cases pass. Touched
+C# files pass the whitespace formatter. NeoCLR semantic fault-flow contracts were
+tested on the .NET host; native execution remains unproven.
+
 ## Method-group inference and candidate construction
 
 Extract and port MethodGroupInference. The shared helper selects the callable
@@ -54,9 +77,9 @@ longer being treated as a live build.
 The current bootstrap compiler reproduces the return-path diagnostic when that
 function is extracted with simple lexer-service stubs. The reduced source and
 probe are in `artifacts/compiler-port/method-group-inference/lexer-return.rvn`
-and its probe's `return-repro` mode. Resolve this integration failure before
-starting the next full snapshot; component parity above does not establish full
-integration or self-hosting.
+and its probe's `return-repro` mode. The return-path repair recorded above resolves this reduction; a new full
+snapshot is needed to establish integration beyond the failed build. Component
+parity does not establish full integration or self-hosting.
 
 ## Params argument inference and collection shapes
 

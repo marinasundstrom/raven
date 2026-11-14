@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fix false missing-return diagnostics for discarded `if` and `if let` branches
+  inside match arms, preserving explicit returns through synthetic unit tails.
+
 - Fix null-coalescing assignment on nullable `ref`/`out` value parameters so its
   null guard reads the stored value once instead of generating invalid code.
 

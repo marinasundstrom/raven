@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## Discarded conditional control flow (2026-11-14)
+
+SemanticModel control-flow analysis walks source branches for discarded `if` and
+`if let` expressions, including those in match-arm blocks. Synthetic unit tails
+introduced by binding cannot reopen a path after an explicit return. Ordinary
+expressions continue to use their bound abruptness facts, preserving runtime
+fault contracts and target-independent endpoint semantics. No public cache API,
+runtime capability or backend representation changes.
+
 ## Method-group inference service boundary (2026-11-14)
 
 MethodGroupInferenceServices supplies the selected structural-function capability,
