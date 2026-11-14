@@ -1,0 +1,116 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Linq.*
+import System.Text.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class LambdaReplayInstrumentation {
+    private readonly field _isEnabled: bool
+
+    private field _replayAttempts: long = default
+
+    private field _replaySuccesses: long = default
+
+    private field _replayFailures: long = default
+
+    private field _cacheHits: long = default
+
+    private field _cacheMisses: long = default
+
+    private field _bindingInvocations: long = default
+
+    private field _bindingSuccesses: long = default
+
+    private field _bindingFailures: long = default
+
+    internal init(isEnabled: bool) {
+        _isEnabled = isEnabled
+    }
+
+    val ReplayAttempts: long => Volatile.Read(ref _replayAttempts)
+
+    val ReplaySuccesses: long => Volatile.Read(ref _replaySuccesses)
+
+    val ReplayFailures: long => Volatile.Read(ref _replayFailures)
+
+    val CacheHits: long => Volatile.Read(ref _cacheHits)
+
+    val CacheMisses: long => Volatile.Read(ref _cacheMisses)
+
+    val BindingInvocations: long => Volatile.Read(ref _bindingInvocations)
+
+    val BindingSuccesses: long => Volatile.Read(ref _bindingSuccesses)
+
+    val BindingFailures: long => Volatile.Read(ref _bindingFailures)
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordReplayAttempt() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _replayAttempts)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordReplaySuccess() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _replaySuccesses)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordReplayFailure() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _replayFailures)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordCacheHit() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _cacheHits)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordCacheMiss() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _cacheMisses)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordBindingInvocation() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _bindingInvocations)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordBindingSuccess() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _bindingSuccesses)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordBindingFailure() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _bindingFailures)
+    }
+}

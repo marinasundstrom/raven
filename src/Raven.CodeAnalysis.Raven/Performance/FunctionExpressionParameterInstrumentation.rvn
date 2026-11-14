@@ -1,0 +1,152 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Linq.*
+import System.Text.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class FunctionExpressionParameterInstrumentation {
+    readonly record struct Snapshot(
+        Queries: long,
+        FastAttempts: long,
+        FastBoundCacheHits: long,
+        FastSymbolCacheHits: long,
+        FastDelegateHits: long,
+        ContextualHits: long,
+        DirectBoundHits: long,
+        SymbolFallbackHits: long,
+        Misses: long,
+        TotalTicks: long)
+
+    private readonly field _isEnabled: bool
+
+    private field _queries: long = default
+
+    private field _fastAttempts: long = default
+
+    private field _fastBoundCacheHits: long = default
+
+    private field _fastSymbolCacheHits: long = default
+
+    private field _fastDelegateHits: long = default
+
+    private field _contextualHits: long = default
+
+    private field _directBoundHits: long = default
+
+    private field _symbolFallbackHits: long = default
+
+    private field _misses: long = default
+
+    private field _totalTicks: long = default
+
+    internal init(isEnabled: bool) {
+        _isEnabled = isEnabled
+    }
+
+    func CaptureSnapshot() -> Snapshot => Snapshot(
+        Volatile.Read(ref _queries),
+        Volatile.Read(ref _fastAttempts),
+        Volatile.Read(ref _fastBoundCacheHits),
+        Volatile.Read(ref _fastSymbolCacheHits),
+        Volatile.Read(ref _fastDelegateHits),
+        Volatile.Read(ref _contextualHits),
+        Volatile.Read(ref _directBoundHits),
+        Volatile.Read(ref _symbolFallbackHits),
+        Volatile.Read(ref _misses),
+        Volatile.Read(ref _totalTicks))
+
+    static func Subtract(end: Snapshot, start: Snapshot) -> Snapshot => Snapshot(
+        end.Queries - start.Queries,
+        end.FastAttempts - start.FastAttempts,
+        end.FastBoundCacheHits - start.FastBoundCacheHits,
+        end.FastSymbolCacheHits - start.FastSymbolCacheHits,
+        end.FastDelegateHits - start.FastDelegateHits,
+        end.ContextualHits - start.ContextualHits,
+        end.DirectBoundHits - start.DirectBoundHits,
+        end.SymbolFallbackHits - start.SymbolFallbackHits,
+        end.Misses - start.Misses,
+        end.TotalTicks - start.TotalTicks)
+
+    static func FormatDelta(delta: Snapshot) -> string => "lambdaParam=${delta.Queries}, " +
+        "fast=${delta.FastAttempts}, " +
+        "fastBoundHits=${delta.FastBoundCacheHits}, " +
+        "fastSymbolHits=${delta.FastSymbolCacheHits}, " +
+        "fastDelegateHits=${delta.FastDelegateHits}, " +
+        "contextualHits=${delta.ContextualHits}, " +
+        "directBoundHits=${delta.DirectBoundHits}, " +
+        "symbolFallbackHits=${delta.SymbolFallbackHits}, " +
+        "misses=${delta.Misses}, " +
+        "ms=${TicksToMilliseconds(delta.TotalTicks):F1}"
+
+    internal func BeginQuery() -> long {
+        if !_isEnabled {
+            return 0
+        }
+        Interlocked.Increment(ref _queries)
+        return Stopwatch.GetTimestamp()
+    }
+
+    internal func EndQuery(startTimestamp: long) {
+        if !_isEnabled || startTimestamp == 0 {
+            return
+        }
+        Interlocked.Add(ref _totalTicks, Stopwatch.GetTimestamp() - startTimestamp)
+    }
+
+    internal func RecordFastAttempt() {
+        if _isEnabled {
+            Interlocked.Increment(ref _fastAttempts)
+        }
+    }
+
+    internal func RecordFastBoundCacheHit() {
+        if _isEnabled {
+            Interlocked.Increment(ref _fastBoundCacheHits)
+        }
+    }
+
+    internal func RecordFastSymbolCacheHit() {
+        if _isEnabled {
+            Interlocked.Increment(ref _fastSymbolCacheHits)
+        }
+    }
+
+    internal func RecordFastDelegateHit() {
+        if _isEnabled {
+            Interlocked.Increment(ref _fastDelegateHits)
+        }
+    }
+
+    internal func RecordContextualHit() {
+        if _isEnabled {
+            Interlocked.Increment(ref _contextualHits)
+        }
+    }
+
+    internal func RecordDirectBoundHit() {
+        if _isEnabled {
+            Interlocked.Increment(ref _directBoundHits)
+        }
+    }
+
+    internal func RecordSymbolFallbackHit() {
+        if _isEnabled {
+            Interlocked.Increment(ref _symbolFallbackHits)
+        }
+    }
+
+    internal func RecordMiss() {
+        if _isEnabled {
+            Interlocked.Increment(ref _misses)
+        }
+    }
+
+    private static func TicksToMilliseconds(ticks: long) -> double => ticks * 1000.0 / Stopwatch.Frequency
+}

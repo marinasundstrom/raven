@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port compiler performance instrumentation to Raven, preserving atomic updates,
+  volatile reads, conditional recorder metadata and snapshot value semantics.
+  Shared contracts cover disabled behavior, concurrent increments and resets.
+
 - Port .NET emitter validation and option dispatch to Raven behind an explicit
   compilation-service contract, preserving target diagnostics, rejection ordering,
   core identity selection and caller-owned stream behavior.

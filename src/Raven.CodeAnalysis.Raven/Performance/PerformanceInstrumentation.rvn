@@ -1,0 +1,43 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Linq.*
+import System.Text.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class PerformanceInstrumentation {
+    static val Disabled: PerformanceInstrumentation { get; } = PerformanceInstrumentation(isEnabled: false)
+
+    init() : self(true) {
+    }
+
+    private init(isEnabled: bool) {
+        LambdaReplay = LambdaReplayInstrumentation(isEnabled)
+        BinderReentry = BinderReentryInstrumentation(isEnabled)
+        SemanticQuery = SemanticQueryInstrumentation(isEnabled)
+        FunctionExpressionParameters = FunctionExpressionParameterInstrumentation(isEnabled)
+        DiagnosticBinding = DiagnosticBindingInstrumentation(isEnabled)
+        Macros = MacroInstrumentation(isEnabled)
+        Setup = CompilerSetupInstrumentation(isEnabled)
+    }
+
+    val LambdaReplay: LambdaReplayInstrumentation { get; }
+
+    val BinderReentry: BinderReentryInstrumentation { get; }
+
+    val SemanticQuery: SemanticQueryInstrumentation { get; }
+
+    val FunctionExpressionParameters: FunctionExpressionParameterInstrumentation { get; }
+
+    val DiagnosticBinding: DiagnosticBindingInstrumentation { get; }
+
+    val Macros: MacroInstrumentation { get; }
+
+    val Setup: CompilerSetupInstrumentation { get; }
+}

@@ -11,6 +11,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Performance instrumentation dependency port
+
+Port PerformanceInstrumentation and its seven counter groups as separate Raven
+files before CompilationOptions. Preserve enabled/disabled ownership, all 41
+conditional attributes, 80 Interlocked operations and 67 Volatile reads. Keep
+readonly snapshot records and the binder location-key record's factory and value
+semantics. The translation helper initially omitted that nested factory; restore
+it directly. No C# implementation changes or new language rules are required.
+
+Validation: 32 focused binding/diagnostic-cache baseline cases and three adjacent
+extension instrumentation cases pass. Nine new shared contracts pass against the
+original C# implementation and emitted Raven; all 4,205 C# parity cases pass.
+Coverage includes concurrent increments, disabled null-node calls, each counter
+lane, snapshot equality/deltas, binder location identity, resets, summaries and
+Conditional/IsReadOnly metadata. Exact-file C# test formatting and diff checks pass.
+The component compiles successfully; the final constructor cleanup changes spacing
+only. Evidence: artifacts/compiler-port/instrumentation and
+/tmp/raven-instrumentation-*.log. The C# compiler implementation and generator inputs are unchanged,
+so no additional C# core rebuild or generator run is required. No RavenDoc ran.
+
+The full immutable ff96759d4 integration remains active on its earlier snapshot.
+These are modern .NET compiler-host checks, not native neoCLR execution. Native
+atomics, timestamps and conditional calls will need equivalent hosting support.
+Next: remaining CompilationOptions dependencies and the options/preset port.
+
 ## .NET emitter validation and dispatch
 
 Port DotNetCompilationEmitter through DotNetEmissionServices, with a C# compilation

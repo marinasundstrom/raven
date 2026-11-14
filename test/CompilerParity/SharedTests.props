@@ -360,5 +360,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/EmitOptionsContractTests.cs" Link="EmitOptionsContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/DotNetEmitterContractTests.cs" Link="DotNetEmitterContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/TargetDiagnosticContractTests.cs" Link="TargetDiagnosticContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/PerformanceInstrumentationContractTests.cs" Link="PerformanceInstrumentationContractTests.cs" />
   </ItemGroup>
 </Project>

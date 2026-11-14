@@ -1,0 +1,140 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Linq.*
+import System.Text.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class MacroInstrumentation {
+    private readonly field _isEnabled: bool
+
+    private field _attachedExpansionInvocations: long = default
+
+    private field _freestandingExpansionInvocations: long = default
+
+    private field _shadowOutputCacheHits: long = default
+
+    private field _shadowOutputCacheMisses: long = default
+
+    private field _consumerRefreshRuns: long = default
+
+    private field _consumerRefreshProjectUpdates: long = default
+
+    private field _localPartitionCompilations: long = default
+
+    private field _localPartitionReuses: long = default
+
+    internal init(isEnabled: bool) {
+        _isEnabled = isEnabled
+    }
+
+    val AttachedExpansionInvocations: long => Volatile.Read(ref _attachedExpansionInvocations)
+
+    val FreestandingExpansionInvocations: long => Volatile.Read(ref _freestandingExpansionInvocations)
+
+    val ShadowOutputCacheHits: long => Volatile.Read(ref _shadowOutputCacheHits)
+
+    val ShadowOutputCacheMisses: long => Volatile.Read(ref _shadowOutputCacheMisses)
+
+    val ConsumerRefreshRuns: long => Volatile.Read(ref _consumerRefreshRuns)
+
+    val ConsumerRefreshProjectUpdates: long => Volatile.Read(ref _consumerRefreshProjectUpdates)
+
+    val LocalPartitionCompilations: long => Volatile.Read(ref _localPartitionCompilations)
+
+    val LocalPartitionReuses: long => Volatile.Read(ref _localPartitionReuses)
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    func Reset() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Exchange(ref _attachedExpansionInvocations, 0)
+        Interlocked.Exchange(ref _freestandingExpansionInvocations, 0)
+        Interlocked.Exchange(ref _shadowOutputCacheHits, 0)
+        Interlocked.Exchange(ref _shadowOutputCacheMisses, 0)
+        Interlocked.Exchange(ref _consumerRefreshRuns, 0)
+        Interlocked.Exchange(ref _consumerRefreshProjectUpdates, 0)
+        Interlocked.Exchange(ref _localPartitionCompilations, 0)
+        Interlocked.Exchange(ref _localPartitionReuses, 0)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordAttachedExpansionInvocation() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _attachedExpansionInvocations)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordFreestandingExpansionInvocation() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _freestandingExpansionInvocations)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordShadowOutputCacheHit() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _shadowOutputCacheHits)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordShadowOutputCacheMiss() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _shadowOutputCacheMisses)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordConsumerRefreshRun(updatedProjects: int) {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _consumerRefreshRuns)
+        if updatedProjects > 0 {
+            Interlocked.Add(ref _consumerRefreshProjectUpdates, updatedProjects)
+        }
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordLocalPartitionCompilation() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _localPartitionCompilations)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordLocalPartitionReuse() {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _localPartitionReuses)
+    }
+
+    func GetSummary() -> string {
+        let builder = StringBuilder()
+        builder.AppendLine("# Macro instrumentation")
+        builder.AppendLine("Attached expansion invocations: ${AttachedExpansionInvocations}")
+        builder.AppendLine("Freestanding expansion invocations: ${FreestandingExpansionInvocations}")
+        builder.AppendLine("Shadow output cache hits: ${ShadowOutputCacheHits}")
+        builder.AppendLine("Shadow output cache misses: ${ShadowOutputCacheMisses}")
+        builder.AppendLine("Consumer refresh runs: ${ConsumerRefreshRuns}")
+        builder.AppendLine("Consumer refresh project updates: ${ConsumerRefreshProjectUpdates}")
+        builder.AppendLine("Local partition compilations: ${LocalPartitionCompilations}")
+        builder.AppendLine("Local partition reuses: ${LocalPartitionReuses}")
+        return builder.ToString()
+    }
+}

@@ -200,3 +200,25 @@ The 11 added cases check edit boundaries/snapshot preservation and six newline
 forms with matching and nonmatching indentation. Compiler builds passed for
 net10.0 and net11.0; tests and allocation measurements ran on .NET 11. These
 results do not establish execution on neoCLR, .NET Framework or NanoFramework.
+
+## Instrumentation during compiler porting
+
+PerformanceInstrumentation is maintained in C# and Raven, with separate Raven
+files for the parent and its seven counter groups. Enabled owners keep independent
+counters; Disabled is a reusable no-op owner. Existing conditional recorder/reset
+methods retain Conditional("RAVEN_INSTRUMENTATION") metadata, so call-site symbol
+selection remains significant. Function-parameter timing retains its existing
+nonconditional entry points and runtime enabled check.
+
+Updates retain Interlocked operations and reads retain Volatile.Read. Snapshot
+records have value semantics, but a multi-field snapshot is not a transactional
+read of all counters. Concurrent reset likewise does not establish a common epoch
+across fields or dictionaries. Compare deltas over controlled intervals when a
+coherent measurement is needed. Binder keys preserve kind, file path, span and
+full span, rather than syntax-node reference identity. Summaries remain diagnostic
+views and may observe concurrent changes.
+
+Shared C# tests execute against both implementations, covering disabled paths,
+record equality, deltas, concurrent increments, binder keys, resets, summaries and
+conditional/readonly metadata. These are compiler-host tests on modern .NET;
+native neoCLR atomic/timing APIs remain a future hosting requirement.

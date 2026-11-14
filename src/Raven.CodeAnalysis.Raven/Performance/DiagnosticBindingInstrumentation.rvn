@@ -1,0 +1,194 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Linq.*
+import System.Text.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public class DiagnosticBindingInstrumentation {
+    readonly record struct Snapshot(
+        Calls: long,
+        DocumentCalls: long,
+        CompleteCalls: long,
+        TransferredDocumentHits: long,
+        IncrementalPasses: long,
+        FullPasses: long,
+        DeclarationTicks: long,
+        BinderSelectionTicks: long,
+        ClearTicks: long,
+        TraverseTicks: long,
+        DocumentationTicks: long,
+        CollectTicks: long,
+        MaterializeTicks: long,
+        StoreDescriptorTicks: long)
+
+    private readonly field _isEnabled: bool
+
+    private field _calls: long = default
+
+    private field _documentCalls: long = default
+
+    private field _completeCalls: long = default
+
+    private field _transferredDocumentHits: long = default
+
+    private field _incrementalPasses: long = default
+
+    private field _fullPasses: long = default
+
+    private field _declarationTicks: long = default
+
+    private field _binderSelectionTicks: long = default
+
+    private field _clearTicks: long = default
+
+    private field _traverseTicks: long = default
+
+    private field _documentationTicks: long = default
+
+    private field _collectTicks: long = default
+
+    private field _materializeTicks: long = default
+
+    private field _storeDescriptorTicks: long = default
+
+    internal init(isEnabled: bool) {
+        _isEnabled = isEnabled
+    }
+
+    func CaptureSnapshot() -> Snapshot => Snapshot(
+        Volatile.Read(ref _calls),
+        Volatile.Read(ref _documentCalls),
+        Volatile.Read(ref _completeCalls),
+        Volatile.Read(ref _transferredDocumentHits),
+        Volatile.Read(ref _incrementalPasses),
+        Volatile.Read(ref _fullPasses),
+        Volatile.Read(ref _declarationTicks),
+        Volatile.Read(ref _binderSelectionTicks),
+        Volatile.Read(ref _clearTicks),
+        Volatile.Read(ref _traverseTicks),
+        Volatile.Read(ref _documentationTicks),
+        Volatile.Read(ref _collectTicks),
+        Volatile.Read(ref _materializeTicks),
+        Volatile.Read(ref _storeDescriptorTicks))
+
+    static func Subtract(end: Snapshot, start: Snapshot) -> Snapshot => Snapshot(
+        end.Calls - start.Calls,
+        end.DocumentCalls - start.DocumentCalls,
+        end.CompleteCalls - start.CompleteCalls,
+        end.TransferredDocumentHits - start.TransferredDocumentHits,
+        end.IncrementalPasses - start.IncrementalPasses,
+        end.FullPasses - start.FullPasses,
+        end.DeclarationTicks - start.DeclarationTicks,
+        end.BinderSelectionTicks - start.BinderSelectionTicks,
+        end.ClearTicks - start.ClearTicks,
+        end.TraverseTicks - start.TraverseTicks,
+        end.DocumentationTicks - start.DocumentationTicks,
+        end.CollectTicks - start.CollectTicks,
+        end.MaterializeTicks - start.MaterializeTicks,
+        end.StoreDescriptorTicks - start.StoreDescriptorTicks)
+
+    static func FormatDelta(delta: Snapshot) -> string => "calls=${delta.Calls}, " +
+        "documentCalls=${delta.DocumentCalls}, " +
+        "completeCalls=${delta.CompleteCalls}, " +
+        "transferredDocumentHits=${delta.TransferredDocumentHits}, " +
+        "incrementalPasses=${delta.IncrementalPasses}, " +
+        "fullPasses=${delta.FullPasses}, " +
+        "declarationMs=${TicksToMilliseconds(delta.DeclarationTicks):F1}, " +
+        "binderSelectionMs=${TicksToMilliseconds(delta.BinderSelectionTicks):F1}, " +
+        "clearMs=${TicksToMilliseconds(delta.ClearTicks):F1}, " +
+        "traverseMs=${TicksToMilliseconds(delta.TraverseTicks):F1}, " +
+        "documentationMs=${TicksToMilliseconds(delta.DocumentationTicks):F1}, " +
+        "collectMs=${TicksToMilliseconds(delta.CollectTicks):F1}, " +
+        "materializeMs=${TicksToMilliseconds(delta.MaterializeTicks):F1}, " +
+        "storeDescriptorsMs=${TicksToMilliseconds(delta.StoreDescriptorTicks):F1}"
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordCall(requireCompleteDeclarations: bool) {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Increment(ref _calls)
+        if requireCompleteDeclarations {
+            Interlocked.Increment(ref _completeCalls)
+        } else {
+            Interlocked.Increment(ref _documentCalls)
+        }
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordTransferredDocumentHit() {
+        if _isEnabled {
+            Interlocked.Increment(ref _transferredDocumentHits)
+        }
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordIncrementalPass() {
+        if _isEnabled {
+            Interlocked.Increment(ref _incrementalPasses)
+        }
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordFullPass() {
+        if _isEnabled {
+            Interlocked.Increment(ref _fullPasses)
+        }
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordDeclarationTicks(ticks: long) {
+        AddTicks(ref _declarationTicks, ticks)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordBinderSelectionTicks(ticks: long) {
+        AddTicks(ref _binderSelectionTicks, ticks)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordClearTicks(ticks: long) {
+        AddTicks(ref _clearTicks, ticks)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordTraverseTicks(ticks: long) {
+        AddTicks(ref _traverseTicks, ticks)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordDocumentationTicks(ticks: long) {
+        AddTicks(ref _documentationTicks, ticks)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordCollectTicks(ticks: long) {
+        AddTicks(ref _collectTicks, ticks)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordMaterializeTicks(ticks: long) {
+        AddTicks(ref _materializeTicks, ticks)
+    }
+
+    [Conditional("RAVEN_INSTRUMENTATION")]
+    internal func RecordStoreDescriptorTicks(ticks: long) {
+        AddTicks(ref _storeDescriptorTicks, ticks)
+    }
+
+    private func AddTicks(ref target: long, ticks: long) {
+        if !_isEnabled {
+            return
+        }
+        Interlocked.Add(ref target, ticks)
+    }
+
+    private static func TicksToMilliseconds(ticks: long) -> double => ticks * 1000d / Stopwatch.Frequency
+}
