@@ -1,0 +1,11 @@
+namespace Raven.CodeAnalysis.Metadata
+
+import System.Reflection.*
+
+internal interface ReflectionFieldTypeProvider {
+    val ErrorTypeSymbol: TypeSymbol { get; }
+
+    func ResolveType(field: FieldInfo) -> TypeSymbol?
+
+    func ResolveRuntimeField(field: FieldInfo) -> FieldInfo?
+}

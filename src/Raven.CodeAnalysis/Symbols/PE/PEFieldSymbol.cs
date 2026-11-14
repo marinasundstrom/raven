@@ -1,6 +1,7 @@
 using System.Reflection;
 
 using Raven.CodeAnalysis.Documentation;
+using Raven.CodeAnalysis.Metadata;
 
 namespace Raven.CodeAnalysis.Symbols;
 
@@ -8,13 +9,13 @@ internal partial class PEFieldSymbol : PESymbol, FieldSymbol
 {
     internal override string DocumentationMemberId => DocumentationCommentIdBuilder.GetFieldMemberId(GetFieldInfo());
 
-    private readonly ReflectionTypeLoader _reflectionTypeLoader;
+    private readonly ReflectionFieldTypeProvider _reflectionTypeLoader;
     private readonly FieldInfo _fieldInfo;
     private TypeSymbol? _type;
     private Accessibility? _accessibility;
     private FieldInfo? _runtimeFieldInfo;
 
-    public PEFieldSymbol(ReflectionTypeLoader reflectionTypeLoader, FieldInfo fieldInfo, NamedTypeSymbol containingType, Location[] locations)
+    public PEFieldSymbol(ReflectionFieldTypeProvider reflectionTypeLoader, FieldInfo fieldInfo, NamedTypeSymbol containingType, Location[] locations)
         : base(containingType, containingType, containingType.ContainingNamespace, locations)
     {
         _reflectionTypeLoader = reflectionTypeLoader;
@@ -29,23 +30,32 @@ internal partial class PEFieldSymbol : PESymbol, FieldSymbol
     {
         get
         {
-            return _type ??= _reflectionTypeLoader.ResolveType(_fieldInfo)
-                ?? _reflectionTypeLoader.Compilation.ErrorTypeSymbol;
+            _type ??= _reflectionTypeLoader.ResolveType(_fieldInfo)
+                ?? _reflectionTypeLoader.ErrorTypeSymbol;
+            return _type;
         }
     }
     public RefKind RefKind => _fieldInfo.FieldType.IsByRef ? RefKind.Ref : RefKind.None;
 
-    bool? _isRequired = null;
+    private bool? _isRequired = null;
 
     public bool IsRequired
     {
         get
         {
-            return _isRequired ??= _fieldInfo.GetCustomAttributesData().Any(attribute => attribute.AttributeType.FullName == "System.Runtime.CompilerServices.RequiredMemberAttribute");
+            _isRequired ??= _fieldInfo.GetCustomAttributesData().Any(attribute => attribute.AttributeType.FullName == "System.Runtime.CompilerServices.RequiredMemberAttribute");
+            return _isRequired.Value;
         }
     }
 
-    public override Accessibility DeclaredAccessibility => _accessibility ??= MapAccessibility(_fieldInfo);
+    public override Accessibility DeclaredAccessibility
+    {
+        get
+        {
+            _accessibility ??= MapAccessibility(_fieldInfo);
+            return _accessibility.Value;
+        }
+    }
 
     public override bool IsStatic => _fieldInfo.IsStatic;
     public virtual bool IsConst => _fieldInfo.IsLiteral;

@@ -14,6 +14,18 @@ Union cases retain their logical ID and lazy physical-carrier fallback. Explicit
 assembly paths still take precedence over reflection locations, and a symbol's
 first documentation lookup remains cached even if the sidecar later changes.
 
+## Imported fields
+
+Both compiler implementations keep PEFieldSymbol as an identity-bearing class.
+ReflectionFieldTypeProvider owns contextual field-type resolution, the error-type
+fallback and runtime-field lookup; ReflectionTypeLoader remains the concrete CLR
+host adapter. Field symbols cache their first resolved type (including the error
+fallback) and successful runtime-field lookup. An unavailable runtime field is
+not cached: subsequent requests can resolve it, while each miss returns the
+original metadata field. Constants, required/read-only flags, accessibility,
+documentation IDs and generated field-visitor dispatch retain their behavior.
+This is a CLR importer boundary, not a new target-specific language policy.
+
 ## Imported generic parameters
 
 The C# and Raven PETypeParameterSymbol implementations retain reflection identity,

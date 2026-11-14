@@ -1,0 +1,83 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.Linq.*
+import System.Reflection.*
+import Raven.CodeAnalysis.Documentation.*
+import Raven.CodeAnalysis.Metadata.*
+
+internal partial open class PEFieldSymbol : PESymbol, FieldSymbol {
+    internal override val DocumentationMemberId: string => DocumentationCommentIdBuilder.GetFieldMemberId(GetFieldInfo())
+
+    private readonly field _reflectionTypeLoader: ReflectionFieldTypeProvider
+
+    private readonly field _fieldInfo: FieldInfo
+
+    private field _type: TypeSymbol? = null
+
+    private field _accessibility: Accessibility? = null
+
+    private field _runtimeFieldInfo: FieldInfo? = null
+
+    init(reflectionTypeLoader: ReflectionFieldTypeProvider, fieldInfo: FieldInfo, containingType: NamedTypeSymbol, locations: Location[]) : base(containingType, containingType, containingType.ContainingNamespace, locations) {
+        _reflectionTypeLoader = reflectionTypeLoader
+        _fieldInfo = fieldInfo
+    }
+
+    override val Kind: SymbolKind => SymbolKind.Field
+
+    override val Name: string => _fieldInfo.Name
+
+    override val MetadataName: string => _fieldInfo.Name
+
+    virtual val Type: TypeSymbol {
+        get {
+            _type ??= _reflectionTypeLoader.ResolveType(_fieldInfo) ?? _reflectionTypeLoader.ErrorTypeSymbol
+            return _type!
+        }
+    }
+
+    val RefKind: RefKind => if _fieldInfo.FieldType.IsByRef {
+        RefKind.Ref
+    } else {
+        RefKind.None
+    }
+
+    private field _isRequired: bool? = null
+
+    val IsRequired: bool {
+        get {
+            _isRequired ??= _fieldInfo.GetCustomAttributesData().Any(func(attribute) => attribute.AttributeType.FullName == "System.Runtime.CompilerServices.RequiredMemberAttribute")
+            return _isRequired.Value
+        }
+    }
+
+    override val DeclaredAccessibility: Accessibility {
+        get {
+            _accessibility ??= MapAccessibility(_fieldInfo)
+            return _accessibility.Value
+        }
+    }
+
+    override val IsStatic: bool => _fieldInfo.IsStatic
+
+    virtual val IsConst: bool => _fieldInfo.IsLiteral
+
+    virtual val IsReadOnly: bool => _fieldInfo is null || _fieldInfo.IsInitOnly || _fieldInfo.IsLiteral
+
+    func GetConstantValue() -> object? => if IsConst {
+        _fieldInfo.GetRawConstantValue()
+    } else {
+        null
+    }
+
+    virtual func GetFieldInfo() -> FieldInfo {
+        if let cached: FieldInfo = _runtimeFieldInfo {
+            return cached
+        }
+        if let runtimeField: FieldInfo = _reflectionTypeLoader.ResolveRuntimeField(_fieldInfo) {
+            _runtimeFieldInfo = runtimeField
+            return runtimeField
+        }
+        return _fieldInfo
+    }
+}

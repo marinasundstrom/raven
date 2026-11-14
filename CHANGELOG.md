@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port imported field symbols to Raven behind a reflection field-resolution
+  contract, preserving type caching, runtime lookup retries and metadata flags.
+
 - Port the PE symbol base and documentation adapter to Raven behind reflection
   host contracts; preserve member IDs, cached documentation and union fallback.
 

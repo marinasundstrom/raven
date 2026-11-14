@@ -11,6 +11,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Imported field symbols
+
+Port PEFieldSymbol through ReflectionFieldTypeProvider, retaining the concrete
+ReflectionTypeLoader adapter in C#. Both sources preserve lazy resolved/error type
+caching, retry unsuccessful runtime-field resolution, cache successful resolution,
+and expose the same metadata flags, constants and documentation IDs. Keep the
+symbol as an open identity-bearing class and register its generated visitor
+partial in the Raven project. Split assignment and return in both sources because
+Raven deliberately gives assignments unit type; this is an existing documented
+language difference, not a new compiler gap. The function-type preference is
+already recorded in the bootstrap procedure; this boundary introduces no callable
+parameters requiring adaptation.
+
+Validation: 61 baseline cases; required generator/build script passed; 3,872 C#
+parity cases, eight shared C# contracts against emitted Raven, and 69 focused
+metadata cases passed. Exact C# whitespace formatting, Raven layout review and
+diff checks passed. Evidence: artifacts/compiler-port/pe-field and
+/tmp/raven-pe-field-*.log. No RavenDoc generation. Modern .NET host validation;
+no native neoCLR execution. Full snapshot aad66a280 remains live on its earlier
+immutable source; this slice is not a full self-hosting claim. Next: dependent PE
+member symbols and their contextual reflection-resolution boundaries.
+
 ## PE symbol base and documentation adapter
 
 Port PESymbol and ExternalDocumentationProvider.PE to Raven. ReflectionAssemblySymbol
