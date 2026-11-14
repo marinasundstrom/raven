@@ -1,0 +1,52 @@
+namespace Raven.CodeAnalysis
+
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class MethodReceiverConstruction {
+    internal static func TryConstruct(method: MethodSymbol, receiverType: TypeSymbol, compilation: TypeInferenceMatchingServices, out constructed: MethodSymbol) -> bool {
+        constructed = method
+        if receiverType.TypeKind == TypeKind.Error {
+            return false
+        }
+        let methodDefinition = method.OriginalDefinition ?? method
+        let containingType: NamedTypeSymbol = methodDefinition.ContainingType else {
+            return false
+        }
+        if !containingType.IsGenericType || containingType.TypeParameters.IsDefaultOrEmpty || containingType.TypeParameters.Length == 0 {
+            return false
+        }
+
+        let constructedContaining = if receiverType is NamedTypeSymbol receiverNamed && SymbolEqualityComparer.Default.Equals(
+            TypeSubstitution.GetDefinitionForSubstitution(receiverNamed),
+            TypeSubstitution.GetDefinitionForSubstitution(containingType)) {
+            receiverNamed
+        } else {
+            let substitutions = TypeInferenceBounds()
+            if !TypeInferenceMatcher.TryInferFromTypes(compilation, containingType, receiverType, substitutions, inferenceMethod: null) {
+                return false
+            }
+            let typeArguments = TypeSymbol[](containingType.TypeParameters.Length)
+            for i in 0..containingType.TypeParameters.Length {
+                let typeParameter = containingType.TypeParameters[i]
+                if !substitutions.TryGetValue(typeParameter, out let typeArgument) {
+                    return false
+                }
+                typeArguments[i] = OverloadInferenceTypes.NormalizeType(typeArgument!)
+            }
+            let inferredContaining: NamedTypeSymbol = containingType.Construct(typeArguments) else {
+                return false
+            }
+            inferredContaining
+        }
+
+        for candidate in constructedContaining.GetMembers(method.Name).OfType<MethodSymbol>() {
+            let candidateOriginal = candidate.OriginalDefinition ?? candidate
+            if SymbolEqualityComparer.Default.Equals(candidateOriginal, methodDefinition) {
+                constructed = candidate
+                return true
+            }
+        }
+        return false
+    }
+}

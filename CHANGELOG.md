@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port generic receiver-based method construction to Raven using the shared
+  inference services, preserving original-method identity and failure behavior.
+
 - Port overload conversion ranking and descriptions to Raven; include interfaces
   inherited through class bases in inheritance-distance comparisons in both compilers.
 

@@ -11,6 +11,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Generic receiver method construction
+
+Extract and port MethodReceiverConstruction using the existing
+TypeInferenceMatchingServices contract. Direct generic receivers reuse their
+constructed owner; inherited class/interface receivers infer and normalize the
+owner arguments before selecting a member by original-method identity. Missing
+owners, error receivers, incomplete evidence, non-named construction results and
+missing members preserve the original method on failure. The resolver retains
+binder ownership and decides when receiver adjustment applies.
+
+Shared C# tests exercise direct and inherited receiver paths, already-constructed
+method inputs, member-kind filtering and failure preservation. Raven uses a
+conditional expression for the constructed owner, explicit nullable handling,
+immutable locals and multiline control-flow bodies. No shared semantics or target
+policy changes were required; .NET remains the default.
+
+Component evidence is in `artifacts/compiler-port/method-receiver`; the probe
+emits the helper together with the already-ported matcher, bounds and inference
+type utilities, using the completed `e342f5fec` Raven dependency assembly. These
+are compiler-contract tests on .NET, not native neoCLR or self-hosting evidence.
+
+Validation: the 114-case baseline passes, both compiler frameworks build, all
+3,086 C# parity cases pass, all 11 shared receiver-construction cases pass against
+Raven, and all 123 adjacent generic-method/inference/overload cases pass. Touched
+C# files pass the required whitespace formatter.
+
 ## Overload conversion ranking
 
 Extract and port OverloadConversionRanking: conversion scores, descriptive log
