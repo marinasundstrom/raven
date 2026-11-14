@@ -1,5 +1,17 @@
 # Explicit-only metadata import
 
+## Extension-property accessor grouping
+
+PE named types use ExtensionPropertyReflection to pair static special-name getter
+and setter methods. Matching requires the same explicit-interface prefix, property
+name, generic arity, receiver/index signatures and value type. Generic method
+parameter names do not affect pairing; their ordinal and owner do. Different array
+ranks, by-reference signatures, receivers, index types and value types remain
+separate groups. Getter-only and setter-only groups remain valid. The displayed
+property name omits the interface prefix without merging distinct prefixes.
+The C# and Raven implementations share reflection fixtures and retain record value
+equality for the grouped result. This describes the CLR representation only.
+
 ## Parameter-conversion shortcuts
 
 PEParameterConversions owns the primitive and rank-one array name mapping and

@@ -1,0 +1,98 @@
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Reflection.*
+
+public static class ExtensionPropertyReflection {
+    record class ExtensionPropertyGroup(Name: string, GetMethod: MethodInfo?, SetMethod: MethodInfo?)
+
+    static func GroupByAccessorConvention(typeInfo: TypeInfo) -> IReadOnlyList<ExtensionPropertyGroup> {
+        // Match receiver/index signatures and value type as well as name and generic arity.
+        let map = Dictionary<(prefix: string?, name: string, arity: int, signature: string, valueType: string), (getter: MethodInfo?, setter: MethodInfo?)>()
+
+        for method in typeInfo.DeclaredMethods {
+            if !method.IsSpecialName {
+                continue
+            }
+
+            let (prefix, propertyName, kind) = TryParseAccessorName(method.Name)
+            let name: string = propertyName else {
+                continue
+            }
+            if !method.IsStatic {
+                continue
+            }
+
+            let parameters = method.GetParameters()
+            if kind == AccessorKind.Get && parameters.Length < 1 {
+                continue
+            }
+            if kind == AccessorKind.Set && parameters.Length < 2 {
+                continue
+            }
+
+            let indexes: IEnumerable<ParameterInfo> = if kind == AccessorKind.Get { parameters } else { parameters.Take(parameters.Length - 1) }
+            let valueType = if kind == AccessorKind.Get { method.ReturnType } else { parameters[^1].ParameterType }
+            let key = (prefix, name, method.GetGenericArguments().Length,
+                string.Join(",", indexes.Select(p => TypeKey(p.ParameterType))), TypeKey(valueType))
+
+            map.TryGetValue(key, out var pair)
+            if kind == AccessorKind.Get {
+                pair.getter ??= method
+            } else {
+                pair.setter ??= method
+            }
+            map[key] = pair
+        }
+
+        let list = List<ExtensionPropertyGroup>(map.Count)
+        for entry in map {
+            let name = entry.Key.name
+            let (getter, setter) = entry.Value
+            if getter is null && setter is null {
+                continue
+            }
+            list.Add(ExtensionPropertyGroup(name, getter, setter))
+        }
+        return list
+    }
+
+    private static func TypeKey(type: Type) -> string {
+        if type.IsGenericParameter {
+            return (if type.DeclaringMethod is null { "!" } else { "!!" }) + type.GenericParameterPosition
+        }
+        if type.IsByRef {
+            return TypeKey(type.GetElementType()!) + "&"
+        }
+        if type.IsArray {
+            return TypeKey(type.GetElementType()!) + "[" + type.GetArrayRank() + "]"
+        }
+        if type.IsGenericType {
+            return type.GetGenericTypeDefinition().AssemblyQualifiedName + "<" + string.Join(",", type.GetGenericArguments().Select(TypeKey)) + ">"
+        }
+        return type.AssemblyQualifiedName ?? type.FullName ?? type.Name
+    }
+
+    private enum AccessorKind { Get, Set, None }
+
+    private static func TryParseAccessorName(methodName: string) -> (prefix: string?, propName: string?, kind: AccessorKind) {
+        // Handles both get_Foo/set_Foo and IFoo.get_Foo/IFoo.set_Foo.
+        var prefix: string? = null
+        var simple = methodName
+        let lastDot = methodName.LastIndexOf('.')
+        if lastDot >= 0 {
+            prefix = methodName[..lastDot]
+            simple = methodName[(lastDot + 1)..]
+        }
+
+        const getPrefix = "get_"
+        const setPrefix = "set_"
+        if simple.StartsWith(getPrefix, StringComparison.Ordinal) {
+            return (prefix, simple[getPrefix.Length..], AccessorKind.Get)
+        }
+        if simple.StartsWith(setPrefix, StringComparison.Ordinal) {
+            return (prefix, simple[setPrefix.Length..], AccessorKind.Set)
+        }
+        return (null, null, AccessorKind.None)
+    }
+}

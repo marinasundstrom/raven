@@ -1,5 +1,18 @@
 # Runtime Contracts
 
+## Extension-property reflection grouping (2026-11-14)
+
+ExtensionPropertyReflection has matching maintained C# and Raven implementations.
+The existing public helper remains in the global namespace; its C# file is now
+named ExtensionPropertyReflection.cs rather than Helpers.cs. Both implementations
+retain the ExtensionPropertyGroup reference-type record and its value equality.
+Grouping includes explicit-interface prefix, property name, generic arity,
+receiver/index parameter signatures and value type. Method generic parameters use
+ordinal identity distinct from containing-type parameters. The helper reads each
+candidate's parameter array once. It retains existing filtering and does not impose
+new getter/setter return-shape restrictions. This is a CLR import representation,
+not a native neoCLR property metadata contract. Shared tests run on modern .NET.
+
 ## Generic-name lookahead (2026-11-14)
 
 The C# and Raven name parsers recognize generic argument lists until their closing

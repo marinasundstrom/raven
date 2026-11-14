@@ -11,6 +11,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Extension-property reflection grouping
+
+Port ExtensionPropertyReflection and its nested reference-type record directly to
+Raven. Preserve public API and grouping by name/prefix, generic arity, receiver and
+index signatures and value type. Both sources avoid duplicate GetParameters calls.
+Rename the C# Helpers.cs file to identify the component. The port required the
+separately committed generic-lookahead parser fix; it uses the original long tuple
+key without a syntax workaround.
+
+Validation: 146-case extension baseline; compiler builds; 3,816 C# parity cases;
+13 shared reflection/record cases against emitted Raven; 685 combined syntax and
+extension-property cases. Coverage includes pairing, mismatched receivers/indexes/
+value types/prefixes, arrays/byrefs, generic arity and owner, ordinal matching,
+filtering and record equality/copying. Formatting and diff checks pass. Evidence:
+artifacts/compiler-port/pe-extprops. Modern .NET only; no native neoCLR execution or
+RavenDoc generation. Full integration a47e746a5 remains live and predates this slice.
+Next: resolve the recorded function-type parameter source-retention issue, then
+continue PE metadata host dependencies.
+
 ## Long generic-name parser stabilization
 
 The extension-property reflection port exposed the name parser's 20-token

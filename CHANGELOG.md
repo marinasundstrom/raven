@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port extension-property accessor grouping to Raven, preserving CLR signature
+  matching and record equality while avoiding repeated parameter reflection.
+
 - Fix generic type names longer than 20 lookahead tokens being misparsed, including
   nested generic, named-tuple and function-type arguments, in both compiler sources.
 
