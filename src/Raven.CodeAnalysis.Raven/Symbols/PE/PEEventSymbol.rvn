@@ -1,0 +1,137 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Reflection.*
+import Raven.CodeAnalysis.Documentation.*
+import Raven.CodeAnalysis.Metadata.*
+
+internal partial class PEEventSymbol : PESymbol, EventSymbol {
+    internal override val DocumentationMemberId: string => DocumentationCommentIdBuilder.GetEventMemberId(GetEventInfo())
+
+    private readonly field _reflectionTypeLoader: ReflectionEventTypeProvider
+
+    private readonly field _eventInfo: EventInfo
+
+    private field _type: TypeSymbol? = null
+
+    private field _accessibility: Accessibility? = null
+
+    private field _explicitInterfaceImplementations: ImmutableArray<EventSymbol>? = null
+
+    private field _name: string? = null
+
+    init(reflectionTypeLoader: ReflectionEventTypeProvider, eventInfo: EventInfo, containingType: NamedTypeSymbol, locations: Location[]) : base(containingType, containingType, containingType.ContainingNamespace, locations) {
+        _reflectionTypeLoader = reflectionTypeLoader
+        _eventInfo = eventInfo
+    }
+
+    override val Kind: SymbolKind => SymbolKind.Event
+
+    override val Name: string {
+        get {
+            if let name: string = _name {
+                return name
+            }
+            if _eventInfo.Name.Contains('.') {
+                _name = _eventInfo.Name.Split('.').Last()
+            } else {
+                _name = _eventInfo.Name
+            }
+            return _name!
+        }
+    }
+
+    val Type: TypeSymbol {
+        get {
+            _type ??= _reflectionTypeLoader.ResolveType(_eventInfo) ?? _reflectionTypeLoader.ErrorTypeSymbol
+            return _type!
+        }
+    }
+
+    var AddMethod: MethodSymbol? {
+        get;
+        set;
+    }
+
+    var RemoveMethod: MethodSymbol? {
+        get;
+        set;
+    }
+
+    override val DeclaredAccessibility: Accessibility {
+        get {
+            _accessibility ??= MapAccessibility(_eventInfo)
+            return _accessibility.Value
+        }
+    }
+
+    override val IsStatic: bool => (_eventInfo.AddMethod?.IsStatic ?? false) || (_eventInfo.RemoveMethod?.IsStatic ?? false)
+
+    val ExplicitInterfaceImplementations: ImmutableArray<EventSymbol> {
+        get {
+            if _explicitInterfaceImplementations.HasValue {
+                return _explicitInterfaceImplementations.Value
+            }
+            let declaringType: Type = _eventInfo.DeclaringType else {
+                _explicitInterfaceImplementations = ImmutableArray<EventSymbol>.Empty
+                return _explicitInterfaceImplementations.Value
+            }
+            let accessor: MethodInfo = _eventInfo.AddMethod ?? _eventInfo.RemoveMethod else {
+                _explicitInterfaceImplementations = ImmutableArray<EventSymbol>.Empty
+                return _explicitInterfaceImplementations.Value
+            }
+            let metadataName = accessor.Name
+            if !metadataName.Contains('.') {
+                _explicitInterfaceImplementations = ImmutableArray<EventSymbol>.Empty
+                return _explicitInterfaceImplementations.Value
+            }
+            let lastDot = metadataName.LastIndexOf('.')
+            if lastDot <= 0 {
+                _explicitInterfaceImplementations = ImmutableArray<EventSymbol>.Empty
+                return _explicitInterfaceImplementations.Value
+            }
+            let ifaceMetadataName = metadataName.Substring(0, lastDot)
+            let ifaceAccessorName = metadataName.Substring(lastDot + 1)
+            let builder = ImmutableArray.CreateBuilder<EventSymbol>()
+            for iface in declaringType.GetInterfaces() {
+                let candidateName = PEExplicitInterfaceNames.Format(iface)
+                if !string.Equals(candidateName, ifaceMetadataName, StringComparison.Ordinal) {
+                    continue
+                }
+                for ifaceEvent in iface.GetEvents(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static) {
+                    let ifaceAdd = ifaceEvent.AddMethod
+                    let ifaceRemove = ifaceEvent.RemoveMethod
+                    if ifaceAdd is null && ifaceRemove is null {
+                        continue
+                    }
+                    let accessorNameMatches: bool = (ifaceAdd != null && string.Equals(ifaceAdd!.Name, ifaceAccessorName, StringComparison.Ordinal)) || (ifaceRemove != null && string.Equals(ifaceRemove!.Name, ifaceAccessorName, StringComparison.Ordinal))
+                    if !accessorNameMatches {
+                        continue
+                    }
+                    if !EventSignaturesMatch(_eventInfo, ifaceEvent) {
+                        continue
+                    }
+                    if let ifaceEventSymbol: EventSymbol = _reflectionTypeLoader.ResolveEventSymbol(ifaceEvent) {
+                        builder.Add(ifaceEventSymbol)
+                    }
+                }
+            }
+            _explicitInterfaceImplementations = builder.ToImmutable()
+            return _explicitInterfaceImplementations.Value
+        }
+    }
+
+    private static func EventSignaturesMatch(impl: EventInfo, iface: EventInfo) -> bool {
+        return TypesEqual(impl.EventHandlerType, iface.EventHandlerType)
+    }
+
+    private static func TypesEqual(a: Type?, b: Type?) -> bool {
+        return PEReflectionTypeIdentity.AreEquivalent(a, b)
+    }
+
+    func GetEventInfo() -> EventInfo {
+        return _eventInfo
+    }
+}

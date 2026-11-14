@@ -3,6 +3,7 @@ using System.Linq;
 using System.Reflection;
 
 using Raven.CodeAnalysis.Documentation;
+using Raven.CodeAnalysis.Metadata;
 
 namespace Raven.CodeAnalysis.Symbols;
 
@@ -10,14 +11,14 @@ internal sealed partial class PEEventSymbol : PESymbol, EventSymbol
 {
     internal override string DocumentationMemberId => DocumentationCommentIdBuilder.GetEventMemberId(GetEventInfo());
 
-    private readonly ReflectionTypeLoader _reflectionTypeLoader;
+    private readonly ReflectionEventTypeProvider _reflectionTypeLoader;
     private readonly EventInfo _eventInfo;
     private TypeSymbol? _type;
     private Accessibility? _accessibility;
     private ImmutableArray<EventSymbol>? _explicitInterfaceImplementations;
     private string? _name;
 
-    public PEEventSymbol(ReflectionTypeLoader reflectionTypeLoader, EventInfo eventInfo, NamedTypeSymbol containingType, Location[] locations)
+    public PEEventSymbol(ReflectionEventTypeProvider reflectionTypeLoader, EventInfo eventInfo, NamedTypeSymbol containingType, Location[] locations)
         : base(containingType, containingType, containingType.ContainingNamespace, locations)
     {
         _reflectionTypeLoader = reflectionTypeLoader;
@@ -48,14 +49,28 @@ internal sealed partial class PEEventSymbol : PESymbol, EventSymbol
         }
     }
 
-    public TypeSymbol Type => _type ??= _reflectionTypeLoader.ResolveType(_eventInfo)
-        ?? _reflectionTypeLoader.Compilation.ErrorTypeSymbol;
+    public TypeSymbol Type
+    {
+        get
+        {
+            _type ??= _reflectionTypeLoader.ResolveType(_eventInfo)
+                ?? _reflectionTypeLoader.ErrorTypeSymbol;
+            return _type;
+        }
+    }
 
     public MethodSymbol? AddMethod { get; set; }
 
     public MethodSymbol? RemoveMethod { get; set; }
 
-    public override Accessibility DeclaredAccessibility => _accessibility ??= MapAccessibility(_eventInfo);
+    public override Accessibility DeclaredAccessibility
+    {
+        get
+        {
+            _accessibility ??= MapAccessibility(_eventInfo);
+            return _accessibility.Value;
+        }
+    }
 
     public override bool IsStatic => (_eventInfo.AddMethod?.IsStatic ?? false) || (_eventInfo.RemoveMethod?.IsStatic ?? false);
 

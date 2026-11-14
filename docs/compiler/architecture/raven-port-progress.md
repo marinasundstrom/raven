@@ -11,6 +11,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Imported event symbols
+
+Port PEEventSymbol behind ReflectionEventTypeProvider, leaving CLR lookup in the
+ReflectionTypeLoader adapter. Preserve identity, nullable accessor references,
+name/type/accessibility caches and explicit-interface discovery. Both sources
+split assignment and return for Raven's documented unit-valued assignments.
+Raven uses required typed captures for declaring type/accessor guards and optional
+captures for resolved event symbols. Register the generated event visitor partial.
+Shared tests cover resolved/error type caching, ordinary instance/static flags,
+constructed generic explicit-interface identity, cached unresolved interfaces,
+accessor mutation and both visitor forms. No new language semantics or neoCLR
+policy change is introduced; .NET remains the default.
+
+Validation: 90 focused baseline cases; required generator/build script passed;
+3,881 C# parity cases; nine shared C#
+contracts against the emitted Raven implementation; and 162 adjacent metadata,
+explicit-interface and event cases passed. C# exact-file whitespace formatting,
+Raven declaration layout review and diff checks passed. Evidence is under
+artifacts/compiler-port/pe-event and /tmp/raven-pe-event-*.log. No RavenDoc
+site generation. These are modern .NET host results, not native neoCLR execution.
+The earlier immutable full-port snapshot aad66a280 is still live; these component
+results do not establish full self-hosting. Next: imported property symbols,
+including their attribute-resolution dependency.
+
 ## Imported field symbols
 
 Port PEFieldSymbol through ReflectionFieldTypeProvider, retaining the concrete

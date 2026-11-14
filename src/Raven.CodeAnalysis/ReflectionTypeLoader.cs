@@ -10,7 +10,7 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflection.TypeInfo, ImmutableArray<DotNetInterfaceDeclaration>>? readInterfaces = null) : ReflectionGenericParameterTypeProvider, ReflectionFieldTypeProvider
+internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflection.TypeInfo, ImmutableArray<DotNetInterfaceDeclaration>>? readInterfaces = null) : ReflectionGenericParameterTypeProvider, ReflectionFieldTypeProvider, ReflectionEventTypeProvider
 {
     private readonly ConcurrentDictionary<Type, TypeSymbol> _cache = new();
     private readonly ConcurrentDictionary<string, TypeSymbol> _metadataCache = new(StringComparer.Ordinal);
@@ -20,6 +20,10 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
     private readonly ConcurrentDictionary<(PEMethodSymbol method, Type parameter), TypeParameterSymbol> _methodTypeParameters = new();
 
     internal Compilation Compilation => compilation;
+
+    TypeSymbol ReflectionEventTypeProvider.ErrorTypeSymbol => compilation.ErrorTypeSymbol;
+
+    EventSymbol? ReflectionEventTypeProvider.ResolveEventSymbol(EventInfo eventInfo) => ResolveEventSymbol(eventInfo);
 
     TypeSymbol ReflectionFieldTypeProvider.ErrorTypeSymbol => compilation.ErrorTypeSymbol;
 

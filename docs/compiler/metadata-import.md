@@ -14,6 +14,17 @@ Union cases retain their logical ID and lazy physical-carrier fallback. Explicit
 assembly paths still take precedence over reflection locations, and a symbol's
 first documentation lookup remains cached even if the sidecar later changes.
 
+## Imported events
+
+PEEventSymbol is maintained in C# and Raven behind ReflectionEventTypeProvider.
+The contract supplies contextual event-type resolution, the error-type fallback
+and resolution of an interface EventInfo to its EventSymbol. ReflectionTypeLoader
+remains the CLR host adapter. Event symbols retain nullable accessor references,
+lazy type/accessibility/name caches, explicit-interface name and signature matching,
+and cached explicit implementations (including an empty result). Generated visitors
+continue to dispatch through VisitEvent. These internal importer boundaries do not
+change shared event semantics or the default .NET target.
+
 ## Imported fields
 
 Both compiler implementations keep PEFieldSymbol as an identity-bearing class.

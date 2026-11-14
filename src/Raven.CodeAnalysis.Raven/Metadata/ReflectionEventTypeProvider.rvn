@@ -1,0 +1,11 @@
+namespace Raven.CodeAnalysis.Metadata
+
+import System.Reflection.*
+
+internal interface ReflectionEventTypeProvider {
+    val ErrorTypeSymbol: TypeSymbol { get; }
+
+    func ResolveType(eventInfo: EventInfo) -> TypeSymbol?
+
+    func ResolveEventSymbol(eventInfo: EventInfo) -> EventSymbol?
+}
