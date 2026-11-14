@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Extract and port the immutable PE type/namespace index to Raven, preserving
+  lookup ordering, generic arity and assembly-host cache ownership.
+
 - Diagnose forbidden names in function-type parameter lists and preserve their
   source text/comments during recovery in both C# and Raven parsers.
 

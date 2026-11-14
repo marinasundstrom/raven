@@ -1,5 +1,17 @@
 # Explicit-only metadata import
 
+## Type and namespace index ownership
+
+The assembly host loads available reflection types and retains its existing
+cache lifetime. PETypeIndex builds the immutable type/namespace maps in matching
+C# and Raven sources. Namespace lookup accepts both stripped generic names and
+metadata names; simple-name lookup keys include the declaration's own arity.
+Nested types participate in simple-name lookup but not top-level namespace member
+lists. Parent namespaces are indexed even when they contain no direct types.
+Direct-child enumeration deduplicates names and does not promise sorting; matching
+is case-sensitive. Duplicate names from distinct declarations preserve identity
+and input order. The index introduces no symbol interning or target-policy changes.
+
 ## Extension-property accessor grouping
 
 PE named types use ExtensionPropertyReflection to pair static special-name getter

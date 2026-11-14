@@ -1,5 +1,17 @@
 # Runtime Contracts
 
+## Immutable PE type index (2026-11-14)
+
+PEMetadataAssemblyState owns assembly loading, reflection failure handling, weak
+assembly caches and lazy extension indexes. It now delegates ordinary type and
+namespace lookup to PETypeIndex, implemented in both C# and Raven. The index takes
+an immutable list of reflection types and builds immutable dictionaries/sets;
+it does not acquire a Compilation, resolve symbols or own a new global cache.
+Top-level namespace lookups exclude nested types; simple-name/arity lookups retain
+them. Input ordering and distinct reflection identities are preserved. Namespace
+keys use ordinal case-sensitive comparison. This remains a CLR host dependency;
+shared language lookup and native neoCLR descriptor indexing are separate owners.
+
 ## Function-type parameter-name recovery (2026-11-14)
 
 Both maintained name parsers enforce the existing rule that function parameter

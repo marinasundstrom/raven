@@ -11,6 +11,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Immutable PE type and namespace index
+
+Extract PETypeIndex from PEMetadataAssemblyState and port it directly to Raven.
+The assembly host retains loading/recovery, weak-cache lifetime and lazy extension
+indexes. Both immutable index implementations preserve generic simple/metadata
+names, own arity, nested-type participation, namespace parents/direct children,
+ordinal comparisons, declaration ordering and reflection identity. Cache stripped
+names once per input and use a local namespace traversal cursor in both sources.
+Keep the index as an ordinary class rather than adding collection-backed record
+equality. No compiler behavior change is intended.
+
+Validation: 81-case baseline; compiler builds; 3,827 C# parity cases; six shared
+reflection cases against emitted Raven; 88 adjacent cases, including host delegation
+and weak-cache identity. The fixtures explicitly compare ImmutableArray contents;
+Raven tuple iteration uses `for let`. Formatting/diff checks pass. Evidence:
+artifacts/compiler-port/pe-type-index. Modern .NET only; no native neoCLR execution
+or RavenDoc generation.
+
+Integration snapshot a47e746a5 finished with exit 1 after 1h09m35s. Its C# baseline
+passed, but the full Raven build reports RAV0307 at
+Symbols/Synthesized/SynthesizedMainMethodSymbol.rvn:19 for overriding IsStatic.
+That snapshot predates this index and recent parser fixes. No full Raven parity
+run occurred. Next: reduce and fix the source override failure before starting a
+new immutable integration snapshot; do not restart the failed revision unchanged.
+
 ## Function-type parameter-name recovery
 
 Resolve the source-retention gap discovered by the reflection-helper port. The
