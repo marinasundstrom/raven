@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Source type-parameter visitors (2026-11-14)
+
+Reviewing the imported generic-parameter port exposed SourceTypeParameterSymbol's
+direct call to DefaultVisit in both C# and Raven. That bypassed VisitTypeParameter
+overrides, unlike imported parameters. Route both Accept overloads through the
+type-parameter callback. Shared tests cover method/type owners, result/non-result
+visitors and preservation of default fallback. The two specialized-dispatch cases
+fail before the fix; default-only visitors already behave correctly.
+
 ## Nested conversion-container metadata lookup (2026-11-14)
 
 A shared test exposed that PE-file conversion-container lookup lost nested types

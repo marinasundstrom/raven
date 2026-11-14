@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Dispatch source type parameters to `VisitTypeParameter` in both visitor forms
+  and both compiler implementations, preserving default visitor fallback.
+
 - Port imported generic-parameter symbols to Raven behind contextual reflection
   resolver and method-identity contracts, retaining generated visitor dispatch.
 

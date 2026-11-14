@@ -95,11 +95,11 @@ internal class SourceTypeParameterSymbol : SourceSymbol, TypeParameterSymbol {
     }
 
     override func Accept(visitor: SymbolVisitor) {
-        visitor.DefaultVisit(self)
+        visitor.VisitTypeParameter(self)
     }
 
     override func Accept<TResult>(visitor: SymbolVisitor<TResult>) -> TResult {
-        return visitor.DefaultVisit(self)
+        return visitor.VisitTypeParameter(self)
     }
 
     private func GetConstraintInterfaces(includeInherited: bool) -> ImmutableArray<NamedTypeSymbol> {

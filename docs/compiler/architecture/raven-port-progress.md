@@ -11,6 +11,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Source type-parameter visitor parity
+
+Confirm and fix the visitor discrepancy noted during the imported parameter port.
+Both SourceTypeParameterSymbol implementations now dispatch both Accept overloads
+to VisitTypeParameter. Default-only visitors still receive the original symbol
+through the base callback, while specialized visitors work for method and type
+owners. The change is shared semantic API behavior, independent of target encoding.
+
+Validation: 173-case baseline; two specialized-dispatch regressions fail before
+the fix while two fallback cases pass. Afterward all 3,855 C# parity cases, four
+shared cases against emitted Raven and 270 adjacent type-parameter/visitor/display
+cases pass. Compiler builds, exact-file whitespace formatting and diff checks pass.
+Evidence: artifacts/compiler-port/source-typeparam-visitor. Modern .NET only;
+no native neoCLR execution or RavenDoc generation. Integration aad66a280 is still
+live on its earlier immutable source and predates this correction.
+
+Next: separate PESymbol's assembly/module and documentation dependencies from
+concrete PE implementations, retaining metadata-host ownership and lazy document
+fallback, then port the base and dependent reflection symbols. The existing PE
+assembly/module/named-type classes form a dependency cycle; preserve behavior
+through explicit internal contracts rather than port-only placeholder types.
+
 ## Imported generic-parameter symbols
 
 Port PETypeParameterSymbol to Raven with its generated visitor partial. Replace

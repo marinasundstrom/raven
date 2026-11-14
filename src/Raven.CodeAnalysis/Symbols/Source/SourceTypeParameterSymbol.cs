@@ -97,12 +97,12 @@ internal sealed class SourceTypeParameterSymbol : SourceSymbol, TypeParameterSym
 
     public override void Accept(SymbolVisitor visitor)
     {
-        visitor.DefaultVisit(this);
+        visitor.VisitTypeParameter(this);
     }
 
     public override TResult Accept<TResult>(SymbolVisitor<TResult> visitor)
     {
-        return visitor.DefaultVisit(this);
+        return visitor.VisitTypeParameter(this);
     }
 
     private ImmutableArray<NamedTypeSymbol> GetConstraintInterfaces(bool includeInherited)

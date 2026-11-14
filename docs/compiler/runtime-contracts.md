@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## Source type-parameter visitor dispatch (2026-11-14)
+
+SourceTypeParameterSymbol.Accept now calls VisitTypeParameter in both visitor
+forms and both maintained languages, matching imported type parameters. Visitors
+that override only DefaultVisit retain that behavior through the base
+VisitTypeParameter implementation. Specialized visitors receive the original
+symbol for both method-owned and type-owned parameters. This is a shared semantic
+API correction, with no target-specific encoding or language-service cache API.
+
 ## Imported generic-parameter contracts (2026-11-14)
 
 PETypeParameterSymbol now depends on ReflectionGenericParameterTypeProvider for
