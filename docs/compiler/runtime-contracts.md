@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## Compiler-symbol documentation identity port (2026-11-14)
+
+The symbol partial of DocumentationCommentIdBuilder now has matching C# and Raven
+implementations. Source extension identity, parameter encodings and malformed-symbol
+recovery remain unchanged. UsesNativeMemberIdentity continues to select namespace
+ownership for neoCLR while .NET retains synthesized carrier ownership. Shared C#
+contracts validate both implementations, including separately classified target
+ownership tests on the .NET host; native execution is not claimed.
+
 ## Reflection documentation identity boundary (2026-11-14)
 
 DocumentationCommentIdBuilder.Reflection now isolates CLR reflection overloads

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Complete the Raven documentation-ID builder port with compiler-symbol identities,
+  preserving source extension names and explicit .NET/neoCLR namespace ownership.
+
 - Port reflection-based documentation IDs to Raven, separating CLR reflection
   helpers from compiler-symbol identity policy and preserving existing encodings.
 

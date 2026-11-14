@@ -1,5 +1,15 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## Documentation namespace identity parity (2026-11-14)
+
+The Raven documentation-ID port preserves the existing native namespace identity
+policy: the temporary source carrier does not appear in neoCLR member IDs when
+UsesNativeMemberIdentity is true. .NET IDs retain that carrier. This adds no CLI
+encoding or native language restriction. Native symbol metadata must continue to
+expose namespace ownership directly when the temporary carrier is replaced.
+Separate target-policy tests run against C# and emitted Raven on the .NET host;
+no native loader or codegen execution is claimed.
+
 ## Nullable-reference conversion discovery during porting (2026-11-14)
 
 Shared conversion classification now discovers operators on the declarations

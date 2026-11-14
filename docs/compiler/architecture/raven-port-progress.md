@@ -11,6 +11,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Compiler-symbol documentation identities
+
+Port the remaining DocumentationCommentIdBuilder symbol partial, completing the
+builder alongside its reflection and path partials. Preserve source/constructed
+extension owners, generic ordinals, fixed/multidimensional array signatures,
+nullable-reference erasure, member categories and recovery behavior. Both sources
+use explicit nullable owner captures and matching switch/match extension dispatch.
+.NET namespace members retain their carrier; neoCLR members use native namespace
+identity through the existing UsesNativeMemberIdentity policy.
+
+Validation: 45-case baseline; compiler build; 3,688 C# parity cases; 20 contracts
+against the combined emitted Raven builder (11 symbol/ownership and nine reflection);
+65 adjacent cases. Target-specific ownership tests execute on the .NET host, not
+native neoCLR. Formatting and diff checks pass. Evidence:
+`artifacts/compiler-port/doc-symbol/logs`. No RavenDoc generation.
+The earlier integration snapshot 5403077b7 finished with a duplicate
+SynthesizedMacroDefinitionTypeSymbol declaration. Full integration remains blocked
+by that duplicate; these component results do not claim a successful full build.
+Next: remove the duplicate in a separate integration repair, then continue with
+compilation-dependent documentation services.
+
 ## Reflection documentation identities
 
 Split the reflection overloads and helpers of DocumentationCommentIdBuilder into

@@ -39,8 +39,7 @@ internal static partial class DocumentationCommentIdBuilder
     public static string GetMethodMemberId(MethodSymbol method)
     {
         var declaringType = method.ContainingType;
-        var ownerName = GetMemberOwnerName(method);
-        if (ownerName is null)
+        if (GetMemberOwnerName(method) is not string ownerName)
             return string.Empty;
 
         if (declaringType is not null && TryGetSourceExtensionType(declaringType) is { } extensionType)
@@ -91,20 +90,15 @@ internal static partial class DocumentationCommentIdBuilder
     }
 
     private static SourceNamedTypeSymbol? TryGetSourceExtensionType(NamedTypeSymbol type)
-    {
-        if (type is SourceNamedTypeSymbol { IsExtensionDeclaration: true } sourceType)
-            return sourceType;
-
-        if (type is ConstructedNamedTypeSymbol
+        => type switch
+        {
+            SourceNamedTypeSymbol { IsExtensionDeclaration: true } sourceType => sourceType,
+            ConstructedNamedTypeSymbol
             {
                 ConstructedFrom: SourceNamedTypeSymbol { IsExtensionDeclaration: true } constructedFrom
-            })
-        {
-            return constructedFrom;
-        }
-
-        return null;
-    }
+            } => constructedFrom,
+            _ => null
+        };
 
     public static string GetMacroMemberId(MacroDeclarationSymbol macro)
     {
@@ -139,8 +133,7 @@ internal static partial class DocumentationCommentIdBuilder
 
     public static string GetPropertyMemberId(PropertySymbol property)
     {
-        var declaringType = property.ContainingType;
-        if (declaringType is null)
+        if (property.ContainingType is not NamedTypeSymbol declaringType)
             return string.Empty;
         var metadataName = GetMetadataName(property);
         if (metadataName.Length == 0)
@@ -157,8 +150,7 @@ internal static partial class DocumentationCommentIdBuilder
 
     public static string GetFieldMemberId(FieldSymbol field)
     {
-        var ownerName = GetMemberOwnerName(field);
-        if (ownerName is null)
+        if (GetMemberOwnerName(field) is not string ownerName)
             return string.Empty;
         var metadataName = GetMetadataName(field);
         if (metadataName.Length == 0)
@@ -173,20 +165,19 @@ internal static partial class DocumentationCommentIdBuilder
         // Native namespace members have no CLI carrier in their emitted identity.
         // Imported members already expose that ownership through ordinary symbols;
         // source binding temporarily retains the synthesized namespace container.
-        if (member.ContainingType is null ||
-            member.ContainingType is SynthesizedNamespaceMembersClassSymbol
+        if (member.ContainingType is not NamedTypeSymbol containingType ||
+            containingType is SynthesizedNamespaceMembersClassSymbol
             {
                 UsesNativeMemberIdentity: true
             })
             return member.ContainingNamespace?.ToMetadataName();
 
-        return GetTypeName(member.ContainingType);
+        return GetTypeName(containingType);
     }
 
     public static string GetEventMemberId(EventSymbol @event)
     {
-        var declaringType = @event.ContainingType;
-        if (declaringType is null)
+        if (@event.ContainingType is not NamedTypeSymbol declaringType)
             return string.Empty;
         var metadataName = GetMetadataName(@event);
         if (metadataName.Length == 0)
@@ -296,6 +287,4 @@ internal static partial class DocumentationCommentIdBuilder
 
         return $"{type.Name}`{type.Arity}";
     }
-
-
 }

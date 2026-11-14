@@ -1,0 +1,264 @@
+namespace Raven.CodeAnalysis.Documentation
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Text.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static partial class DocumentationCommentIdBuilder {
+    static func TryGetMemberId(symbol: Symbol, out memberId: string) -> bool {
+        try {
+            memberId = symbol match {
+                NamespaceSymbol { IsGlobalNamespace: false } ns => "N:" + ns.ToMetadataName()
+                NamedTypeSymbol type => GetTypeMemberId(type)
+                MethodSymbol method => GetMethodMemberId(method)
+                MacroDeclarationSymbol macroSymbol => GetMacroMemberId(macroSymbol)
+                PropertySymbol property => GetPropertyMemberId(property)
+                FieldSymbol fieldSymbol => GetFieldMemberId(fieldSymbol)
+                EventSymbol eventSymbol => GetEventMemberId(eventSymbol)
+                _ => string.Empty
+            }
+        } catch (NullReferenceException) {
+            // A partially recovered source symbol must not abort documentation
+            // emission for the complete compilation.
+            memberId = string.Empty
+        }
+        return memberId.Length > 0
+    }
+
+    static func GetTypeMemberId(type: NamedTypeSymbol) -> string => "T:" + GetDeclarationTypeName(type)
+
+    static func GetMethodMemberId(method: MethodSymbol) -> string {
+        let ownerName: string = GetMemberOwnerName(method) else {
+            return string.Empty
+        }
+        if let declaringType: NamedTypeSymbol = method.ContainingType {
+            if let extensionType: SourceNamedTypeSymbol = TryGetSourceExtensionType(declaringType) {
+                return GetSourceExtensionMethodMemberId(method, extensionType)
+            }
+        }
+        let builder = StringBuilder()
+        builder.Append("M:")
+        if ownerName.Length > 0 {
+            builder.Append(ownerName).Append('.')
+        }
+        builder.Append(GetMethodName(method))
+        AppendParameterList(builder, method.Parameters)
+        if method.Name is "op_Implicit" or "op_Explicit" {
+            builder.Append('~')
+            builder.Append(GetParameterTypeName(method.ReturnType))
+        }
+        return builder.ToString()
+    }
+
+    private static func GetSourceExtensionMethodMemberId(method: MethodSymbol, extensionType: SourceNamedTypeSymbol) -> string {
+        let builder = StringBuilder()
+        builder.Append("M:")
+        if extensionType.ContainingNamespace is { IsGlobalNamespace: false } containingNamespace {
+            builder.Append(containingNamespace.ToMetadataName())
+            builder.Append('.')
+        }
+        builder.Append(extensionType.Name)
+        builder.Append('.')
+        builder.Append(GetMetadataName(method).Replace('.', '#'))
+        let emittedArity = method.Arity
+        if emittedArity > 0 {
+            builder.Append("``")
+            builder.Append(emittedArity)
+        }
+        AppendParameterList(builder, method.Parameters)
+        return builder.ToString()
+    }
+
+    private static func TryGetSourceExtensionType(type: NamedTypeSymbol) -> SourceNamedTypeSymbol? {
+        return type match {
+            SourceNamedTypeSymbol { IsExtensionDeclaration: true } sourceType => sourceType
+            ConstructedNamedTypeSymbol {
+                ConstructedFrom: SourceNamedTypeSymbol { IsExtensionDeclaration: true } constructedFrom
+            } => constructedFrom
+            _ => null
+        }
+    }
+
+    static func GetMacroMemberId(macroSymbol: MacroDeclarationSymbol) -> string {
+        let builder = StringBuilder()
+        builder.Append("M:")
+        if macroSymbol.ContainingNamespace is { IsGlobalNamespace: false } containingNamespace {
+            builder.Append(containingNamespace.ToMetadataName())
+            builder.Append('.')
+        }
+        builder.Append(GetMetadataName(macroSymbol).Replace('.', '#'))
+        if macroSymbol.Arity > 0 {
+            builder.Append("``")
+            builder.Append(macroSymbol.Arity)
+        }
+        AppendParameterList(builder, macroSymbol.Parameters)
+        return builder.ToString()
+    }
+
+    private static func GetDeclarationTypeName(type: NamedTypeSymbol) -> string {
+        let extensionType: SourceNamedTypeSymbol = TryGetSourceExtensionType(type) else {
+            return GetTypeName(type)
+        }
+        let prefix = if extensionType.ContainingNamespace is { IsGlobalNamespace: false } ns {
+            ns.ToMetadataName() + "."
+        } else {
+            string.Empty
+        }
+        return prefix + extensionType.Name
+    }
+
+    static func GetPropertyMemberId(property: PropertySymbol) -> string {
+        let declaringType: NamedTypeSymbol = property.ContainingType else {
+            return string.Empty
+        }
+        let metadataName = GetMetadataName(property)
+        if metadataName.Length == 0 {
+            return string.Empty
+        }
+        let builder = StringBuilder()
+        builder.Append("P:")
+        builder.Append(GetDeclarationTypeName(declaringType))
+        builder.Append('.')
+        builder.Append(metadataName.Replace('.', '#'))
+        AppendParameterList(builder, property.Parameters)
+        return builder.ToString()
+    }
+
+    static func GetFieldMemberId(fieldSymbol: FieldSymbol) -> string {
+        let ownerName: string = GetMemberOwnerName(fieldSymbol) else {
+            return string.Empty
+        }
+        let metadataName = GetMetadataName(fieldSymbol)
+        if metadataName.Length == 0 {
+            return string.Empty
+        }
+        let prefix = if ownerName.Length == 0 {
+            ""
+        } else {
+            ownerName + "."
+        }
+        return "F:${prefix}${metadataName.Replace('.', '#')}"
+    }
+
+    private static func GetMemberOwnerName(member: Symbol) -> string? {
+        // Native namespace members omit the temporary CLI namespace container.
+        let containingType: NamedTypeSymbol = member.ContainingType else {
+            return member.ContainingNamespace?.ToMetadataName()
+        }
+        if containingType is SynthesizedNamespaceMembersClassSymbol { UsesNativeMemberIdentity: true } {
+            return member.ContainingNamespace?.ToMetadataName()
+        }
+        return GetTypeName(containingType)
+    }
+
+    static func GetEventMemberId(eventSymbol: EventSymbol) -> string {
+        let declaringType: NamedTypeSymbol = eventSymbol.ContainingType else {
+            return string.Empty
+        }
+        let metadataName = GetMetadataName(eventSymbol)
+        if metadataName.Length == 0 {
+            return string.Empty
+        }
+        return "E:${GetTypeName(declaringType)}.${metadataName.Replace('.', '#')}"
+    }
+
+    private static func GetMetadataName(symbol: Symbol) -> string => symbol.MetadataName ?? symbol.Name ?? string.Empty
+
+    private static func GetMethodName(method: MethodSymbol) -> string {
+        if method.IsConstructor {
+            return if method.IsStatic {
+                "#cctor"
+            } else {
+                "#ctor"
+            }
+        }
+        var name = GetMetadataName(method).Replace('.', '#')
+        if method.Arity > 0 {
+            name += "``" + method.Arity
+        }
+        return name
+    }
+
+    private static func AppendParameterList(builder: StringBuilder, parameters: ImmutableArray<ParameterSymbol>) {
+        if parameters.IsDefaultOrEmpty {
+            return
+        }
+        builder.Append('(')
+        for i in 0..parameters.Length {
+            if i > 0 {
+                builder.Append(',')
+            }
+            builder.Append(GetParameterTypeName(parameters[i].Type))
+            if parameters[i].RefKind is RefKind.Ref or RefKind.Out or RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter {
+                builder.Append('@')
+            }
+        }
+        builder.Append(')')
+    }
+
+    private static func GetTypeName(type: NamedTypeSymbol) -> string {
+        if let containingType: NamedTypeSymbol = type.ContainingType {
+            return GetTypeName(containingType) + "." + GetTypeNameSegment(type, includeGenericArity: true)
+        }
+        if type.ContainingNamespace is { IsGlobalNamespace: false } containingNamespace {
+            return containingNamespace.ToMetadataName() + "." + GetTypeNameSegment(type, includeGenericArity: true)
+        }
+        return GetTypeNameSegment(type, includeGenericArity: true)
+    }
+
+    private static func GetParameterTypeName(type: TypeSymbol) -> string {
+        if let nullableType: NullableTypeSymbol = type {
+            return GetParameterTypeName(nullableType.UnderlyingType)
+        }
+        if let arrayType: ArrayTypeSymbol = type {
+            let elementType = GetParameterTypeName(arrayType.ElementType)
+            if arrayType.Rank == 1 {
+                return if let fixedLength: int = arrayType.FixedLength {
+                    elementType + "[${fixedLength}]"
+                } else {
+                    elementType + "[]"
+                }
+            }
+            return elementType + "[" + string.Join(",", Enumerable.Repeat("0:", arrayType.Rank)) + "]"
+        }
+        if let pointerType: PointerTypeSymbol = type {
+            return GetParameterTypeName(pointerType.PointedAtType) + "*"
+        }
+        if let typeParameter: TypeParameterSymbol = type {
+            return typeParameter.OwnerKind match {
+                TypeParameterOwnerKind.Type => "`" + typeParameter.Ordinal
+                TypeParameterOwnerKind.Method => "``" + typeParameter.Ordinal
+                _ => typeParameter.Name
+            }
+        }
+        let namedType: NamedTypeSymbol = type else {
+            return type.MetadataName
+        }
+        if !namedType.IsGenericType {
+            return GetTypeName(namedType)
+        }
+        let definitionName = GetParameterTypeDefinitionName(namedType.ConstructedFrom as NamedTypeSymbol ?? namedType)
+        let formattedArguments = string.Join(",", namedType.TypeArguments.Select(GetParameterTypeName))
+        return "${definitionName}{${formattedArguments}}"
+    }
+
+    private static func GetParameterTypeDefinitionName(type: NamedTypeSymbol) -> string {
+        if let containingType: NamedTypeSymbol = type.ContainingType {
+            return GetParameterTypeDefinitionName(containingType) + "." + GetTypeNameSegment(type, includeGenericArity: false)
+        }
+        if type.ContainingNamespace is { IsGlobalNamespace: false } containingNamespace {
+            return containingNamespace.ToMetadataName() + "." + GetTypeNameSegment(type, includeGenericArity: false)
+        }
+        return GetTypeNameSegment(type, includeGenericArity: false)
+    }
+
+    private static func GetTypeNameSegment(type: NamedTypeSymbol, includeGenericArity: bool) -> string {
+        if !includeGenericArity || !type.IsGenericType {
+            return type.Name
+        }
+        return "${type.Name}`${type.Arity}"
+    }
+}

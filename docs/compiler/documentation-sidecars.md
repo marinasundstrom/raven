@@ -62,3 +62,9 @@ Compiler-symbol identities, including native namespace ownership and source
 extensions, remain a separate partial and retain their existing policy. Shared
 C# contracts validate the reflection implementations on modern .NET without
 RavenDoc generation or native-runtime execution.
+
+
+The compiler-symbol partial is also ported and tested with the reflection partial.
+It preserves source and constructed extension owners, nullable-reference signature
+erasure and recovered-symbol behavior. Target-specific tests distinguish .NET
+carrier ownership from neoCLR namespace ownership; both run on the .NET host.
