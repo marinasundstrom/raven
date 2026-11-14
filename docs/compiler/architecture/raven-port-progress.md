@@ -11,6 +11,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Duplicate macro owner integration repair
+
+Integration snapshot 5403077b7 failed because two Raven source files declared
+SynthesizedMacroDefinitionTypeSymbol. Keep the implementation under
+Symbols/Synthesized, matching the C# path, and preserve the original documentation
+comment and formatting. Remove the redundant Symbols-root declaration. The two
+implementations had identical constructor and implicit-declaration behavior;
+no C# or language behavior changes are needed.
+
+Validation: the failed full build establishes the integration defect; 11 focused
+C# macro contracts pass before the repair. Re-emission of the surviving Raven
+macro-symbol component succeeds and all four shared symbol contracts pass.
+Evidence: `artifacts/compiler-port/macro-symbols/logs/raven-macro-dedup-*.log`.
+The next full build must validate the consolidated source set; component tests
+alone do not establish full integration. No RavenDoc generation or native execution.
+
 ## Compiler-symbol documentation identities
 
 Port the remaining DocumentationCommentIdBuilder symbol partial, completing the
