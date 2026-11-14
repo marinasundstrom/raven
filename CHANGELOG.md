@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fix query-order-dependent property override errors when an intermediate source
+  base has not yet resolved its own base type. Preserve virtual/interface dispatch.
+
 - Extract and port the immutable PE type/namespace index to Raven, preserving
   lookup ordering, generic arity and assembly-host cache ownership.
 

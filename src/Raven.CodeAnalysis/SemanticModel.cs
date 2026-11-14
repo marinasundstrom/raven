@@ -7453,6 +7453,7 @@ public partial class SemanticModel
         string memberName,
         out NamedTypeSymbol ensuredReceiverType)
     {
+        EnsureSourceBaseHeaderDeclared(receiverType);
         ensuredReceiverType = receiverType;
         var ensured = false;
 

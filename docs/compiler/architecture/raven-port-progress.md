@@ -11,6 +11,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Intermediate source-base override stabilization
+
+Reduce the full Raven build's IsStatic override failure to a multi-file hierarchy.
+Source member lookup now resolves an intermediate base header before traversing
+its base chain, without eagerly completing member bodies. This prevents provisional
+Object bases from invalidating inherited virtual getters. SemanticModel remains
+C#-owned until its later port; no translated workaround or target policy was added.
+
+Validation: 51-case baseline; three of twelve new query-order cases fail before
+the fix; compiler builds and all 77 focused cases pass afterward. Broader validation
+passes 277 inheritance, override, semantic-cache and incremental cases, 11 separate
+.NET runtime cases (including root/interface dispatch), and all 3,827 C# parity
+cases. Exact-file whitespace formatting and diff checks pass. The next full Raven
+integration must run from a fresh immutable snapshot containing this fix; these
+results do not establish full Raven parity or native neoCLR execution.
+
 ## Immutable PE type and namespace index
 
 Extract PETypeIndex from PEMetadataAssemblyState and port it directly to Raven.

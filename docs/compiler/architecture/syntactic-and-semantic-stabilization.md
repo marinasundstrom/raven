@@ -1,5 +1,21 @@
 # Syntactic and semantic stabilization
 
+## Intermediate source base headers (2026-11-14)
+
+Full compiler-port integration exposed RAV0307 on SynthesizedMainMethodSymbol's
+IsStatic override. A reduced multi-file hierarchy reproduced the failure: an
+intermediate source class without the requested member still had its provisional
+Object base during override lookup. The failed intermediate override could then
+leave the leaf getter nonvirtual. Resolve the intermediate header before walking
+its bases, using existing declaration guards without binding member bodies.
+
+Twelve focused cases cover tree order, leaf-first semantic queries and field
+initializers that reference derived declarations; three failed before the fix.
+Separate .NET execution cases verify dispatch through root, intermediate and
+interface references. This corrects shared foundational semantics; native neoCLR
+execution is not claimed. SemanticModel is not yet translated, so the bootstrap
+implementation is the sole source owner at this stage.
+
 ## Generic lookahead length (2026-11-14)
 
 Porting the extension-property grouper exposed NameSyntaxParser's arbitrary

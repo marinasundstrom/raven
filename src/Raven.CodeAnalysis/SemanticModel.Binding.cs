@@ -3514,6 +3514,43 @@ public partial class SemanticModel
         classBinders.Add((declaration, declarationBinder));
     }
 
+    private void EnsureSourceBaseHeaderDeclared(NamedTypeSymbol receiverType)
+    {
+        var sourceType = receiverType as SourceNamedTypeSymbol ??
+            receiverType.ConstructedFrom as SourceNamedTypeSymbol;
+        if (sourceType is null || sourceType.BaseType is { SpecialType: not SpecialType.System_Object })
+            return;
+
+        foreach (var reference in sourceType.DeclaringSyntaxReferences)
+        {
+            if (reference.GetSyntax() is not TypeDeclarationSyntax declaration ||
+                !IsNominalTypeDeclaration(declaration) || GetBaseList(declaration) is null)
+                continue;
+
+            var model = Compilation.GetSemanticModel(declaration.SyntaxTree);
+            if (!model._partialTypeHeadersBeingBound.Add(sourceType))
+                continue;
+
+            try
+            {
+                // Override lookup can visit an intermediate source base before
+                // its model has reached that header. Resolve only its shape;
+                // completing member bodies here would re-enter override binding.
+                using var suppression = Compilation.SuppressSourceNamespaceLookupDeclarationCompletion();
+                if (model.GetBinderForIncrementalSemanticQuery(declaration) is ClassDeclarationBinder binder)
+                    model.BindNominalTypeHeader(declaration, binder.ParentBinder!,
+                        Compilation.GetSpecialType(SpecialType.System_Object), binder);
+            }
+            finally
+            {
+                model._partialTypeHeadersBeingBound.Remove(sourceType);
+            }
+
+            if (sourceType.BaseType is { SpecialType: not SpecialType.System_Object })
+                break;
+        }
+    }
+
     private ClassDeclarationBinder BindNominalTypeHeader(
         TypeDeclarationSyntax declaration,
         Binder parentBinder,

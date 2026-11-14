@@ -1,5 +1,16 @@
 # Runtime Contracts
 
+## Source base headers during override lookup (2026-11-14)
+
+Source member-signature lookup resolves an intermediate source base's nominal
+header before following its base type. Otherwise a not-yet-declared base can
+appear to inherit only Object, making a valid override lose its virtual getter
+and producing query-order-dependent RAV0307 diagnostics further down the chain.
+Header resolution uses the existing recursion guard and suppresses namespace
+member completion; it does not eagerly bind member bodies or expose new public
+semantic APIs. This is shared declaration semantics, with no target-specific
+encoding change. The C# SemanticModel owns this fix until that component is ported.
+
 ## Immutable PE type index (2026-11-14)
 
 PEMetadataAssemblyState owns assembly loading, reflection failure handling, weak
