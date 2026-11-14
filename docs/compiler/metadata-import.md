@@ -26,6 +26,21 @@ function signatures and tuple order. Union/intersection constituents are sorted
 ordinally so declaration order does not change a set-shaped key. These internal
 keys are neither public symbol equality nor persistent metadata identities.
 
+## Closed-hierarchy metadata
+
+PEClosedHierarchyMetadata is shared in C# and Raven before the full named-type
+importer port. It reads framework IsClosedTypeAttribute by discovering direct
+subclasses in the declaring module, and reads Raven's legacy
+ClosedHierarchyAttribute type-name payload. Preserve explicit assembly-path
+precedence, file/PE-reader disposal, and the filtered metadata-read failures;
+unexpected provider errors still propagate.
+
+Removing an outer assembly qualification must preserve bracketed generic argument
+qualifications and escaped commas in CLR names. Splitting on the first comma
+truncated constructed generic permitted subtypes; the reader now scans for an
+unescaped comma outside brackets. The symbol importer resolves that intact name
+through its declaring assembly and retains the constructed type arguments.
+
 ## Imported namespaces
 
 PENamespaceSymbol is maintained in C# and Raven. ReflectionNamespaceTypeProvider

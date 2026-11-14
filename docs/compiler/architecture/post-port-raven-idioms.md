@@ -22,6 +22,14 @@ mechanically to every conditional or pattern.
 
 ## Performance candidates to profile
 
+- `PEClosedHierarchyMetadata.TryReadTypeNames`: framework closed roots each scan
+  their declaring module's types and read base types. Profile repeated roots from
+  the same module before adding a direct-subclass index owned by metadata state.
+  Preserve module/load-context identity, generic definition matching, collectible
+  assembly lifetime and failure behavior; incomplete type loading must not silently
+  establish an exhaustive family. Test multiple roots, generic roots and missing
+  dependencies before changing discovery or caching.
+
 - `PENamespaceSymbol.GetMembers(name)` / `LookupType` / `IsMemberDefined`: named
   metadata discovery is cached, but each query still scans the member list.
   Profile namespace sizes and repeated name queries before adding a name index.

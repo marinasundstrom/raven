@@ -5,6 +5,19 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 public sealed class ClosedHierarchyMetadataTests
 {
     [Fact]
+    public void LegacyMetadataHierarchyImportsConstructedGenericSubtype()
+    {
+        var reference = MetadataReference.CreateFromFile(typeof(PEClosedHierarchyContractTests.LegacyRoot).Assembly.Location);
+        var compilation = CreateMetadataConsumer(reference);
+        var root = compilation.GetTypeByMetadataName(typeof(PEClosedHierarchyContractTests.LegacyRoot).FullName!)!;
+
+        Assert.True(root.IsSealedHierarchy);
+        var subtype = Assert.Single(root.PermittedDirectSubtypes);
+        Assert.Equal("GenericLeaf", subtype.Name);
+        Assert.Equal(SpecialType.System_Int32, Assert.Single(subtype.TypeArguments).SpecialType);
+    }
+
+    [Fact]
     public void MetadataHierarchy_ImportsPermittedDirectSubtypes()
     {
         var reference = TestMetadataFactory.CreateFromSource(

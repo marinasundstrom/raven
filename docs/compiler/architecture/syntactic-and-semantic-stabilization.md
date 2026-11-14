@@ -1,5 +1,19 @@
 # Syntactic and semantic stabilization
 
+## Closed-hierarchy serialized type names (2026-11-14)
+
+Extracting the PE closed-hierarchy reader exposed first-comma truncation of CLR
+type names in the legacy compatibility attribute. Three shared cases failed:
+a real constructed generic permitted subtype, a generic qualified name and an
+escaped comma. Both sources now find only an unescaped outer assembly separator,
+preserving nested generic and array brackets. An importer-level regression proves
+the public permitted-subtype symbol retains its Int32 generic argument.
+
+The direct Raven translation retains use-scoped stream/PE-reader disposal and the
+C# exception filter; shared tests verify expected metadata failures return false
+while unrelated exceptions escape. This corrects metadata interpretation without
+changing closed-hierarchy language rules or either target's native representation.
+
 ## Imported namespace load recovery (2026-11-14)
 
 The namespace port found full and named loads marking their cache state complete

@@ -11,6 +11,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Closed-hierarchy reader dependency
+
+Extract PEClosedHierarchyMetadata from PENamedTypeSymbol and port the complete
+file/attribute reader through ReflectionAssemblySymbol. Preserve the framework
+closed-type marker's direct-subclass discovery and the legacy compatibility
+attribute, explicit path precedence, disposal and exception filtering. The full
+named-type symbol remains to be ported; this isolates its metadata-reading
+prerequisite without replacing its remaining symbol-resolution work.
+
+Three regressions expose first-comma truncation of constructed generic and escaped
+CLR names. The C# switch and Raven match scanners now preserve brackets and escaped
+characters while removing only the outer assembly qualification. Public importer
+coverage proves a generic permitted subtype retains its Int32 argument. Record
+per-module subclass indexing as a profiling candidate with load-context lifetime
+and incomplete-type-loading constraints.
+
+Validation: six existing metadata baseline cases; three shared cases fail before
+the fix; targeted compiler build, 4,014 C# parity cases, 13 shared contracts against
+emitted Raven and 39 adjacent metadata/exhaustiveness/runtime cases pass. Exact
+C# whitespace formatting, Raven layout review and diff checks pass. The focused
+Raven harness includes MetadataLoadContext for its earlier port-assembly dependency.
+Evidence: artifacts/compiler-port/pe-closed and /tmp/raven-pe-closed-*.
+No documentation generation; modern .NET validation, no native neoCLR execution
+or full compiler self-hosting claim. The immutable full snapshot remains live.
+
 ## Imported namespace lookup and retry recovery
 
 Port PENamespaceSymbol through ReflectionNamespaceTypeProvider and
