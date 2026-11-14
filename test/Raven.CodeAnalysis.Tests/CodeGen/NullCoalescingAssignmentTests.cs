@@ -76,6 +76,31 @@ public sealed class NullCoalescingAssignmentTests
             """));
     }
 
+    [Theory]
+    [InlineData("ref", "null", "42:1")]
+    [InlineData("ref", "7", "7:0")]
+    [InlineData("out", "null", "42:1")]
+    public void NullableValueParametersAreReadOnceThroughTheirReference(string passing, string initial, string expected)
+    {
+        var initialize = passing == "out" ? "value = null" : "";
+        Assert.Equal(expected, Run($$"""
+            public class Runner {
+                private static field calls: int = 0
+                static func Make() -> int? { calls += 1; return 42 }
+                static func Fill({{passing}} value: int?) {
+                    {{initialize}}
+                    value ??= Make()
+                    value ??= Make()
+                }
+                static func Run() -> string {
+                    var value: int? = {{initial}}
+                    Fill({{passing}} value)
+                    return "${value!}:${calls}"
+                }
+            }
+            """));
+    }
+
     [Fact]
     public void NullGuardDoesNotCallOverloadedEquality()
     {

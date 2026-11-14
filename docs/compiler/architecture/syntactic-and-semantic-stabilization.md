@@ -40,6 +40,28 @@ IL](dotnet-conformance-and-divergence.md). A mismatch should remain listed there
 as a gap until it is fixed or earns an explicit Raven rationale with interop
 evidence.
 
+## Coalescing assignment through value-parameter references (2026-11-14)
+
+Executing the method-group inference port exposed invalid code for
+`constraintFailure ??= candidateConstraintFailure`, where constraintFailure is an
+out parameter containing a nullable record struct. The assignment guard wrapped a
+BoundParameterAccess in BoundDereferenceExpression even though parameter access
+already loads the ref/out value. This produced two indirect reads and failed JIT
+validation. Three reduced runtime regressions reproduce the same failure with
+nullable integers through ref/out parameters; existing local/reference storage
+cases continued to pass.
+
+The binder now uses the parameter value access directly for the null guard while
+retaining the by-reference assignment destination. Non-parameter reference storage
+keeps its explicit dereference. Tests check observable values, skipped RHS work
+and repeated assignments rather than instruction sequences. This is a shared
+bound-tree correction; .NET runtime behavior is tested, with no native neoCLR
+execution claim or target encoding change. The binder has no Raven source
+counterpart yet; the translated inference code remains unchanged and exercises
+the corrected bootstrap compiler. All 30 adjacent coalescing/assignment runtime
+cases and all 16 method-group inference contracts against emitted Raven pass
+after the fix.
+
 ## Params enumerable metadata identity (2026-11-14)
 
 The params inference port exposed a broken fallback for enumerable symbols that

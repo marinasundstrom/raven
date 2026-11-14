@@ -33,6 +33,9 @@ partial class BlockBinder
         {
             BoundFieldAssignmentExpression field => new BoundFieldAccess(field.Receiver, field.Field),
             BoundPropertyAssignmentExpression property => new BoundMemberAccessExpression(property.Receiver, property.Property),
+            // A parameter access already reads through a ref/out slot. Adding
+            // a dereference here would load through the resulting value again.
+            BoundByRefAssignmentExpression { Reference: BoundParameterAccess parameter } when parameter.Parameter.IsByRefParameter => parameter,
             BoundByRefAssignmentExpression byRef => new BoundDereferenceExpression(byRef.Reference, byRef.ElementType),
             _ => assignment.Left
         };

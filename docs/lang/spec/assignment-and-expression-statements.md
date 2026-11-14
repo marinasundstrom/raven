@@ -51,6 +51,11 @@ deconstruction](pattern-matching.md#matching-and-deconstruction).
 
 ### Null-coalescing assignment
 
+For `ref` and `out` parameters, the null test reads the stored value through the
+parameter reference once; it does not dereference the value again. An `out`
+parameter must be assigned before this read. The right-hand side is skipped when
+the stored value is already non-null.
+
 `location ??= value` assigns only when the current value is `null`. The location
 must be writable and have a reference or nullable value type. The right-hand side
 must be assignable to that storage type. As with other assignments, the result is
