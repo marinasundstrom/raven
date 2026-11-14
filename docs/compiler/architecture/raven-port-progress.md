@@ -11,6 +11,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Lookup identity dependency
+
+Extract the lookup-key helpers into matching C# and Raven SymbolExtensions partials
+before porting PEMethodSymbol's shallow-key fallback. Preserve provider declaration
+keys without reading signatures, definition-versus-view parameter selection,
+generic arguments, alias unwrapping, nominal nesting and structural type shapes.
+Raven uses required typed captures for intentionally nullable recursive inputs.
+No language or target policy changes are introduced.
+
+Validation: four existing method-lookup baseline cases pass; targeted C# build
+passes; 3,968 C# parity cases, 13 shared contracts against emitted Raven and 17
+focused/adjacent lookup cases pass. Exact C# whitespace formatting, Raven layout
+review and diff checks are complete.
+The Raven component is compiled against the earlier port assembly for dependencies;
+this does not establish full compiler or native neoCLR execution. Evidence:
+artifacts/compiler-port/lookup-identity and /tmp/raven-lookup-*. No RavenDoc generation.
+The full PEMethodSymbol translation remains next, through explicit reflection and
+method-registration contracts.
+
 ## PE method classification dependency
 
 Before translating the full method importer, reconcile its two constructor paths.

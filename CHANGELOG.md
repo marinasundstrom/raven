@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port symbol lookup-identity helpers to Raven, preserving signature-free provider
+  declaration keys and shared nominal/structural type-key behavior.
+
 - Recognize imported init-only setters consistently through both PE method
   constructor paths. Share method-kind classification with the Raven port and
   require the full `IsExternalInit` modifier metadata name.

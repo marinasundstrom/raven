@@ -1,0 +1,134 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import System.Runtime.CompilerServices.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Symbols.*
+
+public static partial class SymbolExtensions {
+    [Extension]
+    internal static func GetLookupIdentityKey(symbol: Symbol) -> string {
+        let underlying = symbol.UnderlyingSymbol
+        return match underlying {
+            MethodSymbol method => GetMethodLookupIdentityKey(method)
+            PropertySymbol property => GetPropertyLookupIdentityKey(property)
+            TypeSymbol type => GetTypeLookupIdentityKey(type)
+            _ => "${underlying.Kind}:${underlying.MetadataName}"
+        }
+    }
+
+    [Extension]
+    internal static func GetShallowLookupIdentityKey(symbol: Symbol) -> string {
+        let underlying = symbol.UnderlyingSymbol
+        return match underlying {
+            MethodSymbol method => GetMethodShallowLookupIdentityKey(method)
+            PropertySymbol property => GetPropertyShallowLookupIdentityKey(property)
+            TypeSymbol type => GetTypeLookupIdentityKey(type)
+            _ => "${underlying.Kind}:${underlying.MetadataName}"
+        }
+    }
+
+    private static func GetMethodShallowLookupIdentityKey(method: MethodSymbol) -> string {
+        let definition = UnwrapMethodDefinition(method)
+        let typeArguments = if method.TypeArguments.IsDefaultOrEmpty {
+            string.Empty
+        } else {
+            string.Join(",", method.TypeArguments.Select(func(type) => GetTypeLookupIdentityKey(type)))
+        }
+        if let identity: IMethodLookupIdentity = definition {
+            return "MP:${identity.ShallowDeclarationLookupKey}|${method.Arity}|${typeArguments}"
+        }
+        let containingType = GetTypeLookupIdentityKey(definition.ContainingType)
+        let parameters = string.Join(",", definition.Parameters.Select(func(p) => "${p.RefKind}:${GetTypeLookupIdentityKey(p.Type)}"))
+        return "M:${containingType}|${definition.MetadataName}|${method.Arity}|${typeArguments}|${parameters}"
+    }
+
+    private static func UnwrapMethodDefinition(method: MethodSymbol) -> MethodSymbol {
+        if let constructedMethod: ConstructedMethodSymbol = method {
+            return UnwrapMethodDefinition(constructedMethod.Definition)
+        }
+        return method.OriginalDefinition ?? method
+    }
+
+    private static func GetPropertyShallowLookupIdentityKey(property: PropertySymbol) -> string {
+        let definition = property.OriginalDefinition ?? property
+        let containingType = GetTypeLookupIdentityKey(definition.ContainingType)
+        let parameters = string.Join(",", definition.Parameters.Select(func(p) => "${p.RefKind}:${GetTypeLookupIdentityKey(p.Type)}"))
+        return "P:${containingType}|${definition.MetadataName}|${parameters}"
+    }
+
+    private static func GetMethodLookupIdentityKey(method: MethodSymbol) -> string {
+        let definition = method.OriginalDefinition ?? method
+        let containingType = GetTypeLookupIdentityKey(definition.ContainingType)
+        let parameters = string.Join(",", method.Parameters.Select(func(p) => "${p.RefKind}:${GetTypeLookupIdentityKey(p.Type)}"))
+        let typeArguments = if method.TypeArguments.IsDefaultOrEmpty {
+            string.Empty
+        } else {
+            string.Join(",", method.TypeArguments.Select(func(type) => GetTypeLookupIdentityKey(type)))
+        }
+        let returnType = GetTypeLookupIdentityKey(method.ReturnType)
+        return "M:${containingType}|${definition.MetadataName}|${method.Arity}|${typeArguments}|${parameters}|${returnType}"
+    }
+
+    private static func GetPropertyLookupIdentityKey(property: PropertySymbol) -> string {
+        let definition = property.OriginalDefinition ?? property
+        let containingType = GetTypeLookupIdentityKey(definition.ContainingType)
+        let parameters = string.Join(",", property.Parameters.Select(func(p) => "${p.RefKind}:${GetTypeLookupIdentityKey(p.Type)}"))
+        let propertyType = GetTypeLookupIdentityKey(property.Type)
+        return "P:${containingType}|${definition.MetadataName}|${parameters}|${propertyType}"
+    }
+
+    private static func GetTypeLookupIdentityKey(candidate: TypeSymbol?) -> string {
+        let type: TypeSymbol = candidate else {
+            return string.Empty
+        }
+        if let projection: FunctionReturnTypeSymbol = type {
+            return "FR:${GetTypeLookupIdentityKey(projection.FunctionType)}"
+        }
+        if let function: StructuralFunctionTypeSymbol = type {
+            return "SF:[${string.Join(";", function.ParameterTypes.Select(func(parameter, index) => "${function.ParameterRefKinds[index]}:${GetTypeLookupIdentityKey(parameter)}"))}]->${GetTypeLookupIdentityKey(function.ReturnType)}"
+        }
+        if let @union: StructuralUnionTypeSymbol = type {
+            return "SU:[${string.Join(";", @union.ConstituentTypes.Select(GetTypeLookupIdentityKey).Order(StringComparer.Ordinal))}]"
+        }
+        if let intersection: IntersectionTypeSymbol = type {
+            return "SI:[${string.Join(";", intersection.ConstituentTypes.Select(GetTypeLookupIdentityKey).Order(StringComparer.Ordinal))}]"
+        }
+        if let tuple: StructuralTupleTypeSymbol = type {
+            return "ST:[${string.Join(";", tuple.TupleElements.Select(func(element) => GetTypeLookupIdentityKey(element.Type)))}]"
+        }
+        if let array: ArrayTypeSymbol = type {
+            return "A:${array.Rank}:${GetTypeLookupIdentityKey(array.ElementType)}"
+        }
+        if let nullable: NullableTypeSymbol = type {
+            return "N:${GetTypeLookupIdentityKey(nullable.UnderlyingType)}"
+        }
+        if let typeParameter: TypeParameterSymbol = type {
+            return "TP:${typeParameter.ContainingSymbol?.MetadataName}:${typeParameter.MetadataName}"
+        }
+        let definition = type.OriginalDefinition ?? type
+        var container = GetTypeLookupIdentityKey(definition.ContainingType)
+        if string.IsNullOrEmpty(container) {
+            container = GetNamespaceLookupIdentityKey(definition.ContainingNamespace)
+        }
+        let typeArguments = if type is NamedTypeSymbol namedType && !namedType.TypeArguments.IsDefaultOrEmpty {
+            "<${string.Join(",", namedType.TypeArguments.Select(func(typeArgument) => GetTypeLookupIdentityKey(typeArgument)))}>"
+        } else {
+            string.Empty
+        }
+        return "T:${container}|${definition.MetadataName}${typeArguments}"
+    }
+
+    private static func GetNamespaceLookupIdentityKey(candidate: NamespaceSymbol?) -> string {
+        let namespaceSymbol: NamespaceSymbol = candidate else {
+            return string.Empty
+        }
+        let containing = GetNamespaceLookupIdentityKey(namespaceSymbol.ContainingNamespace)
+        return if string.IsNullOrEmpty(containing) {
+            namespaceSymbol.MetadataName
+        } else {
+            "${containing}.${namespaceSymbol.MetadataName}"
+        }
+    }
+}

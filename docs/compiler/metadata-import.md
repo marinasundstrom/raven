@@ -14,6 +14,18 @@ Union cases retain their logical ID and lazy physical-carrier fallback. Explicit
 assembly paths still take precedence over reflection locations, and a symbol's
 first documentation lookup remains cached even if the sidecar later changes.
 
+## Lookup identity
+
+The C# and Raven SymbolExtensions.LookupIdentity partials share lookup-key rules.
+A provider-owned IMethodLookupIdentity declaration key avoids resolving parameter
+and return types during shallow method deduplication; generic arguments remain
+part of the key. The fallback uses declaration parameters, while full keys use
+view parameters and return types. Property shallow keys omit the property type.
+Type keys retain array rank, generic arguments, namespace/nesting, structural
+function signatures and tuple order. Union/intersection constituents are sorted
+ordinally so declaration order does not change a set-shaped key. These internal
+keys are neither public symbol equality nor persistent metadata identities.
+
 ## Imported method classification
 
 Both PEMethodSymbol constructor paths use PEMethodKind, maintained in C# and Raven.
