@@ -7,10 +7,10 @@ internal static class XmlDocumentationTextExtractor
 {
     public static string RenderElementBody(XElement? element)
     {
-        if (element is null)
+        if (element is not XElement value)
             return string.Empty;
 
-        return NormalizeWhitespace(RenderNodes(element.Nodes()));
+        return NormalizeWhitespace(RenderNodes(value.Nodes()));
     }
 
     private static string RenderNodes(IEnumerable<XNode> nodes)
@@ -41,14 +41,14 @@ internal static class XmlDocumentationTextExtractor
         {
             case "see":
             case "seealso":
-                var cref = NormalizeCref(element.Attribute("cref")?.Value);
+                var cref = NormalizeCref(element.Attribute(XName.Get("cref"))?.Value);
                 if (!string.IsNullOrWhiteSpace(cref))
                 {
                     builder.Append(cref);
                     return;
                 }
 
-                var href = element.Attribute("href")?.Value;
+                var href = element.Attribute(XName.Get("href"))?.Value;
                 if (!string.IsNullOrWhiteSpace(href))
                 {
                     builder.Append(href);
@@ -59,7 +59,7 @@ internal static class XmlDocumentationTextExtractor
                 return;
             case "paramref":
             case "typeparamref":
-                builder.Append(element.Attribute("name")?.Value);
+                builder.Append(element.Attribute(XName.Get("name"))?.Value);
                 return;
             case "c":
             case "code":
@@ -84,10 +84,10 @@ internal static class XmlDocumentationTextExtractor
 
     private static string NormalizeCref(string? cref)
     {
-        if (string.IsNullOrWhiteSpace(cref))
+        if (cref is not string reference || string.IsNullOrWhiteSpace(reference))
             return string.Empty;
 
-        var value = cref.Trim();
+        var value = reference.Trim();
         var colon = value.IndexOf(':');
         return colon >= 0 && colon < value.Length - 1
             ? value[(colon + 1)..]

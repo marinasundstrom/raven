@@ -1,5 +1,15 @@
 # Runtime Contracts
 
+## Documentation structure extraction (2026-11-14)
+
+C# and Raven share record-class documentation models and XML/Markdown extraction
+contracts, including nullable section fields, immutable entry arrays, tag-over-
+heading precedence and malformed-XML fallback. Explicit XName.Get and nullable
+captures preserve the existing interop boundary; imported explicit XAttribute
+conversion uses the corrected shared classifier. XML, regular expressions and
+immutable collections remain compiler-host API dependencies for future native
+hosting. Shared extraction contracts execute both implementations on modern .NET.
+
 ## Nullable-reference conversion discovery (2026-11-14)
 
 Compilation discovers user-defined conversion operators on the underlying

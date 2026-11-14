@@ -9,14 +9,14 @@ public static class DocumentationStructureExtractor
 {
     public static DocumentationStructure Extract(DocumentationComment? documentation)
     {
-        if (documentation is null)
+        if (documentation is not DocumentationComment comment)
             return Empty(DocumentationFormat.Markdown);
 
-        return documentation.Format switch
+        return comment.Format switch
         {
-            DocumentationFormat.Markdown => FromMarkdown(documentation),
-            DocumentationFormat.Xml => FromXml(documentation),
-            _ => Empty(documentation.Format)
+            DocumentationFormat.Markdown => FromMarkdown(comment),
+            DocumentationFormat.Xml => FromXml(comment),
+            _ => Empty(comment.Format)
         };
     }
 
@@ -154,15 +154,14 @@ public static class DocumentationStructureExtractor
         try
         {
             var document = XDocument.Parse($"<doc>{documentation.Content}</doc>", LoadOptions.PreserveWhitespace);
-            var root = document.Root;
-            if (root is null)
+            if (document.Root is not XElement root)
                 return Empty(DocumentationFormat.Xml);
 
-            var summary = XmlDocumentationTextExtractor.RenderElementBody(root.Element("summary"));
-            var remarks = XmlDocumentationTextExtractor.RenderElementBody(root.Element("remarks"));
-            var returns = XmlDocumentationTextExtractor.RenderElementBody(root.Element("returns"));
-            var value = XmlDocumentationTextExtractor.RenderElementBody(root.Element("value"));
-            var example = XmlDocumentationTextExtractor.RenderElementBody(root.Element("example"));
+            var summary = XmlDocumentationTextExtractor.RenderElementBody(root.Element(XName.Get("summary")));
+            var remarks = XmlDocumentationTextExtractor.RenderElementBody(root.Element(XName.Get("remarks")));
+            var returns = XmlDocumentationTextExtractor.RenderElementBody(root.Element(XName.Get("returns")));
+            var value = XmlDocumentationTextExtractor.RenderElementBody(root.Element(XName.Get("value")));
+            var example = XmlDocumentationTextExtractor.RenderElementBody(root.Element(XName.Get("example")));
 
             return new DocumentationStructure(
                 SourceFormat: DocumentationFormat.Xml,
@@ -173,12 +172,12 @@ public static class DocumentationStructureExtractor
                 Value: EmptyToNull(value),
                 Remarks: EmptyToNull(remarks),
                 Example: EmptyToNull(example),
-                InheritDocReference: NormalizeReference((string?)root.Element("inheritdoc")?.Attribute("cref")),
-                TypeParameters: root.Elements("typeparam").Select(ToEntry).ToImmutableArray(),
-                Parameters: root.Elements("param").Select(ToEntry).ToImmutableArray(),
-                Exceptions: root.Elements("exception").Select(ToEntry).ToImmutableArray(),
-                See: root.Elements("see").Select(ToEntry).ToImmutableArray(),
-                SeeAlso: root.Elements("seealso").Select(ToEntry).ToImmutableArray());
+                InheritDocReference: NormalizeReference((string?)root.Element(XName.Get("inheritdoc"))?.Attribute(XName.Get("cref"))),
+                TypeParameters: root.Elements(XName.Get("typeparam")).Select(ToEntry).ToImmutableArray(),
+                Parameters: root.Elements(XName.Get("param")).Select(ToEntry).ToImmutableArray(),
+                Exceptions: root.Elements(XName.Get("exception")).Select(ToEntry).ToImmutableArray(),
+                See: root.Elements(XName.Get("see")).Select(ToEntry).ToImmutableArray(),
+                SeeAlso: root.Elements(XName.Get("seealso")).Select(ToEntry).ToImmutableArray());
         }
         catch
         {
@@ -188,8 +187,8 @@ public static class DocumentationStructureExtractor
 
     private static DocumentationEntry ToEntry(XElement element)
         => new(
-            Name: EmptyToNull((string?)element.Attribute("name")),
-            Reference: NormalizeReference((string?)element.Attribute("cref")),
+            Name: EmptyToNull((string?)element.Attribute(XName.Get("name"))),
+            Reference: NormalizeReference((string?)element.Attribute(XName.Get("cref"))),
             Content: XmlDocumentationTextExtractor.RenderElementBody(element));
 
     private static ImmutableArray<DocumentationEntry> ConvertEntries(IEnumerable<DocumentationTag> tags)
@@ -221,12 +220,12 @@ public static class DocumentationStructureExtractor
 
     private static string? NormalizeReference(string? reference)
     {
-        if (string.IsNullOrWhiteSpace(reference))
+        if (reference is not string value || string.IsNullOrWhiteSpace(value))
             return null;
 
-        return reference.StartsWith("xref:", StringComparison.OrdinalIgnoreCase)
-            ? reference["xref:".Length..].Trim()
-            : reference.Trim();
+        return value.StartsWith("xref:", StringComparison.OrdinalIgnoreCase)
+            ? value["xref:".Length..].Trim()
+            : value.Trim();
     }
 
     private static string? EmptyToNull(string? value)

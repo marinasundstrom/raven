@@ -11,6 +11,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Documentation structures and text extraction
+
+Port DocumentationEntry, MarkdownDocumentationEntry, DocumentationStructure and
+MarkdownDocumentationStructure as record classes, preserving C# value semantics
+and nullable members. Port DocumentationStructureExtractor,
+MarkdownDocumentationStructureExtractor, XmlDocumentationTextExtractor and
+MarkdownDocumentationTextConverter alongside them. Keep paragraph/heading/tag
+precedence, XML rendering, reference normalization, malformed-XML fallback and
+regex replacement-group behavior aligned. Raven matches mirror C# switches;
+explicit captures and XName.Get are used at nullable .NET boundaries in both.
+Escape literal `${...}` replacement strings in Raven rather than interpolating them.
+
+The port exposed a real conversion-discovery defect: `(string?)attribute` with
+XAttribute? failed. Commit 9098f9db2 fixes shared classification and adds imported
+and source-defined null-input runtime regressions; the port keeps the cast.
+No separate Raven classifier implementation exists yet. See the stabilization log.
+
+Validation: 36-case documentation baseline; targeted compiler build; 3,637 C#
+parity cases; nine shared contracts against emitted Raven; 179 adjacent conversion
+and documentation cases. Record equality/hash/deconstruction/with behavior,
+nullable/empty structures, Markdown tag precedence, XML sections and inline nodes,
+malformed XML and plain-text replacement groups are covered. Evidence is retained
+under `artifacts/compiler-port/doc-structure/logs`. Modern .NET only; no native
+execution, generator changes or RavenDoc generation. Integration 5403077b7 is still
+running its earlier immutable snapshot. Next: documentation display formatting
+and Markdown classification, then remaining metadata-dependent documentation.
+
 ## External documentation provider and cache
 
 Port ExternalDocumentationProvider's file cache and fingerprint records to Raven.

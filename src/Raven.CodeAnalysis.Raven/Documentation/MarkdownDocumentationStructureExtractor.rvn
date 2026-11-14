@@ -1,0 +1,54 @@
+namespace Raven.CodeAnalysis.Documentation
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Text.RegularExpressions.*
+
+public static class MarkdownDocumentationStructureExtractor {
+    internal static func GetFirstParagraph(body: string) -> string {
+        if string.IsNullOrWhiteSpace(body) {
+            return string.Empty
+        }
+        let paragraphs = SplitParagraphs(body)
+        return if paragraphs.Count > 0 {
+            paragraphs[0]
+        } else {
+            string.Empty
+        }
+    }
+
+    internal static func GetRemainingParagraphs(body: string) -> string {
+        if string.IsNullOrWhiteSpace(body) {
+            return string.Empty
+        }
+        let paragraphs = SplitParagraphs(body)
+        if paragraphs.Count <= 1 {
+            return string.Empty
+        }
+        return string.Join(Environment.NewLine + Environment.NewLine, paragraphs.Skip(1))
+    }
+
+    static func Extract(documentation: DocumentationComment?) -> MarkdownDocumentationStructure {
+        let structure = DocumentationStructureExtractor.Extract(documentation)
+        return MarkdownDocumentationStructure(
+            Summary: structure.Summary,
+            Body: structure.Body,
+            AdditionalBody: structure.AdditionalBody,
+            Returns: structure.Returns,
+            Value: structure.Value,
+            Remarks: structure.Remarks,
+            Example: structure.Example,
+            InheritDocReference: structure.InheritDocReference,
+            TypeParameters: structure.TypeParameters.Select(func(e) => MarkdownDocumentationEntry(e.Name, e.Reference, e.Content)).ToImmutableArray(),
+            Parameters: structure.Parameters.Select(func(e) => MarkdownDocumentationEntry(e.Name, e.Reference, e.Content)).ToImmutableArray(),
+            Exceptions: structure.Exceptions.Select(func(e) => MarkdownDocumentationEntry(e.Name, e.Reference, e.Content)).ToImmutableArray(),
+            See: structure.See.Select(func(e) => MarkdownDocumentationEntry(e.Name, e.Reference, e.Content)).ToImmutableArray(),
+            SeeAlso: structure.SeeAlso.Select(func(e) => MarkdownDocumentationEntry(e.Name, e.Reference, e.Content)).ToImmutableArray())
+    }
+
+    private static func SplitParagraphs(body: string) -> List<string> {
+        return Regex.Split(body.Trim(), "(?:\\r?\\n){2,}").Select(func(paragraph) => paragraph.Trim()).Where(func(paragraph) => paragraph.Length > 0).ToList()
+    }
+}

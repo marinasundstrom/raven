@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port documentation record models, XML/Markdown structure extraction and plain-text
+  conversion to Raven, with shared value-semantics and rendering contracts.
+
 - Discover user-defined conversions on nullable reference types, preserving their
   annotated signatures and null-input behavior (including XAttribute-to-string casts).
 
