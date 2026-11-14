@@ -38,48 +38,7 @@ internal partial class PEMethodSymbol : PESymbol, MethodSymbol, Raven.CodeAnalys
         _methodInfo = methodInfo;
         _reflectionTypeLoader.RegisterMethodSymbol(_methodInfo, this);
 
-        var name = _methodInfo.Name;
-
-        if (name is "op_Implicit" or "op_Explicit" or "op_CheckedExplicit")
-        {
-            MethodKind = MethodKind.Conversion;
-        }
-        else if (name.StartsWith("op_"))
-        {
-            MethodKind = MethodKind.UserDefinedOperator;
-        }
-        else if (name.StartsWith(".ctor"))
-        {
-            MethodKind = MethodKind.Constructor;
-        }
-        else if (name.StartsWith(".cctor"))
-        {
-            MethodKind = MethodKind.StaticConstructor;
-        }
-        else if (name.StartsWith("get_"))
-        {
-            MethodKind = MethodKind.PropertyGet;
-        }
-        else if (name.StartsWith("set_"))
-        {
-            MethodKind = MethodKind.PropertySet;
-        }
-        else if (name.StartsWith("add_"))
-        {
-            MethodKind = MethodKind.EventAdd;
-        }
-        else if (name.StartsWith("remove_"))
-        {
-            MethodKind = MethodKind.EventRemove;
-        }
-        else if (name.Contains('.'))
-        {
-            MethodKind = MethodKind.ExplicitInterfaceImplementation;
-        }
-        else
-        {
-            MethodKind = MethodKind.Ordinary;
-        }
+        MethodKind = PEMethodKind.Classify(_methodInfo);
 
         AssociatedSymbol = associatedSymbol;
     }
@@ -91,55 +50,7 @@ internal partial class PEMethodSymbol : PESymbol, MethodSymbol, Raven.CodeAnalys
         _methodInfo = methodBaseInfo;
         _reflectionTypeLoader.RegisterMethodSymbol(_methodInfo, this);
 
-        var name = _methodInfo.Name;
-
-        if (name is "op_Implicit" or "op_Explicit" or "op_CheckedExplicit")
-        {
-            MethodKind = MethodKind.Conversion;
-        }
-        else if (name.StartsWith("op_"))
-        {
-            MethodKind = MethodKind.UserDefinedOperator;
-        }
-        else if (name.StartsWith(".ctor"))
-        {
-            MethodKind = MethodKind.Constructor;
-        }
-        else if (name.StartsWith(".cctor"))
-        {
-            MethodKind = MethodKind.StaticConstructor;
-        }
-        else if (name.StartsWith("get_"))
-        {
-            MethodKind = MethodKind.PropertyGet;
-        }
-        else if (name.StartsWith("set_"))
-        {
-            MethodKind = MethodKind.PropertySet;
-            if (methodBaseInfo is MethodInfo methodInfo)
-            {
-                if (methodInfo.ReturnParameter.GetRequiredCustomModifiers().Any(x => x.Name == typeof(IsExternalInit).Name))
-                {
-                    MethodKind = MethodKind.InitOnly;
-                }
-            }
-        }
-        else if (name.StartsWith("add_"))
-        {
-            MethodKind = MethodKind.EventAdd;
-        }
-        else if (name.StartsWith("remove_"))
-        {
-            MethodKind = MethodKind.EventRemove;
-        }
-        else if (name.Contains('.'))
-        {
-            MethodKind = MethodKind.ExplicitInterfaceImplementation;
-        }
-        else
-        {
-            MethodKind = MethodKind.Ordinary;
-        }
+        MethodKind = PEMethodKind.Classify(_methodInfo);
 
         AssociatedSymbol = associatedSymbol;
     }

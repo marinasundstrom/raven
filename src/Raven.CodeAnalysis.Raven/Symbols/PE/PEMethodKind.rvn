@@ -1,0 +1,32 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Linq.*
+import System.Reflection.*
+
+internal static class PEMethodKind {
+    internal static func Classify(method: MethodBase) -> MethodKind => match method.Name {
+        "op_Implicit" or "op_Explicit" or "op_CheckedExplicit" => MethodKind.Conversion
+        let name when name.StartsWith("op_", StringComparison.Ordinal) => MethodKind.UserDefinedOperator
+        let name when name.StartsWith(".ctor", StringComparison.Ordinal) => MethodKind.Constructor
+        let name when name.StartsWith(".cctor", StringComparison.Ordinal) => MethodKind.StaticConstructor
+        let name when name.StartsWith("get_", StringComparison.Ordinal) => MethodKind.PropertyGet
+        let name when name.StartsWith("set_", StringComparison.Ordinal) => if IsInitOnly(method) {
+            MethodKind.InitOnly
+        } else {
+            MethodKind.PropertySet
+        }
+        let name when name.StartsWith("add_", StringComparison.Ordinal) => MethodKind.EventAdd
+        let name when name.StartsWith("remove_", StringComparison.Ordinal) => MethodKind.EventRemove
+        let name when name.Contains('.') => MethodKind.ExplicitInterfaceImplementation
+        _ => MethodKind.Ordinary
+    }
+
+    private static func IsInitOnly(method: MethodBase) -> bool {
+        let info: MethodInfo = method else {
+            return false
+        }
+        return info.ReturnParameter.GetRequiredCustomModifiers()
+            .Any(func(modifier) => modifier.FullName == "System.Runtime.CompilerServices.IsExternalInit")
+    }
+}

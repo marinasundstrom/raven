@@ -11,6 +11,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## PE method classification dependency
+
+Before translating the full method importer, reconcile its two constructor paths.
+The containing-type constructor omitted init-only detection present in the explicit-
+owner constructor. Both now call PEMethodKind, maintained in C# and Raven, using
+ordinal metadata-name tests and the full IsExternalInit required-modifier name.
+The shared rule preserves conversion/operator/accessor/explicit-interface kinds;
+an unrelated modifier with the same short name remains an ordinary setter.
+This is a method-port dependency slice, not a claim that PEMethodSymbol is ported.
+
+Validation: 85 focused baseline cases; one of the two constructor regressions fails
+before the fix; targeted compiler build passed; 3,955 C# parity cases, 14 shared
+contracts against emitted Raven and 115 adjacent metadata/init/readonly cases pass.
+Exact C# whitespace formatting, Raven layout review and diff checks pass. Evidence:
+artifacts/compiler-port/pe-method-kind and /tmp/raven-pe-method-kind-*.
+No RavenDoc generation; modern .NET metadata validation, no native neoCLR execution.
+Full snapshot aad66a280 remains live on its earlier immutable source. Next: port
+PEMethodSymbol through method registration, generic parameter and reflection lookup
+contracts, retaining lazy parameter metadata and unreadable-signature behavior.
+
 ## Imported parameters and compatible reference equality
 
 Port PEParameterSymbol through ReflectionParameterTypeProvider. Keep lazy type and

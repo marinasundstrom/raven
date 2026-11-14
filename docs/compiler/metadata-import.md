@@ -14,6 +14,16 @@ Union cases retain their logical ID and lazy physical-carrier fallback. Explicit
 assembly paths still take precedence over reflection locations, and a symbol's
 first documentation lookup remains cached even if the sidecar later changes.
 
+## Imported method classification
+
+Both PEMethodSymbol constructor paths use PEMethodKind, maintained in C# and Raven.
+Classification uses ordinal metadata-name prefixes and the required return modifier
+System.Runtime.CompilerServices.IsExternalInit for init-only setters. An unrelated
+modifier with the same short name does not establish init semantics. Constructors,
+operators, conversion operators, ordinary accessors, events and qualified explicit
+interface implementations keep their existing classifications. This removes a
+constructor-path discrepancy before porting the rest of the PE method importer.
+
 ## Imported parameters
 
 PEParameterSymbol is maintained in C# and Raven behind ReflectionParameterTypeProvider.

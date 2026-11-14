@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Imported init-only method classification (2026-11-14)
+
+Preparing the PE method port exposed duplicated constructor logic: the containing-
+type overload reported an init-only setter as PropertySet, while the explicit-owner
+overload recognized InitOnly. Centralize the rule in PEMethodKind and port it to
+Raven. A regression fails for the first constructor and passes for the second
+before the correction. The shared helper uses the full IsExternalInit modifier
+metadata name rather than accepting any type with that short name. Shared tests
+cover the ordinary/operator/accessor classifications and a foreign-name modifier.
+
 ## Reference equality across compatible types (2026-11-14)
 
 The imported-parameter port exposed rejection of object? != DBNull.Value. Both

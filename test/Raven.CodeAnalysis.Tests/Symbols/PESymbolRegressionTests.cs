@@ -10,6 +10,26 @@ namespace Raven.CodeAnalysis.Tests;
 
 public sealed class PESymbolRegressionTests : CompilationTestBase
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MetadataMethodConstructorsAgreeOnInitOnlySetters(bool explicitOwner)
+    {
+        var compilation = CreateCompilation();
+        var loader = new ReflectionTypeLoader(compilation);
+        var owner = compilation.GetSpecialType(SpecialType.System_Object);
+        var setter = typeof(InitFixture).GetProperty(nameof(InitFixture.Value))!.SetMethod!;
+        var symbol = explicitOwner
+            ? new PEMethodSymbol(loader, setter, owner, owner, [])
+            : new PEMethodSymbol(loader, setter, owner, []);
+        Assert.Equal(MethodKind.InitOnly, symbol.MethodKind);
+    }
+
+    public sealed class InitFixture
+    {
+        public int Value { get; init; }
+    }
+
     [Fact]
     public void MetadataMethods_DistinguishOverridesFromConstructorsAndNewSlots()
     {

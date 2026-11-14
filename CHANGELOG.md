@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Recognize imported init-only setters consistently through both PE method
+  constructor paths. Share method-kind classification with the Raven port and
+  require the full `IsExternalInit` modifier metadata name.
+
 - Port imported parameter symbols to Raven, preserving defaults, ref/scoped flags
   and target-specific bootstrap callback transport. Fix built-in reference equality
   between types connected by a standard reference conversion in both compilers.
