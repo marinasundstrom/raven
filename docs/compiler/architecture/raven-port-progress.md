@@ -11,6 +11,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## External documentation provider and cache
+
+Port ExternalDocumentationProvider's file cache and fingerprint records to Raven.
+Split the C# PE adapter into ExternalDocumentationProvider.PE.cs: metadata symbol
+identity and assembly location stay there until their dependencies are ported.
+The common implementation accepts an assembly path, logical member ID and optional
+lazy physical-ID callback. Raven uses a nullable function type and explicit
+nullable captures; C# retains Func. Preserve the original fingerprint policy for
+assembly/manifest/XML existence, length and write time, including cached misses.
+Markdown leaf-only changes are not independently tracked by this existing policy.
+
+Validation: 52-test baseline; compiler build; 3,628 C# parity cases; eight shared
+cache contracts against emitted Raven; 60 adjacent documentation/metadata cases.
+Contracts cover lazy fallback, missing sidecars, creation/replacement/removal,
+same-length timestamp changes, manifest/assembly invalidation, Markdown priority
+and stable cached identity during parallel reads. Evidence is retained under
+`artifacts/compiler-port/doc-provider/logs`. Modern .NET only; no native execution,
+generator changes or RavenDoc generation. Integration 5403077b7 remains running
+on its earlier immutable snapshot. Next: documentation structure models and their
+extractors, before the remaining metadata-dependent documentation layer.
+
 ## Markdown sidecars, front matter and documentation fallback
 
 Port MarkdownDocumentationFile, ExternalDocumentationSet,

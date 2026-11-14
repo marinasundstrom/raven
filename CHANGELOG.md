@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port the external documentation cache to Raven behind a PE identity adapter,
+  preserving fingerprint invalidation and lazy physical union-case fallback.
+
 - Port Markdown sidecar loading, locale fallback, front matter and filename hashing
   to Raven. Fix empty front-matter blocks remaining in rendered body text after a
   compiler writer/parser round trip, in both implementations.

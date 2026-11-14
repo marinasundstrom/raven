@@ -1,5 +1,21 @@
 # Runtime Contracts
 
+## External documentation cache boundary (2026-11-14)
+
+ExternalDocumentationProvider now separates PE symbol identity and assembly-location
+lookup from its shared C#/Raven file cache. The PE adapter supplies the logical
+member ID and a lazy physical-carrier ID callback for projected union cases. The
+callback runs only when a documentation set exists and logical lookup fails. Raven
+expresses it as `(() -> string?)?`; C# retains `Func<string?>?`.
+
+Cache fingerprints retain existence, length and UTC write-time ticks for the
+assembly, Markdown manifest and XML sidecar. Stable fingerprints reuse the loaded
+set; individual Markdown leaf edits alone do not invalidate it. This preserves the
+existing policy rather than introducing file watching. File-system APIs and
+ConcurrentDictionary remain compiler-host dependencies for future native hosting.
+The PE adapter remains C# pending metadata-symbol porting. Shared contracts run
+against both implementations on modern .NET; native neoCLR execution is not claimed.
+
 ## Markdown sidecar loading and fallback (2026-11-14)
 
 The C# and Raven readers share manifest interpretation, culture-parent-default-

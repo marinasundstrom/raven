@@ -1,0 +1,86 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Concurrent.*
+import System.IO.*
+import Raven.CodeAnalysis.Documentation.*
+
+internal static partial class ExternalDocumentationProvider {
+    private static readonly field s_files: ConcurrentDictionary<string, CachedExternalDocumentationSet> =
+        ConcurrentDictionary<string, CachedExternalDocumentationSet>(StringComparer.OrdinalIgnoreCase)
+
+    internal static func GetDocumentationComment(assemblyLocation: string, memberId: string,
+        getFallbackMemberId: (() -> string?)? = null) -> DocumentationComment? {
+        let fingerprint = ExternalDocumentationFingerprint.Create(assemblyLocation)
+        let cached = s_files.AddOrUpdate(assemblyLocation,
+            func(path, currentFingerprint) => CachedExternalDocumentationSet.Load(path, currentFingerprint),
+            func(path, existing, currentFingerprint) => if existing.Fingerprint == currentFingerprint {
+                existing
+            } else {
+                CachedExternalDocumentationSet.Load(path, currentFingerprint)
+            }, fingerprint)
+        let docs: ExternalDocumentationSet = cached.Documentation else {
+            return null
+        }
+        var documentation = docs.GetDocumentationComment(memberId)
+        if documentation is null {
+            if let fallbackMemberId: string = getFallbackMemberId?() {
+                documentation = docs.GetDocumentationComment(fallbackMemberId)
+            }
+        }
+        return documentation
+    }
+
+    private readonly record struct CachedExternalDocumentationSet(
+        Fingerprint: ExternalDocumentationFingerprint, Documentation: ExternalDocumentationSet?) {
+        static func Load(assemblyPath: string, fingerprint: ExternalDocumentationFingerprint) -> CachedExternalDocumentationSet {
+            return CachedExternalDocumentationSet(fingerprint, ExternalDocumentationSet.TryLoad(assemblyPath))
+        }
+    }
+
+    private readonly record struct ExternalDocumentationFingerprint(
+        Assembly: ExternalDocumentationFileStamp,
+        MarkdownManifest: ExternalDocumentationFileStamp,
+        Xml: ExternalDocumentationFileStamp) {
+        static func Create(assemblyPath: string) -> ExternalDocumentationFingerprint {
+            return ExternalDocumentationFingerprint(
+                ExternalDocumentationFileStamp.Create(assemblyPath),
+                ExternalDocumentationFileStamp.Create(GetMarkdownManifestPath(assemblyPath)),
+                ExternalDocumentationFileStamp.Create(Path.ChangeExtension(assemblyPath, ".xml")))
+        }
+    }
+
+    private static func GetMarkdownManifestPath(assemblyPath: string) -> string {
+        let directory: string = Path.GetDirectoryName(assemblyPath) else {
+            return string.Empty
+        }
+        let assemblyName: string = Path.GetFileNameWithoutExtension(assemblyPath) else {
+            return string.Empty
+        }
+        if string.IsNullOrWhiteSpace(directory) || string.IsNullOrWhiteSpace(assemblyName) {
+            return string.Empty
+        }
+        return Path.Combine(directory, "${assemblyName}.docs", "manifest.json")
+    }
+
+    private readonly record struct ExternalDocumentationFileStamp(Exists: bool, Length: long, LastWriteTimeUtcTicks: long) {
+        static func Create(path: string?) -> ExternalDocumentationFileStamp {
+            let filePath: string = path else {
+                return default
+            }
+            if string.IsNullOrWhiteSpace(filePath) {
+                return default
+            }
+            try {
+                let file = FileInfo(filePath)
+                return if file.Exists {
+                    ExternalDocumentationFileStamp(true, file.Length, file.LastWriteTimeUtc.Ticks)
+                } else {
+                    default
+                }
+            } catch {
+                return default
+            }
+        }
+    }
+}
