@@ -1,5 +1,13 @@
 # Runtime Contracts
 
+## Method-group inference service boundary (2026-11-14)
+
+MethodGroupInferenceServices supplies the selected structural-function capability,
+inference matching and binder-dependent generic candidate inference. The resolver's
+scoped adapter retains Compilation/Binder ownership; the shared helper handles
+candidate argument construction, speculative evidence and failure propagation.
+The contract does not add a runtime capability or alter backend encoding.
+
 ## Params inference service boundary (2026-11-14)
 
 ParamsInferenceServices extends the existing inference matching services with

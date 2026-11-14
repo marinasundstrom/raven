@@ -735,97 +735,8 @@ internal sealed class OverloadResolver
         MethodSymbol? inferenceMethod,
         Binder? binder,
         out TypeArgumentConstraintFailure? constraintFailure)
-    {
-        constraintFailure = null;
-
-        if (compilation.UsesStructuralFunctions && parameterType is TypeParameterSymbol parameter &&
-            parameter.ConstraintKind.HasFlag(TypeParameterConstraintKind.FunctionType) &&
-            methodGroup.DelegateType is StructuralFunctionTypeSymbol naturalFunction)
-            return TypeInferenceMatcher.TryInferFromTypes(compilation, parameterType, naturalFunction, substitutions, inferenceMethod);
-
-        // Method groups only participate in inference when the target parameter is a delegate type.
-        if (parameterType is not NamedTypeSymbol delegateType ||
-            delegateType.TypeKind != TypeKind.Delegate)
-        {
-            return true;
-        }
-
-        var invoke = delegateType.GetDelegateInvokeMethod();
-        if (invoke is null)
-            return true;
-
-        var candidates = methodGroup.Methods;
-        if (candidates.IsDefaultOrEmpty)
-            return false;
-
-        foreach (var candidate in candidates)
-        {
-            if (candidate is null)
-                continue;
-
-            var constructedCandidate = TryConstructMethodGroupCandidate(
-                candidate,
-                invoke,
-                compilation,
-                binder,
-                substitutions,
-                out var candidateConstraintFailure);
-            if (constructedCandidate is null)
-            {
-                constraintFailure ??= candidateConstraintFailure;
-                continue;
-            }
-
-            if (constructedCandidate.Parameters.Length != invoke.Parameters.Length)
-                continue;
-
-            // Backtrackable inference: try candidate against a copy, then commit.
-            var temp = new TypeInferenceBounds(substitutions);
-
-            var ok = true;
-
-            for (int i = 0; i < invoke.Parameters.Length; i++)
-            {
-                var expectedParam = invoke.Parameters[i];
-                var candidateParam = constructedCandidate.Parameters[i];
-
-                // Ref-kind mismatch cannot be bridged by conversions.
-                if (expectedParam.RefKind != candidateParam.RefKind)
-                {
-                    ok = false;
-                    break;
-                }
-
-                if (!TypeInferenceMatcher.TryInferFromTypes(compilation, expectedParam.Type, candidateParam.Type, temp, inferenceMethod, TypeInferenceBounds.BoundKind.Upper))
-                {
-                    ok = false;
-                    break;
-                }
-            }
-
-            if (!ok)
-                continue;
-
-            // Unify return types as well so we can infer TResult from a method group like `Compute`.
-            if (!TypeInferenceMatcher.TryInferFromTypes(compilation, invoke.ReturnType, constructedCandidate.ReturnType, temp, inferenceMethod))
-                continue;
-
-            // A method group adapts to the delegate signature selected by the other
-            // arguments. It may fill still-unbound type parameters, but it must not
-            // widen an inference already established by an ordinary argument. The
-            // final applicability pass validates the adapted method group against
-            // the resulting delegate type.
-            temp.PreserveExistingFrom(substitutions);
-
-            // Commit inferred substitutions and their bounds.
-            substitutions.ReplaceWith(temp);
-
-            return true;
-        }
-
-        // No candidate could be used to infer the delegate conversion.
-        return false;
-    }
+        => MethodGroupInference.TryInfer(new MethodGroupServices(compilation, binder), parameterType,
+            methodGroup, substitutions, inferenceMethod, out constraintFailure);
 
     internal static MethodSymbol? TryConstructMethodGroupCandidate(
         MethodSymbol candidate,
@@ -833,51 +744,21 @@ internal sealed class OverloadResolver
         Compilation compilation,
         Binder? binder,
         IReadOnlyDictionary<TypeParameterSymbol, TypeSymbol>? knownTargetSubstitutions = null)
-        => TryConstructMethodGroupCandidate(
-            candidate,
-            delegateInvoke,
-            compilation,
-            binder,
-            knownTargetSubstitutions,
-            out _);
+        => MethodGroupInference.TryConstructCandidate(candidate, delegateInvoke,
+            new MethodGroupServices(compilation, binder), knownTargetSubstitutions, out _);
 
-    private static MethodSymbol? TryConstructMethodGroupCandidate(
-        MethodSymbol candidate,
-        MethodSymbol delegateInvoke,
-        Compilation compilation,
-        Binder? binder,
-        IReadOnlyDictionary<TypeParameterSymbol, TypeSymbol>? knownTargetSubstitutions,
-        out TypeArgumentConstraintFailure? constraintFailure)
+    private sealed class MethodGroupServices(Compilation compilation, Binder? binder) : MethodGroupInferenceServices
     {
-        constraintFailure = null;
+        public bool UsesStructuralFunctions => compilation.UsesStructuralFunctions;
 
-        if (!candidate.IsGenericMethod || candidate.TypeParameters.IsDefaultOrEmpty)
-            return candidate;
+        public NamedTypeSymbol GetSpecialType(SpecialType specialType) => compilation.GetSpecialType(specialType);
 
-        if (candidate.Parameters.Length != delegateInvoke.Parameters.Length)
-            return null;
+        public Conversion ClassifyConversion(TypeSymbol source, TypeSymbol destination, bool includeUserDefined)
+            => compilation.ClassifyConversion(source, destination, includeUserDefined);
 
-        var arguments = new BoundArgument[delegateInvoke.Parameters.Length];
-        for (var i = 0; i < delegateInvoke.Parameters.Length; i++)
-        {
-            var delegateParameter = delegateInvoke.Parameters[i];
-            var parameterType = knownTargetSubstitutions is null
-                ? delegateParameter.Type
-                : OverloadInferenceTypes.SubstituteType(delegateParameter.Type, knownTargetSubstitutions);
-            arguments[i] = new BoundArgument(
-                new BoundDefaultValueExpression(parameterType),
-                delegateParameter.RefKind,
-                Name: null);
-        }
-
-        return ApplyTypeArgumentInference(
-            candidate,
-            receiver: null,
-            arguments,
-            compilation,
-            binder,
-            explicitTypeArguments: default,
-            out constraintFailure);
+        public MethodSymbol? InferCandidate(MethodSymbol candidate, BoundArgument[] arguments, out TypeArgumentConstraintFailure? constraintFailure)
+            => ApplyTypeArgumentInference(candidate, receiver: null, arguments, compilation, binder,
+                explicitTypeArguments: default, out constraintFailure);
     }
 
     private static ImmutableArray<OverloadCandidateLog> MarkCandidates(

@@ -11,6 +11,53 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Method-group inference and candidate construction
+
+Extract and port MethodGroupInference. The shared helper selects the callable
+signature, tries candidate constructions, checks arity/ref-kind compatibility,
+collects upper input and lower return bounds, and commits only a successful
+candidate's evidence. Existing ordinary-argument substitutions remain authoritative.
+Generic candidate construction uses default-value bound arguments with substituted
+target types and preserved ref kinds; missing/non-generic shapes retain the
+existing early exits and constraint-failure behavior.
+
+MethodGroupInferenceServices supplies matching services, the selected structural
+function capability and binder-dependent generic inference. A resolver-owned
+adapter captures Compilation and Binder for that operation; the shared algorithm
+contains no binder state or target switch. Raven uses explicit guarded captures
+and an `if let` expression for nullable substitution input, with immutable locals
+and multiline bodies. C# and Raven retain corresponding control flow.
+
+Shared C# tests run against the emitted Raven helper together with previously
+ported bounds, matching/substitution, BoundArgument, constraint-result records and
+structural-function symbols. Artifacts are under
+`artifacts/compiler-port/method-group-inference`, using the completed `e342f5fec`
+Raven dependency assembly. Structural capability tests execute on .NET and do not
+prove native neoCLR execution. .NET remains the default; no language rule changes.
+
+The runtime port uncovered a double-dereference defect in ref/out nullable
+coalescing-assignment guards, fixed separately in `e1ccdb7d6`. No workaround was
+introduced into the Raven inference source. Validation: the 69-case baseline,
+both compiler framework builds, 3,164 C# parity cases, all 16 shared contracts
+against emitted Raven and 200 adjacent generic/callback/overload/structural cases
+pass. Touched C# files pass the whitespace formatter.
+
+## Integration follow-up: lexer return paths
+
+The immutable `4e8aa9b78` snapshot passed its required build and C# parity phase,
+but its Raven source build exited with RAV0175 at
+`Syntax/InternalSyntax/Parser/Lexer.rvn:718` (ReadCharacterLiteralValue). The full
+Raven test phase therefore did not run. Logs remain under
+`artifacts/compiler-port/integration-4e8aa9b78`; the process has exited and is no
+longer being treated as a live build.
+
+The current bootstrap compiler reproduces the return-path diagnostic when that
+function is extracted with simple lexer-service stubs. The reduced source and
+probe are in `artifacts/compiler-port/method-group-inference/lexer-return.rvn`
+and its probe's `return-repro` mode. Resolve this integration failure before
+starting the next full snapshot; component parity above does not establish full
+integration or self-hosting.
+
 ## Params argument inference and collection shapes
 
 Extract and port ParamsArgumentInference and ParameterCollectionTypes. The

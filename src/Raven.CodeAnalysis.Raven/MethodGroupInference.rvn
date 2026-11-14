@@ -1,0 +1,101 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class MethodGroupInference {
+    internal static func TryInfer(compilation: MethodGroupInferenceServices, parameterType: TypeSymbol, methodGroup: BoundMethodGroupExpression, substitutions: TypeInferenceBounds, inferenceMethod: MethodSymbol?, out constraintFailure: TypeArgumentConstraintFailure?) -> bool {
+        constraintFailure = null
+        if compilation.UsesStructuralFunctions && parameterType is TypeParameterSymbol parameter && parameter.ConstraintKind.HasFlag(TypeParameterConstraintKind.FunctionType) && methodGroup.DelegateType is StructuralFunctionTypeSymbol naturalFunction {
+            return TypeInferenceMatcher.TryInferFromTypes(compilation, parameterType, naturalFunction, substitutions, inferenceMethod)
+        }
+
+        // Method groups only participate in inference when the target parameter is a delegate type.
+        let delegateType: NamedTypeSymbol = parameterType else {
+            return true
+        }
+        if delegateType.TypeKind != TypeKind.Delegate {
+            return true
+        }
+        let invoke: MethodSymbol = delegateType.GetDelegateInvokeMethod() else {
+            return true
+        }
+        let candidates = methodGroup.Methods
+        if candidates.IsDefaultOrEmpty {
+            return false
+        }
+        for candidate in candidates {
+            if candidate is null {
+                continue
+            }
+            let constructedCandidate: MethodSymbol = TryConstructCandidate(candidate, invoke, compilation, substitutions, out let candidateConstraintFailure) else {
+                constraintFailure ??= candidateConstraintFailure
+                continue
+            }
+            if constructedCandidate.Parameters.Length != invoke.Parameters.Length {
+                continue
+            }
+
+            // Backtrackable inference: try candidate against a copy, then commit.
+            let temp = TypeInferenceBounds(substitutions)
+            var ok = true
+            for i in 0..invoke.Parameters.Length {
+                let expectedParam = invoke.Parameters[i]
+                let candidateParam = constructedCandidate.Parameters[i]
+
+                // Ref-kind mismatch cannot be bridged by conversions.
+                if expectedParam.RefKind != candidateParam.RefKind {
+                    ok = false
+                    break
+                }
+                if !TypeInferenceMatcher.TryInferFromTypes(compilation, expectedParam.Type, candidateParam.Type, temp, inferenceMethod, TypeInferenceBounds.BoundKind.Upper) {
+                    ok = false
+                    break
+                }
+            }
+            if !ok {
+                continue
+            }
+
+            // Unify return types as well so we can infer TResult from a method group like `Compute`.
+            if !TypeInferenceMatcher.TryInferFromTypes(compilation, invoke.ReturnType, constructedCandidate.ReturnType, temp, inferenceMethod) {
+                continue
+            }
+
+            // A method group adapts to the delegate signature selected by the other
+            // arguments. It may fill still-unbound type parameters, but it must not
+            // widen an inference already established by an ordinary argument. The
+            // final applicability pass validates the adapted method group against
+            // the resulting delegate type.
+            temp.PreserveExistingFrom(substitutions)
+
+            // Commit inferred substitutions and their bounds.
+            substitutions.ReplaceWith(temp)
+            return true
+        }
+
+        // No candidate could be used to infer the delegate conversion.
+        return false
+    }
+
+    internal static func TryConstructCandidate(candidate: MethodSymbol, delegateInvoke: MethodSymbol, compilation: MethodGroupInferenceServices, knownTargetSubstitutions: IReadOnlyDictionary<TypeParameterSymbol, TypeSymbol>?, out constraintFailure: TypeArgumentConstraintFailure?) -> MethodSymbol? {
+        constraintFailure = null
+        if !candidate.IsGenericMethod || candidate.TypeParameters.IsDefaultOrEmpty {
+            return candidate
+        }
+        if candidate.Parameters.Length != delegateInvoke.Parameters.Length {
+            return null
+        }
+        let arguments = BoundArgument[](delegateInvoke.Parameters.Length)
+        for i in 0..delegateInvoke.Parameters.Length {
+            let delegateParameter = delegateInvoke.Parameters[i]
+            let parameterType = if let known: IReadOnlyDictionary<TypeParameterSymbol, TypeSymbol> = knownTargetSubstitutions {
+                OverloadInferenceTypes.SubstituteType(delegateParameter.Type, known)
+            } else {
+                delegateParameter.Type
+            }
+            arguments[i] = BoundArgument(BoundDefaultValueExpression(parameterType), delegateParameter.RefKind, Name: null)
+        }
+        return compilation.InferCandidate(candidate, arguments, out constraintFailure)
+    }
+}

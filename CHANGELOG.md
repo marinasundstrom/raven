@@ -7,6 +7,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 - Fix null-coalescing assignment on nullable `ref`/`out` value parameters so its
   null guard reads the stored value once instead of generating invalid code.
 
+- Port method-group inference and candidate argument construction to Raven behind
+  scoped services, preserving candidate rollback, ref kinds and existing bounds.
+
 - Port params argument inference and collection-element recognition to Raven,
   preserving speculative bounds, collection-expression inference and spreads.
   Fix enumerable metadata fallback recognition to use namespace identity instead
