@@ -11,6 +11,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Standard projection catalog host
+
+Port FrameworkProjectionCatalog's assembly-owned lazy JSON loading, first-match
+lookup and service-backed method resolution to Raven. The Raven project embeds
+the same standard.json file under the same exact manifest name; it does not keep
+a divergent data copy. Keep the C# Compilation/PEMethodSymbol adapter in a separate
+partial file until those layers have been ported. Failed lookup explicitly returns
+a nullable descriptor with NotNullWhen(true) in both implementations.
+
+Both sources guard a missing stream before entering the disposable scope. This
+preserves Raven's deliberate non-null use rule and the existing empty-catalog
+fallback. JSON input models now spell their existing zero/null initialization in
+both sources, making intentional defaults explicit without changing reader behavior.
+
+Validation: the 44-test projection baseline passed. Both core target-framework
+builds pass; all 3,512 C# parity tests and 47 focused projection tests pass. The
+Raven component passes 18 lookup/resolution tests when emitted through the API;
+the actual MSBuild/rvnc project build then passes 32 shared C# reader, catalog and
+resolver tests against its emitted DLL, with zero build warnings/errors. The
+project harness selects explicit .NET 11 reference assemblies to avoid mixing
+bootstrap and port symbol identities. Evidence is preserved under
+artifacts/compiler-port/catalog-host. No RavenDoc generation was run.
+The independent 51bc30e4e full Raven integration continues on its immutable snapshot
+and does not include this slice. Compilation, PE metadata symbols, binding and
+emission remain substantial unported dependencies; this component is not a full
+bootstrap claim.
+
 ## Project resource packaging prerequisite
 
 Project evaluation now preserves raw EmbeddedResource items and their evaluated
@@ -42,9 +69,8 @@ passes, including file-backed descriptors whose nonexistent input is never opene
 This is .NET-hosted native capability validation, not native runtime execution.
 Component evidence is in artifacts/compiler-port/project-resources. No RavenDoc
 was generated.
-The next slice ports the catalog host around its already-ported reader/resolver and
-packages the shared catalog JSON in the Raven compiler project. Compilation and PE
-metadata adapters remain explicit bootstrap dependencies.
+The catalog host and shared JSON packaging are covered by the subsequent slice
+above. Compilation and PE metadata adapters remain explicit bootstrap dependencies.
 
 ## Managed resource emission prerequisite
 

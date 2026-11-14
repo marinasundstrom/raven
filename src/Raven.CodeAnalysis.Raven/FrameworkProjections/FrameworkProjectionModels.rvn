@@ -25,9 +25,9 @@ internal record class FrameworkProjectionDescriptor(
 internal record class FrameworkProjectionException(val Type: string, val Case: string?, val Behavior: string?)
 
 internal class FrameworkProjectionCatalogFile {
-    val Version: int { get; init; }
+    val Version: int { get; init; } = 0
 
-    val Projections: FrameworkProjectionCatalogEntry[]? { get; init; }
+    val Projections: FrameworkProjectionCatalogEntry[]? { get; init; } = null
 }
 
 internal class FrameworkProjectionCatalogEntry {
@@ -43,5 +43,5 @@ internal class FrameworkProjectionCatalogEntry {
 
     val Lowering: string { get; init; } = string.Empty
 
-    val Exceptions: FrameworkProjectionException[]? { get; init; }
+    val Exceptions: FrameworkProjectionException[]? { get; init; } = null
 }

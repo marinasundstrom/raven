@@ -1,5 +1,27 @@
 # Runtime Contracts
 
+## Standard catalog loading in both source languages (2026-11-14)
+
+FrameworkProjectionCatalog now has equivalent C#/Raven lazy resource loading,
+first-match lookup and service-based method resolution. The .NET Raven project
+embeds the original standard.json with the same exact manifest name; the file is
+linked rather than duplicated. Compilation/PEMethodSymbol adaptation remains in
+FrameworkProjectionCatalog.Compilation.cs until those dependency layers are ported.
+The emitted Raven component tests exercise the real embedded resource and return
+all catalog lookup groups in source order, including repeated member names.
+Concurrent readers share the existing ExecutionAndPublication lazy initialization.
+Missing lookups set an explicitly nullable output to null with NotNullWhen(true).
+The project-built Raven catalog passes 32 shared reader/lookup/resolver contracts;
+3,512 C# parity tests and 47 focused projection tests pass on the .NET 11 host.
+Both C# core target-framework builds pass. This does not establish native neoCLR
+execution or completion of the compiler port.
+
+Raven intentionally rejects nullable use declarations. Both implementations test
+for a missing manifest stream before entering the disposable scope, preserving the
+existing empty-catalog fallback and stream lifetime without changing that language
+rule. No target mapping, projection IDs or adapter validation semantics change.
+
+
 ## Managed manifest resources (.NET only, 2026-11-14)
 
 `new EmitOptions().WithManifestResources(resources)` embeds resources into the
@@ -52,8 +74,8 @@ state file also tracks names, link paths, access and item removal, including cha
 from imported project files. Explicit native neoCLR project builds pass these same
 descriptors to their backend and receive NEOMETA002 rather than silently omitting
 resources. This is a current native capability gap, not language exclusivity of
-resource access. The catalog wrapper's Raven resource packaging is the next porting
-slice.
+resource access. The Raven compiler project links the same standard catalog JSON as the C#
+compiler; its lazy catalog loader reads that assembly-owned manifest resource.
 
 
 ## Framework projection resolution services (2026-11-14)

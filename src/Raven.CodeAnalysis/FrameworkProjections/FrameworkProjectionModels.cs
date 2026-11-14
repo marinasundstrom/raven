@@ -25,8 +25,8 @@ internal sealed record FrameworkProjectionException(string Type, string? Case, s
 
 internal sealed class FrameworkProjectionCatalogFile
 {
-    public int Version { get; init; }
-    public FrameworkProjectionCatalogEntry[]? Projections { get; init; }
+    public int Version { get; init; } = 0;
+    public FrameworkProjectionCatalogEntry[]? Projections { get; init; } = null;
 }
 
 internal sealed class FrameworkProjectionCatalogEntry
@@ -37,5 +37,5 @@ internal sealed class FrameworkProjectionCatalogEntry
     public string ProjectedContainer { get; init; } = string.Empty;
     public string ProjectedSignature { get; init; } = string.Empty;
     public string Lowering { get; init; } = string.Empty;
-    public FrameworkProjectionException[]? Exceptions { get; init; }
+    public FrameworkProjectionException[]? Exceptions { get; init; } = null;
 }

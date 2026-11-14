@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Catalog loader translation and nullable resources (2026-11-14)
+
+The direct `using var stream = GetManifestResourceStream(...)` translation hit
+Raven's deliberate rejection of nullable use resources. Preserve the established
+rule: guard the possibly missing stream, then acquire the disposable scope in
+both sources. Failed catalog lookup now explicitly annotates its null output with
+NotNullWhen(true), replacing the C# default! suppression. Shared tests exercise
+all embedded catalog groups, missing names/namespaces, concurrent access and the
+service-backed resolution path. No syntax or runtime semantics were changed.
+
+
 ## Port finding: resource project inputs and snapshot preservation (2026-11-14)
 
 Raw resource items were absent from evaluated project state. Carry their names,

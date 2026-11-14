@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port the standard framework-projection catalog loader and lookup layer to Raven,
+  embedding the same catalog JSON as the C# compiler. Keep concrete Compilation/PE
+  adapters separate from shared service-based lookup and resolution. Annotate
+  unsuccessful descriptor lookup as nullable in both implementations.
+
 - Raven projects now emit raw `EmbeddedResource` items on .NET, honoring evaluated
   conditions, `LogicalName`, `ManifestResourceName`, `Link`, and `Access` metadata.
   Resource content and metadata changes invalidate incremental builds. Invalid
