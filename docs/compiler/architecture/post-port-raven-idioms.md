@@ -22,6 +22,13 @@ mechanically to every conditional or pattern.
 
 ## Performance candidates to profile
 
+Track both expensive individual operations and small computations repeated on hot
+paths. For each candidate, identify the code location and repeated work, distinguish
+observed frequency from a profiling hypothesis, and describe the intended reuse
+scope. Record the behavior, mutation, concurrency or invalidation checks that make
+the change safe. Prefer local reuse before extending cache lifetime; keep equivalent
+C# and Raven implementations aligned while both are maintained.
+
 - `EmitOptions.WithBackend` / `WithManifestResources`: profile repeated AssemblyName
   reconstruction before reusing the stored identity string. Incomplete identities
   currently fail during copying as well as on property access; a direct string copy

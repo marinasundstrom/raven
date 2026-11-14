@@ -330,8 +330,17 @@ in both implementations, preserve lazy resolution and cache ownership, and test
 observable behavior. Include frequently executed small computations in this
 review, and record unproven opportunities with their validation needs in the
 [follow-up list](post-port-raven-idioms.md#performance-candidates-to-profile).
-Do not add broad caches without establishing their lifetime,
-identity and invalidation rules, or claim measured speedups without measurements.
+Prefer reusing a result within the current operation when its inputs are stable.
+Even a small calculation or allocation deserves review when the path runs often;
+cost per call alone does not establish its overall impact. Preserve evaluation
+order, exceptions, side effects and visibility of changes when removing repeated
+work. Apply equivalent improvements in C# and Raven where applicable.
+
+For deferred opportunities, record the location, repeated work, expected call
+frequency (or what must be measured), proposed reuse scope, and the correctness
+checks needed before changing it. Keep these notes with the other compiler cleanup
+items. Do not add broad caches without establishing their lifetime, identity and
+invalidation rules, or claim measured speedups without measurements.
 
 ### Prefer Raven function types for callable values
 
