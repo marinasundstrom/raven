@@ -11,6 +11,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## .NET emitter validation and dispatch
+
+Port DotNetCompilationEmitter through DotNetEmissionServices, with a C# compilation
+adapter supplying semantic facts, selected metadata core identity and fresh
+CodeGenerator dispatch. TargetPlatform and TargetDiagnostics are ported as
+prerequisites. Preserve compatibility-check order, diagnostic identities, unchanged
+options for default core selection, copied options for selected cores, resource
+retention, stream ownership and generator exception propagation. CompilationTarget
+still selects policy; the concrete generator/Compilation adapter remain C# pending
+their dependency ports. No native backend capability is added.
+
+Validation: 46 focused baseline cases; 59 adjacent C# backend/metadata-emission/
+configuration and new contract cases; 4,196 C# parity cases; and 22 emitted Raven
+component contracts pass. Both modern .NET core builds, exact-file whitespace
+formatting and diff checks pass. Evidence: artifacts/compiler-port/dotnet-emitter
+and /tmp/raven-dotnet-emitter-*.log. Shared tests check reject-before-write behavior,
+repeated dispatch, options, streams, exceptions and target diagnostic identities.
+No generator inputs changed and no RavenDoc generation ran. Native neoCLR execution
+and full self-hosting are not claimed. The immutable ff96759d4 full integration is
+still live and does not include these later emitter changes.
+
+Next: remaining compilation configuration and concrete generator/composition
+prerequisites, retaining the validated target boundaries.
+
 ## Emission options and backend contracts
 
 Port EmitOptions, ICompilationEmissionBackend and internal ICompilationEmitter.

@@ -1,5 +1,17 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## Emitter validation ownership during porting (2026-11-14)
+
+The shared CLI bridge still uses DotNetCompilationEmitter. Its C#/Raven policy now
+reads validated compilation facts through DotNetEmissionServices; the C# adapter
+creates CodeGenerator per call and supplies the selected metadata core identity.
+Structural tuples, source Object roots and non-CLI semantic references continue to
+require a native-capable backend and are rejected before CLI output is written.
+No new encoding, native semantic rule or permanent restriction is introduced.
+Native tuple/root authoring and native semantic-reference emission replace these
+CLI limitations. Shared emitter contracts validate rejection and option dispatch
+on modern .NET; they do not execute generated artifacts on native neoCLR.
+
 ## Interface nullability import (2026-11-14)
 
 The C# and Raven reflection loaders keep implemented interfaces as nominal roots

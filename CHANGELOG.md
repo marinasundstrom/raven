@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port .NET emitter validation and option dispatch to Raven behind an explicit
+  compilation-service contract, preserving target diagnostics, rejection ordering,
+  core identity selection and caller-owned stream behavior.
+
 - Port emission options and backend contracts to Raven, preserving defensive core
   identity copies, copy-time validation and lazy resource snapshots.
 

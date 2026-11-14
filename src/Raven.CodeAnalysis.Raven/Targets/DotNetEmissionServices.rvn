@@ -1,0 +1,17 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.IO.*
+
+// Compilation supplies validated facts and creates generator state per artifact.
+// The .NET emitter owns compatibility checks and option selection.
+internal interface DotNetEmissionServices {
+    val UsesStructuralTuples: bool { get; }
+
+    val UsesSourceObjectRoot: bool { get; }
+
+    val HasSemanticReferences: bool { get; }
+
+    val SelectedCoreIdentity: System.Reflection.AssemblyName? { get; }
+
+    func EmitArtifact(output: Stream, debugOutput: Stream?, options: EmitOptions?)
+}

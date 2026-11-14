@@ -12,7 +12,7 @@ internal sealed class DotNetCompilationServices
 
     internal DotNetCompilationServices(Compilation compilation)
     {
-        Emitter = new DotNetCompilationEmitter(compilation);
+        Emitter = new DotNetCompilationEmitter(new DotNetCompilationEmissionServices(compilation));
         _metadata = new(compilation.References, compilation.Options.MetadataImportOptions, compilation);
     }
 

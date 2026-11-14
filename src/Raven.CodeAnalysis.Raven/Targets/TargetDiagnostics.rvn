@@ -1,0 +1,41 @@
+namespace Raven.CodeAnalysis.Targets
+
+// Shared diagnostic identity for target configuration and backend compatibility.
+internal static class TargetDiagnostics {
+    private static readonly field s_unsupportedTargetPlatform: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        "RAVT005", "Unsupported target platform", "", "",
+        "Target platform '{0}' is not supported by this compiler.", "compiler", DiagnosticSeverity.Error, true)
+
+    private static readonly field s_invalidTargetCore: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        "RAVT003", "Invalid target core configuration", "", "",
+        "Target core configuration cannot be used: {0}.", "compiler", DiagnosticSeverity.Error, true)
+
+    private static readonly field s_unsupportedScopeExitCleanup: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        "RAVT006", "Unsupported scoped cleanup", "", "",
+        "Exception-free use cleanup is currently supported only in synchronous, non-iterator functions.",
+        "compiler", DiagnosticSeverity.Error, true)
+
+    internal static func UnsupportedScopeExitCleanup(location: Location) -> Diagnostic {
+        return Diagnostic.Create(s_unsupportedScopeExitCleanup, location)
+    }
+
+    private static readonly field s_jumpSkipsResourceInitialization: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        "RAVT007", "Jump skips resource initialization", "", "",
+        "Cannot jump past a use initializer into that resource's lifetime.", "compiler", DiagnosticSeverity.Error, true)
+
+    internal static func JumpSkipsResourceInitialization(location: Location) -> Diagnostic {
+        return Diagnostic.Create(s_jumpSkipsResourceInitialization, location)
+    }
+
+    internal static func InvalidConfiguration(error: string?) -> Diagnostic? {
+        return if let message: string = error {
+            Diagnostic.Create(s_invalidTargetCore, Location.None, message)
+        } else {
+            null
+        }
+    }
+
+    internal static func UnsupportedPlatform(platform: TargetPlatform) -> Diagnostic {
+        return Diagnostic.Create(s_unsupportedTargetPlatform, Location.None, platform)
+    }
+}

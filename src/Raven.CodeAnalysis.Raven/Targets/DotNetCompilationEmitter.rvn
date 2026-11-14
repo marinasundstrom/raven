@@ -1,0 +1,35 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.IO.*
+
+internal class DotNetCompilationEmitter(services: DotNetEmissionServices) : ICompilationEmitter {
+    func Emit(output: Stream, debugOutput: Stream?, options: EmitOptions?) -> EmitResult {
+        if services.UsesStructuralTuples {
+            return EmitResult(false, [TargetDiagnostics.InvalidConfiguration("structural tuple binding requires a native tuple emission backend")!])
+        }
+        if services.UsesSourceObjectRoot {
+            return EmitResult(false, [TargetDiagnostics.InvalidConfiguration("source Object root emission requires native root authoring support")!])
+        }
+        if services.HasSemanticReferences {
+            return EmitResult(false, [TargetDiagnostics.InvalidConfiguration("non-CLI semantic references require a compatible target emission backend")!])
+        }
+        if let diagnostic: Diagnostic = ResolveEmitOptions(options, out let effectiveOptions) {
+            return EmitResult(false, [diagnostic])
+        }
+        services.EmitArtifact(output, debugOutput, effectiveOptions)
+        return EmitResult(true, [])
+    }
+
+    private func ResolveEmitOptions(requested: EmitOptions?, out effective: EmitOptions?) -> Diagnostic? {
+        effective = requested
+        // The selected metadata core supplies the emitted identity, not the host.
+        let identity: System.Reflection.AssemblyName = services.SelectedCoreIdentity else {
+            return null
+        }
+        if requested?.TargetCoreLibraryIdentity is System.Reflection.AssemblyName explicitIdentity && explicitIdentity.FullName != identity.FullName {
+            return TargetDiagnostics.InvalidConfiguration("explicit emission options conflict with the project's target core identity")
+        }
+        effective = (requested ?? EmitOptions()).WithTargetCoreLibraryIdentity(identity)
+        return null
+    }
+}

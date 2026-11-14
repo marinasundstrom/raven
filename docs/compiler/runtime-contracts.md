@@ -6115,3 +6115,24 @@ Shared C# tests exercise these contracts against C# and emitted Raven. The porte
 backend interface refers to the existing Raven Compilation declaration; this does
 not establish a completed compiler backend or full self-hosting. Native backends
 retain responsibility for rejecting unsupported resource/debug/artifact options.
+
+## .NET emitter service boundary
+
+DotNetCompilationEmitter validates backend compatibility and resolves artifact
+options through DotNetEmissionServices. DotNetCompilationEmissionServices adapts
+Compilation, using the selected metadata core identity only when target-core
+selection requires it. Runtime host assembly identities are not substituted.
+The adapter constructs a fresh CodeGenerator for each artifact invocation.
+
+The C# and Raven emitters preserve rejection order: structural tuples, source
+Object roots, non-CLI semantic references, then conflicting explicit core identity.
+Rejected inputs never enter the generator or write output. Without a selected core,
+requested options pass through unchanged; with one, fresh options retain resources
+and backend configuration. Generator exceptions propagate and streams remain
+caller-owned. This is .NET/CLI emitter behavior, including the experimental neoCLR
+CLI bridge; it does not add native emission support or relax native requirements.
+
+TargetPlatform and TargetDiagnostics are also ported with stable values and
+RAVT003/RAVT005/RAVT006/RAVT007 identities. Shared diagnostic contracts do not imply
+execution on both runtimes. The concrete generator and Compilation adapter remain
+C# dependencies until their own ports are complete.
