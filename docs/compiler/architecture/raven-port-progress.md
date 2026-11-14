@@ -11,6 +11,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Target composition and configuration diagnostics
+
+Port the complete CompilationTarget implementation and its new internal
+CompilationTargetServices contract. C# Compilation implements the contract through
+an explicit partial adapter. Target composition consumes the existing reflection,
+runtime-policy and emission services; semantic references still receive the same
+Compilation identity for validation and symbol creation. Preserve .NET defaults,
+neoCLR native-only reference rejection, native reflection-core rejection, lazy
+metadata setup, ordered/short-circuit diagnostics and per-compilation reuse rules.
+This is not a port of Compilation's full constructor/setup or native execution.
+
+Validation: 45 focused baseline cases; 109 final focused C# cases including real
+Compilation target/configuration fixtures; and all 4,297 C# parity cases pass.
+Twelve new shared cases cover selection, identity, loading, ordering and reuse.
+The two C# core frameworks build and exact C# formatting completes. Raven component
+emission succeeds and all 170 shared component cases pass against the actual
+translated runtime contracts, metadata and emitter components.
+Routing fixture Compilation values are inert identity tokens, not a simulated
+semantic compiler. Evidence: artifacts/compiler-port/target-composition and
+/tmp/raven-target-composition-*.log. No new language syntax, generator inputs,
+CLI encoding or default-target behavior changed; no RavenDoc ran.
+
+Next: reference-assembly resolution for emission, then the remaining Compilation
+dependencies and constructor/setup integration.
+The immutable ff96759d4 full integration remains a separate earlier snapshot.
+
 ## .NET compilation-service composition
 
 Port DotNetCompilationServices with its actual metadata lifecycle, host accessors,

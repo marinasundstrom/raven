@@ -1,0 +1,20 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Metadata.*
+
+// Per-compilation composition inputs. Keep semantic provider identity intact;
+// target policy consumes explicit services rather than concrete compiler internals.
+internal interface CompilationTargetServices {
+    val Owner: Compilation { get; }
+
+    val Options: CompilationOptions { get; }
+
+    val References: IEnumerable<MetadataReference> { get; }
+
+    val ReflectionServices: ReflectionTypeServices { get; }
+
+    val RuntimeServices: RuntimeContractServices { get; }
+
+    func CreateEmissionServices() -> DotNetEmissionServices
+}

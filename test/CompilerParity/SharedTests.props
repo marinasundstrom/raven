@@ -358,6 +358,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Utilities/Framework/DotNetHostRuntimeContractTests.cs" Link="DotNetHostRuntimeContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/DotNetMetadataServicesContractTests.cs" Link="DotNetMetadataServicesContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/DotNetCompilationServicesContractTests.cs" Link="DotNetCompilationServicesContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/CompilationTargetContractTests.cs" Link="CompilationTargetContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/EmitOptionsContractTests.cs" Link="EmitOptionsContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/DotNetEmitterContractTests.cs" Link="DotNetEmitterContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/TargetDiagnosticContractTests.cs" Link="TargetDiagnosticContractTests.cs" />

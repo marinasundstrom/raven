@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port target composition and configuration diagnostics to Raven behind an internal
+  per-compilation service contract. Preserve .NET defaults, neoCLR native-input
+  restrictions, semantic-provider identity and metadata reuse ownership.
+
 - Port .NET compilation-service composition to Raven with explicit metadata and
   emission dependencies shared by both implementations. Preserve lazy setup,
   metadata reuse ownership and the default .NET target.

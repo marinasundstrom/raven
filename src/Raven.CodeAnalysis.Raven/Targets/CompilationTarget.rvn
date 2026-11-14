@@ -1,0 +1,82 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.*
+import System.Linq.*
+import System.Reflection.*
+import Raven.CodeAnalysis.Metadata.*
+
+// Selects target policy and semantic inputs independently of compiler-host services.
+// Existing reflection-facing APIs remain compatibility accessors, not native metadata.
+internal class CompilationTarget {
+    private readonly field _services: CompilationTargetServices
+
+    private readonly field _dotNet: DotNetCompilationServices
+
+    private readonly field _usesNativeMetadata: bool
+
+    internal init(services: CompilationTargetServices) {
+        _services = services
+        RuntimeContract = if services.Options.TargetPlatform == TargetPlatform.NeoCLR {
+            NeoClrCliRuntimeContract(services.Options)
+        } else {
+            DotNetRuntimeContract(services.Options)
+        }
+        _dotNet = DotNetCompilationServices(services.References, services.Options.MetadataImportOptions, services.ReflectionServices, services.CreateEmissionServices())
+        _usesNativeMetadata = services.Options.MetadataImportOptions?.UseNativeMetadata == true
+    }
+
+    internal val Emitter: ICompilationEmitter => _dotNet.Emitter
+
+    internal val ReflectionTypeLoader: ReflectionTypeLoader => _dotNet.ReflectionTypeLoader
+
+    internal val RuntimeContract: CliRuntimeContract { get; }
+
+    internal val HostRuntime: DotNetHostRuntime => _dotNet.HostRuntime
+
+    internal val CoreAssembly: Assembly => if _usesNativeMetadata {
+        throw InvalidOperationException("Native metadata mode has no reflection core assembly; use semantic assembly symbols.")
+    } else {
+        _dotNet.CoreAssembly
+    }
+
+    internal val RuntimeCoreAssembly: Assembly => _dotNet.RuntimeCoreAssembly
+
+    internal val EmitCoreAssembly: Assembly => _dotNet.EmitCoreAssembly
+
+    internal func AdoptMetadataReuseFrom(previous: CompilationTarget) {
+        // Native semantic import has no .NET metadata session to reuse.
+        if !_usesNativeMetadata {
+            _dotNet.AdoptMetadataReuseFrom(previous._dotNet)
+        }
+    }
+
+    internal func BeginSetup() {
+        _dotNet.BeginSetup()
+    }
+
+    internal func InitializeSemanticData() -> ISemanticDataLoader {
+        if _usesNativeMetadata {
+            if _services.Options.TargetPlatform != TargetPlatform.NeoCLR || _services.References.Any(func(reference) => reference is not ISemanticMetadataReference) {
+                throw TargetInitializationException("native metadata mode requires the NeoCLR target and semantic references exclusively")
+            }
+            return NativeSemanticDataLoader(_services.Owner)
+        }
+        return CompositeSemanticDataLoader(_services.Owner, _dotNet.InitializeSemanticData())
+    }
+
+    internal func GetConfigurationDiagnostic() -> Diagnostic? {
+        return if _services.Options.TargetPlatform is not (TargetPlatform.DotNet or TargetPlatform.NeoCLR) {
+            TargetDiagnostics.UnsupportedPlatform(_services.Options.TargetPlatform)
+        } else {
+            TargetDiagnostics.InvalidConfiguration(RuntimeContract.GetConfigurationError() ?? _services.References.OfType<ISemanticMetadataReference>().Select(func(r) => r.Validate(_services.Owner)).FirstOrDefault(func(error) => error is not null))
+        }
+    }
+
+    internal func GetResolvedConfigurationDiagnostic() -> Diagnostic? {
+        return TargetDiagnostics.InvalidConfiguration(RuntimeContract.GetResolvedConfigurationError(_services.RuntimeServices, if _usesNativeMetadata {
+            _services.Options.MetadataImportOptions!.CoreAssemblyName
+        } else {
+            CoreAssembly.GetName().Name
+        }))
+    }
+}

@@ -19539,3 +19539,20 @@ bridge restrictions and native replacement requirements remain unchanged. Sixtee
 Raven component tests include eleven shared routing/identity contracts; their
 compilation objects are identity tokens, not evidence of completed Raven semantic
 setup. Native execution is not claimed. See the semantic-routing port-progress entry.
+
+### Target-composition source port
+
+The C# and Raven `CompilationTarget` implementations select runtime policy and
+semantic loading through `CompilationTargetServices`. The original compilation
+identity still reaches external semantic-reference validation and symbol creation;
+the `ISemanticMetadataReference` API and neoCLR adapter remain unchanged. Native
+metadata mode rejects CLI references before file access and continues to reject
+reflection `CoreAssembly` access. Host runtime compatibility handles remain .NET
+services; their availability does not imply native metadata or emission capability.
+This port introduces no new CLI encoding, loss or native language restriction.
+The existing native loader/backend work replaces bridge representations as recorded
+above; the composition boundary does not make the bridge permanent.
+
+Validation evidence for this slice is recorded in
+[the port progress log](architecture/raven-port-progress.md). Target-policy and
+routing tests execute on modern .NET, not the native neoCLR runtime.

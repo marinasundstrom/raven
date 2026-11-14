@@ -40,6 +40,15 @@ services and emission adapter. Metadata reuse continues to delegate to
 new projectors and semantic symbols. Constructing the composition or using its
 emitter does not enumerate references or initialize a metadata session.
 
+`CompilationTargetServices` supplies the target composition with immutable
+compilation options/references and the existing reflection, runtime-policy and
+emission boundaries. `Compilation` implements this internal contract explicitly;
+no new public compiler API is exposed. Its `Owner` remains the original compilation
+passed to semantic-reference providers, preserving their API and identity semantics.
+The C# and Raven target compositions retain configuration-check ordering and lazy
+native/composite loader selection. Native semantic loading rejects CLI inputs and
+reflection-core access; it does not initialize a CLI metadata session.
+
 This extraction does not make the entire compiler host-independent. The shared
 composition still exposes existing .NET compatibility services, and runtime
 contracts still contain policies that need finer ownership. Moving or removing
