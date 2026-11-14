@@ -1,5 +1,15 @@
 # Runtime Contracts
 
+## Reflection documentation identity boundary (2026-11-14)
+
+DocumentationCommentIdBuilder.Reflection now isolates CLR reflection overloads
+from compiler-symbol identity policy, with matching C# and Raven implementations.
+It preserves CLI documentation encodings for reflected types and members and
+returns no ID for a method without a declaring type. These reflection APIs are
+compiler-host dependencies, not native neoCLR metadata abstractions. Source and
+native namespace identity rules remain in the symbol partial. Target=DotNet tests
+execute both implementations on modern .NET; native execution is not claimed.
+
 ## Format-neutral documentation values (2026-11-14)
 
 RavenDocumentation and its loader now have C# and Raven implementations. The model

@@ -11,6 +11,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reflection documentation identities
+
+Split the reflection overloads and helpers of DocumentationCommentIdBuilder into
+DocumentationCommentIdBuilder.Reflection.cs and port them to the matching Raven
+partial. Keep compiler-symbol identity and source/native ownership policies in
+the remaining C# partial for the next slice. Both versions explicitly capture
+nullable declaring types; Raven uses if let for MethodInfo and nested ownership.
+Preserve CLI declaration arity, method/type parameter ordinals, constructor names,
+indexers, field/event categories, by-ref/pointer/array signatures, constructed
+generic braces, conversion return suffixes and explicit-interface separators.
+
+Validation: 38-case baseline; compiler build; 3,677 C# parity cases; nine shared
+reflection contracts against emitted Raven; 47 adjacent identity/metadata cases.
+The contracts are Target=DotNet because they exercise CLR reflection and CLI IDs.
+Pointer signatures are inspected on an abstract dynamic metadata type without
+emitting a method body. Evidence: `artifacts/compiler-port/doc-reflection/logs`.
+Modern .NET only; no native execution, model generation or RavenDoc generation.
+Integration 5403077b7 remains live on its earlier immutable snapshot. Next: the
+compiler-symbol overloads, including source extension and native namespace identity.
+
 ## Format-neutral documentation model and loader
 
 Port RavenDocumentation and RavenDocumentationLoader, the section/association

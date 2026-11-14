@@ -1,0 +1,165 @@
+namespace Raven.CodeAnalysis.Documentation
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Reflection.*
+import System.Text.*
+
+internal static partial class DocumentationCommentIdBuilder {
+    static func GetTypeMemberId(type: Type) -> string => "T:" + GetTypeName(type)
+
+    static func GetMethodMemberId(method: MethodBase) -> string {
+        let declaringType: Type = method.DeclaringType else {
+            return string.Empty
+        }
+        let builder = StringBuilder()
+        builder.Append("M:")
+        builder.Append(GetTypeName(declaringType))
+        builder.Append('.')
+        builder.Append(GetMethodName(method))
+        AppendParameterList(builder, method.GetParameters().Select(func(p) => (Type: p.ParameterType, IsByRef: p.ParameterType.IsByRef)))
+        if method.Name is "op_Implicit" or "op_Explicit" {
+            if let methodInfo: MethodInfo = method {
+                builder.Append('~')
+                builder.Append(GetParameterTypeName(methodInfo.ReturnType))
+            }
+        }
+        return builder.ToString()
+    }
+
+    static func GetPropertyMemberId(property: PropertyInfo) -> string {
+        let declaringType: Type = property.DeclaringType else {
+            return string.Empty
+        }
+        let builder = StringBuilder()
+        builder.Append("P:")
+        builder.Append(GetTypeName(declaringType))
+        builder.Append('.')
+        builder.Append(property.Name.Replace('.', '#'))
+        AppendParameterList(builder, property.GetIndexParameters().Select(func(p) => (Type: p.ParameterType, IsByRef: p.ParameterType.IsByRef)))
+        return builder.ToString()
+    }
+
+    static func GetFieldMemberId(fieldInfo: FieldInfo) -> string {
+        let declaringType: Type = fieldInfo.DeclaringType else {
+            return string.Empty
+        }
+        return "F:${GetTypeName(declaringType)}.${fieldInfo.Name.Replace('.', '#')}"
+    }
+
+    static func GetEventMemberId(eventInfo: EventInfo) -> string {
+        let declaringType: Type = eventInfo.DeclaringType else {
+            return string.Empty
+        }
+        return "E:${GetTypeName(declaringType)}.${eventInfo.Name.Replace('.', '#')}"
+    }
+
+    private static func GetMethodName(method: MethodBase) -> string {
+        if method.IsConstructor {
+            return if method.IsStatic {
+                "#cctor"
+            } else {
+                "#ctor"
+            }
+        }
+        var name = method.Name.Replace('.', '#')
+        if method.IsGenericMethod {
+            name += "``" + method.GetGenericArguments().Length
+        }
+        return name
+    }
+
+    private static func AppendParameterList(builder: StringBuilder, parameters: IEnumerable<(Type: Type, IsByRef: bool)>) {
+        let parameterArray = parameters.ToArray()
+        if parameterArray.Length == 0 {
+            return
+        }
+        builder.Append('(')
+        for i in 0..parameterArray.Length {
+            if i > 0 {
+                builder.Append(',')
+            }
+            let parameterType = parameterArray[i].Type
+            if parameterArray[i].IsByRef {
+                builder.Append(GetParameterTypeName(parameterType.GetElementType()!))
+                builder.Append('@')
+            } else {
+                builder.Append(GetParameterTypeName(parameterType))
+            }
+        }
+        builder.Append(')')
+    }
+
+    private static func GetTypeName(type: Type) -> string {
+        if type.IsGenericParameter {
+            return if type.DeclaringMethod is null {
+                "`" + type.GenericParameterPosition
+            } else {
+                "``" + type.GenericParameterPosition
+            }
+        }
+        if type.IsNested {
+            if let declaringType: Type = type.DeclaringType {
+                return GetTypeName(declaringType) + "." + GetTypeNameSegment(type, includeGenericArity: true)
+            }
+        }
+        return if string.IsNullOrEmpty(type.Namespace) {
+            GetTypeNameSegment(type, includeGenericArity: true)
+        } else {
+            type.Namespace + "." + GetTypeNameSegment(type, includeGenericArity: true)
+        }
+    }
+
+    private static func GetParameterTypeName(type: Type) -> string {
+        if type.IsByRef {
+            return GetParameterTypeName(type.GetElementType()!) + "@"
+        }
+        if type.IsPointer {
+            return GetParameterTypeName(type.GetElementType()!) + "*"
+        }
+        if type.IsArray {
+            let elementType = GetParameterTypeName(type.GetElementType()!)
+            if type.GetArrayRank() == 1 {
+                return elementType + "[]"
+            }
+            return elementType + "[" + string.Join(",", Enumerable.Repeat("0:", type.GetArrayRank())) + "]"
+        }
+        if type.IsGenericParameter {
+            return if type.DeclaringMethod is null {
+                "`" + type.GenericParameterPosition
+            } else {
+                "``" + type.GenericParameterPosition
+            }
+        }
+        if !type.IsGenericType {
+            return GetTypeName(type)
+        }
+        let genericTypeDefinition = type.GetGenericTypeDefinition()
+        let typeArguments = type.GetGenericArguments()
+        let formattedArguments = string.Join(",", typeArguments.Select(GetParameterTypeName))
+        return "${GetParameterTypeDefinitionName(genericTypeDefinition)}{${formattedArguments}}"
+    }
+
+    private static func GetParameterTypeDefinitionName(type: Type) -> string {
+        if type.IsNested {
+            if let declaringType: Type = type.DeclaringType {
+                return GetParameterTypeDefinitionName(declaringType) + "." + GetTypeNameSegment(type, includeGenericArity: false)
+            }
+        }
+        return if string.IsNullOrEmpty(type.Namespace) {
+            GetTypeNameSegment(type, includeGenericArity: false)
+        } else {
+            type.Namespace + "." + GetTypeNameSegment(type, includeGenericArity: false)
+        }
+    }
+
+    private static func GetTypeNameSegment(type: Type, includeGenericArity: bool) -> string {
+        let name = type.Name
+        let tickIndex = name.IndexOf('`')
+        if tickIndex >= 0 && !includeGenericArity {
+            return name[..tickIndex]
+        }
+        return name
+    }
+}

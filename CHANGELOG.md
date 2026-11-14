@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port reflection-based documentation IDs to Raven, separating CLR reflection
+  helpers from compiler-symbol identity policy and preserving existing encodings.
+
 - Port the format-neutral documentation model and loader to Raven. **Breaking API
   behavior:** RavenDocumentation now uses value equality and hashing over provenance
   and ordered content in both implementations, replacing reference equality.

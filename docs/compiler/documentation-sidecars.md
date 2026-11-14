@@ -51,3 +51,14 @@ instance methods. Static `Invoke` methods retain their name and appear under
 Methods with ordinary method links. This applies to source and imported metadata;
 instance invocation operators continue to appear as `self(...)` under Operators.
 This presentation rule does not change semantic binding or emitted metadata.
+
+## Reflection identity during the compiler port
+
+The reflection member-ID overloads live in DocumentationCommentIdBuilder.Reflection
+in both C# and Raven. Their CLI IDs retain constructor markers, generic arity and
+parameter ordinals, by-ref/pointer/array shape, indexer parameters and conversion
+return suffixes. Field, event, property, method and type categories stay distinct.
+Compiler-symbol identities, including native namespace ownership and source
+extensions, remain a separate partial and retain their existing policy. Shared
+C# contracts validate the reflection implementations on modern .NET without
+RavenDoc generation or native-runtime execution.
