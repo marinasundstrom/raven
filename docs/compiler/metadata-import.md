@@ -26,6 +26,21 @@ function signatures and tuple order. Union/intersection constituents are sorted
 ordinally so declaration order does not change a set-shaped key. These internal
 keys are neither public symbol equality nor persistent metadata identities.
 
+## Imported method resolution
+
+PEMethodSymbol uses ReflectionMethodTypeProvider in both compiler sources. The
+contract extends parameter/attribute resolution with method registration, generic
+parameter resolution and reflected interface-method lookup. ReflectionTypeLoader
+owns its existing method and generic-parameter caches, keyed by reflection identity
+and owning MethodSymbol rather than a concrete PE implementation.
+
+The method registers before querying its signature. Parameter metadata counts,
+usage flags and declaration identities remain available without resolving types.
+Return types, parameter symbols, generic arguments, attributes and explicit
+interface results retain their lazy caches and unreadable-signature fallbacks.
+Async classification reads the reflected return type once per query and preserves
+the existing Task/Task<T> rule; it does not resolve Raven type symbols.
+
 ## Imported method classification
 
 Both PEMethodSymbol constructor paths use PEMethodKind, maintained in C# and Raven.

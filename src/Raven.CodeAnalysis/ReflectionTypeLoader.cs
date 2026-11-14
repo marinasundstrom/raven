@@ -10,14 +10,14 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflection.TypeInfo, ImmutableArray<DotNetInterfaceDeclaration>>? readInterfaces = null) : ReflectionGenericParameterTypeProvider, ReflectionFieldTypeProvider, ReflectionEventTypeProvider, ReflectionPropertyTypeProvider, ReflectionParameterTypeProvider
+internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflection.TypeInfo, ImmutableArray<DotNetInterfaceDeclaration>>? readInterfaces = null) : ReflectionGenericParameterTypeProvider, ReflectionFieldTypeProvider, ReflectionEventTypeProvider, ReflectionPropertyTypeProvider, ReflectionMethodTypeProvider
 {
     private readonly ConcurrentDictionary<Type, TypeSymbol> _cache = new();
     private readonly ConcurrentDictionary<string, TypeSymbol> _metadataCache = new(StringComparer.Ordinal);
     private readonly NullabilityInfoContext _nullabilityContext = new();
     private readonly object _nullabilityContextGate = new();
-    private readonly ConcurrentDictionary<MethodIdentity, PEMethodSymbol> _methodSymbols = new();
-    private readonly ConcurrentDictionary<(PEMethodSymbol method, Type parameter), TypeParameterSymbol> _methodTypeParameters = new();
+    private readonly ConcurrentDictionary<MethodIdentity, MethodSymbol> _methodSymbols = new();
+    private readonly ConcurrentDictionary<(MethodSymbol method, Type parameter), TypeParameterSymbol> _methodTypeParameters = new();
 
     internal Compilation Compilation => compilation;
 
@@ -322,7 +322,7 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
         return runtimeType.GetField(fieldInfo.Name, bindingFlags);
     }
 
-    public void RegisterMethodSymbol(MethodBase method, PEMethodSymbol symbol)
+    public void RegisterMethodSymbol(MethodBase method, MethodSymbol symbol)
     {
         _methodSymbols[MethodIdentity.Create(method)] = symbol;
     }
@@ -563,7 +563,7 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
         return current;
     }
 
-    internal TypeParameterSymbol ResolveMethodTypeParameter(Type type, PEMethodSymbol methodSymbol)
+    public TypeParameterSymbol ResolveMethodTypeParameter(Type type, MethodSymbol methodSymbol)
     {
         var key = (methodSymbol, type);
 

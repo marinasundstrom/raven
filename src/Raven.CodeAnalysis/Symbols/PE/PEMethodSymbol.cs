@@ -19,7 +19,7 @@ internal partial class PEMethodSymbol : PESymbol, MethodSymbol, Raven.CodeAnalys
     private static readonly ConditionalWeakTable<MethodBase, ParameterInfo[]> s_parameterInfoCache = new();
     private static readonly ConcurrentDictionary<MetadataMethodKey, int> s_parameterCountCache = new();
 
-    private readonly ReflectionTypeLoader _reflectionTypeLoader;
+    private readonly ReflectionMethodTypeProvider _reflectionTypeLoader;
     private readonly MethodBase _methodInfo;
     private TypeSymbol? _returnType;
     private ImmutableArray<ParameterSymbol>? _parameters;
@@ -31,7 +31,7 @@ internal partial class PEMethodSymbol : PESymbol, MethodSymbol, Raven.CodeAnalys
     private ImmutableArray<AttributeData>? _returnTypeAttributes;
     private int? _parameterCount;
 
-    public PEMethodSymbol(ReflectionTypeLoader reflectionTypeLoader, MethodBase methodInfo, NamedTypeSymbol containingType, Location[] locations, Symbol? associatedSymbol = null, bool addAsMember = true)
+    public PEMethodSymbol(ReflectionMethodTypeProvider reflectionTypeLoader, MethodBase methodInfo, NamedTypeSymbol containingType, Location[] locations, Symbol? associatedSymbol = null, bool addAsMember = true)
         : base(containingType, containingType, containingType.ContainingNamespace, locations, addAsMember: addAsMember)
     {
         _reflectionTypeLoader = reflectionTypeLoader;
@@ -43,7 +43,7 @@ internal partial class PEMethodSymbol : PESymbol, MethodSymbol, Raven.CodeAnalys
         AssociatedSymbol = associatedSymbol;
     }
 
-    public PEMethodSymbol(ReflectionTypeLoader reflectionTypeLoader, MethodBase methodBaseInfo, Symbol containingSymbol, NamedTypeSymbol? containingType, Location[] locations, Symbol? associatedSymbol = null, bool addAsMember = true)
+    public PEMethodSymbol(ReflectionMethodTypeProvider reflectionTypeLoader, MethodBase methodBaseInfo, Symbol containingSymbol, NamedTypeSymbol? containingType, Location[] locations, Symbol? associatedSymbol = null, bool addAsMember = true)
     : base(containingSymbol, containingType, containingType?.ContainingNamespace, locations, addAsMember: addAsMember)
     {
         _reflectionTypeLoader = reflectionTypeLoader;
@@ -90,14 +90,14 @@ internal partial class PEMethodSymbol : PESymbol, MethodSymbol, Raven.CodeAnalys
                 if (_methodInfo is MethodInfo methodInfo)
                 {
                     _returnType = _reflectionTypeLoader.ResolveType(methodInfo.ReturnParameter)
-                        ?? _reflectionTypeLoader.Compilation.ErrorTypeSymbol;
+                        ?? _reflectionTypeLoader.ErrorTypeSymbol;
                     if (_returnType.SpecialType == SpecialType.System_Void)
-                        _returnType = _reflectionTypeLoader.Compilation.GetSpecialType(SpecialType.System_Unit);
+                        _returnType = _reflectionTypeLoader.GetSpecialType(SpecialType.System_Unit);
                 }
                 else if (MethodKind is MethodKind.Constructor or MethodKind.StaticConstructor)
                 {
                     _returnType = _reflectionTypeLoader.ResolveType(typeof(void))
-                        ?? _reflectionTypeLoader.Compilation.ErrorTypeSymbol;
+                        ?? _reflectionTypeLoader.ErrorTypeSymbol;
                 }
                 else
                 {
@@ -141,7 +141,7 @@ internal partial class PEMethodSymbol : PESymbol, MethodSymbol, Raven.CodeAnalys
                 [
                     new SourceParameterSymbol(
                         "__unreadable",
-                        _reflectionTypeLoader.Compilation.ErrorTypeSymbol,
+                        _reflectionTypeLoader.ErrorTypeSymbol,
                         this,
                         this.ContainingType,
                         this.ContainingNamespace,
@@ -244,7 +244,7 @@ internal partial class PEMethodSymbol : PESymbol, MethodSymbol, Raven.CodeAnalys
         catch
         {
             _hasUnreadableSignature = true;
-            type = _reflectionTypeLoader.Compilation.ErrorTypeSymbol;
+            type = _reflectionTypeLoader.ErrorTypeSymbol;
             return false;
         }
     }
@@ -440,10 +440,18 @@ internal partial class PEMethodSymbol : PESymbol, MethodSymbol, Raven.CodeAnalys
 
     public bool IsAbstract => _methodInfo.IsAbstract;
 
-    public bool IsAsync =>
-        (_methodInfo as MethodInfo)?.ReturnType == typeof(Task) ||
-        (_methodInfo as MethodInfo)?.ReturnType.IsGenericType == true &&
-        (_methodInfo as MethodInfo)?.ReturnType.GetGenericTypeDefinition() == typeof(Task<>);
+    public bool IsAsync
+    {
+        get
+        {
+            if (_methodInfo is not MethodInfo method)
+                return false;
+
+            var returnType = method.ReturnType;
+            return returnType == typeof(Task) ||
+                returnType.IsGenericType && returnType.GetGenericTypeDefinition() == typeof(Task<>);
+        }
+    }
 
     public bool IsCheckedBuiltin => false; // No metadata indicator; default to false or customize
 
@@ -618,7 +626,7 @@ internal partial class PEMethodSymbol : PESymbol, MethodSymbol, Raven.CodeAnalys
                     if (!HasSameSignature((MethodInfo)_methodInfo, ifaceMethod))
                         continue;
 
-                    // Map interface MethodInfo -> MethodSymbol via ReflectionTypeLoader
+                    // Map interface MethodInfo -> MethodSymbol via ReflectionMethodTypeProvider
                     var ifaceMethodSymbol = _reflectionTypeLoader.ResolveMethodSymbol(ifaceMethod);
                     if (ifaceMethodSymbol is not null)
                         builder.Add(ifaceMethodSymbol);

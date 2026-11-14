@@ -1,0 +1,579 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Runtime.CompilerServices.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Documentation.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Syntax.*
+import System.Threading.Tasks.*
+import System.Reflection.*
+
+internal partial open class PEMethodSymbol : PESymbol, MethodSymbol, ReflectionMethodSymbol, IMethodLookupIdentity, IMethodParameterInfo, IParameterConversionClassifier, IMethodOverloadPriority {
+    internal override val DocumentationMemberId: string => DocumentationCommentIdBuilder.GetMethodMemberId(ReflectionMethodBase)
+
+    private static readonly field s_parameterInfoCache: ConditionalWeakTable<MethodBase, ParameterInfo[]> = ConditionalWeakTable<MethodBase, ParameterInfo[]>()
+
+    private static readonly field s_parameterCountCache: ConcurrentDictionary<MetadataMethodKey, int> = ConcurrentDictionary<MetadataMethodKey, int>()
+
+    private readonly field _reflectionTypeLoader: ReflectionMethodTypeProvider
+
+    private readonly field _methodInfo: MethodBase
+
+    private field _returnType: TypeSymbol? = null
+
+    private field _parameters: ImmutableArray<ParameterSymbol>? = null
+
+    private field _typeParameters: ImmutableArray<TypeParameterSymbol>? = null
+
+    private field _typeArguments: ImmutableArray<TypeSymbol>? = null
+
+    private field _accessibility: Accessibility? = null
+
+    private field _explicitInterfaceImplementations: ImmutableArray<MethodSymbol>? = null
+
+    private field _attributes: ImmutableArray<AttributeData>? = null
+
+    private field _returnTypeAttributes: ImmutableArray<AttributeData>? = null
+
+    private field _parameterCount: int? = null
+
+    init(reflectionTypeLoader: ReflectionMethodTypeProvider, methodInfo: MethodBase, containingType: NamedTypeSymbol, locations: Location[], associatedSymbol: Symbol? = null, addAsMember: bool = true): base(containingType, containingType, containingType.ContainingNamespace, locations, addAsMember: addAsMember) {
+        _reflectionTypeLoader = reflectionTypeLoader
+        _methodInfo = methodInfo
+        _reflectionTypeLoader.RegisterMethodSymbol(_methodInfo, self)
+        MethodKind = PEMethodKind.Classify(_methodInfo)
+        AssociatedSymbol = associatedSymbol
+    }
+
+    init(reflectionTypeLoader: ReflectionMethodTypeProvider, methodBaseInfo: MethodBase, containingSymbol: Symbol, containingType: NamedTypeSymbol?, locations: Location[], associatedSymbol: Symbol? = null, addAsMember: bool = true): base(containingSymbol, containingType, containingType?.ContainingNamespace, locations, addAsMember: addAsMember) {
+        _reflectionTypeLoader = reflectionTypeLoader
+        _methodInfo = methodBaseInfo
+        _reflectionTypeLoader.RegisterMethodSymbol(_methodInfo, self)
+        MethodKind = PEMethodKind.Classify(_methodInfo)
+        AssociatedSymbol = associatedSymbol
+    }
+
+    override val Kind: SymbolKind => SymbolKind.Method
+
+    val ReflectionMethodBase: MethodBase => _methodInfo
+
+    override val Name: string {
+        get {
+            if _name is not null {
+                return _name!
+            }
+            if !_methodInfo.Name.Contains(".ctor") && !_methodInfo.Name.Contains(".cctor") && _methodInfo.Name.Contains('.') {
+                _name = _methodInfo.Name.Split('.').Last()
+            } else {
+                _name = _methodInfo.Name
+            }
+            return _name!
+        }
+    }
+
+    override val MetadataName: string => _methodInfo.Name
+
+    val ReturnType: TypeSymbol {
+        get {
+            if _returnType == null {
+                if let methodInfo: MethodInfo = _methodInfo {
+                    _returnType = _reflectionTypeLoader.ResolveType(methodInfo.ReturnParameter) ?? _reflectionTypeLoader.ErrorTypeSymbol
+                    if _returnType!.SpecialType == SpecialType.System_Void {
+                        _returnType = _reflectionTypeLoader.GetSpecialType(SpecialType.System_Unit)
+                    }
+                } else {
+                    if MethodKind is MethodKind.Constructor or MethodKind.StaticConstructor {
+                        _returnType = _reflectionTypeLoader.ResolveType(typeof(System.Void)) ?? _reflectionTypeLoader.ErrorTypeSymbol
+                    } else {
+                        throw InvalidOperationException("Unsupported method base type '${_methodInfo . GetType ( )}'.")
+                    }
+                }
+            }
+            return _returnType!
+        }
+    }
+
+    val Parameters: ImmutableArray<ParameterSymbol> {
+        get {
+            if _parameters is not null {
+                return _parameters.Value
+            }
+            try {
+                if !TryGetParameterInfos(out let parameterInfos) {
+                    throw InvalidOperationException("Unable to read parameters for '${_methodInfo}'.")
+                }
+                _parameterCount = parameterInfos.Length
+                CacheParameterCount(_parameterCount.Value)
+                _parameters = parameterInfos.Select(func(param) => {
+                    return PEParameterSymbol(_reflectionTypeLoader, param, self, self.ContainingType, self.ContainingNamespace, [MetadataLocation(ContainingModule!)])
+                }).OfType<ParameterSymbol>().ToImmutableArray()
+            } catch {
+                // Some metadata-only references carry optional/transitive dependencies that
+                // are intentionally absent at runtime (for example Microsoft.Build on
+                // Raven.CodeAnalysis). Mark unreadable signatures so callers can
+                // treat the member as invalid instead of silently treating it as parameterless.
+                _hasUnreadableSignature = true
+                _parameters = [SourceParameterSymbol("__unreadable", _reflectionTypeLoader.ErrorTypeSymbol, self, self.ContainingType, self.ContainingNamespace, [MetadataLocation(ContainingModule!)], [])]
+            }
+            return _parameters.Value
+        }
+    }
+
+    func IMethodParameterInfo.TryGetParameterCount(out count: int) -> bool {
+        count = ParameterCount
+        return true
+    }
+
+    func IMethodParameterInfo.TryGetParameterType(index: int, [NotNullWhen(true)] out type: TypeSymbol?) -> bool => TryGetParameterType(index, out type)
+
+    func IMethodParameterInfo.TryGetParameterUsage(index: int, out isOptional: bool, out isVariadic: bool) -> bool => TryGetParameterUsage(index, out isOptional, out isVariadic)
+
+    internal val ParameterCount: int {
+        get {
+            if _parameterCount is { } count {
+                return count
+            }
+            try {
+                if TryGetCachedParameterCount(out let cachedCount) {
+                    _parameterCount = cachedCount
+                } else {
+                    _parameterCount = if TryGetParameterInfos(out let parameterInfos) {
+                        parameterInfos.Length
+                    } else {
+                        1
+                    }
+                    CacheParameterCount(_parameterCount.Value)
+                }
+            } catch {
+                _parameterCount = 1
+            }
+            return _parameterCount.Value
+        }
+    }
+
+    internal func TryGetCachedParameterCount(out count: int) -> bool {
+        if TryCreateMetadataMethodKey(out let key) && s_parameterCountCache.TryGetValue(key, out count) {
+            return true
+        }
+        count = 0
+        return false
+    }
+
+    internal func TryGetParameterType(index: int, out type: TypeSymbol?) -> bool {
+        type = null
+        if index < 0 {
+            return false
+        }
+        try {
+            if _parameters is { } parameters {
+                if index >= parameters.Length {
+                    return false
+                }
+                type = parameters[index].Type
+                return type is not null
+            }
+            if !TryGetParameterInfos(out let parameterInfos) || index >= parameterInfos.Length {
+                return false
+            }
+            let parameterInfo = parameterInfos[index]
+            var resolved = _reflectionTypeLoader.ResolveType(parameterInfo)
+            if parameterInfo.ParameterType.IsByRef && resolved is RefTypeSymbol refType {
+                resolved = refType.ElementType
+            }
+            type = resolved
+            return type is not null
+        } catch {
+            _hasUnreadableSignature = true
+            type = _reflectionTypeLoader.ErrorTypeSymbol
+            return false
+        }
+    }
+
+    internal func TryGetParameterRuntimeTypeMetadataName(index: int, out metadataName: string?) -> bool {
+        metadataName = null
+        if index < 0 {
+            return false
+        }
+        try {
+            if !TryGetParameterInfos(out let parameterInfos) || index >= parameterInfos.Length {
+                return false
+            }
+            var parameterType = parameterInfos[index].ParameterType
+            if parameterType.IsByRef {
+                parameterType = parameterType.GetElementType() ?? parameterType
+            }
+            metadataName = parameterType.FullName
+            return !string.IsNullOrWhiteSpace(metadataName)
+        } catch {
+            _hasUnreadableSignature = true
+            metadataName = null
+            return false
+        }
+    }
+
+    internal func TryGetParameterUsage(index: int, out hasExplicitDefaultValue: bool, out isParams: bool) -> bool {
+        hasExplicitDefaultValue = false
+        isParams = false
+        if index < 0 {
+            return false
+        }
+        try {
+            if !TryGetParameterInfos(out let parameterInfos) || index >= parameterInfos.Length {
+                return false
+            }
+            let parameterInfo = parameterInfos[index]
+            hasExplicitDefaultValue = parameterInfo.IsOptional || parameterInfo.HasDefaultValue
+            isParams = parameterInfo.GetCustomAttributesData().Any(func(attribute) => PEParameterSymbol.IsParamsAttribute(attribute.AttributeType.FullName))
+            return true
+        } catch {
+            _hasUnreadableSignature = true
+            return false
+        }
+    }
+
+    private func CacheParameterCount(count: int) {
+        if TryCreateMetadataMethodKey(out let key) {
+            s_parameterCountCache.TryAdd(key, count)
+        }
+    }
+
+    private func TryCreateMetadataMethodKey(out key: MetadataMethodKey) -> bool {
+        try {
+            key = MetadataMethodKey(_methodInfo.Module.ModuleVersionId, _methodInfo.MetadataToken)
+            return true
+        } catch {
+            key = MetadataMethodKey()
+            return false
+        }
+    }
+
+    val IMethodLookupIdentity.ShallowDeclarationLookupKey: string {
+        get {
+            if TryGetMetadataIdentity(out let moduleVersionId, out let metadataToken) {
+                return "PE:${moduleVersionId.ToString("N")}:${metadataToken}"
+            }
+            // Preserve the existing shallow fallback when reflection cannot supply
+            // a metadata identity. Resolving parameter types here would defeat lazy lookup.
+            let containingType = ContainingType?.GetLookupIdentityKey() ?? string.Empty
+            return "PE:M:${containingType}|${MetadataName}|${ParameterCount}"
+        }
+    }
+
+    internal func TryGetMetadataIdentity(out moduleVersionId: Guid, out metadataToken: int) -> bool {
+        if TryCreateMetadataMethodKey(out let key) {
+            moduleVersionId = key.ModuleVersionId
+            metadataToken = key.MetadataToken
+            return true
+        }
+        moduleVersionId = Guid()
+        metadataToken = 0
+        return false
+    }
+
+    private func TryGetParameterInfos(out parameterInfos: ParameterInfo[]) -> bool {
+        try {
+            parameterInfos = s_parameterInfoCache.GetValue(_methodInfo, func(method) => method.GetParameters())
+            CacheParameterCount(parameterInfos.Length)
+            return true
+        } catch {
+            parameterInfos = []
+            return false
+        }
+    }
+
+    private readonly record struct MetadataMethodKey(val ModuleVersionId: Guid, val MetadataToken: int)
+
+    func GetReturnTypeAttributes() -> ImmutableArray<AttributeData> {
+        if _returnTypeAttributes.HasValue {
+            return _returnTypeAttributes.Value
+        }
+        let methodInfo: MethodInfo = _methodInfo else {
+            _returnTypeAttributes = ImmutableArray<AttributeData>.Empty
+            return _returnTypeAttributes.Value
+        }
+        try {
+            _returnTypeAttributes = ImmutableArray.CreateRange(methodInfo.ReturnParameter.GetCustomAttributesData().Select(func(attribute) => PEAttributeDataFactory.Create(_reflectionTypeLoader, attribute)).OfType<AttributeData>())
+        } catch {
+            _returnTypeAttributes = ImmutableArray<AttributeData>.Empty
+        }
+        return _returnTypeAttributes.Value
+    }
+
+    override func GetAttributes() -> ImmutableArray<AttributeData> {
+        if _attributes.HasValue {
+            return _attributes.Value
+        }
+        try {
+            let builder = ImmutableArray.CreateBuilder<AttributeData>()
+            for attribute in _methodInfo.GetCustomAttributesData() {
+                let data = PEAttributeDataFactory.Create(_reflectionTypeLoader, attribute)
+                if let attribute: AttributeData = data {
+                    builder.Add(attribute)
+                }
+            }
+            _attributes = builder.ToImmutable()
+        } catch {
+            _attributes = ImmutableArray<AttributeData>.Empty
+        }
+        return _attributes.Value
+    }
+
+    override val DeclaredAccessibility: Accessibility => {
+        _accessibility ??= MapAccessibility(_methodInfo)
+        _accessibility.Value
+    }
+
+    override val IsStatic: bool => _methodInfo.IsStatic
+
+    val IsConstructor: bool => _methodInfo.IsConstructor
+
+    val MethodKind: MethodKind {
+        get;
+    }
+
+    val OriginalDefinition: MethodSymbol? => self
+
+    val AssociatedSymbol: Symbol? {
+        get;
+    }
+
+    val IsAbstract: bool => _methodInfo.IsAbstract
+
+    val IsAsync: bool {
+        get {
+            let method: MethodInfo = _methodInfo else {
+                return false
+            }
+            let returnType = method.ReturnType
+            return returnType == typeof(Task) ||
+                returnType.IsGenericType && returnType.GetGenericTypeDefinition() == typeof(Task<>)
+        }
+    }
+
+    val IsCheckedBuiltin: bool => false
+
+    val IsDefinition: bool => true
+
+    private field _lazyIsExtensionMethod: bool? = null
+
+    private field _name: string? = null
+
+    private field _extensionMarkerName: string? = null
+
+    private field _setsRequiredMembers: bool? = null
+
+    private field _hasUnreadableSignature: bool = false
+
+    val IsExtensionMethod: bool => {
+        _lazyIsExtensionMethod ??= ComputeIsExtensionMethod()
+        _lazyIsExtensionMethod.Value
+    }
+
+    internal func TryGetExtensionMarkerName(out markerName: string) -> bool {
+        markerName = _extensionMarkerName ?? string.Empty
+        if _extensionMarkerName is not null {
+            return markerName.Length > 0
+        }
+        if _methodInfo is null {
+            return false
+        }
+        try {
+            for attribute in _methodInfo.GetCustomAttributesData() {
+                if attribute.AttributeType.FullName != "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute" {
+                    continue
+                }
+                if attribute.ConstructorArguments is[{ Value: string name }] {
+                    _extensionMarkerName = name
+                    markerName = name
+                    return true
+                }
+            }
+        } catch (Exception) {
+            _extensionMarkerName = string.Empty
+            return false
+        }
+        _extensionMarkerName = string.Empty
+        return false
+    }
+
+    private func ComputeIsExtensionMethod() -> bool {
+        if _methodInfo is null || !_methodInfo.IsStatic {
+            return false
+        }
+        if _hasUnreadableSignature {
+            return false
+        }
+        try{
+            // A container marker identifies a type that contains extensions, not
+            // every static method in that type. The method itself must be marked.
+            return   HasExtensionAttribute(_methodInfo.GetCustomAttributesData())
+        } catch (Exception) {
+            return false
+        }
+    }
+
+    private static func HasExtensionAttribute(attributes: IList<CustomAttributeData>) -> bool {
+        for attribute in attributes {
+            if attribute.AttributeType.FullName == typeof(ExtensionAttribute).FullName {
+                return true
+            }
+        }
+        return false
+    }
+
+    val IsExtern: bool => _methodInfo.IsAbstract || (_methodInfo.Attributes & MethodAttributes.PinvokeImpl) != 0
+
+    val IsUnsafe: bool => false
+
+    val IsGenericMethod: bool => _methodInfo.IsGenericMethod
+
+    val IsOverride: bool {
+        get {
+            if _methodInfo is not MethodInfo method || !method.IsVirtual {
+                return false
+            }
+            // CLI slot reuse remains available in metadata-only reflection contexts,
+            // where GetBaseDefinition is not supported.
+            if (method.Attributes & MethodAttributes.NewSlot) == 0 {
+                return true
+            }
+            try {
+                return method.GetBaseDefinition().DeclaringType != method.DeclaringType
+            } catch (NotSupportedException) {
+                return false
+            }
+        }
+    }
+
+    val IsReadOnly: bool => !IsStatic && MethodKind is not (MethodKind.Constructor or MethodKind.StaticConstructor or MethodKind.InitOnly) && (ContainingType?.IsReadOnly == true || _methodInfo.CustomAttributes.Any(func(attribute) => attribute.AttributeType.FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute"))
+
+    val IsFinal: bool => (_methodInfo as MethodInfo)?.IsFinal == true && (_methodInfo as MethodInfo)?.IsVirtual == true
+
+    val IsVirtual: bool => _methodInfo.IsVirtual
+
+    val IsIterator: bool => false
+
+    val IteratorKind: IteratorMethodKind => IteratorMethodKind.None
+
+    val IteratorElementType: TypeSymbol? => null
+
+    val ExplicitInterfaceImplementations: ImmutableArray<MethodSymbol> {
+        get {
+            if _explicitInterfaceImplementations.HasValue {
+                return _explicitInterfaceImplementations.Value
+            }
+            // Fast-path: most methods are not explicit impls
+            if !_methodInfo.Name.Contains('.') {
+                _explicitInterfaceImplementations = ImmutableArray<MethodSymbol>.Empty
+                return _explicitInterfaceImplementations.Value
+            }
+            let declaringType = _methodInfo.DeclaringType
+            let resolvedDeclaringType: Type = declaringType else {
+                _explicitInterfaceImplementations = ImmutableArray<MethodSymbol>.Empty
+                return _explicitInterfaceImplementations.Value
+            }
+            // Metadata name is something like "Namespace.IFoo`1.Bar"
+            let metadataName = _methodInfo.Name
+            let lastDot = metadataName.LastIndexOf('.')
+            if lastDot <= 0 {
+                _explicitInterfaceImplementations = ImmutableArray<MethodSymbol>.Empty
+                return _explicitInterfaceImplementations.Value
+            }
+            let ifaceMetadataName = metadataName.Substring(0, lastDot)
+            let memberName = metadataName.Substring(lastDot + 1)
+            let builder = ImmutableArray.CreateBuilder<MethodSymbol>()
+            for iface in resolvedDeclaringType.GetInterfaces() {
+                // Match the constructed interface encoded in the explicit member name.
+                let candidateName = PEExplicitInterfaceNames.Format(iface)
+                if !string.Equals(candidateName, ifaceMetadataName, StringComparison.Ordinal) {
+                    continue
+                }
+                // We have the right interface. Now find the matching method on that interface.
+                for ifaceMethod in iface.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static) {
+                    if !string.Equals(ifaceMethod.Name, memberName, StringComparison.Ordinal) {
+                        continue
+                    }
+                    if !HasSameSignature((MethodInfo)_methodInfo, ifaceMethod) {
+                        continue
+                    }
+                    // Map interface MethodInfo -> MethodSymbol via ReflectionMethodTypeProvider
+                    let ifaceMethodSymbol = _reflectionTypeLoader.ResolveMethodSymbol(ifaceMethod)
+                    if let resolvedMethod: MethodSymbol = ifaceMethodSymbol {
+                        builder.Add(resolvedMethod)
+                    }
+                }
+            }
+            _explicitInterfaceImplementations = builder.ToImmutable()
+            return _explicitInterfaceImplementations.Value
+        }
+    }
+
+    private static func HasSameSignature(impl: MethodInfo, iface: MethodInfo) -> bool {
+        // Generic arity
+        if impl.IsGenericMethod != iface.IsGenericMethod {
+            return false
+        }
+        if impl.IsGenericMethod && impl.GetGenericArguments().Length != iface.GetGenericArguments().Length {
+            return false
+        }
+        let implParams = impl.GetParameters()
+        let ifaceParams = iface.GetParameters()
+        if implParams.Length != ifaceParams.Length {
+            return false
+        }
+        for i in 0..implParams.Length {
+            let pImpl = implParams[i].ParameterType
+            let pIface = ifaceParams[i].ParameterType
+            if !TypesEqual(pImpl, pIface) {
+                return false
+            }
+        }
+        return TypesEqual(impl.ReturnType, iface.ReturnType)
+    }
+
+    private static func TypesEqual(a: Type, b: Type) -> bool {
+        return PEReflectionTypeIdentity.AreEquivalent(a, b)
+    }
+
+    val TypeParameters: ImmutableArray<TypeParameterSymbol> => {
+        _typeParameters ??= if !_methodInfo.IsGenericMethodDefinition {
+            ImmutableArray<TypeParameterSymbol>.Empty
+        } else {
+            ((MethodInfo)_methodInfo).GetGenericArguments().Select(func(t) => (TypeParameterSymbol)_reflectionTypeLoader.ResolveMethodTypeParameter(t, self)!).ToImmutableArray()
+        }
+        _typeParameters.Value
+    }
+
+    val TypeArguments: ImmutableArray<TypeSymbol> => {
+        _typeArguments ??= if TypeParameters.IsDefaultOrEmpty {
+            ImmutableArray<TypeSymbol>.Empty
+        } else {
+            TypeParameters.Select(func(tp) => (TypeSymbol)tp).ToImmutableArray()
+        }
+        _typeArguments.Value
+    }
+
+    val ConstructedFrom: MethodSymbol? => self
+
+    func Construct(params typeArguments: TypeSymbol[]) -> MethodSymbol {
+        if typeArguments is null {
+            throw ArgumentNullException(nameof(typeArguments))
+        }
+        return ConstructedMethodSymbol(self, typeArguments.ToImmutableArray())
+    }
+
+    val SetsRequiredMembers: bool {
+        get {
+            _setsRequiredMembers ??= _methodInfo.GetCustomAttributesData().Any(func(attribute) => attribute.AttributeType.FullName == "System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute")
+            return _setsRequiredMembers.Value
+        }
+    }
+
+    internal func GetMethodBase() -> MethodBase => _methodInfo
+}

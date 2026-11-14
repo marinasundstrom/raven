@@ -1,5 +1,19 @@
 # Syntactic and semantic stabilization
 
+## PE method port identity and lookup review (2026-11-14)
+
+The direct translation initially dropped the C# GUID interpolation format from
+provider declaration keys, changing their exact spelling. The shared metadata-key
+contract failed against Raven; explicit `ToString("N")` restores parity. This was
+a translation defect, not a change to Raven language semantics. Preserve the
+explicit out-parameter NotNullWhen annotation as well as generated method visitors.
+
+Both implementations now read a reflected method's return type once when checking
+IsAsync, retaining Task/Task<T> classification and avoiding symbol resolution.
+Five return-shape cases pass before and after the local cleanup. More substantial
+interface-signature and lookup-key caching remains a documented profiling
+candidate with identity, lifetime and lazy-completion constraints.
+
 ## Imported init-only method classification (2026-11-14)
 
 Preparing the PE method port exposed duplicated constructor logic: the containing-

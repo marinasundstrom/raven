@@ -1,0 +1,12 @@
+namespace Raven.CodeAnalysis.Metadata
+
+import System.*
+import System.Reflection.*
+
+internal interface ReflectionMethodTypeProvider : ReflectionParameterTypeProvider {
+    func RegisterMethodSymbol(method: MethodBase, symbol: MethodSymbol) -> unit
+
+    func ResolveMethodTypeParameter(type: Type, methodSymbol: MethodSymbol) -> TypeParameterSymbol
+
+    func ResolveMethodSymbol(methodInfo: MethodInfo) -> MethodSymbol?
+}

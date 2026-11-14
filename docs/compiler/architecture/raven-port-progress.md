@@ -11,6 +11,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Imported methods and local reflection review
+
+Port PEMethodSymbol and its conversion/overload-priority partials through
+ReflectionMethodTypeProvider. Register generated method visitors. The contract
+retains parameter/attribute resolution and adds registration, generic-parameter
+resolution and reflected interface-method lookup; ReflectionTypeLoader keeps cache
+ownership. Preserve constructor order, lazy signature/attribute caches, metadata
+identity/count fast paths, error fallbacks, explicit interfaces and generic methods.
+The nested metadata key remains a readonly record struct with value semantics.
+
+The shared declaration-key test caught a translator loss of the GUID `N` format;
+explicit formatting restores the C# spelling. Preserve the NotNullWhen output
+annotation. Both sources reduce IsAsync to one reflected return-type read without
+changing its Task/Task<T> rule. Record broader signature/key lookup optimizations
+as profiling candidates rather than adding unproven caches during translation.
+
+Validation: 51 method/metadata baseline cases and five async-shape baseline cases;
+required generator/build script passed with RavenDoc generation disabled; 3,990 C#
+parity cases, 22 shared contracts against emitted Raven and 162 adjacent cases pass.
+The Raven component includes the method/parameter implementations and their ported
+dependencies, using the earlier full port assembly for remaining dependencies.
+Exact C# whitespace formatting, Raven layout review and diff checks are complete.
+Evidence: artifacts/compiler-port/pe-method and /tmp/raven-pe-method-*.
+This is modern .NET validation, not native neoCLR execution or full self-hosting.
+The immutable aad66a280 full snapshot remains live. Next: remaining PE namespace,
+module/type/assembly imports and their registration contracts.
+
 ## Lookup identity dependency
 
 Extract the lookup-key helpers into matching C# and Raven SymbolExtensions partials

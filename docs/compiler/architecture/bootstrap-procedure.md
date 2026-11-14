@@ -317,6 +317,17 @@ behavior, do not complicate continued porting and remain covered by shared parit
 tests. Do not use modernization as a reason to let the implementations drift;
 keep larger structural changes separate and easy to review across both sources.
 
+### Review local lookup costs while porting
+
+Review each translated class or function for correctness and repeated expensive
+work, including reflection reads and symbol lookups. Apply safe local improvements
+in both implementations, preserve lazy resolution and cache ownership, and test
+observable behavior. Include frequently executed small computations in this
+review, and record unproven opportunities with their validation needs in the
+[follow-up list](post-port-raven-idioms.md#performance-candidates-to-profile).
+Do not add broad caches without establishing their lifetime,
+identity and invalidation rules, or claim measured speedups without measurements.
+
 ### Prefer Raven function types for callable values
 
 Author direction, 2026-11-14: use Raven function types instead of `Action` and

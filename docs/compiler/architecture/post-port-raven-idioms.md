@@ -20,6 +20,26 @@ input evaluation and introduce the name only when the complete pattern succeeds.
 Assess readability where the whole matched value is needed; do not apply it
 mechanically to every conditional or pattern.
 
+## Performance candidates to profile
+
+- `PEMethodSymbol.ExplicitInterfaceImplementations` / `HasSameSignature`: the result
+  is already cached per symbol, but the first lookup may repeatedly read method
+  signatures while scanning interface candidates. Profile candidate counts and
+  reflection reads before sharing a signature snapshot or index. Preserve generic
+  parameter equivalence, constructed interface identity, unreadable metadata
+  behavior and metadata-load-context lifetime. Extend the shared method contracts
+  with overloaded generic interfaces and missing dependencies before changing it.
+- `SymbolExtensions.LookupIdentity`: recursive full keys allocate strings and sort
+  structural set constituents. Measure actual call frequency before caching keys.
+  Source signatures may still be completing; a cache must not freeze incomplete
+  state or make shallow provider keys resolve types. Preserve definition/view
+  distinctions, generic arguments and order-independent structural identities with
+  the shared lookup contracts and incremental semantic-model tests.
+
+These are profiling candidates, not measured bottlenecks. Prefer verified local
+reductions of repeated work during porting; defer changes requiring broader cache
+ownership or invalidation decisions.
+
 ## Open candidates
 
 | Source | Change to evaluate after parity | What the change must preserve |
