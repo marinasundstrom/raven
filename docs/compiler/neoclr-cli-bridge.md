@@ -1,5 +1,15 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## Nested CLI conversion containers (2026-11-14)
+
+Both PE assembly-state implementations now resolve nested conversion containers
+using the full CLR declaring-type path, matching reflection fallback. This fixes
+CLI metadata acquisition without adding an encoding or changing native conversion
+semantics. Native metadata providers must resolve their own nested type identities;
+CLR `+` names remain a host representation, not a native naming rule. Validation
+uses file-backed and in-memory CLR assemblies against C# and emitted Raven. No
+native neoCLR execution is claimed.
+
 ## Nested closure receivers (2026-11-14)
 
 The CLI emitter now initializes a child frame's receiver capture from the incoming

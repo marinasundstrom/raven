@@ -1,0 +1,498 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.IO.*
+import System.Linq.*
+import System.Reflection.*
+import System.Reflection.Metadata.*
+import System.Reflection.PortableExecutable.*
+import System.Runtime.CompilerServices.*
+import System.Threading.*
+
+internal class PEMetadataAssemblyState {
+    private static readonly field s_states: ConditionalWeakTable<Assembly, Lazy<PEMetadataAssemblyState>> = ConditionalWeakTable<Assembly, Lazy<PEMetadataAssemblyState>>()
+
+    private static readonly field s_extensionStates: ConditionalWeakTable<Assembly, Lazy<PEMetadataExtensionMethodState>> = ConditionalWeakTable<Assembly, Lazy<PEMetadataExtensionMethodState>>()
+
+    private readonly field _typeIndex: PETypeIndex
+
+    private readonly field _extensionMethodContainersByNamespace: ConcurrentDictionary<string, Lazy<ImmutableDictionary<string, ImmutableArray<Type>>>>
+
+    private readonly field _extensionConversionContainers: Lazy<ImmutableArray<Type>>
+
+    private readonly field _assembly: Assembly
+
+    private init(assembly: Assembly, typeIndex: PETypeIndex) {
+        _assembly = assembly
+        _typeIndex = typeIndex
+        _extensionMethodContainersByNamespace = ConcurrentDictionary<string, Lazy<ImmutableDictionary<string, ImmutableArray<Type>>>>(StringComparer.Ordinal)
+        _extensionConversionContainers = Lazy<ImmutableArray<Type>>(func() => CreateExtensionConversionContainers(_assembly), LazyThreadSafetyMode.ExecutionAndPublication)
+    }
+
+    static func Create(assembly: Assembly) -> PEMetadataAssemblyState => s_states.GetValue(assembly, func(key) => Lazy<PEMetadataAssemblyState>(func() => CreateUncached(key), LazyThreadSafetyMode.ExecutionAndPublication)).Value
+
+    static func GetExtensionMethodContainers(assembly: Assembly, namespaceMetadataName: string, methodName: string) -> ImmutableArray<Type> => s_extensionStates.GetValue(assembly, func(key) => Lazy<PEMetadataExtensionMethodState>(func() => PEMetadataExtensionMethodState(key), LazyThreadSafetyMode.ExecutionAndPublication)).Value.GetExtensionMethodContainers(namespaceMetadataName, methodName)
+
+    private static func CreateUncached(assembly: Assembly) -> PEMetadataAssemblyState => PEMetadataAssemblyState(assembly, PETypeIndex.Create(GetLoadableTypes(assembly)))
+
+    func GetTopLevelTypes(namespaceMetadataName: string) -> ImmutableArray<Type> => _typeIndex.GetTopLevelTypes(namespaceMetadataName)
+
+    func GetTopLevelTypes(namespaceMetadataName: string, name: string) -> ImmutableArray<Type> => _typeIndex.GetTopLevelTypes(namespaceMetadataName, name)
+
+    func GetTypesBySimpleName(name: string, arity: int) -> ImmutableArray<Type> => _typeIndex.GetTypesBySimpleName(name, arity)
+
+    func GetExtensionMethodContainers(namespaceMetadataName: string, methodName: string) -> ImmutableArray<Type> => if GetExtensionMethodContainerIndex(namespaceMetadataName).TryGetValue(methodName, out let types) {
+        types
+    } else {
+        ImmutableArray<Type>.Empty
+    }
+
+    func GetExtensionConversionContainers() -> ImmutableArray<Type> => _extensionConversionContainers.Value
+
+    func NamespaceExists(metadataName: string) -> bool => _typeIndex.NamespaceExists(metadataName)
+
+    func GetDirectNestedNamespaceNames(namespaceMetadataName: string) -> ImmutableArray<string> => _typeIndex.GetDirectNestedNamespaceNames(namespaceMetadataName)
+
+    private static func GetLoadableTypes(assembly: Assembly) -> ImmutableArray<Type> {
+        try {
+            return assembly.GetTypes().ToImmutableArray()
+        } catch (ReflectionTypeLoadException ex) {
+            return ex.Types.Where(func(type) => type is not null).Cast<Type>().ToImmutableArray()
+        } catch (BadImageFormatException) {
+            return ImmutableArray<Type>.Empty
+        } catch (FileNotFoundException) {
+            return ImmutableArray<Type>.Empty
+        } catch (NotSupportedException) {
+            return ImmutableArray<Type>.Empty
+        } catch (TypeLoadException) {
+            return ImmutableArray<Type>.Empty
+        }
+    }
+
+    private static func Add(map: Dictionary<string, ImmutableArray<Type>.Builder>, key: string, type: Type) {
+        if !map.TryGetValue(key, out var builder) {
+            builder = ImmutableArray.CreateBuilder<Type>()
+            map.Add(key, builder)
+        }
+        builder.Add(type)
+    }
+
+    private func GetExtensionMethodContainerIndex(namespaceMetadataName: string) -> ImmutableDictionary<string, ImmutableArray<Type>> => _extensionMethodContainersByNamespace.GetOrAdd(namespaceMetadataName, func(key) => Lazy<ImmutableDictionary<string, ImmutableArray<Type>>>(func() => CreateExtensionMethodContainerIndex(_assembly, key, GetTopLevelTypes(key)), LazyThreadSafetyMode.ExecutionAndPublication)).Value
+
+    private static func CreateExtensionMethodContainerIndex(assembly: Assembly, namespaceMetadataName: string, namespaceTypes: ImmutableArray<Type>) -> ImmutableDictionary<string, ImmutableArray<Type>> {
+        if TryCreateExtensionMethodContainerIndexFromMetadata(assembly, namespaceMetadataName, out let metadataIndex) {
+            return metadataIndex
+        }
+        let map = Dictionary<string, ImmutableArray<Type>.Builder>(StringComparer.Ordinal)
+        for type in namespaceTypes {
+            for method in GetDeclaredMethodsSafe(type) {
+                if !method.IsStatic || !HasExtensionAttributeSafe(method) {
+                    continue
+                }
+                Add(map, method.Name, type)
+            }
+        }
+        return FreezeDistinctTypes(map)
+    }
+
+    private static func CreateExtensionMethodContainerIndex(assembly: Assembly, namespaceMetadataName: string) -> ImmutableDictionary<string, ImmutableArray<Type>> {
+        if TryCreateExtensionMethodContainerIndexFromMetadata(assembly, namespaceMetadataName, out let metadataIndex) {
+            return metadataIndex
+        }
+        let namespaceTypes = GetLoadableTypes(assembly).Where(func(type) => !type.IsNested && string.Equals(type.Namespace ?? string.Empty, namespaceMetadataName, StringComparison.Ordinal)).ToImmutableArray()
+        return CreateExtensionMethodContainerIndex(assembly, namespaceMetadataName, namespaceTypes)
+    }
+
+    private static func CreateExtensionMethodContainersForName(assembly: Assembly, namespaceMetadataName: string, methodName: string) -> ImmutableArray<Type> {
+        if TryCreateExtensionMethodContainersForNameFromMetadata(assembly, namespaceMetadataName, methodName, out let metadataContainers) {
+            return metadataContainers
+        }
+        let builder = ImmutableArray.CreateBuilder<Type>()
+        let seen = HashSet<Type>()
+        for type in GetLoadableTypes(assembly) {
+            if type.IsNested || !string.Equals(type.Namespace ?? string.Empty, namespaceMetadataName, StringComparison.Ordinal) {
+                continue
+            }
+            for method in GetDeclaredMethodsSafe(type) {
+                if !string.Equals(method.Name, methodName, StringComparison.Ordinal) || !method.IsStatic || !HasExtensionAttributeSafe(method) {
+                    continue
+                }
+                if seen.Add(type) {
+                    builder.Add(type)
+                }
+                break
+            }
+        }
+        return builder.ToImmutable()
+    }
+
+    private static func GetAssemblyLocation(assembly: Assembly) -> string? {
+        try {
+            return assembly.Location
+        } catch (NotSupportedException) {
+            return null
+        }
+    }
+
+    private static func TryCreateExtensionMethodContainersForNameFromMetadata(assembly: Assembly, namespaceMetadataName: string, methodName: string, out containers: ImmutableArray<Type>) -> bool {
+        containers = ImmutableArray<Type>.Empty
+        let location: string = GetAssemblyLocation(assembly) else {
+            return false
+        }
+        if string.IsNullOrWhiteSpace(location) || !File.Exists(location) {
+            return false
+        }
+        try {
+            use stream = File.OpenRead(location)
+            use peReader = PEReader(stream)
+            if !peReader.HasMetadata {
+                return false
+            }
+            let reader = peReader.GetMetadataReader()
+            let builder = ImmutableArray.CreateBuilder<Type>()
+            let seen = HashSet<Type>()
+            for typeHandle in reader.TypeDefinitions {
+                let typeDefinition = reader.GetTypeDefinition(typeHandle)
+                if IsNested(typeDefinition.Attributes) {
+                    continue
+                }
+                let typeNamespace = reader.GetString(typeDefinition.Namespace)
+                if !string.Equals(typeNamespace, namespaceMetadataName, StringComparison.Ordinal) {
+                    continue
+                }
+                var containerType: Type? = null
+                for methodHandle in typeDefinition.GetMethods() {
+                    let method = reader.GetMethodDefinition(methodHandle)
+                    if !string.Equals(reader.GetString(method.Name), methodName, StringComparison.Ordinal) || (method.Attributes & MethodAttributes.Static) == 0 || !HasExtensionAttribute(reader, method.GetCustomAttributes()) {
+                        continue
+                    }
+                    containerType ??= ResolveMetadataType(assembly, typeNamespace, reader.GetString(typeDefinition.Name))
+                    if let resolved: Type = containerType {
+                        if seen.Add(resolved) {
+                            builder.Add(resolved)
+                        }
+                    }
+                    break
+                }
+            }
+            containers = builder.ToImmutable()
+            return true
+        } catch (BadImageFormatException) {
+            return false
+        } catch (IOException) {
+            return false
+        } catch (NotSupportedException) {
+            return false
+        }
+    }
+
+    private static func TryCreateExtensionMethodContainerIndexFromMetadata(assembly: Assembly, namespaceMetadataName: string, out index: ImmutableDictionary<string, ImmutableArray<Type>>) -> bool {
+        index = ImmutableDictionary<string, ImmutableArray<Type>>.Empty
+        let location: string = GetAssemblyLocation(assembly) else {
+            return false
+        }
+        if string.IsNullOrWhiteSpace(location) || !File.Exists(location) {
+            return false
+        }
+        try {
+            use stream = File.OpenRead(location)
+            use peReader = PEReader(stream)
+            if !peReader.HasMetadata {
+                return false
+            }
+            let reader = peReader.GetMetadataReader()
+            let map = Dictionary<string, ImmutableArray<Type>.Builder>(StringComparer.Ordinal)
+            for typeHandle in reader.TypeDefinitions {
+                let typeDefinition = reader.GetTypeDefinition(typeHandle)
+                if IsNested(typeDefinition.Attributes) {
+                    continue
+                }
+                let typeNamespace = reader.GetString(typeDefinition.Namespace)
+                if !string.Equals(typeNamespace, namespaceMetadataName, StringComparison.Ordinal) {
+                    continue
+                }
+                var containerType: Type? = null
+                for methodHandle in typeDefinition.GetMethods() {
+                    let method = reader.GetMethodDefinition(methodHandle)
+                    if (method.Attributes & MethodAttributes.Static) == 0 || !HasExtensionAttribute(reader, method.GetCustomAttributes()) {
+                        continue
+                    }
+                    containerType ??= ResolveMetadataType(assembly, typeNamespace, reader.GetString(typeDefinition.Name))
+                    let resolved: Type = containerType else {
+                        break
+                    }
+                    Add(map, reader.GetString(method.Name), resolved)
+                }
+            }
+            index = FreezeDistinctTypes(map)
+            return true
+        } catch (BadImageFormatException) {
+            return false
+        } catch (IOException) {
+            return false
+        } catch (NotSupportedException) {
+            return false
+        }
+    }
+
+    private static func HasExtensionAttribute(reader: MetadataReader, attributes: CustomAttributeHandleCollection) -> bool {
+        for attributeHandle in attributes {
+            let attribute = reader.GetCustomAttribute(attributeHandle)
+            if IsExtensionAttributeConstructor(reader, attribute.Constructor) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func CreateExtensionConversionContainers(assembly: Assembly) -> ImmutableArray<Type> {
+        if TryCreateExtensionConversionContainersFromMetadata(assembly, out let metadataContainers) {
+            return metadataContainers
+        }
+        let builder = ImmutableArray.CreateBuilder<Type>()
+        for type in GetLoadableTypes(assembly) {
+            for method in GetDeclaredMethodsSafe(type) {
+                if !method.IsStatic || !IsConversionOperatorName(method.Name) || !HasExtensionMarkerAttributeSafe(method) {
+                    continue
+                }
+                builder.Add(type)
+                break
+            }
+        }
+        return builder.ToImmutable()
+    }
+
+    private static func TryCreateExtensionConversionContainersFromMetadata(assembly: Assembly, out containers: ImmutableArray<Type>) -> bool {
+        containers = ImmutableArray<Type>.Empty
+        let location: string = GetAssemblyLocation(assembly) else {
+            return false
+        }
+        if string.IsNullOrWhiteSpace(location) || !File.Exists(location) {
+            return false
+        }
+        try {
+            use stream = File.OpenRead(location)
+            use peReader = PEReader(stream)
+            if !peReader.HasMetadata {
+                return false
+            }
+            let reader = peReader.GetMetadataReader()
+            let builder = ImmutableArray.CreateBuilder<Type>()
+            for typeHandle in reader.TypeDefinitions {
+                let typeDefinition = reader.GetTypeDefinition(typeHandle)
+                var containerType: Type? = null
+                for methodHandle in typeDefinition.GetMethods() {
+                    let method = reader.GetMethodDefinition(methodHandle)
+                    if (method.Attributes & MethodAttributes.Static) == 0 || !IsConversionOperatorName(reader.GetString(method.Name)) || !HasExtensionMarkerAttribute(reader, method.GetCustomAttributes()) {
+                        continue
+                    }
+                    containerType ??= ResolveMetadataType(assembly, reader, typeHandle)
+                    if let resolved: Type = containerType {
+                        builder.Add(resolved)
+                    }
+                    break
+                }
+            }
+            containers = builder.ToImmutable()
+            return true
+        } catch (BadImageFormatException) {
+            return false
+        } catch (IOException) {
+            return false
+        } catch (NotSupportedException) {
+            return false
+        }
+    }
+
+    private static func HasExtensionMarkerAttribute(reader: MetadataReader, attributes: CustomAttributeHandleCollection) -> bool {
+        for attributeHandle in attributes {
+            let attribute = reader.GetCustomAttribute(attributeHandle)
+            if IsExtensionMarkerAttributeConstructor(reader, attribute.Constructor) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func IsExtensionMarkerAttributeConstructor(reader: MetadataReader, constructor: EntityHandle) -> bool {
+        var attributeTypeHandle: EntityHandle = default
+        match constructor.Kind {
+            HandleKind.MemberReference => {
+                attributeTypeHandle = reader.GetMemberReference((MemberReferenceHandle)constructor).Parent
+            }
+            HandleKind.MethodDefinition => {
+                attributeTypeHandle = reader.GetMethodDefinition((MethodDefinitionHandle)constructor).GetDeclaringType()
+            }
+            _ => {
+                return false
+            }
+        }
+        return IsExtensionMarkerAttributeType(reader, attributeTypeHandle)
+    }
+
+    private static func IsExtensionMarkerAttributeType(reader: MetadataReader, typeHandle: EntityHandle) -> bool {
+        match typeHandle.Kind {
+            HandleKind.TypeReference => {
+                let typeReference = reader.GetTypeReference((TypeReferenceHandle)typeHandle)
+                return IsExtensionMarkerAttributeName(
+                reader.GetString(typeReference.Namespace), reader.GetString(typeReference.Name))
+            }
+            HandleKind.TypeDefinition => {
+                let typeDefinition = reader.GetTypeDefinition((TypeDefinitionHandle)typeHandle)
+                return IsExtensionMarkerAttributeName(
+                reader.GetString(typeDefinition.Namespace), reader.GetString(typeDefinition.Name))
+            }
+            _ => {
+                return false
+            }
+        }
+    }
+
+    private static func IsExtensionMarkerAttributeName(namespaceName: string, typeName: string) -> bool =>
+    string.Equals(namespaceName, "System.Runtime.CompilerServices", StringComparison.Ordinal) &&
+    typeName is nameof(ExtensionAttribute) or "ExtensionMarkerNameAttribute"
+
+    private static func IsConversionOperatorName(name: string) -> bool => name is "op_Implicit" or "op_Explicit"
+
+    private static func IsExtensionAttributeConstructor(reader: MetadataReader, constructor: EntityHandle) -> bool {
+        var attributeTypeHandle: EntityHandle = default
+        match constructor.Kind {
+            HandleKind.MemberReference => {
+                attributeTypeHandle = reader.GetMemberReference((MemberReferenceHandle)constructor).Parent
+            }
+            HandleKind.MethodDefinition => {
+                attributeTypeHandle = reader.GetMethodDefinition((MethodDefinitionHandle)constructor).GetDeclaringType()
+            }
+            _ => {
+                return false
+            }
+        }
+        return IsExtensionAttributeType(reader, attributeTypeHandle)
+    }
+
+    private static func IsExtensionAttributeType(reader: MetadataReader, typeHandle: EntityHandle) -> bool {
+        match typeHandle.Kind {
+            HandleKind.TypeReference => {
+                let typeReference = reader.GetTypeReference((TypeReferenceHandle)typeHandle)
+                return IsExtensionAttributeName(reader.GetString(typeReference.Namespace), reader.GetString(typeReference.Name))
+            }
+            HandleKind.TypeDefinition => {
+                let typeDefinition = reader.GetTypeDefinition((TypeDefinitionHandle)typeHandle)
+                return IsExtensionAttributeName(reader.GetString(typeDefinition.Namespace), reader.GetString(typeDefinition.Name))
+            }
+            _ => {
+                return false
+            }
+        }
+    }
+
+    private static func IsExtensionAttributeName(namespaceName: string, typeName: string) -> bool => string.Equals(namespaceName, "System.Runtime.CompilerServices", StringComparison.Ordinal) && string.Equals(typeName, nameof(ExtensionAttribute), StringComparison.Ordinal)
+
+    private static func ResolveMetadataType(assembly: Assembly, reader: MetadataReader, handle: TypeDefinitionHandle) -> Type? {
+        var definition = reader.GetTypeDefinition(handle)
+        var metadataName = reader.GetString(definition.Name)
+        while !definition.GetDeclaringType().IsNil {
+            definition = reader.GetTypeDefinition(definition.GetDeclaringType())
+            metadataName = reader.GetString(definition.Name) + "+" + metadataName
+        }
+
+        return ResolveMetadataType(assembly, reader.GetString(definition.Namespace), metadataName)
+    }
+
+    private static func ResolveMetadataType(assembly: Assembly, namespaceName: string, metadataName: string) -> Type? {
+        let fullName = if string.IsNullOrEmpty(namespaceName) {
+            metadataName
+        } else {
+            namespaceName + "." + metadataName
+        }
+        try {
+            return assembly.GetType(fullName, throwOnError: false, ignoreCase: false)
+        } catch (BadImageFormatException) {
+            return null
+        } catch (FileNotFoundException) {
+            return null
+        } catch (NotSupportedException) {
+            return null
+        } catch (TypeLoadException) {
+            return null
+        }
+    }
+
+    private static func IsNested(attributes: TypeAttributes) -> bool => (attributes & TypeAttributes.VisibilityMask)is TypeAttributes.NestedPublic or TypeAttributes.NestedPrivate or TypeAttributes.NestedFamily or TypeAttributes.NestedAssembly or TypeAttributes.NestedFamANDAssem or TypeAttributes.NestedFamORAssem
+
+    private static func GetDeclaredMethodsSafe(type: Type) -> IEnumerable<MethodInfo> {
+        try {
+            return type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly)
+        } catch (BadImageFormatException) {
+            return[]
+        } catch (FileNotFoundException) {
+            return[]
+        } catch (NotSupportedException) {
+            return[]
+        } catch (ReflectionTypeLoadException) {
+            return[]
+        } catch (TypeLoadException) {
+            return[]
+        }
+    }
+
+    private static func HasExtensionAttributeSafe(method: MethodInfo) -> bool {
+        try {
+            for attribute in method.GetCustomAttributesData() {
+                if string.Equals(attribute.AttributeType.FullName, typeof(ExtensionAttribute).FullName, StringComparison.Ordinal) {
+                    return true
+                }
+            }
+        } catch (BadImageFormatException) {
+        } catch (FileNotFoundException) {
+        } catch (NotSupportedException) {
+        } catch (TypeLoadException) {
+        }
+        return false
+    }
+
+    private static func HasExtensionMarkerAttributeSafe(method: MethodInfo) -> bool {
+        try {
+            for attribute in method.GetCustomAttributesData() {
+                if attribute.AttributeType.FullName is "System.Runtime.CompilerServices.ExtensionAttribute" or "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute" {
+                    return true
+                }
+            }
+        } catch (BadImageFormatException) {
+        } catch (FileNotFoundException) {
+        } catch (NotSupportedException) {
+        } catch (TypeLoadException) {
+        }
+        return false
+    }
+
+    private static func FreezeDistinctTypes(map: Dictionary<string, ImmutableArray<Type>.Builder>) -> ImmutableDictionary<string, ImmutableArray<Type>> {
+        let builder = ImmutableDictionary.CreateBuilder<string, ImmutableArray<Type>>(StringComparer.Ordinal)
+        for let (key, value) in map {
+            let seen = HashSet<Type>()
+            let types = ImmutableArray.CreateBuilder<Type>()
+            for type in value {
+                if seen.Add(type) {
+                    types.Add(type)
+                }
+            }
+            builder.Add(key, types.ToImmutable())
+        }
+        return builder.ToImmutable()
+    }
+
+    private class PEMetadataExtensionMethodState {
+        private readonly field _assembly: Assembly
+
+        private readonly field _containersByNamespaceAndMethod: ConcurrentDictionary<(NamespaceMetadataName: string, MethodName: string), Lazy<ImmutableArray<Type>>> = ConcurrentDictionary<(NamespaceMetadataName: string, MethodName: string), Lazy<ImmutableArray<Type>>>()
+
+        init(assembly: Assembly) {
+            _assembly = assembly
+        }
+
+        func GetExtensionMethodContainers(namespaceMetadataName: string, methodName: string) -> ImmutableArray<Type> => _containersByNamespaceAndMethod.GetOrAdd((namespaceMetadataName, methodName), func(key, @self) => Lazy<ImmutableArray<Type>>(func() => CreateExtensionMethodContainersForName(@self._assembly, key.NamespaceMetadataName, key.MethodName), LazyThreadSafetyMode.ExecutionAndPublication), self).Value
+    }
+}

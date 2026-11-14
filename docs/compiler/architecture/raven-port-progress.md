@@ -11,6 +11,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## PE assembly-state cache and extension indexes
+
+Port the complete PEMetadataAssemblyState to Raven, retaining its weak cache
+ownership, concurrent lazy indexes, partial type-load recovery, metadata scans,
+reflection fallback and disposal. All 37 outer methods and the nested cache
+implementation are translated; private members remain private. Use typed nullable
+captures and shared local helpers in both sources. This identity-bearing host
+component remains a class, with immutable type indexing delegated to PETypeIndex.
+
+Shared tests exposed nested conversion containers missing from the file-backed
+path. Both implementations now reconstruct the declaring-type chain; the original
+file-backed case fails in both, while reflection fallback succeeds. The port also
+drove the separately committed nameof-pattern and nested-closure corrections.
+
+Validation: 108-case baseline; compiler builds; all 3,842 C# parity cases; 17
+shared index/state contracts against emitted Raven, including 10 new state cases;
+118 adjacent metadata/extension cases. C# whitespace formatting, Raven layout
+review and diff checks pass. Evidence: artifacts/compiler-port/pe-state. Modern
+.NET only, with no native neoCLR execution or RavenDoc generation. Full immutable
+integration aad66a280 is still running and predates this slice. Next: continue the
+remaining PE symbol dependencies and inspect that integration result when terminal.
+
 ## Nested closure receiver stabilization
 
 PEMetadataAssemblyState's nested Lazy callbacks exposed two CLI capture defects.

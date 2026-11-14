@@ -213,6 +213,18 @@ internal sealed class PEMetadataAssemblyState
         return builder.ToImmutable();
     }
 
+    private static string? GetAssemblyLocation(Assembly assembly)
+    {
+        try
+        {
+            return assembly.Location;
+        }
+        catch (NotSupportedException)
+        {
+            return null;
+        }
+    }
+
     private static bool TryCreateExtensionMethodContainersForNameFromMetadata(
         Assembly assembly,
         string namespaceMetadataName,
@@ -221,17 +233,8 @@ internal sealed class PEMetadataAssemblyState
     {
         containers = ImmutableArray<Type>.Empty;
 
-        string location;
-        try
-        {
-            location = assembly.Location;
-        }
-        catch (NotSupportedException)
-        {
-            return false;
-        }
-
-        if (string.IsNullOrWhiteSpace(location) || !File.Exists(location))
+        if (GetAssemblyLocation(assembly) is not { } location ||
+            string.IsNullOrWhiteSpace(location) || !File.Exists(location))
             return false;
 
         try
@@ -298,17 +301,8 @@ internal sealed class PEMetadataAssemblyState
     {
         index = ImmutableDictionary<string, ImmutableArray<Type>>.Empty;
 
-        string location;
-        try
-        {
-            location = assembly.Location;
-        }
-        catch (NotSupportedException)
-        {
-            return false;
-        }
-
-        if (string.IsNullOrWhiteSpace(location) || !File.Exists(location))
+        if (GetAssemblyLocation(assembly) is not { } location ||
+            string.IsNullOrWhiteSpace(location) || !File.Exists(location))
             return false;
 
         try
@@ -409,17 +403,8 @@ internal sealed class PEMetadataAssemblyState
     {
         containers = ImmutableArray<Type>.Empty;
 
-        string location;
-        try
-        {
-            location = assembly.Location;
-        }
-        catch (NotSupportedException)
-        {
-            return false;
-        }
-
-        if (string.IsNullOrWhiteSpace(location) || !File.Exists(location))
+        if (GetAssemblyLocation(assembly) is not { } location ||
+            string.IsNullOrWhiteSpace(location) || !File.Exists(location))
             return false;
 
         try
@@ -447,11 +432,7 @@ internal sealed class PEMetadataAssemblyState
                         continue;
                     }
 
-                    var typeNamespace = reader.GetString(typeDefinition.Namespace);
-                    containerType ??= ResolveMetadataType(
-                        assembly,
-                        typeNamespace,
-                        reader.GetString(typeDefinition.Name));
+                    containerType ??= ResolveMetadataType(assembly, reader, typeHandle);
                     if (containerType is not null)
                         builder.Add(containerType);
 
@@ -510,28 +491,24 @@ internal sealed class PEMetadataAssemblyState
 
     private static bool IsExtensionMarkerAttributeType(MetadataReader reader, EntityHandle typeHandle)
     {
-        string namespaceName;
-        string typeName;
-
         switch (typeHandle.Kind)
         {
             case HandleKind.TypeReference:
                 var typeReference = reader.GetTypeReference((TypeReferenceHandle)typeHandle);
-                namespaceName = reader.GetString(typeReference.Namespace);
-                typeName = reader.GetString(typeReference.Name);
-                break;
+                return IsExtensionMarkerAttributeName(
+                    reader.GetString(typeReference.Namespace), reader.GetString(typeReference.Name));
             case HandleKind.TypeDefinition:
                 var typeDefinition = reader.GetTypeDefinition((TypeDefinitionHandle)typeHandle);
-                namespaceName = reader.GetString(typeDefinition.Namespace);
-                typeName = reader.GetString(typeDefinition.Name);
-                break;
+                return IsExtensionMarkerAttributeName(
+                    reader.GetString(typeDefinition.Namespace), reader.GetString(typeDefinition.Name));
             default:
                 return false;
         }
-
-        return string.Equals(namespaceName, "System.Runtime.CompilerServices", StringComparison.Ordinal) &&
-               typeName is nameof(ExtensionAttribute) or "ExtensionMarkerNameAttribute";
     }
+
+    private static bool IsExtensionMarkerAttributeName(string namespaceName, string typeName)
+        => string.Equals(namespaceName, "System.Runtime.CompilerServices", StringComparison.Ordinal) &&
+           typeName is nameof(ExtensionAttribute) or "ExtensionMarkerNameAttribute";
 
     private static bool IsConversionOperatorName(string name)
         => name is "op_Implicit" or "op_Explicit";
@@ -576,6 +553,19 @@ internal sealed class PEMetadataAssemblyState
     private static bool IsExtensionAttributeName(string namespaceName, string typeName)
         => string.Equals(namespaceName, "System.Runtime.CompilerServices", StringComparison.Ordinal) &&
            string.Equals(typeName, nameof(ExtensionAttribute), StringComparison.Ordinal);
+
+    private static Type? ResolveMetadataType(Assembly assembly, MetadataReader reader, TypeDefinitionHandle handle)
+    {
+        var definition = reader.GetTypeDefinition(handle);
+        var metadataName = reader.GetString(definition.Name);
+        while (!definition.GetDeclaringType().IsNil)
+        {
+            definition = reader.GetTypeDefinition(definition.GetDeclaringType());
+            metadataName = reader.GetString(definition.Name) + "+" + metadataName;
+        }
+
+        return ResolveMetadataType(assembly, reader.GetString(definition.Namespace), metadataName);
+    }
 
     private static Type? ResolveMetadataType(Assembly assembly, string namespaceName, string metadataName)
     {

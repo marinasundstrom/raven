@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port PE assembly-state caching and extension-container discovery to Raven; fix
+  nested conversion containers being dropped during file-backed metadata lookup
+  in both implementations.
+
 - Preserve the original instance when nested lambdas create child closures, and
   capture escaped `@self` parameters as ordinary parameters.
 

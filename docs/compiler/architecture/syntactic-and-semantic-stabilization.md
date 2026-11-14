@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Nested conversion-container metadata lookup (2026-11-14)
+
+A shared test exposed that PE-file conversion-container lookup lost nested types
+while reflection fallback found them. Reconstruct the declaring-type chain with
+CLR nested-name separators in both maintained implementations. The file-backed
+case fails before the fix in both C# and emitted Raven; the reflection case passes.
+Afterward both preserve top-level/nested container identity and ordering. This is
+a host metadata lookup correction, not a new conversion or language feature.
+
 ## Nested lambda instance capture (2026-11-14)
 
 PEMetadataAssemblyState's nested Lazy factories exposed incorrect initialization

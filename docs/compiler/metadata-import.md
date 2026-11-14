@@ -1,5 +1,20 @@
 # Explicit-only metadata import
 
+## Assembly-state caching and recovery
+
+PEMetadataAssemblyState is maintained in C# and Raven. It retains weak assembly
+keys, lazy publication and concurrent extension indexes, delegating immutable
+ordinary type lookup to PETypeIndex. Missing or unsupported assembly locations
+fall back to reflection; partial type-load failures keep available types. Files
+and PE readers are disposed after metadata scans. Extension overloads contribute
+one container identity per result, with ordinal namespace/method matching.
+
+Extension conversion lookup reconstructs nested metadata names through their
+full declaring-type chain. This makes file-backed scans agree with reflection
+fallback; nested containers are not silently dropped. Ordinary extension-method
+namespace lookup continues to exclude nested types. This is CLR metadata-host
+behavior, separate from native neoCLR metadata acquisition and target policies.
+
 ## Type and namespace index ownership
 
 The assembly host loads available reflection types and retains its existing

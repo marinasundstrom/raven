@@ -1,5 +1,16 @@
 # Runtime Contracts
 
+## PE assembly-state source port (2026-11-14)
+
+The Raven PEMetadataAssemblyState implements the existing C# host contract:
+weak assembly caches, thread-safe lazy indexes, reflection recovery, metadata-file
+scans and deterministic disposal. PETypeIndex remains responsible for immutable
+ordinary type/namespace lookup. Keep assembly state as an identity-bearing class.
+Both sources share small helpers for nullable assembly-location recovery and
+attribute-name matching. Nested conversion containers now resolve their complete
+metadata name in both versions, correcting a file/reflection lookup discrepancy.
+No public compiler API, syntax rule or default target changes.
+
 ## Nested lambda receiver initialization (2026-11-14)
 
 When a lambda activation creates a child closure, initialize captures from its
