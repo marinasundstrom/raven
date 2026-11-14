@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Parse tuple-element array allocations such as `(string?, int)[](count)` as
+  type invocations, preserving tuple shape and default-initialized storage.
+
 - Separate reflection-loader host and target policies behind matching C#/Raven
   service contracts, retaining compilation-owned selection and loader-owned caches.
 

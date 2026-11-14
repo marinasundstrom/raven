@@ -29,12 +29,16 @@ let values = int[](10)
 let tokens = Token[](count)
 let references = object?[](count: 10)
 let rows = int[][](3)
+let entries = (string?, int)[](3)
 ```
 
 The count is evaluated once and must be implicitly convertible to `int`. Zero
 creates an empty array. Negative constants are diagnosed; negative runtime
 counts throw `OverflowException` on .NET. This form allocates a rank-one array;
 `T[][](count)` allocates only the outer array, leaving inner arrays null.
+Tuple element types use the same form, including named and nested tuple types.
+For example, `(name: string?, value: int)[](count)` allocates tuple storage;
+the parenthesized part is a type, not a tuple value being indexed.
 
 Elements receive their runtime default values, without invoking element
 constructors: zero for numeric values, default storage for structs, and null for

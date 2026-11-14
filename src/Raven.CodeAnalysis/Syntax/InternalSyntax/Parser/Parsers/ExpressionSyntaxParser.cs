@@ -2532,7 +2532,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
                 break;
 
             case SyntaxKind.OpenParenToken:
-                expr = ParseParenthesisOrTupleExpression();
+                expr = TryParseCompositeArrayType() ?? ParseParenthesisOrTupleExpression();
                 break;
 
             case SyntaxKind.DefaultKeyword:
@@ -2598,6 +2598,35 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
             (!HasLineBreakBeforePeekToken() && CanStartExpressionAfterMatchArrow(token) &&
              !token.IsKind(SyntaxKind.MinusToken) &&
              !token.IsKind(SyntaxKind.DotToken));
+    }
+
+    private ArrayTypeSyntax? TryParseCompositeArrayType()
+    {
+        // Avoid a second speculative type parse for ordinary grouped expressions.
+        var depth = 0;
+        var offset = 0;
+        do
+        {
+            var token = PeekToken(offset++);
+            if (token.IsKind(SyntaxKind.EndOfFileToken))
+                return null;
+            if (token.IsKind(SyntaxKind.OpenParenToken))
+                depth++;
+            else if (token.IsKind(SyntaxKind.CloseParenToken))
+                depth--;
+        } while (depth > 0);
+
+        if (!PeekToken(offset).IsKind(SyntaxKind.OpenBracketToken) ||
+            !PeekToken(offset + 1).IsKind(SyntaxKind.CloseBracketToken))
+            return null;
+
+        var checkpoint = CreateCheckpoint("composite-array-allocation");
+        var type = new NameSyntaxParser(this).ParseTypeName();
+        if (type is ArrayTypeSyntax array && PeekToken().IsKind(SyntaxKind.OpenParenToken))
+            return array;
+
+        checkpoint.Rewind();
+        return null;
     }
 
     private ExpressionSyntax ParseParenthesisOrTupleExpression()

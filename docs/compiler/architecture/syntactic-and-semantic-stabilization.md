@@ -1,5 +1,22 @@
 # Syntactic and semantic stabilization
 
+## Tuple element array allocation (2026-11-14)
+
+The reflection-loader port allocates `(string?, TypeSymbol)[]` storage. Both
+parsers previously treated the parenthesized element type as a tuple expression
+and the empty suffix as indexing. Reduced parser tests reproduce this for unnamed
+and named tuples. Recognize a composite type followed by an array suffix and
+invocation before falling back to ordinary tuple/grouped expressions. A balanced
+lookahead avoids a second speculative type parse for ordinary grouping; failed
+type probes rewind their diagnostics and token position.
+
+The existing array allocation binder, operations and portable lowering remain
+unchanged. Shared parser contracts cover named/nested tuple elements and jagged
+suffixes. Runtime coverage checks tuple element shape, count and default values
+on .NET. Grammar and reference examples are updated; existing tuple/type tokens
+require no new TextMate scopes or language-service syntax nodes. This is shared
+syntax support, not evidence of native neoCLR execution.
+
 ## Assembly module replacement and lookup fallback (2026-11-14)
 
 Porting the PE assembly/module pair exposed two shared lookup defects. AddModules

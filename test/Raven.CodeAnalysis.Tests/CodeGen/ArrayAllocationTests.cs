@@ -15,6 +15,8 @@ public class ArrayAllocationTests
     [InlineData("System.String[](3)")]
     [InlineData("T[][](3)")]
     [InlineData("object?[](3)")]
+    [InlineData("(string?, int)[](3)")]
+    [InlineData("(name: string?, value: int)[](3)")]
     public void AllocationParsesAsArrayTypeInvocation(string expression)
     {
         var tree = SyntaxTree.ParseText($"let values = {expression}");
@@ -22,6 +24,24 @@ public class ArrayAllocationTests
         var invocation = Assert.Single(tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>());
         Assert.IsType<ArrayTypeSyntax>(invocation.Expression);
         Assert.Single(invocation.ArgumentList.Arguments);
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void TupleElementAllocationPreservesShapeAndDefaultValues()
+    {
+        var tree = SyntaxTree.ParseText("class Probe { static func Make(count: int) -> (string?, int)[] => (string?, int)[](count) }");
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("TupleAllocation", [tree], references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var method = loaded.Assembly.GetType("Probe", true)!.GetMethod("Make")!;
+        var values = Assert.IsType<(string?, int)[]>(method.Invoke(null, [3]));
+        Assert.Equal(3, values.Length);
+        Assert.All(values, value => Assert.Equal(((string?)null, 0), value));
     }
 
     [Fact]

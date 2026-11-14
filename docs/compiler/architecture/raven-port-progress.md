@@ -11,6 +11,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reflection loader in progress: composite array allocation
+
+The loader translation is in progress against ReflectionTypeServices, with eight
+new shared loader contracts passing against C#. Its tuple-storage allocation
+exposed a parser gap for `(string?, TypeSymbol)[](count)`. Fix both parsers and
+commit that stabilization separately before completing the loader. Preserve tuple
+element types (named/nested included) and existing rank-one allocation behavior.
+
+Validation for the parser correction: 21 allocation baseline cases; two reduced
+parser failures before fixing; 123 adjacent C# cases, 107 emitted Raven parser
+contracts and 4,131 C# parity cases pass. Runtime coverage checks default tuple
+storage and length on .NET. Targeted net10/net11 core builds and exact-file
+formatting pass; no generator changes or RavenDoc generation. Evidence:
+artifacts/compiler-port/tuple-allocation and /tmp/raven-tuple-*.log.
+The loader has not yet emitted successfully: finish nullable-flow translations,
+its remaining dependency harness, and investigate the byte-return diagnostic.
+The full ff96759d4 integration build remains a separate earlier snapshot.
+
 ## Reflection loader compilation services
 
 Introduce matching C#/Raven ReflectionTypeServices contracts. The C# loader no

@@ -1009,5 +1009,6 @@ BinaryDigit              ::= '0' | '1' ;
    Module-private visibility and re-export syntax are not introduced. *)
 
 (* Empty array suffixes on a type followed by an argument list construct a
-   rank-one array. The single argument is positional or named count. *)
+   rank-one array. The single argument is positional or named count.
+   The element type may be a parenthesized tuple type, including named/nested tuples. *)
 ArrayAllocationTypeSuffix ::= ['?'] '[' ']' ;

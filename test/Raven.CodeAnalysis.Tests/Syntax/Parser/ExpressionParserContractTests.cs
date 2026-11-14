@@ -57,6 +57,20 @@ public sealed class ExpressionParserContractTests
     }
 
     [Theory]
+    [InlineData("(string?, int)[](3)")]
+    [InlineData("(name: string?, value: int)[](3)")]
+    [InlineData("((int, int), string?)[][](3)")]
+    public void CompositeArrayAllocationParsesItsElementAsAType(string source)
+    {
+        var parser = Parser(source);
+        var invocation = Assert.IsType<InvocationExpressionSyntax>(parser.ParseExpression().CreateRed());
+        Assert.IsType<ArrayTypeSyntax>(invocation.Expression);
+        Assert.Equal(source, invocation.ToFullString());
+        Assert.Empty(parser.Diagnostics);
+        Assert.Equal(SyntaxKind.EndOfFileToken, parser.PeekToken().Kind);
+    }
+
+    [Theory]
     [InlineData("F(1", SyntaxKind.CloseParenToken)]
     [InlineData("[1, 2", SyntaxKind.CloseBracketToken)]
     [InlineData("(1, 2", SyntaxKind.CloseParenToken)]

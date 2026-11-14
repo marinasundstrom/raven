@@ -2002,7 +2002,7 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
                 expr = DiscardExpression(token)
             }
             SyntaxKind.OpenParenToken => {
-                expr = ParseParenthesisOrTupleExpression()
+                expr = TryParseCompositeArrayType() ?? ParseParenthesisOrTupleExpression()
             }
             SyntaxKind.DefaultKeyword => {
                 expr = ParseDefaultExpression()
@@ -2054,6 +2054,37 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
             (!HasLineBreakBeforePeekToken() && CanStartExpressionAfterMatchArrow(token) &&
              !token.IsKind(SyntaxKind.MinusToken) &&
              !token.IsKind(SyntaxKind.DotToken))
+    }
+
+    private func TryParseCompositeArrayType() -> ArrayTypeSyntax? {
+        // Avoid a second speculative type parse for ordinary grouped expressions.
+        var depth = 0
+        var offset = 0
+        loop {
+            let token = PeekToken(offset)
+            offset += 1
+            if token.IsKind(SyntaxKind.EndOfFileToken) {
+                return null
+            }
+            if token.IsKind(SyntaxKind.OpenParenToken) {
+                depth += 1
+            } else if token.IsKind(SyntaxKind.CloseParenToken) {
+                depth -= 1
+            }
+            if depth <= 0 {
+                break
+            }
+        }
+        if !PeekToken(offset).IsKind(SyntaxKind.OpenBracketToken) || !PeekToken(offset + 1).IsKind(SyntaxKind.CloseBracketToken) {
+            return null
+        }
+        let checkpoint = CreateCheckpoint("composite-array-allocation")
+        let type = NameSyntaxParser(self).ParseTypeName()
+        if type is ArrayTypeSyntax array && PeekToken().IsKind(SyntaxKind.OpenParenToken) {
+            return array
+        }
+        checkpoint.Rewind()
+        return null
     }
 
     private func ParseParenthesisOrTupleExpression() -> ExpressionSyntax {
