@@ -1,0 +1,73 @@
+namespace Raven.CodeAnalysis
+
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class ExpressionTreeTypes {
+    internal static func TryGetDelegateType(typeInput: TypeSymbol, [NotNullWhen(true)] out delegateType: NamedTypeSymbol?) -> bool {
+        delegateType = null
+        let type = Unwrap(typeInput)
+        let named: NamedTypeSymbol = type else {
+            return false
+        }
+        if !IsExpressionTreeType(named) || named.TypeArguments.Length != 1 {
+            return false
+        }
+        let candidate: NamedTypeSymbol = Unalias(named.TypeArguments[0]) else {
+            return false
+        }
+        if candidate.TypeKind != TypeKind.Delegate {
+            return false
+        }
+        delegateType = candidate
+        return true
+    }
+
+    internal static func IsExpressionTreeType(typeInput: TypeSymbol) -> bool {
+        let named: NamedTypeSymbol = Unwrap(typeInput) else {
+            return false
+        }
+        let definition = (named.OriginalDefinition as NamedTypeSymbol) ?? named
+        return definition.Arity == 1 && definition.MetadataName == "Expression`1" &&
+            definition.ContainingType is null && IsExpressionNamespace(definition.ContainingNamespace)
+    }
+
+    internal static func TryUnwrapCallableDelegate(typeInput: TypeSymbol, [NotNullWhen(true)] out delegateType: NamedTypeSymbol?) -> bool {
+        let type = Unwrap(typeInput)
+        if let NamedTypeSymbol { TypeKind: TypeKind.Delegate } directDelegate = type {
+            delegateType = directDelegate
+            return true
+        }
+        return TryGetDelegateType(type, out delegateType)
+    }
+
+    private static func Unwrap(typeInput: TypeSymbol) -> TypeSymbol {
+        let type = Unalias(typeInput)
+        return if let nullable: NullableTypeSymbol = type {
+            nullable.UnderlyingType
+        } else {
+            type
+        }
+    }
+
+    private static func Unalias(typeInput: TypeSymbol) -> TypeSymbol {
+        var type = typeInput
+        while type.IsAlias && type.UnderlyingSymbol is TypeSymbol underlying {
+            type = underlying
+        }
+        return type
+    }
+
+    private static func IsExpressionNamespace(ns: NamespaceSymbol?) -> bool {
+        return ns is {
+            Name: "Expressions",
+            ContainingNamespace: {
+                Name: "Linq",
+                ContainingNamespace: {
+                    Name: "System",
+                    ContainingNamespace.IsGlobalNamespace: true
+                }
+            }
+        }
+    }
+}

@@ -570,6 +570,11 @@ running program. This is why an expression-tree parameter means something
 different from a delegate parameter, even though both describe a predicate
 with the same input and result types.
 
+This conversion recognizes `System.Linq.Expressions.Expression<TDelegate>` by
+its namespace and generic metadata identity. An unrelated type named
+`Expression<T>` is an ordinary type and does not acquire lambda conversion or
+expression-tree lowering. Aliases to the framework type retain its meaning.
+
 Expression trees are also distinct from Raven macros. A macro transforms
 authored syntax during compilation and emits ordinary program syntax or bound
 behavior. An expression tree converts supported operations into a structured

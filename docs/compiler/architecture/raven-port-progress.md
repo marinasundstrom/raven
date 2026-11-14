@@ -11,6 +11,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Expression-tree type recognition
+
+Specificity extraction exposed duplicated name-only recognition of
+`Expression<T>` in six compiler paths. A reduced `Example.Expression<Func<int,
+bool>>` return wrongly accepted a lambda without diagnostics. Extract and port
+ExpressionTreeTypes: check namespace ancestry, generic metadata identity,
+non-nested definition, arity and delegate argument while retaining alias and
+nullable-wrapper handling. Binder, Compilation conversions, OverloadResolver,
+SemanticModel and Lowerer delegate to this helper. These owners themselves are
+not yet ported; the new shared helper is. Wrapper recognition remains distinct
+from concrete delegate extraction so semantic lookup can recognize an open
+`Expression<TDelegate>` without inventing a callable signature.
+
+Shared C# contracts execute against both implementations using the completed
+`e342f5fec` Raven symbol assembly. The artifact is
+`artifacts/compiler-port/expression-tree-types`. Recognition changes no target
+capability or native encoding; expression-tree runtime execution is .NET evidence.
+No syntax or grammar change and no RavenDoc generation are required.
+
+Validation: six existing expression-tree checks and the 440-case overload suite
+passed before the change. Final .NET 10/.NET 11 compiler builds, all 3,218 C#
+parity tests, all 22 shared contracts against emitted Raven, 31 focused
+expression-tree/runtime/incremental-query checks and the 440-case overload suite
+pass. The reduced false conversion now reports RAV1503. C# whitespace formatting
+and diff checks pass. The full `513d0c0ae` integration snapshot remains live and
+predates this slice; component parity is not full compiler or native-host proof.
+
 ## Generic method inference orchestration
 
 Extract and port MethodTypeInference after argument mapping, params inference,

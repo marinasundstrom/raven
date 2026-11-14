@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Port finding: expression-tree identity (2026-11-14)
+
+Name-only checks accepted unrelated `Expression<T>` classes as expression trees.
+The shared C#/Raven ExpressionTreeTypes helper now recognizes the framework
+namespace and generic metadata shape, including alias handling. Binding,
+conversion classification, overload resolution, semantic callable lookup and
+lowering use the same check. This corrects accidental behavior rather than
+introducing a Raven-specific conversion rule. Preserve source diagnostics and
+shared symbol contracts for lookalike types alongside valid expression-tree
+runtime coverage.
+
 Raven should stabilize the meaning of its language before the compiler is
 ported to Raven. The current C# compiler will be the behavioral reference for
 that port, so its syntax and semantic behavior must be dependable enough to

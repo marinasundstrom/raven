@@ -13,6 +13,24 @@ namespace Raven.CodeAnalysis.Semantics.Lowering.Tests;
 public sealed class ExpressionTreeLoweringTests : CompilationTestBase
 {
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void UnrelatedExpressionTypeDoesNotAcceptLambdaConversion()
+    {
+        const string source = """
+import System.*
+namespace Example
+class Expression<T> {}
+class C {
+    static func Build() -> Expression<System.Func<int, bool>> {
+        return (x: int) => x > 0
+    }
+}
+""";
+        var (compilation, _) = CreateCompilation(source);
+        Assert.Contains(compilation.GetDiagnostics(), d => d.Id == "RAV1503");
+    }
+
+    [Fact]
     public void Lowerer_LambdaToExpressionTree_RewritesToExpressionFactoryCalls()
     {
         const string source = """

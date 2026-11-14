@@ -9412,14 +9412,7 @@ public partial class SemanticModel
     }
 
     private static bool IsExpressionTreeDelegateParameter(TypeSymbol type)
-    {
-        if (type is not NamedTypeSymbol named)
-            return false;
-
-        var definition = (named.OriginalDefinition as NamedTypeSymbol) ?? named;
-        return string.Equals(definition.Name, "Expression", StringComparison.Ordinal) ||
-               string.Equals(definition.MetadataName, "Expression`1", StringComparison.Ordinal);
-    }
+        => ExpressionTreeTypes.IsExpressionTreeType(type);
 
     private bool TryResolveNodeInterestSymbolDescriptor(
         Compilation.NodeInterestSymbolDescriptor descriptor,
@@ -11518,61 +11511,8 @@ public partial class SemanticModel
         return false;
     }
 
-    private static bool TryUnwrapCallableDelegateType(TypeSymbol type, out NamedTypeSymbol delegateType)
-    {
-        delegateType = null!;
-
-        static TypeSymbol Unalias(TypeSymbol symbol)
-        {
-            while (symbol.IsAlias && symbol.UnderlyingSymbol is TypeSymbol underlying)
-                symbol = underlying;
-
-            return symbol;
-        }
-
-        type = Unalias(type);
-
-        if (type is NullableTypeSymbol nullable)
-            type = nullable.UnderlyingType;
-
-        if (type is NamedTypeSymbol { TypeKind: TypeKind.Delegate } directDelegate)
-        {
-            delegateType = directDelegate;
-            return true;
-        }
-
-        if (type is not NamedTypeSymbol named)
-            return false;
-
-        if (named.GetDelegateInvokeMethod() is not null)
-        {
-            delegateType = named;
-            return true;
-        }
-
-        var definition = (named.OriginalDefinition as NamedTypeSymbol) ?? named;
-        if (definition.Arity != 1)
-            return false;
-
-        var isExpressionType =
-            string.Equals(definition.Name, "Expression", StringComparison.Ordinal) ||
-            string.Equals(definition.MetadataName, "Expression`1", StringComparison.Ordinal);
-        if (!isExpressionType || named.TypeArguments.Length != 1)
-            return false;
-
-        var candidate = Unalias(named.TypeArguments[0]);
-        if (candidate is not NamedTypeSymbol expressionDelegate)
-            return false;
-
-        if (expressionDelegate.TypeKind != TypeKind.Delegate &&
-            expressionDelegate.GetDelegateInvokeMethod() is null)
-        {
-            return false;
-        }
-
-        delegateType = expressionDelegate;
-        return true;
-    }
+    private static bool TryUnwrapCallableDelegateType(TypeSymbol type, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out NamedTypeSymbol? delegateType)
+        => ExpressionTreeTypes.TryUnwrapCallableDelegate(type, out delegateType);
 
     internal bool TryGetFunctionExpressionSymbol(
         FunctionExpressionSyntax functionExpression,

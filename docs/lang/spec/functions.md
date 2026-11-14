@@ -746,3 +746,15 @@ Static local functions can call other explicitly static local functions in the
 enclosing lexical scope, including siblings declared later in the same block.
 This does not permit capturing enclosing locals/parameters or calling nonstatic
 local functions across that static boundary.
+
+## Expression-tree conversions (.NET only)
+
+A lambda can target `System.Linq.Expressions.Expression<TDelegate>` when
+`TDelegate` is a delegate type and the lambda body supports expression-tree
+lowering. Recognition uses the generic definition's namespace and metadata name,
+not merely the source name `Expression`. A user type named `Expression<T>` in
+another namespace does not receive this conversion. Aliases to the framework
+expression type and its delegate argument preserve their meaning.
+
+See [feature meaning](../feature-meaning.md#expression-trees-represent-typed-operations-as-data)
+for the distinction between callable values and inspectable operation graphs.

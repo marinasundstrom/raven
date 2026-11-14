@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Reject lambda-to-expression-tree conversions for unrelated types named
+  `Expression<T>`; share framework expression-type recognition across binding,
+  conversions, overload resolution, semantic queries and lowering, and port it
+  to Raven.
+
 - Port generic method inference orchestration to Raven, preserving receiver
   inference, partial explicit type arguments, constraints and cancellation.
 

@@ -1,5 +1,16 @@
 # Runtime Contracts
 
+## Expression-tree identity (2026-11-14)
+
+ExpressionTreeTypes owns recognition of the framework expression-tree wrapper
+and callable delegate extraction. Shared binding, conversion, semantic lookup,
+overload and lowering paths no longer infer framework behavior from an arbitrary
+`Expression<T>` name. The helper is ported to Raven with the same namespace,
+arity and delegate checks. This adds no native neoCLR expression-tree support
+and changes no target capability; .NET remains the default. Outer wrapper
+nullability is inspected without silently making a nullable delegate argument
+non-nullable. Open wrapper recognition does not invent a delegate signature.
+
 ## Method type inference service boundary (2026-11-14)
 
 MethodTypeInferenceServices separates generic inference orchestration from scoped
