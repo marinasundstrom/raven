@@ -11,6 +11,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Null and unit symbols
+
+Port NullTypeSymbol and UnitTypeSymbol as identity-bearing classes, preserving
+constructor-time namespace registration, visitor fallback, empty member surfaces,
+null's Object interfaces and unit's value-type identity. The internal
+IntrinsicTypeServices contract supplies assembly ownership, canonical special
+types, the selected RuntimeUnitContract and lazy unit-representation lookup.
+Compilation implements the contract through a small C# adapter; its existing
+target-selected lookup retains responsibility for source/reference ownership.
+The Raven contract and symbol logic contain no concrete Compilation dependency.
+
+An explicit unit representation avoids lookup. Without one, each access retries
+resolution, including after an earlier null result; a missing declaration shell
+must not become a permanently cached absence. Configured units retain their
+selected short name and do not register a synthetic namespace member. Default
+.NET unit behavior is unchanged.
+
+Validation: 10-test baseline, targeted compiler build, 3,531 C# parity tests,
+four shared contracts against emitted Raven, and 44 unit/runtime-contract tests.
+The latter include neoCLR source-unit selection on the .NET host, not native
+runtime execution. Component evidence is in
+`artifacts/compiler-port/intrinsic-symbols`. No RavenDoc generation was run.
+The earlier full integration snapshot remains in progress and excludes this slice.
+
 ## Error recovery symbols
 
 Port ErrorSymbolImplementation, ErrorTypeSymbolImplementation and the

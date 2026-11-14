@@ -6,24 +6,24 @@ namespace Raven.CodeAnalysis.Symbols;
 
 internal sealed class UnitTypeSymbol : SourceSymbol, NamedTypeSymbol, IUnitTypeIdentity
 {
-    private readonly Compilation _compilation;
+    private readonly IntrinsicTypeServices _services;
 
-    public UnitTypeSymbol(Compilation compilation, NamespaceSymbol containingNamespace, NamedTypeSymbol? runtimeRepresentation = null)
-        : base(SymbolKind.Type, compilation.Options.RuntimeUnitContract?.TypeName.Split('.').Last() ?? "Unit", compilation.Assembly, null, containingNamespace, [], [], addAsMember: compilation.Options.RuntimeUnitContract is null)
+    public UnitTypeSymbol(IntrinsicTypeServices services, NamespaceSymbol containingNamespace, NamedTypeSymbol? runtimeRepresentation = null)
+        : base(SymbolKind.Type, services.RuntimeUnitContract?.TypeName.Split('.').Last() ?? "Unit", services.Assembly, null, containingNamespace, [], [], addAsMember: services.RuntimeUnitContract is null)
     {
-        _compilation = compilation;
+        _services = services;
         _runtimeRepresentation = runtimeRepresentation;
         TypeKind = TypeKind.Unit;
     }
 
     private readonly NamedTypeSymbol? _runtimeRepresentation;
-    internal NamedTypeSymbol? RuntimeRepresentation => _runtimeRepresentation ?? _compilation.ResolveRuntimeUnitType();
+    internal NamedTypeSymbol? RuntimeRepresentation => _runtimeRepresentation ?? _services.ResolveRuntimeUnitType();
 
     NamedTypeSymbol? IUnitTypeIdentity.RuntimeRepresentation => RuntimeRepresentation;
 
-    public override string Name => _compilation.Options.RuntimeUnitContract?.TypeName.Split('.').Last() ?? "Unit";
+    public override string Name => _services.RuntimeUnitContract?.TypeName.Split('.').Last() ?? "Unit";
 
-    public NamedTypeSymbol? BaseType => _compilation.GetSpecialType(SpecialType.System_ValueType);
+    public NamedTypeSymbol? BaseType => _services.GetSpecialType(SpecialType.System_ValueType);
 
     public SpecialType SpecialType => SpecialType.System_Unit;
 

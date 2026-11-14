@@ -1,5 +1,17 @@
 # Runtime Contracts
 
+## Intrinsic symbol services (2026-11-14)
+
+NullTypeSymbol and UnitTypeSymbol consume the internal IntrinsicTypeServices
+contract in both C# and Raven. It supplies Assembly, GetSpecialType, the selected
+RuntimeUnitContract and ResolveRuntimeUnitType. Compilation remains responsible
+for target policy and source/reference ownership checks; the adapter does not
+cache failed unit resolution or change .NET defaults. An explicit representation
+continues to take precedence over lazy lookup. Configured units do not register
+a synthetic namespace member. Shared emitted-Raven contracts and host-side unit
+selection tests cover these boundaries, including neoCLR source ownership; this
+does not claim native execution or introduce another CLI bridge encoding.
+
 ## Error recovery symbols (2026-11-14)
 
 Error symbols and error types no longer retain an unused Compilation reference.

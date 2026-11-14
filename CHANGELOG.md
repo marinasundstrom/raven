@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port null and unit symbols to Raven behind an internal intrinsic-type service
+  contract. Preserve .NET defaults, target-owned unit resolution, lazy lookup and
+  symbol identity, with shared C# contracts for both implementations.
+
 - Port error recovery symbols and the invalid-tuple metadata marker to Raven,
   retaining symbol identity and recovery behavior. Remove their unused Compilation
   dependency in both source implementations and cover them with shared C# tests.

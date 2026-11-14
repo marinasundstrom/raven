@@ -1,0 +1,12 @@
+namespace Raven.CodeAnalysis
+
+// Runtime selection remains owned by Compilation and its target contracts.
+internal interface IntrinsicTypeServices {
+    val Assembly: AssemblySymbol { get; }
+
+    val RuntimeUnitContract: RuntimeUnitContract? { get; }
+
+    func GetSpecialType(specialType: SpecialType) -> NamedTypeSymbol
+
+    func ResolveRuntimeUnitType() -> NamedTypeSymbol?
+}

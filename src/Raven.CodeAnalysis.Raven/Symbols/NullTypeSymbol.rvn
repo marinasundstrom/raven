@@ -1,0 +1,50 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.Collections.Immutable.*
+
+internal class NullTypeSymbol : SourceSymbol, TypeSymbol {
+    private readonly field _services: IntrinsicTypeServices
+
+    init(services: IntrinsicTypeServices)
+        : base(SymbolKind.Type, "null", services.Assembly, null, services.Assembly.GlobalNamespace, [], []) {
+        _services = services
+        TypeKind = TypeKind.Null
+    }
+
+    override val Name: string => "null"
+
+    val BaseType: NamedTypeSymbol? => _services.GetSpecialType(SpecialType.System_Object)
+
+    val SpecialType: SpecialType => SpecialType.None
+
+    val IsNamespace: bool => false
+
+    val IsType: bool => true
+
+    val TypeKind: TypeKind { get; }
+
+    val OriginalDefinition: TypeSymbol? => null
+
+    val Interfaces: ImmutableArray<NamedTypeSymbol> => BaseType?.Interfaces ?? ImmutableArray<NamedTypeSymbol>.Empty
+
+    val AllInterfaces: ImmutableArray<NamedTypeSymbol> => BaseType?.AllInterfaces ?? ImmutableArray<NamedTypeSymbol>.Empty
+
+    func GetMembers() -> ImmutableArray<Symbol> => []
+
+    func GetMembers(name: string) -> ImmutableArray<Symbol> => []
+
+    func LookupType(name: string) -> TypeSymbol? => null
+
+    func IsMemberDefined(name: string, out symbol: Symbol?) -> bool {
+        symbol = null
+        return false
+    }
+
+    override func Accept(visitor: SymbolVisitor) {
+        visitor.DefaultVisit(self)
+    }
+
+    override func Accept<TResult>(visitor: SymbolVisitor<TResult>) -> TResult {
+        return visitor.DefaultVisit(self)
+    }
+}

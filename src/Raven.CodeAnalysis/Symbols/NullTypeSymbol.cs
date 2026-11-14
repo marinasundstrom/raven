@@ -4,18 +4,18 @@ namespace Raven.CodeAnalysis.Symbols;
 
 internal sealed class NullTypeSymbol : SourceSymbol, TypeSymbol
 {
-    private readonly Compilation _compilation;
+    private readonly IntrinsicTypeServices _services;
 
-    public NullTypeSymbol(Compilation compilation)
-        : base(SymbolKind.Type, "null", compilation.Assembly, null, compilation.Assembly.GlobalNamespace, [], [])
+    public NullTypeSymbol(IntrinsicTypeServices services)
+        : base(SymbolKind.Type, "null", services.Assembly, null, services.Assembly.GlobalNamespace, [], [])
     {
-        _compilation = compilation;
+        _services = services;
         TypeKind = TypeKind.Null;
     }
 
     public override string Name => "null";
 
-    public NamedTypeSymbol? BaseType => _compilation.GetSpecialType(SpecialType.System_Object);
+    public NamedTypeSymbol? BaseType => _services.GetSpecialType(SpecialType.System_Object);
 
     public SpecialType SpecialType => SpecialType.None;
 
