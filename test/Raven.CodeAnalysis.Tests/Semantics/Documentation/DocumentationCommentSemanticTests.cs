@@ -10,6 +10,23 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class DocumentationCommentSemanticTests : CompilationTestBase
 {
+    [Theory]
+    [InlineData(DocumentationFormat.Markdown, true, "```", "RAV4002")]
+    [InlineData(DocumentationFormat.Xml, true, "<summary>", "RAV4001")]
+    [InlineData(DocumentationFormat.Markdown, false, "```", null)]
+    public void DocumentationValidationUsesSemanticModelTreeOptions(
+        DocumentationFormat format, bool enabled, string content, string? expectedId)
+    {
+        var tree = SyntaxTree.ParseText("/// " + content + "\nclass C {}",
+            new ParseOptions { DocumentationMode = enabled, DocumentationFormat = format });
+        var model = CreateCompilation(tree).GetSemanticModel(tree);
+        var diagnostics = model.GetDiagnostics().Where(d => d.Id.StartsWith("RAV400")).ToArray();
+        if (expectedId is null)
+            Assert.Empty(diagnostics);
+        else
+            Assert.Equal(expectedId, Assert.Single(diagnostics).Id);
+    }
+
     [Fact]
     public void PropertyDocumentationComment_AttachesToPropertySymbol()
     {

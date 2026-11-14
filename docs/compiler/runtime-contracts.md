@@ -1,5 +1,16 @@
 # Runtime Contracts
 
+## Documentation validation input boundary (2026-11-14)
+
+DocumentationCommentValidator now accepts explicit ParseOptions, a syntax root
+and a diagnostic bag in both C# and Raven. Its existing SemanticModel overload
+remains a C# adapter; it supplies the model tree's options with the same fallback.
+No semantic binding is needed by the validation core. Attachment checks, XML
+parsing, Markdown fence validation and diagnostic locations retain their behavior.
+Shared contracts execute both cores on modern .NET; separate semantic tests cover
+the adapter. Native hosting still needs the XML API; no neoCLR policy changes or
+native execution are claimed.
+
 ## Compiler-symbol documentation identity port (2026-11-14)
 
 The symbol partial of DocumentationCommentIdBuilder now has matching C# and Raven

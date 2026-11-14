@@ -11,6 +11,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Documentation-comment validation core
+
+Port DocumentationCommentValidator's syntax traversal, attachment tracking, XML
+validation, Markdown fence checks and diagnostic reporting. Introduce an explicit
+ParseOptions entry point in both versions; the existing C# SemanticModel overload
+is a thin partial adapter that supplies the same tree options and fallback. The
+Raven SemanticModel adapter remains outstanding with the semantic-model port.
+Both cores explicitly capture the nullable attached comment before validation.
+Existing diagnostic IDs, source locations, tree-format precedence and disabled-mode
+behavior remain unchanged; this slice changes no language syntax or policy.
+
+Validation: 20-case baseline; compiler build; 3,699 C# parity cases; 11 shared
+contracts against emitted Raven; 34 adjacent cases including three checks through
+the real C# semantic-model adapter. Tests cover valid/invalid XML and Markdown,
+first-trivia locations, orphan reporting, ordinary comments and disabled mode.
+Formatting and diff checks pass. Evidence: `artifacts/compiler-port/doc-validator/logs`.
+Modern .NET only; no native neoCLR execution or RavenDoc generation. Integration
+snapshot a47e746a5 is still running and predates this slice. Next: the external
+documentation emitter's output core and compilation-owned entry collection.
+
 ## Duplicate macro owner integration repair
 
 Integration snapshot 5403077b7 failed because two Raven source files declared

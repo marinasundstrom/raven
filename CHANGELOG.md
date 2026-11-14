@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port documentation-comment validation to Raven behind explicit parse options,
+  retaining semantic-model integration and existing diagnostic behavior.
+
 - Complete the Raven documentation-ID builder port with compiler-symbol identities,
   preserving source extension names and explicit .NET/neoCLR namespace ownership.
 
