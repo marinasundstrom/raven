@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Discover user-defined conversions on nullable reference types, preserving their
+  annotated signatures and null-input behavior (including XAttribute-to-string casts).
+
 - Port the external documentation cache to Raven behind a PE identity adapter,
   preserving fingerprint invalidation and lazy physical union-case fallback.
 

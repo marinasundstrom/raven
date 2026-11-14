@@ -16,6 +16,13 @@ let s = obj as string
 `(T)expr` performs a runtime check and throws an `InvalidCastException` when the value cannot convert to `T`. Use this form for downcasts, numeric narrowing, or unboxing scenarios.
 `expr as T` attempts the conversion and returns `null` (or a nullable value type) instead of throwing on failure.
 
+Explicit casts also select applicable user-defined conversion operators. Nullable
+reference annotations do not hide operators declared on either underlying type;
+applicability still uses the annotated parameter and return types. For example,
+`(string?)attribute` can call the imported operator for an `XAttribute?` value,
+including null input. An applicable operator controls the conversion result;
+reference annotations do not turn that call into a null-short-circuit operation.
+
 Parenthesized names joined by `|` or `&` can also be ordinary bitwise
 expressions. They form a composite-type cast only when followed on the same
 line by an expression operand. A following binary operator, member access,

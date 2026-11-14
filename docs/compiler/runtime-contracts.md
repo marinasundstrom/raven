@@ -1,5 +1,16 @@
 # Runtime Contracts
 
+## Nullable-reference conversion discovery (2026-11-14)
+
+Compilation discovers user-defined conversion operators on the underlying
+declarations of nullable reference source/destination types. Applicability still
+uses annotated types, so this does not permit implicit nullable narrowing. The
+selected operator receives null when its nullable parameter admits it. This is
+shared semantic classification; .NET and portable lowering consume the selected
+method through their existing call paths. Validation executes on modern .NET,
+including imported XAttribute and source-defined operators; no native execution
+is claimed.
+
 ## External documentation cache boundary (2026-11-14)
 
 ExternalDocumentationProvider now separates PE symbol identity and assembly-location

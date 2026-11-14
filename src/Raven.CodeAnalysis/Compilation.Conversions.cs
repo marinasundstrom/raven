@@ -585,8 +585,13 @@ public partial class Compilation
             return Finalize(covariantReadOnlySpanConversion);
         }
 
-        var sourceNamed = source as NamedTypeSymbol;
-        var destinationNamed = destination as NamedTypeSymbol;
+        // Nullable reference annotations do not own members. Discover operators on
+        // their underlying declarations, but check applicability against the original
+        // annotated types so nullable input/output contracts are still enforced.
+        var sourceNamed = (source is NullableTypeSymbol { UnderlyingType.IsReferenceType: true } sourceReference
+            ? sourceReference.UnderlyingType : source) as NamedTypeSymbol;
+        var destinationNamed = (destination is NullableTypeSymbol { UnderlyingType.IsReferenceType: true } destinationReference
+            ? destinationReference.UnderlyingType : destination) as NamedTypeSymbol;
 
         if (includeUserDefined && (sourceNamed != null || destinationNamed != null))
         {

@@ -1,5 +1,20 @@
 # Syntactic and semantic stabilization
 
+## Nullable-reference conversion operator discovery (2026-11-14)
+
+Porting documentation extractors exposed RAV1503 for `(string?)attribute` where
+attribute is XAttribute?. Operator discovery inspected nullable wrappers rather
+than the underlying declarations. Discover candidates on the underlying reference
+types, retaining the original annotated types for applicability and overload
+selection. The imported-operator runtime regression failed before the correction.
+Source- and destination-owned nullable operators are also tested with null input.
+The classifier is shared by targets and has not yet been ported to Raven; the
+Raven extractor uses the corrected bootstrap implementation. Validation: 94-case
+conversion baseline, failed-before imported cast, and 179 passing focused
+conversion/documentation cases after the fix. Nine emitted-Raven extraction
+contracts also pass. No parser, grammar or language-service surface changed;
+the public semantic model now reports the selected conversion correctly.
+
 ## Empty Markdown front matter (2026-11-14)
 
 The sidecar writer emitted a valid empty metadata block when no entries survived,

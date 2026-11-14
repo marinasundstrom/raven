@@ -1,5 +1,15 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## Nullable-reference conversion discovery during porting (2026-11-14)
+
+Shared conversion classification now discovers operators on the declarations
+underlying nullable reference annotations, retaining annotated applicability checks.
+Portable lowering already admits selected static conversion calls when storage
+types, signatures and target capabilities allow them; no new bridge encoding or
+native nullable/Optional policy is introduced. Native metadata/codegen must retain
+operator identity and the admitted null-input contract. The regression executes
+imported and source-defined operators on modern .NET, not a native runtime.
+
 ## Structural Function accessor identity (2026-11-14)
 
 The synthesized structural Function property now identifies its getter as
