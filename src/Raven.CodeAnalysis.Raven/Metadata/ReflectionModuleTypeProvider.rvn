@@ -1,0 +1,7 @@
+namespace Raven.CodeAnalysis.Metadata
+
+import System.Collections.Generic.*
+
+internal interface ReflectionModuleTypeProvider : ReflectionNamedTypeProvider, ReflectionNamespaceTypeProvider {
+    val ReferencedAssemblySymbols: IEnumerable<AssemblySymbol> { get; }
+}

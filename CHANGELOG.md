@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port PE module/assembly ownership and friend-assembly access to Raven. Keep
+  reference discovery behind a provider contract; refresh global namespaces when
+  modules change and continue assembly type lookup after a module miss.
+
 - Port imported named types, arrays, union cases and companions to Raven behind
   reflection provider contracts. Preserve lazy resolution and share extension
   classification and safe attribute retrieval with the C# bootstrap compiler.

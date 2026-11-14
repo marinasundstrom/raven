@@ -1,0 +1,112 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Reflection.*
+import System.Runtime.CompilerServices.*
+import Raven.CodeAnalysis.Symbols.*
+
+// Shared source/PE policy; missing grants never authorize access.
+internal static class FriendAssemblyAccess {
+    internal const AttributeName: string = "System.Runtime.CompilerServices.InternalsVisibleToAttribute"
+
+    // Weak keys preserve compilation lifetime; Lazy publishes one decision per pair.
+    private static readonly field Decisions: ConditionalWeakTable<AssemblySymbol, ConditionalWeakTable<AssemblySymbol, Lazy<bool>>> = ConditionalWeakTable<AssemblySymbol, ConditionalWeakTable<AssemblySymbol, Lazy<bool>>>()
+
+    internal static func IsGranted(declaring: AssemblySymbol, requesting: AssemblySymbol) -> bool {
+        let decisions = Decisions.GetValue(declaring, func(_) => ConditionalWeakTable<AssemblySymbol, Lazy<bool>>())
+        return if decisions.TryGetValue(requesting, out let decision) {
+            decision.Value
+        } else {
+            GetOrCreateDecision(decisions, declaring, requesting).Value
+        }
+    }
+
+    private static func GetOrCreateDecision(
+        decisions: ConditionalWeakTable<AssemblySymbol, Lazy<bool>>,
+        declaring: AssemblySymbol,
+        requesting: AssemblySymbol
+    ) -> Lazy<bool> {
+        return decisions.GetValue(requesting, func(requester) => Lazy<bool>(func() => ComputeGrant(declaring, requester)))
+    }
+
+    private static func ComputeGrant(declaring: AssemblySymbol, requesting: AssemblySymbol) -> bool {
+        let declaringIdentity = if let pe: PEAssemblySymbol = declaring {
+            pe.AccessIdentity
+        } else {
+            AssemblyName() { Name = declaring.Name }
+        }
+        let requestingIdentity = if let requester: PEAssemblySymbol = requesting {
+            requester.AccessIdentity
+        } else {
+            AssemblyName() { Name = requesting.Name }
+        }
+        let grants: IEnumerable<string> = if let imported: PEAssemblySymbol = declaring {
+            imported.FriendAssemblyNames
+        } else {
+            declaring.GetAttributes()
+                .Where(func(attribute) => attribute.AttributeClass.ToFullyQualifiedMetadataName() == AttributeName
+                    && attribute.ConstructorArguments.Length == 1
+                    && attribute.AttributeConstructor.Parameters.Length == 1
+                    && attribute.AttributeConstructor.Parameters[0].Type.SpecialType == SpecialType.System_String)
+                .Select(func(attribute) => attribute.ConstructorArguments[0].Value)
+                .OfType<string>()
+        }
+        return grants.Any(func(grant) => Matches(declaringIdentity, requestingIdentity, grant))
+    }
+
+    internal static func Matches(declaring: AssemblyName, requesting: AssemblyName, grant: string) -> bool {
+        try {
+            // Unsupported qualifiers must not silently become a grant by name.
+            if !HasOnlyPublicKeyQualifier(grant) {
+                return false
+            }
+            let friend = AssemblyName(grant)
+            if string.IsNullOrWhiteSpace(friend.Name) || !StringComparer.OrdinalIgnoreCase.Equals(friend.Name, requesting.Name) {
+                return false
+            }
+            let key = friend.GetPublicKey() ?? []
+            let declaringKey = declaring.GetPublicKey() ?? []
+            let requestingKey = requesting.GetPublicKey() ?? []
+            if declaringKey.Length > 0 && key.Length == 0 {
+                return false
+            }
+            return key.AsSpan().SequenceEqual(requestingKey)
+        } catch (Exception error) when error is ArgumentException or System.IO.FileLoadException {
+            return false
+        }
+    }
+
+    private static func HasOnlyPublicKeyQualifier(grant: string) -> bool {
+        var quote = '\0'
+        var separator = -1
+        var index = 0
+        while index < grant.Length {
+            let character = grant[index]
+            if character == '\\' {
+                index += 2
+                continue
+            }
+            if quote != '\0' {
+                if character == quote {
+                    quote = '\0'
+                }
+            } else if character is '\'' or '"' {
+                quote = character
+            } else if character == ',' {
+                if separator >= 0 {
+                    return false
+                }
+                separator = index
+            }
+            index += 1
+        }
+        if separator < 0 {
+            return true
+        }
+        let qualifier = grant.AsSpan(separator + 1)
+        let equals = qualifier.IndexOf('=')
+        return equals >= 0 && qualifier[..equals].Trim().Equals("PublicKey", StringComparison.OrdinalIgnoreCase)
+    }
+}

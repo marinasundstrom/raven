@@ -6,6 +6,8 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/PEModuleContractTests.cs" Link="Symbols/PEModuleContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/FriendAssemblyIdentityContractTests.cs" Link="Symbols/FriendAssemblyIdentityContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/PENamedTypeContractTests.cs" Link="Symbols/PENamedTypeContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/UnionImportFactsContractTests.cs" Link="Symbols/UnionImportFactsContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/PESpecialTypeContractTests.cs" Link="Symbols/PESpecialTypeContractTests.cs" />

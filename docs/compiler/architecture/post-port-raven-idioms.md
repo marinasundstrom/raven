@@ -22,6 +22,12 @@ mechanically to every conditional or pattern.
 
 ## Performance candidates to profile
 
+- `PEModuleSymbol.GetType` / `ResolveFromAssemblySymbols`: profile repeated assembly
+  identity and metadata-name construction on uncached cross-assembly lookups.
+  Consider one per-call identity snapshot before another cache. Preserve full
+  assembly version/culture/key checks, direct-reference precedence and the dynamic
+  provider fallback; do not cache a miss before reference discovery is complete.
+
 - `PENamedTypeSymbol` attribute queries: several lazy feature checks enumerate
   type metadata separately. Measure repeated attribute reads before sharing a
   per-symbol snapshot or index. Preserve deferred enumeration, metadata-load

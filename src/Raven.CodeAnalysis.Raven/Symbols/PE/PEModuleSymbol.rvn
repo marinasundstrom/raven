@@ -1,0 +1,307 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Reflection.*
+import System.IO.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Runtime.CompilerServices.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Documentation.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Syntax.*
+import System.Threading.*
+
+internal partial open class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamespaceModule {
+    private readonly field _typeSymbolTypeInfoMapping: ConcurrentDictionary<Type, TypeSymbol> = ConcurrentDictionary<Type, TypeSymbol>()
+
+    private readonly field _metadataIdentityTypeMapping: ConcurrentDictionary<string, NamedTypeSymbol> = ConcurrentDictionary<string, NamedTypeSymbol>(StringComparer.Ordinal)
+
+    private readonly field _resolvedMetadataTypes: ConcurrentDictionary<string, NamedTypeSymbol> = ConcurrentDictionary<string, NamedTypeSymbol>(StringComparer.Ordinal)
+
+    private readonly field _namespaceSymbolByMetadataName: ConcurrentDictionary<string, NamespaceSymbol> = ConcurrentDictionary<string, NamespaceSymbol>(StringComparer.Ordinal)
+
+    private readonly field _typeCreationGate: object = object()
+
+    private readonly field _reflectionTypeLoader: ReflectionModuleTypeProvider
+
+    private readonly field _assembly: PEAssemblySymbol
+
+    private readonly field _module: Module
+
+    private field _globalNamespace: NamespaceSymbol? = null
+
+    private readonly field _globalNamespaceGate: object = object()
+
+    init(
+        reflectionTypeLoader: ReflectionModuleTypeProvider,
+        assembly: PEAssemblySymbol,
+        module: Module,
+        locations: Location[],
+        referencedAssemblySymbols: IEnumerable<AssemblySymbol>
+    ) : base(assembly, null, null, locations) {
+        _reflectionTypeLoader = reflectionTypeLoader
+        _assembly = assembly
+        _module = module
+        ReferencedAssemblySymbols = referencedAssemblySymbols.ToImmutableArray()
+    }
+
+    override val Kind: SymbolKind => SymbolKind.Module
+
+    override val Name: string => (if string.IsNullOrEmpty(_module.Name) {
+        _module.ScopeName
+    } else {
+        _module.Name
+    }
+    )
+
+    override val ContainingAssembly: AssemblySymbol => _assembly
+
+    val GlobalNamespace: NamespaceSymbol {
+        get {
+            if let existing: NamespaceSymbol = _globalNamespace {
+                return existing
+            }
+            lock _globalNamespaceGate {
+                _globalNamespace ??= PENamespaceSymbol(_reflectionTypeLoader, self, string.Empty, self, null)
+                _namespaceSymbolByMetadataName.TryAdd(string.Empty, _globalNamespace!)
+                return _globalNamespace!
+            }
+        }
+    }
+
+    val ReferencedAssemblySymbols: ImmutableArray<AssemblySymbol> {
+        get;
+    }
+
+    func GetModuleNamespace(namespaceSymbol: NamespaceSymbol) -> NamespaceSymbol? => ModuleNamespaceResolver.Resolve(self, namespaceSymbol)
+
+    func GetType(type: Type) -> TypeSymbol? {
+        if type.IsPointer || type.IsByRef {
+            return _reflectionTypeLoader.ResolveType(type)
+        }
+        if _typeSymbolTypeInfoMapping.TryGetValue(type, out let typeSymbol) {
+            return typeSymbol
+        }
+        let metadataIdentity = BuildMetadataIdentity(type)
+        if _metadataIdentityTypeMapping.TryGetValue(metadataIdentity, out let metadataType) {
+            return metadataType
+        }
+        // If the runtime type belongs to this module's assembly, we can intern it directly.
+        // MetadataLoadContext can hand us equivalent assembly identities through distinct
+        // Assembly instances when packages mix ref assets and dependency references.
+        // Avoid walking namespaces/members first, as that can create alternate symbol instances.
+        let thisAssembly = PEContainingAssembly.GetAssemblyInfo()
+        if ReferenceEquals(type.Assembly, thisAssembly) || AssemblyIdentityMatches(type.Assembly.GetName(), thisAssembly.GetName()) {
+            return GetOrCreateTypeSymbol(type)
+        }
+        // Otherwise, ask referenced assemblies. Package reference assets can arrive as sibling
+        // metadata references even when MetadataLoadContext could not wire them into this
+        // module's direct reference set, so fall back to the compilation-wide references too.
+        return ResolveFromAssemblySymbols(ReferencedAssemblySymbols, type) ?? ResolveFromAssemblySymbols(_reflectionTypeLoader.ReferencedAssemblySymbols, type)
+    }
+
+    private static func ResolveFromAssemblySymbols(assemblySymbols: IEnumerable<AssemblySymbol>, type: Type) -> TypeSymbol? {
+        let typeAssemblyName = type.Assembly.GetName()
+        let metadataIdentity = BuildMetadataIdentity(type)
+        for assemblySymbol in assemblySymbols.OfType<PEAssemblySymbol>() {
+            let assembly = assemblySymbol.GetAssemblyInfo()
+            if !AssemblyIdentityMatches(typeAssemblyName, assembly.GetName()) {
+                continue
+            }
+            if assemblySymbol.GetTypeByMetadataName(type.FullName ?? type.Name) is { } namedType {
+                return namedType
+            }
+            if assemblySymbol.PrimaryModule._metadataIdentityTypeMapping.TryGetValue(metadataIdentity, out let cached) {
+                return cached
+            }
+            return assemblySymbol.GetType(type)
+        }
+        return null
+    }
+
+    private static func AssemblyIdentityMatches(left: AssemblyName, right: AssemblyName) -> bool {
+        if !string.Equals(left.Name, right.Name, StringComparison.OrdinalIgnoreCase) {
+            return false
+        }
+        if left.Version is not null && right.Version is not null && left.Version != right.Version {
+            return false
+        }
+        if !string.Equals(left.CultureName ?? string.Empty, right.CultureName ?? string.Empty, StringComparison.OrdinalIgnoreCase) {
+            return false
+        }
+        return PublicKeyTokensEqual(left.GetPublicKeyToken(), right.GetPublicKeyToken())
+    }
+
+    private static func PublicKeyTokensEqual(left: byte[]?, right: byte[]?) -> bool {
+        return (left ?? []).AsSpan().SequenceEqual(right ?? [])
+    }
+
+    // Metadata type names never contain generic argument lists ("<...>") or commas.
+    // Commas are interpreted by the runtime as assembly-qualified name separators.
+    // Examples of problematic display names: "System.Result<(), CustomError>.Ok".
+
+    private  static func LooksLikeNonMetadataTypeName(name: string) -> bool {
+        return name.IndexOf('<') >= 0 || name.IndexOf('>') >= 0 || name.IndexOf(',') >= 0
+    }
+
+    func ResolveMetadataMember(namespaceSymbol: NamespaceSymbol, name: string) -> Symbol? {
+        if string.IsNullOrEmpty(name) {
+            return null
+        }
+        // This API only supports metadata names (no type arguments). If a display-form name
+        // slips through (e.g. contains "<" or ","), do not forward it to reflection.
+        if  LooksLikeNonMetadataTypeName(name) {
+            return null
+        }
+        let nsName = namespaceSymbol.ToMetadataName()
+        let fullName = (if string.IsNullOrEmpty(nsName) {
+            name
+        } else {
+            nsName + "." + name
+        }
+        )
+        if _resolvedMetadataTypes.TryGetValue(fullName, out let cached) {
+            return cached
+        }
+        let assembly = PEContainingAssembly.GetAssemblyInfo()
+        let value = ResolveTypeFromAssembly(fullName, assembly)
+        if value is not null {
+            if let named: NamedTypeSymbol = value {
+                _resolvedMetadataTypes.TryAdd(fullName, named)
+            }
+            return value
+        }
+        if MetadataNamespaceExists(fullName) && namespaceSymbol is NamespaceSymbol parentNs {
+            // Check if the namespace already exists in the parent
+            if  parentNs.IsMemberDefined(name, out let existingSymbol) {
+                return existingSymbol
+            }
+            return GetOrCreateNamespaceSymbol(fullName)
+        }
+        return null
+    }
+
+    private func ResolveTypeFromAssembly(fullName: string, assembly: Assembly) -> Symbol? {
+        // If a display-form name slips through, `Assembly.GetType` (under MetadataLoadContext)
+        // may interpret the comma in generic argument lists as an assembly separator and throw.
+        if  LooksLikeNonMetadataTypeName(fullName) {
+            return null
+        }
+        let metadataIdentity = BuildMetadataIdentity(assembly, fullName)
+        if _metadataIdentityTypeMapping.TryGetValue(metadataIdentity, out let cached) {
+            return cached
+        }
+        let type = assembly.GetType(fullName, throwOnError: false, ignoreCase: false)
+        if let type: Type = type {
+            return GetType(type)
+        }
+        return null
+    }
+
+    func GetTopLevelTypesInNamespace(namespaceMetadataName: string) -> ImmutableArray<Type> => _assembly.MetadataState.GetTopLevelTypes(namespaceMetadataName)
+
+    func GetTopLevelTypesInNamespace(
+        namespaceMetadataName: string,
+        name: string
+    ) -> ImmutableArray<Type> => _assembly.MetadataState.GetTopLevelTypes(namespaceMetadataName, name)
+
+    func MetadataNamespaceExists(metadataName: string) -> bool => _assembly.MetadataState.NamespaceExists(metadataName)
+
+    func GetDirectNestedNamespaceNames(namespaceMetadataName: string) -> ImmutableArray<string> => _assembly.MetadataState.GetDirectNestedNamespaceNames(namespaceMetadataName)
+
+    func GetExtensionMethodContainersInNamespace(
+        namespaceMetadataName: string,
+        methodName: string
+    ) -> ImmutableArray<Type> => PEMetadataAssemblyState.GetExtensionMethodContainers(_assembly.GetAssemblyInfo(), namespaceMetadataName, methodName)
+
+    private func GetOrCreateTypeSymbol(type: Type) -> TypeSymbol {
+        if _typeSymbolTypeInfoMapping.TryGetValue(type, out let existing) {
+            return existing
+        }
+        // Nested types must be created under their declaring type, not under the namespace.
+        if  type.IsNested && type.DeclaringType is not null {
+            let declaring: NamedTypeSymbol = GetType(type.DeclaringType!) else {
+                // Fallback: attempt direct creation; will still be cached by Type.
+                return CreateMetadataTypeSymbol(type)
+            }
+            // Ensure the declaring type has had a chance to load its members so the nested container is stable.
+            _ = declaring.GetMembers()
+            let containingNamespace = declaring.ContainingNamespace ?? GlobalNamespace
+            return CreateMetadataTypeSymbol(type.GetTypeInfo(), containingNamespace, declaring, declaring)
+        }
+        // Top-level type: create under its namespace.
+        return CreateMetadataTypeSymbol(type)
+    }
+
+    private func CreateMetadataTypeSymbol(type: Type) -> PENamedTypeSymbol {
+        let ns = GetOrCreateNamespaceSymbol(type.Namespace)
+        return CreateMetadataTypeSymbol(type.GetTypeInfo(), ns, containingType: null, containingSymbol: ns)
+    }
+
+    internal func CreateMetadataTypeSymbol(
+        typeInfo: System.Reflection.TypeInfo,
+        containingNamespace: NamespaceSymbol,
+        containingType: NamedTypeSymbol?,
+        containingSymbol: Symbol
+    ) -> PENamedTypeSymbol {
+        let runtimeType = typeInfo.AsType()
+        if _typeSymbolTypeInfoMapping.TryGetValue(runtimeType, out let existingSymbol) {
+            return (PENamedTypeSymbol)existingSymbol
+        }
+        lock _typeCreationGate {
+            if _typeSymbolTypeInfoMapping.TryGetValue(runtimeType, out let cachedSymbol) {
+                return (PENamedTypeSymbol)cachedSymbol
+            }
+            let typeSymbol: PENamedTypeSymbol = if typeInfo.IsArray {
+                PEArrayTypeSymbol(_reflectionTypeLoader, typeInfo, containingSymbol, containingType, containingNamespace,
+                [MetadataLocation(containingNamespace.ContainingModule!)])
+            } else {
+                PENamedTypeSymbol.Create(_reflectionTypeLoader, typeInfo, containingSymbol, containingType, containingNamespace,
+                [MetadataLocation(containingNamespace.ContainingModule!)])
+            }
+            _typeSymbolTypeInfoMapping[runtimeType] = typeSymbol
+            _metadataIdentityTypeMapping[BuildMetadataIdentity(runtimeType)] = typeSymbol
+            return typeSymbol
+        }
+    }
+
+    private static func BuildMetadataIdentity(type: Type) -> string {
+        let metadataName = type.FullName ?? type.Name
+        return BuildMetadataIdentity(type.Assembly, metadataName)
+    }
+
+    private static func BuildMetadataIdentity(assembly: Assembly, metadataName: string) -> string {
+        let assemblyName = assembly.GetName().Name ?? string.Empty
+        return"${assemblyName}:${metadataName}"
+    }
+
+    func GetOrCreateNamespaceSymbol(ns: string?) -> NamespaceSymbol {
+        if string.IsNullOrEmpty(ns) {
+            return GlobalNamespace
+        }
+        lock _globalNamespaceGate {
+            let parts = ns!.Split('.')
+            var current = (NamespaceSymbol)GlobalNamespace
+            var prefix = string.Empty
+            for part in parts {
+                prefix = (if string.IsNullOrEmpty(prefix) {
+                    part
+                } else {                    "${prefix}.${part}"
+                }
+                )
+                if _namespaceSymbolByMetadataName.TryGetValue(prefix, out let cached) {
+                    current = cached
+                    continue
+                }
+                let next = PENamespaceSymbol(_reflectionTypeLoader, self, part, current, current)
+                _namespaceSymbolByMetadataName.TryAdd(prefix, next)
+                current = next
+            }
+            return current
+        }
+    }
+}

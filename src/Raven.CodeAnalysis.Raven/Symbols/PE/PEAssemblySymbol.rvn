@@ -1,0 +1,132 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Reflection.*
+import System.IO.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Runtime.CompilerServices.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Documentation.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Syntax.*
+import System.Threading.*
+
+internal partial open class PEAssemblySymbol : PESymbol, ImportedAssemblySymbol, ReflectionAssemblySymbol {
+    private readonly field _assembly: Assembly
+
+    private field _modules: PEModuleSymbol[] = []
+
+    private field _globalNamespace: NamespaceSymbol? = null
+
+    init(assembly: Assembly, locations: Location[], assemblyPath: string? = null) : base(null, null, null, locations) {
+        _assembly = assembly
+        AssemblyPath = assemblyPath
+    }
+
+    internal var AssemblyPath: string? {
+        get;
+        private set;
+    }
+
+    val ReflectionAssemblySymbol.AssemblyPath: string? => AssemblyPath
+
+    internal func SetAssemblyPath(assemblyPath: string?) {
+        if !string.IsNullOrWhiteSpace(assemblyPath) {
+            AssemblyPath = assemblyPath
+        }
+    }
+
+    func AddModules(params modules: PEModuleSymbol?[]) {
+        // Filter out invalid or null modules
+        _modules = modules.OfType<PEModuleSymbol>().Where(func(m) => m.GlobalNamespace != null).ToArray()
+        _globalNamespace = null
+    }
+
+    override val Kind: SymbolKind => SymbolKind.Assembly
+
+    override val Name: string => _assembly.GetName().Name!
+
+    val FullName: string => _assembly.GetName().FullName
+
+    internal val AccessIdentity: AssemblyName => _assembly.GetName()
+
+    private field _friendAssemblyNames: ImmutableArray<string>? = null
+
+    internal val FriendAssemblyNames: ImmutableArray<string> => {
+        _friendAssemblyNames ??= ReadFriendAssemblyNames()
+        _friendAssemblyNames.Value
+    }
+
+    private func ReadFriendAssemblyNames() -> ImmutableArray<string> {
+        let names = ImmutableArray.CreateBuilder<string>()
+        for attribute in _assembly.GetCustomAttributesData() {
+            try {
+                if attribute.AttributeType.FullName == FriendAssemblyAccess.AttributeName && attribute.Constructor.GetParameters() is [let parameter] && parameter.ParameterType.FullName == "System.String" && attribute.ConstructorArguments.Count == 1 && attribute.ConstructorArguments[0].ArgumentType.FullName == "System.String" && attribute.ConstructorArguments[0].Value is string name {
+                    names.Add(name)
+                }
+            } catch (Exception error) when error is TypeLoadException or System.IO.FileNotFoundException or System.IO.FileLoadException or BadImageFormatException or CustomAttributeFormatException {
+                // Unreadable metadata never grants access. Do not instantiate attributes.
+            }
+        }
+        return names.ToImmutable()
+    }
+
+    val GlobalNamespace: NamespaceSymbol => {
+        _globalNamespace ??= ((if _modules.Length == 1 {
+            _modules[0].GlobalNamespace
+        } else {
+            MergedNamespaceSymbol(_modules.Select(func(x) => x.GlobalNamespace), null)
+        }
+        ))
+        _globalNamespace!
+    }
+
+    val Modules: IEnumerable<ModuleSymbol> => _modules
+
+    internal val PrimaryModule: PEModuleSymbol => (if _modules.Length > 0 {
+        _modules[0]
+    } else {
+        throw InvalidOperationException("No modules assigned.")
+    }
+    )
+
+    func GetTypeByMetadataName(fullyQualifiedPEName: string) -> NamedTypeSymbol? {
+        return _modules.Select(func(m) => m.ResolveMetadataMember(GlobalNamespace, fullyQualifiedPEName)).OfType<NamedTypeSymbol>().FirstOrDefault()
+    }
+
+    func GetType(type: Type) -> TypeSymbol? {
+        for module in _modules {
+            if let resolved: TypeSymbol = module.GetType(type) {
+                return resolved
+            }
+        }
+        return null
+    }
+
+    func GetTypeBySimpleName(name: string, arity: int) -> NamedTypeSymbol? {
+        for type in MetadataState.GetTypesBySimpleName(name, arity) {
+            if let typeSymbol: NamedTypeSymbol = GetType(type) {
+                return typeSymbol
+            }
+        }
+        return null
+    }
+
+    func GetExtensionConversionContainers() -> ImmutableArray<NamedTypeSymbol> {
+        let builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
+        for type in MetadataState.GetExtensionConversionContainers() {
+            if let typeSymbol: NamedTypeSymbol = GetType(type) {
+                builder.Add(typeSymbol)
+            }
+        }
+        return builder.ToImmutable()
+    }
+
+    func GetAssemblyInfo() -> Assembly => _assembly
+
+    internal val MetadataState: PEMetadataAssemblyState => PEMetadataAssemblyState.Create(_assembly)
+}

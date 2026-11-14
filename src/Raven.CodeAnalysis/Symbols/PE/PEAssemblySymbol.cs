@@ -12,7 +12,7 @@ internal partial class PEAssemblySymbol : PESymbol, ImportedAssemblySymbol, Refl
     private NamespaceSymbol? _globalNamespace;
 
     public PEAssemblySymbol(Assembly assembly, Location[] locations, string? assemblyPath = null)
-        : base(null!, null, null, locations)
+        : base(null, null, null, locations)
     {
         _assembly = assembly;
         AssemblyPath = assemblyPath;
@@ -28,12 +28,14 @@ internal partial class PEAssemblySymbol : PESymbol, ImportedAssemblySymbol, Refl
             AssemblyPath = assemblyPath;
     }
 
-    public void AddModules(params PEModuleSymbol[] modules)
+    public void AddModules(params PEModuleSymbol?[] modules)
     {
         // Filter out invalid or null modules
         _modules = modules
-            .Where(m => m != null && m.GlobalNamespace != null)
+            .OfType<PEModuleSymbol>()
+            .Where(m => m.GlobalNamespace != null)
             .ToArray();
+        _globalNamespace = null;
     }
 
     public override SymbolKind Kind => SymbolKind.Assembly;
@@ -85,7 +87,6 @@ internal partial class PEAssemblySymbol : PESymbol, ImportedAssemblySymbol, Refl
     public NamedTypeSymbol? GetTypeByMetadataName(string fullyQualifiedPEName)
     {
         return _modules
-            .OfType<PEModuleSymbol>()
             .Select(m => m.ResolveMetadataMember(GlobalNamespace, fullyQualifiedPEName))
             .OfType<NamedTypeSymbol>()
             .FirstOrDefault();
@@ -93,10 +94,13 @@ internal partial class PEAssemblySymbol : PESymbol, ImportedAssemblySymbol, Refl
 
     public TypeSymbol? GetType(Type type)
     {
-        return _modules
-            .OfType<PEModuleSymbol>()
-            .Select(m => m.GetType(type))
-            .FirstOrDefault();
+        foreach (var module in _modules)
+        {
+            if (module.GetType(type) is { } resolved)
+                return resolved;
+        }
+
+        return null;
     }
 
     public NamedTypeSymbol? GetTypeBySimpleName(string name, int arity)
@@ -120,28 +124,6 @@ internal partial class PEAssemblySymbol : PESymbol, ImportedAssemblySymbol, Refl
         }
 
         return builder.ToImmutable();
-    }
-
-    private NamespaceSymbol? TryGetNamespaceSymbol(string? ns)
-    {
-        if (ns is null)
-            return GlobalNamespace;
-
-        var namespaceParts = ns.Split('.');
-        var currentNamespace = GlobalNamespace;
-
-        foreach (var part in namespaceParts)
-        {
-            var next = currentNamespace.GetMembers()
-                .FirstOrDefault(n => n.Name == part) as NamespaceSymbol;
-
-            if (next is null)
-                return null;
-
-            currentNamespace = next;
-        }
-
-        return currentNamespace;
     }
 
     public Assembly GetAssemblyInfo() => _assembly;

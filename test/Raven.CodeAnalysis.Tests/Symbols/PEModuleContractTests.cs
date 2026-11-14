@@ -1,0 +1,132 @@
+using System.Reflection;
+
+using Raven.CodeAnalysis.Metadata;
+using Raven.CodeAnalysis.Symbols;
+
+namespace Raven.CodeAnalysis.Tests.Symbols;
+
+[Trait("Target", "DotNet")]
+public sealed class PEModuleContractTests
+{
+    [Fact]
+    public void NamespacePathsAreInternedWithinTheModule()
+    {
+        var (_, module) = Create(typeof(string).Assembly);
+        Assert.Same(module.GlobalNamespace, module.GetOrCreateNamespaceSymbol(null));
+        Assert.Same(module.GlobalNamespace, module.GetOrCreateNamespaceSymbol(""));
+        var parent = module.GetOrCreateNamespaceSymbol("Example");
+        var nested = module.GetOrCreateNamespaceSymbol("Example.Nested");
+        Assert.Same(nested, module.GetOrCreateNamespaceSymbol("Example.Nested"));
+        Assert.Same(parent, nested.ContainingNamespace);
+        Assert.Same(module, nested.ContainingModule);
+    }
+
+    [Fact]
+    public void RuntimeAndMetadataLookupShareTypeIdentity()
+    {
+        var (assembly, module) = Create(typeof(string).Assembly);
+        var type = module.GetType(typeof(string));
+        Assert.NotNull(type);
+        Assert.Same(type, module.GetType(typeof(string)));
+        Assert.Same(type, assembly.GetTypeByMetadataName("System.String"));
+        Assert.Same(type, module.ResolveMetadataMember(module.GetOrCreateNamespaceSymbol("System"), "String"));
+    }
+
+    [Theory]
+    [InlineData("System.List<int>")]
+    [InlineData("System.Tuple<int,string>")]
+    [InlineData("System.String, System.Private.CoreLib")]
+    [InlineData("")]
+    public void DisplayNamesAreNotSentToReflection(string name)
+    {
+        var (_, module) = Create(typeof(string).Assembly);
+        Assert.Null(module.ResolveMetadataMember(module.GlobalNamespace, name));
+    }
+
+    [Fact]
+    public void IndirectAssemblyFallbackComesFromProvider()
+    {
+        var (referenced, _) = Create(typeof(string).Assembly);
+        var provider = Provider();
+        var reads = 0;
+        MetadataSymbolFixture.Set(provider, "get_ReferencedAssemblySymbols", new Func<object?[]?, object?>(_ =>
+        {
+            reads++;
+            return new AssemblySymbol[] { referenced };
+        }));
+        var (_, module) = Create(typeof(PEModuleContractTests).Assembly, provider);
+        Assert.Same(referenced.GetType(typeof(string)), module.GetType(typeof(string)));
+        Assert.Equal(1, reads);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PointerAndByRefResolutionBelongToTheProvider(bool pointer)
+    {
+        var provider = Provider();
+        var runtimeType = pointer ? typeof(int).MakePointerType() : typeof(int).MakeByRefType();
+        var result = MetadataSymbolFixture.Named("Resolved", "Fixture.Resolved");
+        var reads = 0;
+        MetadataSymbolFixture.Set(provider, "ResolveType", new Func<object?[]?, object?>(args =>
+        {
+            Assert.Same(runtimeType, args![0]);
+            reads++;
+            return result;
+        }));
+        var (_, module) = Create(typeof(string).Assembly, provider);
+        Assert.Same(result, module.GetType(runtimeType));
+        Assert.Equal(1, reads);
+    }
+
+    [Fact]
+    public void AssemblyModuleReplacementRefreshesGlobalNamespace()
+    {
+        var (assembly, module) = Create(typeof(string).Assembly);
+        Assert.Same(module.GlobalNamespace, assembly.GlobalNamespace);
+        var replacement = new PEModuleSymbol(Provider(), assembly, typeof(string).Module, [], []);
+        assembly.AddModules(null, replacement);
+        Assert.Same(replacement.GlobalNamespace, assembly.GlobalNamespace);
+        Assert.Same(replacement, Assert.Single(assembly.Modules));
+    }
+
+    [Fact]
+    public void AssemblyTypeLookupContinuesAfterAModuleMiss()
+    {
+        var (referenced, _) = Create(typeof(string).Assembly);
+        var (assembly, first) = Create(typeof(PEModuleContractTests).Assembly);
+        var second = new PEModuleSymbol(Provider(), assembly, typeof(PEModuleContractTests).Module, [], [referenced]);
+        assembly.AddModules(first, second);
+        Assert.Null(first.GetType(typeof(string)));
+        Assert.Same(referenced.GetType(typeof(string)), assembly.GetType(typeof(string)));
+    }
+
+    [Fact]
+    public void AssemblyPathIgnoresMissingUpdates()
+    {
+        var assembly = new PEAssemblySymbol(typeof(string).Assembly, [], "first");
+        assembly.SetAssemblyPath(null);
+        assembly.SetAssemblyPath(" ");
+        Assert.Equal("first", assembly.AssemblyPath);
+        assembly.SetAssemblyPath("second");
+        Assert.Equal("second", assembly.AssemblyPath);
+    }
+
+    private static ReflectionModuleTypeProvider Provider()
+    {
+        var provider = MetadataSymbolFixture.Make<ReflectionModuleTypeProvider>(SymbolKind.Module, "Provider");
+        MetadataSymbolFixture.Set(provider, "get_UsesModuleDeclarations", false);
+        MetadataSymbolFixture.Set(provider, "GetMetadataSpecialType", SpecialType.None);
+        MetadataSymbolFixture.Set(provider, "IsSelectedDeclaration", true);
+        MetadataSymbolFixture.Set(provider, "get_ReferencedAssemblySymbols", Array.Empty<AssemblySymbol>());
+        return provider;
+    }
+
+    private static (PEAssemblySymbol Assembly, PEModuleSymbol Module) Create(Assembly runtime, ReflectionModuleTypeProvider? provider = null)
+    {
+        var assembly = new PEAssemblySymbol(runtime, []);
+        var module = new PEModuleSymbol(provider ?? Provider(), assembly, runtime.ManifestModule, [], []);
+        assembly.AddModules(module);
+        return (assembly, module);
+    }
+}

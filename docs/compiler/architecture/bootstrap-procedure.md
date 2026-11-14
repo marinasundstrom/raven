@@ -65,6 +65,11 @@ if let parent: NamedTypeSymbol = current.BaseType {
 Keep retrospective formatting changes in their own commit, separate from
 semantic changes and component ports.
 
+A C# `for` loop whose body changes the induction variable must retain that control
+flow. Use an explicit mutable index and `while` in Raven when necessary; replacing
+it with range iteration can silently stop honoring skips. Cover escaped-character
+scanners and other index-skipping loops with shared behavior tests.
+
 Prefer a `match` statement when one value selects among several actions, and a
 `match` expression when it selects the result. Put a branch-specific condition
 in a `when` guard. Preserve first-match order, fallback behavior and the number

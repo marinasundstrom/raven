@@ -1,5 +1,20 @@
 # Syntactic and semantic stabilization
 
+## Assembly module replacement and lookup fallback (2026-11-14)
+
+Porting the PE assembly/module pair exposed two shared lookup defects. AddModules
+replaced the module array while retaining a cached global namespace from the old
+module set. GetType used Select(...).FirstOrDefault(), so a miss in the first module
+prevented a later module from resolving the type. Focused C# tests reproduce both.
+
+Both implementations now invalidate the composed namespace when installing modules
+and return the first non-null runtime-type result. Shared C# tests check namespace
+identity after replacement (including null module entries) and resolution through
+a subsequent module's references. Cache ownership and initialization/threading
+contracts remain unchanged. These fixes apply to shared CLI import behavior, not
+new neoCLR bridge encodings or evidence of native runtime execution.
+
+
 ## Existing deconstruction locations (2026-11-14)
 
 The named-type importer port exposed tuple assignments to readonly fields failing

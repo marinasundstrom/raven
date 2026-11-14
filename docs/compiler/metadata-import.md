@@ -1,5 +1,24 @@
 # Explicit-only metadata import
 
+## Assembly and module ownership
+
+`ReflectionModuleTypeProvider` combines named-type/namespace services with the
+referenced-assembly view used for indirect lookup. `PEModuleSymbol` no longer reaches
+through the concrete reflection loader into Compilation. The C# and Raven modules
+retain their own type/metadata-name/namespace caches and creation gates; the loader
+supplies target selection and the compilation-wide reference fallback.
+
+Replacing an assembly's modules through AddModules invalidates its composed global
+namespace. Runtime-type lookup tries subsequent modules after a miss instead of
+returning the first null. Null module entries remain supported and are explicitly
+annotated in both sources. This does not introduce concurrent module replacement
+support or move caches outside their current owners.
+
+Friend-assembly access is ported with the assembly owner: weak per-symbol-pair
+caching, metadata-only grant reads and full-public-key matching remain unchanged.
+Missing or unsupported grants do not authorize internal access. These CLI-host
+contracts do not establish native neoCLR metadata support.
+
 ## Named types, arrays and unions
 
 The C# and Raven named-type importers share ReflectionNamedTypeProvider ownership

@@ -11,6 +11,39 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## PE assembly/module ownership and friend access
+
+Port PEAssemblySymbol, PEModuleSymbol and FriendAssemblyAccess. Introduce matching
+ReflectionModuleTypeProvider contracts so module reference fallback uses a supplied
+assembly view rather than concrete ReflectionTypeLoader/Compilation reach-through.
+Retain module-owned type/namespace caches, locking, metadata identity and provider
+selection. Generate both symbol visitor partials through the main Raven project.
+
+Shared tests exposed stale global namespaces after AddModules and runtime-type
+lookup stopping at the first module miss. Both sources now invalidate the composed
+namespace and continue to the first resolved type. Keep nullable module entries
+explicit. Remove unused private namespace/type lookup paths and dead commented
+code; reuse TypeInfo.AsType once during creation and use span equality for key
+bytes without mutating parameters. Record broader repeated identity work for later
+profiling. Friend access retains weak per-pair decisions, metadata-only grant reads,
+qualifier validation and strong-key checks. Its index-skipping scanner remains an
+explicit while loop in Raven; range iteration would change escape handling.
+
+Validation: 84 pre-change baseline cases; both reduced C# lookup failures before
+fixing; 4,111 C# parity cases, 45 emitted Raven component contracts (23 new plus
+22 adjacent named-type contracts), and 107 adjacent metadata/accessibility cases
+pass. Project-generated assembly/module visitor partials match the tested component.
+The first component harness generation omitted existing visitor partials; regenerating
+the full component set resolved those TypeLoadExceptions. The required build with
+SKIP_RAVEN_DOCS=1 and final formatting/diff checks pass. The build reports existing
+MapEntry initialization warnings on both modern .NET frameworks, with zero errors.
+Evidence: artifacts/compiler-port/pe-module and
+/tmp/raven-pe-module-*. No RavenDoc generation; modern .NET execution only.
+
+Next: ReflectionTypeLoader and its remaining dependencies. Audit its and the module's
+simple-assembly-name metadata cache keys against full assembly identity matching
+before adding further caching; reduce same-name/different-version cases first.
+
 ## Imported named types, arrays and unions
 
 Port PENamedTypeSymbol and its array, extension-receiver and closed-hierarchy

@@ -13,14 +13,14 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
     readonly ConcurrentDictionary<string, NamedTypeSymbol> _resolvedMetadataTypes = new(StringComparer.Ordinal);
     readonly ConcurrentDictionary<string, NamespaceSymbol> _namespaceSymbolByMetadataName = new(StringComparer.Ordinal);
     private readonly object _typeCreationGate = new();
-    private readonly ReflectionTypeLoader _reflectionTypeLoader;
+    private readonly ReflectionModuleTypeProvider _reflectionTypeLoader;
     private readonly PEAssemblySymbol _assembly;
     private readonly Module _module;
     private NamespaceSymbol? _globalNamespace;
     private readonly object _globalNamespaceGate = new();
 
     public PEModuleSymbol(
-        ReflectionTypeLoader reflectionTypeLoader,
+        ReflectionModuleTypeProvider reflectionTypeLoader,
         PEAssemblySymbol assembly,
         Module module,
         Location[] locations,
@@ -87,7 +87,7 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
         // metadata references even when MetadataLoadContext could not wire them into this
         // module's direct reference set, so fall back to the compilation-wide references too.
         return ResolveFromAssemblySymbols(ReferencedAssemblySymbols, type)
-            ?? ResolveFromAssemblySymbols(_reflectionTypeLoader.Compilation.ReferencedAssemblySymbols, type);
+            ?? ResolveFromAssemblySymbols(_reflectionTypeLoader.ReferencedAssemblySymbols, type);
     }
 
     private static TypeSymbol? ResolveFromAssemblySymbols(IEnumerable<AssemblySymbol> assemblySymbols, Type type)
@@ -132,62 +132,7 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
     }
 
     private static bool PublicKeyTokensEqual(byte[]? left, byte[]? right)
-    {
-        left ??= [];
-        right ??= [];
-
-        if (left.Length != right.Length)
-            return false;
-
-        for (var i = 0; i < left.Length; i++)
-        {
-            if (left[i] != right[i])
-                return false;
-        }
-
-        return true;
-    }
-
-    private TypeSymbol? FindType(NamespaceSymbol namespaceSymbol, Type type)
-    {
-        if (type.IsNested)
-        {
-            // Nested types are not namespace members; they are members of their declaring type.
-            return GetOrCreateTypeSymbol(type);
-        }
-
-        var parts = (type.FullName ?? type.Name).Split('.'); // "System.Collections.Generic.List`1" → [System, Collections, Generic, List`1]
-        int index = 0;
-        NamespaceSymbol currentNamespace = namespaceSymbol;
-
-        // Walk namespaces
-        while (index < parts.Length - 1)
-        {
-            var nsPart = parts[index++];
-            var nextNamespace = currentNamespace.GetMembers(nsPart)
-                .OfType<NamespaceSymbol>()
-                .FirstOrDefault();
-            if (nextNamespace is null)
-                return null;
-
-            currentNamespace = nextNamespace;
-        }
-
-        // Final part is the type name
-        var typeName = parts[^1];
-
-        var t = currentNamespace.GetMembers(typeName)
-                               .OfType<PENamedTypeSymbol>()
-                               .Where(x => string.Equals(
-                                   BuildMetadataIdentity(x.GetTypeInfo().AsType()),
-                                   BuildMetadataIdentity(type),
-                                   StringComparison.Ordinal))
-                               .FirstOrDefault();
-
-        if (t is not null) return t;
-
-        return ResolveMetadataMember(GlobalNamespace, type.FullName ?? type.Name) as TypeSymbol;
-    }
+        => (left ?? []).AsSpan().SequenceEqual(right ?? []);
 
     // Metadata type names never contain generic argument lists ("<...>") or commas.
     // Commas are interpreted by the runtime as assembly-qualified name separators.
@@ -271,32 +216,6 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
     public ImmutableArray<Type> GetExtensionMethodContainersInNamespace(string namespaceMetadataName, string methodName)
         => PEMetadataAssemblyState.GetExtensionMethodContainers(_assembly.GetAssemblyInfo(), namespaceMetadataName, methodName);
 
-    /*
-        private TypeSymbol GetOrCreateTypeSymbol(Type type)
-        {
-            if (_typeSymbolTypeInfoMapping.TryGetValue(type, out var existing))
-                return existing;
-
-            // Nested types must be created under their declaring type, not under the namespace.
-            if (type.IsNested && type.DeclaringType is not null)
-            {
-                var declaring = GetType(type.DeclaringType) as NamedTypeSymbol;
-                if (declaring is null)
-                    return compilation.GetTypeByMetadataName(type.FullName ?? type.Name) ?? compilation.ErrorTypeSymbol;
-
-                // Ensure the declaring type has had a chance to load its members so the nested container is stable.
-                _ = declaring.GetMembers();
-
-                var containingNamespace = declaring.ContainingNamespace;
-                return CreateMetadataTypeSymbol(type.GetTypeInfo(), containingNamespace, declaring, declaring);
-            }
-
-            // Top-level type: create under its namespace.
-            var ns = GetOrCreateNamespaceSymbol(type.Namespace);
-            return CreateMetadataTypeSymbol(type.GetTypeInfo(), ns, containingType: null, containingSymbol: ns);
-        }
-        */
-
     private TypeSymbol GetOrCreateTypeSymbol(Type type)
     {
         if (_typeSymbolTypeInfoMapping.TryGetValue(type, out var existing))
@@ -335,36 +254,23 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
         NamedTypeSymbol? containingType,
         Symbol containingSymbol)
     {
-        if (_typeSymbolTypeInfoMapping.TryGetValue(typeInfo.AsType(), out var existingSymbol))
+        var runtimeType = typeInfo.AsType();
+        if (_typeSymbolTypeInfoMapping.TryGetValue(runtimeType, out var existingSymbol))
             return (PENamedTypeSymbol)existingSymbol;
 
         lock (_typeCreationGate)
         {
-            if (_typeSymbolTypeInfoMapping.TryGetValue(typeInfo.AsType(), out existingSymbol))
-                return (PENamedTypeSymbol)existingSymbol;
+            if (_typeSymbolTypeInfoMapping.TryGetValue(runtimeType, out var cachedSymbol))
+                return (PENamedTypeSymbol)cachedSymbol;
 
-            PENamedTypeSymbol typeSymbol;
-
-            if (typeInfo.IsArray)
-            {
-                typeSymbol = new PEArrayTypeSymbol(
-                    _reflectionTypeLoader,
-                    typeInfo, containingSymbol, containingType, containingNamespace,
+            PENamedTypeSymbol typeSymbol = typeInfo.IsArray
+                ? new PEArrayTypeSymbol(_reflectionTypeLoader, typeInfo, containingSymbol, containingType, containingNamespace,
+                    [new MetadataLocation(containingNamespace.ContainingModule!)])
+                : PENamedTypeSymbol.Create(_reflectionTypeLoader, typeInfo, containingSymbol, containingType, containingNamespace,
                     [new MetadataLocation(containingNamespace.ContainingModule!)]);
-            }
-            else
-            {
-                typeSymbol = PENamedTypeSymbol.Create(
-                    _reflectionTypeLoader,
-                    typeInfo,
-                    containingSymbol,
-                    containingType,
-                    containingNamespace,
-                    [new MetadataLocation(containingNamespace.ContainingModule!)]);
-            }
 
-            _typeSymbolTypeInfoMapping[typeInfo.AsType()] = typeSymbol;
-            _metadataIdentityTypeMapping[BuildMetadataIdentity(typeInfo.AsType())] = typeSymbol;
+            _typeSymbolTypeInfoMapping[runtimeType] = typeSymbol;
+            _metadataIdentityTypeMapping[BuildMetadataIdentity(runtimeType)] = typeSymbol;
 
             return typeSymbol;
         }
