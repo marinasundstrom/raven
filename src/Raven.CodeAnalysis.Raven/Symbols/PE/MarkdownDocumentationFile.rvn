@@ -1,0 +1,146 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.IO.*
+import System.Linq.*
+import System.Text.Json.*
+import Raven.CodeAnalysis.Documentation.*
+
+internal class MarkdownDocumentationFile {
+    private readonly field _symbolsRootPaths: ImmutableArray<string>
+
+    private readonly field _cache: ConcurrentDictionary<string, DocumentationComment?> = ConcurrentDictionary<string, DocumentationComment?>(StringComparer.Ordinal)
+
+    private init(symbolsRootPaths: ImmutableArray<string>) {
+        _symbolsRootPaths = symbolsRootPaths
+    }
+
+    static func TryLoad(assemblyPath: string) -> MarkdownDocumentationFile? {
+        let directory: string = Path.GetDirectoryName(assemblyPath) else {
+            return null
+        }
+        let assemblyName: string = Path.GetFileNameWithoutExtension(assemblyPath) else {
+            return null
+        }
+        if string.IsNullOrWhiteSpace(directory) || string.IsNullOrWhiteSpace(assemblyName) {
+            return null
+        }
+        let docsRoot = Path.Combine(directory, "${assemblyName}.docs")
+        let manifestPath = Path.Combine(docsRoot, "manifest.json")
+        if !File.Exists(manifestPath) {
+            return null
+        }
+        try {
+            use stream = File.OpenRead(manifestPath)
+            use document = JsonDocument.Parse(stream)
+            let root = document.RootElement
+            if root.ValueKind != JsonValueKind.Object {
+                return null
+            }
+            let formatVersion = (if root.TryGetProperty("formatVersion", out let formatVersionElement) && formatVersionElement.ValueKind == JsonValueKind.Number {
+                formatVersionElement.GetInt32()
+            } else {
+                1
+            })
+            if formatVersion != 1 {
+                return null
+            }
+            let symbolsPath = (if root.TryGetProperty("symbolsPath", out let symbolsPathElement) && symbolsPathElement.ValueKind == JsonValueKind.String {
+                symbolsPathElement.GetString()
+            } else {
+                "symbols"
+            })
+            let path: string = symbolsPath else {
+                return null
+            }
+            if string.IsNullOrWhiteSpace(path) {
+                return null
+            }
+            let localeRoots = ResolveLocaleRoots(root, docsRoot, path)
+            if localeRoots.IsDefaultOrEmpty {
+                return null
+            }
+            return MarkdownDocumentationFile(localeRoots)
+        } catch {
+            return null
+        }
+    }
+
+    func TryGetMember(memberId: string, [NotNullWhen(true)] out comment: DocumentationComment?) -> bool {
+        comment = _cache.GetOrAdd(memberId, CreateDocumentationComment)
+        return comment is not null
+    }
+
+    private func CreateDocumentationComment(memberId: string) -> DocumentationComment? {
+        for path in GetSymbolPaths(memberId) {
+            if !File.Exists(path) {
+                continue
+            }
+            try {
+                let content = File.ReadAllText(path)
+                if string.IsNullOrWhiteSpace(content) {
+                    continue
+                }
+                let parsed = MarkdownDocumentationFrontMatter.Parse(content)
+                if parsed.FrontMatter.TryGetValue("xref", out let xref) && !string.Equals(xref, memberId, StringComparison.Ordinal) {
+                    continue
+                }
+                return DocumentationComment.Create(DocumentationFormat.Markdown, parsed.Body, rawText: content)
+            } catch {
+                continue
+            }
+        }
+        return null
+    }
+
+    private func GetSymbolPaths(memberId: string) -> IEnumerable<string> {
+        if memberId.Length < 3 || memberId[1] != ':' {
+            return []
+        }
+        let category = memberId[0].ToString()
+        let encoded = DocumentationCommentIdBuilder.GetMarkdownPathHash(memberId) + ".md"
+        return _symbolsRootPaths.Select(func(root) => Path.Combine(root, category, encoded))
+    }
+
+    private static func ResolveLocaleRoots(root: JsonElement, docsRoot: string, symbolsPath: string) -> ImmutableArray<string> {
+        let availableLocales = HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        if root.TryGetProperty("locales", out let localesElement) && localesElement.ValueKind == JsonValueKind.Array {
+            for locale in localesElement.EnumerateArray() {
+                if locale.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(locale.GetString()) {
+                    availableLocales.Add(locale.GetString()!)
+                }
+            }
+        }
+        if availableLocales.Count == 0 {
+            return [ Path.Combine(docsRoot, symbolsPath) ]
+        }
+        let defaultLocale = (if root.TryGetProperty("defaultLocale", out let defaultLocaleElement) && defaultLocaleElement.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(defaultLocaleElement.GetString()) {
+            defaultLocaleElement.GetString()!
+        } else {
+            "invariant"
+        })
+        let orderedLocales = List<string>()
+        var currentCulture = System.Globalization.CultureInfo.CurrentUICulture
+        while !string.IsNullOrWhiteSpace(currentCulture.Name) {
+            orderedLocales.Add(currentCulture.Name)
+            currentCulture = currentCulture.Parent
+        }
+        orderedLocales.Add(defaultLocale)
+        if !string.Equals(defaultLocale, "invariant", StringComparison.OrdinalIgnoreCase) {
+            orderedLocales.Add("invariant")
+        }
+        let builder = ImmutableArray.CreateBuilder<string>()
+        let seen = HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        for locale in orderedLocales {
+            if !availableLocales.Contains(locale) || !seen.Add(locale) {
+                continue
+            }
+            builder.Add(Path.Combine(docsRoot, locale, symbolsPath))
+        }
+        return builder.ToImmutable()
+    }
+}

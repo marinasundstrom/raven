@@ -1,0 +1,61 @@
+namespace Raven.CodeAnalysis.Documentation
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+internal static class MarkdownDocumentationFrontMatter {
+    static func Write(markdownBody: string, params entries: (Key: string, Value: string)[]) -> string {
+        let lines = List<string>() { "---" }
+        for let (key, value) in entries {
+            if string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(value) {
+                continue
+            }
+            lines.Add("${key}: ${value}")
+        }
+        lines.Add("---")
+        lines.Add(string.Empty)
+        lines.Add(markdownBody)
+        return string.Join(Environment.NewLine, lines)
+    }
+
+    static func Parse(content: string) -> ParsedMarkdownDocument {
+        if string.IsNullOrEmpty(content) || !content.StartsWith("---", StringComparison.Ordinal) {
+            return ParsedMarkdownDocument(content, ImmutableDictionary<string, string>.Empty)
+        }
+        let normalized = content.Replace("\r\n", "\n", StringComparison.Ordinal)
+        if !normalized.StartsWith("---\n", StringComparison.Ordinal) {
+            return ParsedMarkdownDocument(content, ImmutableDictionary<string, string>.Empty)
+        }
+        let endMarker = normalized.IndexOf("\n---\n", 3, StringComparison.Ordinal)
+        if endMarker < 0 {
+            return ParsedMarkdownDocument(content, ImmutableDictionary<string, string>.Empty)
+        }
+        let frontMatterBlock = (if endMarker == 3 {
+            string.Empty
+        } else {
+            normalized.Substring(4, endMarker - 4)
+        })
+        let body = normalized[(endMarker + 5)..]
+        let builder = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.OrdinalIgnoreCase)
+        for rawLine in frontMatterBlock.Split('\n') {
+            let line = rawLine.Trim()
+            if line.Length == 0 || line.StartsWith('#') {
+                continue
+            }
+            let separator = line.IndexOf(':')
+            if separator <= 0 || separator == line.Length - 1 {
+                continue
+            }
+            let key = line[..separator].Trim()
+            let value = line[(separator + 1)..].Trim()
+            if key.Length == 0 || value.Length == 0 {
+                continue
+            }
+            builder[key] = value
+        }
+        return ParsedMarkdownDocument(body, builder.ToImmutable())
+    }
+
+    internal readonly record struct ParsedMarkdownDocument(Body: string, FrontMatter: ImmutableDictionary<string, string>)
+}

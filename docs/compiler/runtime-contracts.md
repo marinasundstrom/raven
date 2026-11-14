@@ -1,5 +1,18 @@
 # Runtime Contracts
 
+## Markdown sidecar loading and fallback (2026-11-14)
+
+The C# and Raven readers share manifest interpretation, culture-parent-default-
+invariant locale priority, ordinal xref validation and per-reader comment caching.
+Manifest streams and JsonDocument instances are disposed before returning a reader.
+The documentation set prefers matching Markdown and otherwise reads XML. Failed
+Markdown lookup explicitly returns a nullable comment with NotNullWhen(true),
+without changing Raven's conditional-nullability rules. Filename hashes remain
+lowercase SHA-256 over UTF-8 documentation IDs without their category prefix;
+category directories distinguish otherwise identical IDs. Empty front matter now
+round-trips through the compiler writer/parser. File I/O, culture, JSON and hashing
+remain host API dependencies; validation is modern .NET, not native neoCLR.
+
 ## External XML documentation components (2026-11-14)
 
 FrameworkXmlDocumentationFile and XmlDocumentationMarkdownFormatter now have

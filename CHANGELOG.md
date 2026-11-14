@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port Markdown sidecar loading, locale fallback, front matter and filename hashing
+  to Raven. Fix empty front-matter blocks remaining in rendered body text after a
+  compiler writer/parser round trip, in both implementations.
+
 - Port XML documentation sidecar reading and Markdown formatting to Raven, with
   shared coverage for lookup, malformed inputs and rendering. Annotate failed
   member lookups as nullable while preserving the existing fallback behavior.

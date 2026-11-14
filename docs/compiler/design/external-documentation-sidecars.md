@@ -182,6 +182,8 @@ Current supported field:
 Rules:
 
 - Front matter must appear at the top of the file, delimited by `---` lines.
+- An empty front-matter block is valid and is stripped just like a nonempty block;
+  body whitespace after the closing delimiter is preserved.
 - The loader strips front matter before creating the Markdown
   `DocumentationComment`.
 - If `xref` is present and does not match the requested symbol, the Markdown

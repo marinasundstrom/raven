@@ -6,7 +6,7 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis.Documentation;
 
-internal static class DocumentationCommentIdBuilder
+internal static partial class DocumentationCommentIdBuilder
 {
     public static bool TryGetMemberId(Symbol symbol, out string memberId)
     {
@@ -253,9 +253,6 @@ internal static class DocumentationCommentIdBuilder
 
         return $"E:{GetTypeName(declaringType)}.{@event.Name.Replace('.', '#')}";
     }
-
-    internal static string GetMarkdownPathHash(string memberId)
-        => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(memberId[2..]))).ToLowerInvariant();
 
     private static string GetMetadataName(Symbol symbol)
         => symbol.MetadataName ?? symbol.Name ?? string.Empty;

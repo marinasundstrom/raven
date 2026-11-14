@@ -11,6 +11,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Markdown sidecars, front matter and documentation fallback
+
+Port MarkdownDocumentationFile, ExternalDocumentationSet,
+MarkdownDocumentationFrontMatter (including its readonly parsed-document record)
+and the filename-hash portion of DocumentationCommentIdBuilder. Split the C#
+reader/set and hash helper into corresponding files; leave PE identity lookup and
+cache invalidation in the remaining provider. Both implementations preserve
+Markdown-first/XML fallback, ordinal xref checks, culture/parent/default/invariant
+locale ordering, comment caching and manifest stream/JSON disposal.
+
+A regression failed before the fix: Write with no metadata entries produced an
+empty front-matter block that Parse retained as body text. Search from the opening
+line's newline and handle the empty block explicitly in both sources. Missing
+Markdown member lookup now carries nullable output and NotNullWhen(true); Raven
+consumers continue to capture values explicitly under its existing null rules.
+
+Validation: 58-test baseline; compiler build; 3,620 C# parity cases; 19 shared
+contracts against emitted Raven; 77 adjacent documentation/metadata cases. Tests
+include the failed-before round trip, malformed headers/manifests, a fixed SHA-256
+vector, locale precedence, cached identity, exclusive manifest reopening after
+load, xref rejection and XML fallback. Evidence: `artifacts/compiler-port/markdown-docs`.
+Modern .NET only; no native execution, generator changes or RavenDoc generation.
+Integration 5403077b7 remains live on its immutable earlier snapshot. Next: the
+external-provider cache and its PE identity/assembly-location boundary.
+
 ## XML documentation reader and formatter
 
 Split FrameworkXmlDocumentationFile and XmlDocumentationMarkdownFormatter out of

@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Empty Markdown front matter (2026-11-14)
+
+The sidecar writer emitted a valid empty metadata block when no entries survived,
+but the parser began searching one character past its closing marker. A shared
+round-trip regression failed with the delimiters still in the body. Search from
+the opening newline and accept an empty metadata block in both C# and Raven.
+Body whitespace, malformed-header fallback and case-insensitive metadata keys are
+preserved. Nineteen shared sidecar contracts pass against both implementations.
+
 ## Structural Function getter identity (2026-11-14)
 
 Shared contracts for named and structural owners failed because the synthesized
