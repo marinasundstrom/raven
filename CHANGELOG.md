@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port external documentation file writing and rendering to Raven behind explicit
+  entry inputs, preserving Markdown sidecar schema and XML rendering behavior.
+
 - Allow a final variadic parameter after optional parameters, matching C# parameter
   ordering while preserving the restriction on ordinary required parameters.
 

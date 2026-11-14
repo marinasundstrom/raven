@@ -1,5 +1,19 @@
 # Runtime Contracts
 
+## External documentation output boundary (2026-11-14)
+
+ExternalDocumentationEmitter now has C# and Raven output cores accepting an assembly
+name, output path and documentation entries. The C# Compilation partial retains
+symbol discovery, target identity, Markdown filtering and per-compilation lazy
+caches; its Raven counterpart remains outstanding. Writer tests use actual temporary
+files and parse emitted JSON/XML, without invoking RavenDoc.
+
+The named manifest model serializes the same camel-case JSON schema. Its locale
+array is derived from the default locale, so record equality compares scalar
+content and callers cannot mutate stored locale state. File APIs, JSON and XML
+are modern .NET host dependencies for now, not neoCLR-only language policies.
+Native hosting will require equivalent APIs; native execution is not claimed.
+
 ## Optional-before-params validation (2026-11-14)
 
 Shared parameter validation admits a final variadic parameter after optional

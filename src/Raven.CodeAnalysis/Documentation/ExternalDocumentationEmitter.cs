@@ -1,36 +1,18 @@
-using System.Collections.Immutable;
-using System.Runtime.CompilerServices;
 using System.Security;
 using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
 
-using Raven.CodeAnalysis.Symbols;
-using Raven.CodeAnalysis.Syntax;
-
 namespace Raven.CodeAnalysis.Documentation;
 
-internal static class ExternalDocumentationEmitter
+internal static partial class ExternalDocumentationEmitter
 {
     private const string InvariantLocale = "invariant";
     private const string SymbolsPath = "symbols";
-    private static readonly ConditionalWeakTable<Compilation, DocumentationEntryCache> s_entryCache = new();
 
-    public static string WriteDocumentation(
-        Compilation compilation,
-        DocumentationFormat format,
-        string outputPath,
-        bool includeMarkdownWhenEmittingXml = true)
-    {
-        return format == DocumentationFormat.Markdown
-            ? WriteMarkdownDocumentation(compilation, outputPath)
-            : WriteXmlDocumentation(compilation, outputPath, includeMarkdownWhenEmittingXml);
-    }
-
-    public static string WriteMarkdownDocumentation(Compilation compilation, string outputPath)
+    public static string WriteMarkdownDocumentation(string assemblyName, string outputPath, IEnumerable<DocumentationEmissionEntry> entries)
     {
         var docsRoot = NormalizeMarkdownOutputPath(outputPath);
-        var entries = GetEntries(compilation, includeMarkdown: true);
 
         if (Directory.Exists(docsRoot))
             Directory.Delete(docsRoot, recursive: true);
@@ -50,46 +32,36 @@ internal static class ExternalDocumentationEmitter
             File.WriteAllText(filePath, markdown);
         }
 
-        var manifest = new
-        {
-            formatVersion = 1,
-            assemblyName = compilation.AssemblyName,
-            documentationFormat = "markdown",
-            idFormat = "doc-comment-id",
-            defaultLocale = InvariantLocale,
-            locales = new[] { InvariantLocale },
-            symbolsPath = SymbolsPath
-        };
+        var manifest = new DocumentationManifest(1, assemblyName, "markdown", "doc-comment-id",
+            InvariantLocale, SymbolsPath);
 
         File.WriteAllText(
             Path.Combine(docsRoot, "manifest.json"),
-            JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }));
+            JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
 
         return docsRoot;
     }
 
-    public static string WriteXmlDocumentation(Compilation compilation, string outputPath, bool includeMarkdownWhenEmittingXml = true)
+    public static string WriteXmlDocumentation(string assemblyName, string outputPath, IEnumerable<DocumentationEmissionEntry> entries)
     {
         var xmlPath = NormalizeXmlOutputPath(outputPath);
         var directory = Path.GetDirectoryName(xmlPath);
-        if (!string.IsNullOrEmpty(directory))
-            Directory.CreateDirectory(directory);
+        if (directory is string directoryPath && directoryPath.Length > 0)
+            Directory.CreateDirectory(directoryPath);
 
-        var entries = GetEntries(compilation, includeMarkdownWhenEmittingXml)
-            .OrderBy(static entry => entry.MemberId, StringComparer.Ordinal)
-            .ToList();
+        var orderedEntries = entries.OrderBy(static entry => entry.MemberId, StringComparer.Ordinal).ToList();
 
         var builder = new StringBuilder();
         builder.AppendLine("<?xml version=\"1.0\"?>");
         builder.AppendLine("<doc>");
         builder.AppendLine("  <assembly>");
         builder.Append("    <name>");
-        builder.Append(SecurityElement.Escape(compilation.AssemblyName));
+        builder.Append(SecurityElement.Escape(assemblyName));
         builder.AppendLine("</name>");
         builder.AppendLine("  </assembly>");
         builder.AppendLine("  <members>");
 
-        foreach (var entry in entries)
+        foreach (var entry in orderedEntries)
         {
             builder.Append("    <member name=\"");
             builder.Append(SecurityElement.Escape(entry.MemberId));
@@ -105,109 +77,6 @@ internal static class ExternalDocumentationEmitter
         return xmlPath;
     }
 
-    private static IEnumerable<DocumentationEntry> Collect(Compilation compilation, bool includeMarkdown = true)
-    {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var symbol in EnumerateDocumentableSymbols(compilation.GetSourceGlobalNamespace()))
-        {
-            if (TryCreateEntry(symbol, includeMarkdown, seen, out var entry))
-                yield return entry;
-        }
-
-        foreach (var tree in compilation.MacroSyntaxTrees)
-        {
-            var semanticModel = compilation.GetSemanticModel(tree);
-            foreach (var declaration in tree.GetRoot().DescendantNodesAndSelf().OfType<MacroDeclarationSyntax>())
-            {
-                if (semanticModel.GetDeclaredSymbol(declaration) is { } symbol &&
-                    TryCreateEntry(symbol, includeMarkdown, seen, out var entry))
-                {
-                    yield return entry;
-                }
-            }
-        }
-    }
-
-    private static ImmutableArray<DocumentationEntry> GetEntries(Compilation compilation, bool includeMarkdown)
-    {
-        var cache = s_entryCache.GetValue(compilation, static compilation => new DocumentationEntryCache(compilation));
-        return includeMarkdown ? cache.WithMarkdown.Value : cache.WithoutMarkdown.Value;
-    }
-
-    private static bool TryCreateEntry(
-        Symbol symbol,
-        bool includeMarkdown,
-        HashSet<string> seen,
-        out DocumentationEntry entry)
-    {
-        entry = default;
-
-        if (symbol.IsImplicitlyDeclared)
-            return false;
-
-        var comment = symbol.GetDocumentationComment();
-        if (comment is null || string.IsNullOrWhiteSpace(comment.Content))
-            return false;
-
-        if (!includeMarkdown &&
-            comment.Format == DocumentationFormat.Markdown &&
-            !LooksLikeXmlDocumentation(comment.Content))
-        {
-            return false;
-        }
-
-        if (!DocumentationCommentIdBuilder.TryGetMemberId(symbol, out var memberId))
-            return false;
-
-        if (!seen.Add(memberId))
-            return false;
-
-        entry = new DocumentationEntry(memberId, comment);
-        return true;
-    }
-
-    private static IEnumerable<Symbol> EnumerateDocumentableSymbols(NamespaceSymbol namespaceSymbol)
-    {
-        foreach (var member in namespaceSymbol.GetMembers())
-        {
-            switch (member)
-            {
-                case NamespaceSymbol nestedNamespace:
-                    yield return nestedNamespace;
-                    foreach (var nested in EnumerateDocumentableSymbols(nestedNamespace))
-                        yield return nested;
-                    break;
-                case NamedTypeSymbol namedType:
-                    foreach (var nested in EnumerateDocumentableSymbols(namedType))
-                        yield return nested;
-                    break;
-            }
-        }
-    }
-
-    private static IEnumerable<Symbol> EnumerateDocumentableSymbols(NamedTypeSymbol typeSymbol)
-    {
-        yield return typeSymbol;
-
-        foreach (var member in typeSymbol.GetMembers())
-        {
-            if (member is NamedTypeSymbol nestedType)
-            {
-                foreach (var nested in EnumerateDocumentableSymbols(nestedType))
-                    yield return nested;
-                continue;
-            }
-
-            if (member is MethodSymbol { AssociatedSymbol: not null })
-                continue;
-
-            if (member is not MethodSymbol and not PropertySymbol and not FieldSymbol and not EventSymbol)
-                continue;
-
-            yield return member;
-        }
-    }
-
     private static void AppendXmlMemberBody(StringBuilder builder, DocumentationComment comment)
     {
         var body = comment.Content.Trim();
@@ -217,9 +86,9 @@ internal static class ExternalDocumentationEmitter
             return;
         }
 
-        if (comment.Format == DocumentationFormat.Xml && TryNormalizeXmlFragment(body, out var fragment))
+        if (comment.Format == DocumentationFormat.Xml && TryNormalizeXmlFragment(body, out var fragment) && fragment is string normalizedFragment)
         {
-            foreach (var line in fragment!.Split(Environment.NewLine))
+            foreach (var line in normalizedFragment.Split(Environment.NewLine))
             {
                 builder.Append("      ");
                 builder.AppendLine(line);
@@ -290,7 +159,7 @@ internal static class ExternalDocumentationEmitter
         params (string Name, string? Value)[] attributes)
     {
         var hasAnyAttributes = attributes.Any(static attribute => !string.IsNullOrWhiteSpace(attribute.Name) && !string.IsNullOrWhiteSpace(attribute.Value));
-        var normalizedContent = string.IsNullOrWhiteSpace(content) ? null : content.Trim();
+        var normalizedContent = content is string text && !string.IsNullOrWhiteSpace(text) ? text.Trim() : null;
 
         if (normalizedContent is null && !hasAnyAttributes)
             return;
@@ -341,14 +210,6 @@ internal static class ExternalDocumentationEmitter
         }
     }
 
-    private static bool LooksLikeXmlDocumentation(string content)
-    {
-        if (string.IsNullOrWhiteSpace(content))
-            return false;
-
-        return content.TrimStart().StartsWith("<", StringComparison.Ordinal);
-    }
-
     private static string NormalizeMarkdownOutputPath(string outputPath)
     {
         if (string.IsNullOrWhiteSpace(outputPath))
@@ -372,22 +233,4 @@ internal static class ExternalDocumentationEmitter
             : outputPath + ".xml";
     }
 
-    private sealed record DocumentationEntry(string MemberId, DocumentationComment Comment);
-
-    private sealed class DocumentationEntryCache
-    {
-        public DocumentationEntryCache(Compilation compilation)
-        {
-            WithMarkdown = new Lazy<ImmutableArray<DocumentationEntry>>(
-                () => Collect(compilation, includeMarkdown: true).ToImmutableArray(),
-                LazyThreadSafetyMode.ExecutionAndPublication);
-            WithoutMarkdown = new Lazy<ImmutableArray<DocumentationEntry>>(
-                () => Collect(compilation, includeMarkdown: false).ToImmutableArray(),
-                LazyThreadSafetyMode.ExecutionAndPublication);
-        }
-
-        public Lazy<ImmutableArray<DocumentationEntry>> WithMarkdown { get; }
-
-        public Lazy<ImmutableArray<DocumentationEntry>> WithoutMarkdown { get; }
-    }
 }

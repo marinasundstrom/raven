@@ -11,6 +11,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## External documentation output core
+
+Port ExternalDocumentationEmitter's complete file-writing and rendering core:
+Markdown directory replacement, hashed member files, manifest serialization, XML
+member ordering, fragment normalization, escaping and Markdown section conversion.
+The matching C# partial accepts assembly name and pre-collected entries. Move
+Compilation-owned collection, filtering, identity and lazy caching into a C#
+partial; its Raven port remains outstanding with the host dependencies.
+
+Replace the anonymous manifest with matching named record models and retain the
+camel-case JSON schema. Derive its one-locale array from the default locale so
+record value equality has no array-storage dependency. Retain the entry record's
+value semantics. Raven explicitly unwraps Path.ChangeExtension's nullable metadata
+return after validating the non-null input; no metadata conditional-null flow is
+assumed. Porting also exposed optional-before-params validation, fixed separately
+in 3b2e24227 with runtime and metadata regressions.
+
+Validation: 33-case baseline; compiler builds; 3,707 C# parity cases; eight shared
+file-output/value contracts against emitted Raven; 41 adjacent documentation cases,
+including compilation adapters and metadata sidecar consumption. Formatting and
+diff checks pass. Evidence: `artifacts/compiler-port/doc-emitter/logs`. Modern .NET
+only; no native neoCLR execution or RavenDoc generation. Integration a47e746a5 is
+still compiling its earlier snapshot. Next: compilation-independent symbol entry
+collection, leaving only explicit compilation/semantic-model adapters outstanding.
+
 ## Documentation-comment validation core
 
 Port DocumentationCommentValidator's syntax traversal, attachment tracking, XML

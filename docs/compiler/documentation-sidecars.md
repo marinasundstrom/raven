@@ -68,3 +68,14 @@ The compiler-symbol partial is also ported and tested with the reflection partia
 It preserves source and constructed extension owners, nullable-reference signature
 erasure and recovered-symbol behavior. Target-specific tests distinguish .NET
 carrier ownership from neoCLR namespace ownership; both run on the .NET host.
+
+
+## Ported output writer
+
+The C# and Raven writer cores accept pre-collected documentation entries. Markdown
+output replaces the destination directory, retains hashed member paths and emits
+the version-1 manifest with its existing camel-case field names. XML output orders
+member IDs ordinally, escapes names, normalizes valid XML fragments and converts
+Markdown sections into XML documentation elements. Invalid XML content falls back
+to escaped summary text. Compilation-owned collection and filtering remain a
+separate C# partial pending the host port. These writer tests do not run RavenDoc.

@@ -1,0 +1,193 @@
+namespace Raven.CodeAnalysis.Documentation
+
+import System.*
+import System.Collections.Generic.*
+import System.IO.*
+import System.Linq.*
+import System.Security.*
+import System.Text.*
+import System.Text.Json.*
+import System.Xml.Linq.*
+
+internal static partial class ExternalDocumentationEmitter {
+    private const InvariantLocale: string = "invariant"
+
+    private const SymbolsPath: string = "symbols"
+
+    static func WriteMarkdownDocumentation(assemblyName: string, outputPath: string, entries: IEnumerable<DocumentationEmissionEntry>) -> string {
+        let docsRoot = NormalizeMarkdownOutputPath(outputPath)
+        if Directory.Exists(docsRoot) {
+            Directory.Delete(docsRoot, recursive: true)
+        }
+        Directory.CreateDirectory(docsRoot)
+        let symbolsRoot = Path.Combine(docsRoot, InvariantLocale, SymbolsPath)
+        Directory.CreateDirectory(symbolsRoot)
+        for entry in entries {
+            let memberDirectory = Path.Combine(symbolsRoot, entry.MemberId[0].ToString())
+            Directory.CreateDirectory(memberDirectory)
+            let filePath = Path.Combine(memberDirectory, DocumentationCommentIdBuilder.GetMarkdownPathHash(entry.MemberId) + ".md")
+            let markdown = MarkdownDocumentationFrontMatter.Write(entry.Comment.Content, ("xref", entry.MemberId))
+            File.WriteAllText(filePath, markdown)
+        }
+        let manifest = DocumentationManifest(1, assemblyName, "markdown", "doc-comment-id", InvariantLocale, SymbolsPath)
+        File.WriteAllText(Path.Combine(docsRoot, "manifest.json"), JsonSerializer.Serialize(manifest, JsonSerializerOptions() {
+            WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        }))
+        return docsRoot
+    }
+
+    static func WriteXmlDocumentation(assemblyName: string, outputPath: string, entries: IEnumerable<DocumentationEmissionEntry>) -> string {
+        let xmlPath = NormalizeXmlOutputPath(outputPath)
+        let directory = Path.GetDirectoryName(xmlPath)
+        if let directoryPath: string = directory {
+            if directoryPath.Length > 0 {
+                Directory.CreateDirectory(directoryPath)
+            }
+        }
+        let orderedEntries = entries.OrderBy(func(entry) => entry.MemberId, StringComparer.Ordinal).ToList()
+        let builder = StringBuilder()
+        builder.AppendLine("<?xml version=\"1.0\"?>")
+        builder.AppendLine("<doc>")
+        builder.AppendLine("  <assembly>")
+        builder.Append("    <name>")
+        builder.Append(SecurityElement.Escape(assemblyName))
+        builder.AppendLine("</name>")
+        builder.AppendLine("  </assembly>")
+        builder.AppendLine("  <members>")
+        for entry in orderedEntries {
+            builder.Append("    <member name=\"")
+            builder.Append(SecurityElement.Escape(entry.MemberId))
+            builder.AppendLine("\">")
+            AppendXmlMemberBody(builder, entry.Comment)
+            builder.AppendLine("    </member>")
+        }
+        builder.AppendLine("  </members>")
+        builder.AppendLine("</doc>")
+        File.WriteAllText(xmlPath, builder.ToString())
+        return xmlPath
+    }
+
+    private static func AppendXmlMemberBody(builder: StringBuilder, comment: DocumentationComment) {
+        let body = comment.Content.Trim()
+        if string.IsNullOrWhiteSpace(body) {
+            builder.AppendLine("      <summary />")
+            return
+        }
+        if comment.Format == DocumentationFormat.Xml && TryNormalizeXmlFragment(body, out let fragment) && fragment is string normalizedFragment {
+            for line in normalizedFragment.Split(Environment.NewLine) {
+                builder.Append("      ")
+                builder.AppendLine(line)
+            }
+            return
+        }
+        if comment.Format == DocumentationFormat.Markdown {
+            AppendMarkdownAsXml(builder, comment)
+            return
+        }
+        builder.Append("      <summary>")
+        builder.Append(SecurityElement.Escape(body))
+        builder.AppendLine("</summary>")
+    }
+
+    private static func AppendMarkdownAsXml(builder: StringBuilder, comment: DocumentationComment) {
+        let documentation = RavenDocumentationLoader.Load(comment)
+        AppendXmlSection(builder, documentation, DocumentationSectionKind.Summary, "summary")
+        for association in documentation.GetAssociations(DocumentationAssociationKind.TypeParameter) {
+            AppendXmlElement(builder, "typeparam", MarkdownDocumentationTextConverter.ToPlainText(association.Content), ("name", association.Name))
+        }
+        for association in documentation.GetAssociations(DocumentationAssociationKind.Parameter) {
+            AppendXmlElement(builder, "param", MarkdownDocumentationTextConverter.ToPlainText(association.Content), ("name", association.Name))
+        }
+        AppendXmlSection(builder, documentation, DocumentationSectionKind.Result, "returns")
+        AppendXmlSection(builder, documentation, DocumentationSectionKind.Value, "value")
+        var remarks = documentation.GetSection(DocumentationSectionKind.Remarks)
+        if string.IsNullOrWhiteSpace(remarks) {
+            remarks = documentation.GetSection(DocumentationSectionKind.Details)
+        }
+        AppendXmlElement(builder, "remarks", MarkdownDocumentationTextConverter.ToPlainText(remarks))
+        AppendXmlSection(builder, documentation, DocumentationSectionKind.Example, "example")
+        for association in documentation.GetAssociations(DocumentationAssociationKind.Error) {
+            AppendXmlElement(builder, "exception", MarkdownDocumentationTextConverter.ToPlainText(association.Content), ("cref", association.Reference))
+        }
+        for association in documentation.GetAssociations(DocumentationAssociationKind.Link) {
+            AppendXmlElement(builder, "see", MarkdownDocumentationTextConverter.ToPlainText(association.Content), ("cref", association.Reference))
+        }
+        for association in documentation.GetAssociations(DocumentationAssociationKind.RelatedLink) {
+            AppendXmlElement(builder, "seealso", MarkdownDocumentationTextConverter.ToPlainText(association.Content), ("cref", association.Reference))
+        }
+        if !string.IsNullOrWhiteSpace(documentation.InheritedFrom) {
+            AppendXmlElement(builder, "inheritdoc", attributes: [("cref", documentation.InheritedFrom)])
+        }
+    }
+
+    private static func AppendXmlSection(builder: StringBuilder, documentation: RavenDocumentation, sectionKind: DocumentationSectionKind, elementName: string) => AppendXmlElement(builder, elementName, MarkdownDocumentationTextConverter.ToPlainText(documentation.GetSection(sectionKind)))
+
+    private static func AppendXmlElement(builder: StringBuilder, elementName: string, content: string? = null, params attributes: (Name: string, Value: string?)[]) {
+        let hasAnyAttributes = attributes.Any(func(attribute) => !string.IsNullOrWhiteSpace(attribute.Name) && !string.IsNullOrWhiteSpace(attribute.Value))
+        let normalizedContent = (if content is string text && !string.IsNullOrWhiteSpace(text) {
+            text.Trim()
+        } else {
+            null
+        })
+        if normalizedContent is null && !hasAnyAttributes {
+            return
+        }
+        builder.Append("      <")
+        builder.Append(elementName)
+        for let (name, value) in attributes {
+            if string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(value) {
+                continue
+            }
+            builder.Append(' ')
+            builder.Append(name)
+            builder.Append("=\"")
+            builder.Append(SecurityElement.Escape(value))
+            builder.Append('"')
+        }
+        if normalizedContent is null {
+            builder.AppendLine(" />")
+            return
+        }
+        builder.Append('>')
+        builder.Append(SecurityElement.Escape(normalizedContent))
+        builder.Append("</")
+        builder.Append(elementName)
+        builder.AppendLine(">")
+    }
+
+    private static func TryNormalizeXmlFragment(content: string, out fragment: string?) -> bool {
+        fragment = null
+        try {
+            let wrapper = XElement.Parse("<root>" + content + "</root>")
+            fragment = string.Join(Environment.NewLine, wrapper.Nodes().Select(func(node) => node.ToString(SaveOptions.DisableFormatting)))
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func NormalizeMarkdownOutputPath(outputPath: string) -> string {
+        if string.IsNullOrWhiteSpace(outputPath) {
+            throw ArgumentException("Output path is required.", nameof(outputPath))
+        }
+        if outputPath.EndsWith(".docs", StringComparison.OrdinalIgnoreCase) {
+            return outputPath
+        }
+        return (if Path.HasExtension(outputPath) {
+            Path.ChangeExtension(outputPath, ".docs")!
+        } else {
+            outputPath
+        })
+    }
+
+    private static func NormalizeXmlOutputPath(outputPath: string) -> string {
+        if string.IsNullOrWhiteSpace(outputPath) {
+            throw ArgumentException("Output path is required.", nameof(outputPath))
+        }
+        return (if Path.HasExtension(outputPath) {
+            Path.ChangeExtension(outputPath, ".xml")!
+        } else {
+            outputPath + ".xml"
+        })
+    }
+}
