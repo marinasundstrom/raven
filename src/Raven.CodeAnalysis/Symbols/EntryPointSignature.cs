@@ -1,11 +1,12 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Collections.Immutable;
 
 namespace Raven.CodeAnalysis.Symbols;
 
 internal static partial class EntryPointSignature
 {
-    public static bool Matches(MethodSymbol method, Compilation compilation)
+    public static bool Matches(MethodSymbol method, EntryPointServices services)
     {
         if (method.Name != EntryPointName || !method.IsStatic || method.IsGenericMethod)
             return false;
@@ -13,37 +14,32 @@ internal static partial class EntryPointSignature
         if (!method.TypeParameters.IsDefaultOrEmpty)
             return false;
 
-        if (!HasValidReturnType(method.ReturnType, compilation))
+        if (!HasValidReturnType(method.ReturnType, services))
             return false;
 
-        return HasValidParameters(method.Parameters, compilation);
+        return HasValidParameters(method.Parameters, services);
     }
 
-    public static bool HasValidReturnType(TypeSymbol returnType, Compilation compilation)
+    public static bool HasValidReturnType(TypeSymbol returnType, EntryPointServices services)
     {
-        switch (returnType.SpecialType)
-        {
-            case SpecialType.System_Int32:
-            case SpecialType.System_Void:
-            case SpecialType.System_Unit:
-                return true;
-        }
+        if (returnType.SpecialType is SpecialType.System_Int32 or SpecialType.System_Void or SpecialType.System_Unit)
+            return true;
 
-        if (UsesTargetEntryPoint(compilation))
-            return HasTargetReturnType(returnType, compilation);
+        if (services.UsesTargetEntryPoint)
+            return HasTargetReturnType(returnType, services);
 
-        var taskType = compilation.GetTypeByMetadataName("System.Threading.Tasks.Task");
+        var taskType = services.GetTypeByMetadataName("System.Threading.Tasks.Task");
 
         if (returnType is NamedTypeSymbol namedReturn && IsTaskType(namedReturn, taskType))
             return true;
 
         if (returnType is NamedTypeSymbol named && !named.IsUnboundGenericType && named.Arity == 1)
         {
-            var taskOfT = compilation.GetTypeByMetadataName("System.Threading.Tasks.Task`1");
+            var taskOfT = services.GetTypeByMetadataName("System.Threading.Tasks.Task`1");
 
             if (IsTaskOfT(named, taskOfT))
             {
-                var intType = compilation.GetSpecialType(SpecialType.System_Int32);
+                var intType = services.GetSpecialType(SpecialType.System_Int32);
                 if (!named.TypeArguments.IsDefaultOrEmpty && SymbolEqualityComparer.Default.Equals(named.TypeArguments[0], intType))
                     return true;
 
@@ -63,41 +59,36 @@ internal static partial class EntryPointSignature
         return false;
     }
 
-    // The heap-async target owns startup, task dispatch and process-result adaptation.
-    // Preserve its selected Main in metadata instead of emitting a host CLR bridge.
-    private static bool UsesTargetEntryPoint(Compilation compilation) =>
-        compilation.Options.UseHeapAsyncStateMachines && compilation.Options.TargetCoreAssemblyName is not null;
-
-    private static bool HasTargetReturnType(TypeSymbol type, Compilation compilation)
+    private static bool HasTargetReturnType(TypeSymbol type, EntryPointServices services)
     {
         if (type is NamedTypeSymbol { Arity: 1, IsUnboundGenericType: false } task &&
             SymbolEqualityComparer.Default.Equals(task.OriginalDefinition,
-                compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task_T)))
+                services.GetSpecialType(SpecialType.System_Threading_Tasks_Task_T)))
             type = task.TypeArguments[0];
 
         if (type.SpecialType is SpecialType.System_Int32 or SpecialType.System_Unit or SpecialType.System_Void)
             return true;
 
         return TryGetResultType(type, out _, out var okType, out _) &&
-            okType.SpecialType is SpecialType.System_Int32 or SpecialType.System_Unit or SpecialType.System_Void;
+            okType?.SpecialType is SpecialType.System_Int32 or SpecialType.System_Unit or SpecialType.System_Void;
     }
 
-    public static bool IsAsyncReturnType(TypeSymbol returnType, Compilation compilation, out bool returnsInt)
+    public static bool IsAsyncReturnType(TypeSymbol returnType, EntryPointServices services, out bool returnsInt)
     {
         returnsInt = false;
 
-        var taskType = compilation.GetTypeByMetadataName("System.Threading.Tasks.Task");
+        var taskType = services.GetTypeByMetadataName("System.Threading.Tasks.Task");
 
         if (returnType is NamedTypeSymbol namedReturn && IsTaskType(namedReturn, taskType))
             return true;
 
         if (returnType is NamedTypeSymbol named && !named.IsUnboundGenericType && named.Arity == 1)
         {
-            var taskOfT = compilation.GetTypeByMetadataName("System.Threading.Tasks.Task`1");
+            var taskOfT = services.GetTypeByMetadataName("System.Threading.Tasks.Task`1");
 
             if (IsTaskOfT(named, taskOfT))
             {
-                var intType = compilation.GetSpecialType(SpecialType.System_Int32);
+                var intType = services.GetSpecialType(SpecialType.System_Int32);
                 if (!named.TypeArguments.IsDefaultOrEmpty && SymbolEqualityComparer.Default.Equals(named.TypeArguments[0], intType))
                 {
                     returnsInt = true;
@@ -109,7 +100,7 @@ internal static partial class EntryPointSignature
                 {
                     if (IsSupportedResultOkType(okType))
                     {
-                        returnsInt = okType.SpecialType == SpecialType.System_Int32;
+                        returnsInt = okType?.SpecialType == SpecialType.System_Int32;
                         return true;
                     }
                 }
@@ -119,22 +110,22 @@ internal static partial class EntryPointSignature
         return false;
     }
 
-    public static bool IsRuntimeAsyncEntryPointReturnType(TypeSymbol returnType, Compilation compilation, out bool returnsInt)
+    public static bool IsRuntimeAsyncEntryPointReturnType(TypeSymbol returnType, EntryPointServices services, out bool returnsInt)
     {
         returnsInt = false;
 
-        var taskType = compilation.GetTypeByMetadataName("System.Threading.Tasks.Task");
+        var taskType = services.GetTypeByMetadataName("System.Threading.Tasks.Task");
 
         if (returnType is NamedTypeSymbol namedReturn && IsTaskType(namedReturn, taskType))
             return true;
 
         if (returnType is NamedTypeSymbol named && !named.IsUnboundGenericType && named.Arity == 1)
         {
-            var taskOfT = compilation.GetTypeByMetadataName("System.Threading.Tasks.Task`1");
+            var taskOfT = services.GetTypeByMetadataName("System.Threading.Tasks.Task`1");
 
             if (IsTaskOfT(named, taskOfT))
             {
-                var intType = compilation.GetSpecialType(SpecialType.System_Int32);
+                var intType = services.GetSpecialType(SpecialType.System_Int32);
                 if (!named.TypeArguments.IsDefaultOrEmpty && SymbolEqualityComparer.Default.Equals(named.TypeArguments[0], intType))
                 {
                     returnsInt = true;
@@ -146,7 +137,7 @@ internal static partial class EntryPointSignature
         return false;
     }
 
-    public static bool HasValidParameters(ImmutableArray<ParameterSymbol> parameters, Compilation compilation)
+    public static bool HasValidParameters(ImmutableArray<ParameterSymbol> parameters, EntryPointServices services)
     {
         if (parameters.Length == 0)
             return true;
@@ -159,71 +150,71 @@ internal static partial class EntryPointSignature
         if (parameter.RefKind != RefKind.None)
             return false;
 
-        if (parameter.Type is not ArrayTypeSymbol arrayType)
+        if (parameter.Type is not ArrayTypeSymbol { Rank: 1 } arrayType)
             return false;
 
-        var stringType = compilation.GetSpecialType(SpecialType.System_String);
+        var stringType = services.GetSpecialType(SpecialType.System_String);
         return SymbolEqualityComparer.Default.Equals(arrayType.ElementType, stringType);
     }
 
-    public static TypeSymbol ResolveReturnType(Compilation compilation, bool returnsInt)
+    public static TypeSymbol ResolveReturnType(EntryPointServices services, bool returnsInt)
     {
         return returnsInt
-            ? compilation.GetSpecialType(SpecialType.System_Int32)
-            : compilation.GetSpecialType(SpecialType.System_Unit);
+            ? services.GetSpecialType(SpecialType.System_Int32)
+            : services.GetSpecialType(SpecialType.System_Unit);
     }
 
-    public static TypeSymbol ResolveBridgeReturnType(Compilation compilation, TypeSymbol returnType)
+    public static TypeSymbol ResolveBridgeReturnType(EntryPointServices services, TypeSymbol returnType)
     {
         if (TryGetResultPayloadTypes(returnType, out _, out _, out _))
         {
-            return compilation.GetSpecialType(SpecialType.System_Int32);
+            return services.GetSpecialType(SpecialType.System_Int32);
         }
 
         if (returnType.SpecialType == SpecialType.System_Int32)
-            return compilation.GetSpecialType(SpecialType.System_Int32);
+            return services.GetSpecialType(SpecialType.System_Int32);
 
-        if (IsAsyncReturnType(returnType, compilation, out var returnsInt))
-            return ResolveReturnType(compilation, returnsInt);
+        if (IsAsyncReturnType(returnType, services, out var returnsInt))
+            return ResolveReturnType(services, returnsInt);
 
-        return compilation.GetSpecialType(SpecialType.System_Unit);
+        return services.GetSpecialType(SpecialType.System_Unit);
     }
 
-    public static TypeSymbol ResolveAsyncReturnType(Compilation compilation, bool returnsInt)
+    public static TypeSymbol ResolveAsyncReturnType(EntryPointServices services, bool returnsInt)
     {
-        if (returnsInt && compilation.GetTypeByMetadataName("System.Threading.Tasks.Task`1") is NamedTypeSymbol taskOfT)
+        if (returnsInt && services.GetTypeByMetadataName("System.Threading.Tasks.Task`1") is NamedTypeSymbol taskOfT)
         {
-            var intType = compilation.GetSpecialType(SpecialType.System_Int32);
+            var intType = services.GetSpecialType(SpecialType.System_Int32);
             if (intType.TypeKind != TypeKind.Error)
                 return taskOfT.Construct(intType);
         }
 
-        if (compilation.GetTypeByMetadataName("System.Threading.Tasks.Task") is { } taskType)
+        if (services.GetTypeByMetadataName("System.Threading.Tasks.Task") is { } taskType)
             return taskType;
 
-        return compilation.GetSpecialType(SpecialType.System_Unit);
+        return services.GetSpecialType(SpecialType.System_Unit);
     }
 
-    public static TypeSymbol CreateStringArrayType(Compilation compilation) =>
-        compilation.CreateArrayTypeSymbol(compilation.GetSpecialType(SpecialType.System_String));
+    public static TypeSymbol CreateStringArrayType(EntryPointServices services) =>
+        services.CreateArrayTypeSymbol(services.GetSpecialType(SpecialType.System_String));
 
-    public static bool RequiresEntryPointBridge(TypeSymbol returnType, Compilation compilation)
+    public static bool RequiresEntryPointBridge(TypeSymbol returnType, EntryPointServices services)
     {
-        if (UsesTargetEntryPoint(compilation))
+        if (services.UsesTargetEntryPoint)
             return false;
 
-        return IsAsyncReturnType(returnType, compilation, out _) ||
+        return IsAsyncReturnType(returnType, services, out _) ||
             TryGetResultPayloadTypes(returnType, out _, out _, out _);
     }
 
     public static bool TryGetResultPayloadTypes(
         TypeSymbol returnType,
-        out TypeSymbol okType,
-        out TypeSymbol errorType,
+        [NotNullWhen(true)] out TypeSymbol? okType,
+        [NotNullWhen(true)] out TypeSymbol? errorType,
         out bool asyncWrapped)
     {
-        okType = null!;
-        errorType = null!;
+        okType = null;
+        errorType = null;
         asyncWrapped = false;
 
         if (TryGetResultType(returnType, out _, out okType, out errorType))
@@ -264,13 +255,13 @@ internal static partial class EntryPointSignature
 
     private static bool TryGetResultType(
         TypeSymbol type,
-        out NamedTypeSymbol resultType,
-        out TypeSymbol okType,
-        out TypeSymbol errorType)
+        [NotNullWhen(true)] out NamedTypeSymbol? resultType,
+        [NotNullWhen(true)] out TypeSymbol? okType,
+        [NotNullWhen(true)] out TypeSymbol? errorType)
     {
-        resultType = null!;
-        okType = null!;
-        errorType = null!;
+        resultType = null;
+        okType = null;
+        errorType = null;
 
         type = type.UnwrapLiteralType() ?? type;
 
@@ -289,9 +280,9 @@ internal static partial class EntryPointSignature
         return true;
     }
 
-    private static bool IsSupportedResultOkType(TypeSymbol okType)
+    private static bool IsSupportedResultOkType(TypeSymbol? okType)
     {
-        return okType.SpecialType is SpecialType.System_Int32 or SpecialType.System_Unit;
+        return okType?.SpecialType is SpecialType.System_Int32 or SpecialType.System_Unit;
     }
 
     private static bool IsInNamespace(NamespaceSymbol? namespaceSymbol, string qualifiedNamespace)

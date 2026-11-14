@@ -1,5 +1,16 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## Entry-point service boundary (2026-11-14)
+
+The C#/Raven signature layer now receives startup ownership through
+EntryPointServices.UsesTargetEntryPoint. The existing configured heap-async policy
+still preserves the selected Main for target startup instead of introducing a
+host CLR bridge. Ordinary .NET task/Result returns retain their CLI bridge return
+adaptation. No native entry-point encoding changes: target startup, task dispatch
+and process-result adaptation remain owned by the target runtime. Host-side
+TargetEntryPointTests and .NET async bridge tests validate this separation; native
+execution is not claimed.
+
 ## Native Self adapter source port (2026-11-14)
 
 The C#/Raven NativeSelfMethodSymbol and NativeSelfPropertySymbol adapters now use

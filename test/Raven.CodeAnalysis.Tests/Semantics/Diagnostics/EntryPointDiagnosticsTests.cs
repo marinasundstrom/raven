@@ -13,6 +13,20 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class EntryPointDiagnosticsTests
 {
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void MultidimensionalStringArrayIsNotACommandLineParameter()
+    {
+        var tree = SyntaxTree.ParseText("class Program { static func Main(args: string[,]) { } }");
+        var compilation = Compilation.Create("app", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.ConsoleApplication));
+
+        Assert.Null(compilation.GetEntryPoint());
+        Assert.Contains(compilation.GetDiagnostics(), diagnostic =>
+            diagnostic.Descriptor == CompilerDiagnostics.EntryPointHasInvalidSignature ||
+            diagnostic.Descriptor == CompilerDiagnostics.ConsoleApplicationRequiresEntryPoint);
+    }
+
     public static IEnumerable<object[]> LegalMainSignatures()
     {
         var returnShapes = new (string Modifier, string ReturnType, string Body, SpecialType BridgeReturnType)[]

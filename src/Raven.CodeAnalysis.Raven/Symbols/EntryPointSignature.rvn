@@ -1,0 +1,242 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.*
+
+internal static partial class EntryPointSignature {
+    static func Matches(method: MethodSymbol, services: EntryPointServices) -> bool {
+        if method.Name != EntryPointName || !method.IsStatic || method.IsGenericMethod {
+            return false
+        }
+        if !method.TypeParameters.IsDefaultOrEmpty {
+            return false
+        }
+        if !HasValidReturnType(method.ReturnType, services) {
+            return false
+        }
+        return HasValidParameters(method.Parameters, services)
+    }
+
+    static func HasValidReturnType(returnType: TypeSymbol, services: EntryPointServices) -> bool {
+        if returnType.SpecialType is SpecialType.System_Int32 or SpecialType.System_Void or SpecialType.System_Unit {
+            return true
+        }
+        if services.UsesTargetEntryPoint {
+            return HasTargetReturnType(returnType, services)
+        }
+        let taskType = services.GetTypeByMetadataName("System.Threading.Tasks.Task")
+        if returnType is NamedTypeSymbol namedReturn && IsTaskType(namedReturn, taskType) {
+            return true
+        }
+        if returnType is NamedTypeSymbol named && !named.IsUnboundGenericType && named.Arity == 1 {
+            let taskOfT = services.GetTypeByMetadataName("System.Threading.Tasks.Task`1")
+            if IsTaskOfT(named, taskOfT) {
+                let intType = services.GetSpecialType(SpecialType.System_Int32)
+                if !named.TypeArguments.IsDefaultOrEmpty && SymbolEqualityComparer.Default.Equals(named.TypeArguments[0], intType) {
+                    return true
+                }
+                if !named.TypeArguments.IsDefaultOrEmpty && TryGetResultType(named.TypeArguments[0], out _, out let okType, out _) && IsSupportedResultOkType(okType) {
+                    return true
+                }
+            }
+        }
+        if TryGetResultType(returnType, out _, out let directOkType, out _) && IsSupportedResultOkType(directOkType) {
+            return true
+        }
+        return false
+    }
+
+    private static func HasTargetReturnType(inputType: TypeSymbol, services: EntryPointServices) -> bool {
+        var type = inputType
+        if type is NamedTypeSymbol { Arity: 1, IsUnboundGenericType: false } task && SymbolEqualityComparer.Default.Equals(task.OriginalDefinition, services.GetSpecialType(SpecialType.System_Threading_Tasks_Task_T)) {
+            type = task.TypeArguments[0]
+        }
+        if type.SpecialType is SpecialType.System_Int32 or SpecialType.System_Unit or SpecialType.System_Void {
+            return true
+        }
+        return TryGetResultType(type, out _, out let okType, out _) && okType?.SpecialType is SpecialType.System_Int32 or SpecialType.System_Unit or SpecialType.System_Void
+    }
+
+    static func IsAsyncReturnType(returnType: TypeSymbol, services: EntryPointServices, out returnsInt: bool) -> bool {
+        returnsInt = false
+        let taskType = services.GetTypeByMetadataName("System.Threading.Tasks.Task")
+        if returnType is NamedTypeSymbol namedReturn && IsTaskType(namedReturn, taskType) {
+            return true
+        }
+        if returnType is NamedTypeSymbol named && !named.IsUnboundGenericType && named.Arity == 1 {
+            let taskOfT = services.GetTypeByMetadataName("System.Threading.Tasks.Task`1")
+            if IsTaskOfT(named, taskOfT) {
+                let intType = services.GetSpecialType(SpecialType.System_Int32)
+                if !named.TypeArguments.IsDefaultOrEmpty && SymbolEqualityComparer.Default.Equals(named.TypeArguments[0], intType) {
+                    returnsInt = true
+                    return true
+                }
+                if !named.TypeArguments.IsDefaultOrEmpty && TryGetResultType(named.TypeArguments[0], out _, out let okType, out _) {
+                    if IsSupportedResultOkType(okType) {
+                        returnsInt = okType?.SpecialType == SpecialType.System_Int32
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    static func IsRuntimeAsyncEntryPointReturnType(returnType: TypeSymbol, services: EntryPointServices, out returnsInt: bool) -> bool {
+        returnsInt = false
+        let taskType = services.GetTypeByMetadataName("System.Threading.Tasks.Task")
+        if returnType is NamedTypeSymbol namedReturn && IsTaskType(namedReturn, taskType) {
+            return true
+        }
+        if returnType is NamedTypeSymbol named && !named.IsUnboundGenericType && named.Arity == 1 {
+            let taskOfT = services.GetTypeByMetadataName("System.Threading.Tasks.Task`1")
+            if IsTaskOfT(named, taskOfT) {
+                let intType = services.GetSpecialType(SpecialType.System_Int32)
+                if !named.TypeArguments.IsDefaultOrEmpty && SymbolEqualityComparer.Default.Equals(named.TypeArguments[0], intType) {
+                    returnsInt = true
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    static func HasValidParameters(parameters: ImmutableArray<ParameterSymbol>, services: EntryPointServices) -> bool {
+        if parameters.Length == 0 {
+            return true
+        }
+        if parameters.Length > 1 {
+            return false
+        }
+        let parameter = parameters[0]
+        if parameter.RefKind != RefKind.None {
+            return false
+        }
+        if parameter.Type is not ArrayTypeSymbol { Rank: 1 } arrayType {
+            return false
+        }
+        let stringType = services.GetSpecialType(SpecialType.System_String)
+        return SymbolEqualityComparer.Default.Equals(arrayType.ElementType, stringType)
+    }
+
+    static func ResolveReturnType(services: EntryPointServices, returnsInt: bool) -> TypeSymbol {
+        return (if returnsInt {
+            services.GetSpecialType(SpecialType.System_Int32)
+        } else {
+            services.GetSpecialType(SpecialType.System_Unit)
+        })
+    }
+
+    static func ResolveBridgeReturnType(services: EntryPointServices, returnType: TypeSymbol) -> TypeSymbol {
+        if TryGetResultPayloadTypes(returnType, out _, out _, out _) {
+            return services.GetSpecialType(SpecialType.System_Int32)
+        }
+        if returnType.SpecialType == SpecialType.System_Int32 {
+            return services.GetSpecialType(SpecialType.System_Int32)
+        }
+        if IsAsyncReturnType(returnType, services, out let returnsInt) {
+            return ResolveReturnType(services, returnsInt)
+        }
+        return services.GetSpecialType(SpecialType.System_Unit)
+    }
+
+    static func ResolveAsyncReturnType(services: EntryPointServices, returnsInt: bool) -> TypeSymbol {
+        if returnsInt && services.GetTypeByMetadataName("System.Threading.Tasks.Task`1") is NamedTypeSymbol taskOfT {
+            let intType = services.GetSpecialType(SpecialType.System_Int32)
+            if intType.TypeKind != TypeKind.Error {
+                return taskOfT.Construct(intType)
+            }
+        }
+        if let taskType: NamedTypeSymbol = services.GetTypeByMetadataName("System.Threading.Tasks.Task") {
+            return taskType
+        }
+        return services.GetSpecialType(SpecialType.System_Unit)
+    }
+
+    static func CreateStringArrayType(services: EntryPointServices) -> TypeSymbol => services.CreateArrayTypeSymbol(services.GetSpecialType(SpecialType.System_String))
+
+    static func RequiresEntryPointBridge(returnType: TypeSymbol, services: EntryPointServices) -> bool {
+        if services.UsesTargetEntryPoint {
+            return false
+        }
+        return IsAsyncReturnType(returnType, services, out _) || TryGetResultPayloadTypes(returnType, out _, out _, out _)
+    }
+
+    static func TryGetResultPayloadTypes(returnType: TypeSymbol, [NotNullWhen(true)] out okType: TypeSymbol?, [NotNullWhen(true)] out errorType: TypeSymbol?, out asyncWrapped: bool) -> bool {
+        okType = null
+        errorType = null
+        asyncWrapped = false
+        if TryGetResultType(returnType, out _, out okType, out errorType) {
+            return true
+        }
+        if returnType is NamedTypeSymbol named && !named.IsUnboundGenericType && named.Arity == 1 && IsTaskOfT(named, taskOfT: null) && !named.TypeArguments.IsDefaultOrEmpty && TryGetResultType(named.TypeArguments[0], out _, out okType, out errorType) {
+            asyncWrapped = true
+            return true
+        }
+        return false
+    }
+
+    private static func IsTaskType(namedReturn: NamedTypeSymbol, taskType: NamedTypeSymbol?) -> bool {
+        if taskType is not null && SymbolEqualityComparer.Default.Equals(namedReturn, taskType) {
+            return true
+        }
+        return namedReturn.MetadataName == "Task" && IsInNamespace(namedReturn.ContainingNamespace, "System.Threading.Tasks")
+    }
+
+    private static func IsTaskOfT(named: NamedTypeSymbol, taskOfT: NamedTypeSymbol?) -> bool {
+        let definition = named.OriginalDefinition as NamedTypeSymbol ?? named
+        if taskOfT is not null && SymbolEqualityComparer.Default.Equals(definition, taskOfT) {
+            return true
+        }
+        return definition.MetadataName == "Task`1" && IsInNamespace(definition.ContainingNamespace, "System.Threading.Tasks")
+    }
+
+    private static func TryGetResultType(inputType: TypeSymbol, [NotNullWhen(true)] out resultType: NamedTypeSymbol?, [NotNullWhen(true)] out okType: TypeSymbol?, [NotNullWhen(true)] out errorType: TypeSymbol?) -> bool {
+        var type = inputType
+        resultType = null
+        okType = null
+        errorType = null
+        type = type.UnwrapLiteralType() ?? type
+        if type is not NamedTypeSymbol named || named.IsUnboundGenericType || named.Arity != 2 || !string.Equals(named.Name, "Result", StringComparison.Ordinal) || named.TypeArguments.Length != 2 {
+            return false
+        }
+        resultType = named
+        okType = named.TypeArguments[0]
+        errorType = named.TypeArguments[1]
+        return true
+    }
+
+    private static func IsSupportedResultOkType(okType: TypeSymbol?) -> bool {
+        return okType?.SpecialType is SpecialType.System_Int32 or SpecialType.System_Unit
+    }
+
+    private static func IsInNamespace(namespaceSymbol: NamespaceSymbol?, qualifiedNamespace: string) -> bool {
+        let initial: NamespaceSymbol = namespaceSymbol else {
+            return false
+        }
+        var current = initial
+        var remaining = qualifiedNamespace
+        while !current.IsGlobalNamespace {
+            let lastDot = remaining.LastIndexOf('.')
+            let segment = if lastDot >= 0 {
+                remaining[(lastDot + 1)..]
+            } else {
+                remaining
+            }
+            if !string.Equals(current.Name, segment, StringComparison.Ordinal) {
+                return false
+            }
+            if lastDot < 0 {
+                return current.ContainingNamespace?.IsGlobalNamespace == true
+            }
+            remaining = remaining[..lastDot]
+            let parent: NamespaceSymbol = current.ContainingNamespace else {
+                return false
+            }
+            current = parent
+        }
+        return false
+    }
+}

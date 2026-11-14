@@ -1,5 +1,18 @@
 # Runtime Contracts
 
+## Entry-point services (2026-11-14)
+
+EntryPointSignature consumes internal EntryPointServices in C# and Raven. The
+contract supplies special types, metadata-name lookup, array construction and
+UsesTargetEntryPoint. Compilation derives the latter from the existing configured
+core/heap-async policy; the signature layer no longer reads CompilationOptions.
+The .NET default retains async/Result bridging, while target-owned startup skips
+that bridge. Command-line parameters must be rank-one String arrays with
+RefKind.None. Result payload lookup exposes nullable failure outputs with
+NotNullWhen(true); Raven consumers explicitly handle null because the metadata
+does not imply flow refinement. Tests cover both implementations on .NET and
+target startup selection on the host, not native runtime execution.
+
 ## Union case lookup ownership (2026-11-14)
 
 Union case lookup uses UnionSymbol.DeclaredCaseTypes on the carrier and canonical

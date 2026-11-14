@@ -185,7 +185,8 @@ static method named `Main` qualifies when it meets the following requirements:
   `Task<Result<int, E>>`, or `Task<Result<(), E>>`.
 * It has no type parameters.
 * It declares either no parameters or a single parameter of type `string[]`
-  (representing the command-line arguments).
+  (representing the command-line arguments). This array must have rank one;
+  multidimensional arrays such as `string[,]` are not valid entry-point parameters.
 
 If exactly one method satisfies these conditions, it becomes the entry point for
 the compilation. When no method qualifies, the compiler reports

@@ -11,6 +11,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Entry-point signature analysis
+
+Port EntryPointSignature behind an internal EntryPointServices contract supplying
+canonical special types, metadata lookup, array construction and the existing
+startup-ownership policy. Compilation retains the policy adapter; .NET continues
+to use its async/Result bridge while configured heap-async targets own startup.
+Preserve Main eligibility, task/result recognition, namespace fallback, bridge
+return adaptation and missing-task fallback. This unlocks the remaining synthesized
+program/Main symbols without requiring a concrete Compilation in signature logic.
+
+A source regression proved that Main(args: string[,]) was incorrectly selected.
+Require rank one as well as String element identity and an ordinary parameter in
+both implementations. Failed Result payload lookups now return explicitly nullable
+outputs annotated NotNullWhen(true). Raven deliberately does not refine nullable
+values from that metadata (covered by existing nullable metadata tests), so both
+sources use null-safe success-type predicates rather than null suppressions.
+
+Validation: 35-test baseline, compiler build, 3,564 C# parity tests, nine shared
+contracts against emitted Raven, and 45 entry-point/signature/bridge tests. These
+include target-owned startup on the .NET host, not native execution. The component
+uses the completed 513d0c0ae seed plus the already ported literal helper, with
+artifacts in `artifacts/compiler-port/entry-signature`. No RavenDoc generation.
+
 ## Union case lookup and projection
 
 Port UnionSymbolExtensions' case lookup, generic case argument projection and

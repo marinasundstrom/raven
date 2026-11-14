@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Entry-point array rank (2026-11-14)
+
+A .NET source regression failed because Main(args: string[,]) was accepted as
+an entry point. Validate rank one alongside String element identity and RefKind.None
+in shared C#/Raven signature analysis. Existing async and Result startup behavior
+is retained behind EntryPointServices. Result lookup failures are explicitly
+nullable and carry NotNullWhen(true), but Raven intentionally does not use that
+metadata for nullable-flow refinement; both implementations use null-safe checks.
+This preserves the established stricter Raven rule rather than introducing implicit
+flow narrowing during the port.
+
 ## Union declared-case lookup (2026-11-14)
 
 Two regression tests showed that declared-case precedence and canonical-definition

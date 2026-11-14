@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port entry-point signature analysis to Raven behind explicit services, keeping
+  .NET startup bridges and target-owned startup distinct. Reject multidimensional
+  String-array entry-point parameters; only rank-one `string[]` is supported.
+
 - Port union case lookup and generic projection to Raven. Honor declared cases
   and canonical-definition fallback through the shared union-symbol API rather
   than PE-specific checks; annotate failed lookup outputs as nullable.
