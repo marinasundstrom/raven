@@ -2,21 +2,20 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal static class BoundExpressionConversions
+internal static partial class BoundExpressionConversions
 {
     internal static Conversion Classify(
-        Compilation compilation,
+        ExpressionConversionServices services,
         BoundExpression expression,
         TypeSymbol destination,
-        Binder? binder = null,
         bool includeUserDefined = true)
     {
         if (expression.Type is not { } source)
             return Conversion.None;
 
-        var conversion = compilation.ClassifyConversion(source, destination, includeUserDefined);
-        var sourceKind = source.UnwrapLiteralType().SpecialType;
-        var enumDestination = Compilation.NormalizeExplicitNullableGeneric(destination);
+        var conversion = services.ClassifyConversion(source, destination, includeUserDefined);
+        var sourceKind = source.UnwrapLiteralType()!.SpecialType;
+        var enumDestination = services.NormalizeDestination(destination);
         if (enumDestination is NullableTypeSymbol nullable)
             enumDestination = nullable.UnderlyingType;
         var isEnumConstantCandidate = enumDestination.TypeKind == TypeKind.Enum &&
@@ -30,13 +29,12 @@ internal static class BoundExpressionConversions
         // Constant conversions depend on the expression's value, not just its type.
         // Keep the public semantic type of an ordinary integer literal as int.
         var status = BoundNumericConstantEvaluator.Evaluate(expression,
-            node => BlockBinder.IsCheckedContext(binder?.SemanticModel.GetSyntax(node), defaultValue: true),
+            services.IsChecked,
             out var value);
         if (status != BoundNumericConstantEvaluator.Status.Constant)
             return conversion;
 
-        var constantConversion = compilation.ClassifyConversion(
-            new LiteralTypeSymbol(source.UnwrapLiteralType(), value, compilation.Assembly), destination, includeUserDefined: false);
+        var constantConversion = services.ClassifyConstantConversion(source.UnwrapLiteralType()!, value, destination);
         return constantConversion.IsImplicit ? constantConversion : conversion;
     }
 }

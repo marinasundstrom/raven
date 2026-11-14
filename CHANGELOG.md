@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port expression-dependent constant conversion classification to Raven, keeping
+  compilation/binder policy behind an explicit service contract and preserving
+  ordinary conversion behavior with shared C# parity tests.
+
 - Port numeric constant evaluation to Raven with shared C# parity tests. Fix
   character constant conversions in both implementations, including checked
   overflow diagnostics and unchecked unsigned 16-bit wrapping.

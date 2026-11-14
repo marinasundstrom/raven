@@ -1,5 +1,24 @@
 # Runtime Contracts
 
+## Expression conversion services (2026-11-14)
+
+BoundExpressionConversions separates expression-dependent constant narrowing from
+Compilation/Binder through ExpressionConversionServices. The shared C#/Raven
+algorithm preserves an existing implicit conversion, evaluates eligible integer
+constants and accepts only implicit constant-conversion fallback. Enum candidates
+include wider integer types; normalized nullable enum destinations retain the
+original destination for classification. Ordinary literal semantic types are not
+mutated. The port includes null-preserving literal-type unwrapping.
+
+The C# Compilation adapter owns ordinary classification (including the requested
+user-defined conversion flag), explicit Nullable<T> normalization, syntax-based
+checked context and assembly-owned LiteralTypeSymbol construction. Its constant
+classification always disables user-defined conversions. Those host services
+remain to be ported with Compilation/Binder; the Raven helper does not claim a
+complete compilation pipeline. Target conversion policy stays in classification;
+this slice changes neither default .NET behavior nor native neoCLR encoding.
+
+
 ## Numeric constant evaluation (2026-11-14)
 
 BoundNumericConstantEvaluator is maintained in C# and Raven. It consumes resolved

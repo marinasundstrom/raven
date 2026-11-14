@@ -11,6 +11,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Expression-dependent conversions
+
+Port BoundExpressionConversions and ExpressionConversionServices, plus the
+literal-type unwrapping dependency. Keep existing C# callers behind a Compilation
+adapter; the shared algorithm uses explicit services for context and conversion
+policy. Raven uses a typed declaration guard for the nullable source and a method
+group for the checked-context function parameter. No new syntax/semantic rule or
+editor-highlighting change is introduced.
+
+Shared contracts cover implicit short-circuiting, int/wider-enum eligibility,
+normalized nullable enum destinations, explicit fallback rejection, nonconstant
+operands, checked overflow versus unchecked wrapping, literal unwrapping and
+preservation of the expression's semantic type. The pre-change 41-case baseline,
+both net10.0/net11.0 core builds, all 3,438 C# parity tests, 13 shared contracts
+against emitted Raven, 54 focused/adjacent cases and 440 overload cases pass. Validation is .NET-hosted;
+native neoCLR execution and full bootstrap completion are not claimed.
+
+The Compilation/Binder adapters and the broader conversion classifier remain
+unported. Continue with their dependencies before integrating the host pipeline.
+
 ## Numeric constant evaluation
 
 Port BoundNumericConstantEvaluator with its existing checked-context callback,
