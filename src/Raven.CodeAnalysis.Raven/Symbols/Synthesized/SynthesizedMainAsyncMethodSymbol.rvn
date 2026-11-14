@@ -1,0 +1,18 @@
+namespace Raven.CodeAnalysis.Symbols
+
+internal class SynthesizedMainAsyncMethodSymbol : SourceMethodSymbol, MethodSymbol {
+    init(type: SynthesizedProgramClassSymbol,
+        location: Location[],
+        declaringSyntaxReferences: SyntaxReference[],
+        returnsInt: bool)
+        : base("MainAsync", EntryPointSignature.ResolveAsyncReturnType(type.Services, returnsInt),
+            parameters: [], type, type, type.ContainingNamespace, location, declaringSyntaxReferences,
+            isStatic: true, methodKind: MethodKind.Ordinary, isAsync: true) {
+        SetParameters([SourceParameterSymbol("args", EntryPointSignature.CreateStringArrayType(type.Services), self, type, type.ContainingNamespace,
+            location, declaringSyntaxReferences)])
+    }
+
+    override val IsStatic: bool => true
+
+    override val IsImplicitlyDeclared: bool => true
+}

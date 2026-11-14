@@ -1,0 +1,26 @@
+namespace Raven.CodeAnalysis.Symbols
+
+internal partial class SynthesizedMainMethodSymbol : SourceMethodSymbol, SynthesizedEntryPointMethod {
+    init(type: SynthesizedProgramClassSymbol,
+        location: Location[],
+        declaringSyntaxReferences: SyntaxReference[],
+        containsExecutableCode: bool,
+        returnsInt: bool,
+        asyncImplementation: MethodSymbol?)
+        : base("Main", returnType: EntryPointSignature.ResolveReturnType(type.Services, returnsInt),
+            parameters: [], type, type, type.ContainingNamespace, location, declaringSyntaxReferences,
+            isStatic: true, methodKind: MethodKind.Ordinary) {
+        AsyncImplementation = asyncImplementation
+        ContainsExecutableCode = containsExecutableCode
+        SetParameters([SourceParameterSymbol("args", EntryPointSignature.CreateStringArrayType(type.Services), self, type, type.ContainingNamespace,
+            location, declaringSyntaxReferences)])
+    }
+
+    override val IsStatic: bool => true
+
+    override val IsImplicitlyDeclared: bool => true
+
+    val ContainsExecutableCode: bool { get; }
+
+    val AsyncImplementation: MethodSymbol? { get; }
+}

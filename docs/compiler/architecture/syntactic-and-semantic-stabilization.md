@@ -1,5 +1,13 @@
 # Syntactic and semantic stabilization
 
+## Synthesized Program static class shape (2026-11-14)
+
+A source regression exposed IsStatic=true with IsAbstract=false on the implicit
+Program owner. Supply the static flag and canonical Object base to SourceNamedTypeSymbol
+in both C# and Raven. The source regression and shared component contracts now
+verify static, abstract, closed and implicit identity together. EntryPointServices
+replaces the concrete Compilation dependency without changing startup policy.
+
 ## Class field initialization before base construction (2026-11-14)
 
 Entry-point symbol parity exposed a default ImmutableArray during a base-constructor

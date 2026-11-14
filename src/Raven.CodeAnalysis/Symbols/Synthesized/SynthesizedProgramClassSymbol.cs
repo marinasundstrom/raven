@@ -1,18 +1,15 @@
-using Raven.CodeAnalysis;
-
 namespace Raven.CodeAnalysis.Symbols;
 
-sealed partial class SynthesizedProgramClassSymbol : SourceNamedTypeSymbol, TypeSymbol
+sealed partial class SynthesizedProgramClassSymbol(
+    EntryPointServices services,
+    NamespaceSymbol containingNamespace,
+    Location[] location,
+    SyntaxReference[] syntaxReferences)
+    : SourceNamedTypeSymbol("Program", services.GetSpecialType(SpecialType.System_Object), TypeKind.Class,
+        containingNamespace, null, containingNamespace, location, syntaxReferences,
+        isStatic: true, declaredAccessibility: Accessibility.Internal), TypeSymbol
 {
-
-    public SynthesizedProgramClassSymbol(Compilation compilation, NamespaceSymbol @namespace, Location[] location, SyntaxReference[] syntaxReferences)
-        : base("Program", @namespace, null, @namespace, location, syntaxReferences, declaredAccessibility: Accessibility.Internal)
-    {
-        Compilation = compilation;
-
-    }
-
-    public Compilation Compilation { get; }
+    internal EntryPointServices Services { get; } = services;
 
     public override AssemblySymbol ContainingAssembly => ContainingSymbol!.ContainingAssembly!;
 
@@ -21,5 +18,4 @@ sealed partial class SynthesizedProgramClassSymbol : SourceNamedTypeSymbol, Type
     public override bool IsStatic => true;
 
     public override bool IsImplicitlyDeclared => true;
-
 }

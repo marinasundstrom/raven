@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port synthesized Program, Main, MainAsync and entry-point bridge symbols to Raven
+  through EntryPointServices. Correct the implicit Program symbol to expose the
+  consistent static-class shape (static, abstract and closed) in both compilers.
+
 - Run class field and stored-property initializers before base constructors, matching
   C# semantics and making derived values visible to base-constructor virtual calls.
   Apply the same ordering to the portable constructor plan used by neoCLR.

@@ -14,7 +14,9 @@ validation of these layers, not evidence of native neoCLR execution.
 
 ## Entry-point services (2026-11-14)
 
-EntryPointSignature consumes internal EntryPointServices in C# and Raven. The
+Synthesized Program/Main symbols and EntryPointSignature consume internal
+EntryPointServices in C# and Raven. Program initializes its canonical Object base
+and static class flags explicitly, so IsStatic, IsAbstract and IsClosed agree. The
 contract supplies special types, metadata-name lookup, array construction and
 UsesTargetEntryPoint. Compilation derives the latter from the existing configured
 core/heap-async policy; the signature layer no longer reads CompilationOptions.

@@ -11,6 +11,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Synthesized entry-point symbols
+
+Port SynthesizedProgramClassSymbol, SynthesizedMainMethodSymbol,
+SynthesizedMainAsyncMethodSymbol and SynthesizedEntryPointBridgeMethodSymbol.
+Program stores EntryPointServices rather than Compilation, and the two Main
+implementations resolve their signatures and argument arrays through that contract.
+Both Program definitions use a primary constructor and retain class identity.
+The bridge preserves return type, async implementation and parameter ownership.
+
+A source regression failed because Program reported IsStatic while its base
+initialization left IsAbstract false. Initialize the canonical Object base and
+static flag explicitly in both sources, preserving internal accessibility and
+implicit-symbol identity. Shared tests cover synchronous/async signatures,
+argument rank and element identity, optional async links, parameter cloning and
+static class shape.
+
+Validation: 48-test entry-point baseline, compiler build, 3,569 C# parity tests,
+five shared contracts against newly emitted Raven symbols, and 119 focused
+constructor/entry-point tests after the separately committed initialization-order
+fix. Evidence: `artifacts/compiler-port/entry-symbols`. The component uses the
+completed 513d0c0ae Raven dependency seed; its existing constructor bodies still
+predate the initialization-order correction and require full recompilation.
+Integration 51bc30e4e remains running on its immutable earlier snapshot and does
+not include these changes. Modern .NET execution and target startup selection on
+the host only; no native execution or RavenDoc generation. Next: remaining small
+synthesized nominal/default-constructor symbols before their larger consumers.
+
 ## Entry-point signature analysis
 
 Port EntryPointSignature behind an internal EntryPointServices contract supplying

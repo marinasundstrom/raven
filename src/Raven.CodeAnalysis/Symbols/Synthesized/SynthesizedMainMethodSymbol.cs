@@ -1,8 +1,3 @@
-using System;
-using System.Collections.Immutable;
-
-using Raven.CodeAnalysis;
-
 namespace Raven.CodeAnalysis.Symbols;
 
 sealed partial class SynthesizedMainMethodSymbol : SourceMethodSymbol, SynthesizedEntryPointMethod
@@ -17,7 +12,7 @@ sealed partial class SynthesizedMainMethodSymbol : SourceMethodSymbol, Synthesiz
         MethodSymbol? asyncImplementation)
         : base(
             "Main",
-            returnType: EntryPointSignature.ResolveReturnType(type.Compilation, returnsInt),
+            returnType: EntryPointSignature.ResolveReturnType(type.Services, returnsInt),
             parameters: [],
             type,
             type,
@@ -30,7 +25,7 @@ sealed partial class SynthesizedMainMethodSymbol : SourceMethodSymbol, Synthesiz
         AsyncImplementation = asyncImplementation;
         ContainsExecutableCode = containsExecutableCode;
 
-        SetParameters([new SourceParameterSymbol("args", EntryPointSignature.CreateStringArrayType(type.Compilation), this, type, type.ContainingNamespace, location, declaringSyntaxReferences)]);
+        SetParameters([new SourceParameterSymbol("args", EntryPointSignature.CreateStringArrayType(type.Services), this, type, type.ContainingNamespace, location, declaringSyntaxReferences)]);
     }
 
     public override bool IsStatic => true;

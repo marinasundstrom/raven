@@ -27,6 +27,20 @@ public class EntryPointDiagnosticsTests
             diagnostic.Descriptor == CompilerDiagnostics.ConsoleApplicationRequiresEntryPoint);
     }
 
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void SynthesizedProgramHasTheStaticClassSymbolShape()
+    {
+        var compilation = Compilation.Create("app", [SyntaxTree.ParseText("let value = 1")],
+            TestMetadataReferences.Default, new CompilationOptions(OutputKind.ConsoleApplication));
+        var program = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetEntryPoint()!.ContainingType);
+
+        Assert.True(program.IsStatic);
+        Assert.True(program.IsAbstract);
+        Assert.True(program.IsClosed);
+        Assert.True(program.IsImplicitlyDeclared);
+    }
+
     public static IEnumerable<object[]> LegalMainSignatures()
     {
         var returnShapes = new (string Modifier, string ReturnType, string Body, SpecialType BridgeReturnType)[]
