@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port emission options and backend contracts to Raven, preserving defensive core
+  identity copies, copy-time validation and lazy resource snapshots.
+
 - Separate .NET metadata lifecycle from emitter composition and port that lifecycle
   to Raven. Preserve lazy reference loading and metadata-session reuse while keeping
   hosts, projectors and semantic symbols local to each compilation.

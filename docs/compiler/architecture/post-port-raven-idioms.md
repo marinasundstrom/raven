@@ -22,6 +22,13 @@ mechanically to every conditional or pattern.
 
 ## Performance candidates to profile
 
+- `EmitOptions.WithBackend` / `WithManifestResources`: profile repeated AssemblyName
+  reconstruction before reusing the stored identity string. Incomplete identities
+  currently fail during copying as well as on property access; a direct string copy
+  skips validation and changes behavior. Preserve those failures or deliberately
+  redesign validation with compatibility tests. Do not assume defensive-copy work
+  is redundant merely because the underlying string is immutable.
+
 - `DotNetHostRuntime.EnsureTrustedPlatformAssembliesCached`: measure repeated
   AppDomain assembly snapshots and name reads during platform-path initialization.
   Before batching the scan, test assemblies loaded during initialization and

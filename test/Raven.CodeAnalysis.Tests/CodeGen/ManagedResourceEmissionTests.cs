@@ -81,23 +81,6 @@ public sealed class ManagedResourceEmissionTests
         Assert.All(opened, stream => Assert.True(stream.Disposed));
     }
 
-    [Fact]
-    public void OptionsCopyResourcesAndPreserveThemAcrossOtherOptions()
-    {
-        var resource = new ResourceDescription("data", () => throw new InvalidOperationException("must remain lazy"), true);
-        var input = new[] { resource };
-        var original = new EmitOptions();
-        var options = original.WithManifestResources(input);
-        input[0] = new ResourceDescription("other", () => new MemoryStream(), false);
-        Assert.Empty(original.ManifestResources);
-        Assert.Same(resource, Assert.Single(options.ManifestResources));
-        Assert.Same(resource, Assert.Single(options.WithBackend(null).WithTargetCoreLibraryIdentity(new AssemblyName("Core")).ManifestResources));
-        Assert.Throws<ArgumentException>(() => options.WithManifestResources([resource, resource]));
-        Assert.Throws<ArgumentException>(() => options.WithManifestResources([null!]));
-        Assert.Throws<ArgumentNullException>(() => options.WithManifestResources(null!));
-        Assert.Empty(options.WithManifestResources([]).ManifestResources);
-    }
-
     private sealed class TrackedStream(byte[] bytes) : MemoryStream(bytes)
     {
         internal bool Disposed { get; private set; }

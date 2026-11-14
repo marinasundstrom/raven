@@ -11,6 +11,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Emission options and backend contracts
+
+Port EmitOptions, ICompilationEmissionBackend and internal ICompilationEmitter.
+Keep the existing public backend signature and the ported Compilation declaration;
+no concrete backend implementation or completed Compilation port is implied.
+Retain reference identity for options/descriptors, defensive AssemblyName copies,
+ordinal resource names, one-pass collection snapshots and lazy resource providers.
+Move the resource-copy test from the runtime fixture into shared contract coverage.
+
+A proposed direct identity-string copy avoided AssemblyName reconstruction but
+skipped existing copy-time validation for incomplete identities. Retain the original
+implementation in both sources, add an incomplete-identity regression and record
+the optimization as a profiling/compatibility candidate. No C# option behavior was
+changed. The standard .NET default and native backend capability checks remain.
+
+Validation: 11 focused baseline cases; 26 adjacent C# option/resource/retargeting
+cases; 4,183 C# parity cases; and nine emitted Raven option/resource contracts pass.
+Both modern .NET core builds pass. The final behavior-bearing Raven sources emit
+successfully; subsequent interface cleanup only removes duplicate blank lines.
+Evidence: artifacts/compiler-port/emit-options and /tmp/raven-emit-options-*.log.
+No generator inputs changed and no RavenDoc generation ran. Native neoCLR execution
+and complete self-hosting are not claimed. The full immutable ff96759d4 integration
+remains live on its earlier source snapshot.
+
+Next: concrete emitter/composition dependencies and the remaining Compilation API.
+
 ## Metadata lifecycle composition
 
 Extract DotNetMetadataServices from DotNetCompilationServices and port it to Raven.

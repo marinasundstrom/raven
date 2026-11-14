@@ -6094,3 +6094,24 @@ field's acquire/release behavior without requiring a Raven volatile keyword.
 The field remains private; its CLI volatile modifier is replaced by explicit
 operations. Future native hosting must provide equivalent publication semantics.
 The current tests execute modern .NET, not a native neoCLR runtime.
+
+## Emission option port contracts
+
+EmitOptions, ICompilationEmissionBackend and the internal ICompilationEmitter
+contract have matching Raven definitions. Backend selection remains separate from
+semantic target configuration; null selects the compilation target's default, with
+.NET still the primary default target. The backend API retains its Compilation,
+caller-owned output/debug streams and artifact-option parameters.
+
+Options snapshot the supplied mutable AssemblyName as its identity string and
+return a fresh AssemblyName on each read. Copies that change backend/resources
+retain reconstruction and its existing validation of incomplete identities.
+Resource collections are copied once, validated
+with ordinal name comparison, and retained without opening provider streams.
+Option/descriptor classes retain their existing reference identity semantics;
+backend identity and resource provider behavior are not record value equality.
+
+Shared C# tests exercise these contracts against C# and emitted Raven. The ported
+backend interface refers to the existing Raven Compilation declaration; this does
+not establish a completed compiler backend or full self-hosting. Native backends
+retain responsibility for rejecting unsupported resource/debug/artifact options.
