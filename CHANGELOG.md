@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port overload applicability orchestration to Raven, preserving argument mapping,
+  defaults, parameter-collection expansion and scoring behind explicit evaluation
+  services, with shared C# parity coverage.
+
 - Port method-group and async-delegate compatibility to Raven. Require invariant
   by-reference storage types for method references and share signature validation
   with binding. Honor concrete async callback return shapes, including

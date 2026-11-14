@@ -1,5 +1,16 @@
 # Runtime Contracts
 
+## Overload applicability services (2026-11-14)
+
+OverloadApplicabilityServices separates candidate placement and collection
+expansion from expression evaluation. The algorithm preserves receiver-first
+checking, parameter-order evaluation of mapped arguments and collector source
+order. The resolver adapter retains the binder callback, expression conversion
+context and log destination for one applicability check; it introduces no shared
+mutable compiler state. Argument evaluation is still implemented in the C#
+resolver and is the next porting dependency. .NET remains the default; shared
+placement rules do not introduce neoCLR runtime APIs or bridge encodings.
+
 ## Callable compatibility boundaries (2026-11-14)
 
 MethodGroupCompatibility owns constructed-signature checks; its services retain

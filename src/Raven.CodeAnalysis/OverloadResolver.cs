@@ -584,102 +584,26 @@ internal sealed class OverloadResolver
         List<OverloadArgumentComparisonLog>? comparisonLog,
         out int score,
         out bool expanded)
+        => OverloadApplicability.TryMatch(method, arguments, receiver, treatAsExtension,
+            new ApplicabilityServices(compilation, binder, canBindLambda, comparisonLog), out score, out expanded);
+
+    private sealed class ApplicabilityServices(Compilation compilation, Binder? binder,
+        Func<ParameterSymbol, BoundFunctionExpression, bool>? canBindLambda,
+        List<OverloadArgumentComparisonLog>? comparisonLog) : OverloadApplicabilityServices
     {
-        score = 0;
-        expanded = false;
-        int parameterIndex = 0;
-        var parameters = method.Parameters;
+        public Conversion ClassifyConversion(TypeSymbol source, TypeSymbol destination, bool includeUserDefined)
+            => compilation.ClassifyConversion(source, destination, includeUserDefined: includeUserDefined);
 
-        if (treatAsExtension)
-        {
-            if (receiver is null || receiver.Type is null)
-            {
-                LogComparison(comparisonLog, parameters[parameterIndex], receiver?.Type, OverloadArgumentComparisonResult.NullArgumentType, "receiver is missing or has no type");
-                return false;
-            }
+        public void ThrowIfCancellationRequested() => ThrowIfDiagnosticBindingCancellationRequested(binder);
 
-            ThrowIfDiagnosticBindingCancellationRequested(binder);
+        public bool TryEvaluateArgument(ParameterSymbol parameter, BoundExpression argument, RefKind argumentRefKind, ref int score)
+            => OverloadResolver.TryEvaluateArgument(parameter, argument, argumentRefKind, compilation, binder, canBindLambda, comparisonLog, ref score);
 
-            if (!TryEvaluateArgument(parameters[parameterIndex], receiver, RefKind.None, compilation, binder, canBindLambda, comparisonLog, ref score))
-                return false;
+        public bool TryEvaluateParamsElement(ParameterSymbol parameter, BoundExpression argument, ref int score)
+            => OverloadResolver.TryEvaluateParamsElement(parameter, argument, compilation, binder, comparisonLog, ref score);
 
-            parameterIndex++;
-        }
-
-        if (!TryMapArguments(parameters, arguments, treatAsExtension, out var mappedArguments, out var paramsArguments, out var paramsParameterIndex))
-            return false;
-
-        for (; parameterIndex < parameters.Length; parameterIndex++)
-        {
-            ThrowIfDiagnosticBindingCancellationRequested(binder);
-
-            if (parameterIndex == paramsParameterIndex)
-            {
-                var mappedParamsArgument = mappedArguments[parameterIndex];
-                if (mappedParamsArgument is not null)
-                {
-                    if (!TryEvaluateArgument(parameters[parameterIndex], mappedParamsArgument.Value.Expression, mappedParamsArgument.Value.RefKind, compilation, binder, canBindLambda, comparisonLog, ref score))
-                        return false;
-
-                    continue;
-                }
-
-                if (paramsArguments.Length == 1 &&
-                    !paramsArguments[0].IsSpread &&
-                    paramsArguments[0].Type is TypeSymbol singleParamsType)
-                {
-                    var singleParamsConversion = compilation.ClassifyConversion(singleParamsType, parameters[parameterIndex].Type);
-                    if (singleParamsConversion.IsImplicit)
-                    {
-                        // Normal-form params binding: a single array-like argument maps directly.
-                        if (!TryEvaluateArgument(parameters[parameterIndex], paramsArguments[0].Expression, paramsArguments[0].RefKind, compilation, binder, canBindLambda, comparisonLog, ref score))
-                            return false;
-
-                        continue;
-                    }
-                }
-
-                // Only collecting individual elements uses expanded form.
-                expanded = true;
-                score += 1;
-                foreach (var paramsArgument in paramsArguments)
-                {
-                    ThrowIfDiagnosticBindingCancellationRequested(binder);
-
-                    if (paramsArgument.IsSpread)
-                    {
-                        if (!TryEvaluateArgument(parameters[parameterIndex], paramsArgument.Expression, paramsArgument.RefKind, compilation, binder, canBindLambda, comparisonLog, ref score))
-                            return false;
-
-                        continue;
-                    }
-
-                    if (!TryEvaluateParamsElement(parameters[parameterIndex], paramsArgument.Expression, compilation, binder, comparisonLog, ref score))
-                        return false;
-                }
-
-                continue;
-            }
-
-            var mapped = mappedArguments[parameterIndex];
-            if (mapped is null)
-            {
-                if (!parameters[parameterIndex].HasExplicitDefaultValue)
-                {
-                    LogComparison(comparisonLog, parameters[parameterIndex], argumentType: null, OverloadArgumentComparisonResult.MissingArgument, "no argument supplied");
-                    return false;
-                }
-
-                LogComparison(comparisonLog, parameters[parameterIndex], argumentType: null, OverloadArgumentComparisonResult.DefaultValueUsed, "default parameter value used");
-
-                continue;
-            }
-
-            if (!TryEvaluateArgument(parameters[parameterIndex], mapped.Value.Expression, mapped.Value.RefKind, compilation, binder, canBindLambda, comparisonLog, ref score))
-                return false;
-        }
-
-        return true;
+        public void ReportComparison(ParameterSymbol parameter, TypeSymbol? argumentType, OverloadArgumentComparisonResult result, string? detail)
+            => LogComparison(comparisonLog, parameter, argumentType, result, detail);
     }
 
     internal static bool TryMapArguments(

@@ -1,0 +1,11 @@
+namespace Raven.CodeAnalysis
+
+internal interface OverloadApplicabilityServices : TypeInferenceServices {
+    func ThrowIfCancellationRequested()
+
+    func TryEvaluateArgument(parameter: ParameterSymbol, argument: BoundExpression, argumentRefKind: RefKind, ref score: int) -> bool
+
+    func TryEvaluateParamsElement(parameter: ParameterSymbol, argument: BoundExpression, ref score: int) -> bool
+
+    func ReportComparison(parameter: ParameterSymbol, argumentType: TypeSymbol?, result: OverloadArgumentComparisonResult, detail: string?)
+}

@@ -11,6 +11,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Overload applicability orchestration
+
+Port OverloadApplicability and its service contract. The shared algorithm owns
+extension-receiver ordering, argument placement, optional defaults, normal versus
+expanded parameter collections, spread dispatch, score accumulation and early
+failure. The resolver supplies expression-sensitive evaluation, cancellation,
+conversion classification and comparison logging through a scoped adapter.
+Argument evaluation remains explicitly unported; this boundary does not replace
+it with a simplified conversion model. No target defaults or language rules change.
+
+Validation: the pre-change 440-case overload suite passed; both net10.0/net11.0
+core builds, all 3,303 C# parity tests, 19 shared contracts against Raven,
+43 focused contract/runtime cases and the final 440-case overload suite pass.
+C# whitespace formatting, Raven style review and diff checks pass. No RavenDoc
+generation or native neoCLR execution. The independent `513d0c0ae` full-source
+integration remains live and predates this slice. Next: argument conversion and
+lambda evaluation behind the applicability service boundary.
+
+The shared C# tests exercise evaluation order/ref kinds, omitted/default arguments,
+receiver validation, normal/expanded/named/spread collections, scoring, rejection
+and cancellation. Artifacts: `artifacts/compiler-port/overload-applicability`, using
+the completed `e342f5fec` Raven dependency assembly and source copies of the
+argument mapper, BoundArgument and resolution logging. Component tests do not
+establish complete compiler integration or native neoCLR execution.
+
 ## Callable compatibility
 
 Port MethodGroupCompatibility and AsyncDelegateCompatibility before extracting
