@@ -11,6 +11,34 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Full-source integration status (2026-11-14)
+
+The immutable snapshot `513d0c0ae2be53da9d3df9db3ce92141eebf5864` completed its
+required build, C# parity (3,164 passed), Raven compiler assembly build (zero
+errors) and full Raven parity project (3,228 passed). The Raven build took
+2h 9m 55s. Logs and revision are under
+`artifacts/compiler-port/integration-513d0c0ae`. RavenDoc generation was disabled.
+This supersedes historical per-slice notes below that described this run as live.
+It validates the source corpus at that revision, not later component slices or a
+completed/self-hosted compiler. The newer port remains subject to full integration.
+
+## Framework projection resolution
+
+Port FrameworkProjectionResolver and FrameworkProjectionServices. Keep metadata
+lookup and reflection-backed signature validation in the Compilation adapter;
+share receiver/member matching, projection-attribute identity, generic bridge
+construction, explicit failure reasons and projected method creation.
+
+Validation: the 32-case catalog baseline, both net10.0/net11.0 core builds,
+all 3,505 C# parity tests, 15 shared contracts against emitted Raven and 47
+focused/adjacent catalog cases pass. Shared contracts exercise all ten existing
+failure branches and the constructed generic success path. No new language rule,
+target policy or editor syntax is introduced. Tests execute on .NET.
+
+The catalog host/resource wrapper and Compilation/PE metadata adapters remain
+unported. Continue with those dependencies; component parity is not full bootstrap
+completion.
+
 ## Framework projection signature formatting
 
 Port FrameworkProjectionSignatures, keeping .NET reflection formatting independent

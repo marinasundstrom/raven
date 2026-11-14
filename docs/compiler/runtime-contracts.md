@@ -1,5 +1,23 @@
 # Runtime Contracts
 
+## Framework projection resolution services (2026-11-14)
+
+FrameworkProjectionResolver consumes catalog descriptors and semantic symbols.
+FrameworkProjectionServices supplies metadata-name lookup and exact source/bridge
+signature checks; the C# Compilation adapter owns PEMethodSymbol reflection.
+The shared C#/Raven resolver filters receiver/member identity, checks projection
+attribute IDs and Raven.Core ownership, validates generic arity, constructs the
+container/method, verifies the resolved extension receiver and creates projected
+method symbols. Every existing rejection preserves its projection ID and reason.
+
+Shared tests cover all ten existing failure branches, successful projection,
+generic argument order, member filtering before lookup, original receiver
+identity and ordinal attribute IDs. Host catalog loading and TryGetStandard remain
+in C# pending Compilation/metadata integration; the resolver does not access a
+Compilation or silently select a different target. Component validation runs on
+.NET, not native neoCLR.
+
+
 ## Framework projection signature identity (2026-11-14)
 
 FrameworkProjectionSignatures isolates the .NET reflection format used for exact

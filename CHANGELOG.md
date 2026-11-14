@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port framework projection resolution to Raven behind explicit type-lookup and
+  signature-validation services, retaining bridge-ID checks, generic construction,
+  failure reporting and projected adapter identity with shared C# tests.
+
 - Port framework projection signature formatting to Raven and fix signature
   identity for nested generic types and rank-one non-vector arrays in both
   implementations. Preserve nested names/argument ownership and distinguish

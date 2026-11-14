@@ -1,0 +1,9 @@
+namespace Raven.CodeAnalysis
+
+internal interface FrameworkProjectionServices {
+    func GetTypeByMetadataName(name: string) -> NamedTypeSymbol?
+
+    func HasExactSourceSignature(receiverType: NamedTypeSymbol, expectedSignature: string) -> bool
+
+    func HasExactProjectedSignature(method: MethodSymbol, expectedSignature: string) -> bool
+}

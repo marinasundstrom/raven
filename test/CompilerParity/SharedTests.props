@@ -285,6 +285,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/ArgumentEvaluationContractTests.cs" Link="Symbols/ArgumentEvaluationContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/OverloadCandidateSelectionContractTests.cs" Link="Symbols/OverloadCandidateSelectionContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/OverloadResolutionContractTests.cs" Link="Symbols/OverloadResolutionContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/FrameworkProjectionResolutionContractTests.cs" Link="Symbols/FrameworkProjectionResolutionContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/FrameworkProjectionSignatureContractTests.cs" Link="Symbols/FrameworkProjectionSignatureContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/FrameworkProjectionCatalogContractTests.cs" Link="Symbols/FrameworkProjectionCatalogContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/ExtensionReceiverContractTests.cs" Link="Symbols/ExtensionReceiverContractTests.cs" />
