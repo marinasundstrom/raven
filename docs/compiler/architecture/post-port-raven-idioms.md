@@ -22,6 +22,14 @@ mechanically to every conditional or pattern.
 
 ## Performance candidates to profile
 
+- `DotNetHostRuntime.EnsureTrustedPlatformAssembliesCached`: measure repeated
+  AppDomain assembly snapshots and name reads during platform-path initialization.
+  Before batching the scan, test assemblies loaded during initialization and
+  concurrent callers: the existing process-wide flag is set before population
+  completes. Preserve fallback/retry behavior and avoid treating a partial snapshot
+  as permanently complete. The path resolver now computes each candidate filename
+  once; its directory enumeration remains uncached so filesystem changes are visible.
+
 - `DotNetSemanticDataLoader.LoadReference`: measure repeated runtime-assembly
   registration before combining calls. Registration also participates in fallback
   loading and retry behavior; preserve failure handling, path selection and

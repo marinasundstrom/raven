@@ -1706,3 +1706,15 @@ case-insensitive path equality, matching hashes, null-safe equality operators an
 image-backed file creation. Callers retain responsibility for temporary files.
 `CompilationReference` awaits the compilation port. The CLI-backed neoCLR path also uses this .NET metadata host; native semantic
 loading remains separate. These contracts do not establish native neoCLR execution.
+
+### Host runtime implementation path parity
+
+`DotNetRuntimeAssemblyPathResolver` is maintained in C# and Raven. Its shared
+filesystem contracts retain exact SDK-pack mappings, NuGet lib fallback ordering,
+and shared-framework preference for exact versions followed by stable numeric
+versions within the requested major. Prerelease ties retain ordinal-ignore-case
+path/version ordering. An unparseable requested major retains unrestricted fallback.
+These are existing host execution rules, not additions to semantic references.
+Candidate filename extraction occurs once per candidate; neither implementation
+caches filesystem results. The CLI-backed neoCLR path uses the same host services,
+while native API/runtime provisioning remains separate.

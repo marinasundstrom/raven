@@ -11,6 +11,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Host runtime path resolver port
+
+Port DotNetRuntimeAssemblyPathResolver before its DotNetHostRuntime consumer.
+Reuse its C# filesystem tests against the emitted Raven implementation, adding
+prerelease tie ordering and unparseable-major coverage. Both implementations compute
+candidate filenames once and carry their derived sorting values in a named tuple,
+preserving exact SDK/NuGet mappings, stable-first numeric versions and existing
+fallback ordering. Keep filesystem results uncached. Record platform-assembly
+snapshot costs and initialization concurrency as follow-up investigation items.
+
+Validation: 12 focused baseline cases; 38 adjacent C# host/metadata/path cases;
+4,168 C# parity cases; and all 10 shared resolver cases against emitted Raven pass.
+Both modern .NET core builds and exact-file whitespace formatting pass. Initial
+translation diagnostics required explicit nullable handling and correct lambda
+syntax; no language rule was changed. The final formatted Raven source emits
+successfully. Evidence: artifacts/compiler-port/runtime-path and
+/tmp/raven-runtime-path-*.log. No generator inputs changed or RavenDoc ran.
+These tests exercise modern .NET filesystem behavior, not native neoCLR execution.
+The earlier full ff96759d4 integration is still live and excludes this slice.
+Next: DotNetHostRuntime, retaining its target boundary and registration behavior.
+
 ## Semantic metadata loader and reference port
 
 Port DotNetSemanticDataLoader and setup, its semantic-loader interface, target

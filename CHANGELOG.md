@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port host runtime assembly-path selection to Raven with shared filesystem tests.
+  Compute each framework candidate's filename once and use a local value tuple
+  in both implementations, preserving exact-version and fallback ordering.
+
 - Port the .NET semantic metadata loader and file/image metadata references to
   Raven behind an explicit host-registration contract. Preserve reference equality,
   session reuse and per-loader symbol ownership; avoid repeated linear fallback
