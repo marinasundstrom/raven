@@ -6027,19 +6027,15 @@ internal partial class ExpressionGenerator : Generator
         {
             collectionAccess = default;
 
-            var countGetter = candidate
-                .GetMembers("Length")
-                .Concat(candidate.GetMembers("Count"))
-                .OfType<PropertySymbol>()
+            var countGetter = SequenceCollectionMembers.GetProperties(candidate, "Length")
+                .Concat(SequenceCollectionMembers.GetProperties(candidate, "Count"))
                 .FirstOrDefault(static p =>
                     p.Name is "Length" or "Count" &&
                     p.Parameters.Length == 0 &&
                     p.Type.SpecialType == SpecialType.System_Int32 &&
                     p.GetMethod is { DeclaredAccessibility: Accessibility.Public })
                 ?.GetMethod;
-            var indexerGetter = candidate
-                .GetMembers("Item")
-                .OfType<PropertySymbol>()
+            var indexerGetter = SequenceCollectionMembers.GetProperties(candidate, "Item")
                 .FirstOrDefault(static p =>
                     p.Name == "Item" &&
                     p.Parameters.Length == 1 &&

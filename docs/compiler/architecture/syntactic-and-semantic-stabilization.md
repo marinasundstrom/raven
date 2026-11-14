@@ -1,5 +1,17 @@
 # Syntactic and semantic stabilization
 
+## Inherited interface sequence members (2026-11-14)
+
+Porting PEPropertySymbol exposed rejection of a sequence/property pattern over
+IList<CustomAttributeTypedArgument>. Binding and emission looked for Count and
+Item on one declaration, missing Count inherited from ICollection<T>. A shared
+SequenceCollectionMembers helper, maintained in C# and Raven, includes inherited
+interface properties while preserving direct concrete-class lookup. Both sequence
+binding paths and CLI emission consume it. Eight reduced IList/IReadOnlyList
+matching and required-declaration cases fail before the correction. This restores
+documented sequence behavior; no new syntax or target exclusivity is introduced.
+The binder/emitter owners are not yet ported; the helper and property importer are.
+
 ## Source type-parameter visitors (2026-11-14)
 
 Reviewing the imported generic-parameter port exposed SourceTypeParameterSymbol's

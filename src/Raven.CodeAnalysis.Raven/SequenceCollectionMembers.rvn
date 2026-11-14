@@ -1,0 +1,21 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Linq.*
+
+internal static class SequenceCollectionMembers {
+    // Interface collection shapes may split Count and Item across base interfaces.
+    internal static func GetProperties(type: NamedTypeSymbol, name: string) -> IEnumerable<PropertySymbol> {
+        for property in type.GetMembers(name).OfType<PropertySymbol>() {
+            yield property
+        }
+        if type.TypeKind != TypeKind.Interface {
+            return
+        }
+        for inherited in type.AllInterfaces {
+            for property in inherited.GetMembers(name).OfType<PropertySymbol>() {
+                yield property
+            }
+        }
+    }
+}

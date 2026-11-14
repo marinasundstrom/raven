@@ -1,0 +1,233 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Reflection.*
+import Raven.CodeAnalysis.Documentation.*
+import Raven.CodeAnalysis.Metadata.*
+
+internal partial open class PEPropertySymbol : PESymbol, PropertySymbol {
+    internal override val DocumentationMemberId: string => DocumentationCommentIdBuilder.GetPropertyMemberId(GetPropertyInfo())
+
+    private readonly field _reflectionTypeLoader: ReflectionPropertyTypeProvider
+
+    private readonly field _propertyInfo: PropertyInfo
+
+    private field _type: TypeSymbol? = null
+
+    private field _accessibility: Accessibility? = null
+
+    private field _explicitInterfaceImplementations: ImmutableArray<PropertySymbol>? = null
+
+    private field _attributes: ImmutableArray<AttributeData>? = null
+
+    private field _name: string? = null
+
+    private field _extensionMarkerName: string? = null
+
+    init(reflectionTypeLoader: ReflectionPropertyTypeProvider, propertyInfo: PropertyInfo, containingType: NamedTypeSymbol, locations: Location[]) : base(containingType, containingType, containingType.ContainingNamespace, locations) {
+        _reflectionTypeLoader = reflectionTypeLoader
+        _propertyInfo = propertyInfo
+    }
+
+    override val Kind: SymbolKind => SymbolKind.Property
+
+    override val Name: string {
+        get {
+            if let name: string = _name {
+                return name
+            }
+            if _propertyInfo.Name.Contains('.') {
+                _name = _propertyInfo.Name.Split('.').Last()
+            } else {
+                _name = _propertyInfo.Name
+            }
+            return _name!
+        }
+    }
+
+    val Type: TypeSymbol {
+        get {
+            _type ??= _reflectionTypeLoader.ResolveType(_propertyInfo) ?? _reflectionTypeLoader.ErrorTypeSymbol
+            return _type!
+        }
+    }
+
+    var GetMethod: MethodSymbol? {
+        get;
+        set;
+    }
+
+    var SetMethod: MethodSymbol? {
+        get;
+        set;
+    }
+
+    val OriginalDefinition: PropertySymbol => self
+
+    private field _isRequired: bool? = null
+
+    val IsRequired: bool {
+        get {
+            _isRequired ??= _propertyInfo.GetCustomAttributesData().Any(func(attribute) => attribute.AttributeType.FullName == "System.Runtime.CompilerServices.RequiredMemberAttribute")
+            return _isRequired.Value
+        }
+    }
+
+    override val DeclaredAccessibility: Accessibility {
+        get {
+            _accessibility ??= MapAccessibility(_propertyInfo)
+            return _accessibility.Value
+        }
+    }
+
+    override val IsStatic: bool => (_propertyInfo.GetMethod?.IsStatic ?? false) || (_propertyInfo.SetMethod?.IsStatic ?? false)
+
+    val IsIndexer: bool => _propertyInfo.GetIndexParameters().Length > 0
+
+    private field _parameters: ImmutableArray<ParameterSymbol>? = null
+
+    val Parameters: ImmutableArray<ParameterSymbol> {
+        get {
+            _parameters ??= if !IsIndexer {
+                []
+            } else {
+                GetMethod?.Parameters ?? (if let parameters: ImmutableArray<ParameterSymbol> = SetMethod?.Parameters {
+                    if !parameters.IsEmpty {
+                        parameters.RemoveAt(parameters.Length - 1)
+                    } else {
+                        []
+                    }
+                } else {
+                    []
+                })
+            }
+            return _parameters.Value
+        }
+    }
+
+    val ExplicitInterfaceImplementations: ImmutableArray<PropertySymbol> {
+        get {
+            if _explicitInterfaceImplementations.HasValue {
+                return _explicitInterfaceImplementations.Value
+            }
+            let declaringType: Type = _propertyInfo.DeclaringType else {
+                _explicitInterfaceImplementations = ImmutableArray<PropertySymbol>.Empty
+                return _explicitInterfaceImplementations.Value
+            }
+            // Use one of the accessors to detect explicitness and parse the interface name
+            let accessor: MethodInfo = _propertyInfo.GetMethod ?? _propertyInfo.SetMethod else {
+                _explicitInterfaceImplementations = ImmutableArray<PropertySymbol>.Empty
+                return _explicitInterfaceImplementations.Value
+            }
+            // Metadata accessor name is something like "Namespace.IFoo`1.get_Value"
+            let metadataName = accessor.Name
+            // Fast-path: non-explicit properties have accessor name without a dot
+            if !metadataName.Contains('.') {
+                _explicitInterfaceImplementations = ImmutableArray<PropertySymbol>.Empty
+                return _explicitInterfaceImplementations.Value
+            }
+            let lastDot = metadataName.LastIndexOf('.')
+            if lastDot <= 0 {
+                _explicitInterfaceImplementations = ImmutableArray<PropertySymbol>.Empty
+                return _explicitInterfaceImplementations.Value
+            }
+            let ifaceMetadataName = metadataName.Substring(0, lastDot)
+            let ifaceAccessorName = metadataName.Substring(lastDot + 1)
+            let builder = ImmutableArray.CreateBuilder<PropertySymbol>()
+            for iface in declaringType.GetInterfaces() {
+                // Match the constructed interface encoded in the explicit member name.
+                let candidateName = PEExplicitInterfaceNames.Format(iface)
+                if !string.Equals(candidateName, ifaceMetadataName, StringComparison.Ordinal) {
+                    continue
+                }
+                // We have the right interface. Now find the matching property on that interface.
+                for ifaceProp in iface.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static) {
+                    let ifaceGet = ifaceProp.GetMethod
+                    let ifaceSet = ifaceProp.SetMethod
+                    if ifaceGet is null && ifaceSet is null {
+                        continue
+                    }
+                    let accessorNameMatches: bool = (ifaceGet != null && string.Equals(ifaceGet!.Name, ifaceAccessorName, StringComparison.Ordinal)) || (ifaceSet != null && string.Equals(ifaceSet!.Name, ifaceAccessorName, StringComparison.Ordinal))
+                    if !accessorNameMatches {
+                        continue
+                    }
+                    if !PropertySignaturesMatch(_propertyInfo, ifaceProp) {
+                        continue
+                    }
+                    if let ifacePropSymbol: PropertySymbol = _reflectionTypeLoader.ResolvePropertySymbol(ifaceProp) {
+                        builder.Add(ifacePropSymbol)
+                    }
+                }
+            }
+            _explicitInterfaceImplementations = builder.ToImmutable()
+            return _explicitInterfaceImplementations.Value
+        }
+    }
+
+    private static func PropertySignaturesMatch(impl: PropertyInfo, iface: PropertyInfo) -> bool {
+        // Property type
+        if !TypesEqual(impl.PropertyType, iface.PropertyType) {
+            return false
+        }
+        // Indexer parameters
+        let implIdx = impl.GetIndexParameters()
+        let ifaceIdx = iface.GetIndexParameters()
+        if implIdx.Length != ifaceIdx.Length {
+            return false
+        }
+        var i = 0
+        while i < implIdx.Length {
+            if !TypesEqual(implIdx[i].ParameterType, ifaceIdx[i].ParameterType) {
+                return false
+            }
+            i++
+        }
+        return true
+    }
+
+    private static func TypesEqual(a: Type, b: Type) -> bool {
+        return PEReflectionTypeIdentity.AreEquivalent(a, b)
+    }
+
+    func GetPropertyInfo() -> PropertyInfo {
+        return _propertyInfo
+    }
+
+    override func GetAttributes() -> ImmutableArray<AttributeData> {
+        if _attributes.HasValue {
+            return _attributes.Value
+        }
+        try {
+            _attributes = ImmutableArray.CreateRange(_propertyInfo.GetCustomAttributesData().Select(func(attribute) => PEAttributeDataFactory.Create(_reflectionTypeLoader, attribute)).OfType<AttributeData>())
+        } catch {
+            _attributes = ImmutableArray<AttributeData>.Empty
+        }
+        return _attributes.Value
+    }
+
+    internal func TryGetExtensionMarkerName(out markerName: string) -> bool {
+        markerName = _extensionMarkerName ?? string.Empty
+        if _extensionMarkerName is not null {
+            return markerName.Length > 0
+        }
+        try {
+            for attribute in _propertyInfo.GetCustomAttributesData() {
+                if attribute.AttributeType.FullName != "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute" {
+                    continue
+                }
+                if let [{ Value: string name }] = attribute.ConstructorArguments {
+                    _extensionMarkerName = name
+                    markerName = name
+                    return true
+                }
+            }
+        } catch (Exception) {
+            _extensionMarkerName = string.Empty
+            return false
+        }
+        _extensionMarkerName = string.Empty
+        return false
+    }
+}

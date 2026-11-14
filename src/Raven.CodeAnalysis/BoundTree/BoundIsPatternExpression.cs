@@ -1304,9 +1304,7 @@ internal partial class BlockBinder
         {
             indexerElementType = default!;
 
-            var hasCount = type
-                .GetMembers("Count")
-                .OfType<PropertySymbol>()
+            var hasCount = SequenceCollectionMembers.GetProperties(type, "Count")
                 .Any(static property =>
                     property.Parameters.Length == 0 &&
                     property.Type.SpecialType == SpecialType.System_Int32 &&
@@ -1315,9 +1313,7 @@ internal partial class BlockBinder
             if (!hasCount)
                 return false;
 
-            var indexer = type
-                .GetMembers("Item")
-                .OfType<PropertySymbol>()
+            var indexer = SequenceCollectionMembers.GetProperties(type, "Item")
                 .FirstOrDefault(static property =>
                     property.Parameters.Length == 1 &&
                     property.Parameters[0].Type.SpecialType == SpecialType.System_Int32 &&

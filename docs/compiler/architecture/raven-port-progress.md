@@ -11,6 +11,36 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Imported property symbols and inherited sequence members
+
+Port PEPropertySymbol behind ReflectionPropertyTypeProvider, including accessor
+references, indexer parameters, attributes, required flags, original identity,
+explicit-interface matching and extension-marker lookup. Raven uses typed captures
+and an if-let sequence/property pattern for the marker argument. Keep shared
+property/member contracts and the new sequence-member lookup helper in both C#
+and Raven, with generated property visitor dispatch registered in the project.
+
+The translation exposed a real sequence-pattern gap: IList<T>'s inherited Count
+was invisible when recognition inspected only one interface declaration. Eight
+reduced runtime cases failed before the correction. SequenceCollectionMembers now
+includes inherited interface properties in both binding paths and CLI emission,
+while preserving concrete-class lookup. The binder/emitter owners themselves are
+not yet ported. Native target code has no separate copy of this lookup; shared
+binding receives the correction, while native collection execution remains
+unverified. Specs, stabilization notes and CLI-bridge docs record the distinction.
+
+Validation: 104 metadata baseline cases and ten existing collection-pattern cases;
+required generator/build script and targeted compiler rebuild passed; 21 focused
+sequence/helper cases; 3,899 C# parity cases; 18 shared contracts against emitted
+Raven; 315 adjacent metadata, explicit-interface, extension-property and pattern
+cases. Positive extension-marker metadata exercises the exact source pattern that
+exposed the gap. C# exact-file formatting, Raven layout review and diff checks
+passed. Evidence: artifacts/compiler-port/pe-property and /tmp/raven-pe-property-*
+plus /tmp/raven-interface-sequence-*. No RavenDoc generation. Validation is modern
+.NET, not native neoCLR execution. Full snapshot aad66a280 remains live on its
+earlier immutable source. Next: imported parameters and contextual function-type
+projection, followed by the dependent PE method/type importers.
+
 ## Imported event symbols
 
 Port PEEventSymbol behind ReflectionEventTypeProvider, leaving CLR lookup in the

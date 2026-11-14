@@ -12830,10 +12830,8 @@ partial class BlockBinder : Binder
         {
             indexerElementType = default!;
 
-            var hasLength = type
-                .GetMembers("Length")
-                .Concat(type.GetMembers("Count"))
-                .OfType<PropertySymbol>()
+            var hasLength = SequenceCollectionMembers.GetProperties(type, "Length")
+                .Concat(SequenceCollectionMembers.GetProperties(type, "Count"))
                 .Any(static property =>
                     property.Name is "Count" or "Length" &&
                     property.Parameters.Length == 0 &&
@@ -12843,9 +12841,7 @@ partial class BlockBinder : Binder
             if (!hasLength)
                 return false;
 
-            var indexer = type
-                .GetMembers("Item")
-                .OfType<PropertySymbol>()
+            var indexer = SequenceCollectionMembers.GetProperties(type, "Item")
                 .FirstOrDefault(static property =>
                     property.Name == "Item" &&
                     property.Parameters.Length == 1 &&

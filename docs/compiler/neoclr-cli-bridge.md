@@ -1,5 +1,17 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## Inherited collection-interface properties (2026-11-14)
+
+Sequence matching must resolve the input interface's inherited Count/Length and
+integer indexer members. Shared binding and the CLI emitter now use the same
+inherited-interface enumeration, maintained in C# and Raven. CLI execution calls
+the selected accessor even when its declaring interface differs from the input
+interface; this introduces no new encoding. Native metadata lookup and sequence
+lowering must preserve that inheritance relationship when providing equivalent
+collection contracts. Modern .NET runtime tests exercise IList<T>/IReadOnlyList<T>;
+this does not establish native collection-pattern execution or impose CLR interface
+names on native metadata.
+
 ## Nested CLI conversion containers (2026-11-14)
 
 Both PE assembly-state implementations now resolve nested conversion containers

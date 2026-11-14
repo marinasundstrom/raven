@@ -14,6 +14,15 @@ Union cases retain their logical ID and lazy physical-carrier fallback. Explicit
 assembly paths still take precedence over reflection locations, and a symbol's
 first documentation lookup remains cached even if the sidecar later changes.
 
+## Imported properties
+
+PEPropertySymbol is maintained in C# and Raven behind ReflectionPropertyTypeProvider,
+which extends attribute type resolution with property-type and property-symbol
+lookup. ReflectionTypeLoader remains the CLR adapter. Preserve nullable accessor
+references, required/indexer flags, getter-first index parameters (or setter
+parameters without the final value), original definition identity, attribute caches,
+extension-marker lookup and constructed-interface signature matching.
+
 ## Imported events
 
 PEEventSymbol is maintained in C# and Raven behind ReflectionEventTypeProvider.

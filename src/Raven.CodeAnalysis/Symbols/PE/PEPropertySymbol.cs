@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Reflection;
 
 using Raven.CodeAnalysis.Documentation;
+using Raven.CodeAnalysis.Metadata;
 
 namespace Raven.CodeAnalysis.Symbols;
 
@@ -9,7 +10,7 @@ internal partial class PEPropertySymbol : PESymbol, PropertySymbol
 {
     internal override string DocumentationMemberId => DocumentationCommentIdBuilder.GetPropertyMemberId(GetPropertyInfo());
 
-    private readonly ReflectionTypeLoader _reflectionTypeLoader;
+    private readonly ReflectionPropertyTypeProvider _reflectionTypeLoader;
     private readonly PropertyInfo _propertyInfo;
     private TypeSymbol? _type;
     private Accessibility? _accessibility;
@@ -18,7 +19,7 @@ internal partial class PEPropertySymbol : PESymbol, PropertySymbol
     private string? _name;
     private string? _extensionMarkerName;
 
-    public PEPropertySymbol(ReflectionTypeLoader reflectionTypeLoader, PropertyInfo propertyInfo, NamedTypeSymbol containingType, Location[] locations)
+    public PEPropertySymbol(ReflectionPropertyTypeProvider reflectionTypeLoader, PropertyInfo propertyInfo, NamedTypeSymbol containingType, Location[] locations)
         : base(containingType, containingType, containingType.ContainingNamespace, locations)
     {
         _reflectionTypeLoader = reflectionTypeLoader;
@@ -51,8 +52,9 @@ internal partial class PEPropertySymbol : PESymbol, PropertySymbol
     {
         get
         {
-            return _type ??= _reflectionTypeLoader.ResolveType(_propertyInfo)
-                ?? _reflectionTypeLoader.Compilation.ErrorTypeSymbol;
+            _type ??= _reflectionTypeLoader.ResolveType(_propertyInfo)
+                ?? _reflectionTypeLoader.ErrorTypeSymbol;
+            return _type;
         }
     }
 
@@ -67,20 +69,35 @@ internal partial class PEPropertySymbol : PESymbol, PropertySymbol
     {
         get
         {
-            return _isRequired ??= _propertyInfo.GetCustomAttributesData().Any(attribute =>
+            _isRequired ??= _propertyInfo.GetCustomAttributesData().Any(attribute =>
                 attribute.AttributeType.FullName == "System.Runtime.CompilerServices.RequiredMemberAttribute");
+            return _isRequired.Value;
         }
     }
 
-    public override Accessibility DeclaredAccessibility => _accessibility ??= MapAccessibility(_propertyInfo);
+    public override Accessibility DeclaredAccessibility
+    {
+        get
+        {
+            _accessibility ??= MapAccessibility(_propertyInfo);
+            return _accessibility.Value;
+        }
+    }
 
     public override bool IsStatic => (_propertyInfo.GetMethod?.IsStatic ?? false) || (_propertyInfo.SetMethod?.IsStatic ?? false);
 
     public bool IsIndexer => _propertyInfo.GetIndexParameters().Length > 0;
 
     private ImmutableArray<ParameterSymbol>? _parameters;
-    public ImmutableArray<ParameterSymbol> Parameters => _parameters ??= !IsIndexer ? [] : GetMethod?.Parameters ??
-        (SetMethod is { Parameters: var parameters } && !parameters.IsEmpty ? parameters.RemoveAt(parameters.Length - 1) : []);
+    public ImmutableArray<ParameterSymbol> Parameters
+    {
+        get
+        {
+            _parameters ??= !IsIndexer ? [] : GetMethod?.Parameters ??
+                (SetMethod is { Parameters: var parameters } && !parameters.IsEmpty ? parameters.RemoveAt(parameters.Length - 1) : []);
+            return _parameters.Value;
+        }
+    }
 
     public ImmutableArray<PropertySymbol> ExplicitInterfaceImplementations
     {

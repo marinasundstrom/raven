@@ -1,0 +1,11 @@
+namespace Raven.CodeAnalysis.Metadata
+
+import System.Reflection.*
+
+internal interface ReflectionPropertyTypeProvider : ReflectionAttributeTypeProvider {
+    val ErrorTypeSymbol: TypeSymbol { get; }
+
+    func ResolveType(propertyInfo: PropertyInfo) -> TypeSymbol?
+
+    func ResolvePropertySymbol(propertyInfo: PropertyInfo) -> PropertySymbol?
+}
