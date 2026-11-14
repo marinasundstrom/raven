@@ -4,6 +4,16 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Resolve static fields and properties through a same-named type when the simple
+  receiver also names a value of that exact type, extending the enum-constant
+  rule without evaluating the instance getter. Preserve ordinary lookup for
+  differently typed values and qualified instance receivers.
+
+- Port compilation options, .NET defaults and the experimental neoCLR profile to
+  Raven with shared option-copy and runtime-failure policy contracts. Fix
+  `WithTargetCoreAssemblyName` ignoring its explicit unit-contract argument in
+  both implementations; omitted/null arguments preserve the existing selection.
+
 - Port compiler performance instrumentation to Raven, preserving atomic updates,
   volatile reads, conditional recorder metadata and snapshot value semantics.
   Shared contracts cover disabled behavior, concurrent increments and resets.

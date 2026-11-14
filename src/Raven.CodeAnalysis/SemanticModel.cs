@@ -2737,6 +2737,27 @@ public partial class SemanticModel
             }
         }
 
+        // A receiver that names both a value and a type needs its member context.
+        // The type-only fast path cannot decide whether this is static data access
+        // or an instance member on a differently typed value.
+        if (node is IdentifierNameSyntax collisionReceiver &&
+            collisionReceiver.Parent is MemberAccessExpressionSyntax collisionAccess &&
+            IsSameSyntaxNode(collisionAccess.Expression, collisionReceiver) &&
+            TryLookupAvailableNamedType(collisionReceiver.Identifier.ValueText, 0, out _) &&
+            GetBinderForIncrementalSemanticQuery(collisionReceiver).LookupSymbol(collisionReceiver.Identifier.ValueText)
+                is LocalSymbol or ParameterSymbol or FieldSymbol or PropertySymbol &&
+            TryGetBoundNodeForSemanticQuery(collisionAccess, out _) &&
+            TryGetCachedBoundNode(collisionReceiver) is BoundExpression boundCollisionReceiver)
+        {
+            var collisionInfo = boundCollisionReceiver.GetSymbolInfo();
+            if (HasSymbolInfo(collisionInfo))
+            {
+                collisionInfo = ProjectBackingFieldSymbolsToAssociatedProperty(node, collisionInfo);
+                StoreSymbolMapping(node, collisionInfo);
+                return collisionInfo;
+            }
+        }
+
         if (TryGetAvailableSymbolInfo(node, out var availableSymbolInfo) &&
             (availableSymbolInfo.Symbol is not null || !availableSymbolInfo.CandidateSymbols.IsDefaultOrEmpty))
         {

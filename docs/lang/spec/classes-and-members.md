@@ -62,3 +62,14 @@ parameterless value constructor unless an explicit parameterless constructor is
 declared. Calling that implicit constructor zero-initializes the value. An explicit
 constructor delegating with `: self()` performs this initialization before its own
 field initializers and body. This follows C# value-type construction semantics.
+
+### Type names shared with values in static data access
+
+A simple name that denotes both a type and a value of that same type can select
+static fields and properties through the type meaning. For example, a property
+`PerformanceInstrumentation: PerformanceInstrumentation` does not prevent
+`PerformanceInstrumentation.Disabled` from selecting the type's static property.
+The instance property getter is not evaluated. This also covers enum constants.
+Different value types and qualified value receivers such as
+`self.PerformanceInstrumentation` retain ordinary value lookup. This rule does not
+change method overload selection or constructor-invocation syntax.

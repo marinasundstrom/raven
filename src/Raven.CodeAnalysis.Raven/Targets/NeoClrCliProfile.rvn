@@ -1,0 +1,51 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.*
+
+// Experimental CLI bridge defaults. Native metadata relaxes the fixed core name,
+// while retaining owned-unit validation.
+internal static class NeoClrCliProfile {
+    internal const CoreAssemblyName: string = "NeoCLR.CoreProbe"
+
+    internal static val Unit: RuntimeUnitContract => RuntimeUnitContract(CoreAssemblyName, "System.Void")
+
+    internal static func CreateOptions() -> CompilationOptions {
+        return CompilationOptions(OutputKind.ConsoleApplication,
+            targetPlatform: TargetPlatform.NeoCLR,
+            metadataImportOptions: MetadataImportOptions(CoreAssemblyName),
+            targetCoreAssemblyName: CoreAssemblyName,
+            runtimeUnitContract: Unit,
+            allowArrayCovariance: false,
+            allowNullableValueTypes: false,
+            frameworkProjectionMode: FrameworkProjectionMode.None)
+            .WithRuntimeIterationContract(RuntimeIterationContract(CoreAssemblyName,
+                "System.Collections.Iterable`1", "System.Collections.Iterator`1",
+                ArrayShapeTypeName: "System.Array`1"))
+            .WithRuntimeDisposalContract(RuntimeDisposalContract(CoreAssemblyName, "System.Disposable", UseExceptionHandling: false))
+            .WithRuntimePropagationContract(RuntimePropagationContract(CoreAssemblyName, "System.Propagatable`3"))
+            .WithRuntimeTypeOfContract(RuntimeTypeOfContract(CoreAssemblyName, "System.Introspection.TypeInfo", "System.Runtime.RuntimeContext"))
+            .WithGraphemeChar(true)
+            .WithHeapAsyncStateMachines(true)
+            .WithAsyncCancellationPropagation(true)
+            .WithAsyncExceptionCapture(false)
+    }
+
+    internal static func GetConfigurationError(options: CompilationOptions) -> string? {
+        if options.MetadataImportOptions is { UseNativeMetadata: true } native {
+            if string.IsNullOrWhiteSpace(native.CoreAssemblyName) || options.TargetCoreAssemblyName != native.CoreAssemblyName ||
+                options.RuntimeUnitContract is not { TypeName: "System.Void", MapClrVoidToUnit: false } nativeUnit ||
+                string.IsNullOrWhiteSpace(nativeUnit.AssemblyName) {
+                return "native metadata mode requires matching explicit metadata/emission core names and an owned System.Void unit contract"
+            }
+            return null
+        }
+        if options.TargetCoreAssemblyName != CoreAssemblyName ||
+            options.MetadataImportOptions?.CoreAssemblyName != CoreAssemblyName ||
+            options.RuntimeUnitContract is not { TypeName: "System.Void", MapClrVoidToUnit: false } unit ||
+            string.IsNullOrWhiteSpace(unit.AssemblyName) {
+            return "the neoCLR CLI profile requires explicit NeoCLR.CoreProbe metadata and emission cores " +
+                "and an explicitly owned System.Void unit contract; start with CompilationOptions.NeoCLR"
+        }
+        return null
+    }
+}

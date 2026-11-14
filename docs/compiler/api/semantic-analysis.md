@@ -451,16 +451,19 @@ contract. Runtime reference identity and coalescing short-circuit behavior are
 preserved. The shared normalization and binder components have not yet been ported;
 the pending Raven syntax-tree implementation benefits through its C# bootstrap.
 
-### Same-named enum values and types
+### Same-named values and types for static data
 
 Member binding recognizes a simple receiver name whose value and type meanings
-have the same enum type when accessing a declared enum constant. It binds a type
-receiver without evaluating the value or requiring a property getter. Constant
-parameter defaults use that same binder path. Member and receiver symbol queries
-retain the enum field and enum type respectively, before or after diagnostics.
-Qualified value receivers and differently typed shadows retain ordinary lookup.
-This shared binder has not yet been ported; the C# bootstrap fix enables direct
-Raven translation of ParseOptions without a source workaround.
+have the same type when accessing a static field or property, including enum
+constants. It binds a type receiver without evaluating the value or requiring a
+property getter. Constant parameter defaults use that same binder path. Member
+and receiver symbol queries retain the static member and named type respectively,
+before or after diagnostics. A cold receiver query with competing type/value
+meanings binds the containing member access before publishing a symbol; it must
+not publish an available type name as the answer for a differently typed property.
+Qualified value receivers and differently typed shadows retain ordinary lookup. This does not broaden method-overload resolution.
+The shared binder has not yet been ported; the C# bootstrap correction enables
+Raven ParseOptions and CompilationOptions without qualifying static data accesses.
 
 ### Variance-aware generic inference
 

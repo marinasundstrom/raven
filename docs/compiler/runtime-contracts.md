@@ -1198,6 +1198,13 @@ options = options
     .WithRuntimeUnitContract(new RuntimeUnitContract("System.Runtime", "System.ValueTuple"));
 ```
 
+`CompilationOptions.WithTargetCoreAssemblyName(name, runtimeUnitContract)` also
+accepts an explicit unit contract in the same copy operation. A non-null contract
+replaces the previous selection; omitting it (or passing null) preserves the
+previous unit contract. Use `WithRuntimeUnitContract(null)` to clear that selection.
+This copy behavior is shared by .NET and neoCLR configuration; it does not bypass
+target validation or infer unit ownership from the new core name.
+
 The corresponding evaluated project properties are:
 
 ```xml

@@ -19480,3 +19480,22 @@ and storage/codegen capabilities remain unchanged; this is not a claim of native
 execution. A future native nullable-value implementation must preserve false for
 an absent operand, evaluation of both operands exactly once, numeric promotion
 and NaN behavior. Optional/Result carriers retain their separate semantics.
+
+
+## Compilation-options port and static data lookup
+
+The Raven options implementation retains the experimental NeoCLR.CoreProbe CLI
+preset, explicit runtime protocol ownership, native-metadata configuration checks,
+and failure-contract selection. The default compiler target remains .NET.
+WithTargetCoreAssemblyName now honors an explicitly supplied unit contract in both
+implementations; omitting it preserves the prior independently owned contract.
+This does not add native metadata or emission capabilities or relax profile checks.
+
+The shared binder's same-name rule now selects static fields/properties when the
+simple value receiver has the matching named type, without evaluating a getter.
+This is shared language meaning, not an added CLI encoding. Ownership remains in
+member binding and semantic queries, so native codegen must preserve the same
+resolved static member. Existing CLI/native losses and replacement requirements
+are unchanged. Validation includes neoCLR semantic queries using host references
+and profile/failure-policy contracts in the 130-case Raven component run; actual
+native execution is not claimed. See the compilation-options port-progress entry.

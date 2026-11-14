@@ -1,0 +1,33 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+
+internal static partial class AnalyzerOptionUtilities {
+    private static readonly field Separators: char[] = [';', ',', ' ']
+
+    static func ParseAnalyzerNameSet(value: string?) -> ImmutableHashSet<string> {
+        if string.IsNullOrWhiteSpace(value) {
+            return EmptyAnalyzerNameSet()
+        }
+        return ParseAnalyzerNameSet(value!.Split(Separators, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+    }
+
+    static func ParseAnalyzerNameSet(values: IEnumerable<string>?) -> ImmutableHashSet<string> {
+        let presentValues: IEnumerable<string> = values else {
+            return EmptyAnalyzerNameSet()
+        }
+        return presentValues
+            .Where(static func(value) => !string.IsNullOrWhiteSpace(value))
+            .Select(static func(value) => value.Trim())
+            .ToImmutableHashSet(StringComparer.OrdinalIgnoreCase)
+    }
+
+    static func FormatAnalyzerNameSet(values: IEnumerable<string>) -> string =>
+        string.Join(";", ParseAnalyzerNameSet(values).OrderBy(static func(value) => value, StringComparer.OrdinalIgnoreCase))
+
+    private static func EmptyAnalyzerNameSet() -> ImmutableHashSet<string> =>
+        ImmutableHashSet<string>.Empty.WithComparer(StringComparer.OrdinalIgnoreCase)
+}

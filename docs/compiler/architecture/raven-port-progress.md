@@ -11,6 +11,50 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Compilation options, presets and analyzer-name sets
+
+Port CompilationOptions, OutputKind, ReportDiagnostic, FrameworkProjectionMode,
+OptimizationLevel, RuntimeFailureContract and NeoClrCliProfile. Extract analyzer-name
+parsing/formatting into matching partials and port that dependency; analyzer-type
+participation policy remains in C# until the analyzer dependency port. Keep .NET
+as the default, fresh preset identity, immutable copies, case-sensitive diagnostic
+keys, case-insensitive analyzer names and explicit runtime-contract ownership.
+Qualify MetadataImportOptions construction in Raven because its callable type-name
+syntax shares expression lookup with the nullable property; C# uses explicit new.
+
+The unit-contract regression first fails against C#: WithTargetCoreAssemblyName
+ignored its second argument. Both sources now honor an explicit contract while
+omitted/null arguments retain the old selection; WithRuntimeUnitContract(null)
+remains the explicit clearing operation. Shared contracts lock that behavior.
+
+The port also exposes static data lookup on a same-named type/property. Extend the
+existing enum-constant binder rule to static fields/properties with matching type
+identity, without evaluating the getter. A cold receiver query previously published
+an available type even when a differently typed property should win; bind that
+collision in its member context before caching the answer. Binder/SemanticModel
+remain C# and their corrections must be retained when translated. Tests cover cold
+and warm symbol queries, a differently typed control, .NET getter non-evaluation,
+and neoCLR semantic selection with host references. Method-overload selection is
+not broadened. No grammar/TextMate changes are needed; update the specification,
+compiler API notes and website authoring Markdown without generating RavenDoc.
+
+Validation: 54 options/configuration and 240 member/type-resolution baseline cases;
+109 final options/configuration cases; 267 final focused/adjacent semantic cases;
+three separate .NET execution cases; all 4,234 C# parity cases; and 130 emitted
+Raven component contracts pass. The component includes the real metadata/host/PE
+and instrumentation dependencies plus 29 new option/failure/name-set cases. Both
+modern .NET core builds, exact-file C# whitespace formatting and diff checks pass.
+The failure-policy fixture initially omitted ToMetadataName and was corrected;
+there is no production workaround. Evidence: artifacts/compiler-port/compilation-options,
+/tmp/raven-compilation-options-*.log and /tmp/raven-static-data-*.log. No generator
+inputs changed. Record preset-copy allocation and name-lookup profiling candidates
+without asserting measured speedups or introducing broader caches.
+
+The full immutable ff96759d4 integration remains live on its earlier snapshot; it
+does not include this slice. These checks do not establish full self-hosting or
+native neoCLR execution. Next: CLI runtime-contract and target-composition
+prerequisites before porting the remaining Compilation implementation.
+
 ## Performance instrumentation dependency port
 
 Port PerformanceInstrumentation and its seven counter groups as separate Raven

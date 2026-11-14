@@ -1,0 +1,22 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+/// <summary>Selects the neoCLR namespace function that terminates guest execution.</summary>
+/// <remarks>A host assertion about runtime behavior, not an inference from a method name.</remarks>
+public record class RuntimeFailureContract(AssemblyName: string, NamespaceName: string = "System", FunctionName: string = "Panic") {
+    internal func Matches(method: MethodSymbol) -> bool {
+        return method.ContainingAssembly?.Name == AssemblyName &&
+            method.ContainingNamespace?.ToMetadataName() == NamespaceName &&
+            method.Name == FunctionName && method.IsStatic && !method.IsGenericMethod &&
+            method.MethodKind == MethodKind.Ordinary && method.DeclaredAccessibility == Accessibility.Public &&
+            method.Parameters is [let parameter] && parameter.RefKind == RefKind.None &&
+            parameter.Type.SpecialType == SpecialType.System_String &&
+            method.ReturnType.SpecialType is SpecialType.System_Void or SpecialType.System_Unit &&
+            (method.ContainingType is null || method.ContainingType is SynthesizedNamespaceMembersClassSymbol)
+    }
+
+    internal static func IsTerminal(method: MethodSymbol, options: CompilationOptions?) -> bool {
+        return options is { TargetPlatform: TargetPlatform.NeoCLR, RuntimeFailureContract: { } contract } && contract.Matches(method)
+    }
+}

@@ -208,7 +208,10 @@ interface when external implementations should extend the model.
 Enum constant access also supports a value named after its enum type: a property
 `Format: Format` does not prevent `Format.Markdown` from naming the enum constant.
 The access does not evaluate the property getter. See
-[enum declarations](lang/spec/enum-declarations.md#enum-names-shared-with-values).
+[enum declarations](lang/spec/enum-declarations.md#enum-names-shared-with-values). The same type interpretation
+also applies to static fields and properties when the simple value name has the
+same type; the value's getter is not evaluated. See
+[static data access](lang/spec/classes-and-members.md#type-names-shared-with-values-in-static-data-access).
 
 Raven targets .NET 11's union and closed-hierarchy contracts and also supports
 .NET 10 through Raven.Core compatibility metadata. One difference is intentional:

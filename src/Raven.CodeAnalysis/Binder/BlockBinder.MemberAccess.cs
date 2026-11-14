@@ -3967,13 +3967,13 @@ partial class BlockBinder
             return new BoundTypeExpression(resolvedType);
         }
 
-        // A simple value name may also name its own enum type (for example,
-        // a Format property of type Format). Enum constants use the type meaning;
+        // A simple value name may also name its own type (for example,
+        // a Format property of type Format). Static data members use the type meaning;
         // do not evaluate an instance receiver or require a property getter.
-        if (TryBindSameNamedEnumReceiver(memberAccess, out var enumReceiver))
+        if (TryBindSameNamedStaticDataReceiver(memberAccess, out var staticReceiver))
         {
-            CacheBoundNode(memberAccess.Expression, enumReceiver);
-            return BindMemberAccessOnReceiver(enumReceiver, memberAccess.Name, preferMethods, allowEventAccess, suppressNullWarning: true, receiverTypeForLookup: null, forceExtensionReceiver: false);
+            CacheBoundNode(memberAccess.Expression, staticReceiver);
+            return BindMemberAccessOnReceiver(staticReceiver, memberAccess.Name, preferMethods, allowEventAccess, suppressNullWarning: true, receiverTypeForLookup: null, forceExtensionReceiver: false);
         }
 
         // Regular expression receiver binding.
@@ -4048,7 +4048,7 @@ partial class BlockBinder
     private static bool AcceptsNullableExtensionReceiver(MethodSymbol method)
         => method.IsExtensionMethod && method.Parameters.FirstOrDefault()?.Type.IsNullable == true;
 
-    private bool TryBindSameNamedEnumReceiver(
+    private bool TryBindSameNamedStaticDataReceiver(
         MemberAccessExpressionSyntax syntax,
         out BoundTypeExpression receiver)
     {
@@ -4068,21 +4068,21 @@ partial class BlockBinder
             PropertySymbol property => property.Type,
             _ => null
         };
-        if (valueType is not { TypeKind: TypeKind.Enum } ||
-            LookupType(name) is not NamedTypeSymbol { TypeKind: TypeKind.Enum } enumType ||
-            !SymbolEqualityComparer.Default.Equals(valueType, enumType))
+        if (valueType is null ||
+            LookupType(name) is not NamedTypeSymbol namedType ||
+            !SymbolEqualityComparer.Default.Equals(valueType, namedType))
         {
             return false;
         }
 
-        var lookupType = EnsureSourceMemberSignatureDeclaredForExactLookup(enumType, syntax.Name.Identifier.ValueText);
+        var lookupType = EnsureSourceMemberSignatureDeclaredForExactLookup(namedType, syntax.Name.Identifier.ValueText);
         if (!new SymbolQuery(syntax.Name.Identifier.ValueText, lookupType, IsStatic: true)
-            .Lookup(this).OfType<FieldSymbol>().Any(static field => field.IsConst))
+            .Lookup(this).Any(static member => member is FieldSymbol or PropertySymbol))
         {
             return false;
         }
 
-        receiver = new BoundTypeExpression(enumType);
+        receiver = new BoundTypeExpression(namedType);
         return true;
     }
 

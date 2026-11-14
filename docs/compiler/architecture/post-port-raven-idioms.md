@@ -29,6 +29,22 @@ scope. Record the behavior, mutation, concurrency or invalidation checks that ma
 the change safe. Prefer local reuse before extending cache lifetime; keep equivalent
 C# and Raven implementations aligned while both are maintained.
 
+- `BlockBinder.TryBindSameNamedStaticDataReceiver`: profile type-name lookup on
+  ordinary member receivers now that collision handling also covers static fields
+  and properties. Any shortcut must preserve aliases, keyword type names, generic
+  types and lexical value precedence. Reuse binder-owned lookup results where safe;
+  do not assume the declared type's display name must equal the receiver spelling.
+  The cold semantic receiver path similarly needs member context before caching a
+  type/value answer. Frequency and lookup cost remain unmeasured.
+
+- `NeoClrCliProfile.CreateOptions`: measure how often callers recreate the preset
+  and the allocations from its sequence of immutable `With...` copies. A single
+  construction could avoid intermediate options if an appropriate internal factory
+  is justified. Preserve all target contracts, the distinction between configured
+  and default returned-value handling, fresh preset identity and collection comparers
+  in both sources. Do not replace the preset with a shared singleton merely to avoid
+  allocations; no hot-path frequency or speedup has been established yet.
+
 - `EmitOptions.WithBackend` / `WithManifestResources`: profile repeated AssemblyName
   reconstruction before reusing the stored identity string. Incomplete identities
   currently fail during copying as well as on property access; a direct string copy

@@ -2932,3 +2932,21 @@ compare the priority-filtered set and retain candidates not defeated by another;
 comparison cycles conservatively remain ambiguous. This is shared selection
 behavior, not a .NET-specific workaround. Tests inspect diagnostics, symbol
 candidates and direct selection contracts. No new syntax or grammar is involved.
+
+
+## Port finding: static data and same-named values
+
+CompilationOptions exposed `PerformanceInstrumentation.Disabled` binding to the
+instance property instead of the same-named type. Extend the enum-constant rule
+to static fields/properties of the matching type. Runtime tests verify the getter
+is not invoked; shared binder tests cover neoCLR semantic selection with host
+references. A differently typed property remains an instance receiver, including
+cold symbol queries before diagnostics: those queries now bind the collision in
+member context instead of publishing an available type name. Binder and
+SemanticModel are still C#; carry both fixes into their eventual Raven ports.
+
+The same slice fixes `WithTargetCoreAssemblyName` ignoring an explicit unit-contract
+argument in both source implementations. Omitted/null arguments preserve the
+existing selection, while `WithRuntimeUnitContract(null)` clears it. Shared option
+contracts execute against C# and emitted Raven. See the compilation-options entry
+in [port progress](raven-port-progress.md) for validation evidence and limits.
