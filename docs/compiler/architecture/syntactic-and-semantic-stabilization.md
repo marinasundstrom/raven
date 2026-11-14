@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Port finding: callable storage and async shapes (2026-11-14)
+
+A delegate's by-reference parameter cannot use value-parameter variance. Shared
+signature validation now checks ref kinds and invariant underlying storage,
+ignoring only reference annotations. Callable compatibility also uses the
+existing Task/ValueTask result utilities. Source-level execution found concrete
+ValueTask targets losing their shape to inferred Task returns; contextual async
+binding and replay now retain the selected shape. Keep contract-level negative
+cases alongside source diagnostics and actual callback execution.
+
 ## Port finding: specificity and framework identity (2026-11-14)
 
 Shared specificity contracts caught skipped argument occurrences when two

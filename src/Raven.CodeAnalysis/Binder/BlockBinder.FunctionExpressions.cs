@@ -790,7 +790,14 @@ partial class BlockBinder
         }
         else if (isAsyncLambda)
         {
-            if (inferredAsyncReturn is { TypeKind: not TypeKind.Error })
+            // A concrete contextual return determines the async builder (including
+            // ValueTask). Unfixed generic targets still learn their result from the body.
+            if (targetReturn is not null && !ContainsTypeParameter(targetReturn) &&
+                IsAsyncReturnCompatibleWithLambda(targetReturn))
+            {
+                returnType = targetReturn;
+            }
+            else if (inferredAsyncReturn is { TypeKind: not TypeKind.Error })
             {
                 returnType = inferredAsyncReturn;
             }
@@ -2086,25 +2093,7 @@ partial class BlockBinder
         }
 
         TypeSymbol? ExtractAsyncResultTypeForReplay(TypeSymbol? asyncReturnType)
-        {
-            if (asyncReturnType is null)
-                return null;
-
-            if (asyncReturnType is NullableTypeSymbol nullable)
-                asyncReturnType = nullable.UnderlyingType;
-
-            if (asyncReturnType.SpecialType == SpecialType.System_Threading_Tasks_Task)
-                return unitType;
-
-            if (asyncReturnType is NamedTypeSymbol named &&
-                named.OriginalDefinition.SpecialType == SpecialType.System_Threading_Tasks_Task_T &&
-                named.TypeArguments.Length == 1)
-            {
-                return named.TypeArguments[0];
-            }
-
-            return null;
-        }
+            => asyncReturnType is null ? null : AsyncReturnTypeUtilities.ExtractAsyncResultType(Compilation, asyncReturnType);
 
         var expectedBodyType = returnType;
         if (unbound.LambdaSymbol.IsAsync && !hasIteratorBody)

@@ -1,0 +1,40 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class AsyncDelegateCompatibility {
+    internal static func IsCompatible(lambda: BoundFunctionExpression, delegateReturnTypeInput: TypeSymbol, compilation: CallbackInferenceServices, out failureDetail: string?) -> bool {
+        failureDetail = null
+        let asyncServices: AsyncReturnTypeServices = compilation
+        let lambdaAsyncReturn = AsyncReturnTypeUtilities.InferAsyncReturnType(compilation, lambda.Body)
+        let lambdaAsyncResult = AsyncReturnTypeUtilities.ExtractAsyncResultType(compilation, lambdaAsyncReturn) ?? lambdaAsyncReturn
+        let delegateReturnType = delegateReturnTypeInput.GetNonNullableType()
+        if delegateReturnType.SpecialType == SpecialType.System_Void {
+            let unitType = asyncServices.GetSpecialType(SpecialType.System_Unit)
+            let compatible = SymbolEqualityComparer.Default.Equals(lambdaAsyncResult, unitType)
+            if !compatible {
+                failureDetail = "async lambda result ${lambdaAsyncResult?.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} does not map to void"
+            }
+            return compatible
+        }
+        let unit = asyncServices.GetSpecialType(SpecialType.System_Unit)
+        if AsyncReturnTypeUtilities.IsNonGenericTaskLike(delegateReturnType) {
+            let compatible = SymbolEqualityComparer.Default.Equals(lambdaAsyncResult, unit)
+            if !compatible {
+                failureDetail = "async lambda result ${lambdaAsyncResult?.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} does not map to ${delegateReturnType.Name}"
+            }
+            return compatible
+        }
+        if let expectedResult: TypeSymbol = AsyncReturnTypeUtilities.ExtractAsyncResultType(asyncServices, delegateReturnType) {
+            let conversion = compilation.ClassifyConversion(lambdaAsyncResult, expectedResult, includeUserDefined: true)
+            if conversion.Exists && conversion.IsImplicit {
+                return true
+            }
+            failureDetail = "async lambda result ${lambdaAsyncResult?.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} does not map to ${expectedResult.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}"
+            return false
+        }
+        failureDetail = "delegate return ${delegateReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} is not task-shaped"
+        return false
+    }
+}

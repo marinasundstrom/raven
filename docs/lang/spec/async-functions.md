@@ -26,6 +26,15 @@ suspension.
 The `async` modifier can be used with top-level functions, methods, and local
 functions.
 
+## Contextual async callbacks
+
+An async function expression with a concrete delegate target retains that
+target's task shape. At .NET boundaries, this includes `Task`, `Task<T>`,
+`ValueTask`, and `ValueTask<T>`. The body is checked against the task's result
+type; a completion-only target requires a unit result. Unfixed generic target
+parameters still collect result-type evidence from the body before the final
+callback signature is chosen. Rebinding uses the same task-result rules.
+
 ## Returning values
 
 An async function that doesn't return a value should declare

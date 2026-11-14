@@ -11,6 +11,35 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Callable compatibility
+
+Port MethodGroupCompatibility and AsyncDelegateCompatibility before extracting
+argument applicability. Constructed-signature checking is shared by overload
+resolution and Binder; scoped candidate construction/cancellation/conversion
+operations remain supplied by services. Shared contracts revealed by-reference
+parameters incorrectly accepting value-parameter variance and async applicability
+rejecting the supported ValueTask family. Both ports now preserve by-ref storage
+identity and use common async result extraction. Ordinary value-conversion
+adapter behavior remains intentional Raven behavior.
+
+Source execution exposed a further Binder gap: a concrete ValueTask callback
+still acquired an inferred Task signature. Contextual async return shapes now
+precede unconstrained inference, and replay delegates extraction to the shared
+utility. Binder remains unported, so this correction resides in the C# bootstrap;
+the shared callable algorithms have corresponding Raven implementations.
+
+Validation: both net10.0/net11.0 core builds pass; all 3,284 C# parity tests,
+30 shared contracts against the emitted Raven helpers, seven new source/runtime
+cases, 440 overload cases, 75 async cases and 32 adjacent callback/method-reference
+cases pass. Adjacent coverage includes .NET-hosted neoCLR callback symbol checks;
+no native neoCLR execution is claimed. Whitespace formatting and diff checks pass.
+No RavenDoc generation. The independent full-source integration snapshot
+`513d0c0ae` remains in progress and predates this slice.
+
+Artifacts are under `artifacts/compiler-port/callable-compatibility`, using the
+completed `e342f5fec` Raven dependency assembly. Component contracts are not full
+compiler integration or native neoCLR execution evidence.
+
 ## Overload specificity
 
 Extract and port OverloadSpecificity with OverloadSpecificityServices. The shared

@@ -394,7 +394,7 @@ internal sealed class OverloadResolver
         => MethodGroupInference.TryConstructCandidate(candidate, delegateInvoke,
             new InferenceServices(compilation, binder), knownTargetSubstitutions, out _);
 
-    private sealed class InferenceServices(Compilation compilation, Binder? binder) : MethodGroupInferenceServices, MethodTypeInferenceServices, OverloadSpecificityServices
+    private sealed class InferenceServices(Compilation compilation, Binder? binder) : MethodGroupInferenceServices, MethodTypeInferenceServices, OverloadSpecificityServices, MethodGroupCompatibilityServices
     {
         public bool HasExtensionReceiver(MethodSymbol method) => method.ExtensionMemberKind != ExtensionMemberKind.None;
 
@@ -412,6 +412,9 @@ internal sealed class OverloadResolver
         public bool TryInferFromMethodGroup(TypeSymbol parameterType, BoundMethodGroupExpression methodGroup, TypeInferenceBounds substitutions,
             MethodSymbol? inferenceMethod, out TypeArgumentConstraintFailure? constraintFailure)
             => MethodGroupInference.TryInfer(this, parameterType, methodGroup, substitutions, inferenceMethod, out constraintFailure);
+
+        public MethodSymbol? ConstructCandidate(MethodSymbol candidate, MethodSymbol delegateInvoke)
+            => MethodGroupInference.TryConstructCandidate(candidate, delegateInvoke, this, null, out _);
 
         public bool UsesInhabitedDelegateResults => compilation.UsesInhabitedDelegateResults;
 
@@ -867,7 +870,7 @@ internal sealed class OverloadResolver
                 {
                     var invoke = effectiveDelegateType.GetDelegateInvokeMethod();
                     string? asyncDetail = null;
-                    var asyncCompatible = invoke is not null && IsAsyncDelegateCompatible(lambda, invoke.ReturnType, compilation, out asyncDetail);
+                    var asyncCompatible = invoke is not null && AsyncDelegateCompatibility.IsCompatible(lambda, invoke.ReturnType, compilation, out asyncDetail);
 
                     if (!asyncCompatible)
                     {
@@ -989,149 +992,14 @@ internal sealed class OverloadResolver
             LogComparison(comparisonLog, parameter, argType, OverloadArgumentComparisonResult.Success, "lambda compatibility accepted");
         }
         return true;
-
-        static bool IsAsyncDelegateCompatible(
-            BoundFunctionExpression lambda,
-            TypeSymbol delegateReturnType,
-            Compilation compilation,
-            out string? failureDetail)
-        {
-            failureDetail = null;
-            var lambdaAsyncReturn = AsyncReturnTypeUtilities.InferAsyncReturnType(compilation, lambda.Body);
-            var lambdaAsyncResult = AsyncReturnTypeUtilities.ExtractAsyncResultType(compilation, lambdaAsyncReturn)
-                ?? lambdaAsyncReturn;
-
-            delegateReturnType = delegateReturnType.GetNonNullableType();
-
-            if (delegateReturnType.SpecialType == SpecialType.System_Void)
-            {
-                var unitType = compilation.GetSpecialType(SpecialType.System_Unit);
-                var compatible = SymbolEqualityComparer.Default.Equals(lambdaAsyncResult, unitType);
-                if (!compatible)
-                    failureDetail = $"async lambda result {lambdaAsyncResult?.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} does not map to void";
-
-                return compatible;
-            }
-
-            var unit = compilation.GetSpecialType(SpecialType.System_Unit);
-
-            if (delegateReturnType.SpecialType == SpecialType.System_Threading_Tasks_Task)
-            {
-                var compatible = SymbolEqualityComparer.Default.Equals(lambdaAsyncResult, unit);
-                if (!compatible)
-                    failureDetail = $"async lambda result {lambdaAsyncResult?.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} does not map to Task";
-
-                return compatible;
-            }
-
-            if (delegateReturnType is NamedTypeSymbol named &&
-                named.OriginalDefinition.SpecialType == SpecialType.System_Threading_Tasks_Task_T &&
-                named.TypeArguments.Length == 1)
-            {
-                var expectedResult = named.TypeArguments[0];
-                var conversion = compilation.ClassifyConversion(lambdaAsyncResult, expectedResult);
-                if (conversion.Exists && conversion.IsImplicit)
-                    return true;
-
-                failureDetail = $"async lambda result {lambdaAsyncResult?.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} does not map to {expectedResult.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}";
-                return false;
-            }
-
-            failureDetail = $"delegate return {delegateReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)} is not task-shaped";
-            return false;
-        }
     }
 
-    private static bool IsMethodGroupCompatibleWithDelegate(
-        BoundMethodGroupExpression methodGroup,
-        NamedTypeSymbol delegateType,
-        Compilation compilation,
-        Binder? binder)
-    {
-        if (delegateType.TypeKind != TypeKind.Delegate)
-            return false;
+    internal static bool AreMethodGroupSignaturesCompatible(MethodSymbol method, MethodSymbol invoke, Compilation compilation, Binder? binder)
+        => MethodGroupCompatibility.HasCompatibleSignature(method, invoke, new InferenceServices(compilation, binder));
 
-        var invoke = delegateType.GetDelegateInvokeMethod();
-        if (invoke is null)
-            return false;
-
-        var candidates = methodGroup.Methods;
-        if (candidates.IsDefaultOrEmpty)
-            return false;
-
-        foreach (var candidate in candidates)
-        {
-            ThrowIfDiagnosticBindingCancellationRequested(binder);
-
-            if (candidate is null)
-                continue;
-
-            var constructedCandidate = TryConstructMethodGroupCandidate(
-                candidate,
-                invoke,
-                compilation,
-                binder);
-            if (constructedCandidate is null)
-                continue;
-
-            // Delegate conversion requires the method to be invokable with the delegate's parameter list.
-            // For now we require equal parameter counts (no optional/params-array bridging).
-            if (constructedCandidate.Parameters.Length != invoke.Parameters.Length)
-                continue;
-
-            var ok = true;
-
-            for (int i = 0; i < invoke.Parameters.Length; i++)
-            {
-                ThrowIfDiagnosticBindingCancellationRequested(binder);
-
-                var invokeParam = invoke.Parameters[i];
-                var methodParam = constructedCandidate.Parameters[i];
-
-                if (invokeParam.RefKind != methodParam.RefKind)
-                {
-                    ok = false;
-                    break;
-                }
-
-                // Delegate parameters are contravariant: the delegate-provided value must be
-                // implicitly convertible to the method parameter type.
-                var conv = compilation.ClassifyConversion(invokeParam.Type, methodParam.Type);
-                if (!conv.Exists || !conv.IsImplicit)
-                {
-                    ok = false;
-                    break;
-                }
-            }
-
-            if (!ok)
-                continue;
-
-            // Returns are covariant: the method return must be implicitly convertible to the delegate return.
-            var delegateReturn = invoke.ReturnType;
-            var methodReturn = constructedCandidate.ReturnType;
-
-            if (delegateReturn.SpecialType == SpecialType.System_Void)
-            {
-                // Accept a Unit-returning method for a void-returning delegate.
-                if (methodReturn.SpecialType != SpecialType.System_Void &&
-                    methodReturn.SpecialType != SpecialType.System_Unit)
-                {
-                    continue;
-                }
-
-                return true;
-            }
-
-            var retConv = compilation.ClassifyConversion(methodReturn, delegateReturn);
-            if (!retConv.Exists || !retConv.IsImplicit)
-                continue;
-
-            return true;
-        }
-
-        return false;
-    }
+    private static bool IsMethodGroupCompatibleWithDelegate(BoundMethodGroupExpression methodGroup,
+        NamedTypeSymbol delegateType, Compilation compilation, Binder? binder)
+        => MethodGroupCompatibility.IsCompatible(methodGroup, delegateType, new InferenceServices(compilation, binder));
 
     private static bool IsSystemDelegateLike(NamedTypeSymbol type)
         => OverloadSpecificity.IsSystemDelegateLike(type);

@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port method-group and async-delegate compatibility to Raven. Require invariant
+  by-reference storage types for method references and share signature validation
+  with binding. Honor concrete async callback return shapes, including
+  `ValueTask`/`ValueTask<T>`, during applicability, binding and replay.
+
 - Port overload specificity to Raven behind explicit conversion and target-policy
   services. Compare every argument occurrence even when bound expressions are
   reused; recognize framework delegate/span/collection types by namespace

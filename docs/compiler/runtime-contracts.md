@@ -1,5 +1,18 @@
 # Runtime Contracts
 
+## Callable compatibility boundaries (2026-11-14)
+
+MethodGroupCompatibility owns constructed-signature checks; its services retain
+candidate construction, conversions and cancellation. Overload resolution and
+Binder method-reference validation use the same by-ref invariance and return
+rules. Existing value-conversion adapter behavior and unit/void bridging remain.
+AsyncDelegateCompatibility reuses AsyncReturnTypeUtilities for Task/ValueTask
+result extraction. A concrete contextual async return determines the lambda's
+builder shape; unresolved generic results still infer from the body. Replay
+uses the same extraction utility. Binder is not yet ported; both shared helpers
+are implemented in C# and Raven. These changes add no native neoCLR async API
+or encoding and leave .NET as the default.
+
 ## Overload specificity services (2026-11-14)
 
 OverloadSpecificityServices supplies expression-sensitive standard conversions,

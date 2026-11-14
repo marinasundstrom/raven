@@ -661,7 +661,11 @@ selects the `Console.WriteLine(string)` overload.
 
 When a referenced method requires implicit conversions to match the target
 delegate signature, Raven may synthesize an internal bridge that performs those
-conversions before invoking the method.
+conversions before invoking the method. By-reference parameters are storage
+contracts: their `ref`/`out`/`in` kinds and underlying storage types must match.
+Value-parameter variance does not permit a reference to one storage type to be
+passed as another. Reference nullability annotations do not change storage
+identity, while nullable value types remain distinct storage types.
 
 If a function signature cannot be represented by an existing framework
 delegate—for example because it contains `ref` or `out` parameters—Raven can

@@ -1,0 +1,7 @@
+namespace Raven.CodeAnalysis
+
+internal interface MethodGroupCompatibilityServices : TypeInferenceServices {
+    func ConstructCandidate(candidate: MethodSymbol, delegateInvoke: MethodSymbol) -> MethodSymbol?
+
+    func ThrowIfCancellationRequested()
+}

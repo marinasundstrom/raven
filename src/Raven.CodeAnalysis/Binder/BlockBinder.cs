@@ -4539,32 +4539,9 @@ partial class BlockBinder : Binder
         if (constructed is null)
             return null;
 
-        method = constructed;
-
-        if (method.Parameters.Length != invoke.Parameters.Length)
-            return null;
-
-        for (var i = 0; i < method.Parameters.Length; i++)
-        {
-            var methodParameter = method.Parameters[i];
-            var delegateParameter = invoke.Parameters[i];
-
-            if (methodParameter.RefKind != delegateParameter.RefKind)
-                return null;
-
-            if (SymbolEqualityComparer.Default.Equals(delegateParameter.Type, methodParameter.Type))
-                continue;
-
-            var conversion = Compilation.ClassifyConversion(delegateParameter.Type, methodParameter.Type);
-            if (!conversion.Exists || !conversion.IsImplicit)
-                return null;
-        }
-
-        if (SymbolEqualityComparer.Default.Equals(method.ReturnType, invoke.ReturnType))
-            return method;
-
-        var returnConversion = Compilation.ClassifyConversion(method.ReturnType, invoke.ReturnType);
-        return returnConversion.Exists && returnConversion.IsImplicit ? method : null;
+        return OverloadResolver.AreMethodGroupSignaturesCompatible(constructed, invoke, Compilation, this)
+            ? constructed
+            : null;
     }
 
     private static ImmutableArray<Symbol> AsSymbolCandidates(ImmutableArray<MethodSymbol> methods)
