@@ -1,5 +1,15 @@
 # Explicit-only metadata import
 
+## Imported overload-resolution priority
+
+The PEOverloadPriority helper owns CLR attribute decoding in both maintained
+compiler sources. PEMethodSymbol supplies its reflection method and exposes the
+result through IMethodOverloadPriority. Virtual overrides use their base definition;
+new-slot methods use their own declaration. MetadataLoadContext cannot resolve an
+override base definition, so that case retains the existing unavailable-priority
+fallback (false, zero), rather than treating a derived attribute as authoritative.
+This limitation is covered separately from ordinary runtime reflection.
+
 ## Imported property and event accessibility
 
 A property's declared accessibility combines its getter and setter; an event's

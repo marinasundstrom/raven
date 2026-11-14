@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port CLR overload-priority reading to Raven behind a shared, independently tested
+  helper; preserve virtual base-definition lookup and metadata-only fallback.
+
 - Port PE accessibility mapping to Raven and fix imported properties/events being
   classified by only their first accessor. Preserve individual accessor restrictions.
 

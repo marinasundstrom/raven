@@ -11,6 +11,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## PE overload-priority reading
+
+Extract the reflection reader from PEMethodSymbol into PEOverloadPriority and port
+it directly to Raven. Keep the method symbol as the IMethodOverloadPriority adapter.
+Both implementations select virtual base definitions, preserve declared zero and
+negative priorities, and return false/zero for missing or unavailable metadata.
+The Raven translation uses typed captures and an explicit mutable definition local;
+the C# implementation retains corresponding control flow and the same local.
+
+Validation: 31-case baseline; compiler builds; 3,755 C# parity cases; nine shared
+reflection cases against emitted Raven; 40 adjacent cases. Coverage includes
+ordinary methods, virtual overrides, new slots, constructors, signed/zero values,
+and MetadataLoadContext's successful new-slot and unsupported override paths.
+Formatting and diff checks pass. Evidence: artifacts/compiler-port/pe-priority.
+Modern .NET only; no native neoCLR execution or RavenDoc generation. The full
+integration snapshot a47e746a5 remains live and predates this slice. Next: continue
+PE method/type dependencies before connecting the full metadata symbol graph.
+
 ## PE accessibility mapping
 
 Extract PESymbol's CLR visibility mapping into PEAccessibility and port it using

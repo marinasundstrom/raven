@@ -1,5 +1,16 @@
 # Runtime Contracts
 
+## PE overload-priority reader (2026-11-14)
+
+PEMethodSymbol delegates reflection-based overload-priority reading to matching
+C# and Raven PEOverloadPriority helpers. Overrides read the virtual base definition;
+new-slot and nonvirtual methods read their own attributes. Missing attributes and
+unavailable reflection operations return false with a zero output. This preserves
+the existing MetadataLoadContext limitation for override base-definition lookup.
+Shared tests exercise both implementations on modern .NET (Target=DotNet), including
+metadata-only reflection. Native neoCLR priority ownership is unchanged; these
+checks do not establish native execution.
+
 ## PE accessibility mapping (2026-11-14)
 
 PESymbol delegates CLR visibility mapping to matching C# and Raven PEAccessibility
