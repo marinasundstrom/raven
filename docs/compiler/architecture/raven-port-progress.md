@@ -11,6 +11,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reflection loader compilation services
+
+Introduce matching C#/Raven ReflectionTypeServices contracts. The C# loader no
+longer depends on concrete Compilation, reads its options or reaches through its
+host runtime. Compilation owns policy selection, host type resolution and shape
+factories; structural function creation stays there because it needs source
+declaration services. Retain loader-owned caches, locks, registrations and lazy
+completion. Remove the unused Compilation accessor. Preserve .NET defaults and
+the neoCLR CLI compatibility guards; no new native encoding is introduced.
+
+Validation: 67 focused baseline cases; targeted core builds on net10/net11;
+114 metadata/framework tests (including supplied policies without a Compilation)
+and 4,128 C# parity cases pass. The Raven service contract emits successfully
+against the existing ported dependencies. This is contract compilation evidence,
+not Raven loader execution: the implementation translation is next. Exact-file
+whitespace formatting and diff checks pass; no generator inputs changed and no
+RavenDoc generation ran. Evidence: artifacts/compiler-port/reflection-services
+and /tmp/raven-reflection-services-*.log. The independent full ff96759d4 build
+continues on its immutable earlier source.
+
 ## Reflection identity and nested generic helpers
 
 Extract MethodIdentity, ReflectionTypeExtensions, ReflectionGenericArgumentExtensions

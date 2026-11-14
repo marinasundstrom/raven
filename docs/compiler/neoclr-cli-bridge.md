@@ -13,7 +13,9 @@ This is not evidence of native neoCLR execution.
 
 ## Named-type classification ownership (2026-11-14)
 
-ReflectionTypeLoader now owns special-type policy through ReflectionNamedTypeProvider.
+ReflectionTypeLoader exposes special-type policy through ReflectionNamedTypeProvider
+and delegates selection to compilation-owned ReflectionTypeServices. The loader
+does not read Compilation.Options or reach through to the .NET host runtime.
 The existing CLI bridge still maps value-type System.Tuple names from NeoCLR.CoreProbe
 to ValueTuple special types; ordinary owners and reference tuples remain unchanged.
 Shared C#/Raven PESpecialTypeFacts maps normalized metadata names, without depending

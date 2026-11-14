@@ -2,6 +2,16 @@
 
 ## Assembly and module ownership
 
+ReflectionTypeLoader consumes ReflectionTypeServices rather than concrete
+Compilation. The matching C# and Raven contract supplies intrinsic symbols,
+reference discovery, shape factories, host type resolution and target-selected
+import policies. Compilation implements the adapter without changing defaults or
+forcing source declaration completion. Structural function construction remains
+there because its symbols depend on source declaration services. Reflection and
+nullability caches, locks and method registrations remain in the loader; semantic
+consumers receive no new cache API. The Raven loader implementation follows this
+contract in the next porting slice.
+
 `ReflectionModuleTypeProvider` combines named-type/namespace services with the
 referenced-assembly view used for indirect lookup. `PEModuleSymbol` no longer reaches
 through the concrete reflection loader into Compilation. The C# and Raven modules

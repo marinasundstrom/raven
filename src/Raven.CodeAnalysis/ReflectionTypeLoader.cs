@@ -10,7 +10,7 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflection.TypeInfo, ImmutableArray<DotNetInterfaceDeclaration>>? readInterfaces = null) : ReflectionGenericParameterTypeProvider, ReflectionModuleTypeProvider
+internal class ReflectionTypeLoader(ReflectionTypeServices services, Func<System.Reflection.TypeInfo, ImmutableArray<DotNetInterfaceDeclaration>>? readInterfaces = null) : ReflectionGenericParameterTypeProvider, ReflectionModuleTypeProvider
 {
     private readonly ConcurrentDictionary<Type, TypeSymbol> _cache = new();
     private readonly ConcurrentDictionary<string, TypeSymbol> _metadataCache = new(StringComparer.Ordinal);
@@ -19,58 +19,41 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
     private readonly ConcurrentDictionary<MethodIdentity, MethodSymbol> _methodSymbols = new();
     private readonly ConcurrentDictionary<(MethodSymbol method, Type parameter), TypeParameterSymbol> _methodTypeParameters = new();
 
-    IEnumerable<AssemblySymbol> ReflectionModuleTypeProvider.ReferencedAssemblySymbols => compilation.ReferencedAssemblySymbols;
+    IEnumerable<AssemblySymbol> ReflectionModuleTypeProvider.ReferencedAssemblySymbols => services.ReferencedAssemblySymbols;
 
-    bool ReflectionNamespaceTypeProvider.UsesModuleDeclarations => compilation.Options.TargetPlatform == TargetPlatform.NeoCLR;
+    bool ReflectionNamespaceTypeProvider.UsesModuleDeclarations => services.UsesModuleDeclarations;
 
-    bool ReflectionNamespaceTypeProvider.IsSelectedDeclaration(Symbol symbol) => symbol is not TypeSymbol type ||
-        compilation.Options.MetadataImportOptions?.PrimitiveAssemblies.TryGetValue(type.SpecialType, out var provider) != true ||
-        type.ContainingAssembly?.Name == provider;
+    bool ReflectionNamespaceTypeProvider.IsSelectedDeclaration(Symbol symbol) => services.IsSelectedDeclaration(symbol);
 
-    IntrinsicTypeServices ReflectionNamedTypeProvider.Intrinsics => compilation;
+    IntrinsicTypeServices ReflectionNamedTypeProvider.Intrinsics => services;
 
-    RuntimeIterationContract? ReflectionNamedTypeProvider.RuntimeIterationContract => compilation.Options.RuntimeIterationContract;
+    RuntimeIterationContract? ReflectionNamedTypeProvider.RuntimeIterationContract => services.RuntimeIterationContract;
 
-    bool ReflectionNamedTypeProvider.AreArrayInterfacesComplete =>
-        compilation.Options.RuntimeIterationContract is null || compilation.SourceDeclarationsComplete;
+    bool ReflectionNamedTypeProvider.AreArrayInterfacesComplete => services.AreArrayInterfacesComplete;
 
-    SpecialType ReflectionNamedTypeProvider.GetMetadataSpecialType(Type type)
-    {
-        var assemblyName = type.Assembly.GetName().Name;
-        var metadataName = Targets.NeoClrCliCompatibility.GetSpecialTypeMetadataName(
-            assemblyName, type.IsValueType, type.FullName);
-        var options = compilation.Options;
-        var asyncAssemblyName = options.MetadataImportOptions?.AsyncAssemblyName
-            ?? options.MetadataImportOptions?.CoreAssemblyName ?? options.TargetCoreAssemblyName;
-        var specialType = PESpecialTypeFacts.Classify(metadataName,
-            metadataName == compilation.RuntimeAsyncStateMachineTypeName && assemblyName == asyncAssemblyName);
-        return specialType != SpecialType.None ? specialType : type.IsArray ? SpecialType.System_Array : SpecialType.None;
-    }
+    SpecialType ReflectionNamedTypeProvider.GetMetadataSpecialType(Type type) => services.GetMetadataSpecialType(type);
 
-    internal Compilation Compilation => compilation;
+    bool ReflectionParameterTypeProvider.UsesStructuralFunctions => services.UsesStructuralFunctions;
 
-    bool ReflectionParameterTypeProvider.UsesStructuralFunctions => compilation.UsesStructuralFunctions;
+    TypeSymbol ReflectionParameterTypeProvider.ErrorTypeSymbol => services.ErrorTypeSymbol;
 
-    TypeSymbol ReflectionParameterTypeProvider.ErrorTypeSymbol => compilation.ErrorTypeSymbol;
-
-    TypeSymbol ReflectionParameterTypeProvider.GetSpecialType(SpecialType specialType) => compilation.GetSpecialType(specialType);
+    TypeSymbol ReflectionParameterTypeProvider.GetSpecialType(SpecialType specialType) => services.GetSpecialType(specialType);
 
     TypeSymbol ReflectionParameterTypeProvider.CreateStructuralFunctionType(ImmutableArray<TypeSymbol> parameters, ImmutableArray<RefKind> refKinds, TypeSymbol result)
-        => new StructuralFunctionTypeSymbol(parameters, refKinds, result,
-            (NamedTypeSymbol)compilation.GetSpecialType(SpecialType.System_Object), compilation);
+        => services.CreateStructuralFunctionType(parameters, refKinds, result);
 
-    TypeSymbol ReflectionPropertyTypeProvider.ErrorTypeSymbol => compilation.ErrorTypeSymbol;
+    TypeSymbol ReflectionPropertyTypeProvider.ErrorTypeSymbol => services.ErrorTypeSymbol;
 
     PropertySymbol? ReflectionPropertyTypeProvider.ResolvePropertySymbol(PropertyInfo propertyInfo) => ResolvePropertySymbol(propertyInfo);
 
-    TypeSymbol ReflectionEventTypeProvider.ErrorTypeSymbol => compilation.ErrorTypeSymbol;
+    TypeSymbol ReflectionEventTypeProvider.ErrorTypeSymbol => services.ErrorTypeSymbol;
 
     EventSymbol? ReflectionEventTypeProvider.ResolveEventSymbol(EventInfo eventInfo) => ResolveEventSymbol(eventInfo);
 
-    TypeSymbol ReflectionFieldTypeProvider.ErrorTypeSymbol => compilation.ErrorTypeSymbol;
+    TypeSymbol ReflectionFieldTypeProvider.ErrorTypeSymbol => services.ErrorTypeSymbol;
 
     NamedTypeSymbol? ReflectionAttributeTypeProvider.GetTypeByMetadataName(string metadataName)
-        => compilation.GetTypeByMetadataName(metadataName);
+        => services.GetTypeByMetadataName(metadataName);
 
     public ImmutableArray<NamedTypeSymbol> ResolveInterfaces(System.Reflection.TypeInfo type)
     {
@@ -114,7 +97,7 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
         var useWriteState = parameterInfo.Position < 0 || parameterInfo.IsOut;
         if (IsRuntimeVoid(parameterType))
             return parameterInfo.Position < 0
-                ? compilation.GetSpecialType(SpecialType.System_Unit)
+                ? services.GetSpecialType(SpecialType.System_Unit)
                 : ResolveTypeArgument(parameterType, methodContext);
 
         var attributes = parameterInfo.GetCustomAttributesData();
@@ -209,7 +192,7 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
         int cursor = 0;
         bool valid = true;
         var projected = Visit(type);
-        return valid && cursor == names.Count ? projected : new UnsupportedTupleSignatureType(compilation.GlobalNamespace);
+        return valid && cursor == names.Count ? projected : new UnsupportedTupleSignatureType(services.GlobalNamespace);
 
         TypeSymbol Visit(TypeSymbol current)
         {
@@ -223,18 +206,18 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
             if (current is ArrayTypeSymbol array)
             {
                 var element = Visit(array.ElementType);
-                return ReferenceEquals(element, array.ElementType) ? current : compilation.CreateArrayTypeSymbol(element, array.Rank, array.FixedLength);
+                return ReferenceEquals(element, array.ElementType) ? current : services.CreateArrayTypeSymbol(element, array.Rank, array.FixedLength);
             }
             if (current is PointerTypeSymbol pointer)
             {
                 var element = Visit(pointer.PointedAtType);
-                return ReferenceEquals(element, pointer.PointedAtType) ? current : compilation.CreatePointerTypeSymbol(element);
+                return ReferenceEquals(element, pointer.PointedAtType) ? current : services.CreatePointerTypeSymbol(element);
             }
             if (current is not NamedTypeSymbol named || named.TypeArguments.IsDefaultOrEmpty)
                 return current;
             var definition = named.ConstructedFrom as NamedTypeSymbol ?? named;
             if (definition.SpecialType is >= SpecialType.System_ValueTuple_T1 and <= SpecialType.System_ValueTuple_TRest &&
-                SymbolEqualityComparer.Default.Equals(definition, compilation.GetSpecialType(definition.SpecialType)))
+                SymbolEqualityComparer.Default.Equals(definition, services.GetSpecialType(definition.SpecialType)))
             {
                 var slots = TupleStorageLayout.Describe(named);
                 if (slots.IsDefault || slots.Length > names.Count - cursor)
@@ -340,7 +323,7 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
         if (declaringType is null)
             return null;
 
-        var runtimeType = compilation.DotNetHostRuntime.ResolveRuntimeType(declaringType);
+        var runtimeType = services.ResolveRuntimeType(declaringType);
         if (runtimeType is null)
             return null;
 
@@ -362,7 +345,7 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
     {
         if (IsRuntimeVoid(type))
         {
-            var unit = compilation.GetSpecialType(SpecialType.System_Unit);
+            var unit = services.GetSpecialType(SpecialType.System_Unit);
             var hasVoidMetadataCacheKey = ReflectionMetadataCacheKey.TryCreate(type, out var voidMetadataCacheKey);
             CacheResolvedType(type, hasVoidMetadataCacheKey ? voidMetadataCacheKey : null, unit);
             return unit;
@@ -439,11 +422,11 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
                 return null;
 
             var args = type.GetGenericArguments().Select(x => ResolveTypeArgument(x, methodContext)!).ToArray();
-            TypeSymbol? constructed = compilation.IsRuntimeArrayShape(genericTypeDefinition)
-                ? compilation.CreateArrayTypeSymbol(args[0])
+            TypeSymbol? constructed = services.IsRuntimeArrayShape(genericTypeDefinition)
+                ? services.CreateArrayTypeSymbol(args[0])
                 : TryConstructNamedType(genericTypeDefinition, args);
             if (constructed is null)
-                return compilation.ErrorTypeSymbol;
+                return services.ErrorTypeSymbol;
 
             CacheResolvedType(type, metadataCacheKey, constructed);
             return constructed;
@@ -475,7 +458,7 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
                 ?? throw new InvalidOperationException($"Array type '{type}' has no element type.");
             var elementType = ResolveType(runtimeElementType)
                 ?? throw new InvalidOperationException($"Could not resolve element type '{runtimeElementType}' for array type '{type}'.");
-            return new ArrayTypeSymbolImplementation(compilation.GetSpecialType(SpecialType.System_Array), elementType, null, null, null, [], type.GetArrayRank());
+            return new ArrayTypeSymbolImplementation(services.GetSpecialType(SpecialType.System_Array), elementType, null, null, null, [], type.GetArrayRank());
         }
 
         var symbol = CanonicalizeSpecialTypeDefinition(ResolveTypeCore(type));
@@ -523,9 +506,8 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
     private TypeSymbol CanonicalizeSpecialTypeDefinition(TypeSymbol symbol)
     {
         // Imported base/signature facts must use the explicitly selected root too.
-        if ((compilation.UsesSourceObjectRoot || compilation.Options.TargetPlatform == TargetPlatform.NeoCLR &&
-            compilation.Options.MetadataImportOptions?.ObjectAssemblyName is not null) && symbol.SpecialType == SpecialType.System_Object)
-            return compilation.GetSpecialType(SpecialType.System_Object);
+        if (services.UsesSelectedObjectRoot && symbol.SpecialType == SpecialType.System_Object)
+            return services.GetSpecialType(SpecialType.System_Object);
 
         // Collection contracts commonly cross the System.Runtime facade boundary in
         // metadata signatures. Intern them before constructing closed receiver types so
@@ -542,7 +524,7 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
             return symbol;
         }
 
-        var canonicalType = compilation.GetSpecialType(namedType.SpecialType);
+        var canonicalType = services.GetSpecialType(namedType.SpecialType);
         return canonicalType is ErrorTypeSymbol ? symbol : canonicalType;
     }
 
@@ -557,7 +539,7 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
         // 3) resolve outermost and walk down
         var resolvedOuter = ResolveType(chain[0], methodContext);
         if (resolvedOuter is not NamedTypeSymbol outerNamed)
-            return (NamedTypeSymbol)compilation.ErrorTypeSymbol;
+            return (NamedTypeSymbol)services.ErrorTypeSymbol;
 
         NamedTypeSymbol current = outerNamed;
 
@@ -565,7 +547,7 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
         {
             var constructedOuter = TryConstructNamedType(current, slices[0].Select(x => ResolveTypeArgument(x, methodContext)!).ToArray());
             if (constructedOuter is null)
-                return (NamedTypeSymbol)compilation.ErrorTypeSymbol;
+                return (NamedTypeSymbol)services.ErrorTypeSymbol;
 
             current = constructedOuter;
         }
@@ -577,7 +559,7 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
             // Find nested under current containing symbol
             var nestedDef = current.FindNestedTypeForRuntime(levelType);
             if (nestedDef is null)
-                return (NamedTypeSymbol)compilation.ErrorTypeSymbol;
+                return (NamedTypeSymbol)services.ErrorTypeSymbol;
 
             current = nestedDef;
 
@@ -585,7 +567,7 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
             {
                 var constructedNested = TryConstructNamedType(current, slices[i].Select(x => ResolveTypeArgument(x, methodContext)!).ToArray());
                 if (constructedNested is null)
-                    return (NamedTypeSymbol)compilation.ErrorTypeSymbol;
+                    return (NamedTypeSymbol)services.ErrorTypeSymbol;
 
                 current = constructedNested;
             }
@@ -615,7 +597,7 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
         {
             var element = ApplyNullability(array.ElementType, nullInfo.ElementType, useWriteState);
             if (!ReferenceEquals(element, array.ElementType))
-                typeSymbol = compilation.CreateArrayTypeSymbol(element);
+                typeSymbol = services.CreateArrayTypeSymbol(element);
         }
         else if (typeSymbol is NamedTypeSymbol named && nullInfo.GenericTypeArguments.Length > 0)
         {
@@ -677,7 +659,7 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
         {
             var elementType = ApplyExplicitNullableFlags(arrayType.ElementType, flags, ref index);
             if (!ReferenceEquals(elementType, arrayType.ElementType))
-                typeSymbol = compilation.CreateArrayTypeSymbol(elementType, arrayType.Rank, arrayType.FixedLength);
+                typeSymbol = services.CreateArrayTypeSymbol(elementType, arrayType.Rank, arrayType.FixedLength);
         }
         else if (typeSymbol is NamedTypeSymbol namedType && namedType.TypeArguments.Length > 0)
         {
@@ -784,7 +766,7 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
         if (fixedLength is null || typeSymbol is not ArrayTypeSymbol arrayType || arrayType.Rank != 1)
             return typeSymbol;
 
-        return compilation.CreateArrayTypeSymbol(arrayType.ElementType, arrayType.Rank, fixedLength);
+        return services.CreateArrayTypeSymbol(arrayType.ElementType, arrayType.Rank, fixedLength);
     }
 
     private static int? TryGetFixedLengthArray(IList<CustomAttributeData> attributes)
@@ -825,20 +807,20 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
         var typeInfo = type.GetTypeInfo();
         var metadataName = GetMetadataName(typeInfo);
         if (string.IsNullOrEmpty(metadataName))
-            return compilation.ErrorTypeSymbol;
+            return services.ErrorTypeSymbol;
 
         // Explicit target contracts may select a source-owned core. Resolve through
         // symbol facts first; only PE assemblies support reflection interning.
-        var corLibrary = compilation.GetSpecialType(SpecialType.System_Object).ContainingAssembly;
+        var corLibrary = services.GetSpecialType(SpecialType.System_Object).ContainingAssembly;
         var assemblyIdentity = type.Assembly.GetName().Name;
         var preferredAssemblyNames = GetPreferredAssemblyNames(assemblyIdentity);
         var assemblySymbol = preferredAssemblyNames
-            .Select(name => compilation.ReferencedAssemblySymbols.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)))
+            .Select(name => services.ReferencedAssemblySymbols.FirstOrDefault(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)))
             .FirstOrDefault(x => x is not null)
             ?? corLibrary;
 
         if (assemblySymbol is null)
-            return compilation.GetTypeByMetadataName(metadataName) ?? compilation.ErrorTypeSymbol;
+            return services.GetTypeByMetadataName(metadataName) ?? services.ErrorTypeSymbol;
 
         var metadataMatch = assemblySymbol.GetTypeByMetadataName(metadataName);
         if (metadataMatch is not null)
@@ -854,8 +836,8 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
             }
         }
 
-        return compilation.GetTypeByMetadataName(metadataName)
-            ?? compilation.ErrorTypeSymbol;
+        return services.GetTypeByMetadataName(metadataName)
+            ?? services.ErrorTypeSymbol;
     }
 
     private static IEnumerable<string> GetPreferredAssemblyNames(string? assemblyName)

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Separate reflection-loader host and target policies behind matching C#/Raven
+  service contracts, retaining compilation-owned selection and loader-owned caches.
+
 - Preserve full assembly identities and closed generic arguments in reflection
   cache keys, and reuse successfully resolved closed nested types. Port reflection
   identity and nested generic helpers to Raven alongside the C# bootstrap sources.

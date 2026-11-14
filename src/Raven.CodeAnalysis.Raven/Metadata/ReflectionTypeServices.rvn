@@ -1,0 +1,41 @@
+namespace Raven.CodeAnalysis.Metadata
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+
+// Compilation owns target selection; the loader owns reflection resolution and caches.
+internal interface ReflectionTypeServices : IntrinsicTypeServices {
+    val ReferencedAssemblySymbols: IEnumerable<AssemblySymbol> { get; }
+
+    val GlobalNamespace: NamespaceSymbol { get; }
+
+    val ErrorTypeSymbol: TypeSymbol { get; }
+
+    val UsesModuleDeclarations: bool { get; }
+
+    val UsesStructuralFunctions: bool { get; }
+
+    val UsesSelectedObjectRoot: bool { get; }
+
+    val RuntimeIterationContract: RuntimeIterationContract? { get; }
+
+    val AreArrayInterfacesComplete: bool { get; }
+
+    func IsSelectedDeclaration(symbol: Symbol) -> bool
+
+    func GetMetadataSpecialType(type: Type) -> SpecialType
+
+    func ResolveRuntimeType(type: System.Reflection.TypeInfo) -> Type?
+
+    func CreateStructuralFunctionType(parameters: ImmutableArray<TypeSymbol>, refKinds: ImmutableArray<RefKind>, result: TypeSymbol) -> TypeSymbol
+
+    func GetTypeByMetadataName(metadataName: string) -> NamedTypeSymbol?
+
+    func IsRuntimeArrayShape(definition: NamedTypeSymbol) -> bool
+
+    func CreateArrayTypeSymbol(elementType: TypeSymbol, rank: int = 1, fixedLength: int? = null) -> TypeSymbol
+
+    func CreatePointerTypeSymbol(pointedAtType: TypeSymbol) -> TypeSymbol
+}

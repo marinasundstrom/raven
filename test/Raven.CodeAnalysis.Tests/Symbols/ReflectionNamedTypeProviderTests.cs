@@ -40,6 +40,30 @@ public sealed class ReflectionNamedTypeProviderTests
         Assert.Equal(expected, provider.GetMetadataSpecialType(builder.CreateType()!));
     }
 
+    [Fact]
+    public void LoaderUsesSuppliedPoliciesWithoutACompilation()
+    {
+        var services = MetadataSymbolFixture.Make<ReflectionTypeServices>(SymbolKind.Assembly, "Services");
+        var selected = MetadataSymbolFixture.Named("Provider", "Example.Item");
+        MetadataSymbolFixture.Set(services, "get_UsesModuleDeclarations", true);
+        MetadataSymbolFixture.Set(services, "get_AreArrayInterfacesComplete", false);
+        MetadataSymbolFixture.Set(services, "get_RuntimeIterationContract", null);
+        MetadataSymbolFixture.Set(services, "get_UsesStructuralFunctions", true);
+        MetadataSymbolFixture.Set(services, "IsSelectedDeclaration", new Func<object?[]?, object?>(args => ReferenceEquals(args![0], selected)));
+        MetadataSymbolFixture.Set(services, "GetMetadataSpecialType", SpecialType.System_Int32);
+        var loader = new ReflectionTypeLoader(services);
+        var names = (ReflectionNamespaceTypeProvider)loader;
+        var types = (ReflectionNamedTypeProvider)loader;
+        Assert.True(names.UsesModuleDeclarations);
+        Assert.True(names.IsSelectedDeclaration(selected));
+        Assert.False(names.IsSelectedDeclaration(MetadataSymbolFixture.Named("Other", "Example.Item")));
+        Assert.Same(services, types.Intrinsics);
+        Assert.False(types.AreArrayInterfacesComplete);
+        Assert.Null(types.RuntimeIterationContract);
+        Assert.Equal(SpecialType.System_Int32, types.GetMetadataSpecialType(typeof(int)));
+        Assert.True(((ReflectionParameterTypeProvider)loader).UsesStructuralFunctions);
+    }
+
     private sealed class ObservedType(Type type) : TypeDelegator(type)
     {
         public int AssemblyReads { get; private set; }
