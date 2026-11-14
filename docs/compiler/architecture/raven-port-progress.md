@@ -11,6 +11,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Named-type provider and special-type classification
+
+Introduce ReflectionNamedTypeProvider in C# and Raven, separating named-type
+imports from Compilation-owned intrinsic, interface, runtime iteration and
+special-type policy. Port PESpecialTypeFacts with the original ordinal mapping,
+including async-provider override precedence and the legacy task alias. Keep
+neoCLR CLI tuple normalization and deferred array fallback at the loader boundary.
+The full PENamedTypeSymbol body and its array/union implementations remain to be
+ported; this slice establishes their provider dependency.
+
+Read assembly identity once per classification, retain the lazy array fallback,
+and record per-symbol classification caching as a profiling candidate. The porting
+procedure already includes small computations on frequent paths, safe local changes
+in both sources and documented validation requirements for deferred opportunities.
+
+Validation: 76 targeted baseline cases, targeted compiler build, 4,031 C# parity
+cases, 17 shared contracts against emitted Raven and 86 adjacent provider, array,
+runtime-iteration, target special-type and union interoperability cases pass.
+Provider tests verify reflection-read counts and CLI tuple assembly/value-type
+guards. Exact C# whitespace formatting, Raven layout review and diff checks pass.
+Evidence: artifacts/compiler-port/pe-type-provider and /tmp/raven-pe-type-provider-*.
+No documentation generation. Modern .NET validation only; no native neoCLR execution
+or full self-hosting claim. The immutable full compiler snapshot is still running.
+
 ## Closed-hierarchy reader dependency
 
 Extract PEClosedHierarchyMetadata from PENamedTypeSymbol and port the complete

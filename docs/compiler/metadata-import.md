@@ -1596,3 +1596,15 @@ interface names, rather than substituting generic definition parameter names.
 It also preserves array ranks and uses dotted nested-type names. Tests cover
 both implementations through CLR reflection; native neoCLR identity remains
 owned by its metadata contracts.
+
+## Named-type provider boundary during porting
+
+`ReflectionNamedTypeProvider` owns imported named-type special-type policy,
+intrinsic access, interface and generic-parameter resolution, and runtime iteration
+contract/completion state. Named-type and array symbols no longer reach through
+the loader to Compilation for these decisions. `PESpecialTypeFacts`, maintained
+in C# and Raven, contains the ordinal metadata-name mapping and accepts an explicit
+runtime async-state-machine classification. The loader owns assembly selection,
+neoCLR CLI tuple-name normalization and the deferred array fallback. Assembly
+identity is read once per classification; no new cross-symbol cache is introduced.
+.NET remains the default. The full named-type symbol body is still to be ported.

@@ -10,7 +10,7 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflection.TypeInfo, ImmutableArray<DotNetInterfaceDeclaration>>? readInterfaces = null) : ReflectionGenericParameterTypeProvider, ReflectionFieldTypeProvider, ReflectionEventTypeProvider, ReflectionPropertyTypeProvider, ReflectionMethodTypeProvider, ReflectionNamespaceTypeProvider
+internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflection.TypeInfo, ImmutableArray<DotNetInterfaceDeclaration>>? readInterfaces = null) : ReflectionGenericParameterTypeProvider, ReflectionNamedTypeProvider, ReflectionNamespaceTypeProvider
 {
     private readonly ConcurrentDictionary<Type, TypeSymbol> _cache = new();
     private readonly ConcurrentDictionary<string, TypeSymbol> _metadataCache = new(StringComparer.Ordinal);
@@ -24,6 +24,26 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
     bool ReflectionNamespaceTypeProvider.IsSelectedDeclaration(Symbol symbol) => symbol is not TypeSymbol type ||
         compilation.Options.MetadataImportOptions?.PrimitiveAssemblies.TryGetValue(type.SpecialType, out var provider) != true ||
         type.ContainingAssembly?.Name == provider;
+
+    IntrinsicTypeServices ReflectionNamedTypeProvider.Intrinsics => compilation;
+
+    RuntimeIterationContract? ReflectionNamedTypeProvider.RuntimeIterationContract => compilation.Options.RuntimeIterationContract;
+
+    bool ReflectionNamedTypeProvider.AreArrayInterfacesComplete =>
+        compilation.Options.RuntimeIterationContract is null || compilation.SourceDeclarationsComplete;
+
+    SpecialType ReflectionNamedTypeProvider.GetMetadataSpecialType(Type type)
+    {
+        var assemblyName = type.Assembly.GetName().Name;
+        var metadataName = Targets.NeoClrCliCompatibility.GetSpecialTypeMetadataName(
+            assemblyName, type.IsValueType, type.FullName);
+        var options = compilation.Options;
+        var asyncAssemblyName = options.MetadataImportOptions?.AsyncAssemblyName
+            ?? options.MetadataImportOptions?.CoreAssemblyName ?? options.TargetCoreAssemblyName;
+        var specialType = PESpecialTypeFacts.Classify(metadataName,
+            metadataName == compilation.RuntimeAsyncStateMachineTypeName && assemblyName == asyncAssemblyName);
+        return specialType != SpecialType.None ? specialType : type.IsArray ? SpecialType.System_Array : SpecialType.None;
+    }
 
     internal Compilation Compilation => compilation;
 
@@ -50,7 +70,7 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
     NamedTypeSymbol? ReflectionAttributeTypeProvider.GetTypeByMetadataName(string metadataName)
         => compilation.GetTypeByMetadataName(metadataName);
 
-    internal ImmutableArray<NamedTypeSymbol> ResolveInterfaces(System.Reflection.TypeInfo type)
+    public ImmutableArray<NamedTypeSymbol> ResolveInterfaces(System.Reflection.TypeInfo type)
     {
         var declarations = readInterfaces?.Invoke(type) ?? default;
         if (declarations.IsDefault)
@@ -465,7 +485,7 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
             ? CanonicalizeSpecialTypeDefinition(ResolveTypeCore(type))
             : ResolveType(type, methodContext);
 
-    internal TypeParameterSymbol ResolveTypeParameter(Type type, NamedTypeSymbol declaringType)
+    public TypeParameterSymbol ResolveTypeParameter(Type type, NamedTypeSymbol declaringType)
     {
         if (_cache.TryGetValue(type, out var cached))
             return (TypeParameterSymbol)cached;

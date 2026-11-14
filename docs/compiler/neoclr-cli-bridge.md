@@ -1,5 +1,16 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## Named-type classification ownership (2026-11-14)
+
+ReflectionTypeLoader now owns special-type policy through ReflectionNamedTypeProvider.
+The existing CLI bridge still maps value-type System.Tuple names from NeoCLR.CoreProbe
+to ValueTuple special types; ordinary owners and reference tuples remain unchanged.
+Shared C#/Raven PESpecialTypeFacts maps normalized metadata names, without depending
+on target policy. This changes ownership only, not the temporary encoding, losses
+or native semantics. Native tuple metadata/type identity must replace this CLI-name
+normalization. Tests exercise the bridge guards on modern .NET and shared mapping
+against emitted Raven; native neoCLR execution is not claimed.
+
 ## Parameter callback transport and reference identity (2026-11-14)
 
 The C# and Raven PE parameter importers now use ReflectionParameterTypeProvider for

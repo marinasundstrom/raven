@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Isolate imported named-type runtime policy behind a reflection provider contract
+  and port shared special-type classification to Raven, preserving .NET defaults
+  and the existing neoCLR CLI tuple compatibility rule.
+
 - Port closed-hierarchy metadata reading to Raven. Preserve nested generic type
   arguments and escaped commas when importing legacy permitted-subtype names.
 

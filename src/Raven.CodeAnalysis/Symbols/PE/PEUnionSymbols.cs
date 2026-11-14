@@ -7,6 +7,8 @@ using Raven.CodeAnalysis;
 
 using Raven.CodeAnalysis.Documentation;
 
+using Raven.CodeAnalysis.Metadata;
+
 namespace Raven.CodeAnalysis.Symbols;
 
 internal sealed class PEUnionCompanionSymbol : PENamedTypeSymbol, UnionCompanionSymbol
@@ -16,7 +18,7 @@ internal sealed class PEUnionCompanionSymbol : PENamedTypeSymbol, UnionCompanion
     private bool _associationResolving;
 
     public PEUnionCompanionSymbol(
-        ReflectionTypeLoader reflectionTypeLoader,
+        ReflectionNamedTypeProvider reflectionTypeLoader,
         System.Reflection.TypeInfo typeInfo,
         Symbol containingSymbol,
         NamespaceSymbol? containingNamespace,
@@ -87,7 +89,7 @@ internal sealed class PEUnionSymbol : PENamedTypeSymbol, UnionSymbol
     private FieldSymbol? _payloadField;
 
     public PEUnionSymbol(
-        ReflectionTypeLoader reflectionTypeLoader,
+        ReflectionNamedTypeProvider reflectionTypeLoader,
         System.Reflection.TypeInfo typeInfo,
         Symbol containingSymbol,
         NamedTypeSymbol? containingType,
@@ -363,7 +365,7 @@ internal sealed class PEUnionCaseSymbol : PENamedTypeSymbol, UnionCaseTypeSymbol
     private readonly NamedTypeSymbol _metadataContainingType;
 
     public PEUnionCaseSymbol(
-        ReflectionTypeLoader reflectionTypeLoader,
+        ReflectionNamedTypeProvider reflectionTypeLoader,
         System.Reflection.TypeInfo typeInfo,
         UnionSymbol semanticUnion,
         NamedTypeSymbol metadataContainingType,

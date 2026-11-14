@@ -1,0 +1,87 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Generic.*
+
+internal static class PESpecialTypeFacts {
+    private static readonly field s_specialTypeByFullName: Dictionary<string, SpecialType> = CreateSpecialTypes()
+
+    private static func CreateSpecialTypes() -> Dictionary<string, SpecialType> {
+        let types = Dictionary<string, SpecialType>(StringComparer.Ordinal)
+        types.Add("System.Object", SpecialType.System_Object)
+        types.Add("System.Enum", SpecialType.System_Enum)
+        types.Add("System.MulticastDelegate", SpecialType.System_MulticastDelegate)
+        types.Add("System.Delegate", SpecialType.System_Delegate)
+        types.Add("System.ValueType", SpecialType.System_ValueType)
+        types.Add("System.Void", SpecialType.System_Void)
+        types.Add("System.Boolean", SpecialType.System_Boolean)
+        types.Add("System.Char", SpecialType.System_Char)
+        types.Add("System.SByte", SpecialType.System_SByte)
+        types.Add("System.Byte", SpecialType.System_Byte)
+        types.Add("System.Int16", SpecialType.System_Int16)
+        types.Add("System.UInt16", SpecialType.System_UInt16)
+        types.Add("System.Int32", SpecialType.System_Int32)
+        types.Add("System.UInt32", SpecialType.System_UInt32)
+        types.Add("System.Int64", SpecialType.System_Int64)
+        types.Add("System.UInt64", SpecialType.System_UInt64)
+        types.Add("System.Decimal", SpecialType.System_Decimal)
+        types.Add("System.Single", SpecialType.System_Single)
+        types.Add("System.Double", SpecialType.System_Double)
+        types.Add("System.String", SpecialType.System_String)
+        types.Add("System.IntPtr", SpecialType.System_IntPtr)
+        types.Add("System.UIntPtr", SpecialType.System_UIntPtr)
+        types.Add("System.Array", SpecialType.System_Array)
+        types.Add("System.Collections.IEnumerable", SpecialType.System_Collections_IEnumerable)
+        types.Add("System.Collections.Generic.IEnumerable`1", SpecialType.System_Collections_Generic_IEnumerable_T)
+        types.Add("System.Collections.Generic.IList`1", SpecialType.System_Collections_Generic_IList_T)
+        types.Add("System.Collections.Generic.ICollection`1", SpecialType.System_Collections_Generic_ICollection_T)
+        types.Add("System.Collections.IEnumerator", SpecialType.System_Collections_IEnumerator)
+        types.Add("System.Collections.Generic.IEnumerator`1", SpecialType.System_Collections_Generic_IEnumerator_T)
+        types.Add("System.Nullable`1", SpecialType.System_Nullable_T)
+        types.Add("System.DateTime", SpecialType.System_DateTime)
+        types.Add("System.Runtime.CompilerServices.IsVolatile", SpecialType.System_Runtime_CompilerServices_IsVolatile)
+        types.Add("System.IDisposable", SpecialType.System_IDisposable)
+        types.Add("System.TypedReference", SpecialType.System_TypedReference)
+        types.Add("System.ArgIterator", SpecialType.System_ArgIterator)
+        types.Add("System.RuntimeArgumentHandle", SpecialType.System_RuntimeArgumentHandle)
+        types.Add("System.RuntimeFieldHandle", SpecialType.System_RuntimeFieldHandle)
+        types.Add("System.RuntimeMethodHandle", SpecialType.System_RuntimeMethodHandle)
+        types.Add("System.RuntimeTypeHandle", SpecialType.System_RuntimeTypeHandle)
+        types.Add("System.IAsyncResult", SpecialType.System_IAsyncResult)
+        types.Add("System.AsyncCallback", SpecialType.System_AsyncCallback)
+        types.Add("System.Runtime.CompilerServices.AsyncVoidMethodBuilder", SpecialType.System_Runtime_CompilerServices_AsyncVoidMethodBuilder)
+        types.Add("System.Runtime.CompilerServices.AsyncTaskMethodBuilder", SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder)
+        types.Add("System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1", SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T)
+        types.Add("System.Runtime.CompilerServices.AsyncStateMachineAttribute", SpecialType.System_Runtime_CompilerServices_AsyncStateMachineAttribute)
+        types.Add("System.Runtime.CompilerServices.IteratorStateMachineAttribute", SpecialType.System_Runtime_CompilerServices_IteratorStateMachineAttribute)
+        types.Add("System.Threading.Tasks.Task", SpecialType.System_Threading_Tasks_Task)
+        types.Add("System.Concurrency.Tasks.Task`1", SpecialType.System_Threading_Tasks_Task_T)
+        types.Add("System.Threading.Tasks.Task`1", SpecialType.System_Threading_Tasks_Task_T)
+        types.Add("System.Runtime.InteropServices.WindowsRuntime.EventRegistrationToken", SpecialType.System_Runtime_InteropServices_WindowsRuntime_EventRegistrationToken)
+        types.Add("System.Runtime.InteropServices.WindowsRuntime.EventRegistrationTokenTable`1", SpecialType.System_Runtime_InteropServices_WindowsRuntime_EventRegistrationTokenTable_T)
+        types.Add("System.ValueTuple`1", SpecialType.System_ValueTuple_T1)
+        types.Add("System.ValueTuple`2", SpecialType.System_ValueTuple_T2)
+        types.Add("System.ValueTuple`3", SpecialType.System_ValueTuple_T3)
+        types.Add("System.ValueTuple`4", SpecialType.System_ValueTuple_T4)
+        types.Add("System.ValueTuple`5", SpecialType.System_ValueTuple_T5)
+        types.Add("System.ValueTuple`6", SpecialType.System_ValueTuple_T6)
+        types.Add("System.ValueTuple`7", SpecialType.System_ValueTuple_T7)
+        types.Add("System.ValueTuple`8", SpecialType.System_ValueTuple_TRest)
+        types.Add("System.Type", SpecialType.System_Type)
+        types.Add("System.Exception", SpecialType.System_Exception)
+        types.Add("System.Runtime.CompilerServices.IAsyncStateMachine", SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine)
+        return types
+    }
+
+    internal static func Classify(metadataName: string?, isRuntimeAsyncStateMachine: bool) -> SpecialType {
+        if isRuntimeAsyncStateMachine {
+            return SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine
+        }
+        if let name: string = metadataName {
+            if s_specialTypeByFullName.TryGetValue(name, out let specialType) {
+                return specialType
+            }
+        }
+        return SpecialType.None
+    }
+}

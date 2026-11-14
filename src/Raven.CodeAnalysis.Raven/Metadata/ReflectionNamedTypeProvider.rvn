@@ -1,0 +1,20 @@
+namespace Raven.CodeAnalysis.Metadata
+
+import System.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+
+internal interface ReflectionNamedTypeProvider : ReflectionMethodTypeProvider,
+    ReflectionFieldTypeProvider, ReflectionPropertyTypeProvider, ReflectionEventTypeProvider {
+    val Intrinsics: IntrinsicTypeServices { get; }
+
+    val RuntimeIterationContract: RuntimeIterationContract? { get; }
+
+    val AreArrayInterfacesComplete: bool { get; }
+
+    func GetMetadataSpecialType(type: Type) -> SpecialType
+
+    func ResolveTypeParameter(type: Type, declaringType: NamedTypeSymbol) -> TypeParameterSymbol
+
+    func ResolveInterfaces(type: System.Reflection.TypeInfo) -> ImmutableArray<NamedTypeSymbol>
+}

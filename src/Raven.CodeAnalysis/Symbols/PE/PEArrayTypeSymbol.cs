@@ -1,12 +1,14 @@
 using System.Collections.Immutable;
 
+using Raven.CodeAnalysis.Metadata;
+
 namespace Raven.CodeAnalysis.Symbols;
 
 internal partial class PEArrayTypeSymbol : PENamedTypeSymbol, ArrayTypeSymbol
 {
     private TypeSymbol? _elementType;
 
-    public PEArrayTypeSymbol(ReflectionTypeLoader reflectionTypeLoader, System.Reflection.TypeInfo typeInfo, Symbol containingSymbol, NamedTypeSymbol? containingType, NamespaceSymbol? containingNamespace, Location[] locations, int rank = 1)
+    public PEArrayTypeSymbol(ReflectionNamedTypeProvider reflectionTypeLoader, System.Reflection.TypeInfo typeInfo, Symbol containingSymbol, NamedTypeSymbol? containingType, NamespaceSymbol? containingNamespace, Location[] locations, int rank = 1)
         : base(reflectionTypeLoader, typeInfo, containingSymbol, containingType, containingNamespace, locations, addAsMember: false)
     {
 

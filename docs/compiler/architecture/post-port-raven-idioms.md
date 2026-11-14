@@ -22,6 +22,12 @@ mechanically to every conditional or pattern.
 
 ## Performance candidates to profile
 
+- `PENamedTypeSymbol.SpecialType`: profile repeated provider classification before
+  caching its result per symbol. Preserve target/import options, metadata load-context
+  lifetime, exception behavior and the distinction between an uncached value and
+  `SpecialType.None`. Verify repeated ordinary, array, async-provider and neoCLR CLI
+  tuple cases; do not introduce a global reflection-type cache.
+
 - `PEClosedHierarchyMetadata.TryReadTypeNames`: framework closed roots each scan
   their declaring module's types and read base types. Profile repeated roots from
   the same module before adding a direct-subclass index owned by metadata state.

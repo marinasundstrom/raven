@@ -8,18 +8,18 @@ namespace Raven.CodeAnalysis.Symbols;
 internal partial class PENamedTypeSymbol
 {
     bool IArrayTypeProvider.AreInterfacesComplete =>
-        Compilation.Options.RuntimeIterationContract is null || Compilation.SourceDeclarationsComplete;
+        _reflectionTypeLoader.AreArrayInterfacesComplete;
 
     ImmutableArray<Symbol> IArrayTypeProvider.GetMembers(ArrayTypeSymbol array)
     {
         var members = GetMembers();
-        if (array.Rank != 1 || Compilation.Options.RuntimeIterationContract?.ArrayShapeTypeName is null)
+        if (array.Rank != 1 || _reflectionTypeLoader.RuntimeIterationContract?.ArrayShapeTypeName is null)
             return members;
         // Interface members keep their interface owner so calls use normal dispatch.
         var projected = ((IArrayTypeProvider)this).GetAdditionalInterfaces(array).SelectMany(i => i.GetMembers())
             .Where(m => !m.IsStatic).ToImmutableArray();
-        var contract = Compilation.Options.RuntimeIterationContract!;
-        var shape = Compilation.GetTypeByMetadataName(contract.ArrayShapeTypeName!);
+        var contract = _reflectionTypeLoader.RuntimeIterationContract!;
+        var shape = _reflectionTypeLoader.GetTypeByMetadataName(contract.ArrayShapeTypeName!);
         if (shape is { TypeKind: TypeKind.Class, Arity: 1 } &&
             shape.ContainingAssembly?.Name == contract.AssemblyName &&
             shape.Construct(array.ElementType) is NamedTypeSymbol constructedShape)
@@ -46,9 +46,9 @@ internal partial class PENamedTypeSymbol
 
         // A target can describe its vector interfaces on a regular generic class.
         // Explicit but invalid metadata must not invent host-runtime interfaces.
-        if (Compilation.Options.RuntimeIterationContract is { ArrayShapeTypeName: not null } shapeContract)
+        if (_reflectionTypeLoader.RuntimeIterationContract is { ArrayShapeTypeName: not null } shapeContract)
         {
-            var shape = Compilation.GetTypeByMetadataName(shapeContract.ArrayShapeTypeName);
+            var shape = _reflectionTypeLoader.GetTypeByMetadataName(shapeContract.ArrayShapeTypeName);
             if (shape is { TypeKind: TypeKind.Class, Arity: 1 } &&
                 shape.ContainingAssembly?.Name == shapeContract.AssemblyName &&
                 shape.Construct(array.ElementType) is NamedTypeSymbol constructedShape)
@@ -59,9 +59,9 @@ internal partial class PENamedTypeSymbol
             return builder.ToImmutable();
         }
 
-        if (Compilation.Options.RuntimeIterationContract is { ArraysImplementIterable: true } contract)
+        if (_reflectionTypeLoader.RuntimeIterationContract is { ArraysImplementIterable: true } contract)
         {
-            var definition = Compilation.GetTypeByMetadataName(contract.IterableTypeName);
+            var definition = _reflectionTypeLoader.GetTypeByMetadataName(contract.IterableTypeName);
             if (definition is { TypeKind: TypeKind.Interface, Arity: 1 } &&
                 definition.ContainingAssembly?.Name == contract.AssemblyName &&
                 definition.Construct(array.ElementType) is NamedTypeSymbol constructed)
