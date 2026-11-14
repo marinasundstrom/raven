@@ -1,5 +1,16 @@
 # Runtime Contracts
 
+## PE accessibility mapping (2026-11-14)
+
+PESymbol delegates CLR visibility mapping to matching C# and Raven PEAccessibility
+helpers. Methods, fields, constructors and nested/top-level types retain their
+classification. Properties and events combine accessor visibility rather than
+selecting the first accessor. Accessor symbols remain independently restricted,
+so public aggregate visibility does not expose a private getter or add method.
+Tests use CLR reflection and compiler import on modern .NET (Target=DotNet).
+Native neoCLR descriptor visibility remains a separate contract; native execution
+is not claimed.
+
 ## PE explicit-interface name formatting (2026-11-14)
 
 PEExplicitInterfaceNames now has matching C# and Raven implementations. It retains

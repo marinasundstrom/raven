@@ -11,6 +11,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## PE accessibility mapping
+
+Extract PESymbol's CLR visibility mapping into PEAccessibility and port it using
+matching C# switch/Raven match expressions. Retain method, field, constructor and
+type mappings. Correct property/event aggregate visibility in both implementations:
+combine the accessors, preserving each accessor's restrictions. The nullable input
+explicitly represents missing accessors. This is a CLR import boundary, not native
+neoCLR descriptor policy.
+
+Validation: 68-case baseline; six failures reproduce the previous accessor-selection
+bug; compiler builds; 3,746 C# parity cases; 16 shared reflection cases against
+emitted Raven; 86 adjacent/import cases. Tests cover all six CLR visibilities,
+getter/setter asymmetry, add/remove combinations, one-accessor properties, nested
+and top-level types, missing members and real compiler assignment through a public
+setter with a private getter. Formatting/diff checks pass. Evidence:
+`artifacts/compiler-port/pe-access/logs`. Modern .NET only; no native execution or
+RavenDoc generation. Integration a47e746a5 remains live on its earlier snapshot.
+Next: the remaining PE symbol foundations and explicit host-service dependencies.
+
 ## PE explicit-interface name formatting
 
 Port PEExplicitInterfaceNames directly, retaining CLR names, actual constructed

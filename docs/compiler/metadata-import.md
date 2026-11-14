@@ -1,5 +1,15 @@
 # Explicit-only metadata import
 
+## Imported property and event accessibility
+
+A property's declared accessibility combines its getter and setter; an event's
+combines its add and remove methods. Missing accessors add no visibility. A public
+setter therefore keeps a property public even when its getter is private. The
+getter/setter and add/remove symbols retain their own restrictions, and use of a
+specific accessor still requires access to that accessor. Protected and internal
+accessibilities combine as protected internal. C# and Raven share tests for the
+CLR reflection mapper; compiler import tests also verify consumer assignment.
+
 Current composition: `CompilationTarget` selects .NET/CLI or explicit native
 semantic import. `DotNetCompilationServices` owns the .NET session, reflection
 projector and host handles. Native-only import does not open a .NET session.

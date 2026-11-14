@@ -1,5 +1,21 @@
 # Syntactic and semantic stabilization
 
+## Imported accessor visibility union (2026-11-14)
+
+The PE accessibility port exposed properties with private getters and public setters
+being reported as private. The old mapper preferred the first accessor. Extract
+PEAccessibility and compute the union of getter/setter and add/remove accessibility
+in both C# and Raven. Protected and internal are incomparable and combine as
+protected internal; missing accessors contribute no visibility. Individual accessor
+symbols and access checks retain their own visibility.
+
+Validation: 68-case baseline; six property/event regressions fail before the fix;
+16 shared reflection cases pass against emitted Raven; 86 adjacent/import cases
+pass, including a Raven consumer assigning through a public setter with a private
+getter. Event binding already checks the selected accessor separately. Evidence:
+`artifacts/compiler-port/pe-access/logs`. Grammar/highlighting are unchanged; the
+compiler's imported symbol accessibility supplies language-service consumers.
+
 ## Distinct initializer lambda ordinals (2026-11-14)
 
 After correcting lexical ownership, both lazy-cache initializer callbacks executed

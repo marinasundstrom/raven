@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port PE accessibility mapping to Raven and fix imported properties/events being
+  classified by only their first accessor. Preserve individual accessor restrictions.
+
 - Port PE explicit-interface name formatting to Raven with shared CLR reflection
   coverage for constructed/nested generics and array shapes.
 
