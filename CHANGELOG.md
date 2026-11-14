@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Parse qualified property patterns in control-flow headers, including negated
+  and generic type heads, without mistaking the member clause for the statement
+  body. Apply the correction to both C# and Raven parsers and retain empty-body
+  and identifier-only-body behavior.
+
 - Resolve static fields and properties through a same-named type when the simple
   receiver also names a value of that exact type, extending the enum-constant
   rule without evaluating the instance getter. Preserve ordinary lookup for

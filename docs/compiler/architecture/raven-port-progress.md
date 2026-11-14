@@ -11,6 +11,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Qualified property patterns in control-flow headers
+
+The pending runtime-contract port exposes a shared parser defect: a qualified
+property pattern such as `if value is not Namespace.Type { Member: not null }`
+was treated as a member-value constant followed by a statement block. Expression
+bodies and grouped patterns already parsed. Both C# and Raven now redirect a
+qualified member expression followed by a property clause to typed pattern parsing.
+Reuse the parsed expression; preserve empty and identifier-only statement bodies.
+
+Validation: 99 focused parser/property-pattern baseline cases; 214 final parser
+and adjacent cases; two .NET execution cases; and 115 shared parser contracts
+against emitted Raven pass. All current 4,270 C# parity cases pass, including the
+pending runtime-contract fixture. The parser artifact uses the real translated
+ExpressionSyntaxParser and PatternSyntaxParser with the existing syntax/lexer seed.
+An initial harness alias typo was corrected before testing the emitted classes.
+Both modern .NET core builds, exact C# whitespace formatting and diff checks pass.
+Evidence: artifacts/compiler-port/qualified-property-pattern and
+/tmp/raven-qualified-property-pattern-*.log; the reduced initial repro is under
+artifacts/compiler-port/runtime-contracts/parse-probe. Specification, syntax API
+notes and website Markdown are updated. Existing grammar and highlighting already
+cover these tokens; no generator model change or RavenDoc generation is required.
+This is shared parsing; the runtime checks execute on modern .NET only.
+
+Commit this stabilization correction separately, then finish validating the full
+runtime-contract translation behind RuntimeContractServices.
+
 ## Compilation options, presets and analyzer-name sets
 
 Port CompilationOptions, OutputKind, ReportDiagnostic, FrameworkProjectionMode,

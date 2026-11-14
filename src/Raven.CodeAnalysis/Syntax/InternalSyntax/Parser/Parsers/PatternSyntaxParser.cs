@@ -1127,6 +1127,17 @@ internal class PatternSyntaxParser : SyntaxParser
             return false;
         }
 
+        // A qualified name followed by a property clause is a typed pattern,
+        // not a member-value constant followed by the control-flow body.
+        // Reuse the expression already parsed; empty/identifier-only bodies keep
+        // their existing header meaning.
+        if (expr is MemberAccessExpressionSyntax && IsPropertyPatternClauseStart() &&
+            (!StopsOnOpenBrace || !PeekToken(1).IsKind(SyntaxKind.CloseBraceToken)))
+        {
+            checkpoint.Rewind();
+            return false;
+        }
+
         if (!_allowTypeSyntaxConstantPatterns && expr is TypeSyntax)
         {
             checkpoint.Rewind();

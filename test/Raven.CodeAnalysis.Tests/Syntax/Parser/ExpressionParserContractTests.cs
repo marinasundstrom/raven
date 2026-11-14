@@ -126,6 +126,37 @@ public sealed class ExpressionParserContractTests
         Assert.Equal(SyntaxKind.EndOfFileToken, parser.PeekToken().Kind);
     }
 
+    [Theory]
+    [InlineData("A.Item { Value: not null }")]
+    [InlineData("not A.Item { Value: not null }")]
+    [InlineData("A.B.Item { Value: not null }")]
+    [InlineData("not A.B.Item { Value: not null }")]
+    [InlineData("A.Item<int> { Value: not null }")]
+    [InlineData("not A.Item<int> { Value: not null }")]
+    public void QualifiedPropertyPatternInHeaderKeepsFollowingBody(string pattern)
+    {
+        var source = $"value is {pattern} {{ return }}";
+        var parser = new ExpressionSyntaxParser(new BaseParseContext(new Lexer(new StringReader(source))), stopOnOpenBrace: true);
+        var result = parser.ParseExpression().CreateRed();
+        Assert.Single(result.DescendantNodes().OfType<PropertyPatternSyntax>());
+        Assert.Equal($"value is {pattern}", result.ToFullString().TrimEnd());
+        Assert.Empty(parser.Diagnostics);
+        Assert.Equal(SyntaxKind.OpenBraceToken, parser.PeekToken().Kind);
+        Assert.Equal(SyntaxKind.ReturnKeyword, parser.PeekToken(1).Kind);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{ next }")]
+    public void QualifiedTypePatternDoesNotConsumeStatementBody(string body)
+    {
+        var parser = new ExpressionSyntaxParser(new BaseParseContext(new Lexer(new StringReader($"value is A.Item {body}"))), stopOnOpenBrace: true);
+        var result = parser.ParseExpression().CreateRed();
+        Assert.Empty(result.DescendantNodes().OfType<PropertyPatternSyntax>());
+        Assert.Empty(parser.Diagnostics);
+        Assert.Equal(SyntaxKind.OpenBraceToken, parser.PeekToken().Kind);
+    }
+
     private static ExpressionSyntaxParser Parser(string source) =>
         new(new BaseParseContext(new Lexer(new StringReader(source))));
 }

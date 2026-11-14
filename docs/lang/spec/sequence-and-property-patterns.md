@@ -53,6 +53,19 @@ about without unpacking the value step by step.
 
 ## Property patterns
 
+Qualified type heads work in control-flow headers, including under `not`:
+
+```raven
+if value is not Models.Item { Value: not null } {
+    return false
+}
+```
+
+The member clause belongs to the pattern and the following block is the statement
+body. This also applies to qualified generic types such as `Models.Item<int>`.
+An empty or identifier-only block after a bare type test remains the statement
+body, rather than being consumed as a property pattern.
+
 Use a property pattern when a match depends on named members rather than the
 entire object.
 

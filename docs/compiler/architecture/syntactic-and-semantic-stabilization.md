@@ -2950,3 +2950,15 @@ argument in both source implementations. Omitted/null arguments preserve the
 existing selection, while `WithRuntimeUnitContract(null)` clears it. Shared option
 contracts execute against C# and emitted Raven. See the compilation-options entry
 in [port progress](raven-port-progress.md) for validation evidence and limits.
+
+
+## Port finding: qualified property patterns consumed header bodies
+
+The runtime-contract port exposed `if value is not Namespace.Type { Member: not
+null } { ... }` being parsed as a member-value constant followed by a statement
+block. Expression-bodied uses and explicitly grouped patterns already worked.
+Both parsers now redirect a qualified name followed by a property clause to typed
+pattern parsing, reusing the expression already parsed. Empty/identifier-only
+bodies retain their prior meaning. Regression contracts cover positive/negative
+qualified and generic heads and following-body ownership; .NET execution checks
+matching, nonmatching and null-property cases. See port progress for validation.

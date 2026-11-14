@@ -1038,6 +1038,14 @@ internal open class PatternSyntaxParser : SyntaxParser {
             return false
         }
 
+        // Qualified typed property patterns must not become member-value constants.
+        // Reuse the parsed expression and preserve empty/identifier-only bodies.
+        if expr is MemberAccessExpressionSyntax && IsPropertyPatternClauseStart() &&
+            (!StopsOnOpenBrace || !PeekToken(1).IsKind(SyntaxKind.CloseBraceToken)) {
+            checkpoint.Rewind()
+            return false
+        }
+
         if (!_allowTypeSyntaxConstantPatterns && expr is TypeSyntax) {
             checkpoint.Rewind()
             return false

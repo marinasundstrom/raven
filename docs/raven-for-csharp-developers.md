@@ -271,3 +271,9 @@ C# assemblies.
 Continue with [the language tour](introduction.md),
 [domain modeling](lang/domain-modeling.md), or the
 [language reference](lang/spec/index.md).
+
+
+Qualified property patterns can be used directly in control-flow headers, for
+example `if value is not Models.Item { Value: not null } { return false }`.
+The first clause tests members and the second block is the statement body. See
+[property patterns](lang/spec/sequence-and-property-patterns.md#property-patterns).

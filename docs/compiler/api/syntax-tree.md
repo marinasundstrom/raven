@@ -465,3 +465,16 @@ comma token in `TupleTypeSyntax.Elements`. The separated list retains alternatin
 element/separator slots, so traversal and subsequent semantic queries can safely
 inspect an incomplete declaration. Recovery does not make C#-style trailing tuple
 element names valid Raven syntax; Raven named elements use `name: Type`.
+
+
+### Qualified property patterns in control-flow headers
+
+C# and Raven parser implementations retain a qualified typed property pattern
+when parsing a header with stop-on-open-brace enabled. After parsing a potential
+member-value constant, a following property clause redirects parsing to the type
+pattern path; the parsed expression is reused for this decision. Empty and
+identifier-only blocks retain their statement-body interpretation. The resulting
+syntax exposes the qualified type and member clause as a PropertyPatternSyntax,
+including negated and generic type heads, and leaves the following body unconsumed.
+This corrects syntax and diagnostics used by compiler APIs and language services;
+no new grammar production or highlighting token is introduced.
