@@ -14,17 +14,23 @@ failure before the fix; 22 parser contracts pass against emitted Raven. The
 translated extension-property helper also emits successfully with the corrected
 bootstrap parser. Evidence: artifacts/compiler-port/generic-lookahead and pe-extprops.
 
-### Open follow-up: function-type parameter names
+### Function-type parameter names: resolved (2026-11-14)
 
-The exploratory input `F<(first: int, second: int) -> int>` exposes a separate
-source-preservation problem: CreateImplicitFunctionType discards tuple NameColon
-nodes when converting the parameter list. The function-type syntax model currently
-stores parameter types without names. Review rejection/recovery versus named
-parameter support against the language contract, but preserve all source tokens
-and report invalid syntax rather than silently dropping text. Add shared parser
-regressions and fix both maintained sources in the next parser slice. The long
-lookahead regression uses the documented unnamed function-parameter syntax; this
-follow-up is not claimed fixed by removing the lookahead limit.
+The exploratory input `F<(first: int, second: int) -> int>` exposed a separate
+source-preservation problem: CreateImplicitFunctionType discarded tuple NameColon
+nodes while converting the parameter list. The existing language specification
+explicitly forbids function parameter names. Both maintained parsers now report
+RAV3600 on the original name-colon span and retain the name, colon and comments as
+skipped trivia on the preceding delimiter. Tuple-valued parameters retain their
+own element names. The function parameter list no longer inherits a singleton
+error intended for standalone tuple types.
+
+Validation: 99-case baseline; four failing source-retention regressions before the
+fix; 27 shared parser contracts against emitted Raven. Tests verify full text,
+diagnostic counts/spans, nested generic arguments, later parameters and valid named
+tuple elements. The syntax model remains unchanged; language-service diagnostics
+and source positions come from the compiler. Evidence:
+artifacts/compiler-port/function-type-names. Modern .NET host validation only.
 
 ## Unavailable PE conversion shortcuts (2026-11-14)
 

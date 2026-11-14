@@ -865,6 +865,8 @@ FunctionType             ::= FunctionParameterClause '->' Type
 
 FunctionParameterClause  ::= FunctionTypeParameterList | NullableType ;
 
+(* Function parameter positions contain types, not name-colon declarations.
+   A tuple-valued parameter can still contain named tuple elements. *)
 FunctionTypeParameterList
                          ::= '(' [Type {',' Type}] ')' ;
 

@@ -83,6 +83,7 @@ internal open class NameSyntaxParser : SyntaxParser {
             return PointerType(starToken, elementType)
         }
 
+        let parameterStart = Position
         var name: TypeSyntax = if (PeekToken().IsKind(SyntaxKind.OpenParenToken)) {
             if (PeekToken(1).IsKind(SyntaxKind.CloseParenToken)) {
                 let open = ReadToken()
@@ -115,13 +116,13 @@ internal open class NameSyntaxParser : SyntaxParser {
 
         if (allowImplicitFunctionTypeRecovery && ConsumeToken(SyntaxKind.ArrowToken, out let arrowToken)) {
             let returnType = NameSyntaxParser(self).ParseTypeName()
-            name = CreateImplicitFunctionType(name, arrowToken, returnType)
+            name = CreateImplicitFunctionType(name, arrowToken, returnType, parameterStart)
         }
 
         return name
     }
 
-    private func CreateImplicitFunctionType(candidateParameter: TypeSyntax, arrowToken: SyntaxToken, returnType: TypeSyntax) -> FunctionTypeSyntax {
+    private func CreateImplicitFunctionType(candidateParameter: TypeSyntax, arrowToken: SyntaxToken, returnType: TypeSyntax, parameterStart: int) -> FunctionTypeSyntax {
         if (candidateParameter is UnitTypeSyntax unitType) {
             let parameterList = FunctionTypeParameterList(unitType.OpenParenToken, SyntaxList.Empty, unitType.CloseParenToken)
             return FunctionType(null, parameterList, arrowToken, returnType)
@@ -129,19 +130,33 @@ internal open class NameSyntaxParser : SyntaxParser {
 
         if (candidateParameter is TupleTypeSyntax tupleType) {
             let parameters = System.Collections.Generic.List<GreenNode>()
+            var openParen = tupleType.OpenParenToken
+            var elementStart = parameterStart + openParen.FullWidth
 
             var i = 0
             while i < tupleType.Elements.SlotCount {
                 let element = tupleType.Elements[i]
-                if element is TupleElementSyntax tupleElement {
+                if let tupleElement: TupleElementSyntax = element {
+                    if let nameColon: NameColonSyntax = tupleElement.NameColon {
+                        let identifier = nameColon.Name.GetFirstToken()!
+                        AddDiagnostic(DiagnosticInfo.Create(CompilerDiagnostics.UnexpectedTokenInIncompleteSyntax,
+                            GetActualTextSpan(elementStart, nameColon), identifier.Text))
+                        let skipped = SyntaxTrivia(SkippedTokensTrivia(SyntaxList([identifier, nameColon.ColonToken])))
+                        if parameters.Count == 0 {
+                            openParen = openParen.WithTrailingTrivia(openParen.TrailingTrivia.Add(skipped))
+                        } else if let separator: SyntaxToken = parameters[^1] {
+                            parameters[^1] = separator.WithTrailingTrivia(separator.TrailingTrivia.Add(skipped))
+                        }
+                    }
                     parameters.Add(tupleElement.Type)
                 } else if element is SyntaxToken commaToken && commaToken.Kind == SyntaxKind.CommaToken {
                     parameters.Add(commaToken)
                 }
+                elementStart += element?.FullWidth ?? 0
                 i++
             }
 
-            let parameterList = FunctionTypeParameterList(tupleType.OpenParenToken, SyntaxFactory.List(parameters.ToArray()), tupleType.CloseParenToken)
+            let parameterList = FunctionTypeParameterList(openParen, SyntaxFactory.List(parameters.ToArray()), tupleType.CloseParenToken)
             return FunctionType(null, parameterList, arrowToken, returnType)
         }
 
@@ -470,7 +485,7 @@ internal open class NameSyntaxParser : SyntaxParser {
 
             elements.Add(TupleElement(nameColon, type))
             tupleElementCount++
-            if (tupleElementCount == 1) {
+            if tupleElementCount == 1 {
                 singleElementType = type
             }
 
@@ -495,7 +510,7 @@ internal open class NameSyntaxParser : SyntaxParser {
             return ParenthesizedType(openParenToken, singleElementType!, closeParenToken)
         }
 
-        if (tupleElementCount == 1) {
+        if tupleElementCount == 1 && !PeekToken().IsKind(SyntaxKind.ArrowToken) {
             AddDiagnostic(
                 DiagnosticInfo.Create(
                     CompilerDiagnostics.SingleElementTupleTypeNotAllowed,

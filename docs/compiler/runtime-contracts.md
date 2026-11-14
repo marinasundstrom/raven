@@ -1,5 +1,17 @@
 # Runtime Contracts
 
+## Function-type parameter-name recovery (2026-11-14)
+
+Both maintained name parsers enforce the existing rule that function parameter
+positions contain types without names. Invalid name-colon syntax receives RAV3600
+at the original source span and is retained as skipped trivia on the preceding
+parameter delimiter. This preserves full text, comments, widths and subsequent
+editor positions while retaining the function-type parameter API. Tuple-valued
+parameters keep their own tuple element names. Tuple-only singleton diagnostics
+are not applied to a list followed by a function arrow. This is shared syntax
+recovery with no target-specific semantic or metadata changes; TextMate grammar
+and language-service consumers require no separate implementation change.
+
 ## Extension-property reflection grouping (2026-11-14)
 
 ExtensionPropertyReflection has matching maintained C# and Raven implementations.

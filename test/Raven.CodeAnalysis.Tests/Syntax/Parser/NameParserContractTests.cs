@@ -75,5 +75,36 @@ public sealed class NameParserContractTests
         Assert.Equal(SyntaxKind.LessThanToken, parser.PeekToken().Kind);
     }
 
+    [Theory]
+    [InlineData("(first: int, second: string) -> bool", 2)]
+    [InlineData("(first /*label*/ : int) -> int", 1)]
+    [InlineData("F<(first: int, second: string) -> bool>", 2)]
+    [InlineData("(int, second: List<int>) -> bool", 1)]
+    public void FunctionParameterNamesReportErrorsWithoutDroppingSource(string source, int count)
+    {
+        var parser = Create(source);
+        var result = parser.ParseTypeName();
+        Assert.Equal(source, result.CreateRed().ToFullString());
+        Assert.Equal(count, parser.Diagnostics.Count(d => d.Descriptor == CompilerDiagnostics.UnexpectedTokenInIncompleteSyntax));
+        Assert.All(parser.Diagnostics.Where(d => d.Descriptor == CompilerDiagnostics.UnexpectedTokenInIncompleteSyntax), diagnostic =>
+        {
+            var text = source.Substring(diagnostic.Span.Start, diagnostic.Span.Length);
+            Assert.StartsWith((string)diagnostic.Args[0]!, text);
+            Assert.EndsWith(":", text);
+        });
+        Assert.DoesNotContain(parser.Diagnostics, d => d.Descriptor == CompilerDiagnostics.SingleElementTupleTypeNotAllowed);
+        Assert.Equal(SyntaxKind.EndOfFileToken, parser.PeekToken().Kind);
+    }
+
+    [Fact]
+    public void TupleValuedFunctionParameterRetainsItsElementNames()
+    {
+        const string source = "((first: int, second: string)) -> bool";
+        var parser = Create(source);
+        var result = parser.ParseTypeName();
+        Assert.Equal(source, result.CreateRed().ToFullString());
+        Assert.Empty(parser.Diagnostics);
+    }
+
     private static NameSyntaxParser Create(string source) => new(new BaseParseContext(new Lexer(new StringReader(source))));
 }

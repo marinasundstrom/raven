@@ -206,7 +206,11 @@ types match an existing declaration (including the built-in `Func`/`Action`
 families), the compiler binds to that delegate. Otherwise it synthesizes an
 internal delegate with the appropriate signature so interop with .NET remains
 transparent. Parameter modifiers and names are not permitted inside a function
-type; specify only the types that flow into and out of the function. A `unit`
+type; specify only the types that flow into and out of the function. A named
+parameter such as `(value: int) -> int` is diagnosed rather than silently stripped.
+Names inside a tuple-valued parameter remain valid, for example
+`((first: int, second: string)) -> bool`. Parser recovery retains invalid names and
+comments so diagnostics and editor source positions remain accurate. A `unit`
 return represents an action with no meaningful result.
 
 On neoCLR, function types use structural function signatures and the native

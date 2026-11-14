@@ -11,6 +11,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Function-type parameter-name recovery
+
+Resolve the source-retention gap discovered by the reflection-helper port. The
+specification already rejects names in function parameter positions. C# and Raven
+now preserve invalid name-colon syntax/comments as skipped trivia, report RAV3600
+at the original span, and retain names within tuple-valued parameters. Make the
+width calculation explicitly tolerate nullable syntax-list slots in both sources.
+The function-type syntax API and target semantics are unchanged.
+
+Validation: 99-case baseline; four before-fix failures; both core builds; 3,821 C#
+parity cases; 27 shared parser cases against emitted Raven; 722 adjacent cases.
+Formatting and diff checks pass. Evidence: artifacts/compiler-port/function-type-names.
+The spec, grammar note and stabilization record describe the enforced existing rule.
+No native neoCLR execution or RavenDoc generation. Next: return to PE metadata
+host dependencies; full integration snapshot a47e746a5 predates these fixes.
+
 ## Extension-property reflection grouping
 
 Port ExtensionPropertyReflection and its nested reference-type record directly to

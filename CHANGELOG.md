@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Diagnose forbidden names in function-type parameter lists and preserve their
+  source text/comments during recovery in both C# and Raven parsers.
+
 - Port extension-property accessor grouping to Raven, preserving CLR signature
   matching and record equality while avoiding repeated parameter reflection.
 
