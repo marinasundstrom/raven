@@ -11,6 +11,34 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Host runtime services port
+
+Port DotNetHostRuntime with its explicit metadata-host implementation, per-host
+maps, process-wide path/runtime maps, trusted-platform setup, runtime loading and
+all type-resolution overloads. Snapshot the registration identity name once in both
+sources and annotate the existing null-in/null-out registration contract. Preserve
+fallback order and exception behavior. Keep platform scan/concurrency work in the
+existing profiling list instead of changing global cache semantics during the port.
+
+Extract host-only tests from the compilation-integration fixture and share them
+with the Raven component. Add explicit interface dispatch, emit-core selection,
+imported named-type resolution and invalid-input contracts. The new empty-name
+assertion initially expected null; both sources correctly retained ArgumentException,
+so correct the test rather than change the implementations.
+
+Validation: 28 focused baseline cases; 34 adjacent C# host/metadata/type-name cases;
+4,174 C# parity cases; and 16 emitted Raven host/path contracts pass. Both modern
+.NET core builds and exact-file formatting pass. The final formatted Raven source
+emits successfully. Evidence: artifacts/compiler-port/host-runtime and
+/tmp/raven-host-*.log. Tests exercise the Raven host with C# metadata/symbol
+dependencies, not a complete self-hosted compiler. No generator inputs changed and no
+RavenDoc generation ran. Native neoCLR execution is not claimed. The CLI-backed
+neoCLR path retains the shared host; native API provisioning remains future work.
+
+The immutable ff96759d4 full integration remains live and excludes this slice.
+Next: compilation-service composition and its dependency boundary, followed by
+remaining semantic-loader composition required for a complete compiler host.
+
 ## Host runtime path resolver port
 
 Port DotNetRuntimeAssemblyPathResolver before its DotNetHostRuntime consumer.

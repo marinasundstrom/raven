@@ -88,7 +88,7 @@ internal sealed class DotNetHostRuntime : DotNetMetadataHost
     internal string? GetRegisteredMetadataAssemblyPath(string name)
         => _assemblyPathMap.TryGetValue(name, out var path) ? path : null;
 
-    internal Assembly? RegisterRuntimeAssembly(Assembly metadataAssembly, string? explicitPath = null)
+    internal Assembly? RegisterRuntimeAssembly(Assembly? metadataAssembly, string? explicitPath = null)
     {
         if (metadataAssembly is null)
             return null;
@@ -96,9 +96,10 @@ internal sealed class DotNetHostRuntime : DotNetMetadataHost
         EnsureTrustedPlatformAssembliesCached();
 
         var identity = metadataAssembly.GetName();
-        if (!string.IsNullOrEmpty(explicitPath) && identity.Name is not null)
-            _assemblyPathMap[identity.Name] = explicitPath;
-        else if (identity.Name is { } identityName)
+        var identityName = identity.Name;
+        if (!string.IsNullOrEmpty(explicitPath) && identityName is not null)
+            _assemblyPathMap[identityName] = explicitPath;
+        else if (identityName is not null)
         {
             if (!_assemblyPathMap.ContainsKey(identityName) && s_globalAssemblyPathMap.TryGetValue(identityName, out var sharedPath))
                 _assemblyPathMap.TryAdd(identityName, sharedPath);
@@ -117,11 +118,11 @@ internal sealed class DotNetHostRuntime : DotNetMetadataHost
             }
         }
 
-        if (identity.Name is not null &&
-            !_runtimeAssemblyCache.ContainsKey(identity.Name) &&
-            s_globalRuntimeAssemblyCache.TryGetValue(identity.Name, out var sharedRuntimeAssembly))
+        if (identityName is not null &&
+            !_runtimeAssemblyCache.ContainsKey(identityName) &&
+            s_globalRuntimeAssemblyCache.TryGetValue(identityName, out var sharedRuntimeAssembly))
         {
-            _runtimeAssemblyCache.TryAdd(identity.Name, sharedRuntimeAssembly);
+            _runtimeAssemblyCache.TryAdd(identityName, sharedRuntimeAssembly);
         }
 
         if (_metadataToRuntimeAssemblyMap.TryGetValue(metadataAssembly, out var cached))
@@ -130,11 +131,11 @@ internal sealed class DotNetHostRuntime : DotNetMetadataHost
         Assembly? runtimeAssembly = null;
         string? resolvedPath = null;
 
-        if (identity.Name is not null)
+        if (identityName is not null)
         {
             var alreadyLoaded = AppDomain.CurrentDomain
                 .GetAssemblies()
-                .FirstOrDefault(a => string.Equals(a.GetName().Name, identity.Name, StringComparison.OrdinalIgnoreCase));
+                .FirstOrDefault(a => string.Equals(a.GetName().Name, identityName, StringComparison.OrdinalIgnoreCase));
 
             if (alreadyLoaded is not null)
             {
@@ -144,13 +145,13 @@ internal sealed class DotNetHostRuntime : DotNetMetadataHost
             }
         }
 
-        if (identity.Name is not null && _runtimeAssemblyCache.TryGetValue(identity.Name, out var fromCache))
+        if (identityName is not null && _runtimeAssemblyCache.TryGetValue(identityName, out var fromCache))
         {
             runtimeAssembly = fromCache;
             if (!string.IsNullOrEmpty(runtimeAssembly.Location))
                 resolvedPath = runtimeAssembly.Location;
         }
-        else if (identity.Name is not null && _assemblyPathMap.TryGetValue(identity.Name, out var knownPath))
+        else if (identityName is not null && _assemblyPathMap.TryGetValue(identityName, out var knownPath))
         {
             var runtimePath = DotNetRuntimeAssemblyPathResolver.FindImplementation(knownPath) ?? knownPath;
             runtimeAssembly = LoadRuntimeAssemblyFromPath(identity, runtimePath);
@@ -206,22 +207,22 @@ internal sealed class DotNetHostRuntime : DotNetMetadataHost
 
         if (runtimeAssembly is not null)
         {
-            if (identity.Name is not null)
+            if (identityName is not null)
             {
-                _runtimeAssemblyCache[identity.Name] = runtimeAssembly;
+                _runtimeAssemblyCache[identityName] = runtimeAssembly;
 
                 if (!string.IsNullOrEmpty(resolvedPath))
                 {
-                    _assemblyPathMap[identity.Name] = resolvedPath;
-                    s_globalAssemblyPathMap[identity.Name] = resolvedPath;
+                    _assemblyPathMap[identityName] = resolvedPath;
+                    s_globalAssemblyPathMap[identityName] = resolvedPath;
                 }
                 else if (!string.IsNullOrEmpty(runtimeAssembly.Location))
                 {
-                    _assemblyPathMap[identity.Name] = runtimeAssembly.Location;
-                    s_globalAssemblyPathMap[identity.Name] = runtimeAssembly.Location;
+                    _assemblyPathMap[identityName] = runtimeAssembly.Location;
+                    s_globalAssemblyPathMap[identityName] = runtimeAssembly.Location;
                 }
 
-                s_globalRuntimeAssemblyCache[identity.Name] = runtimeAssembly;
+                s_globalRuntimeAssemblyCache[identityName] = runtimeAssembly;
             }
 
             _metadataToRuntimeAssemblyMap[metadataAssembly] = runtimeAssembly;

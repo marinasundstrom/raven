@@ -1718,3 +1718,20 @@ These are existing host execution rules, not additions to semantic references.
 Candidate filename extraction occurs once per candidate; neither implementation
 caches filesystem results. The CLI-backed neoCLR path uses the same host services,
 while native API/runtime provisioning remains separate.
+
+### .NET host runtime port
+
+`DotNetHostRuntime` has matching C# and Raven implementations behind
+`DotNetMetadataHost`. Its per-host path, runtime-assembly and metadata-to-runtime
+maps retain their ownership; the existing process-wide path/runtime maps remain
+host services and contain no compiler symbols. Registration snapshots the assembly
+identity name once per call. The nullable registration parameter now describes its
+existing null-in/null-out behavior. Runtime type resolution continues to reject null
+inputs and empty metadata names; absent well-formed names return null.
+
+Shared host contracts exercise loaded-assembly reuse, local/shared path precedence,
+metadata-only core mapping, imported named-type resolution, emit-core selection and
+explicit interface dispatch. The component tests run the emitted Raven host with C#
+metadata/symbol dependencies; they do not prove a complete self-hosted compiler.
+The same host supplies CLI-backed neoCLR execution services. Native neoCLR APIs,
+Optional/Result policy and native assembly loading remain separate future work.

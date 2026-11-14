@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port .NET host runtime services to Raven, preserving assembly registration,
+  host-local cache ownership and runtime type resolution. Align nullable input
+  annotations with existing registration behavior and reuse the assembly name
+  within each registration call in both sources.
+
 - Port host runtime assembly-path selection to Raven with shared filesystem tests.
   Compute each framework candidate's filename once and use a local value tuple
   in both implementations, preserving exact-version and fallback ordering.
