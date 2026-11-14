@@ -278,5 +278,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroDeclarationLoweringContractTests.cs" Link="Macros/MacroDeclarationLoweringContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroMethodLoweringContractTests.cs" Link="Macros/MacroMethodLoweringContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroLoweringSyntaxContractTests.cs" Link="Macros/MacroLoweringSyntaxContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/ParamsArgumentInferenceContractTests.cs" Link="Symbols/ParamsArgumentInferenceContractTests.cs" />
   </ItemGroup>
 </Project>

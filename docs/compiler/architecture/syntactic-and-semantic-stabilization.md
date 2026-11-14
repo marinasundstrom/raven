@@ -40,6 +40,24 @@ IL](dotnet-conformance-and-divergence.md). A mismatch should remain listed there
 as a gap until it is fixed or earns an explicit Raven rationale with interop
 evidence.
 
+## Params enumerable metadata identity (2026-11-14)
+
+The params inference port exposed a broken fallback for enumerable symbols that
+lack the canonical special-type tag. Comparing the containing namespace's default
+display text with `System.Collections.Generic` fails because the default format
+shows only `Generic`. Two shared regressions failed in both C# and emitted Raven
+for direct and inherited enumerable interfaces; wrong-namespace controls passed.
+
+ParameterCollectionTypes now checks the namespace chain and metadata name directly
+in both sources. Existing special-type recognition, rank-one arrays, nullable
+collection unwrapping and argument inference remain intact. This is shared symbol
+recognition used by both targets, with no new language syntax, target capability
+or CLI bridge representation. Component validation runs on .NET; it does not
+establish native neoCLR execution. Evidence is under
+`artifacts/compiler-port/params-inference`. All 20 shared contracts pass against
+the emitted Raven helpers after the fix, together with 3,148 C# parity cases and
+84 adjacent params/overload cases, including emitted-call coverage.
+
 ## From-end index normalization (2026-11-14)
 
 Formatting ReturnTypeCollector during the source port exposed a token-boundary

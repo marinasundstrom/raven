@@ -11,6 +11,38 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Params argument inference and collection shapes
+
+Extract and port ParamsArgumentInference and ParameterCollectionTypes. The
+resolver retains candidate mapping and applicability; ParamsInferenceServices
+supplies expression-sensitive conversion classification through Compilation.
+The shared inference helper retains speculative normal-form bounds, committing
+only after the substituted collection accepts the expression, and falls back to
+expanded element inference otherwise. Collection expressions use their element
+evidence directly; spreads use array/enumerable element shapes. Ordinary generic
+arguments retain identity evidence, unlike provisional callback hints.
+
+Both sources preserve rank-one arrays, enumerable special-type/metadata identity,
+inherited enumerable interfaces and nullable collection unwrapping. Failed shape
+lookups now return explicitly nullable outputs with NotNullWhen(true). Raven uses
+immutable locals, multiline bodies and conditional captures where appropriate.
+The port exposed a metadata fallback bug: default namespace display produced
+`Generic`, so comparison with `System.Collections.Generic` failed. Both sources
+now inspect the namespace chain, preserving nominal identity independently of
+display formatting. No target policy or language rule changes; .NET remains the
+default.
+
+Shared C# tests run against the emitted Raven helpers together with the previously
+ported matcher, bounds and substitution utilities. Component artifacts are under
+`artifacts/compiler-port/params-inference`, using the completed `e342f5fec` Raven
+symbol/bound-tree dependency assembly. This is .NET-hosted contract evidence, not
+native neoCLR execution or complete self-hosting.
+
+Validation: the 36-case baseline passes; both compiler frameworks build; all
+3,148 C# parity cases, all 20 shared contracts against the emitted Raven helpers,
+and all 84 adjacent params/overload cases (including emitted-call coverage) pass.
+Touched C# files pass the required whitespace formatter.
+
 ## Selected-callback type inference
 
 Extract and port LambdaTypeInference after the async-return dependencies. The

@@ -1,0 +1,50 @@
+namespace Raven.CodeAnalysis
+
+import System.Diagnostics.CodeAnalysis.*
+
+internal static class ParameterCollectionTypes {
+    internal static func TryGetElementType(paramsTypeInput: TypeSymbol, [NotNullWhen(true)] out elementType: TypeSymbol?) -> bool {
+        let paramsType = paramsTypeInput.GetNonNullableType()
+        if let ArrayTypeSymbol { Rank: 1 } arrayType = paramsType {
+            elementType = arrayType.ElementType
+            return true
+        }
+        if let namedType: NamedTypeSymbol = paramsType {
+            if namedType.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T && namedType.TypeArguments.Length == 1 {
+                elementType = namedType.TypeArguments[0]
+                return true
+            }
+            let definition = namedType.OriginalDefinition ?? namedType
+            if IsEnumerableDefinition(definition) && namedType.TypeArguments.Length == 1 {
+                elementType = namedType.TypeArguments[0]
+                return true
+            }
+            for iface in namedType.AllInterfaces {
+                if iface.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T && iface.TypeArguments.Length == 1 {
+                    elementType = iface.TypeArguments[0]
+                    return true
+                }
+                let ifaceDefinition = iface.OriginalDefinition ?? iface
+                if IsEnumerableDefinition(ifaceDefinition) && iface.TypeArguments.Length == 1 {
+                    elementType = iface.TypeArguments[0]
+                    return true
+                }
+            }
+        }
+        elementType = null
+        return false
+    }
+
+    private static func IsEnumerableDefinition(definition: TypeSymbol) -> bool {
+        return definition.MetadataName == "IEnumerable`1" && definition.ContainingNamespace is {
+            Name: "Generic",
+            ContainingNamespace: {
+                Name: "Collections",
+                ContainingNamespace: {
+                    Name: "System",
+                    ContainingNamespace.IsGlobalNamespace: true
+                }
+            }
+        }
+    }
+}

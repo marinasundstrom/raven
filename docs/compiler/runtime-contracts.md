@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## Params inference service boundary (2026-11-14)
+
+ParamsInferenceServices extends the existing inference matching services with
+expression-sensitive conversion classification. Compilation delegates that
+operation to BoundExpressionConversions, retaining constant-value conversion
+policy. Shared params inference owns speculative bounds and normal/expanded
+form selection; ParameterCollectionTypes owns array/enumerable shape recognition.
+The extraction introduces no target capability or runtime encoding.
+
 ## Async return service boundary (2026-11-14)
 
 CallbackInferenceServices combines these async services with existing inference

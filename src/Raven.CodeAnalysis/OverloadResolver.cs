@@ -523,7 +523,7 @@ internal sealed class OverloadResolver
 
             if (parameterIndex == paramsParameterIndex && mappedArguments[parameterIndex] is null)
             {
-                if (!TryInferFromParamsArguments(compilation, parameters[parameterIndex], paramsArguments, substitutions, method))
+                if (!ParamsArgumentInference.TryInfer(compilation, parameters[parameterIndex], paramsArguments, substitutions, method))
                     return null;
 
                 continue;
@@ -636,7 +636,7 @@ internal sealed class OverloadResolver
 
             if (parameterIndex == paramsParameterIndex && mappedArguments[parameterIndex] is null)
             {
-                if (!TryInferFromParamsArguments(compilation, parameters[parameterIndex], paramsArguments, substitutions, method))
+                if (!ParamsArgumentInference.TryInfer(compilation, parameters[parameterIndex], paramsArguments, substitutions, method))
                     return null;
 
                 continue;
@@ -699,74 +699,6 @@ internal sealed class OverloadResolver
             return retainConstraintFailureCandidate ? method.Construct(inferredArguments) : null;
 
         return method.Construct(inferredArguments);
-    }
-
-    private static bool TryInferFromParamsArguments(
-        Compilation compilation,
-        ParameterSymbol paramsParameter,
-        IReadOnlyList<BoundArgument> paramsArguments,
-        TypeInferenceBounds substitutions,
-        MethodSymbol inferenceMethod)
-    {
-        if (paramsArguments.Count == 0)
-            return true;
-
-        if (paramsArguments.Count == 1 &&
-            !paramsArguments[0].IsSpread &&
-            paramsArguments[0].Type is TypeSymbol singleParamsType)
-        {
-            // Collection expressions have a provisional natural type; their
-            // elements participate in target-typed collection inference instead
-            // of requiring a conversion from that provisional collection object.
-            if (paramsArguments[0].Expression is BoundCollectionExpression &&
-                TryGetVarParamsElementType(paramsParameter.Type, out var parameterElementType) &&
-                TryGetVarParamsElementType(singleParamsType, out var argumentElementType))
-            {
-                return TypeInferenceMatcher.TryInferFromTypes(compilation, parameterElementType, argumentElementType,
-                    substitutions, inferenceMethod, allowIdentityInference: true);
-            }
-
-            // Try normal form speculatively. A successful inference walk can
-            // contribute no bounds (for example T[] against int), so it is not
-            // enough to establish normal-form applicability. Keep those bounds
-            // only when the inferred collection actually accepts the argument.
-            var normalFormBounds = new TypeInferenceBounds();
-            normalFormBounds.PreserveExistingFrom(substitutions);
-            if (TypeInferenceMatcher.TryInferFromTypes(compilation, paramsParameter.Type, singleParamsType,
-                    normalFormBounds, inferenceMethod, allowIdentityInference: true) &&
-                BoundExpressionConversions.Classify(compilation, paramsArguments[0].Expression,
-                    OverloadInferenceTypes.SubstituteType(paramsParameter.Type, normalFormBounds)).IsImplicit)
-            {
-                substitutions.ReplaceWith(normalFormBounds);
-                return true;
-            }
-        }
-
-        if (!TryGetVarParamsElementType(paramsParameter.Type, out var elementType))
-            return true;
-
-        foreach (var paramsArgument in paramsArguments)
-        {
-            var argumentType = paramsArgument.Type;
-            if (argumentType is null || argumentType.TypeKind == TypeKind.Error)
-                continue;
-
-            if (paramsArgument.IsSpread)
-            {
-                if (!TryGetVarParamsElementType(argumentType, out var spreadElementType))
-                    continue;
-
-                if (!TypeInferenceMatcher.TryInferFromTypes(compilation, elementType, spreadElementType, substitutions, inferenceMethod, allowIdentityInference: true))
-                    return false;
-
-                continue;
-            }
-
-            if (!TypeInferenceMatcher.TryInferFromTypes(compilation, elementType, argumentType, substitutions, inferenceMethod, allowIdentityInference: true))
-                return false;
-        }
-
-        return true;
     }
 
     private static bool TryInferFromLambda(
@@ -1602,7 +1534,7 @@ internal sealed class OverloadResolver
     {
         ThrowIfDiagnosticBindingCancellationRequested(binder);
 
-        if (!TryGetVarParamsElementType(paramsParameter.Type, out var elementType))
+        if (!ParameterCollectionTypes.TryGetElementType(paramsParameter.Type, out var elementType))
             return TryEvaluateArgument(paramsParameter, argument, RefKind.None, compilation, binder, null, comparisonLog, ref score);
 
         var argumentType = argument.Type;
@@ -1624,58 +1556,6 @@ internal sealed class OverloadResolver
             : OverloadConversionRanking.GetConversionScore(conversion);
         LogComparison(comparisonLog, paramsParameter, argumentType, OverloadArgumentComparisonResult.Success, "params element conversion succeeded");
         return true;
-    }
-
-    private static bool TryGetVarParamsElementType(TypeSymbol paramsType, out TypeSymbol elementType)
-    {
-        paramsType = paramsType.GetNonNullableType();
-
-        if (paramsType is ArrayTypeSymbol { Rank: 1 } arrayType)
-        {
-            elementType = arrayType.ElementType;
-            return true;
-        }
-
-        if (paramsType is NamedTypeSymbol namedType)
-        {
-            if (namedType.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T &&
-                namedType.TypeArguments.Length == 1)
-            {
-                elementType = namedType.TypeArguments[0];
-                return true;
-            }
-
-            var definition = namedType.OriginalDefinition ?? namedType;
-            if (definition.MetadataName == "IEnumerable`1" &&
-                definition.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic" &&
-                namedType.TypeArguments.Length == 1)
-            {
-                elementType = namedType.TypeArguments[0];
-                return true;
-            }
-
-            foreach (var iface in namedType.AllInterfaces)
-            {
-                if (iface.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T &&
-                    iface.TypeArguments.Length == 1)
-                {
-                    elementType = iface.TypeArguments[0];
-                    return true;
-                }
-
-                var ifaceDefinition = iface.OriginalDefinition ?? iface;
-                if (ifaceDefinition.MetadataName == "IEnumerable`1" &&
-                    ifaceDefinition.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic" &&
-                    iface.TypeArguments.Length == 1)
-                {
-                    elementType = iface.TypeArguments[0];
-                    return true;
-                }
-            }
-        }
-
-        elementType = null!;
-        return false;
     }
 
     private static int[] BuildArgumentParameterMap(
