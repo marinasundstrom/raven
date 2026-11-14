@@ -1608,3 +1608,9 @@ runtime async-state-machine classification. The loader owns assembly selection,
 neoCLR CLI tuple-name normalization and the deferred array fallback. Assembly
 identity is read once per classification; no new cross-symbol cache is introduced.
 .NET remains the default. The full named-type symbol body is still to be ported.
+
+### Indexer arguments during CLI emission
+
+Indexer arguments must produce values even when an enclosing assignment discards
+its result. The CLI emitter preserves block-expression results for ordinary setters
+and by-ref getters such as Span<T>.Item, including side effects in argument order.

@@ -1,5 +1,22 @@
 # Syntactic and semantic stabilization
 
+## Indexer argument values in discarded assignments (2026-11-14)
+
+The direct union-field helper port exposed invalid CLI code when an indexer argument
+was a block expression ending in a local value. The enclosing assignment discarded
+its own result, and the CLI emitter incorrectly inherited that state while emitting
+the argument. A reduced Span index assignment reproduces InvalidProgramException.
+
+Emit indexer getter and setter arguments as required values. Keep argument evaluation
+and side effects in their existing order; only the enclosing result may be discarded.
+Regression coverage exercises by-ref Span access and an ordinary List indexer.
+The portable lowering path already calls LowerValue for each indexer argument and
+requires no corresponding change. These emitter files have not yet been ported to
+Raven. Validation: 219 baseline cases, the failing runtime repro before the fix,
+a targeted compiler build and 230 adjacent runtime cases pass. The emitted Raven
+union helpers also pass 29 shared contracts with the fixed compiler. Validation
+is modern .NET CLI execution, not native neoCLR execution.
+
 ## Closed-hierarchy serialized type names (2026-11-14)
 
 Extracting the PE closed-hierarchy reader exposed first-comma truncation of CLR

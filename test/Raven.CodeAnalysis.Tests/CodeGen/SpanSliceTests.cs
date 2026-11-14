@@ -46,6 +46,30 @@ public sealed class SpanSliceTests
             """));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void IndexerAssignmentPreservesBlockArgumentValueAndSideEffects(bool byRef)
+    {
+        var storage = byRef ? "let buffer: Span<int> = stackalloc int[2]" : "let buffer = List<int>(); buffer.Add(0)";
+        Assert.Equal("42:1", Run($$"""
+            import System.*
+            import System.Collections.Generic.*
+            public class Runner {
+                static func Run() -> string {
+                    {{storage}}
+                    var index = 0
+                    buffer[{
+                        let previous = index
+                        index += 1
+                        previous
+                    }] = 42
+                    return "${buffer[0]}:${index}"
+                }
+            }
+            """));
+    }
+
     [Fact]
     public void InvalidSpanBoundsThrow()
     {

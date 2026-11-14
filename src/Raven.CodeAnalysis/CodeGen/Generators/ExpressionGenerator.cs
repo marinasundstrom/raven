@@ -4732,7 +4732,7 @@ internal partial class ExpressionGenerator : Generator
 
         foreach (var argument in boundIndexerAccessExpression.Arguments)
         {
-            EmitExpression(argument);
+            EmitRequiredValue(argument);
         }
 
         if (indexerProperty.GetMethod is null)
@@ -5416,7 +5416,7 @@ internal partial class ExpressionGenerator : Generator
                 EmitIndexerReceiver(indexer.Left.Receiver, indexerProperty);
 
                 foreach (var arg in indexer.Left.Arguments)
-                    EmitExpression(arg);
+                    EmitRequiredValue(arg);
 
                 EmitRequiredValue(indexer.Right);
 

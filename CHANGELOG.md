@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Preserve block-expression indexer arguments in discarded assignments, fixing
+  invalid CLI code for by-ref and ordinary indexers.
+
 - Isolate imported named-type runtime policy behind a reflection provider contract
   and port shared special-type classification to Raven, preserving .NET defaults
   and the existing neoCLR CLI tuple compatibility rule.
