@@ -11,6 +11,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## PE parameter-conversion shortcuts
+
+Extract PEParameterConversions from the PE method adapter and translate the name
+mapping and conversion table to Raven. Reflection parameter lookup stays in
+PEMethodSymbol. Preserve positive identity/numeric/object scores; fix unmatched
+pairs being treated as definitive rejection. They now return unavailable so the
+semantic model can use full symbol conversion, including covariance, interface
+relationships and compilation-specific character policy.
+
+Validation: 33-case baseline; three regressions fail before the fix; compiler
+builds; 3,797 C# parity cases; 42 shared cases against emitted Raven; 133 adjacent
+conversion and semantic-model caching cases. One strict mock initially omitted its
+IsNullable contract; completing the fixture made both implementations pass.
+Formatting/diff checks pass. Evidence: artifacts/compiler-port/pe-conversions.
+Modern .NET only, no native neoCLR execution or RavenDoc generation. Snapshot
+a47e746a5 is still building and predates this slice. Next: continue the PE symbol
+host dependencies and connect these helpers when porting the method symbol.
+
 ## PE overload-priority reading
 
 Extract the reflection reader from PEMethodSymbol into PEOverloadPriority and port

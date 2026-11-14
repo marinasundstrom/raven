@@ -1,0 +1,69 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Metadata.*
+
+internal static class PEParameterConversions {
+    static func TryClassify(argumentMetadataName: string, parameterMetadataName: string?, out conversion: ParameterConversionKind) -> bool {
+        conversion = ParameterConversionKind.None
+        let target: string = parameterMetadataName else {
+            return false
+        }
+        if string.IsNullOrWhiteSpace(target) {
+            return false
+        }
+        if string.Equals(target, argumentMetadataName, StringComparison.Ordinal) {
+            conversion = ParameterConversionKind.Identity
+        } else if IsImplicitSpecialTypeMetadataConversion(argumentMetadataName, target) {
+            conversion = ParameterConversionKind.ImplicitNumeric
+        } else if string.Equals(target, "System.Object", StringComparison.Ordinal) {
+            conversion = ParameterConversionKind.ToObject
+        } else {
+            // Leave conversions outside this shortcut to full symbol analysis.
+            return false
+        }
+        return true
+    }
+
+    static func TryGetSpecialTypeMetadataName(type: TypeSymbol, out metadataName: string) -> bool {
+        if let array: ArrayTypeSymbol = type {
+            if array.Rank == 1 && TryGetSpecialTypeMetadataName(array.ElementType.GetNonNullableType(), out let elementMetadataName) {
+                metadataName = elementMetadataName + "[]"
+                return true
+            }
+        }
+        metadataName = type.SpecialType match {
+            SpecialType.System_Boolean => "System.Boolean"
+            SpecialType.System_Byte => "System.Byte"
+            SpecialType.System_Char => "System.Char"
+            SpecialType.System_Decimal => "System.Decimal"
+            SpecialType.System_Double => "System.Double"
+            SpecialType.System_Int16 => "System.Int16"
+            SpecialType.System_Int32 => "System.Int32"
+            SpecialType.System_Int64 => "System.Int64"
+            SpecialType.System_Object => "System.Object"
+            SpecialType.System_SByte => "System.SByte"
+            SpecialType.System_Single => "System.Single"
+            SpecialType.System_String => "System.String"
+            SpecialType.System_UInt16 => "System.UInt16"
+            SpecialType.System_UInt32 => "System.UInt32"
+            SpecialType.System_UInt64 => "System.UInt64"
+            _ => string.Empty
+        }
+        return metadataName.Length > 0
+    }
+
+    private static func IsImplicitSpecialTypeMetadataConversion(sourceMetadataName: string, targetMetadataName: string) -> bool => sourceMetadataName match {
+        "System.Byte" => targetMetadataName is "System.Int16" or "System.UInt16" or "System.Int32" or "System.UInt32" or "System.Int64" or "System.UInt64" or "System.Single" or "System.Double" or "System.Decimal"
+        "System.SByte" => targetMetadataName is "System.Int16" or "System.Int32" or "System.Int64" or "System.Single" or "System.Double" or "System.Decimal"
+        "System.Int16" => targetMetadataName is "System.Int32" or "System.Int64" or "System.Single" or "System.Double" or "System.Decimal"
+        "System.UInt16" => targetMetadataName is "System.Int32" or "System.UInt32" or "System.Int64" or "System.UInt64" or "System.Single" or "System.Double" or "System.Decimal"
+        "System.Int32" => targetMetadataName is "System.Int64" or "System.Single" or "System.Double" or "System.Decimal"
+        "System.UInt32" => targetMetadataName is "System.Int64" or "System.UInt64" or "System.Single" or "System.Double" or "System.Decimal"
+        "System.Int64" => targetMetadataName is "System.Single" or "System.Double" or "System.Decimal"
+        "System.UInt64" => targetMetadataName is "System.Single" or "System.Double" or "System.Decimal"
+        "System.Single" => targetMetadataName is "System.Double"
+        _ => false
+    }
+}

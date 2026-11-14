@@ -1,5 +1,16 @@
 # Runtime Contracts
 
+## PE parameter-conversion fallback (2026-11-14)
+
+PEMethodSymbol retains reflection signature access and delegates primitive/array
+name mapping and shortcut classification to matching PEParameterConversions helpers
+in C# and Raven. Proven identity, numeric widening and object conversions retain
+existing scores. Unmatched pairs return unavailable, not a definitive rejection;
+SemanticModel then uses parameter symbols and normal conversion analysis. This is
+necessary for array covariance, interface conversions and policy-dependent character
+conversions. No new conversion is granted by the shortcut. Native descriptor
+providers retain their own contracts; modern .NET tests do not prove native execution.
+
 ## PE overload-priority reader (2026-11-14)
 
 PEMethodSymbol delegates reflection-based overload-priority reading to matching

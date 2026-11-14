@@ -1,5 +1,15 @@
 # Explicit-only metadata import
 
+## Parameter-conversion shortcuts
+
+PEParameterConversions owns the primitive and rank-one array name mapping and
+known conversion table in both compiler sources. PEMethodSymbol owns reflection
+parameter lookup. A false result means the shortcut cannot decide: callers must
+continue through full symbol conversion. The table's absence of an entry is not
+proof that the language rejects a conversion. In particular, array covariance and
+interface conversions need type relationships, and character conversions need the
+compilation's character policy. Existing positive shortcut scores are preserved.
+
 ## Imported overload-resolution priority
 
 The PEOverloadPriority helper owns CLR attribute decoding in both maintained

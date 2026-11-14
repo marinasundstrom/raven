@@ -1,5 +1,15 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## PE conversion shortcut fallback (2026-11-14)
+
+The CLR reflection adapter now declines unproven conversion pairs instead of
+rejecting them. Both maintained implementations preserve positive shortcut scores;
+full symbol analysis remains authoritative for type relationships and character
+policy. This affects CLI-backed metadata consumption, adds no encoding, and creates
+no native restriction. Native metadata providers must likewise distinguish an
+unavailable shortcut from a proven failed conversion. Validation covers modern
+.NET reflection and shared helper execution, not native neoCLR execution.
+
 ## Initializer lambda identity (2026-11-14)
 
 The shared C# and Raven symbol implementations now distinguish initializer lambdas

@@ -1,5 +1,21 @@
 # Syntactic and semantic stabilization
 
+## Unavailable PE conversion shortcuts (2026-11-14)
+
+The parameter-conversion port exposed a shortcut reporting true/None for every
+pair absent from its primitive widening table. SemanticModel interpreted that as
+a proven rejection and never reached full conversion classification. Regressions
+for string-array covariance, string-to-interface conversion and character policy
+all failed before the fix. Both C# and Raven helpers now return false for unproven
+pairs; identity, known numeric widening and object conversions keep their scores.
+This does not add language conversions or bypass the compilation's character mode.
+
+Validation: 33 baseline cases; three failures before the fix; 42 shared helper
+cases against emitted Raven; 3,797 C# parity cases; 133 adjacent conversion and
+semantic-model caching cases. Evidence: artifacts/compiler-port/pe-conversions.
+Grammar and highlighting are unchanged. Language services receive the correction
+through the compiler-owned semantic model; native neoCLR execution is not claimed.
+
 ## Imported accessor visibility union (2026-11-14)
 
 The PE accessibility port exposed properties with private getters and public setters

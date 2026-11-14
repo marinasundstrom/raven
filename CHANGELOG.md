@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port PE parameter-conversion shortcuts to Raven and let unproven conversions
+  fall back to full symbol analysis instead of rejecting valid candidates.
+
 - Port CLR overload-priority reading to Raven behind a shared, independently tested
   helper; preserve virtual base-definition lookup and metadata-only fallback.
 

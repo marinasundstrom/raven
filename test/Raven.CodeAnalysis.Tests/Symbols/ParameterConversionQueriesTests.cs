@@ -44,7 +44,6 @@ public sealed class ParameterConversionQueriesTests
     [InlineData(SpecialType.System_Int64, "Long", 1)]
     [InlineData(SpecialType.System_Int32, "Long", 2)]
     [InlineData(SpecialType.System_String, "Object", 3)]
-    [InlineData(SpecialType.System_Boolean, "Long", 0)]
     [InlineData(SpecialType.System_String, "String", 1)]
     public void PeProviderPreservesExistingShortcutClassification(SpecialType argumentType, string methodName, int expected)
     {
@@ -80,6 +79,24 @@ public sealed class ParameterConversionQueriesTests
             Assert.Equal(ParameterConversionKind.Identity, conversion);
     }
 
+    [Theory]
+    [InlineData("covariance")]
+    [InlineData("interface")]
+    [InlineData("character")]
+    public void PeShortcutDefersConversionsOutsideItsKnownTable(string scenario)
+    {
+        var compilation = CreateMetadataCompilation();
+        var argument = scenario == "covariance"
+            ? compilation.CreateArrayTypeSymbol(compilation.GetSpecialType(SpecialType.System_String))
+            : compilation.GetSpecialType(scenario == "character" ? SpecialType.System_Char : SpecialType.System_String);
+        var name = scenario switch { "covariance" => "Objects", "interface" => "Comparable", _ => "Long" };
+        var method = compilation.GetTypeByMetadataName("Receivers")!.GetMembers(name).OfType<MethodSymbol>().Single();
+        var classifier = Assert.IsAssignableFrom<IParameterConversionClassifier>(method);
+
+        Assert.False(classifier.TryClassifyParameterConversion(argument, 0, out var conversion));
+        Assert.Equal(ParameterConversionKind.None, conversion);
+    }
+
     private static Compilation CreateMetadataCompilation()
     {
         var reference = TestMetadataFactory.CreateFromSource("""
@@ -87,6 +104,8 @@ public sealed class ParameterConversionQueriesTests
                 public static func Long(value: System.Int64) -> int => 0
                 public static func Object(value: System.Object) -> int => 0
                 public static func String(value: System.String) -> int => 0
+                public static func Objects(value: System.Object[]) -> int => 0
+                public static func Comparable(value: System.IComparable) -> int => 0
                 public static func Array(value: System.String[]) -> int => 0
             }
             """, "ConversionReceivers");
