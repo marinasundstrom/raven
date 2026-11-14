@@ -1,0 +1,231 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Reflection.*
+import System.IO.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Runtime.CompilerServices.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Documentation.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Syntax.*
+import System.Threading.*
+
+internal class PEUnionSymbol : PENamedTypeSymbol, UnionSymbol {
+    private const RavenUnionCaseAttributeMetadataName: string = "Raven.Runtime.CompilerServices.RavenUnionCaseAttribute"
+
+    private field _cases: ImmutableArray<UnionCaseTypeSymbol>? = null
+
+    private field _variants: ImmutableArray<TypeSymbol>? = null
+
+    private field _memberTypes: ImmutableArray<TypeSymbol>? = null
+
+    private field _contentMayBeNull: bool? = null
+
+    private field _discriminatorField: FieldSymbol? = null
+
+    private field _payloadField: FieldSymbol? = null
+
+    init(
+        reflectionTypeLoader: ReflectionNamedTypeProvider,
+        typeInfo: System.Reflection.TypeInfo,
+        containingSymbol : Symbol,
+        containingType: NamedTypeSymbol?,
+        containingNamespace: NamespaceSymbol?,
+        locations: Location[]
+    ) : base(reflectionTypeLoader, typeInfo, containingSymbol, containingType, containingNamespace, locations, addAsMember: false) {
+    }
+
+    val Variants: ImmutableArray<TypeSymbol> {
+        get {
+            if _variants is not null {
+                return _variants.Value
+            }
+            let declaredCases = DeclaredCaseTypes
+            _variants = (if declaredCases.IsDefaultOrEmpty {
+                MemberTypes
+            } else {
+                declaredCases.Cast<TypeSymbol>().ToImmutableArray()
+            }
+            )
+            return _variants.Value
+        }
+    }
+
+    val DeclaredCaseTypes: ImmutableArray<UnionCaseTypeSymbol> {
+        get {
+            if _cases is not null {
+                return _cases.Value
+            }
+            if UnionFacts.GetMemberProvider(self) is not null {
+                return ({
+                    _cases = ImmutableArray<UnionCaseTypeSymbol>.Empty
+                    _cases
+                }
+                ).Value
+            }
+            var cases = GetDeclaredCaseTypesFromRavenMetadata()
+            if cases.IsDefaultOrEmpty {
+                cases = GetMembers().OfType<UnionCaseTypeSymbol>().ToImmutableArray()
+            }
+            if cases.IsDefaultOrEmpty && ContainingNamespace is not null {
+                cases = ContainingNamespace.GetAllMembersRecursive().OfType<UnionCaseTypeSymbol>().Where(func(caseSymbol) => SymbolEqualityComparer.Default.Equals(caseSymbol.Union, self)).Distinct(SymbolEqualityComparer.Default).OfType<UnionCaseTypeSymbol>().ToImmutableArray()
+            }
+            _cases = cases
+            return _cases.Value
+        }
+    }
+
+    private func GetDeclaredCaseTypesFromRavenMetadata() -> ImmutableArray<UnionCaseTypeSymbol> {
+        let builder = ImmutableArray.CreateBuilder<(Ordinal: int, CaseType: UnionCaseTypeSymbol)>()
+        for attribute in GetCustomAttributesSafe(_typeInfo) {
+            if GetAttributeTypeName(attribute) != RavenUnionCaseAttributeMetadataName {
+                continue
+            }
+            if !TryReadRavenUnionCaseAttribute(attribute, out let caseTypeMetadataName, out _, out let ordinal) {
+                continue
+            }
+            if TryResolveRavenUnionCaseType(caseTypeMetadataName, out let caseType) {
+                builder.Add((ordinal, caseType))
+            }
+        }
+        if builder.Count == 0 {
+            return ImmutableArray<UnionCaseTypeSymbol>.Empty
+        }
+        return builder.OrderBy(func(item) => item.Ordinal).Select(func(item) => item.CaseType).Distinct(SymbolEqualityComparer.Default).OfType<UnionCaseTypeSymbol>().ToImmutableArray()
+    }
+
+    private func TryResolveRavenUnionCaseType(caseTypeMetadataName: string, out caseType: UnionCaseTypeSymbol) -> bool {
+        return TryResolveCaseTypeByMetadataName(caseTypeMetadataName, out caseType)
+    }
+
+    private static func TryReadRavenUnionCaseAttribute(
+        attribute: CustomAttributeData,
+        out caseTypeMetadataName: string,
+        out logicalCaseName: string,
+        out ordinal: int
+    ) -> bool {
+        caseTypeMetadataName = string.Empty
+        logicalCaseName = string.Empty
+        ordinal = 0
+        try {
+            if attribute.ConstructorArguments is not[{ Value: string caseTypeMetadataNameValue }, { Value: string nameValue }, { Value: int ordinalValue }] {
+                return false
+            }
+            caseTypeMetadataName = caseTypeMetadataNameValue
+            logicalCaseName = nameValue
+            ordinal = ordinalValue
+            return true
+        } catch (ArgumentException) {
+            return false
+        }
+    }
+
+    private func TryResolveCaseTypeByMetadataName(metadataName: string, out caseType: UnionCaseTypeSymbol) -> bool {
+        let namedType = ContainingAssembly?.GetTypeByMetadataName(metadataName)as NamedTypeSymbol
+        return TryAsUnionCaseType(namedType, out caseType)
+    }
+
+    private func TryAsUnionCaseType(namedType: NamedTypeSymbol?, out caseType: UnionCaseTypeSymbol) -> bool {
+        if let existingCaseType: UnionCaseTypeSymbol = namedType {
+            caseType = existingCaseType
+            return true
+        }
+        if let peType: PENamedTypeSymbol = namedType {
+            caseType = PEUnionCaseSymbol(_reflectionTypeLoader, peType.GetTypeInfo(), self, peType.ContainingType ?? self, peType.ContainingNamespace, peType.Locations.ToArray(), self)
+            return true
+        }
+        caseType = null!
+        return false
+    }
+
+    val DiscriminatorField: FieldSymbol => {
+        _discriminatorField ??= FindUnionField(UnionFieldUtilities.IsTagFieldName) ?? throw InvalidOperationException("Missing discriminator field on discriminated union '${Name}'.")
+        _discriminatorField!
+    }
+
+    val MemberTypes: ImmutableArray<TypeSymbol> {
+        get {
+            if _memberTypes is not null {
+                return _memberTypes.Value
+            }
+            let declaredCases = DeclaredCaseTypes
+            _memberTypes = (if declaredCases.IsDefaultOrEmpty {
+                GetRuntimeUnionMemberTypes()
+            } else {
+                declaredCases.Cast<TypeSymbol>().ToImmutableArray()
+            }
+            )
+            return _memberTypes.Value
+        }
+    }
+
+    val ContentMayBeNull: bool => {
+        _contentMayBeNull ??= ComputeContentMayBeNull()
+        _contentMayBeNull.Value
+    }
+
+    val PayloadField: FieldSymbol => {
+        _payloadField ??= FindUnionField(UnionFieldUtilities.IsPayloadFieldName) ?? throw InvalidOperationException("Missing payload field on discriminated union '${Name}'.")
+        _payloadField!
+    }
+
+    private func FindUnionField(predicate: (string) -> bool) -> FieldSymbol? {
+        let fields = GetMembers().OfType<FieldSymbol>()
+        for @field in fields {
+            if predicate(@field.Name) {
+                return @field
+            }
+        }
+        return null
+    }
+
+    private func GetRuntimeUnionMemberTypes() -> ImmutableArray<TypeSymbol> {
+        let constructorTypes = ImmutableArray.CreateBuilder<TypeSymbol>()
+        if UnionFacts.GetMemberProvider(self) is not null {
+            for factory in UnionFacts.GetProviderFactories(self) {
+                AddMemberType(constructorTypes, factory.Parameters[0].GetByRefElementType(), ref _contentMayBeNull)
+            }
+            return constructorTypes.ToImmutable()
+        }
+        for constructor in Constructors {
+            if constructor.IsStatic || constructor.DeclaredAccessibility != Accessibility.Public || constructor.Parameters.Length != 1 {
+                continue
+            }
+            AddMemberType(constructorTypes, constructor.Parameters[0].GetByRefElementType(), ref _contentMayBeNull)
+        }
+        if constructorTypes.Count > 0 {
+            return constructorTypes.ToImmutable()
+        }
+        let accessPatternTypes = ImmutableArray.CreateBuilder<TypeSymbol>()
+        for method in GetMembers("TryGetValue").OfType<MethodSymbol>() {
+            if method.IsStatic || method.DeclaredAccessibility != Accessibility.Public || method.Parameters.Length != 1 || method.Parameters[0].RefKind != RefKind.Out {
+                continue
+            }
+            AddMemberType(accessPatternTypes, method.Parameters[0].GetByRefElementType(), ref _contentMayBeNull)
+        }
+        return accessPatternTypes.ToImmutable()
+    }
+
+    private func ComputeContentMayBeNull() -> bool {
+        _ = MemberTypes
+        return _contentMayBeNull.GetValueOrDefault()
+    }
+
+    private static func AddMemberType(
+        builder: ImmutableArray<TypeSymbol>.Builder,
+        memberType: TypeSymbol,
+        ref contentMayBeNull: bool?
+    ) {
+        let normalizedMemberType = UnionContentNullability.GetNonNullContentType(memberType, out let memberMayBeNull)
+        contentMayBeNull = contentMayBeNull.GetValueOrDefault() || memberMayBeNull
+        if builder.Any(func(existing) => SymbolEqualityComparer.Default.Equals(existing, normalizedMemberType)) {
+            return
+        }
+        builder.Add(normalizedMemberType)
+    }
+}

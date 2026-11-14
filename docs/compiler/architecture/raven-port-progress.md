@@ -11,36 +11,50 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
-## In progress: full named-type, array and union imports
+## Imported named types, arrays and unions
 
-Translate PENamedTypeSymbol and its array, extension-receiver and closed-hierarchy
-partials together with PEArrayTypeSymbol and PEUnionSymbol/Case/Companion. This
-connected slice uses the provider boundary established in a0afe9962. The UnionFacts, UnionFieldUtilities and UnionCompanionSymbol
-prerequisites are now committed;
-existing substitution and extension-property sources are included in the component
-harness instead of replacing them with stubs.
+Port PENamedTypeSymbol and its array, extension-receiver and closed-hierarchy
+partials together with PEArrayTypeSymbol and PEUnionSymbol/Case/Companion. Preserve
+the reflection provider boundary, lazy signatures/member loading, generic origin
+identity, target-owned array mappings and distinct semantic/physical union owners.
+Register named-type and array visitor generation in the Raven project. The component
+includes the real substitution, documentation and extension-property dependencies;
+no placeholder symbol or resolver implementations replace compiler behavior.
 
-The initial 86-case adjacent baseline passes. Eleven new shared C# contracts pass
-for reflection shape, deferred provider classification, nested generic parameter
-ownership/cache behavior, constructed definitions, visitor dispatch and completion.
-They are prepared against the emitted component; defer their shared-project link
-until the named-type source slice is ready.
-Raven compilation is not yet successful: translation syntax/nullability repairs and
-component dependencies remain under investigation. Do not count this slice as ported
-or its C# tests as Raven parity. The field tuple-assignment binder/parser gap is
-addressed in the separately validated stabilization slice below. The related
-67-case assignment baseline passes. An independent indexer emission defect found
-in the union helpers was fixed and committed separately. No commit is made for this unvalidated slice.
+Share ExtensionMemberFacts classification with the public C# extension-property
+facade. Consolidate attribute retrieval behind one MemberInfo helper in both sources,
+retaining lazy type-attribute enumeration and ArgumentException-only recovery. This
+removes duplicated retrieval paths and an unreachable catch around local assignment.
+Do not cache repeated metadata reads speculatively; record their lifecycle and
+failure constraints in the profiling follow-up list.
 
-Working evidence: artifacts/compiler-port/pe-named, /tmp/raven-pe-named-baseline.log,
-/tmp/raven-pe-named-contract-csharp.log and /tmp/raven-pe-named-emit*.log. Finish
-source review, focused shared tests (including lazy members, arrays and unions),
-visitor registration and the required generation/build pass before committing.
-The immutable aad66a280 full integration snapshot has completed: required build,
-3,827 C# parity cases, the full Raven project build (zero errors), and 3,891 Raven
-parity cases pass. It predates the recent component slices and this working slice;
-it is not proof of full self-hosting. Evidence: artifacts/compiler-port/integration-aad66a280.
-Earlier entries below describe its historical in-flight state.
+The port exposed existing-target tuple assignment and discarded-indexer argument
+bugs, fixed separately in bf201648d and 19447804c. The translated importer uses the
+ordinary tuple assignment and postfix index syntax with those compiler fixes.
+Shared contracts cover reflection shape, provider classification, nested generic
+parameters, constructed definitions, generated visitor dispatch, completion,
+deferred attribute reads/failures, extension classification short-circuiting,
+array rank/lazy element resolution, repeated named-field identity, and union case
+semantic versus metadata owners. Raven sources use explicit private state, function
+types, typed nullable captures and same-line braces with separated declarations.
+
+The 86-case pre-change baseline passes. The formatted Raven component emits and
+passes 22 shared C# contracts. All 4,088 C# parity cases and 191 adjacent metadata/
+extension cases pass. The required build with SKIP_RAVEN_DOCS=1, project-generated
+symbol partials, exact C# whitespace formatting and diff checks pass. The generated
+named-type/array partials match the tested component visitors. No RavenDoc generation.
+Evidence:
+artifacts/compiler-port/pe-named and /tmp/raven-pe-named-*. Modern .NET validation
+is not native neoCLR execution or proof of full compiler self-hosting.
+Next: PE module/assembly ownership and reflection-loader dependencies.
+
+## Full integration snapshot aad66a280
+
+The immutable aad66a280 snapshot completed its required build, 3,827 C# parity
+cases, the full Raven project build (zero errors), and 3,891 Raven parity cases.
+It predates the recent component slices and is not proof of full self-hosting.
+Evidence: artifacts/compiler-port/integration-aad66a280. Earlier entries below
+describe its historical in-flight state.
 
 ## Existing-target deconstruction stabilization
 

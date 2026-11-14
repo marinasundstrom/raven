@@ -135,15 +135,7 @@ public static partial class SymbolExtensions
     extension(NamedTypeSymbol type)
     {
         public bool HasStaticExtensionMembers
-        {
-            get
-            {
-                if (type.GetExtensionReceiverType() is not null)
-                    return true;
-
-                return type is IExtensionTypeInfo { HasMemberLevelExtensions: true };
-            }
-        }
+            => ExtensionMemberFacts.HasStaticExtensionMembers(type);
     }
 
     extension(RefKind refKind)

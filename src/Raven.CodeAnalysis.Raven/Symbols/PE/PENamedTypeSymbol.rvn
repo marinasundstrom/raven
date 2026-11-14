@@ -1,0 +1,1092 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Reflection.*
+import System.IO.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Runtime.CompilerServices.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Documentation.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Syntax.*
+import System.Threading.*
+
+internal partial open class PENamedTypeSymbol : PESymbol, NamedTypeSymbol, ICliRuntimeNamespaceContainer, INamespaceMemberContainer, INestedTypeDiscovery, IExtensionTypeInfo, IExtensionReceiverResolver, IArrayTypeProvider, SymbolMemberContainer {
+    internal override val DocumentationMemberId: string => DocumentationCommentIdBuilder.GetTypeMemberId(GetTypeInfo().AsType())
+
+    private field _attributes: ImmutableArray<AttributeData>? = null
+
+    protected readonly field _reflectionTypeLoader: ReflectionNamedTypeProvider
+
+    protected readonly field _typeInfo: System.Reflection.TypeInfo
+
+    private readonly field _metadataIdentity: PETypeIdentity
+
+    private readonly field _isValueType: bool
+
+    private readonly field _members: List<Symbol> = List<Symbol>()
+
+    private readonly field _membersGate: object = object()
+
+    private readonly field _memberNamesLoaded: HashSet<string> = HashSet<string>(StringComparer.Ordinal)
+
+    private field _baseType: NamedTypeSymbol? = null
+
+    private field _membersLoaded: bool = false
+
+    private field _defaultValueTypeConstructor: SynthesizedDefaultValueTypeConstructorSymbol? = null
+
+    private field _typeParameters: ImmutableArray<TypeParameterSymbol>? = null
+
+    private field _enumUnderlyingType: TypeSymbol? = null
+
+    private field _name: string? = null
+
+    private field _interfaces: ImmutableArray<NamedTypeSymbol>? = null
+
+    private field _allInterfaces: ImmutableArray<NamedTypeSymbol>? = null
+
+    private readonly field _constructedFrom: TypeSymbol?
+
+    private readonly field _originalDefinition: TypeSymbol?
+
+    private field _extensionReceiverTypeComputed: bool = false
+
+    private field _extensionReceiverType: TypeSymbol? = null
+
+    private field _extensionMarkerMembersComputed: bool = false
+
+    private field _hasExtensionMarkerMembers: bool = false
+
+    private field _nestedTypes: ImmutableArray<NamedTypeSymbol>? = null
+
+    private field _permittedDirectSubtypes: ImmutableArray<NamedTypeSymbol>? = null
+
+    private field _isSealedHierarchy: bool? = null
+
+    private field _accessibility: Accessibility? = null
+
+    internal static func Create(
+        reflectionTypeLoader: ReflectionNamedTypeProvider,
+        typeInfo: System.Reflection.TypeInfo,
+        containingSymbol : Symbol,
+        containingType: NamedTypeSymbol?,
+        containingNamespace: NamespaceSymbol?,
+        locations: Location[]
+    ) -> PENamedTypeSymbol {
+        let name = typeInfo.Name
+        for attribute in GetCustomAttributesSafe(typeInfo) {
+            let attributeName = GetAttributeTypeName(attribute)
+            if attributeName is null {
+                continue
+            }
+            if attributeName is "Raven.Runtime.CompilerServices.RavenUnionCompanionAttribute" {
+                return PEUnionCompanionSymbol(reflectionTypeLoader, typeInfo, containingSymbol, containingNamespace, locations)
+            }
+            if attributeName is "System.Runtime.CompilerServices.UnionAttribute" && LooksLikeCSharpUnion(typeInfo) {
+                // Do not eagerly load members during construction; keep loading lazy to avoid re-entrancy/duplication.
+                let symbol = PEUnionSymbol(reflectionTypeLoader, typeInfo, containingSymbol, containingType, containingNamespace, locations)
+                symbol.AddAsMember(symbol.ContainingType, symbol.ContainingNamespace)
+                return symbol
+            }
+        }
+        var parentUnion: UnionSymbol? = containingType as UnionSymbol
+        let metadataContainingType = containingType
+        if parentUnion is null && containingType is PEUnionCompanionSymbol companion && companion.TryGetAssociatedUnion(out let associatedUnion) {
+            parentUnion = associatedUnion
+        }
+        if parentUnion is UnionSymbol resolvedUnion && !(typeInfo.IsInterface && name == "IUnionMembers") {
+            let caseSymbol = PEUnionCaseSymbol(reflectionTypeLoader, typeInfo, resolvedUnion, metadataContainingType ?? resolvedUnion, containingNamespace, locations, resolvedUnion)
+            caseSymbol.AddAsMember(resolvedUnion, containingNamespace)
+            if metadataContainingType is not null && !ReferenceEquals(metadataContainingType, resolvedUnion) {
+                caseSymbol.AddAsMember(metadataContainingType, containingNamespace)
+            }
+            return caseSymbol
+        }
+        let symbol = PENamedTypeSymbol(reflectionTypeLoader, typeInfo, containingSymbol, containingType, containingNamespace, locations, addAsMember: false)
+        symbol.AddAsMember(symbol.ContainingType, symbol.ContainingNamespace)
+        return symbol
+    }
+
+    private static func LooksLikeCSharpUnion(typeInfo: System.Reflection.TypeInfo) -> bool {
+        try {
+            if !typeInfo.IsClass && !(typeInfo.IsValueType && !typeInfo.IsEnum) {
+                return false
+            }
+            let provider = typeInfo.DeclaredNestedTypes.FirstOrDefault(func(type) => type.IsNestedPublic && type.IsInterface && type.Name == "IUnionMembers")
+            if let provider: System.Reflection.TypeInfo = provider {
+                return typeInfo.ImplementedInterfaces.Any(func(implemented) => ((if implemented.IsGenericType {
+                    implemented.GetGenericTypeDefinition()
+                } else {
+                    implemented
+                }
+                )) == provider.AsType()) && provider.DeclaredMethods.Any(func(method) => method.Name == "Create" && method.IsStatic && method.IsPublic && !method.IsGenericMethod && method.GetParameters() is [var parameter] && IsUnionConstructorParameter(parameter) && IsProviderFactoryReturnType(method.ReturnType, typeInfo.AsType())) && provider.DeclaredProperties.Any(func(property) => property.Name == "Value" && property.GetMethod is { IsPublic: true, IsStatic: false } && property.GetIndexParameters().Length == 0 && IsObjectType(property.PropertyType))
+            }
+            if !typeInfo.DeclaredConstructors.Any(func(constructor) => constructor.IsPublic && !constructor.IsStatic && constructor.GetParameters() is [var parameter] && IsUnionConstructorParameter(parameter)) {
+                return false
+            }
+            return LooksLikeTypedCaseUnion(typeInfo) || typeInfo.DeclaredProperties.Any(func(property) => string.Equals(property.Name, "Value", StringComparison.Ordinal) && property.GetMethod is { IsPublic: true, IsStatic: false } getter && getter.GetParameters().Length == 0 && IsObjectType(property.PropertyType))
+        } catch (ArgumentException) {
+            return false
+        }
+    }
+    // Some custom CLI carriers expose typed case accessors rather than a boxed
+    // Value property. The marker identifies a union; validate its public case
+    // contract without depending on a particular runtime's storage representation.
+
+    private  static func LooksLikeTypedCaseUnion(carrier: System.Reflection.TypeInfo) -> bool {
+        let constructors = carrier.DeclaredConstructors.Where(func(constructor) => constructor.IsPublic && !constructor.IsStatic && constructor.GetParameters() is [var parameter] && IsUnionConstructorParameter(parameter)).ToArray()
+        if constructors.Length == 0 {
+            return false
+        }
+        let cases = carrier.DeclaredNestedTypes.Where(func(type) => type.IsNestedPublic && !type.IsInterface && !type.IsEnum).ToArray()
+        if cases.Length == 0 {
+            return false
+        }
+        return constructors.All(func(constructor) => {
+            let parameter = constructor.GetParameters()[0].ParameterType
+            let caseType = (if parameter.IsByRef {
+                parameter.GetElementType()!
+            } else {
+                parameter
+            }
+            )
+            let declaredCase = cases.FirstOrDefault(func(type) => type.AsType() == caseType)
+            return declaredCase is System.Reflection.TypeInfo foundCase && carrier.DeclaredProperties.Any(func(property) => property.Name == "Is" + foundCase.Name && property.GetMethod is { IsPublic: true, IsStatic: false } && property.GetIndexParameters().Length == 0 && property.PropertyType.FullName == "System.Boolean") && carrier.DeclaredMethods.Any(func(method) => method.Name == "Get" + foundCase.Name && method.IsPublic && !method.IsStatic && !method.IsGenericMethod && method.GetParameters().Length == 0 && method.ReturnType == caseType)
+        }) && cases.All(func(type) => constructors.Any(func(constructor) => {
+            let parameter = constructor.GetParameters()[0].ParameterType
+            return ((if parameter.IsByRef {
+                parameter.GetElementType()
+            } else {
+                parameter
+            }
+            )) == type.AsType()
+        }))
+    }
+
+    private static func IsProviderFactoryReturnType(returnType: Type, carrier: Type) -> bool {
+        if !carrier.IsGenericType {
+            return returnType == carrier
+        }
+        if !returnType.IsGenericType || returnType.GetGenericTypeDefinition() != carrier.GetGenericTypeDefinition() {
+            return false
+        }
+        return returnType.GetGenericArguments().Zip(carrier.GetGenericArguments()).All(func(pair) => pair.First == pair.Second || pair.First.IsGenericParameter && pair.Second.IsGenericParameter && pair.First.GenericParameterPosition == pair.Second.GenericParameterPosition)
+    }
+
+    private static func IsObjectType(type: Type) -> bool => string.Equals(type.FullName, "System.Object", StringComparison.Ordinal)
+
+    private static func IsUnionConstructorParameter(parameter: ParameterInfo) -> bool => !parameter.ParameterType.IsByRef || parameter.IsIn
+
+    private static func IsValueTypeLike(typeInfo: System.Reflection.TypeInfo) -> bool {
+        let runtimeType = typeInfo.AsType()
+        try {
+            if runtimeType.IsValueType || runtimeType.IsPrimitive || runtimeType.IsEnum {
+                return true
+            }
+            let baseTypeName = typeInfo.BaseType?.FullName            // System.Enum derives from ValueType but is itself a reference type.
+            // Concrete enums were recognized above and retain value storage.
+            return baseTypeName == "System.Enum" || baseTypeName == "System.ValueType" && runtimeType.FullName != "System.Enum"
+        } catch (Exception exception) when  exception is ArgumentException or FileNotFoundException or TypeLoadException {
+            // MetadataLoadContext can throw while resolving incomplete type graphs.
+            // Fall back to stable runtime shape checks for known value-type families.
+            let fullName = runtimeType.FullName ?? typeInfo.FullName ?? string.Empty
+            return fullName is "System.Decimal" or "System.DateTime" or "System.TimeSpan" or "System.Guid"
+        }
+    }
+
+    internal static func GetCustomAttributesSafe(typeInfo: System.Reflection.TypeInfo) -> IEnumerable<CustomAttributeData> {
+        for attribute in GetCustomAttributesSafe((MemberInfo)typeInfo) {
+            yield attribute
+        }
+    }
+
+    internal static func GetAttributeTypeName(attribute: CustomAttributeData) -> string? {
+        try {
+            return attribute.AttributeType.FullName
+        } catch (Exception exception) when  exception is ArgumentException or BadImageFormatException or TypeLoadException or System.IO.FileNotFoundException {
+            return null
+        }
+    }
+
+    val ICliRuntimeNamespaceContainer.IsRuntimeNamespaceContainer: bool => HasCustomAttribute(func(name) => name == "System.Runtime.CompilerServices.TopLevelAttribute")
+
+    val INamespaceMemberContainer.IsNamespaceMemberContainer: bool => HasCustomAttribute(func(name) => string.Equals(name, "TopLevel", StringComparison.Ordinal) || string.Equals(name, "TopLevelAttribute", StringComparison.Ordinal) || name.EndsWith(".TopLevel", StringComparison.Ordinal) || name.EndsWith(".TopLevelAttribute", StringComparison.Ordinal))
+
+    internal func HasCustomAttribute(predicate: (string) -> bool) -> bool {
+        for attribute in GetCustomAttributesSafe(_typeInfo) {
+            let attributeName = GetAttributeTypeName(attribute)
+            if attributeName is not null && predicate(attributeName!) {
+                return true
+            }
+        }
+        return false
+    }
+
+    init(
+        reflectionTypeLoader: ReflectionNamedTypeProvider,
+        typeInfo: System.Reflection.TypeInfo,
+        containingSymbol : Symbol,
+        containingType: NamedTypeSymbol?,
+        containingNamespace: NamespaceSymbol?,
+        locations: Location[],
+        addAsMember: bool = true
+    ) : base(containingSymbol, containingType, containingNamespace, locations, addAsMember: addAsMember) {
+        _reflectionTypeLoader = reflectionTypeLoader
+        _typeInfo = typeInfo
+        _metadataIdentity = PETypeIdentity(typeInfo.Assembly.GetName().Name ?? string.Empty, BuildMetadataName(typeInfo.AsType()))
+        _isValueType = IsValueTypeLike(typeInfo)
+        if typeInfo.Name == "Object" || TryGetBaseTypeName(typeInfo) == "Object" {
+            TypeKind = TypeKind.Class
+            (_constructedFrom, _originalDefinition) = ResolveGenericOrigins()
+            return
+        }
+        if IsEnumType(typeInfo) {
+            TypeKind = TypeKind.Enum
+        } else
+        if IsDelegateType(typeInfo) {
+            TypeKind = TypeKind.Delegate
+        } else
+        if _isValueType {
+            TypeKind = TypeKind.Struct
+        } else
+        if typeInfo.IsInterface {
+            TypeKind = TypeKind.Interface
+        } else
+        if typeInfo.IsPointer {
+            TypeKind = TypeKind.Pointer
+        } else
+        if typeInfo.IsArray {
+            TypeKind = TypeKind.Array
+        } else {
+            TypeKind = TypeKind.Class
+        }
+        (_constructedFrom, _originalDefinition) = ResolveGenericOrigins()
+    }
+
+    private static func IsEnumType(typeInfo: System.Reflection.TypeInfo) -> bool {
+        try {
+            if typeInfo.IsEnum {
+                return true
+            }
+        } catch (Exception exception) when  IsIncompleteMetadataGraphException(exception) {
+        }
+        try {
+            if typeInfo.FullName == "System.Enum" || typeInfo.AsType().FullName == "System.Enum" {
+                return false
+            }
+            return typeInfo.BaseType?.FullName == "System.Enum"
+        } catch (Exception exception) when  IsIncompleteMetadataGraphException(exception) {
+            return false
+        }
+    }
+
+    internal val MetadataIdentity: PETypeIdentity => _metadataIdentity
+
+    override func GetAttributes() -> ImmutableArray<AttributeData> {
+        if _attributes.HasValue {
+            return _attributes.Value
+        }
+        try {
+            _attributes = ImmutableArray.CreateRange(_typeInfo.GetCustomAttributesData().Select(func(attribute) => PEAttributeDataFactory.Create(_reflectionTypeLoader, attribute)).OfType<AttributeData>())
+        } catch {
+            _attributes = ImmutableArray<AttributeData>.Empty
+        }
+        return _attributes.Value
+    }
+
+    override val DeclaredAccessibility: Accessibility => {
+        _accessibility ??= MapAccessibility(_typeInfo.AsType())
+        _accessibility.Value
+    }
+
+    val IExtensionTypeInfo.ExtensionReceiverType: TypeSymbol? => GetExtensionReceiverType()
+
+    val IExtensionTypeInfo.HasMemberLevelExtensions: bool => HasExtensionMarkerMembers()
+
+    internal func GetExtensionReceiverType() -> TypeSymbol? {
+        if _extensionReceiverTypeComputed {
+            return _extensionReceiverType
+        }
+        _extensionReceiverTypeComputed = true
+        for methodInfo in GetDeclaredMethodsSafe() {
+            if !methodInfo.IsStatic || !HasExtensionAttribute(GetCustomAttributesSafe(methodInfo)) {
+                continue
+            }
+            if !TryGetFirstParameterType(methodInfo, out let receiverType) {
+                continue
+            }
+            _extensionReceiverType = receiverType
+            break
+        }
+        if _extensionReceiverType is null {
+            if !HasExtensionMarkerMembers() {
+                return null
+            }
+            _extensionReceiverType = GetFirstExtensionMarkerReceiverType()
+            if _extensionReceiverType is null {
+                for member in GetMembers() {
+                    if member is PEMethodSymbol peMethod && peMethod.TryGetExtensionMarkerName(out _) {
+                        _extensionReceiverType = GetExtensionMarkerReceiverType(peMethod)
+                        break
+                    }
+                    if member is PEPropertySymbol peProperty && peProperty.TryGetExtensionMarkerName(out _) {
+                        _extensionReceiverType = GetExtensionMarkerReceiverType(peProperty)
+                        break
+                    }
+                }
+            }
+        }
+        return _extensionReceiverType
+    }
+
+    internal func HasExtensionMarkerMembers() -> bool {
+        if _extensionMarkerMembersComputed {
+            return _hasExtensionMarkerMembers
+        }
+        _extensionMarkerMembersComputed = true
+        for methodInfo in GetDeclaredMethodsSafe() {
+            if HasExtensionMarkerName(GetCustomAttributesSafe(methodInfo)) {
+                _hasExtensionMarkerMembers = true
+                return true
+            }
+        }
+        for propertyInfo in GetDeclaredPropertiesSafe() {
+            if HasExtensionMarkerName(GetCustomAttributesSafe(propertyInfo)) {
+                _hasExtensionMarkerMembers = true
+                return true
+            }
+        }
+        _hasExtensionMarkerMembers = false
+        return false
+    }
+
+    func INestedTypeDiscovery.GetNestedTypesForDiscovery() -> IEnumerable<NamedTypeSymbol> {
+        if _nestedTypes is { } nestedTypes {
+            return nestedTypes
+        }
+        let builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
+        for nestedType in GetDeclaredNestedTypesSafe() {
+            if let nestedTypeSymbol : NamedTypeSymbol = _reflectionTypeLoader.ResolveType((Type)nestedType) {
+                builder.Add(nestedTypeSymbol)
+            }
+        }
+        _nestedTypes = builder.ToImmutable()
+        return _nestedTypes.Value
+    }
+
+    internal func GetExtensionMarkerReceiverType(member: Symbol) -> TypeSymbol? {
+        if member.ContainingType is not PENamedTypeSymbol {
+            return null
+        }
+        if !TryGetExtensionMarkerName(member, out let markerName) {
+            return null
+        }
+        if string.IsNullOrWhiteSpace(markerName) {
+            return null
+        }
+        return GetExtensionMarkerReceiverType(markerName)
+    }
+
+    private func GetExtensionMarkerReceiverType(markerName: string) -> TypeSymbol? {
+        if string.IsNullOrWhiteSpace(markerName) {
+            return null
+        }
+        let markerType: NamedTypeSymbol = FindNestedMarkerType(markerName) else  {
+            return null
+        }
+        if markerType is PENamedTypeSymbol peMarkerType && peMarkerType.TryGetMarkerExtensionReceiverType(out let receiverType) {
+            return receiverType
+        }
+        let markerMethod = markerType.GetMembers("<Extension>$").OfType<MethodSymbol>().FirstOrDefault() ?? markerType.GetMembers().OfType<MethodSymbol>().FirstOrDefault(func(m) => m.Name == "<Extension>$")
+        if markerMethod is MethodSymbol foundMarkerMethod && !foundMarkerMethod.Parameters.IsDefaultOrEmpty {
+            return foundMarkerMethod.Parameters[0].Type
+        }
+        return null
+    }
+
+    private func FindNestedMarkerType(markerName: string) -> NamedTypeSymbol? {
+        for nestedTypeInfo in GetDeclaredNestedTypesSafe() {
+            let nested: NamedTypeSymbol = PEContainingModule.GetType(nestedTypeInfo.AsType()) else  {
+                continue
+            }
+            if nested.Name == markerName {
+                return nested
+            }
+            if nested is PENamedTypeSymbol peNested && peNested.FindNestedMarkerType(markerName) is { } nestedMatch {
+                return nestedMatch
+            }
+        }
+        for member in GetMembers().OfType<NamedTypeSymbol>() {
+            if member.Name == markerName {
+                return member
+            }
+            if member is PENamedTypeSymbol nested && nested.FindNestedMarkerType(markerName) is { } nestedMatch {
+                return nestedMatch
+            }
+        }
+        return null
+    }
+
+    private func GetFirstExtensionMarkerReceiverType() -> TypeSymbol? {
+        for methodInfo in GetDeclaredMethodsSafe() {
+            if TryGetExtensionMarkerName(GetCustomAttributesSafe(methodInfo), out let markerName) && GetExtensionMarkerReceiverType(markerName) is { } receiverType {
+                return receiverType
+            }
+        }
+        for propertyInfo in GetDeclaredPropertiesSafe() {
+            if TryGetExtensionMarkerName(GetCustomAttributesSafe(propertyInfo), out let markerName) && GetExtensionMarkerReceiverType(markerName) is { } receiverType {
+                return receiverType
+            }
+        }
+        return null
+    }
+
+    private func TryGetMarkerExtensionReceiverType(out receiverType: TypeSymbol?) -> bool {
+        for methodInfo in GetDeclaredMethodsSafe() {
+            if methodInfo.Name != "<Extension>$" {
+                continue
+            }
+            if TryGetFirstParameterType(methodInfo, out receiverType) {
+                return true
+            }
+            return false
+        }
+        receiverType = null
+        return false
+    }
+
+    private func TryGetFirstParameterType(methodInfo: MethodBase, out parameterType: TypeSymbol?) -> bool {
+        parameterType = null
+        try {
+            let parameters = methodInfo.GetParameters()
+            if parameters.Length == 0 {
+                return false
+            }
+            parameterType = PEContainingModule.GetType(parameters[0].ParameterType)
+            return parameterType is not null
+        } catch (Exception ex) when  ex is ArgumentException or BadImageFormatException or TypeLoadException or System.IO.FileNotFoundException or NotSupportedException or InvalidOperationException {
+            return false
+        }
+    }
+
+    private static func TryGetExtensionMarkerName(member: Symbol, out markerName: string) -> bool {
+        markerName = string.Empty
+        return member match {
+            PEMethodSymbol peMethod => peMethod.TryGetExtensionMarkerName(out markerName)
+            PEPropertySymbol peProperty => peProperty.TryGetExtensionMarkerName(out markerName)
+            _ => false
+        }
+    }
+
+    override val Kind: SymbolKind => SymbolKind.Type
+
+    override val Name: string => {
+        _name ??= (if _typeInfo.IsGenericType {
+            StripArity(_typeInfo.Name)
+        } else {
+            _typeInfo.Name
+        }
+        )
+        _name!
+    }
+
+    val EnumUnderlyingType: TypeSymbol? => (if TypeKind == TypeKind.Enum {
+        _enumUnderlyingType ??= ResolveEnumUnderlyingType()
+        _enumUnderlyingType
+    } else {
+        null
+    }
+    )
+
+    private func ResolveEnumUnderlyingType() -> TypeSymbol? {
+        let valueField = _typeInfo.DeclaredFields.FirstOrDefault(func(@field) => @field.Name == "value__")
+        return (if let valueField: FieldInfo = valueField {
+            _reflectionTypeLoader.ResolveType(valueField.FieldType)
+        } else {
+            null
+        }
+        )
+    }
+
+    private static func StripArity(name: string) -> string {
+        let index = name.IndexOf('`')
+        return (if index >= 0 {
+            name.Substring(0, index)
+        } else {
+            name
+        }
+        )
+    }
+
+    override val MetadataName: string => _typeInfo.Name
+
+    val IsNamespace: bool {
+        get;
+    }
+    = false
+
+    val IsType: bool {
+        get;
+    }
+    = true
+
+    val IsValueType: bool => _isValueType
+
+    val IsReferenceType: bool => !_isValueType    // The metadata loader validates union shape and chooses PEUnionSymbol.
+    // A marker alone is insufficient and must not force attribute projection here.
+
+    val  IsUnion: bool => self is UnionSymbol
+
+    val IsInterface: bool => _typeInfo.IsInterface
+
+    val Constructors: ImmutableArray<MethodSymbol> => GetMembers(".ctor").OfType<MethodSymbol>().ToImmutableArray()
+
+    val InstanceConstructors: ImmutableArray<MethodSymbol> => Constructors
+
+    val StaticConstructor: MethodSymbol? {
+        get;
+    }
+
+    val TypeArguments: ImmutableArray<TypeSymbol> {
+        get;
+    }
+    = []
+
+    val TypeParameters: ImmutableArray<TypeParameterSymbol> => {
+        _typeParameters ??= ComputeTypeParameters()
+        _typeParameters.Value
+    }
+
+    val Arity: int => GetMetadataArity()
+
+    private func GetMetadataArity() -> int {
+        let name = _typeInfo.Name
+        let index = name.IndexOf('`')
+        if index < 0 {
+            return 0
+        }
+        if int.TryParse(name.AsSpan(index + 1), out let arity) {
+            return arity
+        }
+        return 0
+    }
+
+    private func ComputeTypeParameters() -> ImmutableArray<TypeParameterSymbol> {
+        let declaredArity = GetMetadataArity()        // Non-generic or no params: trivial
+        if  declaredArity == 0 {
+            return ImmutableArray<TypeParameterSymbol>.Empty
+        }
+        let allParams = _typeInfo.GenericTypeParameters
+        if allParams.Length == 0 {
+            return ImmutableArray<TypeParameterSymbol>.Empty
+        }
+        // For nested generic type definitions, reflection gives you:
+        //   [outer generic params..., inner generic params...]
+        //
+        // So: inner *declared* parameters are the LAST `declaredArity` ones.
+        //
+        // Example:
+        //   class Outer<TOuter>
+        //   {
+            //       class Inner<TInner> { }
+            //   }
+            //
+            // typeof(Outer<,>.Inner<>).GenericTypeParameters:
+            //   [TOuter, TInner]
+            // Name "Inner`1" -> declaredArity = 1 -> take last 1 -> [TInner]
+            let start: int = Math.Max(0, allParams.Length - declaredArity)
+        let slice = allParams.AsSpan(start, declaredArity).ToArray()
+        let builder = ImmutableArray.CreateBuilder<TypeParameterSymbol>(slice.Length)
+        for tp in slice {
+            let paramSymbol = _reflectionTypeLoader.ResolveTypeParameter(tp, self)
+            builder.Add(paramSymbol)
+        }
+        return builder.ToImmutable()
+    }
+
+    val ConstructedFrom: TypeSymbol? => _constructedFrom
+
+    private func ResolveGenericOrigins() -> (constructedFrom: TypeSymbol, originalDefinition: TypeSymbol) {
+        let @self = (TypeSymbol)self
+        var constructedFrom = @self
+        var originalDefinition = @self
+        if !_typeInfo.IsGenericType {
+            return (constructedFrom, originalDefinition)
+        }
+        if _typeInfo.IsGenericTypeDefinition {
+            return (constructedFrom, originalDefinition)
+        }
+        let type = _typeInfo.AsType()
+        let definitionType = type.GetGenericTypeDefinition()
+        if ReferenceEquals(definitionType, type) {
+            return (constructedFrom, originalDefinition)
+        }
+        let resolved = _reflectionTypeLoader.ResolveType(definitionType)
+        if let definitionSymbol : NamedTypeSymbol = resolved {
+            constructedFrom = definitionSymbol
+            originalDefinition = definitionSymbol.OriginalDefinition ?? definitionSymbol
+        }
+        return (constructedFrom, originalDefinition)
+    }
+
+    val IsAbstract: bool => _typeInfo.IsAbstract
+
+    val IsClosed: bool => _typeInfo.IsSealed
+
+    val IsSealedHierarchy: bool {
+        get {
+            EnsureClosedHierarchyMetadata()
+            return _isSealedHierarchy.GetValueOrDefault()
+        }
+    }
+
+    val PermittedDirectSubtypes: ImmutableArray<NamedTypeSymbol> {
+        get {
+            EnsureClosedHierarchyMetadata()
+            return _permittedDirectSubtypes.GetValueOrDefault()
+        }
+    }
+
+    val IsRefLikeType: bool => _typeInfo.IsByRefLike
+
+    val IsReadOnly: bool => _typeInfo.CustomAttributes.Any(func(attribute) => attribute.AttributeType.FullName == "System.Runtime.CompilerServices.IsReadOnlyAttribute")
+
+    override val IsStatic: bool => TypeKind == TypeKind.Class && IsAbstract && IsClosed
+
+    val IsGenericType: bool => _typeInfo.IsGenericType
+
+    val IsUnboundGenericType: bool => _typeInfo.IsGenericTypeDefinition
+
+    val Interfaces: ImmutableArray<NamedTypeSymbol> {
+        get {
+            _interfaces ??= ComputeDirectInterfaces()
+            return _interfaces.Value
+        }
+    }
+
+    val AllInterfaces: ImmutableArray<NamedTypeSymbol> => {
+        _allInterfaces ??= ComputeAllInterfaces()
+        _allInterfaces.Value
+    }
+
+    private func ComputeDirectInterfaces() -> ImmutableArray<NamedTypeSymbol> {
+        let declared = _reflectionTypeLoader.ResolveInterfaces(_typeInfo)
+        if declared.IsDefaultOrEmpty {
+            return ImmutableArray<NamedTypeSymbol>.Empty
+        }
+        return declared
+    }
+
+    private func ComputeAllInterfaces() -> ImmutableArray<NamedTypeSymbol> {
+        let directInterfaces = Interfaces
+        let baseInterfaces = BaseType?.AllInterfaces ?? ImmutableArray<NamedTypeSymbol>.Empty
+        if directInterfaces.IsDefaultOrEmpty && baseInterfaces.IsDefaultOrEmpty {
+            return ImmutableArray<NamedTypeSymbol>.Empty
+        }
+        let seen = HashSet<Symbol>(SymbolEqualityComparer.Default) {
+            self
+        }
+        let builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
+        for interfaceType in directInterfaces {
+            AddInterface(interfaceType)
+        }
+        for inherited in baseInterfaces {
+            if seen.Add(inherited) {
+                builder.Add(inherited)
+            }
+        }
+        return builder.ToImmutable()
+        func AddInterface(interfaceType: NamedTypeSymbol) {
+            if !seen.Add(interfaceType) {
+                return
+            }
+            builder.Add(interfaceType)
+            let inheritedInterfaces = interfaceType.Interfaces
+            if inheritedInterfaces.IsDefaultOrEmpty {
+                return
+            }
+            for inherited in inheritedInterfaces {
+                AddInterface(inherited)
+            }
+        }
+    }
+
+    private static func IsDelegateType(typeInfo: System.Reflection.TypeInfo) -> bool {
+        try {
+            if typeInfo.FullName == typeof(MulticastDelegate).FullName || typeInfo.FullName == typeof(Delegate).FullName {
+                return true
+            }
+            if typeof(MulticastDelegate).IsAssignableFrom(typeInfo) {
+                return true
+            }
+            var baseType = typeInfo.BaseType
+            while let currentBase: Type = baseType {
+                if currentBase.FullName == typeof(MulticastDelegate).FullName {
+                    return true
+                }
+                baseType = currentBase.BaseType
+            }
+        } catch (Exception exception) when  IsIncompleteMetadataGraphException(exception) {
+        }
+        return false
+    }
+
+    private static func TryGetBaseTypeName(typeInfo: System.Reflection.TypeInfo) -> string? {
+        try {
+            return typeInfo.BaseType?.Name
+        } catch (Exception exception) when  IsIncompleteMetadataGraphException(exception) {
+            return null
+        }
+    }
+
+    private static func IsIncompleteMetadataGraphException(exception: Exception) -> bool => exception is ArgumentException or FileNotFoundException or TypeLoadException
+
+    val SpecialType: SpecialType => _reflectionTypeLoader.GetMetadataSpecialType(_typeInfo.AsType())
+
+    val BaseType: NamedTypeSymbol? => {
+        _baseType ??= ((if let reflectedBase: Type = _typeInfo.BaseType {
+            (NamedTypeSymbol?)_reflectionTypeLoader.ResolveType(reflectedBase)
+        } else {
+            null
+        }
+        ))
+        _baseType
+    }
+
+    val TypeKind: TypeKind {
+        get;
+    }
+
+    val OriginalDefinition: TypeSymbol? => _originalDefinition
+
+    private field _tupleElements: ImmutableArray<FieldSymbol>? = null
+
+    val UnderlyingTupleType: NamedTypeSymbol? => null
+
+    val TupleElements: ImmutableArray<FieldSymbol> {
+        get {
+            if !IsValueTupleSpecialType() {
+                return ImmutableArray<FieldSymbol>.Empty
+            }
+            if _tupleElements is not null {
+                return _tupleElements.Value
+            }
+            EnsureMembersLoaded()
+            _tupleElements = GetMembersSnapshot().OfType<FieldSymbol>().Where(func(@field) => @field.Name.StartsWith("Item", StringComparison.Ordinal)).OrderBy(func(@field) => @field.Name, StringComparer.Ordinal).ToImmutableArray()
+            return _tupleElements.Value
+        }
+    }
+
+    func GetMembers() -> ImmutableArray<Symbol> {
+        EnsureMembersLoaded()
+        return GetMembersSnapshot().ToImmutableArray()
+    }
+
+    func GetMembers(name: string) -> ImmutableArray<Symbol> {
+        EnsureMembersWithNameLoaded(name)
+        return GetMembersSnapshot().Where(func(x) => x.Name == name).ToImmutableArray()
+    }
+
+    func IsMemberDefined(name: string, out symbol: Symbol?) -> bool {
+        EnsureMembersLoaded()
+        symbol = GetMembersSnapshot().FirstOrDefault(func(m) => m.Name == name)
+        return symbol is not null
+    }
+
+    func LookupType(name: string) -> TypeSymbol? {
+        EnsureMembersLoaded()
+        return TypeLookupUtilities.SelectBestTypeByName(GetMembersSnapshot().OfType<TypeSymbol>().Where(func(type) => type.Name == name))
+    }
+
+    private func IsValueTupleSpecialType() -> bool {
+        return SpecialType is SpecialType.System_ValueTuple_T1 or SpecialType.System_ValueTuple_T2 or SpecialType.System_ValueTuple_T3 or SpecialType.System_ValueTuple_T4 or SpecialType.System_ValueTuple_T5 or SpecialType.System_ValueTuple_T6 or SpecialType.System_ValueTuple_T7
+    }
+
+    func SymbolMemberContainer.AddMember(member: Symbol) => AddMember(member)
+
+    internal func AddMember(member: Symbol) {
+        lock _membersGate {
+            _members.Add(member)
+        }
+    }
+
+    private func EnsureMembersLoaded() {
+        lock _membersGate {
+            if _membersLoaded {
+                return
+            }
+            _membersLoaded = true
+            for methodInfo in _typeInfo.DeclaredMethods {
+                if _memberNamesLoaded.Contains(GetSimpleMetadataMemberName(methodInfo.Name)) {
+                    continue
+                }
+                if methodInfo.IsSpecialName && methodInfo.Name != "<Extension>$" && !methodInfo.Name.StartsWith("op_", StringComparison.Ordinal) {
+                    continue
+                }
+                let name = methodInfo.Name
+                if name.StartsWith("get_") || name.StartsWith("set_") || name.StartsWith("add_") || name.StartsWith("remove_") {
+                    continue
+                }
+                PEMethodSymbol(_reflectionTypeLoader, methodInfo, self, [MetadataLocation(ContainingModule!)])
+            }
+            for propertyInfo in _typeInfo.DeclaredProperties {
+                if _memberNamesLoaded.Contains(GetSimpleMetadataMemberName(propertyInfo.Name)) {
+                    continue
+                }
+                let property = PEPropertySymbol(_reflectionTypeLoader, propertyInfo, self, [MetadataLocation(ContainingModule!)])
+                if propertyInfo.GetMethod is not null {
+                    property.GetMethod = PEMethodSymbol(_reflectionTypeLoader, propertyInfo.GetMethod!, self, self, [MetadataLocation(ContainingModule!)], associatedSymbol : property)
+                }
+                if propertyInfo.SetMethod is not null {
+                    property.SetMethod = PEMethodSymbol(_reflectionTypeLoader, propertyInfo.SetMethod!, self, self, [MetadataLocation(ContainingModule!)], associatedSymbol : property)
+                }
+            }
+            if ExtensionMemberFacts.HasStaticExtensionMembers(self) {
+                let props = ExtensionPropertyReflection.GroupByAccessorConvention(_typeInfo)
+                for prop in props {
+                    if _memberNamesLoaded.Contains(prop.Name) {
+                        continue
+                    }
+                    let property = SynthesizedExtensionPropertySymbol(self, [MetadataLocation(ContainingModule!)], [], name: prop.Name)
+                    if prop.GetMethod is not null {
+                        property.GetMethod = PEMethodSymbol(_reflectionTypeLoader, prop.GetMethod!, self, self, [MetadataLocation(ContainingModule!)], associatedSymbol : property)
+                    }
+                    if prop.SetMethod is not null {
+                        property.SetMethod = PEMethodSymbol(_reflectionTypeLoader, prop.SetMethod!, self, self, [MetadataLocation(ContainingModule!)], associatedSymbol : property)
+                    }
+                }
+            }
+            for eventInfo in _typeInfo.DeclaredEvents {
+                if _memberNamesLoaded.Contains(GetSimpleMetadataMemberName(eventInfo.Name)) {
+                    continue
+                }
+                let @event = PEEventSymbol(_reflectionTypeLoader, eventInfo, self, [MetadataLocation(ContainingModule!)])
+                if eventInfo.AddMethod is not null {
+                    @event.AddMethod = PEMethodSymbol(_reflectionTypeLoader, eventInfo.AddMethod!, self, self, [MetadataLocation(ContainingModule!)], associatedSymbol : @event)
+                }
+                if eventInfo.RemoveMethod is not null {
+                    @event.RemoveMethod = PEMethodSymbol(_reflectionTypeLoader, eventInfo.RemoveMethod!, self, self, [MetadataLocation(ContainingModule!)], associatedSymbol : @event)
+                }
+            }
+            for fieldInfo in _typeInfo.DeclaredFields {
+                if _memberNamesLoaded.Contains(GetSimpleMetadataMemberName(fieldInfo.Name)) {
+                    continue
+                }
+                if fieldInfo.IsSpecialName {
+                    continue
+                }
+                PEFieldSymbol(_reflectionTypeLoader, fieldInfo, self, [MetadataLocation(ContainingModule!)])
+            }
+            for constructorInfo in _typeInfo.DeclaredConstructors {
+                if _memberNamesLoaded.Contains(constructorInfo.Name) {
+                    continue
+                }
+                PEMethodSymbol(_reflectionTypeLoader, constructorInfo, self, [MetadataLocation(ContainingModule!)])
+            }
+            EnsureDefaultValueTypeConstructor()
+            for nestedTypeInfo in _typeInfo.DeclaredNestedTypes {
+                if _memberNamesLoaded.Contains(StripArity(nestedTypeInfo.Name)) {
+                    continue
+                }
+                // Always intern nested types via the module's Type-based cache to avoid creating duplicate symbols.
+                    // The module is responsible for placing nested types under the correct containing type.
+                    _ = PEContainingModule.GetType(nestedTypeInfo.AsType())
+            }
+        }
+    }
+
+    private func EnsureDefaultValueTypeConstructor() {
+        if _defaultValueTypeConstructor is not null || !IsValueType || _typeInfo.FullName == "System.Void" || _typeInfo.DeclaredConstructors.Any(func(constructor) => !constructor.IsStatic && constructor.GetParameters().Length == 0) {
+            return
+        }
+        _defaultValueTypeConstructor = SynthesizedDefaultValueTypeConstructorSymbol(self, _reflectionTypeLoader.Intrinsics)
+    }
+
+    private func EnsureMembersWithNameLoaded(name: string) {
+        if string.IsNullOrEmpty(name) {
+            EnsureMembersLoaded()
+            return
+        }
+        lock _membersGate {
+            if _membersLoaded || !_memberNamesLoaded.Add(name) {
+                return
+            }
+            for methodInfo in _typeInfo.DeclaredMethods {
+                if !string.Equals(GetSimpleMetadataMemberName(methodInfo.Name), name, StringComparison.Ordinal) {
+                    continue
+                }
+                if methodInfo.IsSpecialName && methodInfo.Name != "<Extension>$" && !methodInfo.Name.StartsWith("op_", StringComparison.Ordinal) {
+                    continue
+                }
+                if name.StartsWith("get_") || name.StartsWith("set_") || name.StartsWith("add_") || name.StartsWith("remove_") {
+                    continue
+                }
+                PEMethodSymbol(_reflectionTypeLoader, methodInfo, self, [MetadataLocation(ContainingModule!)])
+            }
+            for propertyInfo in _typeInfo.DeclaredProperties {
+                if !string.Equals(GetSimpleMetadataMemberName(propertyInfo.Name), name, StringComparison.Ordinal) {
+                    continue
+                }
+                let property = PEPropertySymbol(_reflectionTypeLoader, propertyInfo, self, [MetadataLocation(ContainingModule!)])
+                if propertyInfo.GetMethod is not null {
+                    property.GetMethod = PEMethodSymbol(_reflectionTypeLoader, propertyInfo.GetMethod!, self, self, [MetadataLocation(ContainingModule!)], associatedSymbol : property)
+                }
+                if propertyInfo.SetMethod is not null {
+                    property.SetMethod = PEMethodSymbol(_reflectionTypeLoader, propertyInfo.SetMethod!, self, self, [MetadataLocation(ContainingModule!)], associatedSymbol : property)
+                }
+            }
+            if ExtensionMemberFacts.HasStaticExtensionMembers(self) {
+                for prop in ExtensionPropertyReflection.GroupByAccessorConvention(_typeInfo) {
+                    if !string.Equals(prop.Name, name, StringComparison.Ordinal) {
+                        continue
+                    }
+                    let property = SynthesizedExtensionPropertySymbol(self, [MetadataLocation(ContainingModule!)], [], name: prop.Name)
+                    if prop.GetMethod is not null {
+                        property.GetMethod = PEMethodSymbol(_reflectionTypeLoader, prop.GetMethod!, self, self, [MetadataLocation(ContainingModule!)], associatedSymbol : property)
+                    }
+                    if prop.SetMethod is not null {
+                        property.SetMethod = PEMethodSymbol(_reflectionTypeLoader, prop.SetMethod!, self, self, [MetadataLocation(ContainingModule!)], associatedSymbol : property)
+                    }
+                }
+            }
+            for eventInfo in _typeInfo.DeclaredEvents {
+                if !string.Equals(GetSimpleMetadataMemberName(eventInfo.Name), name, StringComparison.Ordinal) {
+                    continue
+                }
+                let @event = PEEventSymbol(_reflectionTypeLoader, eventInfo, self, [MetadataLocation(ContainingModule!)])
+                if eventInfo.AddMethod is not null {
+                    @event.AddMethod = PEMethodSymbol(_reflectionTypeLoader, eventInfo.AddMethod!, self, self, [MetadataLocation(ContainingModule!)], associatedSymbol : @event)
+                }
+                if eventInfo.RemoveMethod is not null {
+                    @event.RemoveMethod = PEMethodSymbol(_reflectionTypeLoader, eventInfo.RemoveMethod!, self, self, [MetadataLocation(ContainingModule!)], associatedSymbol : @event)
+                }
+            }
+            for fieldInfo in _typeInfo.DeclaredFields {
+                if fieldInfo.IsSpecialName || !string.Equals(GetSimpleMetadataMemberName(fieldInfo.Name), name, StringComparison.Ordinal) {
+                    continue
+                }
+                PEFieldSymbol(_reflectionTypeLoader, fieldInfo, self, [MetadataLocation(ContainingModule!)])
+            }
+            if name is ".ctor" or ".cctor" {
+                for constructorInfo in _typeInfo.DeclaredConstructors {
+                    if !string.Equals(constructorInfo.Name, name, StringComparison.Ordinal) {
+                        continue
+                    }
+                    PEMethodSymbol(_reflectionTypeLoader, constructorInfo, self, [MetadataLocation(ContainingModule!)])
+                }
+            }
+            if name == ".ctor" {
+                EnsureDefaultValueTypeConstructor()
+            }
+            for nestedTypeInfo in _typeInfo.DeclaredNestedTypes {
+                if !string.Equals(StripArity(nestedTypeInfo.Name), name, StringComparison.Ordinal) {
+                    continue
+                }
+                _ = PEContainingModule.GetType(nestedTypeInfo.AsType())
+            }
+        }
+    }
+
+    private func GetDeclaredMethodsSafe() -> IEnumerable<MethodInfo> {
+        try {
+            return _typeInfo.DeclaredMethods
+        } catch (ArgumentException) {
+            return []
+        }
+    }
+
+    private func GetDeclaredPropertiesSafe() -> IEnumerable<PropertyInfo> {
+        try {
+            return _typeInfo.DeclaredProperties
+        } catch (ArgumentException) {
+            return []
+        }
+    }
+
+    private func GetDeclaredNestedTypesSafe() -> IEnumerable<System.Reflection.TypeInfo> {
+        try {
+            return _typeInfo.DeclaredNestedTypes
+        } catch (ArgumentException) {
+            return []
+        }
+    }
+
+    private static func GetCustomAttributesSafe(member: MemberInfo) -> IEnumerable<CustomAttributeData> {
+        try {
+            return member.GetCustomAttributesData()
+        } catch (ArgumentException) {
+            return []
+        }
+    }
+
+    private static func GetSimpleMetadataMemberName(metadataName: string) -> string {
+        if metadataName is ".ctor" or ".cctor" {
+            return metadataName
+        }
+        let separator = metadataName.LastIndexOf('.')
+        return (if separator >= 0 {
+            metadataName[(separator + 1)..]
+        } else {
+            metadataName
+        }
+        )
+    }
+
+    private static func HasExtensionAttribute(attributes: IEnumerable<CustomAttributeData>) -> bool {
+        for attribute in attributes {
+            if GetAttributeTypeName(attribute) == typeof(System.Runtime.CompilerServices.ExtensionAttribute).FullName {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func HasExtensionMarkerName(attributes: IEnumerable<CustomAttributeData>) -> bool {
+        return TryGetExtensionMarkerName(attributes, out _)
+    }
+
+    private static func TryGetExtensionMarkerName(attributes: IEnumerable<CustomAttributeData>, out markerName: string) -> bool {
+        markerName = string.Empty
+        for attribute in attributes {
+            if GetAttributeTypeName(attribute) != "System.Runtime.CompilerServices.ExtensionMarkerNameAttribute" {
+                continue
+            }
+            if attribute.ConstructorArguments is [{ Value: string name }] {
+                markerName = name
+            }
+            return true
+        }
+        return false
+    }
+
+    private func GetMembersSnapshot() -> List<Symbol> {
+        lock _membersGate {
+            return _members.ToList()
+        }
+    }
+
+    func GetTypeInfo() -> System.Reflection.TypeInfo => _typeInfo
+
+    func Construct(params typeArguments: TypeSymbol[]) -> TypeSymbol {
+        if typeArguments.Length != Arity {
+            throw ArgumentException("Type '${Name}' expects ${Arity} type arguments, but got ${typeArguments . Length}.")
+        }
+        return ConstructedNamedTypeSymbol(self, typeArguments.ToImmutableArray())
+    }
+
+    override func Complete() {
+        IsCompleted = true
+    }
+
+    private static func BuildMetadataName(type: Type) -> string {
+        if type.DeclaringType is { } declaringType {
+            return"${BuildMetadataName ( declaringType )}+${type . Name}"
+        }
+        return type.FullName ?? type.Name
+    }
+}

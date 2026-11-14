@@ -22,6 +22,13 @@ mechanically to every conditional or pattern.
 
 ## Performance candidates to profile
 
+- `PENamedTypeSymbol` attribute queries: several lazy feature checks enumerate
+  type metadata separately. Measure repeated attribute reads before sharing a
+  per-symbol snapshot or index. Preserve deferred enumeration, metadata-load
+  failures/retries, ordinal name matching and collectible load-context lifetime;
+  the shared contracts currently prove that separate enumeration reads metadata
+  again. Avoid eager constructor work or silently changing that failure boundary.
+
 - `UnionFieldUtilities.TryGetPayloadField`: a failed case-specific lookup scans
   members again for the first payload field and normalizes names again. Consider
   retaining the first fallback in one scan. Preserve case-specific precedence,

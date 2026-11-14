@@ -1,0 +1,121 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Reflection.*
+import System.IO.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Runtime.CompilerServices.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Documentation.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Syntax.*
+import System.Threading.*
+
+internal class PEUnionCaseSymbol : PENamedTypeSymbol, UnionCaseTypeSymbol {
+    internal override val DocumentationMemberId: string => DocumentationCommentIdBuilder.GetTypeMemberId(self)
+
+    internal override val DocumentationFallbackMemberId: (() -> string?)? => func() => DocumentationCommentIdBuilder.GetTypeMemberId(GetTypeInfo().AsType())
+
+    private field _union: UnionSymbol? = null
+
+    private readonly field _inferredUnion: UnionSymbol?
+
+    private field _logicalCaseName: string? = null
+
+    private field _constructorParameters: ImmutableArray<ParameterSymbol>? = null
+
+    private field _ordinal: int? = null
+
+    private readonly field _metadataContainingType: NamedTypeSymbol
+
+    init(
+        reflectionTypeLoader: ReflectionNamedTypeProvider,
+        typeInfo: System.Reflection.TypeInfo,
+        semanticUnion: UnionSymbol,
+        metadataContainingType: NamedTypeSymbol,
+        containingNamespace: NamespaceSymbol?,
+        locations: Location[],
+        inferredUnion: UnionSymbol?
+    ) : base(reflectionTypeLoader, typeInfo, semanticUnion, (NamedTypeSymbol)semanticUnion, containingNamespace, locations, addAsMember: false) {
+        _inferredUnion = inferredUnion
+        _metadataContainingType = metadataContainingType
+    }
+
+    override val Name: string => {
+        _logicalCaseName ??= ComputeLogicalCaseName()
+        _logicalCaseName!
+    }
+
+    val Union: UnionSymbol {
+        get {
+            if _union is not null {
+                return _union!
+            }
+            if let containingUnion: UnionSymbol = ContainingType {
+                _union = containingUnion
+                return _union!
+            }
+            if _inferredUnion is not null {
+                _union = _inferredUnion
+                return _union!
+            }
+            throw InvalidOperationException("Could not resolve discriminated union for '${Name}'.")
+        }
+    }
+
+    val MetadataContainingType: NamedTypeSymbol => _metadataContainingType
+
+    val ConstructorParameters: ImmutableArray<ParameterSymbol> {
+        get {
+            if _constructorParameters is not null {
+                return _constructorParameters.Value
+            }
+            let constructor = GetMembers().OfType<MethodSymbol>().FirstOrDefault(func(m) => m.Name == ".ctor")
+            _constructorParameters = constructor?.Parameters ?? ImmutableArray<ParameterSymbol>.Empty
+            return _constructorParameters.Value
+        }
+    }
+
+    val Ordinal: int {
+        get {
+            if _ordinal is not null {
+                return _ordinal.Value
+            }
+            let cases = Union.Variants
+            let index = cases.IndexOf(self, SymbolEqualityComparer.Default)
+            _ordinal = (if index >= 0 {
+                index
+            } else {
+                0
+            }
+            )
+            return _ordinal.Value
+        }
+    }
+
+    private func ComputeLogicalCaseName() -> string {
+        let rawName = base.Name
+        let @union: UnionSymbol = TryGetKnownUnion() else {
+            return rawName
+        }
+        _ = UnionFacts.TryGetLogicalCaseNameFromMetadata(@union.Name, rawName, out let logicalCaseName)
+        return logicalCaseName
+    }
+
+    private func TryGetKnownUnion() -> UnionSymbol? {
+        if _union is not null {
+            return _union!
+        }
+        if let containingUnion: UnionSymbol = ContainingType {
+            return containingUnion
+        }
+        if _inferredUnion is not null {
+            return _inferredUnion
+        }
+        return null
+    }
+}

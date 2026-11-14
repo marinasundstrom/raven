@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port imported named types, arrays, union cases and companions to Raven behind
+  reflection provider contracts. Preserve lazy resolution and share extension
+  classification and safe attribute retrieval with the C# bootstrap compiler.
+
 - Support existing fields, properties and indexers in deconstruction assignments,
   preserving ordinary write restrictions and receiver/index, conversion and store
   ordering. Update both C# and Raven parsers.

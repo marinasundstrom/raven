@@ -1,0 +1,100 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Reflection.*
+import System.IO.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Runtime.CompilerServices.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Documentation.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Syntax.*
+import System.Threading.*
+
+internal partial open class PENamedTypeSymbol {
+    val IArrayTypeProvider.AreInterfacesComplete: bool => _reflectionTypeLoader.AreArrayInterfacesComplete
+
+    func IArrayTypeProvider.GetMembers(array: ArrayTypeSymbol) -> ImmutableArray<Symbol> {
+        let members = GetMembers()
+        if array.Rank != 1 || _reflectionTypeLoader.RuntimeIterationContract?.ArrayShapeTypeName is null {
+            return members
+        }
+        // Interface members keep their interface owner so calls use normal dispatch.
+        var projected = ((IArrayTypeProvider)self).GetAdditionalInterfaces(array).SelectMany(func(i) => i.GetMembers()).Where(func(m) => !m.IsStatic).ToImmutableArray()
+        let contract = _reflectionTypeLoader.RuntimeIterationContract!
+        let shape = _reflectionTypeLoader.GetTypeByMetadataName(contract.ArrayShapeTypeName!)
+        if shape is NamedTypeSymbol { TypeKind: TypeKind.Class, Arity: 1 } resolvedShape && resolvedShape.ContainingAssembly?.Name == contract.AssemblyName && resolvedShape.Construct(array.ElementType) is NamedTypeSymbol constructedShape {
+            // Retain the metadata owner for real target members. A vector's storage and
+            // signatures stay arrays; member references name the configured generic shape.
+            projected = projected.AddRange(constructedShape.GetMembers().Where(func(m) => m is MethodSymbol or PropertySymbol && m.DeclaredAccessibility == Accessibility.Public && m is not MethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor } && !projected.Any(func(existing) => existing.Name == m.Name)))
+        }
+        return projected.AddRange(members.Where(func(m) => !projected.Any(func(p) => p.Name == m.Name)))
+    }
+
+    func IArrayTypeProvider.GetAdditionalInterfaces(array: ArrayTypeSymbol) -> ImmutableArray<NamedTypeSymbol> {
+        if array.Rank != 1 {
+            return ImmutableArray<NamedTypeSymbol>.Empty
+        }
+        let builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>()        // A target can describe its vector interfaces on a regular generic class.
+        // Explicit but invalid metadata must not invent host-runtime interfaces.
+        if  _reflectionTypeLoader.RuntimeIterationContract is { ArrayShapeTypeName: not null } shapeContract {
+            let shape = _reflectionTypeLoader.GetTypeByMetadataName(shapeContract.ArrayShapeTypeName!)
+            if shape is NamedTypeSymbol { TypeKind: TypeKind.Class, Arity: 1 } resolvedShape && resolvedShape.ContainingAssembly?.Name == shapeContract.AssemblyName && resolvedShape.Construct(array.ElementType) is NamedTypeSymbol constructedShape {
+                for implemented in constructedShape.AllInterfaces {
+                    AddUniqueArrayInterface(builder, implemented)
+                }
+            }
+            return builder.ToImmutable()
+        }
+        if _reflectionTypeLoader.RuntimeIterationContract is { ArraysImplementIterable: true } contract {
+            let definition = _reflectionTypeLoader.GetTypeByMetadataName(contract.IterableTypeName)
+            if definition is NamedTypeSymbol { TypeKind: TypeKind.Interface, Arity: 1 } resolvedDefinition && resolvedDefinition.ContainingAssembly?.Name == contract.AssemblyName && resolvedDefinition.Construct(array.ElementType) is NamedTypeSymbol constructed {
+                AddUniqueArrayInterface(builder, constructed)
+            }
+            return builder.ToImmutable()
+        }
+        AddConstructedArrayInterface(array, builder, "System.Collections.Generic.IEnumerable`1")
+        AddConstructedArrayInterface(array, builder, "System.Collections.Generic.ICollection`1")
+        AddConstructedArrayInterface(array, builder, "System.Collections.Generic.IList`1")
+        AddConstructedArrayInterface(array, builder, "System.Collections.Generic.IReadOnlyCollection`1")
+        AddConstructedArrayInterface(array, builder, "System.Collections.Generic.IReadOnlyList`1")
+        return builder.ToImmutable()
+    }
+
+    private func AddConstructedArrayInterface(
+        array: ArrayTypeSymbol,
+        builder: ImmutableArray<NamedTypeSymbol>.Builder,
+        metadataName: string
+    ) {
+        if TryResolveArrayInterface(array, metadataName) is not NamedTypeSymbol definition {
+            return
+        }
+        if !definition.IsGenericType || definition.Arity != 1 {
+            return
+        }
+        if definition.Construct(array.ElementType) is not NamedTypeSymbol constructed {
+            return
+        }
+        AddUniqueArrayInterface(builder, constructed)
+    }
+
+    private static func TryResolveArrayInterface(array: ArrayTypeSymbol, metadataName: string) -> NamedTypeSymbol? {
+        if let resolved: NamedTypeSymbol = array.BaseType?.ContainingAssembly?.GetTypeByMetadataName(metadataName) {
+            return resolved
+        }
+        return array.ContainingAssembly?.GetTypeByMetadataName(metadataName)
+    }
+
+    private static func AddUniqueArrayInterface(builder: ImmutableArray<NamedTypeSymbol>.Builder, symbol: NamedTypeSymbol) {
+        for existing in builder {
+            if SymbolEqualityComparer.Default.Equals(existing, symbol) {
+                return
+            }
+        }
+        builder.Add(symbol)
+    }
+}

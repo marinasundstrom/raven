@@ -236,30 +236,8 @@ internal partial class PENamedTypeSymbol : PESymbol, NamedTypeSymbol, ICliRuntim
 
     internal static IEnumerable<CustomAttributeData> GetCustomAttributesSafe(System.Reflection.TypeInfo typeInfo)
     {
-        IList<CustomAttributeData> attributes;
-        try
-        {
-            attributes = typeInfo.GetCustomAttributesData();
-        }
-        catch (ArgumentException)
-        {
-            yield break;
-        }
-
-        foreach (var attribute in attributes)
-        {
-            CustomAttributeData? safeAttribute;
-            try
-            {
-                safeAttribute = attribute;
-            }
-            catch (ArgumentException)
-            {
-                continue;
-            }
-
-            yield return safeAttribute;
-        }
+        foreach (var attribute in GetCustomAttributesSafe((MemberInfo)typeInfo))
+            yield return attribute;
     }
 
     internal static string? GetAttributeTypeName(CustomAttributeData attribute)
@@ -1043,7 +1021,7 @@ internal partial class PENamedTypeSymbol : PESymbol, NamedTypeSymbol, ICliRuntim
                 }
             }
 
-            if (this.HasStaticExtensionMembers)
+            if (ExtensionMemberFacts.HasStaticExtensionMembers(this))
             {
                 var props = ExtensionPropertyReflection.GroupByAccessorConvention(_typeInfo);
 
@@ -1241,7 +1219,7 @@ internal partial class PENamedTypeSymbol : PESymbol, NamedTypeSymbol, ICliRuntim
                 }
             }
 
-            if (this.HasStaticExtensionMembers)
+            if (ExtensionMemberFacts.HasStaticExtensionMembers(this))
             {
                 foreach (var prop in ExtensionPropertyReflection.GroupByAccessorConvention(_typeInfo))
                 {
@@ -1388,34 +1366,16 @@ internal partial class PENamedTypeSymbol : PESymbol, NamedTypeSymbol, ICliRuntim
         }
     }
 
-    private static IEnumerable<CustomAttributeData> GetCustomAttributesSafe(MethodInfo methodInfo)
+    private static IEnumerable<CustomAttributeData> GetCustomAttributesSafe(MemberInfo member)
     {
-        IList<CustomAttributeData> attributes;
         try
         {
-            attributes = methodInfo.GetCustomAttributesData();
+            return member.GetCustomAttributesData();
         }
         catch (ArgumentException)
         {
             return [];
         }
-
-        return attributes;
-    }
-
-    private static IEnumerable<CustomAttributeData> GetCustomAttributesSafe(PropertyInfo propertyInfo)
-    {
-        IList<CustomAttributeData> attributes;
-        try
-        {
-            attributes = propertyInfo.GetCustomAttributesData();
-        }
-        catch (ArgumentException)
-        {
-            return [];
-        }
-
-        return attributes;
     }
 
     private static string GetSimpleMetadataMemberName(string metadataName)

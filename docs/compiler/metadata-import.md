@@ -1,5 +1,21 @@
 # Explicit-only metadata import
 
+## Named types, arrays and unions
+
+The C# and Raven named-type importers share ReflectionNamedTypeProvider ownership
+of runtime classification, generic-parameter/interface resolution, and array policy.
+The port includes the array, extension-receiver and closed-hierarchy partials plus
+array, union, union-case and union-companion symbols. Keep signature/member loading
+lazy and retain symbol identity across repeated named lookup. Union cases retain
+separate semantic union and physical metadata owners, including legacy case names.
+
+ExtensionMemberFacts shares static-extension classification with the public C#
+extension-property facade. Receiver discovery precedes member-level fallback; a
+known receiver does not force the latter. Attribute retrieval shares one MemberInfo
+helper in both sources, retaining ArgumentException recovery and deferred type
+attribute enumeration. Other exceptions propagate. These are ownership/local
+cleanup changes, not new target policy or native neoCLR runtime validation.
+
 ## PE symbol host contracts
 
 The reflection symbol base uses ReflectionAssemblySymbol for assembly location

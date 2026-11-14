@@ -1,0 +1,54 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Reflection.*
+import System.IO.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.*
+import System.Runtime.CompilerServices.*
+import System.Linq.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Documentation.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Syntax.*
+import System.Threading.*
+
+internal partial open class PEArrayTypeSymbol : PENamedTypeSymbol, ArrayTypeSymbol {
+    private field _elementType: TypeSymbol? = null
+
+    init(
+        reflectionTypeLoader: ReflectionNamedTypeProvider,
+        typeInfo: System.Reflection.TypeInfo,
+        containingSymbol : Symbol,
+        containingType: NamedTypeSymbol?,
+        containingNamespace: NamespaceSymbol?,
+        locations: Location[],
+        rank: int = 1
+    ) : base(reflectionTypeLoader, typeInfo, containingSymbol, containingType, containingNamespace, locations, addAsMember: false) {
+    }
+
+    override val Kind: SymbolKind => SymbolKind.Type
+
+    val ElementType: TypeSymbol {
+        get {
+            if _elementType is not null {
+                return _elementType!
+            }
+            let runtimeElementType = _typeInfo.GetElementType() ?? throw InvalidOperationException("Array type '${_typeInfo}' has no element type.")
+            _elementType = PEContainingModule.GetType(runtimeElementType) ?? throw InvalidOperationException("Could not resolve element type '${runtimeElementType}' for array type '${_typeInfo}'.")
+            return _elementType!
+        }
+    }
+
+    val Rank: int => _typeInfo.GetArrayRank()
+
+    val IsFixedArray: bool => false
+
+    val FixedLength: int? => null
+
+    override func ToString() -> string {
+        return Name
+    }
+}
