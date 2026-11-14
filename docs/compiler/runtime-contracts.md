@@ -1,5 +1,16 @@
 # Runtime Contracts
 
+## Synthesized type services (2026-11-14)
+
+Default value constructors, namespace-member containers and synthesized delegate
+carriers consume IntrinsicTypeServices in C# and Raven. Default constructor Unit
+lookup remains lazy; delegates retain their canonical MulticastDelegate/Object/
+IntPtr/Void types. Namespace containers receive UsesNativeMemberIdentity explicitly
+from Compilation. Documentation IDs use that immutable policy fact, retaining the
+.NET carrier and neoCLR namespace-member spelling without storing Compilation on
+the symbol. Shared contracts and target-classified documentation tests execute on
+the .NET host; native runtime execution is not claimed.
+
 ## Constructor initialization order (2026-11-14)
 
 FieldInitializationPlan owns the class-before-base initialization policy used by

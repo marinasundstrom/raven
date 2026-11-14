@@ -10,7 +10,7 @@ internal sealed class SynthesizedDelegateTypeSymbol : SourceNamedTypeSymbol, ISy
     private static readonly SyntaxReference[] s_emptySyntax = Array.Empty<SyntaxReference>();
 
     public SynthesizedDelegateTypeSymbol(
-        Compilation compilation,
+        IntrinsicTypeServices services,
         string name,
         ImmutableArray<TypeSymbol> parameterTypes,
         ImmutableArray<RefKind> refKinds,
@@ -18,7 +18,7 @@ internal sealed class SynthesizedDelegateTypeSymbol : SourceNamedTypeSymbol, ISy
         SourceNamespaceSymbol containingNamespace)
         : base(
             name,
-            (NamedTypeSymbol)compilation.GetSpecialType(SpecialType.System_MulticastDelegate),
+            services.GetSpecialType(SpecialType.System_MulticastDelegate),
             TypeKind.Delegate,
             containingNamespace,
             null,
@@ -31,7 +31,7 @@ internal sealed class SynthesizedDelegateTypeSymbol : SourceNamedTypeSymbol, ISy
         ParameterTypes = parameterTypes;
         ParameterRefKinds = refKinds;
 
-        Constructor = CreateConstructor(compilation, containingNamespace);
+        Constructor = CreateConstructor(services, containingNamespace);
         InvokeMethod = CreateInvokeMethod(returnType, containingNamespace, parameterTypes, refKinds);
     }
 
@@ -49,11 +49,11 @@ internal sealed class SynthesizedDelegateTypeSymbol : SourceNamedTypeSymbol, ISy
 
     public override bool IsImplicitlyDeclared => true;
 
-    private SourceMethodSymbol CreateConstructor(Compilation compilation, SourceNamespaceSymbol containingNamespace)
+    private SourceMethodSymbol CreateConstructor(IntrinsicTypeServices services, SourceNamespaceSymbol containingNamespace)
     {
         var constructor = new SourceMethodSymbol(
             ".ctor",
-            compilation.GetSpecialType(SpecialType.System_Void),
+            services.GetSpecialType(SpecialType.System_Void),
             ImmutableArray<SourceParameterSymbol>.Empty,
             this,
             this,
@@ -68,7 +68,7 @@ internal sealed class SynthesizedDelegateTypeSymbol : SourceNamedTypeSymbol, ISy
         {
             new SourceParameterSymbol(
                 "target",
-                compilation.GetSpecialType(SpecialType.System_Object),
+                services.GetSpecialType(SpecialType.System_Object),
                 constructor,
                 this,
                 containingNamespace,
@@ -76,7 +76,7 @@ internal sealed class SynthesizedDelegateTypeSymbol : SourceNamedTypeSymbol, ISy
                 s_emptySyntax),
             new SourceParameterSymbol(
                 "method",
-                compilation.GetSpecialType(SpecialType.System_IntPtr),
+                services.GetSpecialType(SpecialType.System_IntPtr),
                 constructor,
                 this,
                 containingNamespace,

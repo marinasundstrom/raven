@@ -3,22 +3,15 @@ using System.Collections.Immutable;
 namespace Raven.CodeAnalysis.Symbols;
 
 /// <summary>The zero-initializing constructor of a value type without a declared parameterless constructor.</summary>
-internal sealed class SynthesizedDefaultValueTypeConstructorSymbol : SymbolBase, MethodSymbol
+internal sealed class SynthesizedDefaultValueTypeConstructorSymbol(NamedTypeSymbol type, IntrinsicTypeServices services)
+    : SymbolBase(SymbolKind.Method, ".ctor", type, type, type.ContainingNamespace,
+        type.Locations.ToArray(), [], Accessibility.Public), MethodSymbol
 {
-    private readonly Compilation _compilation;
-
-    internal SynthesizedDefaultValueTypeConstructorSymbol(NamedTypeSymbol type, Compilation compilation)
-        : base(SymbolKind.Method, ".ctor", type, type, type.ContainingNamespace,
-            type.Locations.ToArray(), [], Accessibility.Public)
-    {
-        _compilation = compilation;
-    }
-
     public override AssemblySymbol? ContainingAssembly => ContainingType?.ContainingAssembly;
     public override ModuleSymbol? ContainingModule => ContainingType?.ContainingModule;
     public override bool IsImplicitlyDeclared => true;
     public MethodKind MethodKind => MethodKind.Constructor;
-    public TypeSymbol ReturnType => _compilation.GetSpecialType(SpecialType.System_Unit);
+    public TypeSymbol ReturnType => services.GetSpecialType(SpecialType.System_Unit);
     public ImmutableArray<ParameterSymbol> Parameters => [];
     public MethodSymbol? OriginalDefinition => this;
     public bool IsAbstract => false;

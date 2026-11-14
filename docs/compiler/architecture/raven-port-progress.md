@@ -11,6 +11,40 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Synthesized default constructor, namespace container and delegate
+
+Port SynthesizedDefaultValueTypeConstructorSymbol,
+SynthesizedNamespaceMembersClassSymbol and SynthesizedDelegateTypeSymbol using
+IntrinsicTypeServices for canonical type lookup. Default value constructors retain
+lazy Unit resolution, identity, empty generic/parameter shape and method-visitor
+dispatch. Default constructors and namespace containers use primary constructors
+in both source versions. Delegate construction preserves MulticastDelegate ancestry,
+constructor target/method parameters, Invoke signature and parameter ownership.
+
+Namespace containers no longer store Compilation. Compilation supplies the existing
+native-member documentation identity policy as an explicit construction flag; the
+documentation ID builder reads that fact rather than reaching through the symbol
+into compilation options. .NET carrier identity and neoCLR module member IDs are
+unchanged. The redundant GetAttributes forwarding override is removed in both
+versions; inherited source attribute behavior remains in place.
+
+Validation: 139 focused baseline tests plus 18 documentation-ID baseline cases;
+both compiler builds; 3,576 C# parity tests; seven shared contracts against emitted
+Raven; 164 focused default-constructor, delegate, namespace and documentation tests.
+Artifacts: `artifacts/compiler-port/synthesized-types`, using the completed
+513d0c0ae dependency seed. No generator model change, RavenDoc generation or native
+runtime execution. Next: remaining synthesized macro and scripting symbols, then
+the metadata-loading dependencies required by the unported PE symbol hierarchy.
+
+## Integrated snapshot 51bc30e4e completed
+
+The immutable snapshot completed its required build, 3,505 C# parity cases, full
+Raven compilation (1h51m28s, no errors), and 3,569 Raven parity cases. Logs and the
+exact revision are under `artifacts/compiler-port/integration-51bc30e4e`.
+This proves the integrated source set at that revision, not the newer constructor
+ordering correction or subsequent symbol slices. The next immutable integration
+must rebuild those dependencies to pick up the constructor-order fix.
+
 ## Synthesized entry-point symbols
 
 Port SynthesizedProgramClassSymbol, SynthesizedMainMethodSymbol,
@@ -33,8 +67,8 @@ constructor/entry-point tests after the separately committed initialization-orde
 fix. Evidence: `artifacts/compiler-port/entry-symbols`. The component uses the
 completed 513d0c0ae Raven dependency seed; its existing constructor bodies still
 predate the initialization-order correction and require full recompilation.
-Integration 51bc30e4e remains running on its immutable earlier snapshot and does
-not include these changes. Modern .NET execution and target startup selection on
+Integration 51bc30e4e subsequently completed successfully, but its immutable
+earlier snapshot does not include these changes. Modern .NET execution and target startup selection on
 the host only; no native execution or RavenDoc generation. Next: remaining small
 synthesized nominal/default-constructor symbols before their larger consumers.
 

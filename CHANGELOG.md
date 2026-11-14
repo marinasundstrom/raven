@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port synthesized default value constructors, namespace-member containers and
+  delegate types to Raven using intrinsic type services. Preserve lazy Unit lookup,
+  delegate signatures and target-specific documentation identities; namespace
+  containers now carry the identity policy explicitly instead of Compilation.
+
 - Port synthesized Program, Main, MainAsync and entry-point bridge symbols to Raven
   through EntryPointServices. Correct the implicit Program symbol to expose the
   consistent static-class shape (static, abstract and closed) in both compilers.

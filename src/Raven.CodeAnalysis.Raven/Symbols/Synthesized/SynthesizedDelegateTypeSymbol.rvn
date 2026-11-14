@@ -1,0 +1,68 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+internal class SynthesizedDelegateTypeSymbol : SourceNamedTypeSymbol, ISynthesizedDelegateSignature {
+    private static readonly field s_emptyLocations: Location[] = Array.Empty<Location>()
+
+    private static readonly field s_emptySyntax: SyntaxReference[] = Array.Empty<SyntaxReference>()
+
+    init(services: IntrinsicTypeServices, name: string,
+        parameterTypes: ImmutableArray<TypeSymbol>, refKinds: ImmutableArray<RefKind>,
+        returnType: TypeSymbol, containingNamespace: SourceNamespaceSymbol)
+        : base(name, services.GetSpecialType(SpecialType.System_MulticastDelegate), TypeKind.Delegate,
+            containingNamespace, null, containingNamespace, s_emptyLocations, s_emptySyntax, isSealed: true) {
+        ReturnType = returnType
+        ParameterTypes = parameterTypes
+        ParameterRefKinds = refKinds
+        Constructor = CreateConstructor(services, containingNamespace)
+        InvokeMethod = CreateInvokeMethod(returnType, containingNamespace, parameterTypes, refKinds)
+    }
+
+    val Constructor: SourceMethodSymbol { get; }
+
+    val InvokeMethod: SourceMethodSymbol { get; }
+
+    val ReturnType: TypeSymbol { get; }
+
+    val ParameterTypes: ImmutableArray<TypeSymbol> { get; }
+
+    val ParameterRefKinds: ImmutableArray<RefKind> { get; }
+
+    override val DeclaredAccessibility: Accessibility => Accessibility.Internal
+
+    override val IsImplicitlyDeclared: bool => true
+
+    private func CreateConstructor(services: IntrinsicTypeServices, containingNamespace: SourceNamespaceSymbol) -> SourceMethodSymbol {
+        let constructor = SourceMethodSymbol(".ctor", services.GetSpecialType(SpecialType.System_Void), ImmutableArray<SourceParameterSymbol>.Empty,
+            self, self, containingNamespace, s_emptyLocations, s_emptySyntax, isStatic: false, methodKind: MethodKind.Constructor, declaredAccessibility: Accessibility.Public)
+        let parameters = List<SourceParameterSymbol>() {
+            SourceParameterSymbol("target", services.GetSpecialType(SpecialType.System_Object), constructor,
+                self, containingNamespace, s_emptyLocations, s_emptySyntax),
+            SourceParameterSymbol("method", services.GetSpecialType(SpecialType.System_IntPtr), constructor,
+                self, containingNamespace, s_emptyLocations, s_emptySyntax)
+        }
+        constructor.SetParameters(parameters)
+        return constructor
+    }
+
+    private func CreateInvokeMethod(returnType: TypeSymbol, containingNamespace: SourceNamespaceSymbol,
+        parameterTypes: ImmutableArray<TypeSymbol>, refKinds: ImmutableArray<RefKind>) -> SourceMethodSymbol {
+        let invoke = SourceMethodSymbol("Invoke", returnType, ImmutableArray<SourceParameterSymbol>.Empty,
+            self, self, containingNamespace, s_emptyLocations, s_emptySyntax, isStatic: false, methodKind: MethodKind.Ordinary, isVirtual: true, declaredAccessibility: Accessibility.Public)
+        if !parameterTypes.IsDefaultOrEmpty {
+            let parameters = List<SourceParameterSymbol>(parameterTypes.Length)
+            for i in 0..parameterTypes.Length {
+                parameters.Add(SourceParameterSymbol("arg${i}", parameterTypes[i], invoke, self, containingNamespace, s_emptyLocations, s_emptySyntax, (if refKinds.IsDefaultOrEmpty {
+                    RefKind.None
+                } else {
+                    refKinds[i]
+                })))
+            }
+            invoke.SetParameters(parameters)
+        }
+        return invoke
+    }
+}

@@ -177,7 +177,7 @@ internal static class DocumentationCommentIdBuilder
         if (member.ContainingType is null ||
             member.ContainingType is SynthesizedNamespaceMembersClassSymbol
             {
-                Compilation.Options.TargetPlatform: TargetPlatform.NeoCLR
+                UsesNativeMemberIdentity: true
             })
             return member.ContainingNamespace?.ToMetadataName();
 

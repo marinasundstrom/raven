@@ -1301,7 +1301,8 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
             this,
             targetNamespace,
             [declaration.GetLocation()],
-            [declaration.GetReference()]);
+            [declaration.GetReference()],
+            usesNativeMemberIdentity: Options.TargetPlatform == TargetPlatform.NeoCLR);
 
         _namespaceMembersContainers[key] = container;
         return container;

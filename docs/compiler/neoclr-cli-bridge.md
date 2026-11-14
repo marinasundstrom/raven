@@ -1,5 +1,17 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## Namespace documentation identity ownership (2026-11-14)
+
+The source namespace-member carrier now stores an explicit UsesNativeMemberIdentity
+flag supplied by Compilation instead of retaining Compilation solely for documentation
+lookup. The ID builder preserves existing native namespace/module member IDs;
+ordinary .NET still uses NamespaceMembers carrier IDs. This changes ownership only,
+not the temporary CLI representation or its restrictions. Native metadata ownership
+will eventually remove the temporary source carrier from native member identity.
+Namespace documentation and sidecar tests pass on the .NET host; this is not native
+runtime execution evidence.
+
+
 ## Entry-point service boundary (2026-11-14)
 
 The C#/Raven signature layer now receives startup ownership through
