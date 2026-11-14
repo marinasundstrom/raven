@@ -1,5 +1,23 @@
 # Syntactic and semantic stabilization
 
+## Optional parameters before variadic parameters (2026-11-14)
+
+The emitter port exposed RAV0317 for an optional argument followed by a params
+collection. ProcessParameterDefault now excludes variadic syntax from the required-
+parameter ordering check, covering both params and the trailing ellipsis marker.
+Ordinary required parameters still cannot follow optional ones. The binder is
+shared by targets and has not yet been ported to Raven. Regression cases cover
+omitted, expanded and named calls and ParamArray/default metadata on modern .NET.
+No grammar or highlighting change is needed; language services use the same
+compiler parameter validation.
+
+Validation: 440-test overload-resolution baseline; both variadic regressions fail
+before the fix with RAV0317; 90 focused cases pass after the fix, including both
+runtime regressions and the required-parameter negative control. The first control
+fixture used an unreferenced top-level function whose signature was not bound;
+placing it on a class exercises declaration validation. Evidence is retained under
+`artifacts/compiler-port/doc-emitter/logs`.
+
 ## Documentation code/link precedence (2026-11-14)
 
 Two shared regressions found link classifications inside complete one- and two-

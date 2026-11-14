@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Allow a final variadic parameter after optional parameters, matching C# parameter
+  ordering while preserving the restriction on ordinary required parameters.
+
 - Port documentation-comment validation to Raven behind explicit parse options,
   retaining semantic-model integration and existing diagnostic behavior.
 

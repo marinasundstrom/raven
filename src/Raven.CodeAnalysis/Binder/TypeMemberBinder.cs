@@ -4570,7 +4570,7 @@ internal partial class TypeMemberBinder : Binder
 
         if (!evaluation.HasDefaultSyntax)
         {
-            if (seenOptionalParameter)
+            if (seenOptionalParameter && !IsVarParamsSyntax(parameterSyntax))
             {
                 diagnostics.ReportOptionalParameterMustBeTrailing(parameterName, parameterSyntax.Identifier.GetLocation());
             }

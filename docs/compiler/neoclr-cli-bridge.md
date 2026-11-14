@@ -1,5 +1,14 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## Optional-before-params declaration validation (2026-11-14)
+
+The shared binder no longer rejects a variadic parameter merely because a previous
+parameter is optional. This is common declaration validation, not a new CLI bridge
+encoding. Existing params/default lowering and target capability restrictions
+remain in force. Native metadata must eventually preserve optional defaults and
+variadic parameter identity. Runtime regression evidence is from modern .NET;
+no native neoCLR execution is claimed.
+
 ## Documentation namespace identity parity (2026-11-14)
 
 The Raven documentation-ID port preserves the existing native namespace identity

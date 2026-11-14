@@ -1,5 +1,15 @@
 # Runtime Contracts
 
+## Optional-before-params validation (2026-11-14)
+
+Shared parameter validation admits a final variadic parameter after optional
+parameters. Both Raven variadic spellings retain their existing binding and
+metadata representation; default arguments, expanded calls and named collection
+arguments use the existing invocation pipeline. Ordinary required parameters
+remain invalid after optional ones. Runtime/metadata regression validation uses
+modern .NET. The binder is not yet ported; no duplicated Raven binder or target
+policy exists to update.
+
 ## Documentation validation input boundary (2026-11-14)
 
 DocumentationCommentValidator now accepts explicit ParseOptions, a syntax root

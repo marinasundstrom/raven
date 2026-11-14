@@ -204,7 +204,9 @@ greet("Raven", "!!!")
 ```
 
 A parameter with a default value is optional at the call site. Optional
-parameters must appear after required parameters.
+parameters must appear after required parameters. A final variadic parameter
+(`params values: int[]` or `values: int[] ...`) may follow optional parameters;
+omitting it supplies an empty parameter collection.
 
 Default expressions must be compile-time constants and must be implicitly
 convertible to the parameter type. This includes literals such as numbers,
