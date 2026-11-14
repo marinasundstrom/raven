@@ -27,12 +27,12 @@ internal sealed class ProjectedMethodSymbol : SymbolBase, MethodSymbol
     public override AssemblySymbol? ContainingAssembly => ContainingType?.ContainingAssembly;
     public override ModuleSymbol? ContainingModule => ContainingType?.ContainingModule;
     public override bool IsImplicitlyDeclared => true;
-    public override bool IsStatic => AdapterMethod.ExtensionMemberKind == ExtensionMemberKind.Static;
+    public override bool IsStatic => SymbolExtensions.GetExtensionMemberKind(AdapterMethod) == ExtensionMemberKind.Static;
     public override Symbol UnderlyingSymbol => AdapterMethod;
     public override DocumentationComment? GetDocumentationComment() => AdapterMethod.GetDocumentationComment();
     public MethodKind MethodKind => AdapterMethod.MethodKind;
     public TypeSymbol ReturnType => AdapterMethod.ReturnType;
-    public ImmutableArray<ParameterSymbol> Parameters => AdapterMethod.ExtensionMemberKind == ExtensionMemberKind.Instance
+    public ImmutableArray<ParameterSymbol> Parameters => SymbolExtensions.GetExtensionMemberKind(AdapterMethod) == ExtensionMemberKind.Instance
         ? AdapterMethod.Parameters.RemoveAt(0)
         : AdapterMethod.Parameters;
     public MethodSymbol? OriginalDefinition => this;

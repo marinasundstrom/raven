@@ -1,5 +1,29 @@
 # Runtime Contracts
 
+## Extension-receiver lookup and projections (2026-11-14)
+
+Matching C#/Raven lookup preserves provider ownership. Method receivers first
+exclude projected methods, then use operator/extension receiver parameters,
+original-definition or current-owner providers, source-container parameter mapping
+and finally type-level receiver facts. Providers receive the actual member view;
+the shared layer does not reinterpret provider results by generic ordinal.
+
+Property lookup prefers getter, setter, explicit source-property receiver,
+container receiver and finally a property-aware provider. An explicit source
+property decision remains authoritative even when its receiver is absent. Symbol
+lookup dispatches to the appropriate member/type overload without member scans
+or attribute binding.
+
+ProjectedMethodSymbol retains adapter identity and metadata while presenting the
+receiver-owned surface. Instance projections remove the first receiver parameter;
+static projections retain parameters. Projected members do not themselves expose
+an extension receiver. Shared method classification serves the existing C#
+extension properties and the C#/Raven projected wrappers. Catalog projections
+remain non-generic; Construct rejects nonempty type arguments. This slice ports
+lookup and its projection dependency, not all extension-property declarations or
+the full framework projection catalog. Validation runs on .NET.
+
+
 ## Extension-receiver substitution (2026-11-14)
 
 SymbolExtensions.SubstituteTypeParameters now has matching C# and Raven sources.

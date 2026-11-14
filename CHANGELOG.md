@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port extension-receiver lookup and projected method symbols to Raven, sharing
+  method classification with existing C# extension properties and verifying
+  provider precedence, generic receiver mapping and projection metadata.
+
 - Port extension-receiver type substitution to Raven. Fix recursive substitution
   through unions, intersections, tuples and structural functions in both sources,
   and preserve nullable ABI projections when substituting an underlying type.

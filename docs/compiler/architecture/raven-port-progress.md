@@ -11,6 +11,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Extension-receiver lookup and projected methods
+
+Port all GetExtensionReceiverType overloads and their ProjectedMethodSymbol
+dependency. Extract shared method classification used by existing C# extension
+properties and both projected wrappers. Keep original/current provider precedence,
+member context, source generic-parameter mapping and property accessor precedence.
+Projected members retain adapter metadata and remove only an instance receiver.
+
+The 43-case pre-change baseline passed. Both net10.0/net11.0 core builds,
+all 3,465 C# parity tests, 16 shared contracts against emitted Raven, 125 adjacent
+lookup/extension tests and 10 runtime/metadata tests pass. Shared contracts cover explicit source-property decisions, unsupported
+symbol kinds and projection parameter/metadata preservation. This slice introduces
+no syntax change or new target policy; tests execute on .NET.
+
+Remaining work includes extension-property declarations, the framework projection
+catalog and Compilation/Binder host integration. The entire compiler port remains
+incomplete.
+
 ## Extension-receiver type substitution
 
 Port SymbolExtensions.SubstituteTypeParameters as a matching partial helper.
