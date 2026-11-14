@@ -1,0 +1,81 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Documentation.*
+
+internal class ConstructedMacroDeclarationSymbol : SymbolBase, MacroDeclarationSymbol {
+    private readonly field _originalDefinition: MacroDeclarationSymbol
+
+    private readonly field _parameterBindings: ImmutableArray<MacroParameterBinding>
+
+    init(originalDefinition: MacroDeclarationSymbol, typeArguments: ImmutableArray<TypeSymbol>)
+        : base(SymbolKind.Macro, originalDefinition.Name, originalDefinition.ContainingSymbol, containingType: null,
+            originalDefinition.ContainingNamespace, originalDefinition.Locations.ToArray(),
+            originalDefinition.DeclaringSyntaxReferences.ToArray(), originalDefinition.DeclaredAccessibility) {
+        _originalDefinition = originalDefinition.OriginalDefinition
+        DefinitionType =(NamedTypeSymbol) _originalDefinition.DefinitionType.Construct(typeArguments.ToArray())
+        ExpandMethod = DefinitionType.GetMembers("Expand").OfType<MethodSymbol>().Single()
+        let bindings = ImmutableArray.CreateBuilder<MacroParameterBinding>(_originalDefinition.ParameterBindings.Length)
+        for binding in _originalDefinition.ParameterBindings {
+            bindings.Add(MacroParameterBinding(ExpandMethod.Parameters [binding.DeclarationOrdinal], binding.Source, binding.DeclarationOrdinal, binding.InvocationArgumentOrdinal))
+        }
+        _parameterBindings = bindings.MoveToImmutable()
+    }
+
+    override val MetadataName: string => Name
+
+    override val IsStatic: bool => true
+
+    override val CanBeReferencedByName: bool => true
+
+    val ApplicationKind: MacroApplicationKind => _originalDefinition.ApplicationKind
+
+    val InvocationTargets: MacroInvocationTargets => _originalDefinition.InvocationTargets
+
+    val ExpressionResultType: TypeSymbol? => (if ReturnType is NamedTypeSymbol { TypeArguments.Length: 1 } namedType && MacroParameterRoleFacts.IsExpressionSyntaxFacade(namedType) {
+        namedType.TypeArguments [0]
+    } else {
+        null
+    })
+
+    val MacroKind: MacroKind => _originalDefinition.MacroKind
+
+    val Targets: MacroTarget => _originalDefinition.Targets
+
+    val TargetName: string? => _originalDefinition.TargetName
+
+    val TargetParameter: ParameterSymbol? => if let target: ParameterSymbol = _originalDefinition.TargetParameter {
+        Parameters[_originalDefinition.Parameters.IndexOf(target)]
+    } else {
+        null
+    }
+
+    val DefinitionType: NamedTypeSymbol { get; }
+
+    val ExpandMethod: MethodSymbol { get; }
+
+    val ReturnType: TypeSymbol => ExpandMethod.ReturnType
+
+    val Parameters: ImmutableArray<ParameterSymbol> => ExpandMethod.Parameters
+
+    val ParameterBindings: ImmutableArray<MacroParameterBinding> => _parameterBindings
+
+    val TypeParameters: ImmutableArray<TypeParameterSymbol> => DefinitionType.TypeParameters
+
+    val TypeArguments: ImmutableArray<TypeSymbol> => DefinitionType.TypeArguments
+
+    val Arity: int => DefinitionType.Arity
+
+    val OriginalDefinition: MacroDeclarationSymbol => _originalDefinition
+
+    func Construct(params typeArguments: TypeSymbol[]) -> MacroDeclarationSymbol => _originalDefinition.Construct(typeArguments)
+
+    override func GetDocumentationComment() -> DocumentationComment? => _originalDefinition.GetDocumentationComment()
+
+    override func Accept(visitor: SymbolVisitor) => visitor.DefaultVisit(self)
+
+    override func Accept<TResult>(visitor: SymbolVisitor<TResult>) -> TResult => visitor.DefaultVisit(self)
+}

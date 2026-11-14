@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port source and constructed macro declarations and their synthesized nominal
+  owner to Raven, using existing declaration services and preserving parameter
+  roles, invocation ordinals, attached targets and generated visitor dispatch.
+
 - Port the alias-symbol family to Raven. Fix aliases losing logical-module
   identity, field ref-kind/association, method association and property definition,
   index-parameter, mutability and extension/interface metadata in both compilers.

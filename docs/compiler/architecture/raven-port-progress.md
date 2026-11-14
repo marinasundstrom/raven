@@ -11,6 +11,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Source and constructed macro declarations
+
+Port SourceMacroSymbol, SynthesizedMacroDefinitionTypeSymbol and
+ConstructedMacroDeclarationSymbol together. The source symbol now accepts the
+existing SourceDeclarationServices contract in both languages; it no longer
+requires concrete Compilation. Preserve the canonical synthesized nominal owner,
+its Expand method, source type/parameter configuration, attached target state,
+constructed parameter rebinding and documentation/visitor forwarding. The Raven
+project registers SourceMacroSymbol's generated visitor partial.
+
+Both implementations explicitly compute nullable invocation ordinals, incrementing
+only for value and syntax inputs. Context, token-body, attached-target and
+declaration-input parameters retain declaration ordinals without consuming an
+invocation argument. Constructed declarations rebuild bindings against substituted
+Expand parameters and map the attached target to the same positional parameter.
+Nullable attached state is explicit; Raven uses a typed capture for target lookup.
+These are identity-bearing classes, with no changes to macro syntax, invocation
+policy or .NET defaults.
+
+Validation includes the 207-test macro baseline and post-change suite, required build with RavenDoc
+generation disabled, 3,550 C# parity tests, four shared contracts against emitted
+Raven and 37 focused symbol/capability/concurrency tests. Component artifacts are in `artifacts/compiler-port/macro-symbols`, using
+the completed 513d0c0ae Raven dependency seed. Validation runs on .NET 11; native
+neoCLR macro execution and the unported binding/execution host are not claimed.
+
 ## Alias symbol family
 
 Port AliasSymbolImplementation, its six namespace/type/member wrappers and

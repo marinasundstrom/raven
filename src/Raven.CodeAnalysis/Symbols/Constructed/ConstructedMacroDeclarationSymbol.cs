@@ -64,9 +64,9 @@ internal sealed class ConstructedMacroDeclarationSymbol : SymbolBase, MacroDecla
 
     public string? TargetName => _originalDefinition.TargetName;
 
-    public ParameterSymbol? TargetParameter => _originalDefinition.TargetParameter is null
-        ? null
-        : Parameters[_originalDefinition.Parameters.IndexOf(_originalDefinition.TargetParameter)];
+    public ParameterSymbol? TargetParameter => _originalDefinition.TargetParameter is { } target
+        ? Parameters[_originalDefinition.Parameters.IndexOf(target)]
+        : null;
 
     public NamedTypeSymbol DefinitionType { get; }
 

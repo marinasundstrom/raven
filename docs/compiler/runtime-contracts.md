@@ -1,5 +1,15 @@
 # Runtime Contracts
 
+## Macro declaration symbol services (2026-11-14)
+
+SourceMacroSymbol now accepts SourceDeclarationServices, matching its synthesized
+nominal definition owner. The C#/Raven symbols share canonical Expand ownership,
+parameter-role/ordinal mapping and constructed binding rebasing. Runtime policy
+remains outside these symbols. Generated source-macro visitor dispatch is included
+in the Raven project and component validation. This port preserves the existing
+macro ABI and default target; it does not port or enable a native macro execution
+host. Shared C# contracts execute both source implementations on .NET.
+
 ## Alias metadata forwarding (2026-11-14)
 
 Alias wrappers now preserve NamespaceSymbol.IsModule, field RefKind and

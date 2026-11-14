@@ -8,14 +8,14 @@ namespace Raven.CodeAnalysis.Symbols;
 internal sealed partial class SourceMacroSymbol : SourceSymbol, MacroDeclarationSymbol
 {
     private MacroTarget _targets;
-    private string? _targetName;
-    private ParameterSymbol? _targetParameter;
+    private string? _targetName = null;
+    private ParameterSymbol? _targetParameter = null;
     private bool _isAttached;
     private MacroInvocationTargets _invocationTargets = MacroInvocationTargets.Expression;
     private ImmutableArray<MacroParameterBinding> _parameterBindings = [];
 
     public SourceMacroSymbol(
-        Compilation compilation,
+        SourceDeclarationServices services,
         string name,
         TypeSymbol returnType,
         Symbol containingSymbol,
@@ -34,7 +34,7 @@ internal sealed partial class SourceMacroSymbol : SourceSymbol, MacroDeclaration
             declaredAccessibility)
     {
         DefinitionType = new SynthesizedMacroDefinitionTypeSymbol(
-            compilation,
+            services,
             name,
             containingNamespace,
             locations,
@@ -149,11 +149,10 @@ internal sealed partial class SourceMacroSymbol : SourceSymbol, MacroDeclaration
             };
             var acceptsInvocationArgument = source is
                 MacroParameterSource.Value or MacroParameterSource.SyntaxInput;
-            bindings.Add(new MacroParameterBinding(
-                parameter,
-                source,
-                declarationOrdinal,
-                acceptsInvocationArgument ? invocationOrdinal++ : null));
+            int? argumentOrdinal = acceptsInvocationArgument ? invocationOrdinal : null;
+            if (acceptsInvocationArgument)
+                invocationOrdinal++;
+            bindings.Add(new MacroParameterBinding(parameter, source, declarationOrdinal, argumentOrdinal));
         }
 
         _parameterBindings = bindings.MoveToImmutable();
