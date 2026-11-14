@@ -1,5 +1,17 @@
 # Syntactic and semantic stabilization
 
+## Port finding: extension-receiver substitution (2026-11-14)
+
+Five focused contracts failed before correcting SymbolExtensions substitution:
+union/intersection constituents, structural tuple elements and callable signatures
+retained generic parameters, and explicit nullable ABI projection was lost.
+The C# and Raven helpers now delegate structural reconstruction to the existing
+TypeSubstitution/callable contracts and preserve the original nullable projection.
+Keep .NET nominal tuple coverage beside neoCLR structural-shape coverage; a host
+execution of the latter is not native-runtime validation. No syntax change or
+language-service highlighting change is involved.
+
+
 ## Port finding: character constant conversions (2026-11-14)
 
 Numeric evaluator parity review exposed omitted System.Char handling. A shared

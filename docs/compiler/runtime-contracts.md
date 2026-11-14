@@ -1,5 +1,24 @@
 # Runtime Contracts
 
+## Extension-receiver substitution (2026-11-14)
+
+SymbolExtensions.SubstituteTypeParameters now has matching C# and Raven sources.
+The helper preserves unchanged type identity, reconstructs changed named types
+from their definition, and retains array rank/fixed length, ownership and
+indirection shape. Nullable reconstruction uses ApplySubstitutedNullability so an
+explicit ABI projection survives replacement; an already-nullable replacement is
+not wrapped again.
+
+Structural shapes dispatch before nominal named-type substitution: callable
+shapes own signature reconstruction, union/intersection helpers normalize changed
+constituents, and tuple substitution preserves logical names and runtime storage.
+The previous extension helper silently left type parameters inside these shapes.
+This is shared semantic substitution, not a new runtime representation. Nominal
+.NET tuples and neoCLR structural tuples/functions/intersections are covered by
+separately classified tests; all validation here runs on .NET. Native backend
+capability restrictions are unchanged.
+
+
 ## Expression conversion services (2026-11-14)
 
 BoundExpressionConversions separates expression-dependent constant narrowing from

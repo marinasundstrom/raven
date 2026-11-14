@@ -11,6 +11,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Extension-receiver type substitution
+
+Port SymbolExtensions.SubstituteTypeParameters as a matching partial helper.
+Retain identity for unchanged types and reconstruct changed indirections, arrays
+and named types. Shared tests exposed five existing defects; both sources now
+substitute structural union/intersection/tuple/function shapes and preserve
+nullable ABI projection. The callable contract owns reconstruction; arrays retain
+rank and fixed length, and tuples retain logical names and storage shape.
+
+Validation: the 100-case pre-change baseline passed; five new regression cases
+failed before the correction. Both net10.0/net11.0 core builds, all 3,449 C# parity
+tests, 11 shared contracts against emitted Raven, 117 adjacent cases and 10
+extension/nullable runtime cases pass. The tests distinguish
+shared contracts, nominal .NET tuple representation and neoCLR structural shapes.
+These component tests run on .NET and do not prove native neoCLR execution.
+
+Next: port extension-receiver lookup over the now-available substitution helper;
+Compilation/Binder integration remains incomplete.
+
 ## Expression-dependent conversions
 
 Port BoundExpressionConversions and ExpressionConversionServices, plus the

@@ -1,0 +1,91 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+
+public static partial class SymbolExtensions {
+    internal static func SubstituteTypeParameters(type: TypeSymbol, map: Dictionary<TypeParameterSymbol, TypeSymbol>) -> TypeSymbol {
+        if let parameter: TypeParameterSymbol = type {
+            if map.TryGetValue(parameter, out let replacement) {
+                return replacement
+            }
+        }
+
+        if let nullable: NullableTypeSymbol = type {
+            let underlying = SubstituteTypeParameters(nullable.UnderlyingType, map)
+            if !SymbolEqualityComparer.Default.Equals(underlying, nullable.UnderlyingType) {
+                return underlying.ApplySubstitutedNullability(nullable)
+            }
+            return type
+        }
+
+        if let refType: RefTypeSymbol = type {
+            let element = SubstituteTypeParameters(refType.ElementType, map)
+            if !SymbolEqualityComparer.Default.Equals(element, refType.ElementType) {
+                return RefTypeSymbol(element)
+            }
+            return type
+        }
+
+        if let address: AddressTypeSymbol = type {
+            let element = SubstituteTypeParameters(address.ReferencedType, map)
+            if !SymbolEqualityComparer.Default.Equals(element, address.ReferencedType) {
+                return AddressTypeSymbolImplementation(element)
+            }
+            return type
+        }
+
+        if let array: ArrayTypeSymbol = type {
+            let element = SubstituteTypeParameters(array.ElementType, map)
+            if !SymbolEqualityComparer.Default.Equals(element, array.ElementType) {
+                return ArrayTypeSymbolImplementation(array.BaseType, element, array.ContainingSymbol,
+                    array.ContainingType, array.ContainingNamespace, [], array.Rank, array.FixedLength)
+            }
+            return type
+        }
+
+        if let pointer: PointerTypeSymbol = type {
+            let element = SubstituteTypeParameters(pointer.PointedAtType, map)
+            if !SymbolEqualityComparer.Default.Equals(element, pointer.PointedAtType) {
+                return PointerTypeSymbolImplementation(element)
+            }
+            return type
+        }
+
+        if let function: StructuralFunctionSubstitution = type {
+            return function.Substitute(element => SubstituteTypeParameters(element, map))
+        }
+
+        if let @union: StructuralUnionTypeSymbol = type {
+            return TypeSubstitution.SubstituteStructuralUnion(@union, element => SubstituteTypeParameters(element, map))
+        }
+
+        if let intersection: IntersectionTypeSymbol = type {
+            return TypeSubstitution.SubstituteIntersection(intersection, element => SubstituteTypeParameters(element, map))
+        }
+
+        if let tuple: TupleTypeSymbol = type {
+            return TypeSubstitution.SubstituteTupleElements(tuple, element => SubstituteTypeParameters(element, map))
+        }
+
+        if let named: NamedTypeSymbol = type {
+            let arguments = TypeSubstitution.GetShallowTypeArguments(named)
+            if arguments.IsDefaultOrEmpty {
+                return type
+            }
+            let substituted = TypeSymbol[](arguments.Length)
+            var changed = false
+            for i in 0..substituted.Length {
+                let original = arguments[i]
+                substituted[i] = SubstituteTypeParameters(original, map)
+                changed |= !SymbolEqualityComparer.Default.Equals(original, substituted[i])
+            }
+            if !changed {
+                return type
+            }
+            return TypeSubstitution.GetDefinitionForSubstitution(named).Construct(substituted)
+        }
+
+        return type
+    }
+}

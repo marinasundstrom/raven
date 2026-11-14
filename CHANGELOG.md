@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port extension-receiver type substitution to Raven. Fix recursive substitution
+  through unions, intersections, tuples and structural functions in both sources,
+  and preserve nullable ABI projections when substituting an underlying type.
+
 - Port expression-dependent constant conversion classification to Raven, keeping
   compilation/binder policy behind an explicit service contract and preserving
   ordinary conversion behavior with shared C# parity tests.
