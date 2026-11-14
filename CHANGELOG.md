@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port PE explicit-interface name formatting to Raven with shared CLR reflection
+  coverage for constructed/nested generics and array shapes.
+
 - Port the lazy documentation entry cache using a Raven function-type factory,
   preserving independent modes, immutable snapshots and thread-safe initialization.
 

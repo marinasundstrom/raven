@@ -1,5 +1,15 @@
 # Runtime Contracts
 
+## PE explicit-interface name formatting (2026-11-14)
+
+PEExplicitInterfaceNames now has matching C# and Raven implementations. It retains
+actual generic arguments per nested type segment, generic parameter names, array
+rank notation and nested-type separators. PE method/property/event import continues
+to use this formatter without changing lookup policy. Its System.Type input and
+CLI name representation are .NET reflection dependencies; this is not a native
+neoCLR metadata naming contract. Shared C# reflection fixtures run against both
+implementations on modern .NET and carry Target=DotNet.
+
 ## Documentation entry cache factory (2026-11-14)
 
 DocumentationEmissionEntryCache is now a shared C#/Raven class with a factory

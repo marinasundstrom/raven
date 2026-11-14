@@ -1376,3 +1376,12 @@ For traditional CLI extension methods, `PEMethodSymbol.IsExtensionMethod` requir
 type only identifies a container that may contain extensions. Ordinary static
 helpers in that container, such as `ImmutableArray.CreateRange`, remain ordinary
 methods. Extension-block marker discovery is handled separately and is unchanged.
+
+
+## Explicit-interface name formatter during porting
+
+The C# and Raven PE formatter preserves actual generic arguments in nested
+interface names, rather than substituting generic definition parameter names.
+It also preserves array ranks and uses dotted nested-type names. Tests cover
+both implementations through CLR reflection; native neoCLR identity remains
+owned by its metadata contracts.

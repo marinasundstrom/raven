@@ -1,0 +1,39 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Globalization.*
+import System.Linq.*
+
+internal static class PEExplicitInterfaceNames {
+    // Explicit implementation names encode actual interface type arguments.
+    static func Format(type: Type) -> string {
+        if type.IsGenericParameter {
+            return type.Name
+        }
+        if type.IsArray {
+            return Format(type.GetElementType()!) + "[" + string(',', type.GetArrayRank() - 1) + "]"
+        }
+        if !type.IsGenericType {
+            return (type.FullName ?? type.Name).Replace('+', '.')
+        }
+        let definition = type.GetGenericTypeDefinition()
+        let name = definition.FullName ?? definition.Name
+        let arguments = type.GetGenericArguments()
+        var argumentIndex = 0
+        let parts = name.Split('+')
+        var i = 0
+        while i < parts.Length {
+            let arityStart = parts[i].IndexOf('`')
+            if arityStart < 0 {
+                i++
+                continue
+            }
+            let arity = int.Parse(parts[i].AsSpan(arityStart + 1), CultureInfo.InvariantCulture)
+            let formattedArguments = arguments.Skip(argumentIndex).Take(arity).Select(Format)
+            parts[i] = parts[i][..arityStart] + "<" + string.Join(",", formattedArguments) + ">"
+            argumentIndex += arity
+            i++
+        }
+        return string.Join(".", parts)
+    }
+}

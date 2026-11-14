@@ -11,6 +11,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## PE explicit-interface name formatting
+
+Port PEExplicitInterfaceNames directly, retaining CLR names, actual constructed
+arguments per nested generic segment, open generic parameter names, recursive
+array ranks and nested-type separators. C# production code is unchanged. The
+Raven loop preserves argument consumption and the invariant-culture span parse.
+
+Validation: 53-case baseline; successful Raven component emit; 3,730 C# parity
+cases; eight shared reflection cases against emitted Raven; 61 adjacent explicit-
+interface and metadata-import cases. Coverage includes a non-generic nested leaf
+inside a generic outer type, open nested generics, constructed dictionary arguments
+and recursive arrays. Tests are Target=DotNet because they exercise System.Type
+and CLI name spelling. Formatting and diff checks pass. Evidence:
+`artifacts/compiler-port/pe-interface-names/logs`. Modern .NET only; no native neoCLR
+execution or RavenDoc generation. Integration a47e746a5 remains live on its earlier
+snapshot. Next: PE accessibility mapping, followed by the remaining PE symbol host
+boundaries.
+
 ## Lazy documentation entry cache
 
 Extract DocumentationEmissionEntryCache from the compilation adapter and port it
