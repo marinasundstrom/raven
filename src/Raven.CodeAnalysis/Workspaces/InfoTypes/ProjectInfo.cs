@@ -21,8 +21,10 @@ public sealed class ProjectInfo
         ProjectDocumentationOptions? documentationOptions = null,
         IEnumerable<GeneratorReference>? generatorReferences = null,
         ParseOptions? parseOptions = null,
-        string? compilerGeneratedFilesOutputPath = null)
+        string? compilerGeneratedFilesOutputPath = null,
+        IEnumerable<ProjectResourceInfo>? embeddedResources = null)
     {
+        EmbeddedResources = embeddedResources?.ToImmutableArray() ?? [];
         Attributes = attributes;
         Documents = documents.ToImmutableArray();
         ProjectReferences = projectReferences?.ToImmutableArray() ?? ImmutableArray<ProjectReference>.Empty;
@@ -44,6 +46,8 @@ public sealed class ProjectInfo
     public string Name => Attributes.Name;
     public VersionStamp Version => Attributes.Version;
 
+    public ImmutableArray<ProjectResourceInfo> EmbeddedResources { get; }
+
     public ImmutableArray<DocumentInfo> Documents { get; }
 
     public ImmutableArray<ProjectReference> ProjectReferences { get; }
@@ -61,7 +65,7 @@ public sealed class ProjectInfo
     public string? TargetFramework { get; }
 
     public ProjectInfo WithDocuments(IEnumerable<DocumentInfo> docs) =>
-        new(Attributes, docs, ProjectReferences, MetadataReferences, MacroReferences, AnalyzerReferences, FilePath, TargetFramework, CompilationOptions, AssemblyName, DocumentationOptions, GeneratorReferences, ParseOptions, CompilerGeneratedFilesOutputPath);
+        new(Attributes, docs, ProjectReferences, MetadataReferences, MacroReferences, AnalyzerReferences, FilePath, TargetFramework, CompilationOptions, AssemblyName, DocumentationOptions, GeneratorReferences, ParseOptions, CompilerGeneratedFilesOutputPath, EmbeddedResources);
 
     public ProjectInfo WithVersion(VersionStamp version)
     {
@@ -69,32 +73,32 @@ public sealed class ProjectInfo
         {
             Version = version
         };
-        return new ProjectInfo(newAttributes, Documents, ProjectReferences, MetadataReferences, MacroReferences, AnalyzerReferences, FilePath, TargetFramework, CompilationOptions, AssemblyName, DocumentationOptions, GeneratorReferences, ParseOptions, CompilerGeneratedFilesOutputPath);
+        return new ProjectInfo(newAttributes, Documents, ProjectReferences, MetadataReferences, MacroReferences, AnalyzerReferences, FilePath, TargetFramework, CompilationOptions, AssemblyName, DocumentationOptions, GeneratorReferences, ParseOptions, CompilerGeneratedFilesOutputPath, EmbeddedResources);
     }
 
     public ProjectInfo WithProjectReferences(IEnumerable<ProjectReference> projectReferences) =>
-        new(Attributes, Documents, projectReferences, MetadataReferences, MacroReferences, AnalyzerReferences, FilePath, TargetFramework, CompilationOptions, AssemblyName, DocumentationOptions, GeneratorReferences, ParseOptions, CompilerGeneratedFilesOutputPath);
+        new(Attributes, Documents, projectReferences, MetadataReferences, MacroReferences, AnalyzerReferences, FilePath, TargetFramework, CompilationOptions, AssemblyName, DocumentationOptions, GeneratorReferences, ParseOptions, CompilerGeneratedFilesOutputPath, EmbeddedResources);
 
     public ProjectInfo WithMetadataReferences(IEnumerable<MetadataReference> metadataReferences) =>
-        new(Attributes, Documents, ProjectReferences, metadataReferences, MacroReferences, AnalyzerReferences, FilePath, TargetFramework, CompilationOptions, AssemblyName, DocumentationOptions, GeneratorReferences, ParseOptions, CompilerGeneratedFilesOutputPath);
+        new(Attributes, Documents, ProjectReferences, metadataReferences, MacroReferences, AnalyzerReferences, FilePath, TargetFramework, CompilationOptions, AssemblyName, DocumentationOptions, GeneratorReferences, ParseOptions, CompilerGeneratedFilesOutputPath, EmbeddedResources);
 
     public ProjectInfo WithMacroReferences(IEnumerable<MacroReference> macroReferences) =>
-        new(Attributes, Documents, ProjectReferences, MetadataReferences, macroReferences, AnalyzerReferences, FilePath, TargetFramework, CompilationOptions, AssemblyName, DocumentationOptions, GeneratorReferences, ParseOptions, CompilerGeneratedFilesOutputPath);
+        new(Attributes, Documents, ProjectReferences, MetadataReferences, macroReferences, AnalyzerReferences, FilePath, TargetFramework, CompilationOptions, AssemblyName, DocumentationOptions, GeneratorReferences, ParseOptions, CompilerGeneratedFilesOutputPath, EmbeddedResources);
 
     public ProjectInfo WithCompilationOptions(CompilationOptions? compilationOptions) =>
-        new(Attributes, Documents, ProjectReferences, MetadataReferences, MacroReferences, AnalyzerReferences, FilePath, TargetFramework, compilationOptions, AssemblyName, DocumentationOptions, GeneratorReferences, ParseOptions, CompilerGeneratedFilesOutputPath);
+        new(Attributes, Documents, ProjectReferences, MetadataReferences, MacroReferences, AnalyzerReferences, FilePath, TargetFramework, compilationOptions, AssemblyName, DocumentationOptions, GeneratorReferences, ParseOptions, CompilerGeneratedFilesOutputPath, EmbeddedResources);
 
     public ProjectInfo WithAnalyzerReferences(IEnumerable<AnalyzerReference> analyzerReferences) =>
-        new(Attributes, Documents, ProjectReferences, MetadataReferences, MacroReferences, analyzerReferences, FilePath, TargetFramework, CompilationOptions, AssemblyName, DocumentationOptions, GeneratorReferences, ParseOptions, CompilerGeneratedFilesOutputPath);
+        new(Attributes, Documents, ProjectReferences, MetadataReferences, MacroReferences, analyzerReferences, FilePath, TargetFramework, CompilationOptions, AssemblyName, DocumentationOptions, GeneratorReferences, ParseOptions, CompilerGeneratedFilesOutputPath, EmbeddedResources);
 
     public ProjectInfo WithGeneratorReferences(IEnumerable<GeneratorReference> generatorReferences) =>
-        new(Attributes, Documents, ProjectReferences, MetadataReferences, MacroReferences, AnalyzerReferences, FilePath, TargetFramework, CompilationOptions, AssemblyName, DocumentationOptions, generatorReferences, ParseOptions, CompilerGeneratedFilesOutputPath);
+        new(Attributes, Documents, ProjectReferences, MetadataReferences, MacroReferences, AnalyzerReferences, FilePath, TargetFramework, CompilationOptions, AssemblyName, DocumentationOptions, generatorReferences, ParseOptions, CompilerGeneratedFilesOutputPath, EmbeddedResources);
 
     public ProjectInfo WithTargetFramework(string? targetFramework) =>
-        new(Attributes, Documents, ProjectReferences, MetadataReferences, MacroReferences, AnalyzerReferences, FilePath, targetFramework, CompilationOptions, AssemblyName, DocumentationOptions, GeneratorReferences, ParseOptions, CompilerGeneratedFilesOutputPath);
+        new(Attributes, Documents, ProjectReferences, MetadataReferences, MacroReferences, AnalyzerReferences, FilePath, targetFramework, CompilationOptions, AssemblyName, DocumentationOptions, GeneratorReferences, ParseOptions, CompilerGeneratedFilesOutputPath, EmbeddedResources);
 
     public ProjectInfo WithDocumentationOptions(ProjectDocumentationOptions? documentationOptions) =>
-        new(Attributes, Documents, ProjectReferences, MetadataReferences, MacroReferences, AnalyzerReferences, FilePath, TargetFramework, CompilationOptions, AssemblyName, documentationOptions, GeneratorReferences, ParseOptions, CompilerGeneratedFilesOutputPath);
+        new(Attributes, Documents, ProjectReferences, MetadataReferences, MacroReferences, AnalyzerReferences, FilePath, TargetFramework, CompilationOptions, AssemblyName, documentationOptions, GeneratorReferences, ParseOptions, CompilerGeneratedFilesOutputPath, EmbeddedResources);
 
     public ProjectInfo WithParseOptions(ParseOptions? parseOptions) =>
         new(
@@ -111,10 +115,13 @@ public sealed class ProjectInfo
             DocumentationOptions,
             GeneratorReferences,
             parseOptions,
-            CompilerGeneratedFilesOutputPath);
+            CompilerGeneratedFilesOutputPath, EmbeddedResources);
 
     public ProjectInfo WithCompilerGeneratedFilesOutputPath(string? path) =>
-        new(Attributes, Documents, ProjectReferences, MetadataReferences, MacroReferences, AnalyzerReferences, FilePath, TargetFramework, CompilationOptions, AssemblyName, DocumentationOptions, GeneratorReferences, ParseOptions, path);
+        new(Attributes, Documents, ProjectReferences, MetadataReferences, MacroReferences, AnalyzerReferences, FilePath, TargetFramework, CompilationOptions, AssemblyName, DocumentationOptions, GeneratorReferences, ParseOptions, path, EmbeddedResources);
+
+    public ProjectInfo WithEmbeddedResources(IEnumerable<ProjectResourceInfo> resources) =>
+        new(Attributes, Documents, ProjectReferences, MetadataReferences, MacroReferences, AnalyzerReferences, FilePath, TargetFramework, CompilationOptions, AssemblyName, DocumentationOptions, GeneratorReferences, ParseOptions, CompilerGeneratedFilesOutputPath, resources);
 
     public sealed record ProjectAttributes(ProjectId Id, string Name, VersionStamp Version);
 }

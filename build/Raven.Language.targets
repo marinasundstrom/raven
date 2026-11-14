@@ -60,7 +60,6 @@
     <PropertyPageSchema Include="$(CommonXamlResourcesDirectory)CSharp.ProjectItemsSchema.xaml" Condition="'$(CommonXamlResourcesDirectory)' != ''" />
     <ProjectCapability Include="Managed" />
     <Compile Remove="**/*.cs" />
-    <EmbeddedResource Remove="**/*.resx" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(IsCrossTargetingBuild)' != 'true' and '$(RavenEmitCoreTypesOnly)' != 'true' and '$(RavenCoreReferencePath)' != ''">
@@ -117,7 +116,7 @@
     <MakeDir Directories="$(IntermediateOutputPath)" />
     <WriteLinesToFile
       File="$(_RavenCompilerStateFile)"
-      Lines="$(RavenCompilerHost);$(RavenDocumentationArgument);$(RavenCoreReferencePath);$(_RavenGeneratedFilesOutputPath);@(_RavenCompilerToolchainInput->'%(FullPath)')"
+      Lines="$(RavenCompilerHost);$(AssemblyName);$(RootNamespace);$(RavenDocumentationArgument);$(RavenCoreReferencePath);$(_RavenGeneratedFilesOutputPath);@(EmbeddedResource->'%(FullPath)|%(LogicalName)|%(ManifestResourceName)|%(Link)|%(Access)');@(_RavenCompilerToolchainInput->'%(FullPath)')"
       Overwrite="true"
       WriteOnlyWhenDifferent="true" />
   </Target>
@@ -133,7 +132,7 @@
   <Target
     Name="CoreCompile"
     DependsOnTargets="$(CoreCompileDependsOn)"
-    Inputs="$(MSBuildProjectFullPath);$(RavenCompilerHost);@(_RavenCompilerToolchainInput);@(Compile);@(_RavenCompilerDependency);@(ReferencePath);@(ProjectReference);@(Analyzer);@(SourceGenerator);$(_RavenCompilerStateFile);$(_RavenExternalConstantsStateFile)"
+    Inputs="$(MSBuildProjectFullPath);$(RavenCompilerHost);@(_RavenCompilerToolchainInput);@(Compile);@(EmbeddedResource);@(_RavenCompilerDependency);@(ReferencePath);@(ProjectReference);@(Analyzer);@(SourceGenerator);$(_RavenCompilerStateFile);$(_RavenExternalConstantsStateFile)"
     Outputs="@(IntermediateAssembly)"
     Condition="'$(IsCrossTargetingBuild)' != 'true'">
     <PropertyGroup>

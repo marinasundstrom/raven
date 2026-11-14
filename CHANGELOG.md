@@ -4,11 +4,20 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Raven projects now emit raw `EmbeddedResource` items on .NET, honoring evaluated
+  conditions, `LogicalName`, `ManifestResourceName`, `Link`, and `Access` metadata.
+  Resource content and metadata changes invalidate incremental builds. Invalid
+  access, duplicate names and unsupported `.resx` inputs are reported instead of
+  silently dropping items. Compilation-option snapshot updates preserve resource
+  and generated-files settings; driver resource I/O failures preserve previous outputs.
+  Native neoCLR project emission forwards resource requests
+  to the backend's explicit unsupported-resource diagnostic.
+
 - Add managed manifest-resource emission through `EmitOptions.WithManifestResources`
   (.NET only), with lazy `ResourceDescription` stream providers in C# and Raven.
   Preserve payloads through PE/core-reference rewriting and PDB emission. Native
   neoCLR backends explicitly reject resources until native metadata/loader support
-  exists; Raven project-item and CLI resource wiring remain follow-up work.
+  exists.
 
 - Port framework projection resolution to Raven behind explicit type-lookup and
   signature-validation services, retaining bridge-ID checks, generic construction,

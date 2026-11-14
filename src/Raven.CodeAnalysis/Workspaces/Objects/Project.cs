@@ -62,6 +62,12 @@ public sealed class Project
     public Project WithCompilerGeneratedFilesOutputPath(string? path) =>
         Solution.WithCompilerGeneratedFilesOutputPath(Id, path).GetProject(Id)!;
 
+    /// <summary>Evaluated raw embedded resources owned by this project.</summary>
+    public IReadOnlyList<ProjectResourceInfo> EmbeddedResources => _info.EmbeddedResources;
+
+    public Project WithEmbeddedResources(IEnumerable<ProjectResourceInfo> resources) =>
+        Solution.WithEmbeddedResources(Id, resources).GetProject(Id)!;
+
     /// <summary>All documents in the project.</summary>
     public IEnumerable<Document> Documents => _documentInfos.Values.Select(info => GetDocument(info.Id)!);
 

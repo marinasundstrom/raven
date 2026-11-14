@@ -53,7 +53,8 @@ internal static class NeoClrCommand
             var compilation = workspace.GetCompilation(id);
             config.Validate(compilation);
             using var image = new MemoryStream();
-            var result = compilation.Emit(image, null, new EmitOptions().WithBackend(config.CreateEmissionBackend(project.AssemblyName!)));
+            var result = compilation.Emit(image, null, new EmitOptions().WithBackend(config.CreateEmissionBackend(project.AssemblyName!))
+                .WithManifestResources(project.EmbeddedResources.Select(static resource => resource.ToResourceDescription())));
             foreach (var diagnostic in result.Diagnostics)
             {
                 var span = diagnostic.Location.GetLineSpan();

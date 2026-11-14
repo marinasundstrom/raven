@@ -20,9 +20,40 @@ so they deliberately remain ordinary reference types rather than records.
 
 The native neoCLR backend rejects this option with NEOMETA002 before consuming
 providers or changing output. Native resource metadata and loader/reflection
-support are future capabilities. No Raven language syntax changed. This slice
-adds the compiler API; CLI/project EmbeddedResource item integration and the
-ported compiler catalog's resource packaging remain follow-up work.
+support are future capabilities. No Raven language syntax changed.
+
+Raven project/CLI builds carry evaluated `EmbeddedResource` items through immutable
+ProjectInfo/Project snapshots as ProjectResourceInfo records. File contents remain
+lazy; `ToResourceDescription()` creates the provider at the emission boundary.
+The equivalent Raven record uses the same value semantics and file-stream lifetime.
+Neither a workspace compilation nor a resource descriptor eagerly reads the file.
+
+For raw files, names use `LogicalName`, then `ManifestResourceName`, then
+`RootNamespace` plus the dot-separated `Link` path (or project-relative file path).
+Without an evaluated RootNamespace property, the assembly name is used; an explicit
+empty RootNamespace supplies no prefix. `Access` defaults to Public and also accepts
+Private (case-insensitively). Names remain ordinal/case-sensitive. Duplicate names,
+invalid Access and `.resx` inputs are errors. Resource XML compilation, culture-based
+satellite assemblies and DependentUpon-based naming are not implemented: embed a
+precompiled `.resources` file when ResourceManager data is required. No default
+resource glob is added.
+
+```xml
+<ItemGroup>
+  <EmbeddedResource Include="FrameworkProjections/standard.json"
+                    LogicalName="Raven.CodeAnalysis.FrameworkProjections.standard.json" />
+</ItemGroup>
+```
+
+The driver supplies descriptors to EmitOptions and records resource files in its
+input dependency file. File I/O failures produce a driver error and remove temporary
+PE/PDB files while preserving previous successful outputs. MSBuild CoreCompile tracks resource content; the compiler
+state file also tracks names, link paths, access and item removal, including changes
+from imported project files. Explicit native neoCLR project builds pass these same
+descriptors to their backend and receive NEOMETA002 rather than silently omitting
+resources. This is a current native capability gap, not language exclusivity of
+resource access. The catalog wrapper's Raven resource packaging is the next porting
+slice.
 
 
 ## Framework projection resolution services (2026-11-14)

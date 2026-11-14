@@ -185,8 +185,8 @@ public sealed class Solution
         if (!_projectInfos.TryGetValue(projectId, out var projInfo))
             throw new InvalidOperationException("Project not found");
 
-        var attr = projInfo.Attributes with { Version = projInfo.Version.GetNewerVersion() };
-        projInfo = new ProjectInfo(attr, projInfo.Documents, projInfo.ProjectReferences, projInfo.MetadataReferences, projInfo.MacroReferences, projInfo.AnalyzerReferences, projInfo.FilePath, projInfo.TargetFramework, compilationOptions, projInfo.AssemblyName, projInfo.DocumentationOptions, projInfo.GeneratorReferences, projInfo.ParseOptions);
+        projInfo = projInfo.WithCompilationOptions(compilationOptions)
+            .WithVersion(projInfo.Version.GetNewerVersion());
         var newProjInfos = _projectInfos.SetItem(projectId, projInfo);
         var newInfo = _info.WithProjects(newProjInfos.Values).WithVersion(_info.Version.GetNewerVersion());
         return new Solution(newInfo, Services, Workspace, ImmutableDictionary<ProjectId, Project>.Empty);
@@ -212,6 +212,19 @@ public sealed class Solution
 
         projInfo = projInfo
             .WithCompilerGeneratedFilesOutputPath(path)
+            .WithVersion(projInfo.Version.GetNewerVersion());
+        var newProjInfos = _projectInfos.SetItem(projectId, projInfo);
+        var newInfo = _info.WithProjects(newProjInfos.Values).WithVersion(_info.Version.GetNewerVersion());
+        return new Solution(newInfo, Services, Workspace, ImmutableDictionary<ProjectId, Project>.Empty);
+    }
+
+    public Solution WithEmbeddedResources(ProjectId projectId, IEnumerable<ProjectResourceInfo> resources)
+    {
+        if (!_projectInfos.TryGetValue(projectId, out var projInfo))
+            throw new InvalidOperationException("Project not found");
+
+        projInfo = projInfo
+            .WithEmbeddedResources(resources)
             .WithVersion(projInfo.Version.GetNewerVersion());
         var newProjInfos = _projectInfos.SetItem(projectId, projInfo);
         var newInfo = _info.WithProjects(newProjInfos.Values).WithVersion(_info.Version.GetNewerVersion());

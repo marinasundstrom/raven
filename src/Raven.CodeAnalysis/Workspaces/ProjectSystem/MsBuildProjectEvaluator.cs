@@ -310,6 +310,7 @@ internal static class MsBuildProjectEvaluator
         var generatedSourceDirectory = GetGeneratedSourceDirectory(projectDirectory, intermediateOutputPath, configuration, conventions);
         var name = GetProjectName(project, projectFilePath);
         var assemblyName = GetPropertyOrDefault(project, "AssemblyName", Path.GetFileNameWithoutExtension(projectFilePath));
+        var embeddedResources = GetEmbeddedResources(project, projectDirectory, assemblyName);
         var generateDocumentationByDefault =
             ParseOutputKind(outputType) == OutputKind.DynamicallyLinkedLibrary &&
             (GetBooleanProperty(project, "RavenGenerateDocumentation") ?? true);
@@ -330,6 +331,7 @@ internal static class MsBuildProjectEvaluator
             .Append(projectFilePath)
             .Concat(documents.Select(static document => document.FilePath))
             .Concat(managedSourcePaths)
+            .Concat(embeddedResources.Select(static resource => resource.FilePath))
             .Where(static path => !string.IsNullOrWhiteSpace(path))
             .Select(static path => Path.GetFullPath(path!))
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -344,6 +346,7 @@ internal static class MsBuildProjectEvaluator
             outputPath,
             compilationOptions,
             documents,
+            embeddedResources,
             metadataReferencePaths,
             projectReferencePaths,
             analyzerReferencePaths,
@@ -366,6 +369,38 @@ internal static class MsBuildProjectEvaluator
             project.AllEvaluatedProperties.Where(p => p.Name.StartsWith("Raven", StringComparison.OrdinalIgnoreCase))
                 .GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
                 .ToImmutableDictionary(g => g.Key, g => g.Last().EvaluatedValue, StringComparer.OrdinalIgnoreCase));
+    }
+
+    private static ImmutableArray<ProjectResourceInfo> GetEmbeddedResources(
+        MSBuildProject project, string projectDirectory, string assemblyName)
+    {
+        var rootNamespace = project.GetProperty("RootNamespace")?.EvaluatedValue ?? assemblyName;
+        var resources = ImmutableArray.CreateBuilder<ProjectResourceInfo>();
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in project.GetItems("EmbeddedResource"))
+        {
+            var path = GetFullPath(projectDirectory, item);
+            if (string.Equals(Path.GetExtension(path), ".resx", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Raven does not yet compile .resx resources. Embed a precompiled .resources file instead.");
+
+            var name = GetOptionalMetadata(item, "LogicalName") ?? GetOptionalMetadata(item, "ManifestResourceName");
+            if (name is null)
+            {
+                var relativePath = GetOptionalMetadata(item, "Link") ?? Path.GetRelativePath(projectDirectory, path);
+                name = relativePath.Replace('\\', '.').Replace('/', '.');
+                if (!string.IsNullOrEmpty(rootNamespace))
+                    name = rootNamespace + "." + name;
+            }
+            if (!names.Add(name))
+                throw new InvalidDataException($"Duplicate embedded resource name '{name}'.");
+
+            var access = GetOptionalMetadata(item, "Access") ?? "Public";
+            if (!string.Equals(access, "Public", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(access, "Private", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Invalid embedded resource access '{access}' for '{name}'. Expected Public or Private.");
+            resources.Add(new ProjectResourceInfo(path, name, string.Equals(access, "Public", StringComparison.OrdinalIgnoreCase)));
+        }
+        return resources.ToImmutable();
     }
 
     private static bool IsCSharpCompilerPluginSource(string sourcePath)
@@ -664,6 +699,7 @@ internal readonly record struct MsBuildProjectEvaluationResult(
     string OutputPath,
     CompilationOptions CompilationOptions,
     ImmutableArray<DocumentInfo> Documents,
+    ImmutableArray<ProjectResourceInfo> EmbeddedResources,
     ImmutableArray<string> MetadataReferencePaths,
     ImmutableArray<string> ProjectReferencePaths,
     ImmutableArray<string> AnalyzerReferencePaths,

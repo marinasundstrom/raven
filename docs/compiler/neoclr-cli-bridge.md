@@ -19248,3 +19248,20 @@ policies with host metadata, and portable-body contract tests. Evidence is under
 `artifacts/compiler-port/macro-validation/` and
 `artifacts/compiler-port/native-enum-operators/`. No native neoCLR execution or
 expanded native API support is claimed by this compiler slice.
+
+
+## Project resources reach the native backend (2026-11-14)
+
+Evaluated EmbeddedResource project items now travel through workspace snapshots and
+both project driver paths. The explicit native driver forwards lazy descriptors in
+EmitOptions; its backend rejects them with NEOMETA002 before reading streams or
+writing the output image. The ordinary .NET driver embeds CLI manifest-resource
+metadata and payloads. No CLI encoding is silently imposed on native artifacts.
+Native resource metadata, image sections, loader and reflection access remain the
+replacement capabilities needed for support. Raw .resx conversion and satellite
+assembly generation are not implemented by the Raven project system on either path.
+
+Validation: the optional .NET 10-hosted driver builds; NeoClrMetadataProbe
+`--managed-resources` passes for binary and JSON, including ProjectResourceInfo
+providers pointing to nonexistent files. Both reject before opening a stream and
+preserve caller output. No native runtime resource execution is claimed.

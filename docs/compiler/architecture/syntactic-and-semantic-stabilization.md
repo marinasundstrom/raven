@@ -1,5 +1,23 @@
 # Syntactic and semantic stabilization
 
+## Port finding: resource project inputs and snapshot preservation (2026-11-14)
+
+Raw resource items were absent from evaluated project state. Carry their names,
+paths and access into emission, with shared C#/Raven resource-info value records.
+End-to-end project tests initially emitted no resources on both .NET 10 and .NET 11:
+Solution.WithCompilationOptions reconstructed ProjectInfo without newer fields.
+Use its immutable WithCompilationOptions/WithVersion methods instead, preserving
+both resources and the pre-existing generated-files output path. The focused
+snapshot test now locks both fields. The missing-file build test also exposed stale
+CurrentEmittingMethod state: resource I/O failures were misleadingly wrapped as
+failures of the last constructor. Clear that context after metadata generation;
+provider exceptions retain their original type and driver I/O handling can report
+them and clean temporary files. A focused emission regression locks this behavior.
+Track resource files and metadata for
+incremental builds; report unsupported .resx conversion rather than dropping items.
+No Raven syntax changed. Workspace and driver implementations are still C#;
+the resource descriptor and project resource record are present in both languages.
+
 ## Port finding: managed resource emission (2026-11-14)
 
 The projection catalog relies on an embedded JSON resource, but Raven emission
@@ -7,7 +25,7 @@ had no managed-resource path. Add ResourceDescription in both source languages
 and .NET EmitOptions/PE support, preserving payloads through the final Cecil
 rewrite. Keep the native backend explicit: resource options must be rejected
 before consuming providers until native storage/loader support exists. Project
-item/driver wiring is still needed before porting the complete catalog loader.
+item/driver wiring is covered by the subsequent project-resource slice above.
 
 
 ## Port finding: reflected projection signature identity (2026-11-14)

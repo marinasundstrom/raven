@@ -10,6 +10,19 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "DotNet")]
 public sealed class ManagedResourceEmissionTests
 {
+    [Fact]
+    public void ResourceProviderFailureIsNotAttributedToTheLastEmittedMethod()
+    {
+        var compilation = Compilation.Create("ResourceFailure", [SyntaxTree.ParseText("class Marker { }")],
+            TestMetadataReferences.Default, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var failure = new IOException("Resource could not be read.");
+        var options = new EmitOptions().WithManifestResources([
+            new ResourceDescription("missing", () => throw failure, true)]);
+        using var image = new MemoryStream();
+        Assert.Same(failure, Assert.Throws<IOException>(() => compilation.Emit(image, null, options)));
+        Assert.True(image.CanWrite);
+    }
+
     [Theory]
     [InlineData(false, false, false)]
     [InlineData(true, false, false)]

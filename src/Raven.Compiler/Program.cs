@@ -1481,14 +1481,26 @@ if (!noEmit)
         TryDeleteFile(tempOutputFilePath);
         TryDeleteFile(tempPdbFilePath);
 
-        using (var stream = File.Open(tempOutputFilePath, FileMode.Create, FileAccess.Write, FileShare.None))
-        using (var pdbStream = File.Open(tempPdbFilePath, FileMode.Create, FileAccess.Write, FileShare.None))
+        try
         {
-            result = compilation.Emit(
-                stream,
-                pdbStream,
-                requiresWorkspaceDiagnostics ? diagnostics : null,
-                targetCoreLibraryIdentity is null ? null : new EmitOptions(targetCoreLibraryIdentity));
+            using (var stream = File.Open(tempOutputFilePath, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var pdbStream = File.Open(tempPdbFilePath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                result = compilation.Emit(
+                    stream,
+                    pdbStream,
+                    requiresWorkspaceDiagnostics ? diagnostics : null,
+                    (targetCoreLibraryIdentity is null ? new EmitOptions() : new EmitOptions(targetCoreLibraryIdentity))
+                        .WithManifestResources(project.EmbeddedResources.Select(static resource => resource.ToResourceDescription())));
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            TryDeleteFile(tempOutputFilePath);
+            TryDeleteFile(tempPdbFilePath);
+            Console.Error.WriteLine($"Cannot emit '{outputFilePath}': {exception.Message}");
+            Environment.ExitCode = 1;
+            return;
         }
 
         if (result.Success)
@@ -1497,7 +1509,8 @@ if (!noEmit)
             ReplaceFile(tempPdbFilePath, pdbFilePath);
             CopyEmittedLocalDependencies(project, outputFilePath, outputDirectory, targetFramework);
             if (!string.IsNullOrWhiteSpace(dependencyFilePath))
-                WriteDependencyFile(dependencyFilePath, compilation.GetObservedMacroFilePaths());
+                WriteDependencyFile(dependencyFilePath, compilation.GetObservedMacroFilePaths()
+                    .Concat(project.EmbeddedResources.Select(static resource => resource.FilePath)));
         }
         else
         {

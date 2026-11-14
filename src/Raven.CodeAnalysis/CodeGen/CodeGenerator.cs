@@ -1628,6 +1628,8 @@ internal class CodeGenerator
             PrintUncreatedModuleTypeBuilders();
 
             MetadataBuilder metadataBuilder = AssemblyBuilder.GenerateMetadata(out BlobBuilder ilStream, out _, out MetadataBuilder pdbBuilder);
+            // Resource and PE serialization failures do not belong to the last emitted method.
+            CurrentEmittingMethod = null;
             var managedResources = CreateManagedResources(metadataBuilder);
             PrintDebug("Generated assembly metadata.");
             MethodDefinitionHandle entryPointHandle = EntryPoint is not null

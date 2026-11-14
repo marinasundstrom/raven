@@ -11,6 +11,41 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Project resource packaging prerequisite
+
+Project evaluation now preserves raw EmbeddedResource items and their evaluated
+name/access metadata in immutable workspace snapshots. Add ProjectResourceInfo as
+matching C#/Raven records with lazy file providers, retaining path/name/visibility
+value semantics. The ordinary driver supplies those providers to .NET emission;
+the explicit native driver forwards them to its existing unsupported-resource gate.
+Resource file edits, naming/access edits and item removal participate in incremental
+build inputs. No resource glob or .resx conversion is implied.
+
+Project integration tests exposed two defects while implementing this path:
+compilation-option snapshot updates dropped newer ProjectInfo fields (including
+the generated-files output path), and resource I/O failures retained the last
+emitted method's diagnostic context. Correct both at their owning C# layers;
+these workspace/backend layers have not yet been ported. The Raven resource record
+and provider retain identical behavior. Driver I/O errors preserve prior outputs
+and clean temporary PE/PDB files.
+
+Validation: the 68-test project-system baseline passed. Both core and driver
+framework builds pass. All 3,509 C# parity tests, four shared resource contracts
+against the emitted Raven component, and 99 focused/adjacent project, snapshot and
+resource-emission tests pass. The project tests build .NET 10 and .NET 11 outputs
+using the .NET 11 repository host and inspect resource payload/visibility after
+content edits, renames and removal; they also check missing-file error handling.
+Both project cases passed again after adding imported RootNamespace changes to
+the resource naming/incremental-build checks.
+The optional native driver builds and the binary/JSON resource rejection probe
+passes, including file-backed descriptors whose nonexistent input is never opened.
+This is .NET-hosted native capability validation, not native runtime execution.
+Component evidence is in artifacts/compiler-port/project-resources. No RavenDoc
+was generated.
+The next slice ports the catalog host around its already-ported reader/resolver and
+packages the shared catalog JSON in the Raven compiler project. Compilation and PE
+metadata adapters remain explicit bootstrap dependencies.
+
 ## Managed resource emission prerequisite
 
 Porting the remaining catalog wrapper exposed missing embedded-resource emission.
@@ -30,8 +65,8 @@ option before opening providers or changing output. This is .NET-hosted capabili
 validation, not native resource execution.
 
 The emission backend/EmitOptions have not yet been ported. The resource descriptor
-is present in both languages; project/CLI resource wiring and catalog resource
-packaging are the next prerequisites. The independent `51bc30e4e` integration
+is present in both languages; project/CLI resource wiring is now covered above.
+Catalog resource packaging is the next prerequisite. The independent `51bc30e4e` integration
 snapshot predates this slice and remains separate from these focused results.
 
 ## Full-source integration status (2026-11-14)
