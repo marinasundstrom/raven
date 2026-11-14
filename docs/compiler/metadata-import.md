@@ -1735,3 +1735,20 @@ explicit interface dispatch. The component tests run the emitted Raven host with
 metadata/symbol dependencies; they do not prove a complete self-hosted compiler.
 The same host supplies CLI-backed neoCLR execution services. Native neoCLR APIs,
 Optional/Result policy and native assembly loading remain separate future work.
+
+### Metadata lifecycle and emitter composition
+
+`DotNetCompilationServices` composes a target emitter with `DotNetMetadataServices`.
+The latter is maintained in C# and Raven and takes references, import options and
+`ReflectionTypeServices`; it does not require the concrete Compilation type or an
+emitter. Construction and lazy projector access do not enumerate references.
+`BeginSetup` seeds runtime/emit handles before semantic setup can reenter queries;
+`InitializeSemanticData` opens or reuses the metadata session and creates a fresh
+semantic loader. Pre-setup assembly handles are explicitly nullable internally.
+Existing compilation-facing handles retain their setup-before-use contract.
+
+Reuse transfers only the previous metadata session. Hosts, reflection projectors
+and assembly-symbol maps remain owned by the new compilation. Changed inputs still
+pass through normal core validation before reuse. Target selection and native-only
+semantic-loading policy remain in CompilationTarget; this split introduces no new
+CLI encoding or native runtime rule.

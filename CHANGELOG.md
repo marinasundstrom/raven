@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Separate .NET metadata lifecycle from emitter composition and port that lifecycle
+  to Raven. Preserve lazy reference loading and metadata-session reuse while keeping
+  hosts, projectors and semantic symbols local to each compilation.
+
 - Port .NET host runtime services to Raven, preserving assembly registration,
   host-local cache ownership and runtime type resolution. Align nullable input
   annotations with existing registration behavior and reuse the assembly name

@@ -11,6 +11,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Metadata lifecycle composition
+
+Extract DotNetMetadataServices from DotNetCompilationServices and port it to Raven.
+The composition wrapper retains emitter construction; the lifecycle takes explicit
+references/import options and ReflectionTypeServices. Construction and lazy projector
+access do not enumerate references. BeginSetup seeds runtime handles; semantic setup
+validates inputs before reuse, then creates a per-compilation semantic loader.
+Nullable internal handles document the pre-setup state while compilation-facing
+properties preserve their setup-before-use contract. Compilation assigns references
+and options before constructing this composition, preserving initialization order.
+
+Validation: 31 focused baseline cases, 34 adjacent C# lifecycle/host/metadata
+cases, 4,177 C# parity cases and 92 emitted Raven component contracts pass. The
+combined component compiles metadata services, the loader, PE symbols and host
+runtime together against the earlier Raven dependency assembly. Both modern .NET
+core builds and exact-file formatting pass. Evidence:
+artifacts/compiler-port/metadata-services and /tmp/raven-metadata-services-*.log.
+The full immutable ff96759d4 integration remains live and excludes this slice.
+No generator inputs changed and no RavenDoc generation ran. Tests execute on modern
+.NET; native neoCLR execution and complete self-hosting are not claimed.
+
+Next: emission-options/backend and remaining compilation composition dependencies.
+
 ## Host runtime services port
 
 Port DotNetHostRuntime with its explicit metadata-host implementation, per-host
