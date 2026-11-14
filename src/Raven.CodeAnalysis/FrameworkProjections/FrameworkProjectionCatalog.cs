@@ -131,52 +131,11 @@ internal static class FrameworkProjectionCatalog
     private static bool HasExactSourceSignature(NamedTypeSymbol receiverType, string expectedSignature) =>
         receiverType.GetMembers()
             .OfType<PEMethodSymbol>()
-            .Any(method => string.Equals(GetReflectedSignature(method, includeContainingType: true), expectedSignature, StringComparison.Ordinal));
+            .Any(method => string.Equals(FrameworkProjectionSignatures.GetSignature(method.GetMethodBase(), includeContainingType: true), expectedSignature, StringComparison.Ordinal));
 
     private static bool HasExactProjectedSignature(MethodSymbol method, string expectedSignature) =>
         method is PEMethodSymbol peMethod &&
-        string.Equals(GetReflectedSignature(peMethod, includeContainingType: false), expectedSignature, StringComparison.Ordinal);
-
-    private static string GetReflectedSignature(PEMethodSymbol method, bool includeContainingType)
-    {
-        var methodBase = method.GetMethodBase();
-        var returnType = methodBase is MethodInfo methodInfo
-            ? GetReflectedTypeName(methodInfo.ReturnType)
-            : "System.Void";
-        var owner = includeContainingType
-            ? $"{methodBase.DeclaringType?.FullName}."
-            : string.Empty;
-        var parameters = string.Join(", ", methodBase.GetParameters().Select(GetReflectedParameterName));
-        return $"{returnType} {owner}{methodBase.Name}({parameters})";
-    }
-
-    private static string GetReflectedParameterName(ParameterInfo parameter)
-    {
-        var prefix = parameter.IsOut
-            ? "out "
-            : parameter.IsIn
-                ? "in "
-                : parameter.ParameterType.IsByRef
-                    ? "ref "
-                    : string.Empty;
-        return $"{prefix}{GetReflectedTypeName(parameter.ParameterType)}";
-    }
-
-    private static string GetReflectedTypeName(Type type)
-    {
-        if (type.IsByRef)
-            type = type.GetElementType()!;
-        if (type.IsArray)
-            return $"{GetReflectedTypeName(type.GetElementType()!)}[{new string(',', type.GetArrayRank() - 1)}]";
-        if (!type.IsGenericType)
-            return type.FullName ?? type.Name;
-
-        var definitionName = type.GetGenericTypeDefinition().FullName ?? type.Name;
-        var tick = definitionName.IndexOf('`');
-        if (tick >= 0)
-            definitionName = definitionName[..tick];
-        return $"{definitionName}<{string.Join(", ", type.GetGenericArguments().Select(GetReflectedTypeName))}>";
-    }
+        string.Equals(FrameworkProjectionSignatures.GetSignature(peMethod.GetMethodBase(), includeContainingType: false), expectedSignature, StringComparison.Ordinal);
 
     internal static bool IsProjectionAdapter(MethodSymbol method) =>
         method.GetAttributes().Any(static attribute =>

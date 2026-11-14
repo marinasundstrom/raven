@@ -1,5 +1,24 @@
 # Runtime Contracts
 
+## Framework projection signature identity (2026-11-14)
+
+FrameworkProjectionSignatures isolates the .NET reflection format used for exact
+catalog validation from PEMethodSymbol lookup. The C# and Raven versions consume
+MethodBase/ParameterInfo/Type; by-reference parameter prefixes, constructor return
+shape, owner spelling and ordinary generic signatures retain existing behavior.
+
+Nested generic type names preserve each declaring level, using `+` between levels
+and assigning type arguments to that level, for example `Outer<System.Int32>+Inner<System.String>`.
+A non-generic nested leaf retains its name after a generic owner. Rank-one
+non-vector arrays use `[*]`; vectors use `[]`, and higher ranks use commas. The
+previous formatter discarded nested names and collapsed the two rank-one shapes,
+so exact signature checks could conflate different types.
+
+This is a .NET-only reflection representation for framework projection catalog
+validation. It does not define Raven source type syntax or native neoCLR metadata.
+Tests execute the same reflection cases against both implementations on .NET.
+
+
 ## Framework projection catalog reader (2026-11-14)
 
 FrameworkProjectionCatalogReader consumes a caller-owned Stream and returns

@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Port finding: reflected projection signature identity (2026-11-14)
+
+Two focused tests failed before correcting framework projection formatting.
+Nested generic signatures lost the nested member name and attached every argument
+to the outer name; rank-one non-vector arrays were rendered like ordinary vectors.
+Both sources now preserve declaring levels and their argument ownership and emit
+`[*]` for non-vector rank-one arrays. Keep these .NET reflection tests alongside
+catalog integration checks; this fixes internal identity, not Raven syntax.
+
+
 ## Port finding: extension-receiver substitution (2026-11-14)
 
 Five focused contracts failed before correcting SymbolExtensions substitution:

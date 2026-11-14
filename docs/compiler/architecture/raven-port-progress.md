@@ -11,6 +11,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Framework projection signature formatting
+
+Port FrameworkProjectionSignatures, keeping .NET reflection formatting independent
+of PEMethodSymbol resolution. Shared tests exposed nested-generic and non-vector
+array identity loss; both sources now preserve those distinctions. Existing
+parameter modifiers, owner text, constructor signatures and generic parameters
+retain their catalog format. This is a .NET-only reflection dependency rather
+than native neoCLR signature encoding.
+
+Validation: the 32-case catalog baseline passed; two new cases failed before the
+fix. Both net10.0/net11.0 core builds, all 3,490 C# parity tests, 11 shared tests
+against emitted Raven and 57 focused/adjacent catalog cases pass. The component
+tests execute System.Reflection over actual
+.NET types and methods. Next: port catalog resolution with explicit type lookup
+and signature-validation services, followed by host integration.
+
 ## Framework projection catalog reader and models
 
 Extract and port FrameworkProjectionCatalogReader and its data models. The C#
