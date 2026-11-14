@@ -1,5 +1,17 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## Structural Function accessor identity (2026-11-14)
+
+The synthesized structural Function property now identifies its getter as
+MethodKind.PropertyGet in both C# and Raven, preserving property association and
+the existing RuntimeTypeOfBinding tuple of type/context getter/resolver. This is
+shared compiler API correctness for the native feature, not a new CLI encoding or
+runtime capability. Existing bridge restrictions and the native function metadata
+that replaces them remain unchanged. Shared symbol contracts execute C# and Raven
+on .NET; adjacent native-function binding tests are host validation, not native
+execution evidence.
+
+
 ## Namespace documentation identity ownership (2026-11-14)
 
 The source namespace-member carrier now stores an explicit UsesNativeMemberIdentity

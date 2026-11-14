@@ -11,6 +11,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Submission, macro and structural-function symbol adapters
+
+Port SubmissionResultSymbol, SubmissionVariableSymbol, SynthesizedMacroSymbol,
+StructuralFunctionPropertySymbol and the RuntimeTypeOfBinding record. Scripting
+locals preserve persistent-state slots, original-variable forwarding and local
+visitor identity without namespace registration. The macro adapter preserves
+canonical names, aliases, descriptor facts and documentation precedence. Both
+source versions use primary constructors for the scripting locals and macro;
+these symbols remain identity classes. The binding record retains value equality.
+
+Two new contracts failed because the structural Function getter exposed
+MethodKind.Ordinary instead of PropertyGet. Correct that fact in both versions,
+preserving the associated property, return type and getter-only shape. Macro
+documentation now uses an explicit non-null capture in both sources: Raven's
+intentional nullable-flow rule does not infer non-null from IsNullOrWhiteSpace.
+Null, empty and whitespace documentation still fall back to implementation docs.
+
+Validation: 85-test baseline; compiler builds; 3,584 C# parity tests; eight shared
+contracts against emitted Raven; 93 focused scripting/macro/native-function cases.
+Evidence: `artifacts/compiler-port/symbol-adapters`, using the completed
+51bc30e4e Raven dependency seed. Modern .NET execution only; native target checks
+run on the host. No RavenDoc generation or generator model changes. The immutable
+5403077b7 integration is now compiling the full Raven assembly and predates this
+slice. Next: external documentation readers and metadata-loading dependencies for
+the PE symbol hierarchy.
+
 ## Synthesized default constructor, namespace container and delegate
 
 Port SynthesizedDefaultValueTypeConstructorSymbol,

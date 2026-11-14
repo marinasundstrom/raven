@@ -5,33 +5,17 @@ using Raven.CodeAnalysis.Macros;
 
 namespace Raven.CodeAnalysis.Symbols;
 
-internal sealed class SynthesizedMacroSymbol : SymbolBase, MacroSymbol
+internal sealed class SynthesizedMacroSymbol(
+    string name,
+    string canonicalName,
+    ImmutableArray<string> aliases,
+    MacroDefinitionDescriptor descriptor,
+    NamespaceSymbol containingNamespace,
+    NamedTypeSymbol? implementationType,
+    TypeSymbol? expressionResultType)
+    : SymbolBase(SymbolKind.Macro, name, containingNamespace, containingType: null,
+        containingNamespace, [], [], Accessibility.Public), MacroSymbol
 {
-    public SynthesizedMacroSymbol(
-        string name,
-        string canonicalName,
-        ImmutableArray<string> aliases,
-        MacroDefinitionDescriptor descriptor,
-        NamespaceSymbol containingNamespace,
-        NamedTypeSymbol? implementationType,
-        TypeSymbol? expressionResultType)
-        : base(
-            SymbolKind.Macro,
-            name,
-            containingNamespace,
-            containingType: null,
-            containingNamespace,
-            [],
-            [],
-            Accessibility.Public)
-    {
-        CanonicalName = canonicalName;
-        Aliases = aliases;
-        Descriptor = descriptor;
-        ImplementationType = implementationType;
-        ExpressionResultType = expressionResultType;
-    }
-
     public override string MetadataName => Name;
 
     public override bool IsStatic => true;
@@ -42,24 +26,23 @@ internal sealed class SynthesizedMacroSymbol : SymbolBase, MacroSymbol
 
     public MacroInvocationTargets InvocationTargets => Descriptor.InvocationTargets;
 
-    public TypeSymbol? ExpressionResultType { get; }
+    public TypeSymbol? ExpressionResultType { get; } = expressionResultType;
 
     public MacroKind MacroKind => MacroFacts.GetKind(Descriptor.Definition);
 
     public MacroTarget Targets => Descriptor.AttachmentTargets;
 
-    public string CanonicalName { get; }
+    public string CanonicalName { get; } = canonicalName;
 
-    public ImmutableArray<string> Aliases { get; }
+    public ImmutableArray<string> Aliases { get; } = aliases;
 
-    internal MacroDefinitionDescriptor Descriptor { get; }
+    internal MacroDefinitionDescriptor Descriptor { get; } = descriptor;
 
-    internal NamedTypeSymbol? ImplementationType { get; }
+    internal NamedTypeSymbol? ImplementationType { get; } = implementationType;
 
     public override DocumentationComment? GetDocumentationComment()
     {
-        var documentation = Descriptor.Definition.Documentation;
-        if (!string.IsNullOrWhiteSpace(documentation))
+        if (Descriptor.Definition.Documentation is string documentation && !string.IsNullOrWhiteSpace(documentation))
         {
             return DocumentationComment.Create(
                 Descriptor.Definition.DocumentationFormat,

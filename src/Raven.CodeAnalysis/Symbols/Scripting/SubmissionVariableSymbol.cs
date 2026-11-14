@@ -3,27 +3,15 @@ namespace Raven.CodeAnalysis.Symbols;
 /// <summary>
 /// Represents a variable imported from a script submission's persistent state.
 /// </summary>
-internal sealed class SubmissionVariableSymbol : SymbolBase, LocalSymbol
+internal sealed class SubmissionVariableSymbol(LocalSymbol variable, int slot)
+    : SymbolBase(SymbolKind.Local, variable.Name, variable.ContainingSymbol,
+        variable.ContainingType, variable.ContainingNamespace,
+        [.. variable.Locations], [.. variable.DeclaringSyntaxReferences],
+        Accessibility.NotApplicable, addAsMember: false), LocalSymbol
 {
-    internal SubmissionVariableSymbol(LocalSymbol variable, int slot)
-        : base(
-            SymbolKind.Local,
-            variable.Name,
-            variable.ContainingSymbol,
-            variable.ContainingType,
-            variable.ContainingNamespace,
-            [.. variable.Locations],
-            [.. variable.DeclaringSyntaxReferences],
-            Accessibility.NotApplicable,
-            addAsMember: false)
-    {
-        OriginalVariable = variable;
-        Slot = slot;
-    }
+    internal LocalSymbol OriginalVariable { get; } = variable;
 
-    internal LocalSymbol OriginalVariable { get; }
-
-    internal int Slot { get; }
+    internal int Slot { get; } = slot;
 
     public TypeSymbol Type => OriginalVariable.Type;
 

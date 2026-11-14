@@ -11,7 +11,7 @@ internal sealed class StructuralFunctionPropertySymbol : SourcePropertySymbol
     {
         Binding = binding;
         var getter = new SourceMethodSymbol("get_Function", binding.Type, [], this,
-            owner as NamedTypeSymbol, null, [], [], isStatic: false,
+            owner as NamedTypeSymbol, null, [], [], isStatic: false, methodKind: MethodKind.PropertyGet,
             declaredAccessibility: Accessibility.Public);
         SetAccessors(getter, null);
     }

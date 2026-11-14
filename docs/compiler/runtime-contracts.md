@@ -1,5 +1,17 @@
 # Runtime Contracts
 
+## Symbol adapters for submissions and structural functions (2026-11-14)
+
+Submission locals and synthesized macro symbols retain identity semantics in C#
+and Raven. Imported submission variables forward their original symbol and state
+slot; result destinations remain compiler-owned locals without member registration.
+Macro documentation prefers nonblank definition text, then implementation docs,
+and allows both sources to be absent. RuntimeTypeOfBinding remains a value record
+of the result type, current-context getter and resolver. Structural Function
+properties expose a MethodKind.PropertyGet accessor associated with the property,
+not an ordinary method. This corrects compiler API shape without changing target
+selection or runtime encoding. Shared tests execute both implementations on .NET.
+
 ## Synthesized type services (2026-11-14)
 
 Default value constructors, namespace-member containers and synthesized delegate

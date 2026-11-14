@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Structural Function getter identity (2026-11-14)
+
+Shared contracts for named and structural owners failed because the synthesized
+Function property's getter reported MethodKind.Ordinary. Set PropertyGet in both
+source versions. Keep getter association, result identity and runtime binding
+unchanged; no new target capability or syntax is introduced. Both contracts pass
+against C# and emitted Raven, with adjacent native-function binding tests on .NET.
+The macro port also makes its nullable documentation capture explicit, preserving
+Raven's established stricter null-flow semantics and implementation-doc fallback.
+
 ## Synthesized Program static class shape (2026-11-14)
 
 A source regression exposed IsStatic=true with IsAbstract=false on the implicit

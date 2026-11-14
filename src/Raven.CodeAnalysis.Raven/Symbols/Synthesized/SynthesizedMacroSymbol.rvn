@@ -1,0 +1,54 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Documentation.*
+import Raven.CodeAnalysis.Macros.*
+
+internal class SynthesizedMacroSymbol(
+    name: string,
+    canonicalName: string,
+    aliases: ImmutableArray<string>,
+    descriptor: MacroDefinitionDescriptor,
+    containingNamespace: NamespaceSymbol,
+    implementationType: NamedTypeSymbol?,
+    expressionResultType: TypeSymbol?)
+    : SymbolBase(SymbolKind.Macro, name, containingNamespace, containingType: null,
+        containingNamespace, [], [], Accessibility.Public), MacroSymbol {
+    override val MetadataName: string => Name
+
+    override val IsStatic: bool => true
+
+    override val CanBeReferencedByName: bool => true
+
+    val ApplicationKind: MacroApplicationKind => Descriptor.ApplicationKind
+
+    val InvocationTargets: MacroInvocationTargets => Descriptor.InvocationTargets
+
+    val ExpressionResultType: TypeSymbol? { get; } = expressionResultType
+
+    val MacroKind: MacroKind => MacroFacts.GetKind(Descriptor.Definition)
+
+    val Targets: MacroTarget => Descriptor.AttachmentTargets
+
+    val CanonicalName: string { get; } = canonicalName
+
+    val Aliases: ImmutableArray<string> { get; } = aliases
+
+    internal val Descriptor: MacroDefinitionDescriptor { get; } = descriptor
+
+    internal val ImplementationType: NamedTypeSymbol? { get; } = implementationType
+
+    override func GetDocumentationComment() -> DocumentationComment? {
+        if let documentation: string = Descriptor.Definition.Documentation {
+            if !string.IsNullOrWhiteSpace(documentation) {
+                return DocumentationComment.Create(Descriptor.Definition.DocumentationFormat, documentation)
+            }
+        }
+        return ImplementationType?.GetDocumentationComment()
+    }
+
+    override func Accept(visitor: SymbolVisitor) => visitor.DefaultVisit(self)
+
+    override func Accept<TResult>(visitor: SymbolVisitor<TResult>) -> TResult => visitor.DefaultVisit(self)
+}

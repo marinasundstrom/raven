@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port submission locals, synthesized macros and structural-function properties
+  to Raven. Preserve state forwarding and documentation fallback; correct the
+  structural Function getter's symbol kind to PropertyGet in both compilers.
+
 - Port synthesized default value constructors, namespace-member containers and
   delegate types to Raven using intrinsic type services. Preserve lazy Unit lookup,
   delegate signatures and target-specific documentation identities; namespace
