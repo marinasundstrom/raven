@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Nested lambda instance capture (2026-11-14)
+
+PEMetadataAssemblyState's nested Lazy factories exposed incorrect initialization
+of a child closure's source receiver: the emitter stored the parent closure object
+as if it were the original source instance. Separate capture code also treated an
+ordinary escaped `@self` parameter as that receiver. Four reduced runtime cases
+fail before the correction: implicit field access, implicit and explicit instance
+calls, and an escaped parameter captured by a returned lambda. Resolve existing
+receiver captures through the incoming frame chain and load declared parameters
+by symbol identity rather than special-casing their spelling.
+
 ## Nameof in constant patterns (2026-11-14)
 
 Porting PEMetadataAssemblyState exposed a missing constant-pattern parser case:

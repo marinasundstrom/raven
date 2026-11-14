@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Preserve the original instance when nested lambdas create child closures, and
+  capture escaped `@self` parameters as ordinary parameters.
+
 - Accept `nameof(...)` constant patterns in both parsers, including pattern
   combinators, property patterns and match arms.
 

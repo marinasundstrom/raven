@@ -1,5 +1,16 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## Nested closure receivers (2026-11-14)
+
+The CLI emitter now initializes a child frame's receiver capture from the incoming
+closure chain rather than copying the closure object as a source instance. An
+escaped `@self` parameter retains ordinary parameter identity. Native closure
+metadata/codegen must preserve that same lexical receiver and parameter identity;
+CLI carrier objects are temporary implementation details, not native language
+semantics. The owning layers are MethodBodyGenerator and ExpressionGenerator.
+This adds no encoding or native restriction. Validation uses modern .NET runtime
+regressions and the emitted Raven PE component; native neoCLR is not executed.
+
 ## PE conversion shortcut fallback (2026-11-14)
 
 The CLR reflection adapter now declines unproven conversion pairs instead of

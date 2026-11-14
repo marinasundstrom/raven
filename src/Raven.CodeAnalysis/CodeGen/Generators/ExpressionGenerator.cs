@@ -1229,15 +1229,6 @@ internal partial class ExpressionGenerator : Generator
                 }
             case ParameterSymbol parameterSymbol:
                 {
-                    if (string.Equals(parameterSymbol.Name, "self", StringComparison.Ordinal))
-                    {
-                        if (MethodSymbol.IsStatic)
-                            ILGenerator.Emit(OpCodes.Ldnull);
-                        else
-                            ILGenerator.Emit(OpCodes.Ldarg_0);
-                        break;
-                    }
-
                     var declaredParameters = MethodSymbol.Parameters
                         .Where(parameter =>
                             SymbolEqualityComparer.Default.Equals(parameter, parameterSymbol) ||

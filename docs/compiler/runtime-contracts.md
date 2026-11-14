@@ -1,5 +1,15 @@
 # Runtime Contracts
 
+## Nested lambda receiver initialization (2026-11-14)
+
+When a lambda activation creates a child closure, initialize captures from its
+incoming closure chain before considering ordinary method arguments. The incoming
+CLR receiver is a closure carrier, not the original source instance. Preserve the
+source receiver across nested callbacks and independent invocation parameters.
+A declared parameter named `@self` remains an ordinary parameter; spelling alone
+does not identify the source receiver. This correction belongs to the shared CLI
+emitter, which is not yet ported, and applies without a target-specific policy.
+
 ## Nameof constant patterns (2026-11-14)
 
 Both C# and Raven pattern parsers accept NameOfExpressionSyntax as a constant

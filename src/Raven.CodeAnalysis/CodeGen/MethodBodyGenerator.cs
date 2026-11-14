@@ -960,6 +960,23 @@ internal partial class MethodBodyGenerator
         }
     }
 
+    private bool TryEmitLoadEnclosingCapture(Symbol symbol)
+    {
+        // A lambda activation's incoming receiver is a closure, not the original
+        // source instance. Read existing captures before initializing its child.
+        for (var frame = _lambdaClosure; frame is not null; frame = frame.Parent)
+        {
+            if (!frame.TryGetField(symbol, out var field))
+                continue;
+
+            TryEmitLoadClosure(frame);
+            ILGenerator.Emit(OpCodes.Ldfld, frame.ResolveField(field, MethodGenerator.TypeGenerator.CodeGen));
+            return true;
+        }
+
+        return false;
+    }
+
     internal bool TryEmitLoadClosure(TypeGenerator.LambdaClosure target)
     {
         if (ReferenceEquals(target, _outerMethodClosure) && _outerMethodClosureLocal is not null)
@@ -2541,30 +2558,24 @@ internal partial class MethodBodyGenerator
                         continue;
 
                     ILGenerator.Emit(OpCodes.Ldloc, _outerMethodClosureLocal);
-                    switch (captured)
+                    if (!TryEmitLoadEnclosingCapture(captured))
                     {
-                        case ParameterSymbol paramSymbol:
-                            if (string.Equals(paramSymbol.Name, "self", StringComparison.Ordinal))
-                            {
+                        switch (captured)
+                        {
+                            case ParameterSymbol paramSymbol:
+                                var paramBuilder = MethodGenerator.GetParameterBuilder(paramSymbol);
+                                var position = paramBuilder.Position;
+                                if (MethodSymbol.IsStatic)
+                                    position -= 1;
+                                ILGenerator.Emit(OpCodes.Ldarg, position);
+                                break;
+                            case TypeSymbol: // self / this
                                 if (MethodSymbol.IsStatic)
                                     ILGenerator.Emit(OpCodes.Ldnull);
                                 else
                                     ILGenerator.Emit(OpCodes.Ldarg_0);
                                 break;
-                            }
-
-                            var paramBuilder = MethodGenerator.GetParameterBuilder(paramSymbol);
-                            var position = paramBuilder.Position;
-                            if (MethodSymbol.IsStatic)
-                                position -= 1;
-                            ILGenerator.Emit(OpCodes.Ldarg, position);
-                            break;
-                        case TypeSymbol: // self / this
-                            if (MethodSymbol.IsStatic)
-                                ILGenerator.Emit(OpCodes.Ldnull);
-                            else
-                                ILGenerator.Emit(OpCodes.Ldarg_0);
-                            break;
+                        }
                     }
                     var runtimeField = runtimeClosureType == _outerMethodClosure.TypeBuilder
                         ? initField

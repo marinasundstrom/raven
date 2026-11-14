@@ -86,6 +86,44 @@ class Runner {
 """));
     }
 
+    [Theory]
+    [InlineData("_value + key")]
+    [InlineData("GetValue() + key")]
+    [InlineData("self.GetValue() + key")]
+    public void ReturnedClosureRetainsOriginalInstanceAndInvocationParameter(string expression)
+    {
+        Assert.Equal(1213, Execute($$"""
+class Holder {
+    private field _value: int = 10
+    func GetValue() -> int => _value
+    func Make() -> (int) -> () -> int => key => () => {{expression}}
+}
+class Runner {
+    static func Run() -> int {
+        let make = Holder().Make()
+        let first = make(2)
+        let second = make(3)
+        return first() * 100 + second()
+    }
+}
+"""));
+    }
+
+    [Fact]
+    public void EscapedSelfParameterIsCapturedAsAParameter()
+    {
+        Assert.Equal(23, Execute("""
+class Runner {
+    static func Run() -> int {
+        let make: (int) -> () -> int = @self => () => @self
+        let first = make(2)
+        let second = make(3)
+        return first() * 10 + second()
+    }
+}
+"""));
+    }
+
     private static int Execute(string source)
     {
         var references = TestMetadataReferences.Default;

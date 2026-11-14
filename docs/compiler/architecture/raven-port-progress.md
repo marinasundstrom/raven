@@ -11,6 +11,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Nested closure receiver stabilization
+
+PEMetadataAssemblyState's nested Lazy callbacks exposed two CLI capture defects.
+A child activation copied the incoming closure carrier instead of its captured
+source instance; an escaped `@self` parameter was mistaken for that instance.
+Initialize existing captures from the incoming frame chain and treat declared
+parameters as parameters. The emitter is still C#-owned; no port-only workaround
+was added, and the shared CLI backend retains the same lexical semantics for
+neoCLR bridge consumers.
+
+Validation: 25-case baseline; all four added runtime regressions fail before the
+fix; 29 focused and 463 broader lambda/closure/local-function cases pass afterward.
+The emitted Raven PE component also passes all 17 contracts after this correction,
+and the working port's C# parity set passes 3,842 cases. Modern .NET execution only;
+no native neoCLR or RavenDoc run. Compiler builds, exact-file whitespace formatting
+and diff checks pass. Full snapshot aad66a280 is still running and predates this fix.
+
 ## Nameof constant-pattern stabilization
 
 The PEMetadataAssemblyState translation exposed a parser gap for
