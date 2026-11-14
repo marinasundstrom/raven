@@ -1,5 +1,16 @@
 # Runtime Contracts
 
+## Overload resolution pipeline services (2026-11-14)
+
+OverloadResolutionServices extends selection services with the optional logger,
+explicit-syntax type-argument fallback, candidate inference and applicability.
+The adapter preserves binder/compilation ownership; the pipeline owns candidate
+order, arity rejection, constraint-failure tracking and log construction. Logging
+remains optional and comparison collections are allocated only when enabled.
+Default/empty explicit arguments still invoke the fallback lazily per distinct
+candidate. Both source implementations share the algorithm; .NET defaults and
+native bridge encodings are unchanged.
+
 ## Candidate selection services (2026-11-14)
 
 OverloadCandidateSelection owns priority-group pruning and candidate comparison.

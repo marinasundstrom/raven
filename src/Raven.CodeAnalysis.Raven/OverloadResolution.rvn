@@ -1,0 +1,151 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class OverloadResolution {
+    internal static func Resolve(methods: IEnumerable<MethodSymbol>, arguments: BoundArgument[], receiver: BoundExpression?, callSyntax: SyntaxNode?, explicitTypeArguments: ImmutableArray<TypeSymbol>, services: OverloadResolutionServices) -> OverloadResolutionResult {
+        var explicitArguments = explicitTypeArguments
+        let logger = services.Logger
+        let candidateLogs: List<OverloadCandidateLog>? = (if logger is null {
+            null
+        } else {
+            List<OverloadCandidateLog>()
+        })
+        if explicitArguments.IsDefault {
+            explicitArguments = ImmutableArray<TypeSymbol>.Empty
+        }
+        var constraintFailure: TypeArgumentConstraintFailure? = null
+        var constraintFailureCandidate: MethodSymbol? = null
+        let applicableCandidates = List<ApplicableOverloadCandidate>()
+        for candidate in DistinctCandidates(methods, services) {
+            services.ThrowIfCancellationRequested()
+            var candidateStatus = OverloadCandidateStatus.Applicable
+            var candidateScore: int? = null
+            var constructed: MethodSymbol? = null
+            let candidateComparisons: List<OverloadArgumentComparisonLog>? = (if logger is null {
+                null
+            } else {
+                List<OverloadArgumentComparisonLog>()
+            })
+            let inferred = services.InferCandidate(candidate, receiver, arguments, explicitTypeArguments: (if !explicitArguments.IsDefaultOrEmpty {
+                explicitArguments
+            } else {
+                services.GetExplicitTypeArguments(callSyntax)
+            }), out let constraintFailure: candidateConstraintFailure)
+            let method: MethodSymbol = inferred else {
+                candidateStatus = OverloadCandidateStatus.TypeInferenceFailed
+                constraintFailure ??= candidateConstraintFailure
+                RecordCandidate(candidate, constructed, candidateStatus, candidateScore, isExtension: false, candidateComparisons)
+                continue
+            }
+            constructed = method
+            if candidateConstraintFailure is not null {
+                constraintFailure ??= candidateConstraintFailure
+                constraintFailureCandidate ??= method
+                candidateStatus = OverloadCandidateStatus.TypeInferenceFailed
+                RecordCandidate(candidate, constructed, candidateStatus, candidateScore, isExtension: false, candidateComparisons)
+                continue
+            }
+            let parameters = method.Parameters
+            let treatAsExtension = method.IsExtensionMethod && receiver is not null
+            let providedCount = arguments.Length + ((if treatAsExtension {
+                1
+            } else {
+                0
+            }))
+            if !HasSufficientArguments(parameters, providedCount) {
+                candidateStatus = OverloadCandidateStatus.InsufficientArguments
+                RecordCandidate(candidate, constructed, candidateStatus, candidateScore, treatAsExtension, candidateComparisons)
+                continue
+            }
+            services.ThrowIfCancellationRequested()
+            if !services.TryMatch(method, arguments, receiver, treatAsExtension, candidateComparisons, out let score, out let expanded) {
+                candidateStatus = OverloadCandidateStatus.ArgumentMismatch
+                RecordCandidate(candidate, constructed, candidateStatus, candidateScore, treatAsExtension, candidateComparisons)
+                continue
+            }
+            candidateScore = score
+            RecordCandidate(candidate, constructed, candidateStatus, candidateScore, treatAsExtension, candidateComparisons)
+            applicableCandidates.Add(ApplicableOverloadCandidate(method, score, treatAsExtension, expanded))
+        }
+        let best = OverloadCandidateSelection.Select(applicableCandidates, services, out let ambiguousCandidates)
+        if logger is not null && candidateLogs is not null {
+            let resolvedCandidates = MarkCandidates(candidateLogs!, best?.Method, ambiguousCandidates)
+            let argumentLogs = CreateArgumentLogs(arguments)
+            logger!.Log(OverloadResolutionLogEntry(callSyntax, receiver?.Type, argumentLogs, resolvedCandidates, best?.Method, ambiguousCandidates))
+        }
+        if !ambiguousCandidates.IsDefaultOrEmpty {
+            return OverloadResolutionResult.Ambiguous(ambiguousCandidates)
+        }
+        return OverloadResolutionResult(best?.Method, constraintFailure, constraintFailureCandidate)
+
+        func RecordCandidate(original: MethodSymbol, constructedMethod: MethodSymbol?, status: OverloadCandidateStatus, score: int?, isExtension: bool, comparisons: List<OverloadArgumentComparisonLog>?) {
+            let logs: List<OverloadCandidateLog> = candidateLogs else {
+                return
+            }
+            logs.Add(OverloadCandidateLog(original, constructedMethod, status, score, isExtension, IsBest: false, IsAmbiguous: false, (if comparisons is null {
+                ImmutableArray<OverloadArgumentComparisonLog>.Empty
+            } else {
+                comparisons!.ToImmutableArray()
+            })))
+        }
+    }
+
+    private static func MarkCandidates(candidates: List<OverloadCandidateLog>, best: MethodSymbol?, ambiguous: ImmutableArray<MethodSymbol>) -> ImmutableArray<OverloadCandidateLog> {
+        if candidates.Count == 0 {
+            return ImmutableArray<OverloadCandidateLog>.Empty
+        }
+        let builder = ImmutableArray.CreateBuilder<OverloadCandidateLog>(candidates.Count)
+        for candidate in candidates {
+            let constructed = candidate.ConstructedMethod ?? candidate.OriginalMethod
+            let isBest = best is not null && SymbolEqualityComparer.Default.Equals(constructed, best)
+            let isAmbiguous = !ambiguous.IsDefaultOrEmpty && ambiguous.Any(func(a) => SymbolEqualityComparer.Default.Equals(a, constructed))
+            builder.Add(candidate with {
+                IsBest = isBest, IsAmbiguous = isAmbiguous
+            })
+        }
+        return builder.ToImmutable()
+    }
+
+    private static func CreateArgumentLogs(arguments: IReadOnlyList<BoundArgument>) -> ImmutableArray<OverloadArgumentLog> {
+        if arguments.Count == 0 {
+            return ImmutableArray<OverloadArgumentLog>.Empty
+        }
+        let builder = ImmutableArray.CreateBuilder<OverloadArgumentLog>(arguments.Count)
+        for argument in arguments {
+            builder.Add(OverloadArgumentLog(argument.Name, argument.RefKind, argument.Type, argument.Syntax))
+        }
+        return builder.ToImmutable()
+    }
+
+    private static func DistinctCandidates(methods: IEnumerable<MethodSymbol>, services: OverloadResolutionServices) -> IEnumerable<MethodSymbol> {
+        let seen = HashSet<string>(StringComparer.Ordinal)
+        for method in methods {
+            if !seen.Add(services.GetLookupIdentity(method)) {
+                continue
+            }
+            yield method
+        }
+    }
+
+    private static func HasSufficientArguments(parameters: ImmutableArray<ParameterSymbol>, providedCount: int) -> bool {
+        let hasParamsParameter = parameters.Length > 0 && parameters[^1].IsVarParams
+        if !hasParamsParameter && providedCount > parameters.Length {
+            return false
+        }
+        let required = GetRequiredParameterCount(parameters)
+        return providedCount >= required
+    }
+
+    private static func GetRequiredParameterCount(parameters: ImmutableArray<ParameterSymbol>) -> int {
+        var required = parameters.Length
+        while required > 0 && (parameters[required - 1].HasExplicitDefaultValue || parameters[required - 1].IsVarParams) {
+            required -= 1
+        }
+        return required
+    }
+}

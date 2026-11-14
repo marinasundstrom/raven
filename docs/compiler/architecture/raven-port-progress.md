@@ -11,6 +11,38 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Overload resolution pipeline
+
+Port OverloadResolution and its service contract: lazy identity-based candidate
+enumeration, explicit type-argument selection, inference/applicability sequencing,
+arity checks, constraint-failure retention, candidate selection and optional logs.
+The production resolver now delegates this pipeline to the shared implementation.
+Its remaining code supplies Compilation/Binder adapters, constraint-resolution
+preparation, callback target selection and explicit-syntax type resolution;
+those host responsibilities are not yet ported.
+
+Shared C# tests cover empty/duplicate sets, inference failures, first constraint
+failure retention, arity/default/collector rules, extension receiver accounting,
+applicability rejection, explicit-argument fallback, constructed winners,
+ambiguity logs and cancellation. Raven uses its existing modifier-before-label
+form for a named declaring output (`out let constraintFailure: value`), preserving
+the C# named output semantics. Lazy enumeration and record updates compile and
+execute through the component parity tests.
+
+Validation: the preceding 440-case overload baseline passed; both net10.0/net11.0
+core builds, all 3,375 C# parity tests, 18 shared contracts against emitted Raven,
+44 focused contract/semantic/runtime cases and 440 overload cases pass. Focused
+coverage includes the declaration-order ambiguity regression and .NET-hosted
+neoCLR callback symbol checks; no native execution is claimed. Whitespace/style
+review, shared-test body parity and diff checks pass. No RavenDoc generation.
+The independent full-source integration `513d0c0ae` is still live and predates
+this slice.
+
+Evidence bundle: `artifacts/compiler-port/overload-resolution`, using the completed
+`e342f5fec` dependency assembly and source copies of the selection, argument and
+logging types. Component success is not full compiler integration or self-hosting.
+Next: BoundNumericConstantEvaluator, then expression-sensitive conversions.
+
 ## Overload candidate selection
 
 Port ApplicableOverloadCandidate, OverloadCandidateSelection and its services.

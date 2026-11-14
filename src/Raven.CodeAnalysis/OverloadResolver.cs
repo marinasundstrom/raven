@@ -25,132 +25,30 @@ internal sealed class OverloadResolver
         Func<ParameterSymbol, BoundFunctionExpression, bool>? canBindLambda = null,
         SyntaxNode? callSyntax = null,
         ImmutableArray<TypeSymbol> explicitTypeArguments = default)
-    {
-        var logger = compilation.Options.OverloadResolutionLogger;
-        List<OverloadCandidateLog>? candidateLogs = logger is null ? null : new();
-
-        if (explicitTypeArguments.IsDefault)
-            explicitTypeArguments = ImmutableArray<TypeSymbol>.Empty;
-
-        TypeArgumentConstraintFailure? constraintFailure = null;
-        MethodSymbol? constraintFailureCandidate = null;
-        var applicableCandidates = new List<ApplicableOverloadCandidate>();
-
-        foreach (var candidate in DistinctCandidates(methods))
-        {
-            ThrowIfDiagnosticBindingCancellationRequested(binder);
-
-            var candidateStatus = OverloadCandidateStatus.Applicable;
-            int? candidateScore = null;
-            MethodSymbol? constructed = null;
-            List<OverloadArgumentComparisonLog>? candidateComparisons = logger is null ? null : new();
-            var method = ApplyTypeArgumentInference(
-                candidate,
-                receiver,
-                arguments,
-                compilation,
-                binder,
-                explicitTypeArguments: !explicitTypeArguments.IsDefaultOrEmpty
-                    ? explicitTypeArguments
-                    : GetExplicitTypeArguments(callSyntax, compilation),
-                constraintFailure: out var candidateConstraintFailure,
-                retainConstraintFailureCandidate: true);
-            if (method is null)
-            {
-                candidateStatus = OverloadCandidateStatus.TypeInferenceFailed;
-                constraintFailure ??= candidateConstraintFailure;
-                RecordCandidate(candidate, constructed, candidateStatus, candidateScore, isExtension: false, candidateComparisons);
-                continue;
-            }
-
-            constructed = method;
-            if (candidateConstraintFailure is not null)
-            {
-                constraintFailure ??= candidateConstraintFailure;
-                constraintFailureCandidate ??= method;
-                candidateStatus = OverloadCandidateStatus.TypeInferenceFailed;
-                RecordCandidate(candidate, constructed, candidateStatus, candidateScore, isExtension: false, candidateComparisons);
-                continue;
-            }
-
-            var parameters = method.Parameters;
-            var treatAsExtension = method.IsExtensionMethod && receiver is not null;
-            var providedCount = arguments.Length + (treatAsExtension ? 1 : 0);
-
-            if (!HasSufficientArguments(parameters, providedCount))
-            {
-                candidateStatus = OverloadCandidateStatus.InsufficientArguments;
-                RecordCandidate(candidate, constructed, candidateStatus, candidateScore, treatAsExtension, candidateComparisons);
-                continue;
-            }
-
-            ThrowIfDiagnosticBindingCancellationRequested(binder);
-
-            if (!TryMatch(method, arguments, receiver, treatAsExtension, compilation, binder, canBindLambda, candidateComparisons, out var score, out var expanded))
-            {
-                candidateStatus = OverloadCandidateStatus.ArgumentMismatch;
-                RecordCandidate(candidate, constructed, candidateStatus, candidateScore, treatAsExtension, candidateComparisons);
-                continue;
-            }
-
-            candidateScore = score;
-            RecordCandidate(candidate, constructed, candidateStatus, candidateScore, treatAsExtension, candidateComparisons);
-            applicableCandidates.Add(new ApplicableOverloadCandidate(method, score, treatAsExtension, expanded));
-        }
-
-        var best = OverloadCandidateSelection.Select(applicableCandidates,
-            new CandidateSelectionServices(compilation, binder, arguments, receiver), out var ambiguousCandidates);
-
-        if (logger is not null && candidateLogs is not null)
-        {
-            var resolvedCandidates = MarkCandidates(candidateLogs, best?.Method, ambiguousCandidates);
-            var argumentLogs = CreateArgumentLogs(arguments);
-
-            logger.Log(new OverloadResolutionLogEntry(
-                callSyntax,
-                receiver?.Type,
-                argumentLogs,
-                resolvedCandidates,
-                best?.Method,
-                ambiguousCandidates));
-        }
-
-        if (!ambiguousCandidates.IsDefaultOrEmpty)
-            return OverloadResolutionResult.Ambiguous(ambiguousCandidates);
-
-        return new OverloadResolutionResult(best?.Method, constraintFailure, constraintFailureCandidate);
-
-        void RecordCandidate(
-            MethodSymbol original,
-            MethodSymbol? constructedMethod,
-            OverloadCandidateStatus status,
-            int? score,
-            bool isExtension,
-            List<OverloadArgumentComparisonLog>? comparisons)
-        {
-            if (candidateLogs is null)
-                return;
-
-            candidateLogs.Add(new OverloadCandidateLog(
-                original,
-                constructedMethod,
-                status,
-                score,
-                isExtension,
-                IsBest: false,
-                IsAmbiguous: false,
-                comparisons is null
-                    ? ImmutableArray<OverloadArgumentComparisonLog>.Empty
-                    : comparisons.ToImmutableArray()));
-        }
-    }
+        => OverloadResolution.Resolve(methods, arguments, receiver, callSyntax, explicitTypeArguments,
+            new ResolutionServices(compilation, binder, arguments, receiver, canBindLambda));
 
     private static void ThrowIfDiagnosticBindingCancellationRequested(Binder? binder)
         => binder?.SemanticModel.ThrowIfDiagnosticBindingCancellationRequested();
 
-    private sealed class CandidateSelectionServices(Compilation compilation, Binder? binder, BoundArgument[] arguments,
-        BoundExpression? receiver) : OverloadCandidateSelectionServices
+    private sealed class ResolutionServices(Compilation compilation, Binder? binder, BoundArgument[] arguments,
+        BoundExpression? receiver, Func<ParameterSymbol, BoundFunctionExpression, bool>? canBindLambda) : OverloadResolutionServices
     {
+        public IOverloadResolutionLogger? Logger => compilation.Options.OverloadResolutionLogger;
+
+        public ImmutableArray<TypeSymbol> GetExplicitTypeArguments(SyntaxNode? callSyntax)
+            => OverloadResolver.GetExplicitTypeArguments(callSyntax, compilation);
+
+        public MethodSymbol? InferCandidate(MethodSymbol candidate, BoundExpression? receiver, BoundArgument[] arguments,
+            ImmutableArray<TypeSymbol> explicitTypeArguments, out TypeArgumentConstraintFailure? constraintFailure)
+            => ApplyTypeArgumentInference(candidate, receiver, arguments, compilation, binder, explicitTypeArguments,
+                out constraintFailure, retainConstraintFailureCandidate: true);
+
+        public bool TryMatch(MethodSymbol method, BoundArgument[] arguments, BoundExpression? receiver, bool treatAsExtension,
+            List<OverloadArgumentComparisonLog>? comparisons, out int score, out bool expanded)
+            => OverloadResolver.TryMatch(method, arguments, receiver, treatAsExtension, compilation, binder, canBindLambda,
+                comparisons, out score, out expanded);
+
         public void ThrowIfCancellationRequested() => ThrowIfDiagnosticBindingCancellationRequested(binder);
         public int GetPriority(MethodSymbol method) => OverloadPriority.Get(method);
         public string GetLookupIdentity(MethodSymbol method) => method.GetLookupIdentityKey();
@@ -307,47 +205,6 @@ internal sealed class OverloadResolver
                 explicitTypeArguments: default, out constraintFailure);
     }
 
-    private static ImmutableArray<OverloadCandidateLog> MarkCandidates(
-        List<OverloadCandidateLog> candidates,
-        MethodSymbol? best,
-        ImmutableArray<MethodSymbol> ambiguous)
-    {
-        if (candidates.Count == 0)
-            return ImmutableArray<OverloadCandidateLog>.Empty;
-
-        var builder = ImmutableArray.CreateBuilder<OverloadCandidateLog>(candidates.Count);
-
-        foreach (var candidate in candidates)
-        {
-            var constructed = candidate.ConstructedMethod ?? candidate.OriginalMethod;
-            var isBest = best is not null && SymbolEqualityComparer.Default.Equals(constructed, best);
-            var isAmbiguous = !ambiguous.IsDefaultOrEmpty && ambiguous.Any(a => SymbolEqualityComparer.Default.Equals(a, constructed));
-
-            builder.Add(candidate with { IsBest = isBest, IsAmbiguous = isAmbiguous });
-        }
-
-        return builder.ToImmutable();
-    }
-
-    private static ImmutableArray<OverloadArgumentLog> CreateArgumentLogs(IReadOnlyList<BoundArgument> arguments)
-    {
-        if (arguments.Count == 0)
-            return ImmutableArray<OverloadArgumentLog>.Empty;
-
-        var builder = ImmutableArray.CreateBuilder<OverloadArgumentLog>(arguments.Count);
-
-        foreach (var argument in arguments)
-        {
-            builder.Add(new OverloadArgumentLog(
-                argument.Name,
-                argument.RefKind,
-                argument.Type,
-                argument.Syntax));
-        }
-
-        return builder.ToImmutable();
-    }
-
     internal static bool SatisfiesMethodConstraints(
         MethodSymbol method,
         ImmutableArray<TypeSymbol> typeArguments,
@@ -394,19 +251,6 @@ internal sealed class OverloadResolver
             case ArrayTypeSymbol arrayType:
                 EnsureConstraintTypesResolved(binder, arrayType.ElementType);
                 break;
-        }
-    }
-
-    private static IEnumerable<MethodSymbol> DistinctCandidates(IEnumerable<MethodSymbol> methods)
-    {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var method in methods)
-        {
-            if (!seen.Add(method.GetLookupIdentityKey()))
-                continue;
-
-            yield return method;
         }
     }
 
@@ -493,26 +337,6 @@ internal sealed class OverloadResolver
 
     internal static bool AreMethodGroupSignaturesCompatible(MethodSymbol method, MethodSymbol invoke, Compilation compilation, Binder? binder)
         => MethodGroupCompatibility.HasCompatibleSignature(method, invoke, new InferenceServices(compilation, binder));
-
-    private static bool HasSufficientArguments(ImmutableArray<ParameterSymbol> parameters, int providedCount)
-    {
-        var hasParamsParameter = parameters.Length > 0 && parameters[^1].IsVarParams;
-        if (!hasParamsParameter && providedCount > parameters.Length)
-            return false;
-
-        var required = GetRequiredParameterCount(parameters);
-        return providedCount >= required;
-    }
-
-    private static int GetRequiredParameterCount(ImmutableArray<ParameterSymbol> parameters)
-    {
-        var required = parameters.Length;
-        while (required > 0 &&
-               (parameters[required - 1].HasExplicitDefaultValue || parameters[required - 1].IsVarParams))
-            required--;
-
-        return required;
-    }
 
     /// <summary>
     /// If <paramref name="type"/> is <c>Expression&lt;TDelegate&gt;</c>, extracts <c>TDelegate</c> and

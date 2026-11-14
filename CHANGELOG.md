@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port the overload resolution pipeline to Raven, including candidate enumeration,
+  inference/applicability coordination, constraint-failure tracking and logging,
+  with shared C# tests against both implementations.
+
 - Port overload candidate selection to Raven and fix declaration-order-dependent
   ambiguity loss. Compare the remaining candidate set after priority filtering;
   replacing one provisional best candidate no longer discards other tied methods.
