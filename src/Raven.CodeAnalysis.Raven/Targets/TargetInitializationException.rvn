@@ -1,0 +1,8 @@
+namespace Raven.CodeAnalysis.Targets
+
+import System.*
+
+// Diagnostic/emit entry points translate expected target-universe setup failures.
+internal class TargetInitializationException(message: string, innerException: Exception? = null)
+    : Exception(message, innerException) {
+}

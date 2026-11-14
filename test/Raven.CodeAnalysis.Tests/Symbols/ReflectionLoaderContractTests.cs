@@ -123,7 +123,7 @@ public sealed class ReflectionLoaderContractTests
         public string?[,] Grid { get; set; } = new string?[0, 0];
     }
 
-    private static ReflectionTypeLoader CreateLoader(Func<System.Reflection.TypeInfo, ImmutableArray<DotNetInterfaceDeclaration>>? readInterfaces = null)
+    internal static ReflectionTypeLoader CreateLoader(Func<System.Reflection.TypeInfo, ImmutableArray<DotNetInterfaceDeclaration>>? readInterfaces = null)
     {
         var services = MetadataSymbolFixture.Make<ReflectionTypeServices>(SymbolKind.Assembly, "Services");
         var loader = new ReflectionTypeLoader(services, readInterfaces);

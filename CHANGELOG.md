@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port the .NET semantic metadata loader and file/image metadata references to
+  Raven behind an explicit host-registration contract. Preserve reference equality,
+  session reuse and per-loader symbol ownership; avoid repeated linear fallback
+  path membership checks in both implementations.
+
 - Port the reflection type loader to Raven, preserving host services, symbol
   caches, nullable metadata and tuple names. Extract its existing interface
   declaration record into matching standalone source files, and retain implemented

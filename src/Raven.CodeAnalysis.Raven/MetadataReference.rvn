@@ -1,0 +1,62 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.IO.*
+
+public abstract class MetadataReference : IEquatable<MetadataReference> {
+    static func CreateFromFile(filePath: string) -> PortableExecutableReference {
+        return PortableExecutableReference(filePath)
+    }
+
+    static func CreateFromImage(peBytes: byte[], filePath: string? = null) -> PortableExecutableReference {
+        var path = filePath
+        if string.IsNullOrEmpty(path) {
+            path = Path.GetTempFileName()
+        }
+        File.WriteAllBytes(path!, peBytes)
+        return CreateFromFile(path!)
+    }
+
+    abstract override func Equals(obj: object?) -> bool
+
+    abstract func Equals(other: MetadataReference?) -> bool
+
+    abstract override func GetHashCode() -> int
+
+    static func ==(left: MetadataReference?, right: MetadataReference?) -> bool {
+        if object.ReferenceEquals(left, right) {
+            return true
+        }
+        let leftValue: MetadataReference = left else {
+            return false
+        }
+        let rightValue: MetadataReference = right else {
+            return false
+        }
+        return leftValue.Equals(rightValue)
+    }
+
+    static func !=(left: MetadataReference?, right: MetadataReference?) -> bool {
+        return !(left == right)
+    }
+}
+
+public class PortableExecutableReference : MetadataReference {
+    val FilePath: string { get; }
+
+    internal init(filePath: string) {
+        FilePath = filePath
+    }
+
+    override func Equals(obj: object?) -> bool {
+        return Equals(obj as MetadataReference)
+    }
+
+    override func Equals(other: MetadataReference?) -> bool {
+        return other is PortableExecutableReference reference && string.Equals(FilePath, reference.FilePath, StringComparison.OrdinalIgnoreCase)
+    }
+
+    override func GetHashCode() -> int {
+        return StringComparer.OrdinalIgnoreCase.GetHashCode(FilePath)
+    }
+}

@@ -15,8 +15,18 @@ namespace Raven.CodeAnalysis.Targets;
 // Host execution services, owned by one compilation's .NET target. Only the
 // existing process-wide assembly/path caches are shared; no semantic symbols or
 // compilation references are retained here.
-internal sealed class DotNetHostRuntime
+internal sealed class DotNetHostRuntime : DotNetMetadataHost
 {
+    IEnumerable<string> DotNetMetadataHost.GetHostMetadataAssemblyPaths() => GetHostMetadataAssemblyPaths();
+
+    void DotNetMetadataHost.RegisterSharedMetadataAssemblyPath(string name, string path) => RegisterSharedMetadataAssemblyPath(name, path);
+
+    void DotNetMetadataHost.RegisterMetadataAssemblyPath(string name, string path) => RegisterMetadataAssemblyPath(name, path);
+
+    string? DotNetMetadataHost.GetRegisteredMetadataAssemblyPath(string name) => GetRegisteredMetadataAssemblyPath(name);
+
+    void DotNetMetadataHost.RegisterRuntimeAssembly(Assembly assembly, string? explicitPath) => RegisterRuntimeAssembly(assembly, explicitPath);
+
     private readonly ConcurrentDictionary<string, string> _assemblyPathMap = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<Assembly, Assembly> _metadataToRuntimeAssemblyMap = new();
     private readonly ConcurrentDictionary<string, Assembly> _runtimeAssemblyCache = new(StringComparer.OrdinalIgnoreCase);

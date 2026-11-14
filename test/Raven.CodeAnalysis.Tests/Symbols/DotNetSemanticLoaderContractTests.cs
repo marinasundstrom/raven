@@ -1,0 +1,134 @@
+using System.Reflection;
+
+using Raven.CodeAnalysis.Metadata;
+using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Targets;
+
+namespace Raven.CodeAnalysis.Tests.Symbols;
+
+[Trait("Target", "DotNet")]
+public sealed class DotNetSemanticLoaderContractTests
+{
+    [Fact]
+    public void ExplicitReferencesDoNotEnumerateHostFallbacks()
+    {
+        var host = new Host();
+        var session = Open(host);
+        Assert.Equal(typeof(object).Assembly.GetName().Name, session.CoreAssembly.GetName().Name);
+        Assert.Equal(0, host.FallbackReads);
+        Assert.Contains(host.SharedPaths, entry => entry.Path == CorePath);
+    }
+
+    [Fact]
+    public void HostAssistedReferencesDeduplicateFallbackPaths()
+    {
+        var fallback = typeof(Enumerable).Assembly.Location;
+        var host = new Host { FallbackPaths = [CorePath, fallback, fallback, "", "missing.dll"] };
+        DotNetSemanticDataLoader.OpenSession([MetadataReference.CreateFromFile(CorePath)], null, host, null);
+        Assert.Equal(1, host.FallbackReads);
+        Assert.Single(host.SharedPaths.Where(entry => entry.Path == CorePath));
+        Assert.Single(host.SharedPaths.Where(entry => entry.Path == fallback));
+        Assert.DoesNotContain(host.SharedPaths, entry => entry.Path == "missing.dll");
+    }
+
+    [Fact]
+    public void MatchingInputsReuseSessionWithoutRepeatingSharedRegistration()
+    {
+        var host = new Host();
+        var first = Open(host);
+        var registrations = host.SharedPaths.Count;
+        Assert.Same(first, Open(host, first));
+        Assert.Equal(registrations, host.SharedPaths.Count);
+    }
+
+    [Fact]
+    public void ExplicitEmptyReferencesReportMissingCore()
+    {
+        var host = new Host();
+        var exception = Assert.Throws<TargetInitializationException>(() =>
+            DotNetSemanticDataLoader.OpenSession([], new MetadataImportOptions(), host, null));
+        Assert.Contains("System.Object", exception.Message);
+        Assert.Empty(host.SharedPaths);
+        Assert.Equal(0, host.FallbackReads);
+    }
+
+    [Fact]
+    public void LoaderInternsAssemblySymbolsAndRegistersExplicitPath()
+    {
+        var host = new Host();
+        var session = Open(host);
+        var loader = Create(session, host);
+        var reference = MetadataReference.CreateFromFile(CorePath);
+        var first = Assert.IsType<PEAssemblySymbol>(loader.LoadReference(reference));
+        Assert.Same(first, loader.LoadReference(reference));
+        Assert.Equal(CorePath, first.AssemblyPath);
+        Assert.Single(host.MetadataPaths);
+        Assert.Equal(CorePath, host.MetadataPaths[0].Path);
+        Assert.Contains(host.RuntimePaths, path => path == CorePath);
+        Assert.NotNull(first.GetTypeByMetadataName("System.String"));
+    }
+
+    [Fact]
+    public void SharedSessionDoesNotShareAssemblySymbolsBetweenLoaders()
+    {
+        var host = new Host();
+        var session = Open(host);
+        var first = Create(session, host).LoadReference(MetadataReference.CreateFromFile(CorePath));
+        var second = Create(session, host).LoadReference(MetadataReference.CreateFromFile(CorePath));
+        Assert.NotNull(first);
+        Assert.NotNull(second);
+        Assert.NotSame(first, second);
+        Assert.NotSame(first.GlobalNamespace, second.GlobalNamespace);
+    }
+
+    [Fact]
+    public void InvalidManagedInputIsOmittedWithoutRuntimeRegistration()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, "not a CLI image");
+            var host = new Host();
+            var loader = Create(Open(host), host);
+            Assert.Null(loader.LoadReference(MetadataReference.CreateFromFile(path)));
+            Assert.Empty(host.RuntimePaths);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    private static string CorePath => typeof(object).Assembly.Location;
+
+    private static DotNetMetadataSession Open(Host host, DotNetMetadataSession? previous = null)
+        => DotNetSemanticDataLoader.OpenSession([MetadataReference.CreateFromFile(CorePath)],
+            new MetadataImportOptions(), host, previous);
+
+    private static DotNetSemanticDataLoader Create(DotNetMetadataSession session, Host host)
+        => new(session, ReflectionLoaderContractTests.CreateLoader(session.ReadInterfaces), host);
+
+    private sealed class Host : DotNetMetadataHost
+    {
+        internal string[] FallbackPaths { get; init; } = [];
+        internal int FallbackReads { get; private set; }
+        internal List<(string Name, string Path)> SharedPaths { get; } = [];
+        internal List<(string Name, string Path)> MetadataPaths { get; } = [];
+        internal List<string?> RuntimePaths { get; } = [];
+
+        public IEnumerable<string> GetHostMetadataAssemblyPaths()
+        {
+            FallbackReads++;
+            return FallbackPaths;
+        }
+
+        public void RegisterSharedMetadataAssemblyPath(string name, string path) => SharedPaths.Add((name, path));
+
+        public void RegisterMetadataAssemblyPath(string name, string path) => MetadataPaths.Add((name, path));
+
+        public string? GetRegisteredMetadataAssemblyPath(string name)
+            => MetadataPaths.FirstOrDefault(entry => entry.Name == name).Path;
+
+        public void RegisterRuntimeAssembly(Assembly assembly, string? explicitPath = null) => RuntimePaths.Add(explicitPath);
+    }
+}

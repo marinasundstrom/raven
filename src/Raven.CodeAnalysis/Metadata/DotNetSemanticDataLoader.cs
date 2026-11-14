@@ -11,7 +11,7 @@ namespace Raven.CodeAnalysis.Metadata;
 
 // Per-compilation symbol ownership; only the underlying metadata session may
 // be reused by another snapshot. Reflection and PE symbol construction stay here.
-internal sealed partial class DotNetSemanticDataLoader(DotNetMetadataSession session, ReflectionTypeLoader typeLoader, DotNetHostRuntime hostRuntime) : ISemanticDataLoader
+internal sealed partial class DotNetSemanticDataLoader(DotNetMetadataSession session, ReflectionTypeLoader typeLoader, DotNetMetadataHost hostRuntime) : ISemanticDataLoader
 {
     private readonly DotNetMetadataSession _session = session;
     private readonly ConcurrentDictionary<Assembly, AssemblySymbol> _assemblySymbols = new();
@@ -23,7 +23,7 @@ internal sealed partial class DotNetSemanticDataLoader(DotNetMetadataSession ses
             throw new InvalidOperationException();
 
         var fullPath = Path.GetFullPath(portable.FilePath);
-        Assembly assembly;
+        Assembly? assembly = null;
         try
         {
             assembly = LoadMetadataAssembly(fullPath);
@@ -69,12 +69,12 @@ internal sealed partial class DotNetSemanticDataLoader(DotNetMetadataSession ses
     {
         hostRuntime.RegisterRuntimeAssembly(assembly);
 
-        if (_assemblySymbols.TryGetValue(assembly, out var asss))
+        if (_assemblySymbols.TryGetValue(assembly, out var cachedAssembly))
         {
-            if (asss is PEAssemblySymbol peAssembly)
+            if (cachedAssembly is PEAssemblySymbol peAssembly)
                 peAssembly.SetAssemblyPath(assemblyPathOverride);
 
-            return asss;
+            return cachedAssembly;
         }
 
         string? assemblyPath = assemblyPathOverride;
@@ -97,9 +97,6 @@ internal sealed partial class DotNetSemanticDataLoader(DotNetMetadataSession ses
                     try
                     {
                         var loadedAssembly = _session.LoadFromAssemblyName(x);
-                        if (loadedAssembly is null)
-                            return null;
-
                         hostRuntime.RegisterRuntimeAssembly(loadedAssembly);
                         return GetAssembly(loadedAssembly);
                     }

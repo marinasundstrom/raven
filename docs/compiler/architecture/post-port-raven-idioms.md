@@ -22,6 +22,13 @@ mechanically to every conditional or pattern.
 
 ## Performance candidates to profile
 
+- `DotNetSemanticDataLoader.LoadReference`: measure repeated runtime-assembly
+  registration before combining calls. Registration also participates in fallback
+  loading and retry behavior; preserve failure handling, path selection and
+  per-host lifetime. The local setup path already uses a case-insensitive set for
+  membership while retaining ordered reference paths. Neither change justifies a
+  shared symbol cache across compilations.
+
 - `ReflectionTypeLoader.ResolveType` array branch: repeated runtime-array resolution
   currently creates a new wrapper. Measure allocations before adding interning;
   verify source-owned core completion, base-type/interface readiness, array rank

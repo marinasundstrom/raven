@@ -11,6 +11,35 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Semantic metadata loader and reference port
+
+Port DotNetSemanticDataLoader and setup, its semantic-loader interface, target
+initialization exception, and file/image MetadataReference API. DotNetMetadataHost
+now isolates host path/runtime registration in both sources; DotNetHostRuntime
+adapts the existing implementation. Preserve per-loader symbols, reusable input
+snapshots, lazy transitive references and caller-owned temporary image files.
+CompilationReference awaits the compilation port. Keep custom path equality rather
+than replacing the reference class with a record that changes its semantics.
+
+Both setup implementations use a local ordinal-ignore-case HashSet to avoid
+repeated linear fallback-path membership checks, retaining the ordered list and
+original explicit reference sequence. No measured speedup is claimed. Record
+repeated runtime registration as a profiling candidate with retry/lifetime checks.
+
+Validation: 24 targeted baseline cases; 31 adjacent metadata loader/session/resolver
+cases; five original C# reference contracts; 4,158 final C# parity cases; and 89
+emitted Raven component contracts pass. Both modern .NET core builds and exact-file
+C# whitespace formatting pass. The first component compile identified the missing
+reference API dependency; the second succeeds with that API ported. Evidence:
+artifacts/compiler-port/semantic-loader and /tmp/raven-semantic-loader-*.log.
+No generator inputs changed and no RavenDoc generation ran.
+
+The CLI-backed neoCLR path continues to use the same .NET metadata host; native
+semantic loading remains separate. These tests execute on modern .NET, not native
+neoCLR. The full ff96759d4 integration is still running on its immutable earlier
+snapshot and does not validate this slice. Next: port host runtime/composition
+services without moving target policy into shared symbols.
+
 ## Reflection loader port
 
 Port ReflectionTypeLoader through ReflectionTypeServices, plus its PE registration

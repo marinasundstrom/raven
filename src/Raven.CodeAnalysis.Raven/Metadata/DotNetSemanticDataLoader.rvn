@@ -1,0 +1,82 @@
+namespace Raven.CodeAnalysis.Metadata
+
+import System.*
+import System.Collections.Concurrent.*
+import System.IO.*
+import System.Linq.*
+import System.Reflection.*
+import Raven.CodeAnalysis.Symbols.*
+
+// Symbols belong to one compilation; only the metadata session may be shared.
+internal partial class DotNetSemanticDataLoader(session: DotNetMetadataSession, typeLoader: ReflectionTypeLoader, hostRuntime: DotNetMetadataHost) : ISemanticDataLoader {
+    private readonly field _session: DotNetMetadataSession = session
+
+    private readonly field _assemblySymbols: ConcurrentDictionary<Assembly, AssemblySymbol> = ConcurrentDictionary<Assembly, AssemblySymbol>()
+
+    private readonly field _lazyMetadataAssemblies: ConcurrentDictionary<string, Assembly> = ConcurrentDictionary<string, Assembly>()
+
+    func LoadReference(reference: MetadataReference) -> AssemblySymbol? {
+        let portable: PortableExecutableReference = reference else {
+            throw InvalidOperationException()
+        }
+        let fullPath = Path.GetFullPath(portable.FilePath)
+        var assembly: Assembly? = null
+        try {
+            assembly = LoadMetadataAssembly(fullPath)
+        } catch (BadImageFormatException) {
+            // Native PE files in mixed MSBuild input lists do not supply CLI symbols.
+            return null
+        }
+        let loaded = assembly!
+        hostRuntime.RegisterRuntimeAssembly(loaded, fullPath)
+        return GetAssembly(loaded, fullPath)
+    }
+
+    private func LoadMetadataAssembly(fullPath: string) -> Assembly {
+        if _lazyMetadataAssemblies.TryGetValue(fullPath, out let cachedByPath) {
+            return cachedByPath
+        }
+        var identity: System.Reflection.AssemblyName? = null
+        try {
+            identity = DotNetMetadataContextFactory.ReadAssemblyName(fullPath)
+            if let name: string = identity!.Name {
+                hostRuntime.RegisterMetadataAssemblyPath(name, fullPath)
+            }
+        } catch {
+            // Fall through and attempt to load by path directly.
+        }
+        let assembly = _session.LoadFromPath(fullPath, identity)
+        _lazyMetadataAssemblies[fullPath] = assembly
+        return assembly
+    }
+
+    private func GetAssembly(assembly: Assembly, assemblyPathOverride: string? = null) -> AssemblySymbol {
+        hostRuntime.RegisterRuntimeAssembly(assembly)
+        if _assemblySymbols.TryGetValue(assembly, out let cachedAssembly) {
+            if let peAssembly: PEAssemblySymbol = cachedAssembly {
+                peAssembly.SetAssemblyPath(assemblyPathOverride)
+            }
+            return cachedAssembly
+        }
+        var assemblyPath = assemblyPathOverride
+        let identity = assembly.GetName()
+        if assemblyPath is null && identity.Name is string name {
+            assemblyPath = hostRuntime.GetRegisteredMetadataAssemblyPath(name)
+        }
+        let assemblySymbol = PEAssemblySymbol(assembly, [], assemblyPath)
+        // Publish before following references so cycles can resolve to this symbol.
+        _assemblySymbols[assembly] = assemblySymbol
+        let refs = assembly.GetReferencedAssemblies()
+        assemblySymbol.AddModules(PEModuleSymbol(typeLoader, assemblySymbol, assembly.ManifestModule, [],
+            refs.Select(func(identity: System.Reflection.AssemblyName) -> AssemblySymbol? {
+                try {
+                    let loadedAssembly = _session.LoadFromAssemblyName(identity)
+                    hostRuntime.RegisterRuntimeAssembly(loadedAssembly)
+                    return GetAssembly(loadedAssembly)
+                } catch {
+                    return null
+                }
+            }).OfType<AssemblySymbol>()))
+        return assemblySymbol
+    }
+}

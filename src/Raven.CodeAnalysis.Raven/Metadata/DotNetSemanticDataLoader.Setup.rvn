@@ -1,0 +1,74 @@
+namespace Raven.CodeAnalysis.Metadata
+
+import System.*
+import System.Collections.Generic.*
+import System.IO.*
+import System.Linq.*
+import System.Reflection.Metadata.*
+import System.Reflection.PortableExecutable.*
+import Raven.CodeAnalysis.Targets.*
+
+internal partial class DotNetSemanticDataLoader {
+    // A previous session is only reusable when this loader validates its input snapshot.
+    internal static func OpenSession(metadataReferences: IEnumerable<MetadataReference>, importOptions: MetadataImportOptions?, hostRuntime: DotNetMetadataHost, previousSession: DotNetMetadataSession?) -> DotNetMetadataSession {
+        let paths = metadataReferences.OfType<PortableExecutableReference>().Select(func(reference) => reference.FilePath).ToList()
+        let inputs = DotNetMetadataInputSnapshot.Capture(paths, importOptions)
+        var coreAssemblyName = importOptions?.CoreAssemblyName ?? FindReferenceCoreAssemblyIdentity(paths)
+        if importOptions is not null && coreAssemblyName is null {
+            throw TargetInitializationException("The supplied references do not contain a core library defining System.Object.")
+        }
+        coreAssemblyName ??= typeof(object).Assembly.GetName().FullName
+        if importOptions is null {
+            let knownPaths = HashSet<string>(paths, StringComparer.OrdinalIgnoreCase)
+            let runtimeCorePath = typeof(object).Assembly.Location
+            if !string.IsNullOrEmpty(runtimeCorePath) && knownPaths.Add(runtimeCorePath) {
+                paths.Add(runtimeCorePath)
+            }
+            // Default .NET targeting retains host-assisted transitive dependency lookup.
+            for knownPath in hostRuntime.GetHostMetadataAssemblyPaths() {
+                if !string.IsNullOrEmpty(knownPath) && File.Exists(knownPath) && knownPaths.Add(knownPath) {
+                    paths.Add(knownPath)
+                }
+            }
+        }
+        if previousSession?.CanReuse(inputs, coreAssemblyName!) == true {
+            return previousSession!
+        }
+        let references = DotNetMetadataReferenceSet.Create(paths)
+        for reference in references.References {
+            if !string.IsNullOrWhiteSpace(reference.SimpleName) {
+                hostRuntime.RegisterSharedMetadataAssemblyPath(reference.SimpleName!, reference.Path)
+            }
+        }
+        try {
+            return DotNetMetadataSession.Create(references, coreAssemblyName, inputs)
+        } catch (Exception exception) when exception is IOException or UnauthorizedAccessException or BadImageFormatException or TypeLoadException {
+            throw TargetInitializationException("The metadata core '${coreAssemblyName}' could not be loaded: ${exception.Message}", exception)
+        }
+    }
+
+    private static func FindReferenceCoreAssemblyIdentity(paths: IEnumerable<string>) -> string? {
+        for path in paths {
+            try {
+                use stream = File.OpenRead(path)
+                use peReader = PEReader(stream)
+                if !peReader.HasMetadata {
+                    continue
+                }
+                let reader = peReader.GetMetadataReader()
+                if !reader.IsAssembly {
+                    continue
+                }
+                for handle in reader.TypeDefinitions {
+                    let definition = reader.GetTypeDefinition(handle)
+                    if definition.BaseType.IsNil && reader.StringComparer.Equals(definition.Namespace, "System") && reader.StringComparer.Equals(definition.Name, "Object") {
+                        return DotNetMetadataContextFactory.ReadAssemblyName(path).FullName
+                    }
+                }
+            } catch (Exception exception) when exception is IOException or UnauthorizedAccessException or BadImageFormatException {
+                // Reference loading reports invalid/unavailable inputs separately.
+            }
+        }
+        return null
+    }
+}

@@ -1690,3 +1690,19 @@ ordinal legacy/separated case-name interpretation, backing-field normalization a
 public static provider factory validation. UnionCompanionSymbol remains the small
 metadata-independent association contract. This component port does not establish
 that the full Raven PE union importer or native neoCLR metadata loader is complete.
+
+## Semantic loader host boundary during porting
+
+`DotNetMetadataHost` separates metadata-path registration and runtime-assembly
+registration from `DotNetSemanticDataLoader`. `DotNetHostRuntime` implements the
+contract; the C# and Raven loaders retain per-loader assembly symbols while a
+matching input snapshot can reuse a metadata session. Host fallbacks remain limited
+to default host-assisted targeting; explicit import options do not add them.
+Fallback membership uses ordinal-ignore-case comparison without reordering paths
+or removing duplicates from the original explicit reference sequence.
+
+The Raven `MetadataReference` and `PortableExecutableReference` port preserves
+case-insensitive path equality, matching hashes, null-safe equality operators and
+image-backed file creation. Callers retain responsibility for temporary files.
+`CompilationReference` awaits the compilation port. The CLI-backed neoCLR path also uses this .NET metadata host; native semantic
+loading remains separate. These contracts do not establish native neoCLR execution.
