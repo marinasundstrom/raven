@@ -1,5 +1,16 @@
 # Runtime Contracts
 
+## Candidate selection services (2026-11-14)
+
+OverloadCandidateSelection owns priority-group pruning and candidate comparison.
+Its scoped service supplies declared priority, lookup/declaring-type identities,
+specificity and cancellation. The resolver adapter retains the argument/receiver
+context used by specificity. Selection compares each remaining candidate against
+the set, preserving undominated ambiguities independently of enumeration order.
+The worst case is quadratic in the priority-filtered candidate count; the cheap
+score/extension/expanded-form comparisons precede specificity. These shared rules
+apply to both target paths without changing .NET defaults or native encodings.
+
 ## Argument evaluation services (2026-11-14)
 
 ArgumentEvaluationServices supplies expression conversions and the existing

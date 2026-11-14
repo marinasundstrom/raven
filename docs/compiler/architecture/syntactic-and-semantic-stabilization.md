@@ -2363,3 +2363,17 @@ Raven compiler source files outside build outputs. This is shared compiler phase
 selection, not target-specific nullable/exception policy; no native execution is
 claimed. No grammar or highlighting change is required, and the website's authoring
 source is updated without RavenDoc generation. Evidence: artifacts/compiler-port/macro-construction.
+
+
+## Port finding: overload ambiguity depended on declaration order
+
+Candidate selection previously retained one provisional best method plus an
+ambiguity list. A later method beating the provisional best cleared the whole
+list without comparing against its other members. Shared permutation tests
+failed in three orders; a real three-overload example selected a method in one
+order and reported ambiguity in the other five. The example uses crossed
+parameter preferences across two inheritance chains. Both C# and Raven now
+compare the priority-filtered set and retain candidates not defeated by another;
+comparison cycles conservatively remain ambiguous. This is shared selection
+behavior, not a .NET-specific workaround. Tests inspect diagnostics, symbol
+candidates and direct selection contracts. No new syntax or grammar is involved.

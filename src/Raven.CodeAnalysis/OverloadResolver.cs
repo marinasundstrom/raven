@@ -32,8 +32,6 @@ internal sealed class OverloadResolver
         if (explicitTypeArguments.IsDefault)
             explicitTypeArguments = ImmutableArray<TypeSymbol>.Empty;
 
-        ApplicableOverloadCandidate? best = null;
-        ImmutableArray<MethodSymbol>.Builder? ambiguous = null;
         TypeArgumentConstraintFailure? constraintFailure = null;
         MethodSymbol? constraintFailureCandidate = null;
         var applicableCandidates = new List<ApplicableOverloadCandidate>();
@@ -100,87 +98,8 @@ internal sealed class OverloadResolver
             applicableCandidates.Add(new ApplicableOverloadCandidate(method, score, treatAsExtension, expanded));
         }
 
-        foreach (var applicableCandidate in PruneApplicableCandidatesByPriority(applicableCandidates, binder))
-        {
-            ThrowIfDiagnosticBindingCancellationRequested(binder);
-
-            var method = applicableCandidate.Method;
-            var score = applicableCandidate.Score;
-            var treatAsExtension = applicableCandidate.IsExtension;
-
-            if (best is not { } current)
-            {
-                best = applicableCandidate;
-                continue;
-            }
-
-            var bestMatch = current.Method;
-            if (current.IsExtension == treatAsExtension &&
-                GetOverloadPriorityGroup(method, treatAsExtension) == GetOverloadPriorityGroup(bestMatch, current.IsExtension))
-            {
-                var candidatePriority = OverloadPriority.Get(method);
-                var bestPriority = OverloadPriority.Get(bestMatch);
-
-                if (candidatePriority > bestPriority)
-                {
-                    best = applicableCandidate;
-                    ambiguous = null;
-                    continue;
-                }
-
-                if (candidatePriority < bestPriority)
-                    continue;
-            }
-
-            if (score < current.Score)
-            {
-                best = applicableCandidate;
-                ambiguous = null;
-                continue;
-            }
-
-            if (score > current.Score)
-                continue;
-
-            if (current.IsExtension != treatAsExtension)
-            {
-                if (!treatAsExtension)
-                {
-                    best = applicableCandidate;
-                    ambiguous = null;
-                }
-                continue;
-            }
-
-            if (applicableCandidate.Expanded != current.Expanded)
-            {
-                if (!applicableCandidate.Expanded)
-                {
-                    best = applicableCandidate;
-                    ambiguous = null;
-                }
-                continue;
-            }
-
-            if (IsMoreSpecific(method, bestMatch, arguments, receiver, compilation, binder))
-            {
-                best = applicableCandidate;
-                ambiguous = null;
-                continue;
-            }
-
-            if (IsMoreSpecific(bestMatch, method, arguments, receiver, compilation, binder))
-                continue;
-
-            if (SymbolEqualityComparer.Default.Equals(bestMatch, method))
-                continue;
-
-            ambiguous ??= ImmutableArray.CreateBuilder<MethodSymbol>();
-            AddCandidateIfMissing(ambiguous, bestMatch);
-            AddCandidateIfMissing(ambiguous, method);
-        }
-
-        var ambiguousCandidates = ambiguous?.ToImmutable() ?? ImmutableArray<MethodSymbol>.Empty;
+        var best = OverloadCandidateSelection.Select(applicableCandidates,
+            new CandidateSelectionServices(compilation, binder, arguments, receiver), out var ambiguousCandidates);
 
         if (logger is not null && candidateLogs is not null)
         {
@@ -196,8 +115,8 @@ internal sealed class OverloadResolver
                 ambiguousCandidates));
         }
 
-        if (ambiguous is { Count: > 0 })
-            return OverloadResolutionResult.Ambiguous(ambiguous.ToImmutable());
+        if (!ambiguousCandidates.IsDefaultOrEmpty)
+            return OverloadResolutionResult.Ambiguous(ambiguousCandidates);
 
         return new OverloadResolutionResult(best?.Method, constraintFailure, constraintFailureCandidate);
 
@@ -226,65 +145,20 @@ internal sealed class OverloadResolver
         }
     }
 
-    private static IReadOnlyList<ApplicableOverloadCandidate> PruneApplicableCandidatesByPriority(
-        IReadOnlyList<ApplicableOverloadCandidate> candidates,
-        Binder? binder)
-    {
-        if (candidates.Count <= 1)
-            return candidates;
-
-        var maxPriorityByGroup = new Dictionary<OverloadPriorityGroupKey, int>();
-
-        foreach (var candidate in candidates)
-        {
-            ThrowIfDiagnosticBindingCancellationRequested(binder);
-
-            var group = GetOverloadPriorityGroup(candidate.Method, candidate.IsExtension);
-            var priority = OverloadPriority.Get(candidate.Method);
-
-            if (!maxPriorityByGroup.TryGetValue(group, out var current) || priority > current)
-                maxPriorityByGroup[group] = priority;
-        }
-
-        var pruned = new List<ApplicableOverloadCandidate>(candidates.Count);
-
-        foreach (var candidate in candidates)
-        {
-            ThrowIfDiagnosticBindingCancellationRequested(binder);
-
-            var group = GetOverloadPriorityGroup(candidate.Method, candidate.IsExtension);
-            var priority = OverloadPriority.Get(candidate.Method);
-
-            if (maxPriorityByGroup.TryGetValue(group, out var maxPriority) && priority == maxPriority)
-                pruned.Add(candidate);
-        }
-
-        return pruned;
-    }
-
     private static void ThrowIfDiagnosticBindingCancellationRequested(Binder? binder)
         => binder?.SemanticModel.ThrowIfDiagnosticBindingCancellationRequested();
 
-    private static OverloadPriorityGroupKey GetOverloadPriorityGroup(MethodSymbol method, bool isExtension)
+    private sealed class CandidateSelectionServices(Compilation compilation, Binder? binder, BoundArgument[] arguments,
+        BoundExpression? receiver) : OverloadCandidateSelectionServices
     {
-        if (isExtension)
-            return new OverloadPriorityGroupKey(IsExtension: true, DeclaringType: null);
-
-        var definition = method.OriginalDefinition ?? method;
-        return new OverloadPriorityGroupKey(
-            IsExtension: false,
-            DeclaringType: GetDeclaringTypeIdentity(definition.ContainingType));
+        public void ThrowIfCancellationRequested() => ThrowIfDiagnosticBindingCancellationRequested(binder);
+        public int GetPriority(MethodSymbol method) => OverloadPriority.Get(method);
+        public string GetLookupIdentity(MethodSymbol method) => method.GetLookupIdentityKey();
+        public string? GetDeclaringTypeIdentity(MethodSymbol method)
+            => OverloadResolver.GetDeclaringTypeIdentity((method.OriginalDefinition ?? method).ContainingType);
+        public bool IsMoreSpecific(MethodSymbol candidate, MethodSymbol current)
+            => OverloadSpecificity.IsMoreSpecific(candidate, current, arguments, receiver, new InferenceServices(compilation, binder));
     }
-
-    private readonly record struct ApplicableOverloadCandidate(
-        MethodSymbol Method,
-        int Score,
-        bool IsExtension,
-        bool Expanded);
-
-    private readonly record struct OverloadPriorityGroupKey(
-        bool IsExtension,
-        string? DeclaringType);
 
     private static string? GetDeclaringTypeIdentity(NamedTypeSymbol? containingType)
     {
@@ -523,17 +397,6 @@ internal sealed class OverloadResolver
         }
     }
 
-    private static void AddCandidateIfMissing(ImmutableArray<MethodSymbol>.Builder builder, MethodSymbol candidate)
-    {
-        foreach (var existing in builder)
-        {
-            if (string.Equals(existing.GetLookupIdentityKey(), candidate.GetLookupIdentityKey(), StringComparison.Ordinal))
-                return;
-        }
-
-        builder.Add(candidate);
-    }
-
     private static IEnumerable<MethodSymbol> DistinctCandidates(IEnumerable<MethodSymbol> methods)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -546,10 +409,6 @@ internal sealed class OverloadResolver
             yield return method;
         }
     }
-
-    private static bool IsMoreSpecific(MethodSymbol candidate, MethodSymbol current, BoundArgument[] arguments,
-        BoundExpression? receiver, Compilation compilation, Binder? binder)
-        => OverloadSpecificity.IsMoreSpecific(candidate, current, arguments, receiver, new InferenceServices(compilation, binder));
 
     private static void LogComparison(
         List<OverloadArgumentComparisonLog>? log,

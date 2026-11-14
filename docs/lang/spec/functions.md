@@ -696,6 +696,11 @@ Imported methods may also use
 `System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute`. When
 multiple applicable candidates belong to the same overload set, Raven keeps the
 highest-priority candidates before applying normal overload comparison.
+Selection must not depend on declaration order. After priority filtering, a
+candidate defeated by another applicable candidate is removed. If multiple
+distinct candidates remain, the call is ambiguous. A later candidate that improves
+one of two tied candidates does not resolve the tie unless it also defeats the
+other candidate. Crossing parameter preferences remain ambiguous.
 
 
 Delegate bridges use the emitted return signature when adapting Unit and explicit

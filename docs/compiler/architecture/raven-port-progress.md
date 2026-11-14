@@ -11,6 +11,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Overload candidate selection
+
+Port ApplicableOverloadCandidate, OverloadCandidateSelection and its services.
+The candidate and priority-group keys retain record-struct value semantics.
+Priority lookup, declaring/lookup identities, contextual specificity and
+cancellation stay in the resolver adapter. Shared selection preserves priority,
+score, instance/extension and normal/expanded preferences and duplicate identity
+handling. The port exposed declaration-order-dependent ambiguity loss; both
+implementations now compare against the remaining set instead of resetting the
+ambiguity list when one provisional best is replaced. Six real-source declaration
+orders and shared permutations lock this correction.
+
+Validation: the preceding 440-case overload baseline passed. Before the fix,
+three shared permutation cases and one of six real-source orders failed. After
+the fix, both net10.0/net11.0 core builds, all 3,357 C# parity tests, 22 shared
+contracts against Raven, all six source orders, 24 adjacent callback/runtime
+cases and 440 overload cases pass. The adjacent cases include .NET-hosted neoCLR
+symbol checks, not native execution. C# whitespace formatting, Raven style review,
+shared-test body parity and diff checks pass. No RavenDoc generation. The
+independent full-source integration `513d0c0ae` remains live and predates this slice.
+
+Evidence bundle: `artifacts/compiler-port/candidate-selection`, with the completed
+`e342f5fec` Raven dependency assembly. Remaining resolver work is candidate
+collection, explicit type-argument fallback and logging orchestration. This slice
+does not establish full compiler integration or native neoCLR execution.
+
 ## Argument evaluation
 
 Port ordinary/by-reference arguments and parameter-collection elements in

@@ -1,0 +1,107 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+internal readonly record struct ApplicableOverloadCandidate(Method: MethodSymbol, Score: int, IsExtension: bool, Expanded: bool)
+
+internal static class OverloadCandidateSelection {
+    internal static func Select(applicableCandidates: IReadOnlyList<ApplicableOverloadCandidate>, services: OverloadCandidateSelectionServices, out ambiguousCandidates: ImmutableArray<MethodSymbol>) -> ApplicableOverloadCandidate? {
+        let candidates = PruneApplicableCandidatesByPriority(applicableCandidates, services)
+        let survivors = List<ApplicableOverloadCandidate>()
+        for candidate in candidates {
+            services.ThrowIfCancellationRequested()
+            var dominated = false
+            for other in candidates {
+                services.ThrowIfCancellationRequested()
+                if IsBetter(other, candidate, services) {
+                    dominated = true
+                    break
+                }
+            }
+            if !dominated {
+                survivors.Add(candidate)
+            }
+        }
+        // A cyclic comparison must remain ambiguous, never manufacture a winner.
+        let remaining: IReadOnlyList<ApplicableOverloadCandidate> = (if survivors.Count > 0 {
+            survivors
+        } else {
+            candidates
+        })
+        let distinct = ImmutableArray.CreateBuilder<MethodSymbol>()
+        for candidate in remaining {
+            AddCandidateIfMissing(distinct, candidate.Method, services)
+        }
+        ambiguousCandidates = (if distinct.Count > 1 {
+            distinct.ToImmutable()
+        } else {
+            ImmutableArray<MethodSymbol>.Empty
+        })
+        return (if remaining.Count == 0 {
+            null
+        } else {
+            remaining[0]
+        })
+    }
+
+    private static func IsBetter(candidate: ApplicableOverloadCandidate, current: ApplicableOverloadCandidate, services: OverloadCandidateSelectionServices) -> bool {
+        if candidate.Score != current.Score {
+            return candidate.Score < current.Score
+        }
+        if candidate.IsExtension != current.IsExtension {
+            return !candidate.IsExtension
+        }
+        if candidate.Expanded != current.Expanded {
+            return !candidate.Expanded
+        }
+        if SymbolEqualityComparer.Default.Equals(candidate.Method, current.Method) {
+            return false
+        }
+        return services.IsMoreSpecific(candidate.Method, current.Method) && !services.IsMoreSpecific(current.Method, candidate.Method)
+    }
+
+    private static func PruneApplicableCandidatesByPriority(candidates: IReadOnlyList<ApplicableOverloadCandidate>, services: OverloadCandidateSelectionServices) -> IReadOnlyList<ApplicableOverloadCandidate> {
+        if candidates.Count <= 1 {
+            return candidates
+        }
+        let maxPriorityByGroup = Dictionary<OverloadPriorityGroupKey, int>()
+        for candidate in candidates {
+            services.ThrowIfCancellationRequested()
+            let group = GetOverloadPriorityGroup(candidate.Method, candidate.IsExtension, services)
+            let priority = services.GetPriority(candidate.Method)
+            if !maxPriorityByGroup.TryGetValue(group, out let current) || priority > current {
+                maxPriorityByGroup[group] = priority
+            }
+        }
+        let pruned = List<ApplicableOverloadCandidate>(candidates.Count)
+        for candidate in candidates {
+            services.ThrowIfCancellationRequested()
+            let group = GetOverloadPriorityGroup(candidate.Method, candidate.IsExtension, services)
+            let priority = services.GetPriority(candidate.Method)
+            if maxPriorityByGroup.TryGetValue(group, out let maxPriority) && priority == maxPriority {
+                pruned.Add(candidate)
+            }
+        }
+        return pruned
+    }
+
+    private static func GetOverloadPriorityGroup(method: MethodSymbol, isExtension: bool, services: OverloadCandidateSelectionServices) -> OverloadPriorityGroupKey => OverloadPriorityGroupKey(isExtension, (if isExtension {
+        null
+    } else {
+        services.GetDeclaringTypeIdentity(method)
+    }))
+
+    private readonly record struct OverloadPriorityGroupKey(IsExtension: bool, DeclaringType: string?)
+
+    private static func AddCandidateIfMissing(builder: ImmutableArray<MethodSymbol>.Builder, candidate: MethodSymbol, services: OverloadCandidateSelectionServices) {
+        let identity = services.GetLookupIdentity(candidate)
+        for existing in builder {
+            if string.Equals(services.GetLookupIdentity(existing), identity, StringComparison.Ordinal) {
+                return
+            }
+        }
+        builder.Add(candidate)
+    }
+}

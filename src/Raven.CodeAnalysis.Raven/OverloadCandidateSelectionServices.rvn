@@ -1,0 +1,13 @@
+namespace Raven.CodeAnalysis
+
+internal interface OverloadCandidateSelectionServices {
+    func ThrowIfCancellationRequested()
+
+    func GetPriority(method: MethodSymbol) -> int
+
+    func GetLookupIdentity(method: MethodSymbol) -> string
+
+    func GetDeclaringTypeIdentity(method: MethodSymbol) -> string?
+
+    func IsMoreSpecific(candidate: MethodSymbol, current: MethodSymbol) -> bool
+}

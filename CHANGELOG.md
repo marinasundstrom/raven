@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port overload candidate selection to Raven and fix declaration-order-dependent
+  ambiguity loss. Compare the remaining candidate set after priority filtering;
+  replacing one provisional best candidate no longer discards other tied methods.
+
 - Port overload argument evaluation to Raven with shared conversion/scoring,
   by-reference storage and callback compatibility tests. Keep expression conversion
   context and unit/void runtime policy behind explicit services.
