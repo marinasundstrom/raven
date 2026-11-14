@@ -19561,3 +19561,18 @@ above; the composition boundary does not make the bridge permanent.
 Validation evidence for this slice is recorded in
 [the port progress log](architecture/raven-port-progress.md). Target-policy and
 routing tests execute on modern .NET, not the native neoCLR runtime.
+
+### Runtime unit projection and pinned CLI locals
+
+The direct Raven source port retains the CLI bridge's selected unit representation
+and ordinary CLI void returns. A correction shared with C# preserves pinned local
+wrappers when projecting their unit element; matching an element's full name must
+not erase its wrapper metadata. The owning layer is RuntimeUnitProjection in the
+final PE path. Native metadata/codegen must represent the selected unit and local
+storage semantics directly, replacing this intermediate-carrier projection.
+Event signatures are also mapped alongside their accessors, fixing stale references
+to the removed intermediate carrier. Shared event/indexer metadata round trips
+cover this traversal correction.
+No new CLI encoding or permanent native restriction is introduced. Shared tests
+validate metadata round trips and unit/branch behavior on modern .NET; they do not
+establish native neoCLR execution. See the port progress log for validation counts.

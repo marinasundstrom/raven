@@ -11,6 +11,36 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Runtime-unit projection and metadata stabilization
+
+Port RuntimeUnitProjection directly, including recursive signature mapping, unit
+materialization, branch preservation, metadata ownership and rejection of unsupported
+intermediate-carrier members. Use explicit nullable metadata locals in both sources;
+Raven typed captures follow its stricter null rules. Rename the local fieldInfo in
+both implementations to avoid Raven's contextual field keyword.
+
+Shared tests exposed two pre-existing defects, now corrected in both sources:
+nominal matching discarded pinned wrappers sharing the element's full name, and
+event signatures retained the removed intermediate System.Unit type. Preserve
+TypeSpecification wrappers before projecting their elements and map event types
+alongside accessors. Reduced failures and PE metadata round trips cover both; the
+suite also checks indexer parameters, generic/array/modifier/pointer shapes, scope
+ownership, no-result void returns, rejection behavior and actual branch/unit-value
+execution. No stable emitted-opcode assertions were added.
+
+Validation: 30 pre-change configured-unit cases pass; both C# core frameworks build;
+Raven emission succeeds and all 12 shared component tests pass. All 42 final
+focused C# cases and all 4,315 C# parity cases pass. Exact C# whitespace formatting
+completes and git diff --check is clean. Evidence: artifacts/compiler-port/unit-projection
+and /tmp/raven-unit-projection-*.log, including pinned/events before-fix failures.
+The initial scope-identity assertion was corrected to expect the existing imported
+core reference. Record unmeasured lookup opportunities separately; no new cache,
+generator input or language syntax was introduced and no RavenDoc ran. These tests
+execute on modern .NET, not native neoCLR, .NET Framework or NanoFramework.
+
+Next: the remaining final PE normalizer dependencies. The ff96759d4 full integration
+remains active on its immutable earlier snapshot and does not validate this slice.
+
 ## Reference-assembly resolution for final PE writing
 
 Port CompilationReferenceAssemblyResolver directly, preserving full assembly

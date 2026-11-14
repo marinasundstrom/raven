@@ -1521,6 +1521,24 @@ Sources: [CLI standard](https://ecma-international.org/publications-and-standard
 [Persisted field builder](https://github.com/dotnet/runtime/blob/main/src/libraries/System.Reflection.Emit/src/System/Reflection/Emit/FieldBuilderImpl.cs).
 
 
+## Runtime unit projection source port and pinned metadata (2026-11-14)
+
+RuntimeUnitProjection now has matching C# and Raven implementations. The selected
+contract owns the value representation; CLI no-result returns remain void.
+Preserve generic arguments, vector/multidimensional array shape and bounds,
+modifiers, managed references, pointer element policy and local pinning while
+mapping the intermediate carrier. A type wrapper must not be replaced merely
+because its full name matches the element: Cecil pinned types share that name.
+Both implementations retain the wrapper and map its element, including provisional
+references that already use the target's name. Unsupported intermediate carrier
+state or implementation-member access remains rejected. Event signatures are
+projected alongside their accessors so removing the intermediate carrier leaves no
+stale event-type reference; indexer parameters retain accessor-driven projection.
+
+Shared C# tests inspect metadata and PE round trips, and execute both paths of a
+branch spanning expanded unit materialization. These tests validate the component
+on modern .NET, not a complete Raven-hosted compiler or native neoCLR execution.
+
 ## External enum defaults during final PE writing (2026-11-06)
 
 The final PE pass resolves external enum definitions from the compilation's

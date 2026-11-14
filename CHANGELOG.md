@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port runtime-unit projection to Raven and fix both implementations to preserve
+  pinned-local metadata and project event signatures to the selected unit type.
+  Keep CLI no-result returns and type-wrapper semantics intact.
+
 - Port explicit-reference assembly resolution for final PE writing to Raven,
   retaining identity matching, fallback and per-writer cache ownership. Reuse the
   requested full identity within each resolution call in both implementations.

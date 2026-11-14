@@ -1,5 +1,21 @@
 # Syntactic and semantic stabilization
 
+## Pinned locals and event signatures during unit projection (2026-11-14)
+
+Porting RuntimeUnitProjection exposed a shared CLI metadata bug: Cecil pinned
+wrappers have the same full name as their element, so nominal unit replacement
+could discard the pinned wrapper before recursive shape mapping. Both C# and Raven
+now exclude TypeSpecification wrappers from nominal replacement and project their
+elements through the existing array/modifier/pointer/byref/pinned cases. Regressions
+cover the intermediate System.Unit and a provisional target-named local reference,
+including a PE write/read round trip. Adjacent tests preserve no-result void returns,
+array dimensions, external ownership, branch execution and selected unit values.
+A traversal regression also exposed event signatures retaining System.Unit after
+accessors had been projected. Both implementations now map EventType, with event
+and indexer metadata round trips. These are emission metadata corrections, not new
+syntax or native-runtime rules.
+
+
 ## Nullable context on implemented interface metadata (2026-11-14)
 
 The shared reflection-loader callback tests exposed interface loss under an

@@ -29,6 +29,13 @@ scope. Record the behavior, mutation, concurrency or invalidation checks that ma
 the change safe. Prefer local reuse before extending cache lifetime; keep equivalent
 C# and Raven implementations aligned while both are maintained.
 
+- `RuntimeUnitProjection.Apply`: profile repeated unit-literal validation and
+  target-name/module lookups in Map before introducing local memoization. Any reuse
+  stays within one projection call and must account for the mutable Cecil graph,
+  preserve first-failure ordering and distinguish wrappers, storage positions and
+  no-result returns. The component tests exercise shape/ownership and branch behavior;
+  no hot-path frequency or speedup has been measured.
+
 - `CliRuntimeContract.ResolveTypeOf` / `ResolveFunctionInfo` and .NET slice member
   selection: measure repeated configuration/emission calls and member enumeration
   before sharing resolved descriptors. Candidate descriptors contain snapshot-owned
