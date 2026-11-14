@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port generic method inference orchestration to Raven, preserving receiver
+  inference, partial explicit type arguments, constraints and cancellation.
+
 - Fix false missing-return diagnostics for discarded `if` and `if let` branches
   inside match arms, preserving explicit returns through synthetic unit tails.
 

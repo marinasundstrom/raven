@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## Method type inference service boundary (2026-11-14)
+
+MethodTypeInferenceServices separates generic inference orchestration from scoped
+binder responsibilities: constraint preparation, cancellation, callback binding
+and extension receiver classification. The resolver retains those operations in
+its adapter; the shared algorithm owns argument mapping, inference bounds and
+final type-argument selection. Params conversion policy remains supplied through
+the existing services. This adds no target capability or runtime encoding.
+
 ## Discarded conditional control flow (2026-11-14)
 
 SemanticModel control-flow analysis walks source branches for discarded `if` and

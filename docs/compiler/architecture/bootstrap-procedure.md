@@ -314,6 +314,17 @@ behavior, do not complicate continued porting and remain covered by shared parit
 tests. Do not use modernization as a reason to let the implementations drift;
 keep larger structural changes separate and easy to review across both sources.
 
+### Prefer Raven function types for callable values
+
+Author direction, 2026-11-14: use Raven function types instead of `Action` and
+`Func` when the callable contract can be expressed without changing behavior.
+The corresponding C# source may retain `Action` and `Func`; keep parameter and
+return types, nullability and invocation behavior aligned. Preserve explicit
+delegate types where delegate identity, metadata/API contracts, expression trees
+or interop require them. Verify conversions and overload selection with shared
+tests when adapting a callable boundary. Fix discovered compiler gaps rather
+than masking them with a port-only workaround.
+
 ### Prefer primary constructors when they clarify initialization
 
 Author direction, 2026-11-07: use primary constructors where they simplify a

@@ -11,6 +11,38 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Generic method inference orchestration
+
+Extract and port MethodTypeInference after argument mapping, params inference,
+callback inference, method-group inference, receiver construction and bound
+collection. Both sources retain nongeneric/constructed early exits, extension
+receiver normalization, explicit-argument arity checks, Raven's right-aligned
+partial explicit arguments, independent inference evidence and final constraint
+validation. Fixed explicit arguments win only when producing the final signature;
+ordinary applicability still owns argument conversions.
+
+MethodTypeInferenceServices supplies cancellation, constraint preparation/checks,
+callback/method-group inference and expression-sensitive conversions. The resolver's
+scoped adapter also retains existing extension-member classification, whose
+source-declaration/provider lookup has not yet been ported. The shared helper
+contains no Binder or Compilation state. Both implementations use local inference
+state; Raven explicitly captures nullable receivers, mapped arguments and evidence.
+Loop counters are local to the argument traversal in both sources.
+
+Shared C# contracts run against the emitted Raven orchestration and its previously
+ported mapping, bounds, matcher, params and receiver dependencies. Evidence is in
+`artifacts/compiler-port/method-type-inference`, using the completed `e342f5fec`
+Raven symbol/bound-tree dependency assembly. These component tests do not establish
+complete compiler integration or native neoCLR execution. .NET remains the default.
+
+Validation: the 175-case targeted baseline, compiler builds for .NET 10 and
+.NET 11, all 3,196 C# parity tests, all 32 shared contracts against emitted Raven,
+266 adjacent generic/callback/params/extension semantic tests and 13 targeted
+.NET runtime tests pass. The contracts cover rejected callbacks and retained
+constraint-failure candidates as well as successful inference. Touched C# files
+were whitespace-formatted. The separate full integration snapshot at `513d0c0ae`
+is still running and predates this slice; these results do not replace that gate.
+
 ## Lexer integration return-path repair
 
 The `4e8aa9b78` integration failure was reduced to a returning `if`/`if let` in a

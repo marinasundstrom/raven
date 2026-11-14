@@ -1,0 +1,265 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class MethodTypeInference {
+    internal static func Apply(methodInput: MethodSymbol, receiver: BoundExpression?, arguments: BoundArgument[], compilation: MethodTypeInferenceServices, explicitTypeArgumentsInput: ImmutableArray<TypeSymbol>, out constraintFailure: TypeArgumentConstraintFailure?, retainConstraintFailureCandidate: bool = false) -> MethodSymbol? {
+        var method = methodInput
+        var explicitTypeArguments = explicitTypeArgumentsInput
+        constraintFailure = null
+        let treatAsReceiverExtension = compilation.HasExtensionReceiver(method) && receiver is not null
+        if treatAsReceiverExtension && method.OriginalDefinition is MethodSymbol originalDefinition && !ReferenceEquals(originalDefinition, method) {
+            method = originalDefinition
+        }
+        if let receiverType: TypeSymbol = receiver?.Type {
+            if !treatAsReceiverExtension && MethodReceiverConstruction.TryConstruct(method, receiverType, compilation, out let receiverAdjustedMethod) {
+                method = receiverAdjustedMethod
+            }
+        }
+
+        // Extension lookup may return a method already adjusted for the receiver
+        // (e.g. from a constructed extension container type), but the method can
+        // still have method-level type parameters (like <E>) that must be inferred.
+        if explicitTypeArguments.IsDefault {
+            explicitTypeArguments = ImmutableArray<TypeSymbol>.Empty
+        }
+
+        // Explicit type arguments cannot select a nongeneric overload, including
+        // when another candidate admits a partial explicit type-argument list.
+        if !method.IsGenericMethod || method.TypeParameters.IsDefaultOrEmpty || method.TypeParameters.Length == 0 {
+            return if explicitTypeArguments.IsDefaultOrEmpty || method.IsConstructor {
+                method
+            } else {
+                null
+            }
+        }
+
+        // Already-constructed generic methods (common for extension members on generic extension containers)
+        // should not go through method-level inference again.
+        // A constructed method may use an enclosing method/type parameter as an
+        // argument. That parameter is fixed in this context, not a new inference slot.
+        if method is ConstructedMethodSymbol || (!method.TypeArguments.IsDefaultOrEmpty && method.TypeArguments.Length == method.TypeParameters.Length && method.TypeArguments.All(func(t) => t is not TypeParameterSymbol)) {
+            return method
+        }
+        let treatAsExtension = treatAsReceiverExtension
+
+        // If explicit type args were provided, allow partial lists (Raven feature):
+        // - if count == arity: construct directly
+        // - if count < arity: right-align them to the last type parameters, infer the rest
+        // - if count > arity: impossible
+        if !explicitTypeArguments.IsDefaultOrEmpty {
+            let constructed = TryConstructMethodWithExplicitAndInference(method, explicitTypeArguments, receiver, arguments, treatAsExtension, compilation, out constraintFailure, retainConstraintFailureCandidate)
+            return constructed
+        }
+
+        // Otherwise infer all method type parameters.
+        return TryConstructMethodWithInference(method, receiver, arguments, treatAsExtension, compilation, out constraintFailure, retainConstraintFailureCandidate)
+    }
+
+    private static func TryConstructMethodWithExplicitAndInference(method: MethodSymbol, explicitTypeArguments: ImmutableArray<TypeSymbol>, receiver: BoundExpression?, arguments: BoundArgument[], treatAsExtension: bool, compilation: MethodTypeInferenceServices, out constraintFailure: TypeArgumentConstraintFailure?, retainConstraintFailureCandidate: bool) -> MethodSymbol? {
+        constraintFailure = null
+        if explicitTypeArguments.IsDefaultOrEmpty {
+            return TryConstructMethodWithInference(method, receiver, arguments, treatAsExtension, compilation, out constraintFailure, retainConstraintFailureCandidate) ?? method
+        }
+        let arity = method.TypeParameters.Length
+        if explicitTypeArguments.Length > arity {
+            return null
+        }
+
+        // When the call provides every method type argument explicitly, C# treats the method
+        // as fully constructed before checking argument applicability. Do not keep inferring
+        // from later arguments (especially lambdas), because metadata delegate signatures like
+        // Action<T> can surface void/unit normalization differences that are not type-inference failures.
+        if explicitTypeArguments.Length == arity {
+            let finalExplicitArgs = TypeSymbol[](arity)
+            for i in 0..arity {
+                compilation.ThrowIfCancellationRequested()
+                let normalized = OverloadInferenceTypes.NormalizeType(explicitTypeArguments[i])
+                if normalized.TypeKind == TypeKind.Error {
+                    return null
+                }
+                finalExplicitArgs[i] = normalized
+            }
+            let immutableExplicitArgs = ImmutableArray.CreateRange(finalExplicitArgs)
+            if !compilation.SatisfiesMethodConstraints(method, immutableExplicitArgs, out constraintFailure) {
+                return if retainConstraintFailureCandidate {
+                    method.Construct(finalExplicitArgs)
+                } else {
+                    null
+                }
+            }
+            return method.Construct(finalExplicitArgs)
+        }
+
+        // Right-align explicit args to the last type parameters.
+        let fixedArgs = TypeSymbol?[](arity)
+        let offset = arity - explicitTypeArguments.Length
+        for i in 0..explicitTypeArguments.Length {
+            fixedArgs[offset + i] = OverloadInferenceTypes.NormalizeType(explicitTypeArguments[i])
+        }
+        let substitutions = TypeInferenceBounds()
+
+        // Infer every position independently. Explicit arguments win when the final
+        // constructed signature is produced, and ordinary applicability then checks
+        // arguments against those fixed types. Keeping fixed arguments out of the
+        // inference map lets the remaining type parameters collect and widen their
+        // bounds without accidentally rewriting an explicit argument.
+        let parameters = method.Parameters
+        var parameterIndex = 0
+        if treatAsExtension {
+            let receiverType: TypeSymbol = receiver?.Type else {
+                return null
+            }
+            if !TypeInferenceMatcher.TryInferFromTypes(compilation, parameters[parameterIndex].Type, receiverType, substitutions, method, allowIdentityInference: true) {
+                return null
+            }
+            parameterIndex += 1
+        }
+        if !OverloadArgumentMapper.TryMapArguments(parameters, arguments, treatAsExtension, out let mappedArguments, out let paramsArguments, out let paramsParameterIndex) {
+            return null
+        }
+        for argumentParameterIndex in parameterIndex..parameters.Length {
+            compilation.ThrowIfCancellationRequested()
+            if argumentParameterIndex == paramsParameterIndex && mappedArguments[argumentParameterIndex] is null {
+                if !ParamsArgumentInference.TryInfer(compilation, parameters[argumentParameterIndex], paramsArguments, substitutions, method) {
+                    return null
+                }
+                continue
+            }
+            let mapped: BoundArgument = mappedArguments[argumentParameterIndex] else {
+                continue
+            }
+            let expression = mapped.Expression
+            if expression is BoundAddressOfExpression { IsTypeInferredOutArgument: true } {
+                continue
+            }
+            if let lambda: BoundFunctionExpression = expression {
+                if !compilation.TryInferFromLambda(parameters[argumentParameterIndex].Type, lambda, substitutions, method) {
+                    return null
+                }
+                continue
+            }
+            if let methodGroup: BoundMethodGroupExpression = expression {
+                if !compilation.TryInferFromMethodGroup(parameters[argumentParameterIndex].Type, methodGroup, substitutions, method, out constraintFailure) {
+                    return null
+                }
+                continue
+            }
+            var argumentType: TypeSymbol = expression.Type else {
+                continue
+            }
+            if argumentType.TypeKind == TypeKind.Error {
+                continue
+            }
+            var parameterType = parameters[argumentParameterIndex].Type
+            if parameters[argumentParameterIndex].RefKind is RefKind.Ref or RefKind.Out or RefKind.In {
+                parameterType = OverloadInferenceTypes.GetByRefInferenceElementType(parameterType)
+                argumentType = OverloadInferenceTypes.GetByRefInferenceElementType(argumentType)
+            }
+            if !TypeInferenceMatcher.TryInferFromTypes(compilation, parameterType, argumentType, substitutions, method, allowIdentityInference: true) {
+                return null
+            }
+        }
+
+        // Produce final type arguments array: fixed args win; otherwise take inferred.
+        let finalArgs = TypeSymbol[](arity)
+        for i in 0..arity {
+            compilation.ThrowIfCancellationRequested()
+            let tp = method.TypeParameters[i]
+            if let fixedType: TypeSymbol = fixedArgs[i] {
+                finalArgs[i] = OverloadInferenceTypes.NormalizeType(fixedType)
+                continue
+            }
+            if !substitutions.TryGetValue(tp, out let inferred2) {
+                return null
+            }
+            finalArgs[i] = OverloadInferenceTypes.NormalizeType(inferred2!)
+        }
+        let immutableArguments = ImmutableArray.CreateRange(finalArgs)
+        if !compilation.SatisfiesMethodConstraints(method, immutableArguments, out constraintFailure) {
+            return if retainConstraintFailureCandidate {
+                method.Construct(finalArgs)
+            } else {
+                null
+            }
+        }
+        return method.Construct(finalArgs)
+    }
+
+    private static func TryConstructMethodWithInference(method: MethodSymbol, receiver: BoundExpression?, arguments: BoundArgument[], treatAsExtension: bool, compilation: MethodTypeInferenceServices, out constraintFailure: TypeArgumentConstraintFailure?, retainConstraintFailureCandidate: bool) -> MethodSymbol? {
+        constraintFailure = null
+        let substitutions = TypeInferenceBounds()
+        let parameters = method.Parameters
+        var parameterIndex = 0
+        if treatAsExtension {
+            let receiverType: TypeSymbol = receiver?.Type else {
+                return null
+            }
+            if !TypeInferenceMatcher.TryInferFromTypes(compilation, parameters[parameterIndex].Type, receiverType, substitutions, method, allowIdentityInference: true) {
+                return null
+            }
+            parameterIndex += 1
+        }
+        if !OverloadArgumentMapper.TryMapArguments(parameters, arguments, treatAsExtension, out let mappedArguments, out let paramsArguments, out let paramsParameterIndex) {
+            return null
+        }
+        for argumentParameterIndex in parameterIndex..parameters.Length {
+            compilation.ThrowIfCancellationRequested()
+            if argumentParameterIndex == paramsParameterIndex && mappedArguments[argumentParameterIndex] is null {
+                if !ParamsArgumentInference.TryInfer(compilation, parameters[argumentParameterIndex], paramsArguments, substitutions, method) {
+                    return null
+                }
+                continue
+            }
+            let mapped: BoundArgument = mappedArguments[argumentParameterIndex] else {
+                continue
+            }
+            let expression = mapped.Expression
+            if expression is BoundAddressOfExpression { IsTypeInferredOutArgument: true } {
+                continue
+            }
+            if let lambda: BoundFunctionExpression = expression {
+                if !compilation.TryInferFromLambda(parameters[argumentParameterIndex].Type, lambda, substitutions, method) {
+                    return null
+                }
+                continue
+            }
+            if let methodGroup: BoundMethodGroupExpression = expression {
+                if !compilation.TryInferFromMethodGroup(parameters[argumentParameterIndex].Type, methodGroup, substitutions, method, out constraintFailure) {
+                    return null
+                }
+                continue
+            }
+            let argumentType: TypeSymbol = expression.Type else {
+                continue
+            }
+            if argumentType.TypeKind == TypeKind.Error {
+                continue
+            }
+            if !TypeInferenceMatcher.TryInferFromTypes(compilation, parameters[argumentParameterIndex].Type, argumentType, substitutions, method, allowIdentityInference: true) {
+                return null
+            }
+        }
+        let inferredArguments = TypeSymbol[](method.TypeParameters.Length)
+        for i in 0..method.TypeParameters.Length {
+            compilation.ThrowIfCancellationRequested()
+            let typeParameter = method.TypeParameters[i]
+            if !OverloadInferenceTypes.TryGetInferredTypeArgument(typeParameter, substitutions, out let inferred) {
+                return null
+            }
+            inferredArguments[i] = OverloadInferenceTypes.NormalizeType(inferred!)
+        }
+        let immutableArguments = ImmutableArray.CreateRange(inferredArguments)
+        if !compilation.SatisfiesMethodConstraints(method, immutableArguments, out constraintFailure) {
+            return if retainConstraintFailureCandidate {
+                method.Construct(inferredArguments)
+            } else {
+                null
+            }
+        }
+        return method.Construct(inferredArguments)
+    }
+}
