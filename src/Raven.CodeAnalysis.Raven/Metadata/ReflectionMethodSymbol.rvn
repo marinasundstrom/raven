@@ -1,0 +1,7 @@
+namespace Raven.CodeAnalysis.Metadata
+
+import System.Reflection.*
+
+internal interface ReflectionMethodSymbol {
+    val ReflectionMethodBase: MethodBase { get; }
+}

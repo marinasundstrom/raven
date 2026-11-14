@@ -1,5 +1,16 @@
 # Explicit-only metadata import
 
+## Imported generic parameters
+
+The C# and Raven PETypeParameterSymbol implementations retain reflection identity,
+owner/ordinal, variance and constraint behavior. Their contextual resolver contract
+extends attribute type resolution with the declaring MethodBase, preserving method
+generic substitution without depending on the concrete ReflectionTypeLoader.
+An imported method exposes its reflection identity through ReflectionMethodSymbol.
+These are CLR importer boundaries; native providers continue to own their metadata
+representation while returning the shared TypeParameterSymbol API. The port does
+not change nullability-attribute decoding or add new constraint rules.
+
 ## Assembly-state caching and recovery
 
 PEMetadataAssemblyState is maintained in C# and Raven. It retains weak assembly

@@ -10,7 +10,7 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflection.TypeInfo, ImmutableArray<DotNetInterfaceDeclaration>>? readInterfaces = null) : ReflectionAttributeTypeProvider
+internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflection.TypeInfo, ImmutableArray<DotNetInterfaceDeclaration>>? readInterfaces = null) : ReflectionGenericParameterTypeProvider
 {
     private readonly ConcurrentDictionary<Type, TypeSymbol> _cache = new();
     private readonly ConcurrentDictionary<string, TypeSymbol> _metadataCache = new(StringComparer.Ordinal);

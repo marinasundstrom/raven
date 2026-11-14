@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port imported generic-parameter symbols to Raven behind contextual reflection
+  resolver and method-identity contracts, retaining generated visitor dispatch.
+
 - Port PE assembly-state caching and extension-container discovery to Raven; fix
   nested conversion containers being dropped during file-backed metadata lookup
   in both implementations.

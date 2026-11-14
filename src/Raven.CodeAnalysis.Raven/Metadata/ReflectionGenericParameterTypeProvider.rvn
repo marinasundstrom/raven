@@ -1,0 +1,8 @@
+namespace Raven.CodeAnalysis.Metadata
+
+import System.*
+import System.Reflection.*
+
+internal interface ReflectionGenericParameterTypeProvider : ReflectionAttributeTypeProvider {
+    func ResolveType(type: Type, methodContext: MethodBase?) -> TypeSymbol?
+}

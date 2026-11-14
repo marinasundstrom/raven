@@ -1,5 +1,22 @@
 # Runtime Contracts
 
+## Imported generic-parameter contracts (2026-11-14)
+
+PETypeParameterSymbol now depends on ReflectionGenericParameterTypeProvider for
+method-context-aware constraint resolution and inherited attribute-type lookup.
+ReflectionMethodSymbol supplies the existing MethodBase identity when an imported
+method owns the parameter. ReflectionTypeLoader and PEMethodSymbol implement these
+internal CLR importer contracts; semantic consumers still see TypeParameterSymbol.
+Both contracts and the imported parameter implementation are maintained in C# and
+Raven. Remove unused concrete PE assembly/module accessors and annotate absent
+containing assembly/module results as nullable in both sources.
+
+Preserve variance, flags, metadata identity, lazy attribute/constraint caches,
+interface collection, unresolved-constraint omission and reflected method context.
+Keep the symbol identity-bearing. Raven visitor partials are emitted by the shared
+generator rather than omitted from the translation. This adds no target policy,
+public compiler API or native metadata encoding; .NET remains the default.
+
 ## PE assembly-state source port (2026-11-14)
 
 The Raven PEMetadataAssemblyState implements the existing C# host contract:

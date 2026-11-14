@@ -11,6 +11,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Imported generic-parameter symbols
+
+Port PETypeParameterSymbol to Raven with its generated visitor partial. Replace
+dependence on concrete ReflectionTypeLoader and PEMethodSymbol with internal
+ReflectionGenericParameterTypeProvider and ReflectionMethodSymbol contracts,
+implemented by the existing C# adapters and declared in both source trees. Retain
+method-context-aware constraint resolution, attributes, variance, flags, identity,
+lazy caches and interface enumeration. Remove unused concrete PE assembly/module
+accessors and stale commented code; annotate intentionally absent containing
+assembly/module results. Keep the symbol as an identity-bearing class.
+
+Validation: 185-case baseline; required generator/compiler build succeeds with
+RavenDoc generation disabled; 3,851 C# parity cases and nine shared contracts
+against the emitted Raven symbol pass. Generated visitor dispatch is exercised
+for both visitor forms. All 204 adjacent PE/type-parameter/attribute cases pass.
+The strict interface fixture explicitly supplies generic shape for equality/hash
+lookup. Formatting and diff checks pass. Evidence: artifacts/compiler-port/pe-typeparam.
+Modern .NET execution only; no native neoCLR execution or full bootstrap claim.
+
+Integration aad66a280 remains live on its earlier immutable source. Next: reduce
+and test the existing SourceTypeParameterSymbol visitor discrepancy: both C# and
+Raven currently call DefaultVisit, while imported parameters call VisitTypeParameter.
+Then continue the remaining PE symbol dependencies.
+
 ## PE assembly-state cache and extension indexes
 
 Port the complete PEMetadataAssemblyState to Raven, retaining its weak cache

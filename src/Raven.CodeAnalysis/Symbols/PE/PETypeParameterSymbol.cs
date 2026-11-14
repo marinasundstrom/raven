@@ -4,7 +4,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Reflection;
 
-using Raven.CodeAnalysis;
+using Raven.CodeAnalysis.Metadata;
 using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis.Symbols;
@@ -21,7 +21,7 @@ internal partial class PETypeParameterSymbol : SymbolBase, TypeParameterSymbol
     private readonly GenericParameterAttributes _genericParameterAttributes;
     private readonly PETypeParameterIdentity _metadataIdentity;
 
-    private readonly ReflectionTypeLoader _reflectionTypeLoader;
+    private readonly ReflectionGenericParameterTypeProvider _reflectionTypeLoader;
     private ImmutableArray<AttributeData>? _attributes;
     private TypeParameterConstraintKind? _lazyConstraintKind;
     private ImmutableArray<TypeSymbol>? _lazyConstraintTypes;
@@ -32,7 +32,7 @@ internal partial class PETypeParameterSymbol : SymbolBase, TypeParameterSymbol
         NamedTypeSymbol? containingType,
         NamespaceSymbol? containingNamespace,
         Location[] locations,
-        ReflectionTypeLoader reflectionTypeLoader)
+        ReflectionGenericParameterTypeProvider reflectionTypeLoader)
         : base(containingSymbol, containingType, containingNamespace, locations, [], addAsMember: false)
     {
         if (!type.IsGenericParameter)
@@ -82,10 +82,8 @@ internal partial class PETypeParameterSymbol : SymbolBase, TypeParameterSymbol
     public override string Name => _name;
 
     public override SymbolKind Kind => SymbolKind.TypeParameter;
-    public override AssemblySymbol ContainingAssembly => ContainingNamespace?.ContainingAssembly!;
-    public override ModuleSymbol ContainingModule => ContainingNamespace?.ContainingModule!;
-    protected PEAssemblySymbol PEContainingAssembly => (PEAssemblySymbol)ContainingAssembly;
-    protected PEModuleSymbol PEContainingModule => (PEModuleSymbol)ContainingModule;
+    public override AssemblySymbol? ContainingAssembly => ContainingNamespace?.ContainingAssembly;
+    public override ModuleSymbol? ContainingModule => ContainingNamespace?.ContainingModule;
 
     public int Ordinal => _ordinal;
 
@@ -138,19 +136,7 @@ internal partial class PETypeParameterSymbol : SymbolBase, TypeParameterSymbol
 
     public bool IsValueType => (ConstraintKind & TypeParameterConstraintKind.ValueType) != 0;
 
-    //public bool HasConstructorConstraint => (_type.GenericParameterAttributes & GenericParameterAttributes.DefaultConstructorConstraint) != 0;
-    //public bool HasReferenceTypeConstraint => (_type.GenericParameterAttributes & GenericParameterAttributes.ReferenceTypeConstraint) != 0;
-    //public bool HasValueTypeConstraint => (_type.GenericParameterAttributes & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0;
-
     public VarianceKind Variance => _variance;
-
-    /*
-public ImmutableArray<TypeSymbol> ConstraintTypes =>
-    _type.GetGenericParameterConstraints()
-        .Select(t => new PENamedTypeSymbol(t, ContainingSymbol)) // assumes PENamedTypeSymbol exists
-        .Cast<TypeSymbol>()
-        .ToImmutableArray();
-*/
 
     public ImmutableArray<TypeSymbol> ConstraintTypes
     {
@@ -258,7 +244,7 @@ public ImmutableArray<TypeSymbol> ConstraintTypes =>
     {
         return containingSymbol switch
         {
-            PEMethodSymbol peMethod => BuildMethodOwnerIdentity(peMethod.GetMethodBase()),
+            ReflectionMethodSymbol peMethod => BuildMethodOwnerIdentity(peMethod.ReflectionMethodBase),
             MethodSymbol method => $"{method.ContainingType?.ToFullyQualifiedMetadataName()}::{method.MetadataName}",
             NamedTypeSymbol type => type.ToFullyQualifiedMetadataName(),
             _ => containingSymbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)

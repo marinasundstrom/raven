@@ -10,7 +10,7 @@ using Raven.CodeAnalysis.Metadata;
 
 namespace Raven.CodeAnalysis.Symbols;
 
-internal partial class PEMethodSymbol : PESymbol, MethodSymbol, IMethodLookupIdentity, IMethodParameterInfo, IParameterConversionClassifier, IMethodOverloadPriority
+internal partial class PEMethodSymbol : PESymbol, MethodSymbol, Raven.CodeAnalysis.Metadata.ReflectionMethodSymbol, IMethodLookupIdentity, IMethodParameterInfo, IParameterConversionClassifier, IMethodOverloadPriority
 {
     private static readonly ConditionalWeakTable<MethodBase, ParameterInfo[]> s_parameterInfoCache = new();
     private static readonly ConcurrentDictionary<MetadataMethodKey, int> s_parameterCountCache = new();
@@ -141,7 +141,7 @@ internal partial class PEMethodSymbol : PESymbol, MethodSymbol, IMethodLookupIde
     }
 
     public override SymbolKind Kind => SymbolKind.Method;
-    internal MethodBase ReflectionMethodBase => _methodInfo;
+    public MethodBase ReflectionMethodBase => _methodInfo;
 
     public override string Name
     {
