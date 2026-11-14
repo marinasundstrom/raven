@@ -1,5 +1,21 @@
 # Runtime Contracts
 
+## Numeric constant evaluation (2026-11-14)
+
+BoundNumericConstantEvaluator is maintained in C# and Raven. It consumes resolved
+bound nodes and a checked-context callback; Raven expresses that callback as
+`(BoundExpression) -> bool`. Binding owns syntax/context lookup. Evaluation does
+not invoke user-defined operators or conversions. Integral arithmetic uses
+BigInteger before storage-range checks; decimal overflow and floating behavior
+remain distinct. Resolved System.Char conversions use unsigned 16-bit storage,
+normalizing character operands before floating/decimal conversion.
+
+These are shared language rules, independent of backend encoding. Native-width
+constants retain the existing portable 32-bit restriction and native shifts
+remain unsupported here. Grapheme character policy is still owned by conversion
+classification. Validation executes on .NET, not native neoCLR.
+
+
 ## Overload resolution pipeline services (2026-11-14)
 
 OverloadResolutionServices extends selection services with the optional logger,

@@ -32,17 +32,17 @@ internal static class BoundNumericConstantEvaluator
                 if (converted != Status.Constant) return converted;
                 if (conversion.IsIdentity) { value = operand; return Status.Constant; }
                 if (!conversion.Conversion.IsNumeric) return Status.NotConstant;
-                return ConvertNumber(operand, conversion.Type.SpecialType, isChecked(conversion), out value);
+                return ConvertNumber(operand, conversion.Type!.SpecialType, isChecked(conversion), out value);
             case BoundUnaryExpression unary:
                 var unaryStatus = Evaluate(unary.Operand, isChecked, out var unaryValue);
                 if (unaryStatus != Status.Constant) return unaryStatus;
                 if (unary.Operator.OperatorKind == BoundUnaryOperatorKind.UnaryPlus) { value = unaryValue; return Status.Constant; }
                 if (unary.Operator.OperatorKind == BoundUnaryOperatorKind.BitwiseNot && TryInteger(unaryValue, out var complemented))
-                    return IntegerResult(~complemented, NumericStorageType(unary.Type), false, out value);
+                    return IntegerResult(~complemented, NumericStorageType(unary.Type!), false, out value);
                 if (unary.Operator.OperatorKind is not (BoundUnaryOperatorKind.UnaryMinus or BoundUnaryOperatorKind.CheckedUnaryMinus))
                     return Status.NotConstant;
                 if (TryInteger(unaryValue, out var integer))
-                    return IntegerResult(-integer, unary.Type.SpecialType, isChecked(unary), out value);
+                    return IntegerResult(-integer, unary.Type!.SpecialType, isChecked(unary), out value);
                 if (unaryValue is double d) { value = -d; return Status.Constant; }
                 if (unaryValue is float f) { value = -f; return Status.Constant; }
                 if (unaryValue is decimal m) { value = -m; return Status.Constant; }
@@ -57,7 +57,7 @@ internal static class BoundNumericConstantEvaluator
                 if (leftStatus != Status.Constant) return leftStatus;
                 var rightStatus = Evaluate(binary.Right, isChecked, out var right);
                 if (rightStatus != Status.Constant) return rightStatus;
-                var storageType = NumericStorageType(binary.Type);
+                var storageType = NumericStorageType(binary.Type!);
                 // Native shift masks depend on pointer width; do not fold them using
                 // this evaluator's fixed-width integral arithmetic.
                 if (storageType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr &&
@@ -91,7 +91,7 @@ internal static class BoundNumericConstantEvaluator
                 if (left is null || right is null) return Status.NotConstant;
                 try
                 {
-                    if (binary.Type.SpecialType == SpecialType.System_Decimal)
+                    if (binary.Type!.SpecialType == SpecialType.System_Decimal)
                     {
                         var aDecimal = System.Convert.ToDecimal(left);
                         var bDecimal = System.Convert.ToDecimal(right);
@@ -105,7 +105,7 @@ internal static class BoundNumericConstantEvaluator
                         };
                         return Status.Constant;
                     }
-                    if (binary.Type.SpecialType is SpecialType.System_Single or SpecialType.System_Double)
+                    if (binary.Type!.SpecialType is SpecialType.System_Single or SpecialType.System_Double)
                     {
                         var aDouble = System.Convert.ToDouble(left);
                         var bDouble = System.Convert.ToDouble(right);
@@ -117,7 +117,7 @@ internal static class BoundNumericConstantEvaluator
                             BinaryOperatorKind.Division => aDouble / bDouble,
                             _ => aDouble % bDouble,
                         };
-                        value = binary.Type.SpecialType == SpecialType.System_Single ? (object)(float)result : result;
+                        value = binary.Type!.SpecialType == SpecialType.System_Single ? (object)(float)result : result;
                         return Status.Constant;
                     }
                 }
@@ -138,6 +138,8 @@ internal static class BoundNumericConstantEvaluator
     {
         value = null;
         if (operand is null) return Status.NotConstant;
+        // System.Convert rejects char-to-floating conversions; use its UTF-16 value.
+        if (operand is char character) operand = (ushort)character;
         if (IsIntegral(target))
         {
             if (TryInteger(operand, out var integer))
@@ -160,13 +162,14 @@ internal static class BoundNumericConstantEvaluator
                 case SpecialType.System_Single: value = System.Convert.ToSingle(operand); return Status.Constant;
                 case SpecialType.System_Double: value = System.Convert.ToDouble(operand); return Status.Constant;
                 case SpecialType.System_Decimal: value = System.Convert.ToDecimal(operand); return Status.Constant;
+                default: break;
             }
         }
         catch (OverflowException) { return Status.Overflow; }
         return Status.NotConstant;
     }
 
-    private static bool IsIntegral(SpecialType type) => type is SpecialType.System_SByte or SpecialType.System_Byte or
+    private static bool IsIntegral(SpecialType type) => type is SpecialType.System_Char or SpecialType.System_SByte or SpecialType.System_Byte or
         SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Int32 or SpecialType.System_UInt32 or
         SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_IntPtr or SpecialType.System_UIntPtr;
 
@@ -176,6 +179,7 @@ internal static class BoundNumericConstantEvaluator
         {
             case nint n: number = (long)n; return true;
             case nuint n: number = (ulong)n; return true;
+            case char n: number = n; return true;
             case sbyte n: number = n; return true;
             case byte n: number = n; return true;
             case short n: number = n; return true;
@@ -196,7 +200,7 @@ internal static class BoundNumericConstantEvaluator
             SpecialType.System_SByte => (8, true),
             SpecialType.System_Byte => (8, false),
             SpecialType.System_Int16 => (16, true),
-            SpecialType.System_UInt16 => (16, false),
+            SpecialType.System_UInt16 or SpecialType.System_Char => (16, false),
             SpecialType.System_Int32 or SpecialType.System_IntPtr => (32, true),
             SpecialType.System_UInt32 or SpecialType.System_UIntPtr => (32, false),
             SpecialType.System_Int64 => (64, true),
@@ -220,6 +224,7 @@ internal static class BoundNumericConstantEvaluator
             SpecialType.System_Byte => (byte)number,
             SpecialType.System_Int16 => (short)number,
             SpecialType.System_UInt16 => (ushort)number,
+            SpecialType.System_Char => (char)(ushort)number,
             SpecialType.System_IntPtr => (nint)(int)number,
             SpecialType.System_UIntPtr => (nuint)(uint)number,
             SpecialType.System_Int32 => (int)number,

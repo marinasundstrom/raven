@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Port finding: character constant conversions (2026-11-14)
+
+Numeric evaluator parity review exposed omitted System.Char handling. A shared
+contract and five source-level cases failed before the correction: numeric casts
+from/to characters were rejected as constants, and `(char)65536` missed RAV0374.
+Both implementations now treat characters as unsigned 16-bit storage and normalize
+character inputs before System.Convert floating/decimal operations. Checked
+out-of-range casts diagnose overflow; unchecked casts wrap. Keep the existing
+GraphemeChar conversion restrictions in their owning classification layer.
+
+
 ## Port finding: callable storage and async shapes (2026-11-14)
 
 A delegate's by-reference parameter cannot use value-parameter variance. Shared

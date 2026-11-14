@@ -11,6 +11,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Numeric constant evaluation
+
+Port BoundNumericConstantEvaluator with its existing checked-context callback,
+expressed as a Raven function type. Preserve resolved built-in evaluation,
+constant local/field lookup, integer range/wrapping rules, decimal/floating
+behavior and refusal to execute user-defined operators. Both implementations
+also fix character constant conversions discovered during parity review.
+
+Validation: the 46-case constant baseline passed before changes. The new shared
+character contract and five source cases failed before the fix. Both net10.0 and
+net11.0 core builds now pass, as do all 3,425 C# parity tests, 50 shared contracts
+against the emitted Raven component, and 92 focused/adjacent constant tests.
+These execute on .NET; native neoCLR execution and a fully self-hosted compiler
+are not established by this slice. No syntax, highlighting or language-service
+surface changes are required for this correction to existing cast semantics.
+
+Next: port BoundExpressionConversions while keeping binder checked-context
+lookup and target conversion policy behind explicit services.
+
 ## Overload resolution pipeline
 
 Port OverloadResolution and its service contract: lazy identity-based candidate

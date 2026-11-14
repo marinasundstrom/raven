@@ -366,6 +366,11 @@ RAV0374, even outside an explicit checked context. `unchecked` expressions or
 blocks permit integral wrapping; the nearest context wins. A nested function
 starts with the default constant policy, even inside an unchecked block.
 
+When character conversions resolve to `System.Char`, constant casts use unsigned
+16-bit storage: `(int)'A'` is `65`, `(char)65` is `'A'`, and `(char)65536`
+reports RAV0374. `unchecked((char)65536)` wraps to the zero character. This does
+not enable numeric conversions for grapheme characters where those are disabled.
+
 Const locals and fields retain evaluated values of these expressions, including
 references to earlier constants. Evaluation uses resolved built-in types and never
 executes user-defined operators or conversions. Decimal overflow remains an error

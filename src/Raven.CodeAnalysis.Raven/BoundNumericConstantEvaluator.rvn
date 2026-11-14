@@ -1,0 +1,353 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Numerics.*
+
+// Evaluate resolved built-in operations only. Never execute user-defined operators.
+
+internal static class BoundNumericConstantEvaluator {
+    internal enum Status {
+        NotConstant,
+        Constant,
+        Overflow,
+        DivisionByZero,
+    }
+
+    internal static func Evaluate(expression: BoundExpression, isChecked: (BoundExpression) -> bool, out value: object?) -> Status {
+        value = null
+        match expression {
+            BoundLiteralExpression literal => {
+                value = literal.Value
+                return Status.Constant
+            }
+            BoundLocalAccess { Local.IsConst: true } local => {
+                value = local.Local.ConstantValue
+                return Status.Constant
+            }
+            BoundFieldAccess { Field.IsConst: true } @field => {
+                value = @field.Field.GetConstantValue()
+                return Status.Constant
+            }
+            BoundMemberAccessExpression { Member: FieldSymbol { IsConst: true } member } => {
+                value = member.GetConstantValue()
+                return Status.Constant
+            }
+            BoundParenthesizedExpression parenthesized => {
+                return Evaluate(parenthesized.Expression, isChecked, out value)
+            }
+            BoundConversionExpression conversion when !conversion.IsUserDefined => {
+                let converted = Evaluate(conversion.Expression, isChecked, out let operand)
+                if converted != Status.Constant {
+                    return converted
+                }
+                if conversion.IsIdentity {
+                    value = operand
+                    return Status.Constant
+                }
+                if !conversion.Conversion.IsNumeric {
+                    return Status.NotConstant
+                }
+                return ConvertNumber(operand, conversion.Type!.SpecialType, isChecked(conversion), out value)
+            }
+            BoundUnaryExpression unary => {
+                let unaryStatus = Evaluate(unary.Operand, isChecked, out let unaryValue)
+                if unaryStatus != Status.Constant {
+                    return unaryStatus
+                }
+                if unary.Operator.OperatorKind == BoundUnaryOperatorKind.UnaryPlus {
+                    value = unaryValue
+                    return Status.Constant
+                }
+                if unary.Operator.OperatorKind == BoundUnaryOperatorKind.BitwiseNot && TryInteger(unaryValue, out let complemented) {
+                    return IntegerResult(~ complemented, NumericStorageType(unary.Type!), false, out value)
+                }
+                if unary.Operator.OperatorKind is not (BoundUnaryOperatorKind.UnaryMinus or BoundUnaryOperatorKind.CheckedUnaryMinus) {
+                    return Status.NotConstant
+                }
+                if TryInteger(unaryValue, out let integer) {
+                    return IntegerResult(-integer, unary.Type!.SpecialType, isChecked(unary), out value)
+                }
+                if let d: double = unaryValue {
+                    value = -d
+                    return Status.Constant
+                }
+                if let f: float = unaryValue {
+                    value = -f
+                    return Status.Constant
+                }
+                if let m: decimal = unaryValue {
+                    value = -m
+                    return Status.Constant
+                }
+                return Status.NotConstant
+            }
+            BoundBinaryExpression binary when binary.Operator.MethodSymbol is null => {
+                let kind = binary.Operator.OperatorKind & ~ BinaryOperatorKind.Checked
+                if kind is not (BinaryOperatorKind.Addition or BinaryOperatorKind.Subtraction or BinaryOperatorKind.Multiplication or BinaryOperatorKind.Division or BinaryOperatorKind.Modulo or BinaryOperatorKind.BitwiseAnd or BinaryOperatorKind.BitwiseOr or BinaryOperatorKind.BitwiseXor or BinaryOperatorKind.ShiftLeft or BinaryOperatorKind.ShiftRight or BinaryOperatorKind.UnsignedShiftRight) {
+                    return Status.NotConstant
+                }
+                let leftStatus = Evaluate(binary.Left, isChecked, out let left)
+                if leftStatus != Status.Constant {
+                    return leftStatus
+                }
+                let rightStatus = Evaluate(binary.Right, isChecked, out let right)
+                if rightStatus != Status.Constant {
+                    return rightStatus
+                }
+                let storageType = NumericStorageType(binary.Type!)
+                // Native shift masks depend on pointer width; do not fold them using
+                // this evaluator's fixed-width integral arithmetic.
+                if storageType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr && kind is BinaryOperatorKind.ShiftLeft or BinaryOperatorKind.ShiftRight or BinaryOperatorKind.UnsignedShiftRight {
+                    return Status.NotConstant
+                }
+                if TryInteger(left, out let a) && TryInteger(right, out let b) && IsIntegral(storageType) {
+                    if kind is BinaryOperatorKind.Division or BinaryOperatorKind.Modulo && b.IsZero {
+                        return Status.DivisionByZero
+                    }
+                    let bits = (if storageType is SpecialType.System_Int64 or SpecialType.System_UInt64 {
+                        64
+                    } else {
+                        32
+                    })
+                    let shift = (int)(b & (bits - 1))
+                    let result = kind match {
+                        BinaryOperatorKind.Addition => a + b
+                        BinaryOperatorKind.Subtraction => a - b
+                        BinaryOperatorKind.Multiplication => a * b
+                        BinaryOperatorKind.Division => a / b
+                        BinaryOperatorKind.Modulo => a % b
+                        BinaryOperatorKind.BitwiseAnd => a & b
+                        BinaryOperatorKind.BitwiseOr => a | b
+                        BinaryOperatorKind.BitwiseXor => a ^ b
+                        BinaryOperatorKind.ShiftLeft => a << shift
+                        BinaryOperatorKind.ShiftRight => a >> shift
+                        _ => (a & ((BigInteger.One << bits) - 1)) >> shift
+                    }
+                    // Shifts discard bits even in checked contexts.
+                    let check = (if kind is BinaryOperatorKind.ShiftLeft or BinaryOperatorKind.ShiftRight or BinaryOperatorKind.UnsignedShiftRight {
+                        false
+                    } else {
+                        isChecked(binary)
+                    })
+                    return IntegerResult(result, storageType, check, out value)
+                }
+                if left is null || right is null {
+                    return Status.NotConstant
+                }
+                try {
+                    if binary.Type!.SpecialType == SpecialType.System_Decimal {
+                        let aDecimal = System.Convert.ToDecimal(left)
+                        let bDecimal = System.Convert.ToDecimal(right)
+                        value = kind match {
+                            BinaryOperatorKind.Addition => aDecimal + bDecimal
+                            BinaryOperatorKind.Subtraction => aDecimal - bDecimal
+                            BinaryOperatorKind.Multiplication => aDecimal * bDecimal
+                            BinaryOperatorKind.Division => aDecimal / bDecimal
+                            _ => aDecimal % bDecimal
+                        }
+                        return Status.Constant
+                    }
+                    if binary.Type!.SpecialType is SpecialType.System_Single or SpecialType.System_Double {
+                        let aDouble = System.Convert.ToDouble(left)
+                        let bDouble = System.Convert.ToDouble(right)
+                        let result = kind match {
+                            BinaryOperatorKind.Addition => aDouble + bDouble
+                            BinaryOperatorKind.Subtraction => aDouble - bDouble
+                            BinaryOperatorKind.Multiplication => aDouble * bDouble
+                            BinaryOperatorKind.Division => aDouble / bDouble
+                            _ => aDouble % bDouble
+                        }
+                        value = (if binary.Type!.SpecialType == SpecialType.System_Single {
+                            (object)(float)result
+                        } else {
+                            result
+                        })
+                        return Status.Constant
+                    }
+                } catch (OverflowException) {
+                    return Status.Overflow
+                } catch (DivideByZeroException) {
+                    return Status.DivisionByZero
+                }
+                return Status.NotConstant
+            }
+            _ => {
+                return Status.NotConstant
+            }
+        }
+    }
+
+    private static func NumericStorageType(type: TypeSymbol) -> SpecialType => (if type is NamedTypeSymbol { EnumUnderlyingType: { } underlying } {
+        underlying.SpecialType
+    } else {
+        type.SpecialType
+    })
+
+    private static func ConvertNumber(operandInput: object?, target: SpecialType, isChecked: bool, out value: object?) -> Status {
+        var operand = operandInput
+        value = null
+        if operand is null {
+            return Status.NotConstant
+        }
+        // System.Convert rejects char-to-floating conversions; use its UTF-16 value.
+        if let character: char = operand {
+            operand = (ushort)character
+        }
+        if IsIntegral(target) {
+            if TryInteger(operand, out let integer) {
+                return IntegerResult(integer, target, isChecked, out value)
+            }
+            if let dec: decimal = operand {
+                return IntegerResult(BigInteger(decimal.Truncate(dec)), target, true, out value)
+            }
+            if operand is double or float {
+                let number = System.Convert.ToDouble(operand)
+                if !double.IsFinite(number) {
+                    return (if isChecked {
+                        Status.Overflow
+                    } else {
+                        Status.NotConstant
+                    })
+                }
+                let result = IntegerResult(BigInteger(number), target, true, out value)
+                // Out-of-range unchecked floating conversions are backend-dependent.
+                return (if result == Status.Overflow && !isChecked {
+                    Status.NotConstant
+                } else {
+                    result
+                })
+            }
+        }
+        try {
+            match target {
+                SpecialType.System_Single => {
+                    value = System.Convert.ToSingle(operand)
+                    return Status.Constant
+                }
+                SpecialType.System_Double => {
+                    value = System.Convert.ToDouble(operand)
+                    return Status.Constant
+                }
+                SpecialType.System_Decimal => {
+                    value = System.Convert.ToDecimal(operand)
+                    return Status.Constant
+                }
+                _ => {}
+            }
+        } catch (OverflowException) {
+            return Status.Overflow
+        }
+        return Status.NotConstant
+    }
+
+    private static func IsIntegral(type: SpecialType) -> bool => type is SpecialType.System_Char or SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_IntPtr or SpecialType.System_UIntPtr
+
+    private static func TryInteger(value: object?, out number: BigInteger) -> bool {
+        match value {
+            nint n => {
+                number = (long)n
+                return true
+            }
+            nuint n => {
+                number = (ulong)n
+                return true
+            }
+            char n => {
+                number = n
+                return true
+            }
+            sbyte n => {
+                number = n
+                return true
+            }
+            byte n => {
+                number = n
+                return true
+            }
+            short n => {
+                number = n
+                return true
+            }
+            ushort n => {
+                number = n
+                return true
+            }
+            int n => {
+                number = n
+                return true
+            }
+            uint n => {
+                number = n
+                return true
+            }
+            long n => {
+                number = n
+                return true
+            }
+            ulong n => {
+                number = n
+                return true
+            }
+            _ => {
+                number = default(BigInteger)
+                return false
+            }
+        }
+    }
+
+    private static func IntegerResult(numberInput: BigInteger, target: SpecialType, isChecked: bool, out value: object?) -> Status {
+        var number = numberInput
+        value = null
+        let (bits, signed) = target match {
+            SpecialType.System_SByte => (8, true)
+            SpecialType.System_Byte => (8, false)
+            SpecialType.System_Int16 => (16, true)
+            SpecialType.System_UInt16 or SpecialType.System_Char => (16, false)
+            SpecialType.System_Int32 or SpecialType.System_IntPtr => (32, true)
+            SpecialType.System_UInt32 or SpecialType.System_UIntPtr => (32, false)
+            SpecialType.System_Int64 => (64, true)
+            SpecialType.System_UInt64 => (64, false)
+            _ => (0, false)
+        }
+        if bits == 0 {
+            return Status.NotConstant
+        }
+        let modulus = BigInteger.One << bits
+        let min = (if signed {
+            -(modulus >> 1)
+        } else {
+            BigInteger.Zero
+        })
+        let max = (if signed {
+            (modulus >> 1) - 1
+        } else {
+            modulus - 1
+        })
+        // Native integer constants must be valid on both 32- and 64-bit hosts.
+        // Values outside this range require runtime evaluation, even when unchecked.
+        if target is SpecialType.System_IntPtr or SpecialType.System_UIntPtr && (number < min || number > max) {
+            return Status.NotConstant
+        }
+        if isChecked && (number < min || number > max) {
+            return Status.Overflow
+        }
+        number = ((number % modulus) + modulus) % modulus
+        if signed && number > max {
+            number -= modulus
+        }
+        value = target match {
+            SpecialType.System_SByte => (object)(sbyte)number
+            SpecialType.System_Byte => (byte)number
+            SpecialType.System_Int16 => (short)number
+            SpecialType.System_UInt16 => (ushort)number
+            SpecialType.System_Char => (char)(ushort)number
+            SpecialType.System_IntPtr => (nint)(int)number
+            SpecialType.System_UIntPtr => (nuint)(uint)number
+            SpecialType.System_Int32 => (int)number
+            SpecialType.System_UInt32 => (uint)number
+            SpecialType.System_Int64 => (long)number
+            _ => (ulong)number
+        }
+        return Status.Constant
+    }
+}

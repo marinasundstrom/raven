@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port numeric constant evaluation to Raven with shared C# parity tests. Fix
+  character constant conversions in both implementations, including checked
+  overflow diagnostics and unchecked unsigned 16-bit wrapping.
+
 - Port the overload resolution pipeline to Raven, including candidate enumeration,
   inference/applicability coordination, constraint-failure tracking and logging,
   with shared C# tests against both implementations.
