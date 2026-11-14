@@ -1,0 +1,341 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class OverloadSpecificity {
+    internal static func IsMoreSpecific(candidate: MethodSymbol, current: MethodSymbol, arguments: BoundArgument[], receiver: BoundExpression?, compilation: OverloadSpecificityServices) -> bool {
+        var better: bool = false
+        let candParams = candidate.Parameters
+        let currentParams = current.Parameters
+        if arguments.Any(func(a) => a.Expression is BoundFunctionExpression { Symbol: LambdaSymbol { IsAsync: true } }) {
+            let candidateTaskDepth = OverloadSignatureComparison.GetTaskDepth(candidate.ReturnType)
+            let currentTaskDepth = OverloadSignatureComparison.GetTaskDepth(current.ReturnType)
+            if candidateTaskDepth < currentTaskDepth {
+                return true
+            }
+            if currentTaskDepth < candidateTaskDepth {
+                return false
+            }
+        }
+        let candidateIsExtension: bool = compilation.HasExtensionReceiver(candidate) && receiver is not null
+        let currentIsExtension: bool = compilation.HasExtensionReceiver(current) && receiver is not null
+        if candidateIsExtension != currentIsExtension {
+            return !currentIsExtension
+        }
+
+        // Nullable reference annotations do not distinguish otherwise identical
+        // constructed signatures. Compare the original generic parameter shapes
+        // so M<T>(Func<Task<T>>) wins over M<T>(Func<T>) for Func<Task<int>>.
+        if candidate.IsGenericMethod && current.IsGenericMethod && OverloadSignatureComparison.HaveEquivalentParameterTypes(candParams, currentParams, SymbolEqualityComparer.IgnoringNullability) {
+            let specificity = OverloadSignatureComparison.CompareGenericParameterSpecificity(candidate, current)
+            if specificity != 0 {
+                return specificity > 0
+            }
+        }
+        if candidateIsExtension && currentIsExtension && receiver?.Type is TypeSymbol receiverType {
+            let candParamType = candParams[0].Type
+            let currentParamType = currentParams[0].Type
+            let candImplicit = IsImplicitConversion(compilation, receiverType, candParamType)
+            let currentImplicit = IsImplicitConversion(compilation, receiverType, currentParamType)
+            if candImplicit && !currentImplicit {
+                better = true
+            } else if !candImplicit && currentImplicit {
+                return false
+            }
+
+            // The implicit receiver behaves like a first argument. If one receiver parameter type
+            // implicitly converts to the other (but not vice versa), prefer the more specific one.
+            // This is the rule that should distinguish IQueryable<T> from IEnumerable<T> for
+            // extension methods such as Queryable.Select vs Enumerable.Select.
+            let candToCurrent = IsImplicitConversion(compilation, candParamType, currentParamType)
+            let currentToCand = IsImplicitConversion(compilation, currentParamType, candParamType)
+            if candToCurrent && !currentToCand {
+                better = true
+            } else if !candToCurrent && currentToCand {
+                return false
+            }
+            let candDist = OverloadConversionRanking.GetInheritanceDistance(GetUnderlying(receiverType), GetUnderlying(candParamType))
+            let currDist = OverloadConversionRanking.GetInheritanceDistance(GetUnderlying(receiverType), GetUnderlying(currentParamType))
+            if candDist < currDist {
+                better = true
+            } else if currDist < candDist {
+                return false
+            }
+        }
+        if !OverloadArgumentMapper.TryMapArguments(candParams, arguments, candidateIsExtension, out let candidateMapped, out let candidateParamsArguments, out let candidateParamsIndex) {
+            return false
+        }
+        if !OverloadArgumentMapper.TryMapArguments(currentParams, arguments, currentIsExtension, out let currentMapped, out let currentParamsArguments, out let currentParamsIndex) {
+            return false
+        }
+        RestoreNormalParamsArgument(candParams, candidateMapped, candidateParamsArguments, candidateParamsIndex)
+        RestoreNormalParamsArgument(currentParams, currentMapped, currentParamsArguments, currentParamsIndex)
+
+        func RestoreNormalParamsArgument(parameters: ImmutableArray<ParameterSymbol>, mapped: BoundArgument?[], collected: BoundArgument[], paramsIndex: int) {
+            // Mapping separates collector arguments before normal/expanded form
+            // is known. Include a normal-form array in conversion comparisons.
+            if paramsIndex >= 0 && collected.Length == 1 && !collected[0].IsSpread && collected[0].Type is { } argumentType && IsImplicitConversion(compilation, argumentType, parameters[paramsIndex].Type) {
+                mapped[paramsIndex] = collected[0]
+            }
+        }
+
+        let candidateMap = BuildArgumentParameterMap(candidateMapped, arguments, candidateIsExtension)
+        let currentMap = BuildArgumentParameterMap(currentMapped, arguments, currentIsExtension)
+        for i in 0..arguments.Length {
+            compilation.ThrowIfCancellationRequested()
+            let candidateParameterIndex = candidateMap[i]
+            let currentParameterIndex = currentMap[i]
+            if candidateParameterIndex < 0 || currentParameterIndex < 0 {
+                continue
+            }
+            if arguments[i].Expression is BoundAddressOfExpression { IsTypeInferredOutArgument: true } {
+                continue
+            }
+            let argType: TypeSymbol = arguments[i].Expression.Type else {
+                continue
+            }
+            let candParamType = candParams[candidateParameterIndex].Type
+            let currentParamType = currentParams[currentParameterIndex].Type
+
+            // Prefer a concrete delegate type (e.g. RequestDelegate) over the catch-all
+            // `System.Delegate` / `System.MulticastDelegate` overload when both are applicable.
+            // IMPORTANT: Decide immediately so later heuristics (like inheritance distance)
+            // do not accidentally prefer `System.Delegate`.
+            if candParamType is NamedTypeSymbol candNamed && currentParamType is NamedTypeSymbol currentNamed {
+                let candIsSystemDelegate = IsSystemDelegateLike(candNamed)
+                let currentIsSystemDelegate = IsSystemDelegateLike(currentNamed)
+                if candIsSystemDelegate != currentIsSystemDelegate {
+                    // Candidate wins iff it is NOT the System.Delegate-like parameter.
+                    return  !candIsSystemDelegate
+                }
+            }
+            if argType.TypeKind == TypeKind.Null {
+                let candImplicit = IsImplicitConversion(compilation, candParamType, currentParamType)
+                let currentImplicit = IsImplicitConversion(compilation, currentParamType, candParamType)
+                if candImplicit && !currentImplicit {
+                    better = true
+                } else if !candImplicit && currentImplicit {
+                    return false
+                }
+                continue
+            }
+
+            // C# §12.6.4.4: when a lambda argument converts to both D and Expression<D>,
+            // neither conversion is better. Skip this argument so the extension-receiver
+            // distance (which correctly prefers IQueryable<T> over IEnumerable<T>) can decide.
+            if arguments[i].Expression is BoundFunctionExpression && candParamType is NamedTypeSymbol candParamNamed && currentParamType is NamedTypeSymbol currentParamNamed {
+                let candIsExprTree = ExpressionTreeTypes.TryGetDelegateType(candParamNamed, out _)
+                let currIsExprTree = ExpressionTreeTypes.TryGetDelegateType(currentParamNamed, out _)
+                if candIsExprTree != currIsExprTree {
+                    continue
+                }
+            }
+
+            // A lambda can target several delegates with identical input types.
+            // Compare their result conversions rather than the provisional delegate
+            // assigned while binding an earlier overload candidate.
+            if arguments[i].Expression is BoundFunctionExpression { Symbol: not LambdaSymbol { IsAsync: true } } && GetLambdaTargetInvoke(candParamType)is { } candidateInvoke && GetLambdaTargetInvoke(currentParamType)is { } currentInvoke && OverloadSignatureComparison.HaveEquivalentParameterTypes(candidateInvoke.Parameters, currentInvoke.Parameters, SymbolEqualityComparer.IgnoringNullability) {
+                let candidateReturnsUnit = candidateInvoke.ReturnType.SpecialType is SpecialType.System_Void or SpecialType.System_Unit
+                let currentReturnsUnit = currentInvoke.ReturnType.SpecialType is SpecialType.System_Void or SpecialType.System_Unit
+                if candidateReturnsUnit != currentReturnsUnit {
+                    if candidateReturnsUnit {
+                        return false
+                    }
+                    better = true
+                    continue
+                }
+                if candidateReturnsUnit && currentReturnsUnit {
+                    // Func<TResult> with TResult inferred as unit has the same source
+                    // return type as Action, but the two callback contracts differ.
+                    let candidateDefinition = candidateInvoke.OriginalDefinition ?? candidateInvoke
+                    let currentDefinition = currentInvoke.OriginalDefinition ?? currentInvoke
+                    let candidateStoresResult = candidateDefinition.ReturnType is TypeParameterSymbol
+                    let currentStoresResult = currentDefinition.ReturnType is TypeParameterSymbol
+                    if candidateStoresResult != currentStoresResult {
+                        if candidateStoresResult != compilation.UsesInhabitedDelegateResults {
+                            return false
+                        }
+                        better = true
+                        continue
+                    }
+                }
+                let candidateReturnToCurrent = IsImplicitConversion(compilation, candidateInvoke.ReturnType, currentInvoke.ReturnType)
+                let currentReturnToCandidate = IsImplicitConversion(compilation, currentInvoke.ReturnType, candidateInvoke.ReturnType)
+                if candidateReturnToCurrent && !currentReturnToCandidate {
+                    better = true
+                } else if !candidateReturnToCurrent && currentReturnToCandidate {
+                    return false
+                }
+                continue
+            }
+            let candidateIsSpanConversion = IsImplicitSpanConversion(compilation, argType, candParamType)
+            let currentIsSpanConversion = IsImplicitSpanConversion(compilation, argType, currentParamType)
+            if candidateIsSpanConversion != currentIsSpanConversion {
+                if candidateIsSpanConversion {
+                    better = true
+                    continue
+                }
+                return false
+            }
+            if TypeInferenceMatcher.TryGetSpanTypeInfo(candParamType, out let candidateSpanElement, out let candidateIsReadOnly) && TypeInferenceMatcher.TryGetSpanTypeInfo(currentParamType, out let currentSpanElement, out let currentIsReadOnly) {
+                if candidateIsReadOnly != currentIsReadOnly && SymbolEqualityComparer.Default.Equals(candidateSpanElement, currentSpanElement) {
+                    if candidateIsReadOnly {
+                        better = true
+                        continue
+                    }
+                    return false
+                }
+            }
+
+            // Tie-breaker (C#-like): if one parameter type implicitly converts to the other (but not vice versa),
+            // prefer the more specific type. This is essential for numeric overload resolution where inheritance
+            // distance is not informative (e.g. byte -> int vs byte -> double/decimal).
+            {
+                // Prefer candidates that can use a standard implicit conversion from the actual argument.
+                // This avoids ambiguous picks where one candidate only works through user-defined conversions.
+                let candStandardFromArg = compilation.ClassifyStandardExpressionConversion(arguments[i].Expression, candParamType)
+                let currentStandardFromArg = compilation.ClassifyStandardExpressionConversion(arguments[i].Expression, currentParamType)
+                if candStandardFromArg.Exists && candStandardFromArg.IsImplicit && (!currentStandardFromArg.Exists || !currentStandardFromArg.IsImplicit) {
+                    better = true
+                    continue
+                }
+                if (!candStandardFromArg.Exists || !candStandardFromArg.IsImplicit) && currentStandardFromArg.Exists && currentStandardFromArg.IsImplicit {
+                    return false
+                }
+                let candToCurrent = IsImplicitConversion(compilation, candParamType, currentParamType)
+                let currentToCand = IsImplicitConversion(compilation, currentParamType, candParamType)
+                if candToCurrent && !currentToCand {
+                    better = true
+
+                    // A better conversion target is decisive for this argument.
+                    // Inheritance distance cannot represent array covariance and
+                    // must not reverse this result for an implemented interface.
+                    continue
+                } else if !candToCurrent && currentToCand {
+                    return false
+                }
+            }
+            let candType = GetUnderlying(candParamType)
+            let currentType = GetUnderlying(currentParamType)
+            let underlyingArgType = GetUnderlying(argType)
+            let candDist = OverloadConversionRanking.GetInheritanceDistance(underlyingArgType, candType)
+            let currDist = OverloadConversionRanking.GetInheritanceDistance(underlyingArgType, currentType)
+            if candDist < currDist {
+                better = true
+            } else if currDist < candDist {
+                return false
+            }
+        }
+
+        // When inference makes a generic candidate's parameter sequence
+        // equivalent to a non-generic candidate, the non-generic member is the
+        // more specific declaration. Conversion scores cannot distinguish this
+        // case because both constructed signatures accept the same argument
+        // types.
+        if !better && candidate.IsGenericMethod != current.IsGenericMethod && OverloadSignatureComparison.HaveEquivalentParameterTypes(candidate.Parameters, current.Parameters) {
+            return !candidate.IsGenericMethod
+        }
+
+        // A same-signature declaration in a derived class hides the inherited
+        // declaration, including when their result types differ.
+        if !better && !candidateIsExtension && !currentIsExtension && candidate.Arity == current.Arity && OverloadSignatureComparison.HaveEquivalentParameterTypes(candParams, currentParams, SymbolEqualityComparer.IgnoringNullability) && candidate.ContainingType is { TypeKind: TypeKind.Class } candidateOwner && current.ContainingType is { TypeKind: TypeKind.Class } currentOwner && !SymbolEqualityComparer.Default.Equals(candidateOwner, currentOwner) {
+            if OverloadConversionRanking.GetInheritanceDistance(candidateOwner, currentOwner) != int.MaxValue {
+                return true
+            }
+            if OverloadConversionRanking.GetInheritanceDistance(currentOwner, candidateOwner) != int.MaxValue {
+                return false
+            }
+        }
+
+        // When supplied arguments have equivalent parameter types, prefer the
+        // overload that needs no default arguments. Two overloads that both
+        // require defaults remain ambiguous; fewer omitted arguments is not a
+        // general ranking rule. Better conversions above still take precedence.
+        if !better && !(candParams.Length > 0 && candParams[^1].IsVarParams) && !(currentParams.Length > 0 && currentParams[^1].IsVarParams) {
+            var equivalentSuppliedTypes = !candidateIsExtension || SymbolEqualityComparer.IgnoringNullability.Equals(candParams[0].Type, currentParams[0].Type)
+            var i = 0
+            while equivalentSuppliedTypes && i < arguments.Length {
+                equivalentSuppliedTypes = candidateMap[i] >= 0 && currentMap[i] >= 0 && SymbolEqualityComparer.IgnoringNullability.Equals(candParams[candidateMap[i]].Type, currentParams[currentMap[i]].Type)
+                i += 1
+            }
+            if equivalentSuppliedTypes {
+                let candidateUsesDefaults = candidateMapped.Skip((if candidateIsExtension {
+                    1
+                } else {
+                    0
+                }
+                )).Any(func(argument) => argument is null)
+                let currentUsesDefaults = currentMapped.Skip((if currentIsExtension {
+                    1
+                } else {
+                    0
+                }
+                )).Any(func(argument) => argument is null)
+                if candidateUsesDefaults != currentUsesDefaults {
+                    return !candidateUsesDefaults
+                }
+            }
+        }
+        return better
+    }
+
+    private static func GetLambdaTargetInvoke(typeInput: TypeSymbol) -> MethodSymbol? {
+        let type = typeInput.GetNonNullableType()
+        if ExpressionTreeTypes.TryGetDelegateType(type, out let expressionDelegate) {
+            return expressionDelegate!.GetDelegateInvokeMethod()
+        }
+        return (type as NamedTypeSymbol)?.GetDelegateInvokeMethod()
+    }
+
+    private static func IsImplicitConversion(compilation: TypeInferenceServices, source: TypeSymbol, destination: TypeSymbol) -> bool {
+        let conversion = compilation.ClassifyConversion(source, destination, includeUserDefined: true)
+        return conversion.Exists && conversion.IsImplicit
+    }
+
+    internal static func IsImplicitSpanConversion(compilation: TypeInferenceServices, sourceInput: TypeSymbol, destination: TypeSymbol) -> bool {
+        let source = GetUnderlying(sourceInput)
+        if !TypeInferenceMatcher.TryGetSpanTypeInfo(destination, out _, out let destinationIsReadOnly) {
+            return false
+        }
+        let isSupportedSource = source is ArrayTypeSymbol { Rank: 1 } || TypeInferenceMatcher.TryGetSpanTypeInfo(source, out _, out _) || destinationIsReadOnly && source.SpecialType == SpecialType.System_String
+        return isSupportedSource && IsImplicitConversion(compilation, source, destination)
+    }
+
+    private static func BuildArgumentParameterMap(orderedArguments: BoundArgument?[], originalArguments: BoundArgument[], treatAsExtension: bool) -> int[] {
+        let map = int[](originalArguments.Length)
+        Array.Fill(map, -1)
+        for parameterIndex in (if treatAsExtension {
+            1
+        } else {
+            0
+        }
+        )..orderedArguments.Length {
+            let argument: BoundArgument = orderedArguments[parameterIndex] else {
+                continue
+            }
+            for argumentIndex in 0..originalArguments.Length {
+                if map[argumentIndex] < 0 && originalArguments[argumentIndex] == argument {
+                    map[argumentIndex] = parameterIndex
+                    break
+                }
+            }
+        }
+        return map
+    }
+
+    internal static func IsSystemDelegateLike(type: NamedTypeSymbol) -> bool {
+        let definition = type.OriginalDefinition ?? type
+        return definition.ContainingType is null && definition.ContainingNamespace is
+            { Name: "System", ContainingNamespace.IsGlobalNamespace: true } &&
+            definition.MetadataName is "Delegate" or "MulticastDelegate"
+    }
+
+    private static func GetUnderlying(type: TypeSymbol) -> TypeSymbol => type match {
+        NullableTypeSymbol nt => nt.UnderlyingType
+        LiteralTypeSymbol lt => lt.UnderlyingType
+        _ => type
+    }
+}

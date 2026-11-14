@@ -11,6 +11,41 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Overload specificity
+
+Extract and port OverloadSpecificity with OverloadSpecificityServices. The shared
+algorithm retains receiver comparison, generic declaration specificity, normal
+params restoration, source-order argument comparisons, callback result ranking,
+span preferences, conversion/inheritance ordering and optional-argument tie
+breaks. Compilation/Binder retain standard expression conversion classification,
+extension-member lookup, cancellation and target-owned inhabited-result policy
+through the resolver adapter. Shared expression-tree recognition is reused.
+
+Parity contracts exposed three namespace mistakes and an argument-occurrence
+bug: shortened namespace display could classify `Other.System.Delegate` and
+`Other.System.Span` as framework types, while failing to recognize the real
+`System.Collections.Generic` read-only collection interfaces. Both C# and Raven
+now inspect namespace ancestry. Specificity consumes matching BoundArgument
+values once, preserving every occurrence even when expressions are reused.
+Callback comparison falls back to the current method when OriginalDefinition
+is intentionally absent; nullable annotations are respected explicitly.
+
+The C# contracts exercise both inhabited-result policy settings without claiming
+native execution. Component evidence lives in
+`artifacts/compiler-port/overload-specificity`, using the completed `e342f5fec`
+Raven symbol/bound-tree dependency assembly. The full compiler remains incomplete;
+applicability and argument evaluation still belong to OverloadResolver.
+
+Validation: the existing 440-case overload baseline passed before extraction.
+Focused contracts reproduced the reused-expression and namespace defects before
+their fixes. Final .NET 10/.NET 11 compiler builds, all 3,254 C# parity tests,
+all 47 specificity/matcher contracts against emitted Raven, 83 adjacent semantic
+cases, 13 targeted runtime checks and the 440-case overload suite pass. C#
+whitespace and diff checks pass; Raven declarations retain same-line braces and
+separation. The `513d0c0ae` full integration snapshot is still running and predates
+this slice. NeoCLR callback/function semantic cases ran on the .NET host, not a
+native runtime.
+
 ## Expression-tree type recognition
 
 Specificity extraction exposed duplicated name-only recognition of

@@ -224,8 +224,15 @@ internal static class TypeInferenceMatcher
         if (!string.Equals(definition.Name, interfaceName, StringComparison.Ordinal))
             return false;
 
-        var ns = definition.ContainingNamespace?.ToDisplayString();
-        return string.Equals(ns, "System.Collections.Generic", StringComparison.Ordinal);
+        return definition.ContainingType is null && definition.ContainingNamespace is
+        {
+            Name: "Generic",
+            ContainingNamespace:
+            {
+                Name: "Collections",
+                ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true }
+            }
+        };
     }
 
     internal static bool TryGetSpanTypeInfo(
@@ -238,7 +245,8 @@ internal static class TypeInferenceMatcher
 
         if (type is not NamedTypeSymbol named ||
             named.TypeArguments.Length != 1 ||
-            named.ContainingNamespace?.ToDisplayString() != "System" ||
+            named.ContainingType is not null ||
+            named.ContainingNamespace is not { Name: "System", ContainingNamespace.IsGlobalNamespace: true } ||
             named.Name is not ("Span" or "ReadOnlySpan"))
         {
             return false;

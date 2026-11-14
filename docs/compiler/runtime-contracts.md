@@ -1,5 +1,17 @@
 # Runtime Contracts
 
+## Overload specificity services (2026-11-14)
+
+OverloadSpecificityServices supplies expression-sensitive standard conversions,
+extension classification, cancellation and UsesInhabitedDelegateResults to the
+ported comparison algorithm. The resolver adapter delegates policy to the
+existing Compilation/target contracts; neither the port nor the service changes
+the .NET default or native unit-result behavior. Framework delegate/span/collection
+recognition uses namespace ancestry rather than shortened display text. Argument
+occurrence matching consumes complete BoundArgument values once, independently
+of bound-expression object reuse. Shared contracts cover both result policies;
+modern .NET validation is not native neoCLR execution evidence.
+
 ## Expression-tree identity (2026-11-14)
 
 ExpressionTreeTypes owns recognition of the framework expression-tree wrapper

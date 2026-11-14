@@ -280,6 +280,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroLoweringSyntaxContractTests.cs" Link="Macros/MacroLoweringSyntaxContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/ParamsArgumentInferenceContractTests.cs" Link="Symbols/ParamsArgumentInferenceContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/MethodGroupInferenceContractTests.cs" Link="Symbols/MethodGroupInferenceContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/OverloadSpecificityContractTests.cs" Link="Symbols/OverloadSpecificityContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/ExpressionTreeTypesContractTests.cs" Link="Symbols/ExpressionTreeTypesContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/MethodTypeInferenceContractTests.cs" Link="Symbols/MethodTypeInferenceContractTests.cs" />
   </ItemGroup>

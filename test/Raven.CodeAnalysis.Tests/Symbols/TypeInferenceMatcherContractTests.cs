@@ -101,9 +101,7 @@ public sealed class TypeInferenceMatcherContractTests
         var services = new Services();
         var parameter = Parameter("T", 0);
         var span = Type(readOnly ? "ReadOnlySpan" : "Span");
-        var ns = Make<NamespaceSymbol>(SymbolKind.Namespace, "System");
-        Set(ns, "get_IsGlobalNamespace", false);
-        Set(ns, "get_IsModule", false);
+        var ns = Namespace("System");
         Set(span, "get_ContainingNamespace", ns);
         Set(span, "get_TypeArguments", ImmutableArray.Create<TypeSymbol>(parameter));
         var text = Type("String");
@@ -114,6 +112,40 @@ public sealed class TypeInferenceMatcherContractTests
         Assert.Equal(readOnly, bounds.ContainsKey(parameter));
         if (readOnly) Assert.Same(services.Character, bounds[parameter]);
         Assert.Equal(readOnly ? 1 : 0, services.SpecialTypeLookups);
+    }
+
+    [Theory]
+    [InlineData("IReadOnlyCollection", "System.Collections.Generic", true)]
+    [InlineData("IReadOnlyList", "System.Collections.Generic", true)]
+    [InlineData("IReadOnlyCollection", "Other.System.Collections.Generic", false)]
+    [InlineData("IReadOnlyList", "Other.System.Collections.Generic", false)]
+    public void ArrayEvidenceUsesFullCollectionNamespaceIdentity(string name, string ns, bool expected)
+    {
+        var parameter = Parameter("T", 0);
+        var target = Type(name);
+        Set(target, "get_TypeArguments", ImmutableArray.Create<TypeSymbol>(parameter));
+        Set(target, "get_ContainingNamespace", Namespace(ns));
+        var element = Type("Item");
+        var array = new ArrayTypeSymbolImplementation(null, element, null, null, null, []);
+        var bounds = new TypeInferenceBounds();
+        Assert.True(TypeInferenceMatcher.TryInferFromTypes(new Services(), target, array, bounds, null));
+        Assert.Equal(expected, bounds.ContainsKey(parameter));
+        if (expected) Assert.Same(element, bounds[parameter]);
+    }
+
+    private static NamespaceSymbol Namespace(string path)
+    {
+        var parent = Make<NamespaceSymbol>(SymbolKind.Namespace, "");
+        Set(parent, "get_IsGlobalNamespace", true);
+        foreach (var name in path.Split('.'))
+        {
+            var next = Make<NamespaceSymbol>(SymbolKind.Namespace, name);
+            Set(next, "get_IsGlobalNamespace", false);
+            Set(next, "get_ContainingNamespace", parent);
+            Set(next, "get_ContainingSymbol", parent);
+            parent = next;
+        }
+        return parent;
     }
 
     private static NamedTypeSymbol Constructed(NamedTypeSymbol definition, TypeSymbol argument)

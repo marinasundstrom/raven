@@ -1,0 +1,11 @@
+namespace Raven.CodeAnalysis
+
+internal interface OverloadSpecificityServices : TypeInferenceServices {
+    func HasExtensionReceiver(method: MethodSymbol) -> bool
+
+    val UsesInhabitedDelegateResults: bool { get; }
+
+    func ClassifyStandardExpressionConversion(expression: BoundExpression, destination: TypeSymbol) -> Conversion
+
+    func ThrowIfCancellationRequested()
+}

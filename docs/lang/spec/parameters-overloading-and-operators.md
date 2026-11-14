@@ -99,6 +99,13 @@ reference-type array can prefer a base-element array parameter over an
 overload. Inheritance-distance comparisons include interfaces inherited through
 base classes as well as interfaces declared directly on the argument type.
 
+Framework-specific conversion and inference rules use full type and namespace
+identity. At .NET API boundaries, unrelated types with short names such as
+`Delegate`, `Span`, or `IReadOnlyList` do not acquire the framework type's rules.
+Array element types can supply inference evidence for the standard
+`System.Collections.Generic.IReadOnlyCollection<T>` and `IReadOnlyList<T>`
+interfaces as well as the supported mutable collection interfaces.
+
 ```raven
 class Printer {
     func Print(x: int) -> () => Console.WriteLine(x)

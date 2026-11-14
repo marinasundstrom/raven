@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Port finding: specificity and framework identity (2026-11-14)
+
+Shared specificity contracts caught skipped argument occurrences when two
+arguments reuse one bound expression, and false framework classification from
+short namespace display strings. Consume each matching BoundArgument once and
+check namespace ancestry for Delegate/MulticastDelegate, Span/ReadOnlySpan and
+read-only collection inference. The latter also repairs missing array evidence
+for System.Collections.Generic.IReadOnlyCollection/IReadOnlyList. Both source
+implementations carry the corrections. Keep target callback-result policy in
+services and handle absent OriginalDefinition explicitly.
+
 ## Port finding: expression-tree identity (2026-11-14)
 
 Name-only checks accepted unrelated `Expression<T>` classes as expression trees.

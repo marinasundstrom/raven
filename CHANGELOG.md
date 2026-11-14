@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port overload specificity to Raven behind explicit conversion and target-policy
+  services. Compare every argument occurrence even when bound expressions are
+  reused; recognize framework delegate/span/collection types by namespace
+  identity, restoring array inference for read-only collection interfaces.
+
 - Reject lambda-to-expression-tree conversions for unrelated types named
   `Expression<T>`; share framework expression-type recognition across binding,
   conversions, overload resolution, semantic queries and lowering, and port it
