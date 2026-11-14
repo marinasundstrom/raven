@@ -11,6 +11,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Markdown documentation classification
+
+Port DocumentationMarkdownClassifier, DocumentationMarkdownKind and the readonly
+DocumentationMarkdownClassification record struct. Reuse and extend the existing
+C# classifier tests against both implementations. Preserve absolute source offsets,
+ordered non-overlapping spans, fence state, tag/heading classification and value
+semantics. Use a local whitespace cursor in both sources because Raven parameters
+are immutable; keep the remaining scan close to C#.
+
+Two regressions exposed links classified inside complete inline code spans. Both
+implementations now skip those spans while searching for link openings. Backticks
+inside a link label still belong to the link; unmatched ticks do not suppress later
+links. The language server consumes this compiler API directly, with unchanged
+semantic-token kinds. No grammar or source-language syntax change is involved.
+
+Validation: six-case baseline; two failed-before code/link regressions; compiler
+build; 3,647 C# parity cases; ten shared classifier cases against emitted Raven;
+24 adjacent documentation/trivia cases. Evidence is retained under
+`artifacts/compiler-port/doc-classifier/logs`. Modern .NET only; no native
+execution or RavenDoc generation. Integration 5403077b7 remains live on its earlier
+immutable snapshot. Next: DocumentationDisplayFormatter and its existing tests.
+
 ## Documentation structures and text extraction
 
 Port DocumentationEntry, MarkdownDocumentationEntry, DocumentationStructure and

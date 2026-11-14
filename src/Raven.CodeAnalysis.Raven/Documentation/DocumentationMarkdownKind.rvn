@@ -1,0 +1,16 @@
+namespace Raven.CodeAnalysis.Documentation
+
+/// Identifies a Markdown construct within a documentation comment.
+public enum DocumentationMarkdownKind {
+    /// A Raven documentation tag.
+    Tag,
+
+    /// A Markdown heading marker.
+    Heading,
+
+    /// An inline code span, fenced-code marker, or fenced-code line.
+    Code,
+
+    /// A Markdown inline link.
+    Link
+}

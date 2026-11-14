@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port Markdown documentation classification to Raven. Fix link-like text inside
+  inline code being highlighted as a link, in both implementations.
+
 - Port documentation record models, XML/Markdown structure extraction and plain-text
   conversion to Raven, with shared value-semantics and rendering contracts.
 

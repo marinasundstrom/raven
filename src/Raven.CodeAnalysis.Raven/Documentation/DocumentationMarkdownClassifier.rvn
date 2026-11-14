@@ -1,0 +1,217 @@
+namespace Raven.CodeAnalysis.Documentation
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+/// Classifies Markdown constructs within a Raven documentation comment.
+
+public static class DocumentationMarkdownClassifier {
+    /// Returns non-overlapping classified spans in source order.
+    static func Classify(trivia: SyntaxTrivia) -> ImmutableArray<DocumentationMarkdownClassification> {
+        if trivia.Kind != SyntaxKind.DocumentationCommentTrivia {
+            return ImmutableArray<DocumentationMarkdownClassification>.Empty
+        }
+        let builder = ImmutableArray.CreateBuilder<DocumentationMarkdownClassification>()
+        let text = trivia.Text
+        var lineStart = 0
+        var fenceCharacter: char = '\0'
+        var fenceLength = 0
+        while lineStart <= text.Length {
+            var lineEnd = text.IndexOf('\n', lineStart)
+            if lineEnd < 0 {
+                lineEnd = text.Length
+            }
+            let contentStart = GetContentStart(text, lineStart, lineEnd)
+            let contentEnd = if lineEnd > contentStart && text[lineEnd - 1] == '\r' {
+                lineEnd - 1
+            } else {
+                lineEnd
+            }
+            if contentStart < contentEnd {
+                let firstContent = SkipWhitespace(text, contentStart, contentEnd)
+                let markerLength = GetFenceMarkerLength(text, firstContent, contentEnd)
+                if markerLength >= 3 {
+                    let markerCharacter = text[firstContent]
+                    if fenceCharacter == '\0' {
+                        fenceCharacter = markerCharacter
+                        fenceLength = markerLength
+                    } else
+                    if markerCharacter == fenceCharacter && markerLength >= fenceLength {
+                        fenceCharacter = '\0'
+                        fenceLength = 0
+                    }
+                    Add(builder, trivia, firstContent, markerLength, DocumentationMarkdownKind.Code)
+                } else
+                if fenceCharacter != '\0' {
+                    Add(builder, trivia, contentStart, contentEnd - contentStart, DocumentationMarkdownKind.Code)
+                } else {
+                    ClassifyLine(builder, trivia, text, contentStart, contentEnd)
+                }
+            }
+            if lineEnd == text.Length {
+                break
+            }
+            lineStart = lineEnd + 1
+        }
+        return builder.OrderBy(func(classification) => classification.Span.Start).ToImmutableArray()
+    }
+
+    private static func ClassifyLine(builder: ImmutableArray<DocumentationMarkdownClassification>.Builder, trivia: SyntaxTrivia, text: string, contentStart: int, contentEnd: int) {
+        let firstContent = SkipWhitespace(text, contentStart, contentEnd)
+        ClassifyHeading(builder, trivia, text, firstContent, contentEnd)
+        ClassifyTag(builder, trivia, text, firstContent, contentEnd)
+        let occupied = List<(Start: int, End: int)>()
+        ClassifyLinks(builder, occupied, trivia, text, contentStart, contentEnd)
+        ClassifyCodeSpans(builder, occupied, trivia, text, contentStart, contentEnd)
+    }
+
+    private static func ClassifyHeading(builder: ImmutableArray<DocumentationMarkdownClassification>.Builder, trivia: SyntaxTrivia, text: string, start: int, end: int) {
+        var index = start
+        while index < end && text[index] == '#' {
+            index += 1
+        }
+        let length = index - start
+        if length is >= 1 and <= 6 && index < end && char.IsWhiteSpace(text[index]) {
+            Add(builder, trivia, start, length, DocumentationMarkdownKind.Heading)
+        }
+    }
+
+    private static func ClassifyTag(builder: ImmutableArray<DocumentationMarkdownClassification>.Builder, trivia: SyntaxTrivia, text: string, start: int, end: int) {
+        if start >= end || text[start] != '@' || start + 1 >= end || !char.IsLetter(text[start + 1]) {
+            return
+        }
+        var index = start + 2
+        while index < end && char.IsLetterOrDigit(text[index]) {
+            index += 1
+        }
+        Add(builder, trivia, start, index - start, DocumentationMarkdownKind.Tag)
+    }
+
+    private static func ClassifyCodeSpans(builder: ImmutableArray<DocumentationMarkdownClassification>.Builder, occupied: List<(Start: int, End: int)>, trivia: SyntaxTrivia, text: string, start: int, end: int) {
+        var index = start
+        while index < end {
+            if text[index] != '`' {
+                index += 1
+                continue
+            }
+            let delimiterLength = CountRun(text, index, end, '`')
+            let closing = FindRun(text, index + delimiterLength, end, '`', delimiterLength)
+            if closing < 0 {
+                index += delimiterLength
+                continue
+            }
+            let spanEnd = closing + delimiterLength
+            if !occupied.Any(func(span) => index < span.End && spanEnd > span.Start) {
+                Add(builder, trivia, index, spanEnd - index, DocumentationMarkdownKind.Code)
+                occupied.Add((index, spanEnd))
+            }
+            index = spanEnd
+        }
+    }
+
+    private static func ClassifyLinks(builder: ImmutableArray<DocumentationMarkdownClassification>.Builder, occupied: List<(Start: int, End: int)>, trivia: SyntaxTrivia, text: string, start: int, end: int) {
+        var index = start
+        while index < end {
+            let openBracket = FindLinkStart(text, index, end)
+            if openBracket < 0 {
+                return
+            }
+            let closeBracket = text.IndexOf(']', openBracket + 1, end - openBracket - 1)
+            if closeBracket < 0 || closeBracket + 1 >= end || text[closeBracket + 1] != '(' {
+                index = openBracket + 1
+                continue
+            }
+            let closeParenthesis = text.IndexOf(')', closeBracket + 2, end - closeBracket - 2)
+            if closeParenthesis < 0 {
+                return
+            }
+            let spanEnd = closeParenthesis + 1
+            if !occupied.Any(func(span) => openBracket < span.End && spanEnd > span.Start) {
+                Add(builder, trivia, openBracket, spanEnd - openBracket, DocumentationMarkdownKind.Link)
+                occupied.Add((openBracket, spanEnd))
+            }
+            index = spanEnd
+        }
+    }
+
+    private static func FindLinkStart(text: string, start: int, end: int) -> int {
+        var index = start
+        while index < end {
+            if text[index] == '[' {
+                return index
+            }
+            if text[index] == '`' {
+                let delimiterLength = CountRun(text, index, end, '`')
+                let closing = FindRun(text, index + delimiterLength, end, '`', delimiterLength)
+                index = if closing < 0 {
+                    index + delimiterLength
+                } else {
+                    closing + delimiterLength
+                }
+            } else {
+                index += 1
+            }
+        }
+        return -1
+    }
+
+    private static func GetContentStart(text: string, lineStart: int, lineEnd: int) -> int {
+        var index = SkipWhitespace(text, lineStart, lineEnd)
+        if index + 2 < lineEnd && text.AsSpan(index, 3).SequenceEqual("///") {
+            index += 3
+        }
+        if index < lineEnd && text[index] == ' ' {
+            index += 1
+        }
+        return index
+    }
+
+    private static func SkipWhitespace(text: string, start: int, end: int) -> int {
+        var index = start
+        while index < end && text[index] is ' ' or '\t' {
+            index += 1
+        }
+        return index
+    }
+
+    private static func GetFenceMarkerLength(text: string, start: int, end: int) -> int {
+        if start >= end || text[start] is not ('`' or '~') {
+            return 0
+        }
+        return CountRun(text, start, end, text[start])
+    }
+
+    private static func CountRun(text: string, start: int, end: int, character: char) -> int {
+        var index = start
+        while index < end && text[index] == character {
+            index += 1
+        }
+        return index - start
+    }
+
+    private static func FindRun(text: string, start: int, end: int, character: char, requiredLength: int) -> int {
+        var index = start
+        while index < end {
+            if text[index] != character {
+                index += 1
+                continue
+            }
+            let length = CountRun(text, index, end, character)
+            if length == requiredLength {
+                return index
+            }
+            index += length
+        }
+        return -1
+    }
+
+    private static func Add(builder: ImmutableArray<DocumentationMarkdownClassification>.Builder, trivia: SyntaxTrivia, relativeStart: int, length: int, kind: DocumentationMarkdownKind) {
+        if length > 0 {
+            builder.Add(DocumentationMarkdownClassification(TextSpan(trivia.Span.Start + relativeStart, length), kind))
+        }
+    }
+}

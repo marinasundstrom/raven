@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Documentation code/link precedence (2026-11-14)
+
+Two shared regressions found link classifications inside complete one- and two-
+backtick inline code spans. The link scanner now skips matched code spans before
+looking for a link opening, in both C# and Raven. Existing code-formatted link
+labels remain links, and unmatched backticks do not suppress later links. Ten
+shared cases pass against both implementations; the language server consumes the
+corrected spans through its existing semantic-token mapping.
+
 ## Nullable-reference conversion operator discovery (2026-11-14)
 
 Porting documentation extractors exposed RAV1503 for `(string?)attribute` where

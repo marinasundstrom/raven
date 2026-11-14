@@ -31,3 +31,17 @@ trivia tests also run against the selected syntax implementation. Semantic symbo
 attachment and display-formatting tests remain C# tests until those dependent
 components are ported. This work does not generate RavenDoc output or qualify
 native neoCLR execution; the values and parsing rules are target-independent.
+
+## Markdown source classification
+
+DocumentationMarkdownClassifier and its enum/readonly record result now have
+parallel C# and Raven implementations. Results use absolute source spans, sorted
+without overlap. Fence state suppresses tag/link interpretation inside code.
+Inline code that encloses link-like text is classified as code; a link whose label
+contains backticks remains a link. Unmatched code delimiters do not hide later
+links. These results feed the language server's existing documentation semantic
+token kinds; no client protocol or TextMate grammar change is required.
+
+Shared tests exercise LF/CRLF offsets, mismatched fence characters, ordinary trivia,
+incomplete constructs, code/link precedence and classification value semantics.
+They execute on modern .NET, without RavenDoc generation or native neoCLR hosting.

@@ -314,5 +314,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Documentation/MarkdownSidecarContractTests.cs" Link="MarkdownSidecarContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Documentation/DocumentationProviderCacheContractTests.cs" Link="DocumentationProviderCacheContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Documentation/DocumentationStructureContractTests.cs" Link="DocumentationStructureContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Documentation/DocumentationMarkdownClassifierTests.cs" Link="DocumentationMarkdownClassifierTests.cs" />
   </ItemGroup>
 </Project>
