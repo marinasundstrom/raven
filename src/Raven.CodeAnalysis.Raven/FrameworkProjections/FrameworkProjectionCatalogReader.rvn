@@ -1,0 +1,46 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.IO.*
+import System.Linq.*
+import System.Collections.Immutable.*
+import System.Text.Json.*
+
+internal static class FrameworkProjectionCatalogReader {
+    internal static func Read(stream: Stream) -> ImmutableArray<FrameworkProjectionDescriptor> {
+        let catalog = JsonSerializer.Deserialize<FrameworkProjectionCatalogFile>(
+            stream, JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+        let projections: FrameworkProjectionCatalogEntry[] = catalog?.Projections else {
+            return ImmutableArray<FrameworkProjectionDescriptor>.Empty
+        }
+        return projections
+            .Where(entry => !string.IsNullOrWhiteSpace(entry.Id))
+            .GroupBy(entry => entry.Id, StringComparer.Ordinal)
+            .Where(group => group.Count() == 1)
+            .Select(group => group.Single())
+            .Select(entry => FrameworkProjectionDescriptor(
+                entry.Id,
+                entry.ReceiverType,
+                GetMemberName(entry.Source),
+                entry.Source,
+                entry.ProjectedContainer,
+                entry.ProjectedSignature,
+                entry.Lowering,
+                entry.Exceptions?.ToImmutableArray() ?? ImmutableArray<FrameworkProjectionException>.Empty))
+            .ToImmutableArray()
+    }
+
+    private static func GetMemberName(source: string) -> string {
+        let openParen = source.IndexOf('(', StringComparison.Ordinal)
+        let lastDot = if openParen < 0 {
+            source.LastIndexOf(".", StringComparison.Ordinal)
+        } else {
+            source.LastIndexOf('.', openParen)
+        }
+        return if lastDot < 0 || openParen <= lastDot {
+            string.Empty
+        } else {
+            source[(lastDot + 1)..openParen]
+        }
+    }
+}

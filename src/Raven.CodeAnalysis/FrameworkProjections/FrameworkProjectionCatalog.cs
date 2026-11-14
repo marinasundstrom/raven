@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using System.Reflection;
-using System.Text.Json;
 
 using Raven.CodeAnalysis.Symbols;
 
@@ -226,75 +225,6 @@ internal static class FrameworkProjectionCatalog
         if (stream is null)
             return ImmutableArray<FrameworkProjectionDescriptor>.Empty;
 
-        var catalog = JsonSerializer.Deserialize<FrameworkProjectionCatalogFile>(
-            stream,
-            new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-        if (catalog?.Projections is null)
-            return ImmutableArray<FrameworkProjectionDescriptor>.Empty;
-
-        return catalog.Projections
-            .Where(static entry => !string.IsNullOrWhiteSpace(entry.Id))
-            .GroupBy(static entry => entry.Id, StringComparer.Ordinal)
-            .Where(static group => group.Count() == 1)
-            .Select(static group => group.Single())
-            .Select(static entry => new FrameworkProjectionDescriptor(
-                entry.Id,
-                entry.ReceiverType,
-                GetMemberName(entry.Source),
-                entry.Source,
-                entry.ProjectedContainer,
-                entry.ProjectedSignature,
-                entry.Lowering,
-                entry.Exceptions?.ToImmutableArray() ?? ImmutableArray<FrameworkProjectionException>.Empty))
-            .ToImmutableArray();
+        return FrameworkProjectionCatalogReader.Read(stream);
     }
-
-    private static string GetMemberName(string source)
-    {
-        var openParen = source.IndexOf('(', StringComparison.Ordinal);
-        var lastDot = openParen < 0
-            ? source.LastIndexOf(".", StringComparison.Ordinal)
-            : source.LastIndexOf('.', openParen);
-        return lastDot < 0 || openParen <= lastDot
-            ? string.Empty
-            : source[(lastDot + 1)..openParen];
-    }
-}
-
-internal readonly record struct FrameworkProjectionResolution(
-    ImmutableArray<MethodSymbol> Methods,
-    ImmutableArray<FrameworkProjectionFailure> Failures)
-{
-    public static FrameworkProjectionResolution Empty { get; } = new([], []);
-}
-
-internal readonly record struct FrameworkProjectionFailure(string ProjectionId, string Reason);
-
-internal sealed record FrameworkProjectionDescriptor(
-    string Id,
-    string ReceiverType,
-    string MemberName,
-    string SourceSignature,
-    string ProjectedContainer,
-    string ProjectedSignature,
-    string Lowering,
-    ImmutableArray<FrameworkProjectionException> Exceptions);
-
-internal sealed record FrameworkProjectionException(string Type, string? Case, string? Behavior);
-
-internal sealed class FrameworkProjectionCatalogFile
-{
-    public int Version { get; init; }
-    public FrameworkProjectionCatalogEntry[]? Projections { get; init; }
-}
-
-internal sealed class FrameworkProjectionCatalogEntry
-{
-    public string Id { get; init; } = string.Empty;
-    public string ReceiverType { get; init; } = string.Empty;
-    public string Source { get; init; } = string.Empty;
-    public string ProjectedContainer { get; init; } = string.Empty;
-    public string ProjectedSignature { get; init; } = string.Empty;
-    public string Lowering { get; init; } = string.Empty;
-    public FrameworkProjectionException[]? Exceptions { get; init; }
 }

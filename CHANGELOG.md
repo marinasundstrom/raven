@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port framework projection catalog reading and data models to Raven, preserving
+  JSON deserialization, duplicate-ID filtering, record semantics and caller-owned
+  stream lifetime with shared C# tests against both implementations.
+
 - Port extension-receiver lookup and projected method symbols to Raven, sharing
   method classification with existing C# extension properties and verifying
   provider precedence, generic receiver mapping and projection metadata.

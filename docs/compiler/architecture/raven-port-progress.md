@@ -11,6 +11,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Framework projection catalog reader and models
+
+Extract and port FrameworkProjectionCatalogReader and its data models. The C#
+catalog still owns its lazy embedded resource and now delegates reading to the
+shared boundary. Keep source-signature name extraction, ordinal duplicate-ID
+filtering, JSON defaults and exception data intact. Reference/value record
+categories are preserved; the serializer input classes retain their existing
+init-only construction surface.
+
+Validation: the 32-case catalog integration baseline passed. Both net10.0/net11.0
+core builds, all 3,479 C# parity tests, 14 shared contracts against emitted Raven
+and 46 focused/adjacent catalog tests pass. These include actual .NET JSON
+reflection over Raven classes/records, C# record-copy interoperability and stream
+ownership. No syntax or target-policy change was introduced.
+
+Next: port reflected signature identity and catalog resolution while retaining
+resource loading and compiler-host integration as explicit responsibilities.
+Full compiler/bootstrap completion remains unproven.
+
 ## Extension-receiver lookup and projected methods
 
 Port all GetExtensionReceiverType overloads and their ProjectedMethodSymbol

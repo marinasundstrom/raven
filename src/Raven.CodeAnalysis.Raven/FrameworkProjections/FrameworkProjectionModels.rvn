@@ -1,0 +1,47 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+
+internal readonly record struct FrameworkProjectionResolution(
+    val Methods: ImmutableArray<MethodSymbol>,
+    val Failures: ImmutableArray<FrameworkProjectionFailure>
+) {
+    static val Empty: FrameworkProjectionResolution { get; } = FrameworkProjectionResolution([], [])
+}
+
+internal readonly record struct FrameworkProjectionFailure(val ProjectionId: string, val Reason: string)
+
+internal record class FrameworkProjectionDescriptor(
+    val Id: string,
+    val ReceiverType: string,
+    val MemberName: string,
+    val SourceSignature: string,
+    val ProjectedContainer: string,
+    val ProjectedSignature: string,
+    val Lowering: string,
+    val Exceptions: ImmutableArray<FrameworkProjectionException>
+)
+
+internal record class FrameworkProjectionException(val Type: string, val Case: string?, val Behavior: string?)
+
+internal class FrameworkProjectionCatalogFile {
+    val Version: int { get; init; }
+
+    val Projections: FrameworkProjectionCatalogEntry[]? { get; init; }
+}
+
+internal class FrameworkProjectionCatalogEntry {
+    val Id: string { get; init; } = string.Empty
+
+    val ReceiverType: string { get; init; } = string.Empty
+
+    val Source: string { get; init; } = string.Empty
+
+    val ProjectedContainer: string { get; init; } = string.Empty
+
+    val ProjectedSignature: string { get; init; } = string.Empty
+
+    val Lowering: string { get; init; } = string.Empty
+
+    val Exceptions: FrameworkProjectionException[]? { get; init; }
+}

@@ -1,5 +1,24 @@
 # Runtime Contracts
 
+## Framework projection catalog reader (2026-11-14)
+
+FrameworkProjectionCatalogReader consumes a caller-owned Stream and returns
+immutable descriptors. Matching C#/Raven implementations preserve case-insensitive
+JSON property matching, exclusion of blank IDs and all duplicate ordinal IDs,
+input order for remaining entries, source member-name extraction and empty
+exception arrays when absent. Malformed JSON retains System.Text.Json exceptions;
+reading does not dispose the stream. The existing version/descriptor acceptance
+policy is unchanged.
+
+Resolution/failure models remain record structs; descriptors and exception
+mappings remain reference records. JSON input objects retain init-only properties
+and their existing default values. Shared tests execute deserialization into the
+emitted Raven types, record equality/hash behavior and C# with-expressions over
+a Raven record. Embedded resource ownership, reflection-based signature matching
+and catalog resolution remain in the C# host and are subsequent port dependencies.
+This is a .NET-hosted port, not native neoCLR JSON/runtime support.
+
+
 ## Extension-receiver lookup and projections (2026-11-14)
 
 Matching C#/Raven lookup preserves provider ownership. Method receivers first
