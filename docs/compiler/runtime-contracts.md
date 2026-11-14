@@ -2,6 +2,12 @@
 
 ## Async return service boundary (2026-11-14)
 
+CallbackInferenceServices combines these async services with existing inference
+conversion/special-type services for selected-callback inference. Callable target
+selection remains in the resolver. The shared helper preserves exact parameter
+bounds and async result normalization, including structural callable return shapes;
+this adds no runtime capability or backend encoding.
+
 AsyncReturnTypeServices supplies canonical special types, the error type, metadata
 lookup and the selected RuntimeIterationContract to the shared async-return
 utilities. Compilation retains ownership of those values. ReturnTypeCollector

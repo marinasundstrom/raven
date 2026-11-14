@@ -1,0 +1,117 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class LambdaTypeInference {
+    internal static func TryInfer(compilation: CallbackInferenceServices, invoke: MethodSymbol, lambda: BoundFunctionExpression, substitutions: TypeInferenceBounds, inferenceMethod: MethodSymbol?) -> bool {
+        let lambdaParameters = lambda.Parameters.ToImmutableArray()
+        if invoke.Parameters.Length != lambdaParameters.Length {
+            return false
+        }
+        for i in 0..invoke.Parameters.Length {
+            let parameter = invoke.Parameters[i]
+            let lambdaParameter = lambdaParameters[i]
+            let lambdaParameterType = lambdaParameter.Type
+            if lambdaParameterType is null || lambdaParameterType.TypeKind == TypeKind.Error {
+                continue
+            }
+            if lambdaParameterType is TypeParameterSymbol {
+                continue
+            }
+            if !TypeInferenceMatcher.TryInferFromTypes(compilation, parameter.Type, lambdaParameterType, substitutions, inferenceMethod, TypeInferenceBounds.BoundKind.Exact) {
+                return false
+            }
+        }
+        var lambdaReturnType = lambda.ReturnType
+        var collectedAsyncReturn: TypeSymbol? = null
+
+        func ContainsTypeParameter(type: TypeSymbol) -> bool {
+            match type {
+                TypeParameterSymbol => {
+                    return true
+                }
+                ArrayTypeSymbol array => {
+                    return ContainsTypeParameter(array.ElementType)
+                }
+                RefTypeSymbol refType => {
+                    return ContainsTypeParameter(refType.ElementType)
+                }
+                NullableTypeSymbol nullable => {
+                    return ContainsTypeParameter(nullable.UnderlyingType)
+                }
+                FunctionReturnTypeSymbol projection => {
+                    return ContainsTypeParameter(projection.FunctionType)
+                }
+                StructuralFunctionTypeSymbol function => {
+                    return ContainsTypeParameter(function.ReturnType) || function.ParameterTypes.Any(ContainsTypeParameter)
+                }
+                TupleTypeSymbol tuple => {
+                    return tuple.TupleElements.Any(func(e) => ContainsTypeParameter(e.Type))
+                }
+                NamedTypeSymbol named => {
+                    let typeArguments = TypeSubstitution.GetShallowTypeArguments(named)
+                    return !typeArguments.IsDefaultOrEmpty && typeArguments.Any(ContainsTypeParameter)
+                }
+                _ => {
+                    return false
+                }
+            }
+        }
+
+        if lambda.Symbol is LambdaSymbol { IsAsync: true } {
+            collectedAsyncReturn = ReturnTypeCollector.InferAsync(compilation, lambda.Body)
+
+            // Prefer the already computed async return over re-inferring from the raw body
+            // so we keep task-shaped inference (including nullable/Task<Unit> normalization)
+            // when replaying the lambda for generic inference.
+            if lambdaReturnType is { TypeKind: not TypeKind.Error } {
+                lambdaReturnType = AsyncReturnTypeUtilities.InferAsyncReturnType(compilation, lambdaReturnType)
+            } else {
+                lambdaReturnType = AsyncReturnTypeUtilities.InferAsyncReturnType(compilation, lambda.Body)
+            }
+
+            // If the async return still contains type parameters (e.g., Task<T>), fall back to
+            // inferring the async return directly from the body so overload resolution can learn
+            // about concrete return values such as `int` from `return 42` in a block-bodied async
+            // lambda.
+            if lambdaReturnType is { TypeKind: not TypeKind.Error } withTypeParams && ContainsTypeParameter(withTypeParams) {
+                let inferredFromBody = collectedAsyncReturn ?? AsyncReturnTypeUtilities.InferAsyncReturnType(compilation, lambda.Body)
+                if inferredFromBody is { TypeKind: not TypeKind.Error } {
+                    lambdaReturnType = inferredFromBody
+                }
+            }
+        }
+        if (lambdaReturnType is null || lambdaReturnType.TypeKind == TypeKind.Error) && lambda.Body.Type is { TypeKind: not TypeKind.Error } bodyType {
+            lambdaReturnType = bodyType
+        } else if lambdaReturnType is TypeParameterSymbol && lambda.Body.Type is { TypeKind: not TypeKind.Error } inferredBodyType {
+            lambdaReturnType = inferredBodyType
+        }
+        if let { TypeKind: not TypeKind.Error } collectedReturn = collectedAsyncReturn {
+            if lambdaReturnType is null || lambdaReturnType.TypeKind == TypeKind.Error || ContainsTypeParameter(lambdaReturnType) {
+                lambdaReturnType = collectedReturn
+            }
+        }
+        if lambdaReturnType is not null && lambdaReturnType.TypeKind != TypeKind.Error {
+            if lambda.Symbol is LambdaSymbol { IsAsync: true } {
+                var lambdaResult = AsyncReturnTypeUtilities.ExtractAsyncResultType(compilation, lambdaReturnType) ?? lambdaReturnType
+                let expectedResult = AsyncReturnTypeUtilities.ExtractAsyncResultType(compilation, invoke.ReturnType) ?? invoke.ReturnType
+                if lambdaResult is TypeParameterSymbol && collectedAsyncReturn is { TypeKind: not TypeKind.Error } collectedResultReturn {
+                    let collectedAsyncResult = AsyncReturnTypeUtilities.ExtractAsyncResultType(compilation, collectedResultReturn) ?? collectedResultReturn
+                    if collectedAsyncResult is { TypeKind: not TypeKind.Error } {
+                        lambdaResult = collectedAsyncResult
+                    }
+                }
+                if !TypeInferenceMatcher.TryInferFromTypes(compilation, expectedResult, lambdaResult, substitutions, inferenceMethod) {
+                    return false
+                }
+            } else {
+                if !TypeInferenceMatcher.TryInferFromTypes(compilation, invoke.ReturnType, lambdaReturnType, substitutions, inferenceMethod) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+}

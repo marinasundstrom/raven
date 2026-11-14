@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port selected-callback type inference to Raven, retaining exact parameter
+  evidence, async result normalization and provisional-return fallback.
+
 - Port async-return utilities and bound-body return collection to Raven behind
   shared symbol services, preserving task shapes and runtime generator capability checks.
 

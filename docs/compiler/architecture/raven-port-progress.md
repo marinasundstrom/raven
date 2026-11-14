@@ -11,6 +11,36 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Selected-callback type inference
+
+Extract and port LambdaTypeInference after the async-return dependencies. The
+resolver still selects the callable target and its Invoke method; the helper
+compares that signature with the bound callback. CallbackInferenceServices
+combines the existing type-matching and async-return contracts without adding
+policy, binder state or target switches.
+
+Both sources retain parameter-count/shape rejection, exact input bounds, ignored
+error/generic input hints, body fallback for unresolved return hints, async-only
+task result extraction and preservation of concrete async signatures. Recursive
+return-shape inspection covers arrays, ref/nullable wrappers, dependent function
+results, structural functions, tuples and named generics. Final method fixing
+remains responsible for detecting incomplete or conflicting bounds.
+
+Shared C# tests run against the emitted Raven helper together with the already
+ported matcher, bounds, inference type utilities, return collector and structural
+function symbol. Evidence is under `artifacts/compiler-port/lambda-inference`,
+using the completed `e342f5fec` Raven symbol/bound-tree dependency assembly. Native
+structural-shape contracts execute on .NET; they do not establish native neoCLR
+runtime behavior. No shared language rule or target default changes.
+
+Validation: the 77-case baseline passes; both compiler frameworks build; all
+3,128 C# parity cases, all 20 shared contracts against the emitted Raven helper,
+and all 119 adjacent callback/overload/structural-function cases pass. Touched
+C# files pass the required whitespace formatter. Raven retains the established
+`match`, immutable-local and multiline formatting conventions, with `if let` for
+a standalone conditional capture and compound pattern tests where they keep
+return-hint precedence clear.
+
 ## Async return utilities and bound-body collection
 
 Port AsyncReturnTypeUtilities and ReturnTypeCollector together. The existing
