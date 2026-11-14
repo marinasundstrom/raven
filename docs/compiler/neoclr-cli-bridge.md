@@ -19273,6 +19273,11 @@ constant values using its resolved enum type and underlying storage, replacing
 this Cecil lookup. The regression validates normal and retargeted modern .NET
 emission and execution only; native neoCLR execution is not established.
 
+The reference resolver has a direct Raven source port with shared .NET component
+tests for the same identity and ownership behavior. This changes neither the
+bridge encoding nor native semantics. It remains a CLI final-writer dependency,
+not a proposed native runtime assembly loader.
+
 ## Nullable types in imported CLI member signatures — port stabilization
 
 The shared semantic intent is to preserve the nullable parameter or result type

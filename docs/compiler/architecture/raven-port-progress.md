@@ -11,6 +11,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reference-assembly resolution for final PE writing
+
+Port CompilationReferenceAssemblyResolver directly, preserving full assembly
+identity lookup, case-insensitive matching, first-reference precedence for duplicate
+identities, separate versions, per-resolver definition ownership and inherited
+Cecil fallback search. Read the requested FullName once within each call in both
+sources; do not extend cache lifetime or claim a measured speedup. A failed read
+still leaves no successful cache entry, so restoring the input permits retry.
+No compiler gap was exposed by this translation.
+
+Validation: both existing external-enum default emission/runtime baseline cases
+pass; all eight final focused C# cases pass; all 4,303 C# parity cases pass; and
+all six new shared C# resolver contracts pass against the emitted Raven component.
+The two C# core frameworks build, exact C# whitespace formatting completes, and
+git diff --check is clean. The component uses actual Cecil definitions and the
+ported metadata-reference API. Evidence: artifacts/compiler-port/assembly-resolver
+and /tmp/raven-assembly-resolver-*.log. The end-to-end emission tests still execute
+the C# compiler; full Raven emission is not claimed. No generator inputs or
+language rules changed and no RavenDoc ran. Validation targets modern .NET only.
+
+Next: RuntimeUnitProjection, then the remaining final PE normalizer dependencies.
+The ff96759d4 integration remains active against its immutable earlier snapshot.
+
 ## Target composition and configuration diagnostics
 
 Port the complete CompilationTarget implementation and its new internal

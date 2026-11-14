@@ -1,0 +1,115 @@
+using Mono.Cecil;
+
+using Raven.CodeAnalysis.CodeGen;
+
+namespace Raven.CodeAnalysis.Tests.CodeGen;
+
+[Trait("Target", "DotNet")]
+public sealed class CompilationReferenceAssemblyResolverContractTests
+{
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ExplicitReferenceUsesIdentityRatherThanFileNameAndReusesDefinition(bool imageBacked)
+    {
+        WithDirectory(directory =>
+        {
+            var path = Path.Combine(directory, "payload.bin");
+            var bytes = AssemblyImage("ExternalDefaults", new Version(1, 0, 0, 0), "First");
+            var reference = imageBacked ? MetadataReference.CreateFromImage(bytes, path) : WriteReference(bytes, path);
+            using var resolver = new CompilationReferenceAssemblyResolver([reference]);
+            var identity = new AssemblyNameReference("ExternalDefaults", new Version(1, 0, 0, 0));
+            var result = resolver.Resolve(identity, new ReaderParameters());
+            Assert.Equal("ExternalDefaults", result.Name.Name);
+            Assert.Contains(result.MainModule.Types, type => type.Name == "First");
+            Assert.Same(result, resolver.Resolve(identity));
+            Assert.Same(result, resolver.Resolve(new AssemblyNameReference("externaldefaults", new Version(1, 0, 0, 0)), new ReaderParameters()));
+            Assert.Same(resolver, result.MainModule.AssemblyResolver);
+        });
+    }
+
+    [Fact]
+    public void DuplicateIdentitiesKeepFirstSuppliedReference()
+    {
+        WithDirectory(directory =>
+        {
+            var first = WriteReference(AssemblyImage("Duplicate", new Version(1, 0, 0, 0), "First"), Path.Combine(directory, "first.bin"));
+            var second = WriteReference(AssemblyImage("Duplicate", new Version(1, 0, 0, 0), "Second"), Path.Combine(directory, "second.bin"));
+            using var resolver = new CompilationReferenceAssemblyResolver([first, second]);
+            var result = resolver.Resolve(new AssemblyNameReference("Duplicate", new Version(1, 0, 0, 0)));
+            Assert.Contains(result.MainModule.Types, type => type.Name == "First");
+            Assert.DoesNotContain(result.MainModule.Types, type => type.Name == "Second");
+        });
+    }
+
+    [Fact]
+    public void VersionsResolveIndependentlyAndResolversDoNotShareDefinitions()
+    {
+        WithDirectory(directory =>
+        {
+            var first = WriteReference(AssemblyImage("Versioned", new Version(1, 0, 0, 0), "First"), Path.Combine(directory, "v1.bin"));
+            var second = WriteReference(AssemblyImage("Versioned", new Version(2, 0, 0, 0), "Second"), Path.Combine(directory, "v2.bin"));
+            using var resolver = new CompilationReferenceAssemblyResolver([first, second]);
+            using var other = new CompilationReferenceAssemblyResolver([first]);
+            var v1 = resolver.Resolve(new AssemblyNameReference("Versioned", new Version(1, 0, 0, 0)));
+            var v2 = resolver.Resolve(new AssemblyNameReference("Versioned", new Version(2, 0, 0, 0)));
+            Assert.Equal(new Version(1, 0, 0, 0), v1.Name.Version);
+            Assert.Equal(new Version(2, 0, 0, 0), v2.Name.Version);
+            Assert.NotSame(v1, v2);
+            Assert.NotSame(v1, other.Resolve(new AssemblyNameReference("Versioned", new Version(1, 0, 0, 0))));
+        });
+    }
+
+    [Fact]
+    public void UnmappedIdentityUsesInheritedSearchDirectories()
+    {
+        WithDirectory(directory =>
+        {
+            WriteReference(AssemblyImage("Fallback", new Version(1, 0, 0, 0), "Found"), Path.Combine(directory, "Fallback.dll"));
+            using var resolver = new CompilationReferenceAssemblyResolver([]);
+            resolver.AddSearchDirectory(directory);
+            var result = resolver.Resolve(new AssemblyNameReference("Fallback", new Version(1, 0, 0, 0)));
+            Assert.Contains(result.MainModule.Types, type => type.Name == "Found");
+        });
+    }
+
+    [Fact]
+    public void FailedReferenceReadDoesNotPublishSuccessfulResolution()
+    {
+        WithDirectory(directory =>
+        {
+            var path = Path.Combine(directory, "payload.bin");
+            var bytes = AssemblyImage("Retry", new Version(1, 0, 0, 0), "Restored");
+            var reference = WriteReference(bytes, path);
+            using var resolver = new CompilationReferenceAssemblyResolver([reference]);
+            File.Delete(path);
+            var identity = new AssemblyNameReference("Retry", new Version(1, 0, 0, 0));
+            Assert.Throws<FileNotFoundException>(() => resolver.Resolve(identity));
+            File.WriteAllBytes(path, bytes);
+            Assert.Contains(resolver.Resolve(identity).MainModule.Types, type => type.Name == "Restored");
+        });
+    }
+
+    private static PortableExecutableReference WriteReference(byte[] image, string path)
+    {
+        File.WriteAllBytes(path, image);
+        return MetadataReference.CreateFromFile(path);
+    }
+
+    private static byte[] AssemblyImage(string name, Version version, string marker)
+    {
+        using var assembly = AssemblyDefinition.CreateAssembly(new AssemblyNameDefinition(name, version), name, ModuleKind.Dll);
+        assembly.MainModule.Types.Add(new TypeDefinition("Fixture", marker, TypeAttributes.Public | TypeAttributes.Class, assembly.MainModule.TypeSystem.Object));
+        using var image = new MemoryStream();
+        assembly.Write(image);
+        return image.ToArray();
+    }
+
+    private static void WithDirectory(Action<string> action)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "raven-assembly-resolver-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try { action(directory); }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+}

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port explicit-reference assembly resolution for final PE writing to Raven,
+  retaining identity matching, fallback and per-writer cache ownership. Reuse the
+  requested full identity within each resolution call in both implementations.
+
 - Port target composition and configuration diagnostics to Raven behind an internal
   per-compilation service contract. Preserve .NET defaults, neoCLR native-input
   restrictions, semantic-provider identity and metadata reuse ownership.

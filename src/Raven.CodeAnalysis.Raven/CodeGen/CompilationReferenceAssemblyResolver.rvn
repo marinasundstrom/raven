@@ -1,0 +1,40 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Reflection.*
+import Mono.Cecil.*
+
+// Cecil needs enum definitions when writing optional-parameter constants. Resolve
+// those definitions from explicit compilation references, including image-backed
+// references whose temporary file name differs from their assembly identity.
+internal class CompilationReferenceAssemblyResolver : DefaultAssemblyResolver {
+    private readonly field _paths: Dictionary<string, string> = Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+
+    private readonly field _resolved: Dictionary<string, AssemblyDefinition> = Dictionary<string, AssemblyDefinition>(StringComparer.OrdinalIgnoreCase)
+
+    init(references: IEnumerable<PortableExecutableReference>) {
+        for reference in references {
+            let identity = AssemblyName.GetAssemblyName(reference.FilePath)
+            _paths.TryAdd(identity.FullName, reference.FilePath)
+        }
+    }
+
+    override func Resolve(name: AssemblyNameReference, parameters: ReaderParameters) -> AssemblyDefinition {
+        let fullName = name.FullName
+        if _resolved.TryGetValue(fullName, out let resolved) {
+            return resolved
+        }
+        if !_paths.TryGetValue(fullName, out let path) {
+            return base.Resolve(name, parameters)
+        }
+        let assembly = AssemblyDefinition.ReadAssembly(path, ReaderParameters {
+            AssemblyResolver = self,
+            InMemory = true,
+            ReadingMode = ReadingMode.Deferred
+        })
+        RegisterAssembly(assembly)
+        _resolved.Add(fullName, assembly)
+        return assembly
+    }
+}

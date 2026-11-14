@@ -1537,6 +1537,15 @@ an external enum to a differently named file, inspect the consumer's optional
 parameter type and default, and invoke it with the parameter omitted on .NET 11.
 These checks do not establish .NET Framework, NanoFramework or native execution.
 
+The resolver is now also implemented in Raven with the same full-identity,
+case-insensitive lookup and per-resolver ownership. Duplicate supplied identities
+retain the first reference; different versions remain distinct. Unmapped identities
+use Cecil's inherited search policy, and failed reads do not publish cache entries.
+Both implementations read the requested full identity once per resolution call.
+Shared C# component tests cover file/image references, duplicate/version behavior,
+cache ownership, fallback and retry; the existing end-to-end enum-default tests
+remain C# compiler validation until the full emission pipeline is ported.
+
 ## Experimental enum declaration authoring (2026-09-19)
 
 neoCLR's BindingFlags source is now a normal Raven Flags enum. The target importer

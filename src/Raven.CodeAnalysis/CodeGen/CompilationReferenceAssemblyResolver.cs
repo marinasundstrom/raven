@@ -23,9 +23,10 @@ internal sealed class CompilationReferenceAssemblyResolver : DefaultAssemblyReso
 
     public override AssemblyDefinition Resolve(AssemblyNameReference name, ReaderParameters parameters)
     {
-        if (_resolved.TryGetValue(name.FullName, out var resolved))
+        var fullName = name.FullName;
+        if (_resolved.TryGetValue(fullName, out var resolved))
             return resolved;
-        if (!_paths.TryGetValue(name.FullName, out var path))
+        if (!_paths.TryGetValue(fullName, out var path))
             return base.Resolve(name, parameters);
 
         var assembly = AssemblyDefinition.ReadAssembly(path, new ReaderParameters
@@ -35,7 +36,7 @@ internal sealed class CompilationReferenceAssemblyResolver : DefaultAssemblyReso
             ReadingMode = ReadingMode.Deferred
         });
         RegisterAssembly(assembly);
-        _resolved.Add(name.FullName, assembly);
+        _resolved.Add(fullName, assembly);
         return assembly;
     }
 }
