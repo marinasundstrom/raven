@@ -145,13 +145,6 @@ internal sealed class PEUnionSymbol : PENamedTypeSymbol, UnionSymbol
         }
     }
 
-    internal bool TryGetDeclaredCaseType(string logicalCaseName, out UnionCaseTypeSymbol caseType)
-    {
-        caseType = DeclaredCaseTypes.FirstOrDefault(@case =>
-            string.Equals(@case.Name, logicalCaseName, StringComparison.Ordinal))!;
-        return caseType is not null;
-    }
-
     private ImmutableArray<UnionCaseTypeSymbol> GetDeclaredCaseTypesFromRavenMetadata()
     {
         var builder = ImmutableArray.CreateBuilder<(int Ordinal, UnionCaseTypeSymbol CaseType)>();

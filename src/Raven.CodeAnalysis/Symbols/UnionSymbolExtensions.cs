@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 
 namespace Raven.CodeAnalysis.Symbols;
@@ -7,9 +8,9 @@ internal static partial class UnionSymbolExtensions
     internal static bool TryFindUnionCaseType(
         this NamedTypeSymbol targetType,
         string caseName,
-        out NamedTypeSymbol caseType)
+        [NotNullWhen(true)] out NamedTypeSymbol? caseType)
     {
-        caseType = null!;
+        caseType = null;
 
         var normalizedType = targetType.UnwrapLiteralType() ?? targetType;
         normalizedType = normalizedType.GetNonNullableType();
@@ -40,24 +41,25 @@ internal static partial class UnionSymbolExtensions
     private static bool TryFindUnionCaseDefinition(
         UnionSymbol unionSymbol,
         string caseName,
-        out UnionCaseTypeSymbol caseType)
+        [NotNullWhen(true)] out UnionCaseTypeSymbol? caseType)
     {
-        if (unionSymbol is PEUnionSymbol peUnion &&
-            peUnion.TryGetDeclaredCaseType(caseName, out caseType))
-        {
+        caseType = unionSymbol.DeclaredCaseTypes.FirstOrDefault(@case =>
+            string.Equals(@case.Name, caseName, System.StringComparison.Ordinal));
+        if (caseType is not null)
             return true;
-        }
 
-        if (unionSymbol is NamedTypeSymbol unionNamed &&
-            TypeSubstitution.GetDefinitionForSubstitution(unionNamed) is PEUnionSymbol peUnionDefinition &&
-            peUnionDefinition.TryGetDeclaredCaseType(caseName, out caseType))
+        if (TypeSubstitution.GetDefinitionForSubstitution(unionSymbol) is UnionSymbol definition &&
+            !ReferenceEquals(definition, unionSymbol))
         {
-            return true;
+            caseType = definition.DeclaredCaseTypes.FirstOrDefault(@case =>
+                string.Equals(@case.Name, caseName, System.StringComparison.Ordinal));
+            if (caseType is not null)
+                return true;
         }
 
         caseType = unionSymbol.Variants
             .OfType<UnionCaseTypeSymbol>()
-            .FirstOrDefault(@case => string.Equals(@case.Name, caseName, System.StringComparison.Ordinal))!;
+            .FirstOrDefault(@case => string.Equals(@case.Name, caseName, System.StringComparison.Ordinal));
         return caseType is not null;
     }
 
@@ -123,7 +125,7 @@ internal static partial class UnionSymbolExtensions
     public static bool TryGetUnionCarrierConstructor(
         this NamedTypeSymbol unionType,
         TypeSymbol caseType,
-        out MethodSymbol constructor)
+        [NotNullWhen(true)] out MethodSymbol? constructor)
     {
         var caseDefinition = caseType.OriginalDefinition ?? caseType;
 
@@ -155,7 +157,7 @@ internal static partial class UnionSymbolExtensions
             }
         }
 
-        constructor = null!;
+        constructor = null;
         return false;
     }
 }

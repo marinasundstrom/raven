@@ -11,6 +11,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Union case lookup and projection
+
+Port UnionSymbolExtensions' case lookup, generic case argument projection and
+carrier-constructor selection. Shared logic now consumes the existing
+UnionSymbol.DeclaredCaseTypes contract, first on the carrier and then on its
+canonical definition, before falling back to variants. Remove the PE-specific
+lookup helper and concrete PE checks; metadata ownership remains in the symbol
+implementation. Preserve ordinal name matching, case/union normalization,
+parameter-name/declaration mapping and constructed carrier method rebinding.
+
+Two shared regressions failed before the fix: a non-PE union's declared case lost
+to its variant fallback, and a constructed carrier could not find a case declared
+on its non-PE definition. Both source implementations now honor the public union
+contract. Failed case/carrier outputs are explicitly nullable with NotNullWhen(true).
+Raven uses typed captures, match dispatch and length-based array allocation.
+
+Validation: 189-test union baseline and post-change suite, compiler build,
+3,555 C# parity tests, five contracts against emitted Raven, and 31 focused
+projection/discovery/imported-empty-case/generic-union tests. The component
+includes the already ported literal-unwrapping helper because the completed
+513d0c0ae dependency seed predates it. Evidence, including the two pre-fix failures,
+is under `artifacts/compiler-port/union-lookup`. Execution is on .NET 11; this
+shared lookup change does not claim native neoCLR execution or alter runtime
+union representation.
+
 ## Source and constructed macro declarations
 
 Port SourceMacroSymbol, SynthesizedMacroDefinitionTypeSymbol and

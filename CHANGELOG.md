@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port union case lookup and generic projection to Raven. Honor declared cases
+  and canonical-definition fallback through the shared union-symbol API rather
+  than PE-specific checks; annotate failed lookup outputs as nullable.
+
 - Port source and constructed macro declarations and their synthesized nominal
   owner to Raven, using existing declaration services and preserving parameter
   roles, invocation ordinals, attached targets and generated visitor dispatch.

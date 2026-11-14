@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Union declared-case lookup (2026-11-14)
+
+Two regression tests showed that declared-case precedence and canonical-definition
+fallback depended on concrete PEUnionSymbol identity. Use the existing public
+UnionSymbol.DeclaredCaseTypes contract for both paths before variant fallback,
+removing the redundant PE lookup helper. C# and Raven preserve ordinal matching
+and generic projection; failed lookup outputs now explicitly annotate null.
+Shared contracts plus imported and generic union execution validate the change.
+No language syntax or target runtime representation changes.
+
 ## Alias wrapper forwarding (2026-11-14)
 
 Four regression cases failed against the C# implementation before porting fixes:

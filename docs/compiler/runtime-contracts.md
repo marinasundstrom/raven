@@ -1,5 +1,17 @@
 # Runtime Contracts
 
+## Union case lookup ownership (2026-11-14)
+
+Union case lookup uses UnionSymbol.DeclaredCaseTypes on the carrier and canonical
+definition before consulting variants. It no longer requires a PEUnionSymbol to
+honor declared cases. Metadata loading remains owned by the supplying symbol;
+shared C#/Raven lookup owns normalization, ordinal matching, argument projection
+and carrier-constructor selection. TryFindUnionCaseType and
+TryGetUnionCarrierConstructor expose nullable failure outputs with NotNullWhen(true).
+This change benefits source and imported symbol implementations independently of
+target encoding. Tests execute on .NET, including imported/generic union cases;
+native runtime execution is not claimed.
+
 ## Macro declaration symbol services (2026-11-14)
 
 SourceMacroSymbol now accepts SourceDeclarationServices, matching its synthesized

@@ -1,0 +1,116 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Linq.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Runtime.CompilerServices.*
+import Raven.CodeAnalysis.*
+
+internal static partial class UnionSymbolExtensions {
+    [Extension]
+    internal static func TryFindUnionCaseType(targetType: NamedTypeSymbol, caseName: string, [NotNullWhen(true)] out caseType: NamedTypeSymbol?) -> bool {
+        caseType = null
+        var normalizedType = targetType.UnwrapLiteralType() ?? targetType
+        normalizedType = normalizedType.GetNonNullableType()
+        let namedType: NamedTypeSymbol = normalizedType else {
+            return false
+        }
+        let unionSymbol: UnionSymbol = namedType.TryGetUnion() ?? namedType.TryGetUnionCase()?.Union else {
+            return false
+        }
+        let unionCarrier: NamedTypeSymbol = if namedType.TryGetUnion() is not null {
+            namedType
+        } else {
+            unionSymbol
+        }
+        if !TryFindUnionCaseDefinition(unionSymbol, caseName, out let caseDefinition) || caseDefinition is not NamedTypeSymbol namedCaseDefinition {
+            return false
+        }
+        caseType = ProjectCaseTypeToUnionArguments(namedCaseDefinition, unionCarrier)
+        return true
+    }
+
+    private static func TryFindUnionCaseDefinition(unionSymbol: UnionSymbol, caseName: string, [NotNullWhen(true)] out caseType: UnionCaseTypeSymbol?) -> bool {
+        caseType = unionSymbol.DeclaredCaseTypes.FirstOrDefault(func(variant) => string.Equals(variant.Name, caseName, System.StringComparison.Ordinal))
+        if caseType is not null {
+            return true
+        }
+        if TypeSubstitution.GetDefinitionForSubstitution(unionSymbol) is UnionSymbol definition && !ReferenceEquals(definition, unionSymbol) {
+            caseType = definition.DeclaredCaseTypes.FirstOrDefault(func(variant) => string.Equals(variant.Name, caseName, System.StringComparison.Ordinal))
+            if caseType is not null {
+                return true
+            }
+        }
+        caseType = unionSymbol.Variants.OfType<UnionCaseTypeSymbol>().FirstOrDefault(func(variant) => string.Equals(variant.Name, caseName, System.StringComparison.Ordinal))
+        return caseType is not null
+    }
+
+    private static func ProjectCaseTypeToUnionArguments(caseType: NamedTypeSymbol, unionType: NamedTypeSymbol) -> NamedTypeSymbol {
+        if !caseType.IsGenericType || caseType.TypeParameters.IsDefaultOrEmpty {
+            return caseType
+        }
+        let unionDefinition = unionType.TryGetUnion() ?? unionType
+        let unionTypeParameters = unionDefinition.TypeParameters
+        let unionTypeArguments = unionType.TypeArguments
+        if unionTypeParameters.IsDefaultOrEmpty || unionTypeArguments.IsDefaultOrEmpty {
+            return caseType
+        }
+        let caseSymbol: UnionCaseTypeSymbol = caseType.TryGetUnionCase() else {
+            return caseType
+        }
+        let projectedArguments = TypeSymbol[](caseType.TypeParameters.Length)
+        var changed = false
+        for i in 0..caseType.TypeParameters.Length {
+            let parameter = caseType.TypeParameters[i]
+            if Raven.CodeAnalysis.UnionFacts.TryProjectCaseTypeParameterFromUnionArguments(caseSymbol, parameter, unionTypeParameters, unionTypeArguments, out let mapped) {
+                projectedArguments[i] = mapped
+                if !AreEquivalentGenericInstantiationArgument(mapped, parameter) {
+                    changed = true
+                }
+            } else {
+                projectedArguments[i] = parameter
+            }
+        }
+        return (if changed && caseType.Construct(projectedArguments) is NamedTypeSymbol projectedCase {
+            projectedCase
+        } else {
+            caseType
+        })
+    }
+
+    private static func AreEquivalentGenericInstantiationArgument(candidate: TypeSymbol, parameter: TypeSymbol) -> bool {
+        if SymbolEqualityComparer.Default.Equals(candidate, parameter) {
+            return true
+        }
+        if candidate is TypeParameterSymbol candidateParameter && parameter is TypeParameterSymbol expectedParameter {
+            return string.Equals(candidateParameter.Name, expectedParameter.Name, System.StringComparison.Ordinal)
+        }
+        return false
+    }
+
+    [Extension]
+    static func TryGetUnionCarrierConstructor(unionType: NamedTypeSymbol, caseType: TypeSymbol, [NotNullWhen(true)] out constructor: MethodSymbol?) -> bool {
+        let caseDefinition = caseType.OriginalDefinition ?? caseType
+        for candidate in unionType.Constructors {
+            if candidate.IsStatic || candidate.Parameters.Length != 1 {
+                continue
+            }
+            let parameterDefinition = candidate.Parameters[0].Type.OriginalDefinition ?? candidate.Parameters[0].Type
+            if parameterDefinition.MetadataIdentityEquals(caseDefinition) {
+                if let constructedUnion: ConstructedNamedTypeSymbol = unionType {
+                    let definition = match candidate {
+                        SubstitutedMethodSymbol substituted => substituted.OriginalDefinition ?? candidate
+                        ConstructedMethodSymbol constructed => constructed.Definition
+                        _ => candidate
+                    }
+                    constructor = SubstitutedMethodSymbol(definition, constructedUnion)
+                } else {
+                    constructor = candidate
+                }
+                return true
+            }
+        }
+        constructor = null
+        return false
+    }
+}
