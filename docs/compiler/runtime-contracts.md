@@ -1,5 +1,15 @@
 # Runtime Contracts
 
+## Native Self adapter services (2026-11-14)
+
+NativeSelfMethodSymbol and NativeSelfPropertySymbol now consume
+RuntimeSelfTypeServices directly in both source implementations. They preserve
+substitution capability gating, projected parameter metadata, accessor caches and
+visitor dispatch. Nullable containing-type ownership is annotated explicitly.
+Compilation still supplies target-selected services; the port does not enable
+native Self on the default .NET target. Adapter contracts run against C# and
+emitted Raven on .NET, with existing host-side Self integration tests.
+
 ## Intrinsic symbol services (2026-11-14)
 
 NullTypeSymbol and UnitTypeSymbol consume the internal IntrinsicTypeServices

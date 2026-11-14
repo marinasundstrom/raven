@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port native Self method/property adapters to Raven using the existing runtime
+  Self services contract, with shared tests for substitution, parameter metadata
+  and accessor caching. Preserve default .NET behavior and nullable ownership.
+
 - Port null and unit symbols to Raven behind an internal intrinsic-type service
   contract. Preserve .NET defaults, target-owned unit resolution, lazy lookup and
   symbol identity, with shared C# contracts for both implementations.

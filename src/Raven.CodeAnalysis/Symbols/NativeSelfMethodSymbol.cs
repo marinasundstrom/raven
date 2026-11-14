@@ -7,9 +7,9 @@ namespace Raven.CodeAnalysis.Symbols;
 
 internal sealed class NativeSelfMethodSymbol : SymbolBase, MethodSymbol
 {
-    internal NativeSelfMethodSymbol(Compilation compilation, TypeSymbol implementingType, MethodSymbol adapterMethod)
+    internal NativeSelfMethodSymbol(RuntimeSelfTypeServices services, TypeSymbol implementingType, MethodSymbol adapterMethod)
         : base(
-            adapterMethod.ContainingType!,
+            adapterMethod.ContainingType,
             adapterMethod.ContainingType,
             adapterMethod.ContainingNamespace,
             [],
@@ -18,11 +18,11 @@ internal sealed class NativeSelfMethodSymbol : SymbolBase, MethodSymbol
             addAsMember: false)
     {
         AdapterMethod = adapterMethod;
-        _compilation = compilation;
+        _services = services;
         ImplementingType = implementingType;
     }
 
-    private readonly Compilation _compilation;
+    private readonly RuntimeSelfTypeServices _services;
     internal TypeSymbol ImplementingType { get; }
 
     internal MethodSymbol AdapterMethod { get; }
@@ -37,9 +37,9 @@ internal sealed class NativeSelfMethodSymbol : SymbolBase, MethodSymbol
     public override Symbol UnderlyingSymbol => AdapterMethod;
     public override DocumentationComment? GetDocumentationComment() => AdapterMethod.GetDocumentationComment();
     public MethodKind MethodKind => AdapterMethod.MethodKind;
-    public TypeSymbol ReturnType => RuntimeSelfTypes.Substitute(_compilation, AdapterMethod.ReturnType, ImplementingType);
+    public TypeSymbol ReturnType => RuntimeSelfTypes.Substitute(_services, AdapterMethod.ReturnType, ImplementingType);
     public ImmutableArray<ParameterSymbol> Parameters => AdapterMethod.Parameters.Select(p => (ParameterSymbol)new SourceParameterSymbol(p.Name,
-        RuntimeSelfTypes.Substitute(_compilation, p.Type, ImplementingType), this, ContainingType, ContainingNamespace, [], [], p.RefKind,
+        RuntimeSelfTypes.Substitute(_services, p.Type, ImplementingType), this, ContainingType, ContainingNamespace, [], [], p.RefKind,
         p.HasExplicitDefaultValue, p.ExplicitDefaultValue, isMutable: p.IsMutable, isVarParams: p.IsVarParams)).ToImmutableArray();
     public MethodSymbol? OriginalDefinition => this;
     public bool IsAbstract => AdapterMethod.IsAbstract;

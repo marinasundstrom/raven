@@ -11,6 +11,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Native Self method and property adapters
+
+Port NativeSelfMethodSymbol and NativeSelfPropertySymbol using the already ported
+RuntimeSelfTypeServices contract. Both C# and Raven adapters now depend on that
+contract rather than Compilation; target enablement and recursive substitution
+remain owned by RuntimeSelfTypes. Preserve method parameter metadata, indexer
+parameter projection through accessors, stable accessor caching, original-symbol
+forwarding and visitor dispatch. These adapters remain identity-bearing classes.
+
+Use typed Raven captures for nullable accessors and a non-null local when updating
+the cached property type. C# uses matching accessor captures and cache assignment.
+ContainingSymbol/ContainingType forwarding accurately retains nullable ownership
+in both sources instead of suppressing it. No new language feature or native
+runtime representation is introduced, and .NET remains the default target.
+
+Validation: 28-test baseline, targeted compiler build, 3,535 C# parity tests,
+four shared C# contracts against the emitted Raven adapters, and 36 adjacent
+Self-contract tests. The adapter tests carry Target=NeoCLR because their policy
+is target-specific; they execute on .NET 11, not in the native runtime. Component
+artifacts under `artifacts/compiler-port/native-self-symbols` use the completed
+513d0c0ae Raven integration assembly as their dependency seed. No RavenDoc
+generation was run.
+
 ## Null and unit symbols
 
 Port NullTypeSymbol and UnitTypeSymbol as identity-bearing classes, preserving

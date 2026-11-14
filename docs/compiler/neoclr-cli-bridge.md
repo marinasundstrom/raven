@@ -1,5 +1,17 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## Native Self adapter source port (2026-11-14)
+
+The C#/Raven NativeSelfMethodSymbol and NativeSelfPropertySymbol adapters now use
+RuntimeSelfTypeServices rather than concrete Compilation. This preserves the
+existing CLI bridge: source signatures substitute the implementing type while
+method adapters retain AdapterMethod for lowering/codegen. Property accessors
+retain cached method adapters. No metadata encoding or native replacement
+capability changes. Four shared adapter contracts run against both source
+implementations on .NET; adjacent Self-contract tests validate host behavior,
+not native runtime execution. The native backend and CLI emitter remain separate
+consumers of the same projected signatures.
+
 ## Managed manifest resources (2026-11-14)
 
 ResourceDescription/EmitOptions express named binary payloads with visibility and

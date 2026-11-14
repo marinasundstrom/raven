@@ -6,36 +6,44 @@ namespace Raven.CodeAnalysis.Symbols;
 internal sealed class NativeSelfPropertySymbol : PropertySymbol
 {
     private readonly PropertySymbol _original;
-    private readonly Compilation _compilation;
+    private readonly RuntimeSelfTypeServices _services;
     private readonly TypeSymbol _implementingType;
-    private TypeSymbol? _type;
-    private MethodSymbol? _getMethod;
-    private MethodSymbol? _setMethod;
+    private TypeSymbol? _type = null;
+    private MethodSymbol? _getMethod = null;
+    private MethodSymbol? _setMethod = null;
 
-    public NativeSelfPropertySymbol(Compilation compilation, TypeSymbol implementingType, PropertySymbol original)
+    public NativeSelfPropertySymbol(RuntimeSelfTypeServices services, TypeSymbol implementingType, PropertySymbol original)
     {
         _original = original;
-        _compilation = compilation;
+        _services = services;
         _implementingType = implementingType;
     }
 
     public string Name => _original.Name;
-    public TypeSymbol Type => _type ??= RuntimeSelfTypes.Substitute(_compilation, _original.Type, _implementingType);
-    public Symbol ContainingSymbol => _original.ContainingType!;
+    public TypeSymbol Type
+    {
+        get
+        {
+            var type = _type ?? RuntimeSelfTypes.Substitute(_services, _original.Type, _implementingType);
+            _type = type;
+            return type;
+        }
+    }
+    public Symbol? ContainingSymbol => _original.ContainingType;
     public PropertySymbol? OriginalDefinition => _original.OriginalDefinition ?? _original;
-    public MethodSymbol? GetMethod => _original.GetMethod is null
-        ? null
-        : _getMethod ??= new NativeSelfMethodSymbol(_compilation, _implementingType, _original.GetMethod);
-    public MethodSymbol? SetMethod => _original.SetMethod is null
-        ? null
-        : _setMethod ??= new NativeSelfMethodSymbol(_compilation, _implementingType, _original.SetMethod);
+    public MethodSymbol? GetMethod => _original.GetMethod is { } accessor
+        ? _getMethod ??= new NativeSelfMethodSymbol(_services, _implementingType, accessor)
+        : null;
+    public MethodSymbol? SetMethod => _original.SetMethod is { } accessor
+        ? _setMethod ??= new NativeSelfMethodSymbol(_services, _implementingType, accessor)
+        : null;
     public bool IsIndexer => _original.IsIndexer;
     public bool IsRequired => _original.IsRequired;
     public SymbolKind Kind => _original.Kind;
     public string MetadataName => _original.MetadataName;
     public AssemblySymbol? ContainingAssembly => _original.ContainingAssembly;
     public ModuleSymbol? ContainingModule => _original.ContainingModule;
-    public NamedTypeSymbol? ContainingType => _original.ContainingType!;
+    public NamedTypeSymbol? ContainingType => _original.ContainingType;
     public NamespaceSymbol? ContainingNamespace => _original.ContainingNamespace;
     public ImmutableArray<Location> Locations => _original.Locations;
     public Accessibility DeclaredAccessibility => _original.DeclaredAccessibility;
