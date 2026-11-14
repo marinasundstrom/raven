@@ -106,6 +106,10 @@ The shared syntax does not add function variance or dynamic invocation semantics
 * `literal` — **constant pattern**. Matches when the scrutinee equals the literal
   value (`true`, `"on"`, `42`, or `null`).
 
+* `nameof(symbol)` — **constant pattern**. Matches the compile-time string name
+  of the symbol, including inside `not`, `and`, `or`, property patterns and match
+  arms. The operand follows the ordinary `nameof` lookup rules.
+
 * `identifier` — **type or compile-time constant pattern**. A bare identifier
   may name a type or a compile-time constant. A local, parameter, property, or
   non-constant field is rejected here; write `== identifier` to compare with

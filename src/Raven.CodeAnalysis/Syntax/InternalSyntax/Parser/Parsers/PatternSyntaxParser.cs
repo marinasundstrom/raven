@@ -1063,6 +1063,7 @@ internal class PatternSyntaxParser : SyntaxParser
     {
         return token.Kind switch
         {
+            SyntaxKind.NameOfKeyword => true,
             SyntaxKind.IdentifierToken => true,
             SyntaxKind.TrueKeyword => true,
             SyntaxKind.FalseKeyword => true,
@@ -1176,6 +1177,7 @@ internal class PatternSyntaxParser : SyntaxParser
     {
         return expression switch
         {
+            NameOfExpressionSyntax => true,
             IdentifierNameSyntax => true,
             MemberAccessExpressionSyntax => true,
             LiteralExpressionSyntax => true,

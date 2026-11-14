@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Nameof in constant patterns (2026-11-14)
+
+Porting PEMetadataAssemblyState exposed a missing constant-pattern parser case:
+`typeName is nameof(ExtensionAttribute) or "ExtensionMarkerNameAttribute"` was
+rejected even though nameof is already a compile-time string expression. Add its
+keyword and expression node to the existing constant-pattern admission checks in
+both parsers. Four shared parser regressions fail before the fix, covering a bare
+nameof, logical combinators and a nested property pattern. Runtime coverage checks
+both matching and nonmatching strings through `is` and match expressions.
+
 ## Intermediate source base headers (2026-11-14)
 
 Full compiler-port integration exposed RAV0307 on SynthesizedMainMethodSymbol's

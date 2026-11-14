@@ -523,7 +523,7 @@ PrimaryPattern           ::= ParenthesizedPattern
                            | NominalDeconstructionPattern
                            | PropertyPattern ;
 
-ConstantPattern          ::= Literal | ConstantPatternOperand ;
+ConstantPattern          ::= Literal | ConstantPatternOperand | NameOfExpression ;
 
 ConstantPatternOperand    ::= Identifier ;
 

@@ -975,6 +975,7 @@ internal open class PatternSyntaxParser : SyntaxParser {
     // Helper for constant pattern expressions (identifiers, member access, etc.)
     private func CanStartConstantPatternExpression(token: SyntaxToken) -> bool {
         return match token.Kind {
+            SyntaxKind.NameOfKeyword => true
             SyntaxKind.IdentifierToken => true
             SyntaxKind.TrueKeyword => true
             SyntaxKind.FalseKeyword => true
@@ -1082,6 +1083,7 @@ internal open class PatternSyntaxParser : SyntaxParser {
 
     private static func IsValidConstantPatternExpression(expression: ExpressionSyntax) -> bool {
         return match expression {
+            NameOfExpressionSyntax => true
             IdentifierNameSyntax => true
             MemberAccessExpressionSyntax => true
             LiteralExpressionSyntax => true

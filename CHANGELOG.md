@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Accept `nameof(...)` constant patterns in both parsers, including pattern
+  combinators, property patterns and match arms.
+
 - Fix query-order-dependent property override errors when an intermediate source
   base has not yet resolved its own base type. Preserve virtual/interface dispatch.
 

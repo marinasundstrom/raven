@@ -11,6 +11,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Nameof constant-pattern stabilization
+
+The PEMetadataAssemblyState translation exposed a parser gap for
+`typeName is nameof(ExtensionAttribute) or "ExtensionMarkerNameAttribute"`.
+Both maintained parsers now accept nameof as a constant-pattern expression;
+ordinary nameof binding and string comparison remain authoritative. Update the
+pattern reference and grammar; existing TextMate nameof highlighting applies.
+
+Validation: 63-case baseline; four added parser cases fail before the fix;
+compiler builds, 77 focused parser/semantic/runtime cases, 1,030 adjacent parser
+cases and 3,831 C# parity cases pass. All 49 shared pattern-parser contracts pass
+against the emitted Raven PatternSyntaxParser, including the new cases. Evidence:
+artifacts/compiler-port/nameof-pattern. This is modern .NET validation, not native
+neoCLR execution. Exact-file whitespace formatting and diff checks pass.
+
+PEMetadataAssemblyState remains the next port slice. Its 108-case baseline passed;
+a direct translation and shared metadata/reflection tests are in progress. The
+full integration snapshot aad66a280 is still running on its immutable earlier
+source; it contains the override fix but predates this parser correction.
+
 ## Intermediate source-base override stabilization
 
 Reduce the full Raven build's IsStatic override failure to a multi-file hierarchy.

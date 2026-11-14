@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## Nameof constant patterns (2026-11-14)
+
+Both C# and Raven pattern parsers accept NameOfExpressionSyntax as a constant
+pattern operand. Binding retains ordinary compile-time nameof lookup and string
+comparison semantics. Pattern combinators still delimit the expression; this does
+not admit arbitrary runtime invocation patterns. No target policy or CLI encoding
+changes. Existing nameof semantic lookup and TextMate keyword highlighting apply;
+no LSP-side semantic workaround or syntax model regeneration is required.
+
 ## Source base headers during override lookup (2026-11-14)
 
 Source member-signature lookup resolves an intermediate source base's nominal
