@@ -9,9 +9,6 @@ using System.Reflection.PortableExecutable;
 
 namespace Raven.CodeAnalysis.Metadata;
 
-internal readonly record struct DotNetInterfaceDeclaration(
-    Type Type, ImmutableArray<byte> NullableFlags, bool UniformFlags);
-
 // Image facts belong to the metadata session, not to a Compilation or its symbols.
 internal sealed class DotNetInterfaceMetadata
 {

@@ -11,6 +11,40 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reflection loader port
+
+Port ReflectionTypeLoader through ReflectionTypeServices, plus its PE registration
+extensions. Extract the already ported DotNetInterfaceDeclaration value record into
+matching standalone C#/Raven files; retain one definition per source tree. Preserve
+reflection caches, nullability locking, generic owners/arguments, tuple names,
+fixed-array metadata, interface-reader callbacks and fallback behavior. Use a Raven
+function type for the optional callback. Preserve explicit internal/private member
+accessibility. Nullable reflection outputs now carry nullable annotations and
+NotNullWhen(true) in both sources; Raven intentionally requires explicit captures
+rather than flow narrowing from that attribute.
+
+The shared callback tests exposed implemented interfaces being discarded after
+an enclosing nullable context wrapped their roots. Both sources normalize the
+root after applying flags, retaining nullable generic arguments. Keep raw runtime
+array interning as a separate profiling candidate until completion/lifetime rules
+are validated. The array allocation and return-conversion compiler gaps found by
+this port were committed separately above the earlier in-progress records.
+
+Validation: 4,146 C# parity cases, 100 adjacent metadata/framework cases and 77
+emitted Raven component contracts pass (15 loader contracts plus 62 dependency
+contracts). Coverage includes closed/nested identity, array rank, pointer/by-ref
+reuse, nullable properties/elements, tuple names, interface-reader override/fallback
+and nullable interface arguments. The callback regression failed before the shared
+fix. Both modern .NET core builds, exact-file C# formatting and diff checks pass.
+No generator inputs changed and no RavenDoc generation ran. The component's fifth
+compile was deliberately stopped when the interface fix superseded it; the final
+seventh compile and tests succeeded. Evidence: artifacts/compiler-port/reflection-loader
+and /tmp/raven-loader-*.log. Native neoCLR execution is not claimed.
+
+Next: DotNetSemanticDataLoader and its runtime-registration dependencies. The full
+ff96759d4 integration run remains live on its immutable earlier source and does
+not validate the later loader/compiler corrections.
+
 ## Reflection loader in progress: constant return conversion
 
 Reduce the loader's `byte` return diagnostic to integer constants in return

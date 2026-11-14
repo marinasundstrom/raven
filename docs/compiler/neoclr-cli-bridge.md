@@ -1,5 +1,15 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## Interface nullability import (2026-11-14)
+
+The C# and Raven reflection loaders keep implemented interfaces as nominal roots
+after applying CLI nullable contexts and interface flags. Nullable generic
+arguments remain intact. An enclosing nullable context no longer makes an
+interface disappear from the imported list. ReflectionTypeLoader owns this shared
+CLI normalization; native interface metadata import retains its own representation.
+No new CLI encoding or permanent neoCLR restriction is introduced. Shared loader
+contracts exercise the behavior on .NET, not on the native neoCLR runtime.
+
 ## Shared deconstruction locations (2026-11-14)
 
 Existing-target deconstruction uses shared assignment validation and captures target

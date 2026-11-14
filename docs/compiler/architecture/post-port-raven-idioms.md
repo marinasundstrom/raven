@@ -22,6 +22,13 @@ mechanically to every conditional or pattern.
 
 ## Performance candidates to profile
 
+- `ReflectionTypeLoader.ResolveType` array branch: repeated runtime-array resolution
+  currently creates a new wrapper. Measure allocations before adding interning;
+  verify source-owned core completion, base-type/interface readiness, array rank
+  and fixed-length annotations first. Preserve the distinction between raw runtime
+  shape and member-specific nullable/fixed-length metadata. Do not retain incomplete
+  results merely to make identity match other cached shapes.
+
 - `ReflectionGenericArgumentExtensions.SliceGenericArgumentsPerLevel`: measure
   per-level LINQ iterator/array allocations before replacing Skip/Take with direct
   copying. Preserve outer-to-inner argument ownership, empty levels and truncation

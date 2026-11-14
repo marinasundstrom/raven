@@ -1,0 +1,797 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Reflection.*
+import Raven.CodeAnalysis.Symbols.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+import Raven.CodeAnalysis.Metadata.*
+
+internal open class ReflectionTypeLoader(services: ReflectionTypeServices, readInterfaces: ((System.Reflection.TypeInfo) -> ImmutableArray<DotNetInterfaceDeclaration>)? = null) : ReflectionGenericParameterTypeProvider, ReflectionModuleTypeProvider {
+    private readonly field _cache: ConcurrentDictionary<Type, TypeSymbol> = ConcurrentDictionary<Type, TypeSymbol>()
+
+    private readonly field _metadataCache: ConcurrentDictionary<string, TypeSymbol> = ConcurrentDictionary<string, TypeSymbol>(StringComparer.Ordinal)
+
+    private readonly field _nullabilityContext: NullabilityInfoContext = NullabilityInfoContext()
+
+    private readonly field _nullabilityContextGate: object = object()
+
+    private readonly field _methodSymbols: ConcurrentDictionary<MethodIdentity, MethodSymbol> = ConcurrentDictionary<MethodIdentity, MethodSymbol>()
+
+    private readonly field _methodTypeParameters: ConcurrentDictionary<(method: MethodSymbol, parameter: Type), TypeParameterSymbol> = ConcurrentDictionary<(method: MethodSymbol, parameter: Type), TypeParameterSymbol>()
+
+    val ReflectionModuleTypeProvider.ReferencedAssemblySymbols: IEnumerable<AssemblySymbol> => services.ReferencedAssemblySymbols
+
+    val ReflectionNamespaceTypeProvider.UsesModuleDeclarations: bool => services.UsesModuleDeclarations
+
+    func ReflectionNamespaceTypeProvider.IsSelectedDeclaration(symbol: Symbol) -> bool => services.IsSelectedDeclaration(symbol)
+
+    val ReflectionNamedTypeProvider.Intrinsics: IntrinsicTypeServices => services
+
+    val ReflectionNamedTypeProvider.RuntimeIterationContract: RuntimeIterationContract? => services.RuntimeIterationContract
+
+    val ReflectionNamedTypeProvider.AreArrayInterfacesComplete: bool => services.AreArrayInterfacesComplete
+
+    func ReflectionNamedTypeProvider.GetMetadataSpecialType(type: Type) -> SpecialType => services.GetMetadataSpecialType(type)
+
+    val ReflectionParameterTypeProvider.UsesStructuralFunctions: bool => services.UsesStructuralFunctions
+
+    val ReflectionParameterTypeProvider.ErrorTypeSymbol: TypeSymbol => services.ErrorTypeSymbol
+
+    func ReflectionParameterTypeProvider.GetSpecialType(specialType: SpecialType) -> TypeSymbol => services.GetSpecialType(specialType)
+
+    func ReflectionParameterTypeProvider.CreateStructuralFunctionType(parameters: ImmutableArray<TypeSymbol>, refKinds: ImmutableArray<RefKind>, result: TypeSymbol) -> TypeSymbol => services.CreateStructuralFunctionType(parameters, refKinds, result)
+
+    val ReflectionPropertyTypeProvider.ErrorTypeSymbol: TypeSymbol => services.ErrorTypeSymbol
+
+    func ReflectionPropertyTypeProvider.ResolvePropertySymbol(propertyInfo: PropertyInfo) -> PropertySymbol? => ResolvePropertySymbol(propertyInfo)
+
+    val ReflectionEventTypeProvider.ErrorTypeSymbol: TypeSymbol => services.ErrorTypeSymbol
+
+    func ReflectionEventTypeProvider.ResolveEventSymbol(eventInfo: EventInfo) -> EventSymbol? => ResolveEventSymbol(eventInfo)
+
+    val ReflectionFieldTypeProvider.ErrorTypeSymbol: TypeSymbol => services.ErrorTypeSymbol
+
+    func ReflectionAttributeTypeProvider.GetTypeByMetadataName(metadataName: string) -> NamedTypeSymbol? => services.GetTypeByMetadataName(metadataName)
+
+    func ResolveInterfaces(type: System.Reflection.TypeInfo) -> ImmutableArray<NamedTypeSymbol> {
+        let declarations = readInterfaces?.Invoke(type) ?? default
+        if declarations.IsDefault {
+            return type.ImplementedInterfaces.Select(ResolveType).OfType<NamedTypeSymbol>().ToImmutableArray()
+        }
+        let builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
+        for declaration in declarations {
+            var resolved = ResolveType(declaration.Type)
+            if resolved is null {
+                continue
+            }
+            if !declaration.NullableFlags.IsDefaultOrEmpty {
+                resolved = ApplyExplicitNullableFlags(resolved!, NullableTransformFlags(declaration.NullableFlags, declaration.UniformFlags))
+            } else {
+                // InterfaceImpl attributes override the enclosing nullable context.
+                // NullableAttribute on the type itself describes its base type.
+                var scope: Type? = type
+                while let activeScope: Type = scope {
+                    let context = activeScope.GetCustomAttributesData().FirstOrDefault(func(attribute) => attribute.AttributeType.FullName == "System.Runtime.CompilerServices.NullableContextAttribute")
+                    if context?.ConstructorArguments is [{ Value: byte flag }] {
+                        resolved = ApplyExplicitNullableFlags(resolved!, NullableTransformFlags([flag], IsUniform: true))
+                        break
+                    }
+                    scope = activeScope.DeclaringType
+                }
+            }
+            // Interface roots are nominal; an enclosing nullable context applies
+            // to their arguments, not to whether the interface is implemented.
+            if let named: NamedTypeSymbol = resolved!.GetNonNullableType() {
+                builder.Add(named)
+            }
+        }
+        return builder.ToImmutable()
+    }
+
+    func ResolveType(parameterInfo: ParameterInfo) -> TypeSymbol? {
+        let methodContext = parameterInfo.Member as MethodBase
+        let parameterType = parameterInfo.ParameterType
+        let useWriteState = parameterInfo.Position < 0 || parameterInfo.IsOut
+        if IsRuntimeVoid(parameterType) {
+            return (if parameterInfo.Position < 0 {
+                services.GetSpecialType(SpecialType.System_Unit)
+            } else {
+                ResolveTypeArgument(parameterType, methodContext)
+            })
+        }
+        let attributes = parameterInfo.GetCustomAttributesData()
+        if parameterType.IsByRef {
+            var elementType = ResolveTypeArgument(parameterType.GetElementType()!, methodContext)
+            if elementType is null {
+                return null
+            }
+            if TryGetDeclaredNullableFlags(attributes, parameterInfo.Member, out let explicitFlags) {
+                elementType = ApplyExplicitNullableFlags(elementType!, explicitFlags)
+            }
+            if TryCreateNullabilityInfo(parameterInfo, out let nullInfo) && nullInfo is System.Reflection.NullabilityInfo knownNullability {
+                elementType = ApplyNullability(elementType!, knownNullability.ElementType ?? knownNullability, useWriteState)
+            }
+            return ApplyTupleNames(elementType, attributes)
+        }
+        let declaredType = ResolveType(parameterType, methodContext)
+        var type = declaredType
+        if TryGetDeclaredNullableFlags(attributes, parameterInfo.Member, out let parameterFlags) {
+            type = ApplyExplicitNullableFlags(type!, parameterFlags)
+        }
+        if TryCreateNullabilityInfo(parameterInfo, out let parameterNullInfo) && parameterNullInfo is System.Reflection.NullabilityInfo knownNullability {
+            type = ApplyNullability(type!, knownNullability, useWriteState)
+        }
+        return ApplyTupleNames(ApplyFixedArrayMetadata(type!, TryGetFixedLengthArray(attributes)), attributes)
+    }
+
+    func ResolveType(fieldInfo: FieldInfo) -> TypeSymbol? {
+        let attributes = fieldInfo.GetCustomAttributesData()
+        var type = ResolveType(fieldInfo.FieldType)
+        if TryGetDeclaredNullableFlags(attributes, fieldInfo, out let fieldFlags) {
+            type = ApplyExplicitNullableFlags(type!, fieldFlags)
+        }
+        if TryCreateNullabilityInfo(fieldInfo, out let nullInfo) && nullInfo is System.Reflection.NullabilityInfo knownNullability {
+            type = ApplyNullability(type!, knownNullability)
+        }
+        return ApplyTupleNames(ApplyFixedArrayMetadata(type!, TryGetFixedLengthArray(attributes)), attributes)
+    }
+
+    func ResolveType(propertyInfo: PropertyInfo) -> TypeSymbol? {
+        let attributes = propertyInfo.GetCustomAttributesData()
+        var type = ResolveType(propertyInfo.PropertyType)
+        if TryGetDeclaredNullableFlags(attributes, propertyInfo, out let propertyFlags) {
+            type = ApplyExplicitNullableFlags(type!, propertyFlags)
+        }
+        if TryCreateNullabilityInfo(propertyInfo, out let nullInfo) && nullInfo is System.Reflection.NullabilityInfo knownNullability {
+            type = ApplyNullability(type!, knownNullability)
+        }
+        return ApplyTupleNames(ApplyFixedArrayMetadata(type!, TryGetFixedLengthArray(attributes)), attributes)
+    }
+
+    func ResolveType(eventInfo: EventInfo) -> TypeSymbol? {
+        let handlerType: Type = eventInfo.EventHandlerType else {
+            return null
+        }
+        let attributes = eventInfo.GetCustomAttributesData()
+        var type = ResolveType(handlerType)
+        if TryGetDeclaredNullableFlags(attributes, eventInfo, out let eventFlags) {
+            type = ApplyExplicitNullableFlags(type!, eventFlags)
+        }
+        if TryCreateNullabilityInfo(eventInfo, out let nullInfo) && nullInfo is System.Reflection.NullabilityInfo knownNullability {
+            type = ApplyNullability(type!, knownNullability)
+        }
+        return ApplyTupleNames(type, attributes)
+    }
+
+    private func ApplyTupleNames(type: TypeSymbol?, attributes: IList<CustomAttributeData>) -> TypeSymbol? {
+        let attribute = attributes.FirstOrDefault(func(a) => a.AttributeType.FullName == "System.Runtime.CompilerServices.TupleElementNamesAttribute")
+        if type is null || attribute is null {
+            return type
+        }
+        var names: IList<CustomAttributeTypedArgument>? = null
+        try {
+            if attribute!.ConstructorArguments is not [{ Value: IList<CustomAttributeTypedArgument> labels }] {
+                return type
+            }
+            names = labels
+        } catch (Exception exception) when exception is BadImageFormatException or CustomAttributeFormatException {
+            // An unreadable attribute supplies no names. The underlying CLI signature is still usable.
+            return type
+        }
+        let resolvedNames = names!
+        if resolvedNames.Any(func(argument) => argument.Value is not(null or string)) {
+            return type
+        }
+        var cursor: int = 0
+        var valid: bool = true
+        let projected = Visit(type!)
+        return (if valid && cursor == resolvedNames.Count {
+            projected
+        } else {
+            UnsupportedTupleSignatureType(services.GlobalNamespace)
+        })
+        func Visit(current: TypeSymbol) -> TypeSymbol {
+            if !valid {
+                return current
+            }
+            if let nullable: NullableTypeSymbol = current {
+                let underlying = Visit(nullable.UnderlyingType)
+                return (if ReferenceEquals(underlying, nullable.UnderlyingType) {
+                    current
+                } else {
+                    underlying.GetNullableType()
+                })
+            }
+            if let array: ArrayTypeSymbol = current {
+                let element = Visit(array.ElementType)
+                return (if ReferenceEquals(element, array.ElementType) {
+                    current
+                } else {
+                    services.CreateArrayTypeSymbol(element, array.Rank, array.FixedLength)
+                })
+            }
+            if let pointer: PointerTypeSymbol = current {
+                let element = Visit(pointer.PointedAtType)
+                return (if ReferenceEquals(element, pointer.PointedAtType) {
+                    current
+                } else {
+                    services.CreatePointerTypeSymbol(element)
+                })
+            }
+            if current is not NamedTypeSymbol named || named.TypeArguments.IsDefaultOrEmpty {
+                return current
+            }
+            let definition = named.ConstructedFrom as NamedTypeSymbol ?? named
+            if definition.SpecialType is >= SpecialType.System_ValueTuple_T1 and <= SpecialType.System_ValueTuple_TRest && SymbolEqualityComparer.Default.Equals(definition, services.GetSpecialType(definition.SpecialType)) {
+                let slots = TupleStorageLayout.Describe(named)
+                if slots.IsDefault || slots.Length > resolvedNames.Count - cursor {
+                    valid = false
+                    return current
+                }
+                let first: int = cursor
+                cursor += slots.Length
+                let logical = (string?, TypeSymbol)[](slots.Length)
+                for i in 0..slots.Length {
+                    if i > 0 && slots[i].Path.Length != slots[i - 1].Path.Length {
+                        let padding: int = slots.Length - i
+                        if padding > resolvedNames.Count - cursor {
+                            valid = false
+                            return current
+                        }
+                        cursor += padding
+                    }
+                    logical[i] = ((string ?) resolvedNames[first + i].Value, Visit(slots[i].Type))
+                }
+                return TupleStorageLayout.Project(named, slots, logical) ?? current
+            }
+            let arguments = named.TypeArguments.Select(Visit).ToArray()
+            if !arguments.Where(func(arg, i) => !ReferenceEquals(arg, named.TypeArguments[i])).Any() {
+                return current
+            }
+            return TryConstructNamedType(definition, arguments) ?? current
+        }
+    }
+
+    private func TryCreateNullabilityInfo(parameterInfo: ParameterInfo, [NotNullWhen(true)] out nullabilityInfo: System.Reflection.NullabilityInfo?) -> bool {
+        try {
+            lock _nullabilityContextGate {
+                nullabilityInfo = _nullabilityContext.Create(parameterInfo)
+            }
+            return true
+        } catch (Exception exception) when IsUnavailableNullabilityReflection(exception) {
+            nullabilityInfo = null
+            return false
+        }
+    }
+
+    private func TryCreateNullabilityInfo(fieldInfo: FieldInfo, [NotNullWhen(true)] out nullabilityInfo: System.Reflection.NullabilityInfo?) -> bool {
+        try {
+            lock _nullabilityContextGate {
+                nullabilityInfo = _nullabilityContext.Create(fieldInfo)
+            }
+            return true
+        } catch (Exception exception) when IsUnavailableNullabilityReflection(exception) {
+            nullabilityInfo = null
+            return false
+        }
+    }
+
+    private func TryCreateNullabilityInfo(propertyInfo: PropertyInfo, [NotNullWhen(true)] out nullabilityInfo: System.Reflection.NullabilityInfo?) -> bool {
+        try {
+            lock _nullabilityContextGate {
+                nullabilityInfo = _nullabilityContext.Create(propertyInfo)
+            }
+            return true
+        } catch (Exception exception) when IsUnavailableNullabilityReflection(exception) {
+            nullabilityInfo = null
+            return false
+        }
+    }
+
+    private func TryCreateNullabilityInfo(eventInfo: EventInfo, [NotNullWhen(true)] out nullabilityInfo: System.Reflection.NullabilityInfo?) -> bool {
+        try {
+            lock _nullabilityContextGate {
+                nullabilityInfo = _nullabilityContext.Create(eventInfo)
+            }
+            return true
+        } catch (Exception exception) when IsUnavailableNullabilityReflection(exception) {
+            nullabilityInfo = null
+            return false
+        }
+    }
+
+    internal static func IsUnavailableNullabilityReflection(exception: Exception) -> bool => exception is NotSupportedException or NotImplementedException
+
+    func ResolveRuntimeField(fieldInfo: FieldInfo) -> FieldInfo? {
+        if fieldInfo is null {
+            throw ArgumentNullException(nameof(fieldInfo))
+        }
+        let declaringType: System.Reflection.TypeInfo = fieldInfo.DeclaringType?.GetTypeInfo() else {
+            return null
+        }
+        let runtimeType: Type = services.ResolveRuntimeType(declaringType) else {
+            return null
+        }
+        let bindingFlags = BindingFlags.Public | BindingFlags.NonPublic | ((if fieldInfo.IsStatic {
+            BindingFlags.Static
+        } else {
+            BindingFlags.Instance
+        }))
+        return runtimeType.GetField(fieldInfo.Name, bindingFlags)
+    }
+
+    func RegisterMethodSymbol(method: MethodBase, symbol: MethodSymbol) {
+        _methodSymbols[MethodIdentity.Create(method)] = symbol
+    }
+
+    func ResolveType(type: Type) -> TypeSymbol? => ResolveType(type, null)
+
+    func ResolveType(type: Type, methodContext: MethodBase?) -> TypeSymbol? {
+        if IsRuntimeVoid(type) {
+            let unit = services.GetSpecialType(SpecialType.System_Unit)
+            let hasVoidMetadataCacheKey = ReflectionMetadataCacheKey.TryCreate(type, out let voidMetadataCacheKey)
+            CacheResolvedType(type, (if hasVoidMetadataCacheKey {
+                voidMetadataCacheKey
+            } else {
+                null
+            }), unit)
+            return unit
+        }
+        if _cache.TryGetValue(type, out let cached) {
+            return cached
+        }
+        let hasMetadataCacheKey = ReflectionMetadataCacheKey.TryCreate(type, out let metadataCacheKey)
+        if hasMetadataCacheKey && _metadataCache.TryGetValue(metadataCacheKey!, out let metadataCached) {
+            _cache[type] = metadataCached
+            return metadataCached
+        }
+        if type.IsNullableValueType() {
+            let underlying = ResolveType(type.GetGenericArguments()[0], methodContext)
+            let nullable = underlying!.GetNullableType()
+            CacheResolvedType(type, metadataCacheKey, nullable)
+            return nullable
+        }
+        // TODO: Return immediately if built in type
+        if type.IsByRef {
+            let element: TypeSymbol = ResolveType(type.GetElementType()!, methodContext) else {
+                return null
+            }
+            let byRef = RefTypeSymbol(element)
+            CacheResolvedType(type, metadataCacheKey, byRef)
+            return byRef
+        }
+        if type.IsPointer {
+            let element: TypeSymbol = ResolveType(type.GetElementType()!, methodContext) else {
+                return null
+            }
+            let pointer = PointerTypeSymbolImplementation(element)
+            CacheResolvedType(type, metadataCacheKey, pointer)
+            return pointer
+        }
+        if type.IsGenericTypeDefinition {
+            let definition = CanonicalizeSpecialTypeDefinition(ResolveTypeCore(type))
+            CacheResolvedType(type, metadataCacheKey, definition)
+            return definition
+        }
+        if type.IsGenericType {
+            // Important:
+            // - For *nested* types, reflection may report generic arguments that include the declaring type's
+            //   arguments. The correct way to resolve these is to rebuild the declaring-type chain and
+            //   anchor the nested type under the constructed declaring type.
+            // - For *non-nested* generic types (e.g. TaskAwaiter<TResult>), we can resolve the generic
+            //   definition and construct it directly.
+            if type.RequiresNestedChainResolution() {
+                let nested = ResolveNestedTypeChain(type, methodContext)
+                if hasMetadataCacheKey && nested.TypeKind != TypeKind.Error {
+                    CacheResolvedType(type, metadataCacheKey, nested)
+                }
+                return nested
+            }
+            let genericTypeDefinition: NamedTypeSymbol = ResolveType(type.GetGenericTypeDefinition(), methodContext) else {
+                return null
+            }
+            let args = type.GetGenericArguments().Select(func(x) => ResolveTypeArgument(x, methodContext)!).ToArray()
+            let constructed: TypeSymbol? = (if services.IsRuntimeArrayShape(genericTypeDefinition) {
+                services.CreateArrayTypeSymbol(args[0])
+            } else {
+                TryConstructNamedType(genericTypeDefinition, args)
+            })
+            if constructed is null {
+                return services.ErrorTypeSymbol
+            }
+            CacheResolvedType(type, metadataCacheKey, constructed!)
+            return constructed
+        }
+        if type.IsGenericMethodParameter {
+            let method: MethodBase = methodContext ?? type.DeclaringMethod else {
+                throw InvalidOperationException("Unable to resolve declaring method for type parameter: ${type}")
+            }
+            if !_methodSymbols.TryGetValue(MethodIdentity.Create(method), out let methodSymbol) {
+                throw InvalidOperationException("Method symbol not registered for ${method}.")
+            }
+            return ResolveMethodTypeParameter(type, methodSymbol)
+        }
+        if type.IsGenericTypeParameter {
+            if ResolveType(type.DeclaringType!) is not NamedTypeSymbol declaringNamedType {
+                throw InvalidOperationException("Could not resolve declaring type for type parameter: ${type}")
+            }
+            return ResolveTypeParameter(type, declaringNamedType)
+        }
+        if type.IsArray {
+            let runtimeElementType = type.GetElementType() ?? throw InvalidOperationException("Array type '${type}' has no element type.")
+            let elementType = ResolveType(runtimeElementType) ?? throw InvalidOperationException("Could not resolve element type '${runtimeElementType}' for array type '${type}'.")
+            return ArrayTypeSymbolImplementation(services.GetSpecialType(SpecialType.System_Array), elementType, null, null, null, [], type.GetArrayRank())
+        }
+        let symbol = CanonicalizeSpecialTypeDefinition(ResolveTypeCore(type))
+        CacheResolvedType(type, metadataCacheKey, symbol!)
+        return symbol
+    }
+
+    // A generic argument names a type; it is not a method's no-result marker.
+    // Keep Void's metadata identity here, even though void returns project to Unit.
+    private func ResolveTypeArgument(type: Type, methodContext: MethodBase?) -> TypeSymbol? => (if IsRuntimeVoid(type) {
+        CanonicalizeSpecialTypeDefinition(ResolveTypeCore(type))
+    } else {
+        ResolveType(type, methodContext)
+    })
+
+    func ResolveTypeParameter(type: Type, declaringType: NamedTypeSymbol) -> TypeParameterSymbol {
+        if _cache.TryGetValue(type, out let cached) {
+            return (TypeParameterSymbol) cached
+        }
+        // CLR nested types repeat the enclosing type's parameters. Canonicalize
+        // those inherited slots to their declaring owner before substitution.
+        if type.DeclaringType?.DeclaringType is { } enclosingType {
+            let enclosingArguments = enclosingType.GetGenericArguments()
+            if type.GenericParameterPosition<enclosingArguments.Length && ResolveType(enclosingArguments[type.GenericParameterPosition]) is TypeParameterSymbol inherited {
+                return (TypeParameterSymbol) _cache.GetOrAdd(type, inherited)
+            }
+        }
+        let symbol = PETypeParameterSymbol(type, declaringType, declaringType, declaringType.ContainingNamespace, [MetadataLocation(declaringType.ContainingModule!)], self).AddAsMember2()
+        return (TypeParameterSymbol) _cache.GetOrAdd(type, symbol)
+    }
+
+    private func CanonicalizeSpecialTypeDefinition(symbol: TypeSymbol) -> TypeSymbol {
+        // Imported base/signature facts must use the explicitly selected root too.
+        if services.UsesSelectedObjectRoot && symbol.SpecialType == SpecialType.System_Object {
+            return services.GetSpecialType(SpecialType.System_Object)
+        }
+        // Collection contracts commonly cross the System.Runtime facade boundary in
+        // metadata signatures. Intern them before constructing closed receiver types so
+        // extension lookup observes one compilation-owned definition.
+        if symbol is not NamedTypeSymbol namedType || namedType.SpecialType is not(SpecialType.System_Collections_IEnumerable or SpecialType.System_Collections_Generic_IEnumerable_T or SpecialType.System_Collections_Generic_IList_T or SpecialType.System_Collections_Generic_ICollection_T or SpecialType.System_Collections_IEnumerator or SpecialType.System_Collections_Generic_IEnumerator_T) {
+            return symbol
+        }
+        let canonicalType = services.GetSpecialType(namedType.SpecialType)
+        return (if canonicalType is ErrorTypeSymbol {
+            symbol
+        } else {
+            canonicalType
+        })
+    }
+
+    private func ResolveNestedTypeChain(t: Type, methodContext: MethodBase?) -> NamedTypeSymbol {
+        // 1) chain outermost..innermost
+        let chain = t.DeclaringTypeChain()
+        // 2) slice args per level (declared arity per level)
+        let slices = t.SliceGenericArgumentsPerLevel(chain)
+        // 3) resolve outermost and walk down
+        let resolvedOuter = ResolveType(chain[0], methodContext)
+        if resolvedOuter is not NamedTypeSymbol outerNamed {
+            return (NamedTypeSymbol) services.ErrorTypeSymbol
+        }
+        var current: NamedTypeSymbol = outerNamed
+        if slices[0].Length > 0 {
+            let constructedOuter = TryConstructNamedType(current, slices[0].Select(func(x) => ResolveTypeArgument(x, methodContext)!).ToArray())
+            if constructedOuter is null {
+                return (NamedTypeSymbol) services.ErrorTypeSymbol
+            }
+            current = constructedOuter!
+        }
+        for i in 1..chain.Count {
+            let levelType = chain[i]
+            // Find nested under current containing symbol
+            let nestedDef = current.FindNestedTypeForRuntime(levelType)
+            if nestedDef is null {
+                return (NamedTypeSymbol) services.ErrorTypeSymbol
+            }
+            current = nestedDef!
+            if slices[i].Length > 0 {
+                let constructedNested = TryConstructNamedType(current, slices[i].Select(func(x) => ResolveTypeArgument(x, methodContext)!).ToArray())
+                if constructedNested is null {
+                    return (NamedTypeSymbol) services.ErrorTypeSymbol
+                }
+                current = constructedNested!
+            }
+        }
+        return current
+    }
+
+    func ResolveMethodTypeParameter(type: Type, methodSymbol: MethodSymbol) -> TypeParameterSymbol {
+        let key = (methodSymbol, type)
+        if _methodTypeParameters.TryGetValue(key, out let existing) {
+            return existing
+        }
+        let symbol = PETypeParameterSymbol(type, methodSymbol, methodSymbol.ContainingType, methodSymbol.ContainingNamespace, [MetadataLocation(methodSymbol.ContainingModule!)], self).AddAsMember2()
+        _methodTypeParameters[key] = symbol
+        return symbol
+    }
+
+    private func ApplyNullability(originalType: TypeSymbol, nullInfo: System.Reflection.NullabilityInfo, useWriteState: bool = false) -> TypeSymbol {
+        var typeSymbol = originalType
+        if typeSymbol is ArrayTypeSymbol array && nullInfo.ElementType is not null {
+            let element = ApplyNullability(array.ElementType, nullInfo.ElementType!, useWriteState)
+            if !ReferenceEquals(element, array.ElementType) {
+                typeSymbol = services.CreateArrayTypeSymbol(element)
+            }
+        } else if typeSymbol is NamedTypeSymbol named && nullInfo.GenericTypeArguments.Length > 0 {
+            let typeArgs = named.TypeArguments.ToArray()
+            var changed = false
+            let len = Math.Min(typeArgs.Length, nullInfo.GenericTypeArguments.Length)
+            for i in 0..len {
+                let newArg = ApplyNullability(typeArgs[i], nullInfo.GenericTypeArguments[i], useWriteState)
+                if !ReferenceEquals(newArg, typeArgs[i]) {
+                    typeArgs[i] = newArg
+                    changed = true
+                }
+            }
+            if changed {
+                let reconstructed = TryConstructNamedType(named, typeArgs)
+                if reconstructed is not null {
+                    typeSymbol = reconstructed!
+                }
+            }
+        }
+        let declaredState = (if useWriteState {
+            nullInfo.WriteState
+        } else {
+            nullInfo.ReadState
+        })
+        if declaredState == NullabilityState.Nullable && typeSymbol is not NullableTypeSymbol && typeSymbol is not RefTypeSymbol && !typeSymbol.IsValueType && typeSymbol is not TypeParameterSymbol {
+            typeSymbol = typeSymbol.GetNullableType()
+        }
+        return typeSymbol
+    }
+
+    private func ApplyExplicitNullableFlags(typeSymbol: TypeSymbol, flags: NullableTransformFlags) -> TypeSymbol {
+        var index = 0
+        return ApplyExplicitNullableFlags(typeSymbol, flags, ref index)
+    }
+
+    private func ApplyExplicitNullableFlags(originalType: TypeSymbol, flags: NullableTransformFlags, ref index: int) -> TypeSymbol {
+        var typeSymbol = originalType
+        if typeSymbol is NullableTypeSymbol { UnderlyingType.IsValueType: true } nullableValue {
+            let underlying = ApplyExplicitNullableFlags(nullableValue.UnderlyingType, flags, ref index)
+            return (if ReferenceEquals(underlying, nullableValue.UnderlyingType) {
+                typeSymbol
+            } else {
+                underlying.GetNullableType()
+            })
+        }
+        let consumesFlag = !typeSymbol.IsValueType || typeSymbol is NamedTypeSymbol { TypeArguments.Length: > 0 }
+        let flag = (if consumesFlag {
+            flags.GetValue({
+                let previousValue = index
+                index += 1
+                previousValue
+            })
+        } else {
+            (byte) 0
+        })
+        if let arrayType: ArrayTypeSymbol = typeSymbol {
+            let elementType = ApplyExplicitNullableFlags(arrayType.ElementType, flags, ref index)
+            if !ReferenceEquals(elementType, arrayType.ElementType) {
+                typeSymbol = services.CreateArrayTypeSymbol(elementType, arrayType.Rank, arrayType.FixedLength)
+            }
+        } else {
+            if typeSymbol is NamedTypeSymbol namedType && namedType.TypeArguments.Length > 0 {
+                let typeArguments = namedType.TypeArguments.ToArray()
+                var changed = false
+                for i in 0..typeArguments.Length {
+                    let updated = ApplyExplicitNullableFlags(typeArguments[i], flags, ref index)
+                    if !ReferenceEquals(updated, typeArguments[i]) {
+                        typeArguments[i] = updated
+                        changed = true
+                    }
+                }
+                if changed {
+                    let reconstructed = TryConstructNamedType(namedType, typeArguments)
+                    if reconstructed is not null {
+                        typeSymbol = reconstructed!
+                    }
+                }
+            }
+        }
+        if flag == 2 && typeSymbol is not NullableTypeSymbol && !typeSymbol.IsValueType {
+            typeSymbol = typeSymbol.GetNullableType()
+        }
+        return typeSymbol
+    }
+
+    private static func TryGetDeclaredNullableFlags(attributes: IList<CustomAttributeData>, member: MemberInfo, out flags: NullableTransformFlags) -> bool {
+        if TryGetExplicitNullableFlags(attributes, out flags) {
+            return true
+        }
+        // NullabilityInfo treats an unconstrained T as potentially null even when
+        // its use is unannotated. Preserve the declaration's T versus T? instead.
+        var scope: MemberInfo? = member
+        while let activeScope: MemberInfo = scope {
+            for attribute in activeScope.GetCustomAttributesData() {
+                if attribute.AttributeType.FullName == "System.Runtime.CompilerServices.NullableContextAttribute" && attribute.ConstructorArguments is [{ Value: byte context }] {
+                    flags = NullableTransformFlags([context], IsUniform: true)
+                    return true
+                }
+            }
+            scope = activeScope.DeclaringType
+        }
+        flags = default
+        return false
+    }
+
+    private static func TryGetExplicitNullableFlags(attributes: IList<CustomAttributeData>, out flags: NullableTransformFlags) -> bool {
+        for attribute in attributes {
+            if attribute.AttributeType.FullName != "System.Runtime.CompilerServices.NullableAttribute" || attribute.ConstructorArguments.Count != 1 {
+                continue
+            }
+            let argument = attribute.ConstructorArguments[0]
+            if let single: byte = argument.Value {
+                flags = NullableTransformFlags([single], IsUniform: true)
+                return true
+            }
+            if let many: IReadOnlyCollection<CustomAttributeTypedArgument> = argument.Value {
+                flags = NullableTransformFlags(many.Select(func(x) => (byte) x.Value!).ToImmutableArray(), IsUniform: false)
+                return true
+            }
+        }
+        flags = default
+        return false
+    }
+
+    private readonly record struct NullableTransformFlags(Values: ImmutableArray<byte>, IsUniform: bool) {
+        func GetValue(index: int) -> byte {
+            if Values.IsDefaultOrEmpty {
+                return 0
+            }
+            if IsUniform {
+                return Values[0]
+            }
+            return if index < Values.Length {
+                Values[index]
+            } else {
+                (byte)0
+            }
+        }
+    }
+
+    private func ApplyFixedArrayMetadata(typeSymbol: TypeSymbol, fixedLength: int?) -> TypeSymbol {
+        if fixedLength is null || typeSymbol is not ArrayTypeSymbol arrayType || arrayType.Rank != 1 {
+            return typeSymbol
+        }
+        return services.CreateArrayTypeSymbol(arrayType.ElementType, arrayType.Rank, fixedLength)
+    }
+
+    private static func TryGetFixedLengthArray(attributes: IList<CustomAttributeData>) -> int? {
+        for attribute in attributes {
+            if attribute.AttributeType.FullName is not("System.Runtime.CompilerServices.FixedLengthArrayAttribute" or "System.Runtime.CompilerServices.FixedSizeArrayAttribute") {
+                continue
+            }
+            if attribute.ConstructorArguments is [{ Value: int size }] {
+                return size
+            }
+        }
+        return null
+    }
+
+    private func TryConstructNamedType(definition: NamedTypeSymbol, typeArguments: TypeSymbol[]) -> NamedTypeSymbol? {
+        if definition is ErrorTypeSymbol {
+            return null
+        }
+        try {
+            return (NamedTypeSymbol) definition.Construct(typeArguments)
+        } catch (NotSupportedException) {
+            return null
+        } catch (InvalidOperationException) {
+            return null
+        }
+    }
+
+    protected func ResolveTypeCore(type: Type) -> TypeSymbol {
+        let typeInfo = type.GetTypeInfo()
+        let metadataName = GetMetadataName(typeInfo)
+        if string.IsNullOrEmpty(metadataName) {
+            return services.ErrorTypeSymbol
+        }
+        // Explicit target contracts may select a source-owned core. Resolve through
+        // symbol facts first; only PE assemblies support reflection interning.
+        let corLibrary = services.GetSpecialType(SpecialType.System_Object).ContainingAssembly
+        let assemblyIdentity = type.Assembly.GetName().Name
+        let preferredAssemblyNames = GetPreferredAssemblyNames(assemblyIdentity)
+        let assemblySymbol = preferredAssemblyNames.Select(func(name) => services.ReferencedAssemblySymbols.FirstOrDefault(func(x) => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase))).FirstOrDefault(func(x) => x is not null) ?? corLibrary
+        if assemblySymbol is null {
+            return services.GetTypeByMetadataName(metadataName!) ?? services.ErrorTypeSymbol
+        }
+        let metadataMatch = assemblySymbol!.GetTypeByMetadataName(metadataName!)
+        if metadataMatch is not null {
+            return metadataMatch!
+        }
+        // Fallback to Type-based interning when metadata lookup cannot find a symbol in the preferred assembly.
+        if assemblySymbol is PEAssemblySymbol { PrimaryModule: PEModuleSymbol peModule } {
+            let r = peModule.GetType(type)
+            if r is not null {
+                return r!
+            }
+        }
+        return services.GetTypeByMetadataName(metadataName!) ?? services.ErrorTypeSymbol
+    }
+
+    private static func GetPreferredAssemblyNames(assemblyName: string?) -> IEnumerable<string> {
+        if !string.IsNullOrEmpty(assemblyName) {
+            yield assemblyName!
+        }
+        if string.Equals(assemblyName, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) {
+            yield "System.Runtime"
+        }
+        if string.Equals(assemblyName, "System.Runtime", StringComparison.OrdinalIgnoreCase) {
+            yield "System.Private.CoreLib"
+        }
+    }
+
+    private func CacheResolvedType(runtimeType: Type, metadataCacheKey: string?, symbol: TypeSymbol) {
+        _cache[runtimeType] = symbol
+        if !string.IsNullOrEmpty(metadataCacheKey) {
+            _metadataCache[metadataCacheKey!] = symbol
+        }
+    }
+
+    private static func IsRuntimeVoid(type: Type) -> bool => type == typeof(System.Void) || string.Equals(type.FullName, "System.Void", StringComparison.Ordinal) || (string.Equals(type.Name, "Void", StringComparison.Ordinal) && string.Equals(type.Namespace, "System", StringComparison.Ordinal))
+
+    private static func GetMetadataName(type: Type) -> string? {
+        if type.DeclaringType is { } declaringType {
+            let declaringName = GetMetadataName(declaringType)
+            if declaringName is null {
+                return null
+            }
+            let (nestedName, nestedArity) = type.NestedNameAndDeclaredArity()
+            let nestedMetadataName = (if nestedArity > 0 {
+                "${nestedName}`${nestedArity}"
+            } else {
+                nestedName
+            })
+            return "${declaringName}+${nestedMetadataName}"
+        }
+        if type.FullName is { } fullName {
+            return fullName
+        }
+        let name = type.Name
+        return (if string.IsNullOrEmpty(type.Namespace) {
+            name
+        } else {
+            "${type . Namespace}.${name}"
+        })
+    }
+
+    func ResolveMethodSymbol(ifaceMethod: MethodInfo) -> MethodSymbol? {
+        let type: TypeSymbol = ResolveType(ifaceMethod.DeclaringType!) else {
+            return null
+        }
+        return type.GetMembers().OfType<MethodSymbol>().FirstOrDefault(func(x) => x.Name == ifaceMethod.Name)
+    }
+
+    internal func ResolvePropertySymbol(ifaceProp: PropertyInfo) -> PropertySymbol? {
+        let type: TypeSymbol = ResolveType(ifaceProp.DeclaringType!) else {
+            return null
+        }
+        return type.GetMembers().OfType<PropertySymbol>().FirstOrDefault(func(x) => x.Name == ifaceProp.Name)
+    }
+
+    internal func ResolveEventSymbol(ifaceEvent: EventInfo) -> EventSymbol? {
+        let type: TypeSymbol = ResolveType(ifaceEvent.DeclaringType!) else {
+            return null
+        }
+        return type.GetMembers().OfType<EventSymbol>().FirstOrDefault(func(x) => x.Name == ifaceEvent.Name)
+    }
+}

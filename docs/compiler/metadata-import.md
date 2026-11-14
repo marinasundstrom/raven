@@ -9,8 +9,17 @@ import policies. Compilation implements the adapter without changing defaults or
 forcing source declaration completion. Structural function construction remains
 there because its symbols depend on source declaration services. Reflection and
 nullability caches, locks and method registrations remain in the loader; semantic
-consumers receive no new cache API. The Raven loader implementation follows this
-contract in the next porting slice.
+consumers receive no new cache API. The Raven loader implements the same contract,
+including method registration, nested generics, nullable transforms, tuple names
+and metadata-reader fallback. Optional interface-metadata callbacks use a Raven
+function type with the existing .NET delegate boundary. Nullability read failures
+are annotated explicitly with nullable out values and NotNullWhen(true) in both
+sources; unsupported reflection still falls back to the usable CLI signature.
+Raven callers use explicit typed captures after success: NotNullWhen is metadata,
+not an implicit flow-narrowing rule in Raven.
+An implemented interface remains a nominal root even when the enclosing metadata
+nullable context is nullable. Normalize that root after applying flags, preserving
+nullable type arguments; do not silently discard the implemented interface.
 
 `ReflectionModuleTypeProvider` combines named-type/namespace services with the
 referenced-assembly view used for indirect lookup. `PEModuleSymbol` no longer reaches

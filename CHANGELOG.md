@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port the reflection type loader to Raven, preserving host services, symbol
+  caches, nullable metadata and tuple names. Extract its existing interface
+  declaration record into matching standalone source files, and retain implemented
+  interfaces under enclosing nullable contexts without losing nullable arguments.
+
 - Apply value-aware constant conversions to return values and expression-bodied
   methods, accepting in-range integer constants for narrower return types while
   retaining range checks and rejecting nonconstant narrowing.

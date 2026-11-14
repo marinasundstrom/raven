@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Nullable context on implemented interface metadata (2026-11-14)
+
+The shared reflection-loader callback tests exposed interface loss under an
+enclosing NullableContextAttribute. Applying the context could wrap the interface
+root in NullableTypeSymbol; the subsequent NamedTypeSymbol test then discarded it.
+Both loader implementations now normalize the interface root after applying
+nullable flags. Preserve nullable generic arguments, which remain meaningful.
+Tests cover metadata-reader override/fallback, root flags 1 and 2, and a nullable
+generic argument. This is shared CLI metadata import behavior; no native neoCLR
+runtime execution or new encoding is implied.
+
 ## Constant conversion in return positions (2026-11-14)
 
 The reflection loader's byte-valued nullable metadata helper exposed rejection of

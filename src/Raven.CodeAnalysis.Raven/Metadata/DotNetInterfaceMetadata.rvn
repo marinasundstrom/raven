@@ -10,8 +10,6 @@ import System.Reflection.Metadata.*
 import System.Reflection.Metadata.Ecma335.*
 import System.Reflection.PortableExecutable.*
 
-internal readonly record struct DotNetInterfaceDeclaration(Type: Type, NullableFlags: ImmutableArray<byte>, UniformFlags: bool) { }
-
 internal class DotNetInterfaceMetadata {
     private readonly field _images: ConcurrentDictionary<Module, ImmutableArray<byte>> = ConcurrentDictionary<Module, ImmutableArray<byte>>()
 

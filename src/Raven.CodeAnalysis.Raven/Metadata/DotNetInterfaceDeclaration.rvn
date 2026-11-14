@@ -1,0 +1,10 @@
+namespace Raven.CodeAnalysis.Metadata
+
+import System.*
+import System.Collections.Immutable.*
+
+internal readonly record struct DotNetInterfaceDeclaration(
+    Type: Type,
+    NullableFlags: ImmutableArray<byte>,
+    UniformFlags: bool
+)

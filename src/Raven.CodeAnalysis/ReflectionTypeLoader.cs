@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Reflection;
 
@@ -84,7 +85,9 @@ internal class ReflectionTypeLoader(ReflectionTypeServices services, Func<System
                     }
                 }
             }
-            if (resolved is NamedTypeSymbol named)
+            // Interface roots are nominal; an enclosing nullable context applies
+            // to their arguments, not to whether the interface is implemented.
+            if (resolved.GetNonNullableType() is NamedTypeSymbol named)
                 builder.Add(named);
         }
         return builder.ToImmutable();
@@ -174,7 +177,7 @@ internal class ReflectionTypeLoader(ReflectionTypeServices services, Func<System
         if (type is null || attribute is null)
             return type;
 
-        IList<CustomAttributeTypedArgument> names;
+        IList<CustomAttributeTypedArgument>? names = null;
         try
         {
             if (attribute.ConstructorArguments is not [{ Value: IList<CustomAttributeTypedArgument> labels }])
@@ -251,7 +254,7 @@ internal class ReflectionTypeLoader(ReflectionTypeServices services, Func<System
         }
     }
 
-    private bool TryCreateNullabilityInfo(ParameterInfo parameterInfo, out System.Reflection.NullabilityInfo nullabilityInfo)
+    private bool TryCreateNullabilityInfo(ParameterInfo parameterInfo, [NotNullWhen(true)] out System.Reflection.NullabilityInfo? nullabilityInfo)
     {
         try
         {
@@ -261,12 +264,12 @@ internal class ReflectionTypeLoader(ReflectionTypeServices services, Func<System
         }
         catch (Exception exception) when (IsUnavailableNullabilityReflection(exception))
         {
-            nullabilityInfo = null!;
+            nullabilityInfo = null;
             return false;
         }
     }
 
-    private bool TryCreateNullabilityInfo(FieldInfo fieldInfo, out System.Reflection.NullabilityInfo nullabilityInfo)
+    private bool TryCreateNullabilityInfo(FieldInfo fieldInfo, [NotNullWhen(true)] out System.Reflection.NullabilityInfo? nullabilityInfo)
     {
         try
         {
@@ -276,12 +279,12 @@ internal class ReflectionTypeLoader(ReflectionTypeServices services, Func<System
         }
         catch (Exception exception) when (IsUnavailableNullabilityReflection(exception))
         {
-            nullabilityInfo = null!;
+            nullabilityInfo = null;
             return false;
         }
     }
 
-    private bool TryCreateNullabilityInfo(PropertyInfo propertyInfo, out System.Reflection.NullabilityInfo nullabilityInfo)
+    private bool TryCreateNullabilityInfo(PropertyInfo propertyInfo, [NotNullWhen(true)] out System.Reflection.NullabilityInfo? nullabilityInfo)
     {
         try
         {
@@ -291,12 +294,12 @@ internal class ReflectionTypeLoader(ReflectionTypeServices services, Func<System
         }
         catch (Exception exception) when (IsUnavailableNullabilityReflection(exception))
         {
-            nullabilityInfo = null!;
+            nullabilityInfo = null;
             return false;
         }
     }
 
-    private bool TryCreateNullabilityInfo(EventInfo eventInfo, out System.Reflection.NullabilityInfo nullabilityInfo)
+    private bool TryCreateNullabilityInfo(EventInfo eventInfo, [NotNullWhen(true)] out System.Reflection.NullabilityInfo? nullabilityInfo)
     {
         try
         {
@@ -306,7 +309,7 @@ internal class ReflectionTypeLoader(ReflectionTypeServices services, Func<System
         }
         catch (Exception exception) when (IsUnavailableNullabilityReflection(exception))
         {
-            nullabilityInfo = null!;
+            nullabilityInfo = null;
             return false;
         }
     }
