@@ -40,6 +40,24 @@ IL](dotnet-conformance-and-divergence.md). A mismatch should remain listed there
 as a gap until it is fixed or earns an explicit Raven rationale with interop
 evidence.
 
+## From-end index normalization (2026-11-14)
+
+Formatting ReturnTypeCollector during the source port exposed a token-boundary
+bug: SyntaxNormalizer turned `items[^1]` into `items[^ 1]`. Raven requires adjacent
+from-end prefixes, so reparsing the formatted text produced diagnostics and lost
+the index expression. Four shared regressions reproduced the failure for literal
+and variable operands, range endpoints and standalone indexes; the binary-XOR
+control already passed.
+
+Both normalizers now preserve adjacency specifically after the caret owned by an
+IndexExpressionSyntax. Binary caret operators retain ordinary operator spacing.
+The existing language rule is unchanged; this fixes formatter output rather than
+adding a new syntax or target capability. The shared tests check token and syntax
+shape preservation as well as clean reparsing. Component evidence is under
+`artifacts/compiler-port/normalizer-index` on the modern .NET host.
+The 24-case baseline, all 29 adjacent C# normalizer tests and all 16 shared
+boundary tests against the Raven normalizer pass after the fix.
+
 ## Inherited interface reachability in overload ranking (2026-11-14)
 
 The overload conversion-ranking port exposed an incomplete interface traversal.

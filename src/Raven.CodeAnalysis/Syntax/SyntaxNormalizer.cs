@@ -523,6 +523,10 @@ public sealed class SyntaxNormalizer : SyntaxRewriter
         if (current.Parent is PrefixOperatorExpressionSyntax && IsWord(previous.Kind))
             return true;
 
+        // Preserve the required prefix adjacency for from-end indexes: ^1, not ^ 1.
+        if (previous.Kind == SyntaxKind.CaretToken && previous.Parent is IndexExpressionSyntax)
+            return false;
+
         if (IsOperator(previous) || IsOperator(current))
         {
             if (IsUnaryOperatorToken(previous) || IsUnaryOperatorToken(current))

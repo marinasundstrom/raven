@@ -62,7 +62,8 @@ The operand must be implicitly convertible to `int`. The result retains its
 When an array is indexed from the end, Raven computes the position from the
 array's length. The receiver and index operand are each evaluated exactly once.
 
-The prefix is adjacent: `^1` is valid, while `^ 1` is not.
+The prefix is adjacent: `^1` is valid, while `^ 1` is not. Syntax normalization
+preserves this adjacency, including in range endpoints.
 
 ## Ranges
 

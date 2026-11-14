@@ -55,6 +55,26 @@ public sealed class SyntaxNormalizerBoundaryTests
             reparsed.GetRoot().DescendantNodes().Select(node => node.Kind));
     }
 
+    [Theory]
+    [InlineData("let value = items[^1]", "[^1]")]
+    [InlineData("let value = items[^offset]", "[^offset]")]
+    [InlineData("let value = items[1..^1]", "^1")]
+    [InlineData("let index = ^2", "^2")]
+    [InlineData("let value = left ^ right", "left ^ right")]
+    public void FromEndIndexAdjacencyAndBinaryXorArePreserved(string source, string expected)
+    {
+        var tree = SyntaxTree.ParseText(source);
+        Assert.Empty(tree.GetDiagnostics());
+        var normalized = new SyntaxNormalizer().Visit(tree.GetRoot()).ToFullString();
+        Assert.Contains(expected, normalized);
+        var reparsed = SyntaxTree.ParseText(normalized);
+        Assert.Empty(reparsed.GetDiagnostics());
+        Assert.Equal(tree.GetRoot().DescendantTokens().Select(token => token.Text),
+            reparsed.GetRoot().DescendantTokens().Select(token => token.Text));
+        Assert.Equal(tree.GetRoot().DescendantNodes().Select(node => node.Kind),
+            reparsed.GetRoot().DescendantNodes().Select(node => node.Kind));
+    }
+
     [Fact]
     public void NestedExpressionsKeepTheirTokensTogetherAndSeparateMembers()
     {

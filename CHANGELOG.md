@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Preserve adjacent from-end index syntax during normalization in both compilers;
+  `^1` no longer becomes the invalid `^ 1`. Binary XOR spacing is unchanged.
+
 - Port generic receiver-based method construction to Raven using the shared
   inference services, preserving original-method identity and failure behavior.
 
