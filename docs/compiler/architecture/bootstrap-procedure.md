@@ -325,6 +325,15 @@ or interop require them. Verify conversions and overload selection with shared
 tests when adapting a callable boundary. Fix discovered compiler gaps rather
 than masking them with a port-only workaround.
 
+### Translate inheritance intent, including generated members
+
+A concrete C# `sealed class` normally becomes an ordinary Raven class, since
+Raven classes are sealed by default. Raven's explicit `sealed class` instead
+introduces an abstract closed-hierarchy root. Use `open` for classes that retain
+subclasses. Preserve generated partial members as part of a port: register symbol
+visitor partials in the Raven project's generator inputs and include them in
+component tests. Construction and visitor dispatch must both work at runtime.
+
 ### Prefer primary constructors when they clarify initialization
 
 Author direction, 2026-11-07: use primary constructors where they simplify a

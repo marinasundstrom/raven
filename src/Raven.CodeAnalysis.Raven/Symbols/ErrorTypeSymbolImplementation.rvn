@@ -1,0 +1,61 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.Collections.Immutable.*
+
+internal open partial class ErrorTypeSymbolImplementation(name: string, containingSymbol: Symbol, locations: Location[], declaringSyntaxReferences: SyntaxReference[])
+    : SourceSymbol(SymbolKind.ErrorType, name, containingSymbol, null, null, locations, declaringSyntaxReferences), ErrorTypeSymbol {
+    val Constructors: ImmutableArray<MethodSymbol> => []
+
+    val InstanceConstructors: ImmutableArray<MethodSymbol> => []
+
+    val StaticConstructor: MethodSymbol? => null
+
+    val TypeArguments: ImmutableArray<TypeSymbol> => []
+
+    val TypeParameters: ImmutableArray<TypeParameterSymbol> => []
+
+    val ConstructedFrom: TypeSymbol? => self
+
+    val IsAbstract: bool => false
+
+    val IsClosed: bool => true
+
+    val IsGenericType: bool => false
+
+    val IsUnboundGenericType: bool => false
+
+    val Interfaces: ImmutableArray<NamedTypeSymbol> => []
+
+    val AllInterfaces: ImmutableArray<NamedTypeSymbol> => []
+
+    val SpecialType: SpecialType => SpecialType.None
+
+    val IsNamespace: bool => false
+
+    val IsType: bool => true
+
+    val BaseType: NamedTypeSymbol? => null
+
+    val TypeKind: TypeKind => TypeKind.Error
+
+    val OriginalDefinition: TypeSymbol? => self
+
+    val Arity: int => 0
+
+    val UnderlyingTupleType: NamedTypeSymbol? => null
+
+    val TupleElements: ImmutableArray<FieldSymbol> => []
+
+    func GetMembers() -> ImmutableArray<Symbol> => []
+
+    func GetMembers(name: string) -> ImmutableArray<Symbol> => []
+
+    func LookupType(name: string) -> TypeSymbol? => null
+
+    func IsMemberDefined(name: string, out symbol: Symbol?) -> bool {
+        symbol = null
+        return false
+    }
+
+    func Construct(params typeArguments: TypeSymbol[]) -> TypeSymbol => self
+}

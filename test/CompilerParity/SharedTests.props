@@ -300,5 +300,6 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/FrameworkProjectionCatalogHostContractTests.cs" Link="Symbols/FrameworkProjectionCatalogHostContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/ExtensionPropertySymbolContractTests.cs" Link="Symbols/ExtensionPropertySymbolContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/NullableRelationalOperatorContractTests.cs" Link="BoundTree/NullableRelationalOperatorContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/ErrorSymbolContractTests.cs" Link="ErrorSymbolContractTests.cs" />
   </ItemGroup>
 </Project>

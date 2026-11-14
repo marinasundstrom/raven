@@ -3,18 +3,9 @@ using System.Collections.Immutable;
 namespace Raven.CodeAnalysis.Symbols;
 
 
-internal partial class ErrorTypeSymbolImplementation : SourceSymbol, ErrorTypeSymbol
+internal partial class ErrorTypeSymbolImplementation(string name, Symbol containingSymbol, Location[] locations, SyntaxReference[] declaringSyntaxReferences)
+    : SourceSymbol(SymbolKind.ErrorType, name, containingSymbol, null, null, locations, declaringSyntaxReferences), ErrorTypeSymbol
 {
-    private readonly Compilation _compilation;
-
-    public ErrorTypeSymbolImplementation(Compilation compilation, string name, Symbol containingSymbol, Location[] locations, SyntaxReference[] declaringSyntaxReferences)
-        : base(SymbolKind.ErrorType, name, containingSymbol, null, null, locations, declaringSyntaxReferences)
-    {
-        _compilation = compilation;
-
-        TypeKind = TypeKind.Error;
-    }
-
     public ImmutableArray<MethodSymbol> Constructors => [];
 
     public ImmutableArray<MethodSymbol> InstanceConstructors => [];
@@ -41,7 +32,7 @@ internal partial class ErrorTypeSymbolImplementation : SourceSymbol, ErrorTypeSy
 
     public NamedTypeSymbol? BaseType => null;
 
-    public TypeKind TypeKind { get; }
+    public TypeKind TypeKind => TypeKind.Error;
 
     public TypeSymbol? OriginalDefinition => this;
 

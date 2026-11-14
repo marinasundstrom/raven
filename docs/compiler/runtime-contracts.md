@@ -1,5 +1,15 @@
 # Runtime Contracts
 
+## Error recovery symbols (2026-11-14)
+
+Error symbols and error types no longer retain an unused Compilation reference.
+Their internal constructors accept the containing symbol directly; the invalid
+tuple metadata marker accepts its namespace. Matching C#/Raven primary constructors
+preserve identity, owner and empty recovery surfaces. Error-type Construct still
+returns the same recovery symbol for every argument list. No target mapping or
+native runtime encoding changes. Shared contracts execute against both source
+implementations on .NET; metadata-import regressions exercise the C# compiler.
+
 ## Nullable relational operators and extension-property construction (2026-11-14)
 
 The shared C#/Raven BoundBinaryOperator lookup now admits mixed nullable-value and

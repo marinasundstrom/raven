@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port error recovery symbols and the invalid-tuple metadata marker to Raven,
+  retaining symbol identity and recovery behavior. Remove their unused Compilation
+  dependency in both source implementations and cover them with shared C# tests.
+
 - Port synthesized and constructed extension-property symbols to Raven with
   shared C# tests. Constructed properties retain the original definition,
   documentation provider and declared recovery type.

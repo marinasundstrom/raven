@@ -11,6 +11,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Error recovery symbols
+
+Port ErrorSymbolImplementation, ErrorTypeSymbolImplementation and the
+UnsupportedTupleSignatureType metadata-recovery marker. Both source languages use
+primary constructors and retain reference identity, source ownership, empty member
+surfaces and total error-type construction. Remove the unused Compilation fields
+and constructor parameters; the tuple marker accepts its containing namespace.
+Compilation and ReflectionTypeLoader keep responsibility for supplying that owner.
+The Raven project includes both generated error-symbol visitor partials, with
+shared tests checking dispatch through SymbolVisitor as well as construction.
+No new target contract is required for symbols that consume no runtime services.
+
+Raven ordinary classes are sealed by default; do not copy C#'s `sealed` keyword
+onto concrete Raven classes, where it would instead declare an abstract closed
+hierarchy root. ErrorTypeSymbolImplementation remains open for its marker subtype.
+These are identity-bearing symbols, not records.
+
+Validation: targeted baseline (2 tests), required build with RavenDoc generation
+disabled, 3,527 C# parity tests,
+37 error recovery/imported tuple tests, and three shared C# contracts against the
+emitted Raven component. Component artifacts are in
+`artifacts/compiler-port/error-symbols`. Validation executes on .NET 11; shared
+contracts do not claim native neoCLR execution. The full integration run for
+51bc30e4e is still running and does not include this slice.
+
 ## Extension-property symbols and nullable comparison stabilization
 
 Port SynthesizedExtensionPropertySymbol and ConstructedExtensionPropertySymbol

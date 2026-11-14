@@ -663,13 +663,13 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
     private ErrorSymbolImplementation CreateErrorSymbol()
     {
         EnsureSetup();
-        return new ErrorSymbolImplementation(this, "Error", GlobalNamespace, [], []);
+        return new ErrorSymbolImplementation("Error", GlobalNamespace, [], []);
     }
 
     private ErrorTypeSymbolImplementation CreateErrorTypeSymbol()
     {
         EnsureSetup();
-        return new ErrorTypeSymbolImplementation(this, "Error", GlobalNamespace, [], []);
+        return new ErrorTypeSymbolImplementation("Error", GlobalNamespace, [], []);
     }
 
     public TypeSymbol NullTypeSymbol => _nullTypeSymbol ??= new NullTypeSymbol(this);

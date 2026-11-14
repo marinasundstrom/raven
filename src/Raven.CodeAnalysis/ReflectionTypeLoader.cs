@@ -161,7 +161,7 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
         int cursor = 0;
         bool valid = true;
         var projected = Visit(type);
-        return valid && cursor == names.Count ? projected : new UnsupportedTupleSignatureType(compilation);
+        return valid && cursor == names.Count ? projected : new UnsupportedTupleSignatureType(compilation.GlobalNamespace);
 
         TypeSymbol Visit(TypeSymbol current)
         {

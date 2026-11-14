@@ -1,0 +1,5 @@
+namespace Raven.CodeAnalysis.Symbols
+
+internal open partial class ErrorSymbolImplementation(name: string, containingSymbol: Symbol, locations: Location[], declaringSyntaxReferences: SyntaxReference[])
+    : SourceSymbol(SymbolKind.Error, name, containingSymbol, null, null, locations, declaringSyntaxReferences), ErrorSymbol {
+}
