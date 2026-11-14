@@ -1,0 +1,13 @@
+namespace Raven.CodeAnalysis
+
+internal interface ArgumentEvaluationServices : MethodGroupCompatibilityServices {
+    val AsyncCallbacks: CallbackInferenceServices { get; }
+
+    val FunctionExpressions: FunctionExpressionServices { get; }
+
+    func IsUninhabitedVoid(type: TypeSymbol) -> bool
+
+    func ClassifyExpressionConversion(expression: BoundExpression, destination: TypeSymbol) -> Conversion
+
+    func ReportComparison(parameter: ParameterSymbol, argumentType: TypeSymbol?, result: OverloadArgumentComparisonResult, detail: string?)
+}

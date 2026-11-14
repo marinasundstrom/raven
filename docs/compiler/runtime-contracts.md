@@ -1,5 +1,16 @@
 # Runtime Contracts
 
+## Argument evaluation services (2026-11-14)
+
+ArgumentEvaluationServices supplies expression conversions and the existing
+function/callback inference services, plus method-group candidate construction,
+logging and cancellation. IsUninhabitedVoid remains owned by the resolver's
+Compilation-backed adapter: a selected unit runtime contract may inhabit CLI void.
+The shared evaluation algorithm must not infer this policy from a target name or
+assume every metadata void is uninhabited. The adapter retains binder context for
+constant-sensitive conversion checks. Both C# and Raven implement evaluation;
+.NET remains the default and no new native runtime encoding is introduced.
+
 ## Overload applicability services (2026-11-14)
 
 OverloadApplicabilityServices separates candidate placement and collection

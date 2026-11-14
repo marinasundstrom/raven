@@ -551,9 +551,6 @@ internal sealed class OverloadResolver
         BoundExpression? receiver, Compilation compilation, Binder? binder)
         => OverloadSpecificity.IsMoreSpecific(candidate, current, arguments, receiver, new InferenceServices(compilation, binder));
 
-    private static bool IsImplicitSpanConversion(Compilation compilation, TypeSymbol source, TypeSymbol destination)
-        => OverloadSpecificity.IsImplicitSpanConversion(compilation, source, destination);
-
     private static void LogComparison(
         List<OverloadArgumentComparisonLog>? log,
         ParameterSymbol parameter,
@@ -589,7 +586,7 @@ internal sealed class OverloadResolver
 
     private sealed class ApplicabilityServices(Compilation compilation, Binder? binder,
         Func<ParameterSymbol, BoundFunctionExpression, bool>? canBindLambda,
-        List<OverloadArgumentComparisonLog>? comparisonLog) : OverloadApplicabilityServices
+        List<OverloadArgumentComparisonLog>? comparisonLog) : OverloadApplicabilityServices, ArgumentEvaluationServices
     {
         public Conversion ClassifyConversion(TypeSymbol source, TypeSymbol destination, bool includeUserDefined)
             => compilation.ClassifyConversion(source, destination, includeUserDefined: includeUserDefined);
@@ -597,10 +594,22 @@ internal sealed class OverloadResolver
         public void ThrowIfCancellationRequested() => ThrowIfDiagnosticBindingCancellationRequested(binder);
 
         public bool TryEvaluateArgument(ParameterSymbol parameter, BoundExpression argument, RefKind argumentRefKind, ref int score)
-            => OverloadResolver.TryEvaluateArgument(parameter, argument, argumentRefKind, compilation, binder, canBindLambda, comparisonLog, ref score);
+            => ArgumentEvaluation.TryEvaluateArgument(parameter, argument, argumentRefKind, this, canBindLambda, ref score);
 
         public bool TryEvaluateParamsElement(ParameterSymbol parameter, BoundExpression argument, ref int score)
-            => OverloadResolver.TryEvaluateParamsElement(parameter, argument, compilation, binder, comparisonLog, ref score);
+            => ArgumentEvaluation.TryEvaluateParamsElement(parameter, argument, this, ref score);
+
+        public CallbackInferenceServices AsyncCallbacks => compilation;
+
+        public FunctionExpressionServices FunctionExpressions => compilation;
+
+        public bool IsUninhabitedVoid(TypeSymbol type) => OverloadResolver.IsUninhabitedVoid(type, compilation);
+
+        public Conversion ClassifyExpressionConversion(BoundExpression expression, TypeSymbol destination)
+            => BoundExpressionConversions.Classify(compilation, expression, destination, binder);
+
+        public MethodSymbol? ConstructCandidate(MethodSymbol candidate, MethodSymbol delegateInvoke)
+            => TryConstructMethodGroupCandidate(candidate, delegateInvoke, compilation, binder);
 
         public void ReportComparison(ParameterSymbol parameter, TypeSymbol? argumentType, OverloadArgumentComparisonResult result, string? detail)
             => LogComparison(comparisonLog, parameter, argumentType, result, detail);
@@ -623,310 +632,8 @@ internal sealed class OverloadResolver
         => OverloadArgumentMapper.TryMapArguments(parameters, arguments, treatAsExtension,
             out orderedArguments, out paramsArguments, out paramsParameterIndex);
 
-    private static bool TryEvaluateParamsElement(
-        ParameterSymbol paramsParameter,
-        BoundExpression argument,
-        Compilation compilation,
-        Binder? binder,
-        List<OverloadArgumentComparisonLog>? comparisonLog,
-        ref int score)
-    {
-        ThrowIfDiagnosticBindingCancellationRequested(binder);
-
-        if (!ParameterCollectionTypes.TryGetElementType(paramsParameter.Type, out var elementType))
-            return TryEvaluateArgument(paramsParameter, argument, RefKind.None, compilation, binder, null, comparisonLog, ref score);
-
-        var argumentType = argument.Type;
-        if (argumentType is null || IsUninhabitedVoid(argumentType, compilation))
-        {
-            LogComparison(comparisonLog, paramsParameter, argumentType, OverloadArgumentComparisonResult.NullArgumentType, "params element argument has no valid type");
-            return false;
-        }
-
-        var conversion = BoundExpressionConversions.Classify(compilation, argument, elementType, binder);
-        if (!conversion.IsImplicit)
-        {
-            LogComparison(comparisonLog, paramsParameter, argumentType, OverloadArgumentComparisonResult.ConversionFailed, "params element conversion failed");
-            return false;
-        }
-
-        score += IsImplicitSpanConversion(compilation, argumentType, elementType)
-            ? 2
-            : OverloadConversionRanking.GetConversionScore(conversion);
-        LogComparison(comparisonLog, paramsParameter, argumentType, OverloadArgumentComparisonResult.Success, "params element conversion succeeded");
-        return true;
-    }
-
-    private static bool TryEvaluateArgument(
-        ParameterSymbol parameter,
-        BoundExpression argument,
-        RefKind argumentRefKind,
-        Compilation compilation,
-        Binder? binder,
-        Func<ParameterSymbol, BoundFunctionExpression, bool>? canBindLambda,
-        List<OverloadArgumentComparisonLog>? comparisonLog,
-        ref int score)
-    {
-        ThrowIfDiagnosticBindingCancellationRequested(binder);
-
-        var argType = argument.Type;
-        var parameterTargetType = parameter.Type is NullableTypeSymbol nullableParameterType
-            ? nullableParameterType.UnderlyingType
-            : parameter.Type;
-
-        if (parameter.RefKind is RefKind.Ref or RefKind.Out or RefKind.In)
-        {
-            // Writable storage can be borrowed by a read-only parameter. The
-            // reverse direction remains invalid because it would allow mutation.
-            if (argumentRefKind != parameter.RefKind &&
-                !(parameter.RefKind == RefKind.In && argumentRefKind == RefKind.Ref))
-            {
-                LogComparison(comparisonLog, parameter, argument.Type, OverloadArgumentComparisonResult.RefKindMismatch, "argument ref kind does not match parameter ref kind");
-                return false;
-            }
-
-            if (parameter.RefKind == RefKind.Out && argument is BoundAddressOfExpression { IsTypeInferredOutArgument: true })
-            {
-                LogComparison(comparisonLog, parameter, parameter.GetByRefElementType(), OverloadArgumentComparisonResult.Success, "untyped output accepts the out parameter type");
-                return true;
-            }
-
-            if (argType is null)
-            {
-                LogComparison(comparisonLog, parameter, argument.Type, OverloadArgumentComparisonResult.NullArgumentType, "argument type is null");
-                return false;
-            }
-
-            if (IsUninhabitedVoid(argType, compilation))
-            {
-                LogComparison(comparisonLog, parameter, argType, OverloadArgumentComparisonResult.VoidArgument, "argument type is void");
-                return false;
-            }
-
-            if (argument is not BoundAddressOfExpression ||
-                argType is not AddressTypeSymbol addressType ||
-                IsUninhabitedVoid(argType, compilation))
-            {
-                LogComparison(comparisonLog, parameter, argType, OverloadArgumentComparisonResult.RefKindMismatch, "argument is not an address to match ref/out/in");
-                return false;
-            }
-
-            var parameterType = parameter.Type;
-            var referencedType = addressType.ReferencedType;
-
-            var expectedByRefElementType = parameter.GetByRefElementType();
-            // Reference-type nullable annotations are not part of the CLR by-ref
-            // signature. They affect input/output contracts and flow, but must not
-            // make an otherwise identical ref/out/in storage location inapplicable.
-            // The comparer still distinguishes nullable value types because those
-            // have a different runtime representation.
-            if (!SymbolEqualityComparer.IgnoringNullability.Equals(referencedType, expectedByRefElementType))
-            {
-                LogComparison(comparisonLog, parameter, referencedType, OverloadArgumentComparisonResult.RefKindMismatch, "address type does not match parameter type");
-                return false;
-            }
-
-            LogComparison(comparisonLog, parameter, referencedType, OverloadArgumentComparisonResult.Success, "address argument matches ref/out/in parameter");
-
-            return true;
-        }
-
-        if (argumentRefKind != RefKind.None)
-        {
-            LogComparison(comparisonLog, parameter, argument.Type, OverloadArgumentComparisonResult.RefKindMismatch, "ref/out/in argument supplied for non-byref parameter");
-            return false;
-        }
-
-        // Method group conversions must be validated against the target delegate type.
-        // Without this, a method group can appear applicable for unrelated delegate types
-        // (e.g. RequestDelegate) which breaks overload resolution for APIs that have both
-        // RequestDelegate and System.Delegate overloads (like ASP.NET Minimal APIs).
-        if (argument is BoundMethodGroupExpression methodGroup && parameterTargetType is NamedTypeSymbol target)
-        {
-            if (target.TypeKind == TypeKind.Delegate)
-            {
-                if (!IsMethodGroupCompatibleWithDelegate(methodGroup, target, compilation, binder))
-                {
-                    LogComparison(comparisonLog, parameter, target, OverloadArgumentComparisonResult.ConversionFailed, "method group is incompatible with delegate");
-                    return false;
-                }
-
-                // Compatible method group => treat as a successful match without further conversion scoring.
-                LogComparison(comparisonLog, parameter, target, OverloadArgumentComparisonResult.Success, "method group compatible with delegate");
-                return true;
-            }
-
-            // Allow method groups to match System.Delegate / System.MulticastDelegate parameters.
-            if (IsSystemDelegateLike(target))
-            {
-                LogComparison(comparisonLog, parameter, target, OverloadArgumentComparisonResult.Success, "method group accepted for System.Delegate-like parameter");
-                return true;
-            }
-
-            // The bound method-group placeholder is an error type, not a value
-            // convertible to every reference type. Use its natural function type
-            // for ordinary conversions (for example to object).
-            argType = methodGroup.DelegateType;
-            if (argType is null || argType.ContainsErrorType())
-            {
-                LogComparison(comparisonLog, parameter, target, OverloadArgumentComparisonResult.ConversionFailed, "method group has no natural function type for this target");
-                return false;
-            }
-        }
-
-        bool lambdaCompatible = false;
-        if (argument is BoundFunctionExpression lambda && parameterTargetType is NamedTypeSymbol delegateType)
-        {
-            // Unwrap Expression<TDelegate> — treat it like a delegate parameter for lambda compatibility,
-            // using the inner delegate type for signature checking.
-            var isExpressionTree = false;
-            var effectiveDelegateType = delegateType;
-            if (delegateType.TypeKind != TypeKind.Delegate &&
-                TryGetExpressionTreeDelegateType(delegateType, out var innerDelegateType))
-            {
-                effectiveDelegateType = innerDelegateType;
-                isExpressionTree = true;
-            }
-
-            if (effectiveDelegateType.TypeKind == TypeKind.Delegate)
-            {
-                if (lambda.Symbol is LambdaSymbol { IsAsync: true })
-                {
-                    var invoke = effectiveDelegateType.GetDelegateInvokeMethod();
-                    string? asyncDetail = null;
-                    var asyncCompatible = invoke is not null && AsyncDelegateCompatibility.IsCompatible(lambda, invoke.ReturnType, compilation, out asyncDetail);
-
-                    if (!asyncCompatible)
-                    {
-                        LogComparison(comparisonLog, parameter, effectiveDelegateType, OverloadArgumentComparisonResult.LambdaIncompatible, asyncDetail ?? "async delegate mismatch");
-                        return false;
-                    }
-                }
-
-                var effectiveDelegateTypeArguments = TypeSubstitution.GetShallowTypeArguments(effectiveDelegateType);
-                if (effectiveDelegateType.IsGenericType &&
-                    !effectiveDelegateTypeArguments.IsDefaultOrEmpty &&
-                    effectiveDelegateTypeArguments.Any(static t => t is TypeParameterSymbol))
-                {
-                    lambdaCompatible = true;
-                    LogComparison(comparisonLog, parameter, effectiveDelegateType, OverloadArgumentComparisonResult.Success, isExpressionTree ? "lambda retained for generic expression-tree binding" : "lambda retained for generic delegate binding");
-                }
-                else if (canBindLambda is not null)
-                {
-                    if (!canBindLambda(parameter, lambda))
-                    {
-                        LogComparison(comparisonLog, parameter, effectiveDelegateType, OverloadArgumentComparisonResult.LambdaIncompatible, "lambda rejected by binder callback");
-                        return false;
-                    }
-
-                    lambdaCompatible = true;
-                    LogComparison(comparisonLog, parameter, effectiveDelegateType, OverloadArgumentComparisonResult.Success, "lambda accepted via binder callback");
-                }
-                else if (!lambda.IsCompatibleWithDelegate(effectiveDelegateType, compilation))
-                {
-                    LogComparison(comparisonLog, parameter, effectiveDelegateType, OverloadArgumentComparisonResult.LambdaIncompatible, "lambda signature is incompatible with delegate");
-                    return false;
-                }
-                else
-                {
-                    lambdaCompatible = true;
-                    LogComparison(comparisonLog, parameter, effectiveDelegateType, OverloadArgumentComparisonResult.Success, isExpressionTree ? "lambda compatible with expression-tree delegate" : "lambda compatible with delegate");
-                }
-
-                argType = lambda.DelegateType ?? argType;
-            }
-            else if (IsSystemDelegateLike(delegateType))
-            {
-                var inferredDelegate = lambda.DelegateType as NamedTypeSymbol;
-                if (inferredDelegate is null || inferredDelegate.TypeKind != TypeKind.Delegate)
-                {
-                    LogComparison(comparisonLog, parameter, delegateType, OverloadArgumentComparisonResult.LambdaIncompatible, "lambda does not have an inferred delegate type");
-                    return false;
-                }
-
-                lambdaCompatible = true;
-                argType = inferredDelegate;
-                LogComparison(comparisonLog, parameter, delegateType, OverloadArgumentComparisonResult.Success, "lambda accepted for System.Delegate-like parameter");
-            }
-        }
-
-        if (argType is null)
-        {
-            LogComparison(comparisonLog, parameter, argument.Type, OverloadArgumentComparisonResult.NullArgumentType, "argument type is null");
-            return false;
-        }
-
-        if (IsUninhabitedVoid(argType, compilation))
-        {
-            LogComparison(comparisonLog, parameter, argType, OverloadArgumentComparisonResult.VoidArgument, "argument type is void");
-            return false;
-        }
-
-        if (argument is BoundAddressOfExpression)
-        {
-            var conversion = compilation.ClassifyConversion(argType, parameter.Type);
-            if (!conversion.IsImplicit)
-            {
-                LogComparison(comparisonLog, parameter, argType, OverloadArgumentComparisonResult.ConversionFailed, OverloadConversionRanking.DescribeConversion(conversion));
-                return false;
-            }
-
-            score += OverloadConversionRanking.GetConversionScore(conversion);
-            LogComparison(comparisonLog, parameter, argType, OverloadArgumentComparisonResult.Success, OverloadConversionRanking.DescribeConversion(conversion));
-            return true;
-        }
-
-        if (!lambdaCompatible)
-        {
-            // Method groups use the natural function type established above, not
-            // their error-type placeholder. Value expressions retain constants.
-            var conversion = argument is BoundMethodGroupExpression
-                ? compilation.ClassifyConversion(argType, parameter.Type)
-                : BoundExpressionConversions.Classify(compilation, argument, parameter.Type, binder);
-            if (!conversion.IsImplicit)
-            {
-                LogComparison(comparisonLog, parameter, argType, OverloadArgumentComparisonResult.ConversionFailed, OverloadConversionRanking.DescribeConversion(conversion));
-                return false;
-            }
-
-            var conversionScore = IsImplicitSpanConversion(compilation, argType, parameter.Type)
-                ? 2
-                : OverloadConversionRanking.GetConversionScore(conversion);
-
-            if (argType.TypeKind == TypeKind.Delegate && parameter.Type.TypeKind == TypeKind.Delegate &&
-                SymbolEqualityComparer.IgnoringNullability.Equals(argType, parameter.Type))
-            {
-                conversionScore = 0;
-            }
-
-            if (parameter.Type is NullableTypeSymbol { UnderlyingType.IsValueType: true } nullableParam && !Conversion.IsNullable(argType))
-            {
-                var liftedConversion = compilation.ClassifyConversion(argType, nullableParam.UnderlyingType);
-                if (liftedConversion.Exists)
-                    conversionScore = OverloadConversionRanking.GetConversionScore(liftedConversion);
-
-                conversionScore++;
-            }
-
-            score += conversionScore;
-            LogComparison(comparisonLog, parameter, argType, OverloadArgumentComparisonResult.Success, OverloadConversionRanking.DescribeConversion(conversion));
-        }
-        else
-        {
-            LogComparison(comparisonLog, parameter, argType, OverloadArgumentComparisonResult.Success, "lambda compatibility accepted");
-        }
-        return true;
-    }
-
     internal static bool AreMethodGroupSignaturesCompatible(MethodSymbol method, MethodSymbol invoke, Compilation compilation, Binder? binder)
         => MethodGroupCompatibility.HasCompatibleSignature(method, invoke, new InferenceServices(compilation, binder));
-
-    private static bool IsMethodGroupCompatibleWithDelegate(BoundMethodGroupExpression methodGroup,
-        NamedTypeSymbol delegateType, Compilation compilation, Binder? binder)
-        => MethodGroupCompatibility.IsCompatible(methodGroup, delegateType, new InferenceServices(compilation, binder));
-
-    private static bool IsSystemDelegateLike(NamedTypeSymbol type)
-        => OverloadSpecificity.IsSystemDelegateLike(type);
 
     private static bool HasSufficientArguments(ImmutableArray<ParameterSymbol> parameters, int providedCount)
     {

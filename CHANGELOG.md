@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port overload argument evaluation to Raven with shared conversion/scoring,
+  by-reference storage and callback compatibility tests. Keep expression conversion
+  context and unit/void runtime policy behind explicit services.
+
 - Port overload applicability orchestration to Raven, preserving argument mapping,
   defaults, parameter-collection expansion and scoring behind explicit evaluation
   services, with shared C# parity coverage.

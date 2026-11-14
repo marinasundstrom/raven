@@ -11,6 +11,39 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Argument evaluation
+
+Port ordinary/by-reference arguments and parameter-collection elements in
+ArgumentEvaluation. The resolver's scoped adapter supplies expression-sensitive
+conversions, candidate construction, logging, cancellation, existing function
+services and target-aware unit/void availability. The shared algorithm retains
+method-group natural types, concrete/generic/expression-tree lambda compatibility,
+async checks, address storage rules and conversion scoring. Raven expresses the
+optional binder callback as a nullable function type; C# retains Func with the
+same signature. Existing explicit null guards are preserved across the port.
+
+Remove an unused parameter-type local and a repeated void check after the same
+condition already rejected the argument. Neither cleanup changes behavior. The
+C# tests exercise score accumulation, conversion failure, target-supplied void
+availability, missing types, ref/out/in borrowing and storage identity, inferred
+out storage, address conversions, parameter-collection fallback, binder callbacks,
+method groups and cancellation. The callback cases invoke the Raven function-type
+parameter from C#, checking the callable boundary in both implementations.
+
+Validation: the preceding 440-case overload baseline passed; both net10.0/net11.0
+core builds, all 3,335 C# parity tests, 32 shared contracts against emitted Raven,
+54 focused contract/runtime cases, 440 overload cases and 75 async cases pass.
+The focused set includes .NET-hosted neoCLR callback symbol checks, not native
+execution. Whitespace formatting, shared-test body parity and diff checks pass.
+No RavenDoc generation. The independent `513d0c0ae` full-source integration is
+still live and predates this slice. Next: candidate collection, priority pruning,
+ambiguity selection and logging in the remaining resolver orchestration.
+
+Artifact bundle: `artifacts/compiler-port/argument-evaluation`. It uses the
+completed `e342f5fec` dependency assembly with the newer ported symbol type-query
+source and previously validated overload helpers. Resolver orchestration and host
+adapters remain outstanding; this is not full compiler integration evidence.
+
 ## Overload applicability orchestration
 
 Port OverloadApplicability and its service contract. The shared algorithm owns
