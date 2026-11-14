@@ -275,8 +275,7 @@ internal partial open class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionN
     }
 
     private static func BuildMetadataIdentity(assembly: Assembly, metadataName: string) -> string {
-        let assemblyName = assembly.GetName().Name ?? string.Empty
-        return"${assemblyName}:${metadataName}"
+        return ReflectionMetadataCacheKey.Create(assembly, metadataName)
     }
 
     func GetOrCreateNamespaceSymbol(ns: string?) -> NamespaceSymbol {

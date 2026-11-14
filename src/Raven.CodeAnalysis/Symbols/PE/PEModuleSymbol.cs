@@ -283,10 +283,7 @@ internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionNamesp
     }
 
     private static string BuildMetadataIdentity(Assembly assembly, string metadataName)
-    {
-        var assemblyName = assembly.GetName().Name ?? string.Empty;
-        return $"{assemblyName}:{metadataName}";
-    }
+        => ReflectionMetadataCacheKey.Create(assembly, metadataName);
 
     public NamespaceSymbol GetOrCreateNamespaceSymbol(string? ns)
     {

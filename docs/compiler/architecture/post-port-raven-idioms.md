@@ -22,6 +22,12 @@ mechanically to every conditional or pattern.
 
 ## Performance candidates to profile
 
+- `ReflectionGenericArgumentExtensions.SliceGenericArgumentsPerLevel`: measure
+  per-level LINQ iterator/array allocations before replacing Skip/Take with direct
+  copying. Preserve outer-to-inner argument ownership, empty levels and truncation
+  behavior when given a partial or inconsistent chain. Keep this separate from
+  reflection cache identity corrections; avoid caching caller-owned chain data.
+
 - `PEModuleSymbol.GetType` / `ResolveFromAssemblySymbols`: profile repeated assembly
   identity and metadata-name construction on uncached cross-assembly lookups.
   Consider one per-call identity snapshot before another cache. Preserve full

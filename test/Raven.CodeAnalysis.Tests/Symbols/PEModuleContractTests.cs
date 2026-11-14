@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Reflection.Emit;
 
 using Raven.CodeAnalysis.Metadata;
 using Raven.CodeAnalysis.Symbols;
@@ -99,6 +100,37 @@ public sealed class PEModuleContractTests
         assembly.AddModules(first, second);
         Assert.Null(first.GetType(typeof(string)));
         Assert.Same(referenced.GetType(typeof(string)), assembly.GetType(typeof(string)));
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public void CachedTypesRespectAssemblyVersion(int secondVersion, bool equivalent)
+    {
+        var firstType = CreateVersionedType(1);
+        var secondType = CreateVersionedType(secondVersion);
+        var (referenced, _) = Create(secondType.Assembly);
+        var provider = Provider();
+        MetadataSymbolFixture.Set(provider, "get_ReferencedAssemblySymbols", new AssemblySymbol[] { referenced });
+        var (_, module) = Create(firstType.Assembly, provider);
+        var first = module.GetType(firstType);
+        var second = module.GetType(secondType);
+        Assert.NotNull(first);
+        Assert.NotNull(second);
+        if (equivalent)
+            Assert.Same(first, second);
+        else
+        {
+            Assert.NotSame(first, second);
+            Assert.Same(referenced.GetType(secondType), second);
+        }
+    }
+
+    private static Type CreateVersionedType(int version)
+    {
+        var assembly = AssemblyBuilder.DefineDynamicAssembly(
+            new AssemblyName("ModuleCacheIdentity") { Version = new Version(version, 0, 0, 0) }, AssemblyBuilderAccess.Run);
+        return assembly.DefineDynamicModule("main").DefineType("Fixture.Item", TypeAttributes.Public).CreateType()!;
     }
 
     [Fact]

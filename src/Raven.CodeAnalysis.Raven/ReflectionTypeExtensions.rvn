@@ -1,0 +1,76 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Runtime.CompilerServices.*
+
+internal static class ReflectionTypeExtensions {
+    [Extension]
+    static func IsNullableValueType(type: Type) -> bool {
+        if !type.IsConstructedGenericType || !type.IsValueType {
+            return false
+        }
+        let definition = type.GetGenericTypeDefinition()
+        return definition.FullName == "System.Nullable`1" && definition.Assembly == definition.BaseType?.Assembly
+    }
+
+    [Extension]
+    static func RequiresNestedChainResolution(type: Type) -> bool {
+        return type.IsNested && (type.IsGenericType || type.ContainsGenericParameters || (type.DeclaringType?.IsGenericType ?? false))
+    }
+
+    [Extension]
+    static func DeclaringTypeChain(type: Type) -> IReadOnlyList<Type> {
+        let chain = List<Type>()
+        var current: Type? = type
+        while let resolved: Type = current {
+            chain.Add(resolved)
+            current = resolved.DeclaringType
+        }
+        chain.Reverse()
+        return chain
+    }
+
+    [Extension]
+    static func SimpleName(type: Type) -> string {
+        let name = type.Name
+        let tick = name.IndexOf('`')
+        return if tick >= 0 {
+            name[..tick]
+        } else {
+            name
+        }
+    }
+
+    [Extension]
+    static func TotalRuntimeArity(type: Type) -> int {
+        if !type.IsGenericType && !type.IsGenericTypeDefinition {
+            return 0
+        }
+        let definition = if type.IsGenericTypeDefinition {
+            type
+        } else {
+            type.GetGenericTypeDefinition()
+        }
+        return definition.GetGenericArguments().Length
+    }
+
+    [Extension]
+    static func DeclaredArity(type: Type) -> int {
+        if !type.IsGenericType && !type.IsGenericTypeDefinition {
+            return 0
+        }
+        let total = type.TotalRuntimeArity()
+        let declaringTotal = if let declaring: Type = type.DeclaringType {
+            declaring.TotalRuntimeArity()
+        } else {
+            0
+        }
+        return Math.Max(0, total - declaringTotal)
+    }
+
+    [Extension]
+    static func NestedNameAndDeclaredArity(type: Type) -> (name: string, declaredArity: int) {
+        return (type.SimpleName(), type.DeclaredArity())
+    }
+}

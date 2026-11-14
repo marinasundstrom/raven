@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Preserve full assembly identities and closed generic arguments in reflection
+  cache keys, and reuse successfully resolved closed nested types. Port reflection
+  identity and nested generic helpers to Raven alongside the C# bootstrap sources.
+
 - Port PE module/assembly ownership and friend-assembly access to Raven. Keep
   reference discovery behind a provider contract; refresh global namespaces when
   modules change and continue assembly type lookup after a module miss.

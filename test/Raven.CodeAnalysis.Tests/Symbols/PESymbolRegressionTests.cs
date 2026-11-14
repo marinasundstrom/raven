@@ -438,6 +438,20 @@ public class MemberContainer {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void ClosedNestedTypesWithDifferentArgumentsHaveDistinctCachedSymbols()
+    {
+        var compilation = Compilation.Create("nested_cache_arguments")
+            .AddReferences(TestMetadataReferences.Default);
+        var first = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetType(typeof(Dictionary<int, string>.Enumerator)));
+        var second = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetType(typeof(Dictionary<int, bool>.Enumerator)));
+        Assert.NotSame(first, second);
+        Assert.Equal(SpecialType.System_String, first.ContainingType!.TypeArguments[1].SpecialType);
+        Assert.Equal(SpecialType.System_Boolean, second.ContainingType!.TypeArguments[1].SpecialType);
+        Assert.Same(second, compilation.GetType(typeof(Dictionary<int, bool>.Enumerator)));
+    }
+
+    [Fact]
     public void MetadataType_AndReflectionType_ResolveToSameSymbol()
     {
         var compilation = Compilation.Create("pe_identity_single", new CompilationOptions(OutputKind.ConsoleApplication))

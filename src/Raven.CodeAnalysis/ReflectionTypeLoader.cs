@@ -363,7 +363,7 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
         if (IsRuntimeVoid(type))
         {
             var unit = compilation.GetSpecialType(SpecialType.System_Unit);
-            var hasVoidMetadataCacheKey = TryGetMetadataCacheKey(type, out var voidMetadataCacheKey);
+            var hasVoidMetadataCacheKey = ReflectionMetadataCacheKey.TryCreate(type, out var voidMetadataCacheKey);
             CacheResolvedType(type, hasVoidMetadataCacheKey ? voidMetadataCacheKey : null, unit);
             return unit;
         }
@@ -371,7 +371,7 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
         if (_cache.TryGetValue(type, out var cached))
             return cached;
 
-        var hasMetadataCacheKey = TryGetMetadataCacheKey(type, out var metadataCacheKey);
+        var hasMetadataCacheKey = ReflectionMetadataCacheKey.TryCreate(type, out var metadataCacheKey);
         if (hasMetadataCacheKey && _metadataCache.TryGetValue(metadataCacheKey!, out var metadataCached))
         {
             _cache[type] = metadataCached;
@@ -427,7 +427,12 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
             //   definition and construct it directly.
 
             if (type.RequiresNestedChainResolution())
-                return ResolveNestedTypeChain(type, methodContext);
+            {
+                var nested = ResolveNestedTypeChain(type, methodContext);
+                if (hasMetadataCacheKey && nested.TypeKind != TypeKind.Error)
+                    CacheResolvedType(type, metadataCacheKey, nested);
+                return nested;
+            }
 
             var genericTypeDefinition = (NamedTypeSymbol?)ResolveType(type.GetGenericTypeDefinition(), methodContext);
             if (genericTypeDefinition is null)
@@ -564,8 +569,6 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
 
             current = constructedOuter;
         }
-
-        var str = current.ToString();
 
         for (int i = 1; i < chain.Count; i++)
         {
@@ -867,22 +870,6 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
             yield return "System.Private.CoreLib";
     }
 
-    private static bool TryGetMetadataCacheKey(Type type, out string? key)
-    {
-        key = null;
-
-        if (type.IsGenericParameter || type.ContainsGenericParameters)
-            return false;
-
-        var metadataName = GetMetadataName(type);
-        if (string.IsNullOrEmpty(metadataName))
-            return false;
-
-        var assemblyName = type.Assembly.GetName().Name;
-        key = $"{assemblyName ?? string.Empty}:{metadataName}";
-        return true;
-    }
-
     private void CacheResolvedType(Type runtimeType, string? metadataCacheKey, TypeSymbol symbol)
     {
         _cache[runtimeType] = symbol;
@@ -950,185 +937,5 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
             .OfType<EventSymbol>()
             // TODO: Better condition for filtering
             .FirstOrDefault(x => x.Name == ifaceEvent.Name);
-    }
-}
-
-internal readonly record struct MethodIdentity(
-    string? ModuleName,
-    Guid ModuleVersionId,
-    int MetadataToken,
-    string? DeclaringTypeName,
-    string Name,
-    int GenericArity)
-{
-    public static MethodIdentity Create(MethodBase methodBase)
-    {
-        if (methodBase is MethodInfo methodInfo && methodInfo.IsGenericMethod && !methodInfo.IsGenericMethodDefinition)
-            methodBase = methodInfo.GetGenericMethodDefinition();
-
-        var module = methodBase.Module;
-        var moduleName = module.ScopeName;
-
-        Guid moduleVersionId;
-        try
-        {
-            moduleVersionId = module.ModuleVersionId;
-        }
-        catch
-        {
-            moduleVersionId = Guid.Empty;
-        }
-
-        int metadataToken;
-        try
-        {
-            metadataToken = methodBase.MetadataToken;
-        }
-        catch
-        {
-            metadataToken = 0;
-        }
-
-        var genericArity = methodBase is MethodInfo genericMethod
-            ? genericMethod.GetGenericArguments().Length
-            : 0;
-
-        return new MethodIdentity(
-            moduleName,
-            moduleVersionId,
-            metadataToken,
-            methodBase.DeclaringType?.FullName ?? methodBase.DeclaringType?.Name,
-            methodBase.Name,
-            genericArity);
-    }
-}
-
-internal static class ReflectionTypeExtensions
-{
-    /// <summary>True if this Type represents a constructed core System.Nullable&lt;T&gt;.</summary>
-    public static bool IsNullableValueType(this Type t)
-    {
-        if (!t.IsConstructedGenericType || !t.IsValueType)
-            return false;
-
-        // Runtime Type objects and MetadataLoadContext Type objects cannot be
-        // compared by identity. Keep the open definition available as a named
-        // generic type, and reject user-defined namesakes outside the core.
-        var definition = t.GetGenericTypeDefinition();
-        return definition.FullName == "System.Nullable`1" &&
-               definition.Assembly == definition.BaseType?.Assembly;
-    }
-
-    /// <summary>
-    /// True when reflection generic args include inherited outer args and we must rebuild the chain.
-    /// </summary>
-    public static bool RequiresNestedChainResolution(this Type t)
-        => t.IsNested && (
-               t.IsGenericType
-            || t.ContainsGenericParameters
-            || (t.DeclaringType?.IsGenericType ?? false)
-           );
-
-    /// <summary>The declaring type chain from outermost -> innermost (includes this type).</summary>
-    public static IReadOnlyList<Type> DeclaringTypeChain(this Type t)
-    {
-        var chain = new List<Type>();
-        for (var cur = t; cur != null; cur = cur.DeclaringType)
-            chain.Add(cur);
-        chain.Reverse();
-        return chain;
-    }
-
-    /// <summary>Simple runtime name without generic arity tick (e.g. "Ok`2" -> "Ok").</summary>
-    public static string SimpleName(this Type t)
-    {
-        var name = t.Name;
-        var tick = name.IndexOf('`');
-        return tick >= 0 ? name[..tick] : name;
-    }
-
-    /// <summary>Total arity according to reflection (includes inherited outer args for nested types).</summary>
-    public static int TotalRuntimeArity(this Type t)
-    {
-        if (!t.IsGenericType && !t.IsGenericTypeDefinition) return 0;
-        var def = t.IsGenericTypeDefinition ? t : t.GetGenericTypeDefinition();
-        return def.GetGenericArguments().Length;
-    }
-
-    /// <summary>
-    /// Declared arity for this level in the source sense:
-    /// for nested types, subtract declaring total arity.
-    /// </summary>
-    public static int DeclaredArity(this Type t)
-    {
-        if (!t.IsGenericType && !t.IsGenericTypeDefinition) return 0;
-
-        var total = t.TotalRuntimeArity();
-        var decl = t.DeclaringType;
-        var declTotal = decl is null ? 0 : decl.TotalRuntimeArity();
-        return Math.Max(0, total - declTotal);
-    }
-
-    /// <summary>Returns (simpleName, declaredArity) for nested matching.</summary>
-    public static (string name, int declaredArity) NestedNameAndDeclaredArity(this Type t)
-        => (t.SimpleName(), t.DeclaredArity());
-}
-
-internal static class ReflectionGenericArgumentExtensions
-{
-    /// <summary>
-    /// Slices the flat generic argument list into per-level slices using each level's declared arity.
-    /// Outer-to-inner order.
-    /// </summary>
-    public static Type[][] SliceGenericArgumentsPerLevel(this Type innermost, IReadOnlyList<Type> chain)
-    {
-        var arities = chain.Select(x => x.DeclaredArity()).ToArray();
-
-        var flat = (innermost.IsGenericType || innermost.ContainsGenericParameters)
-            ? innermost.GetGenericArguments()
-            : Type.EmptyTypes;
-
-        var result = new Type[arities.Length][];
-        var pos = 0;
-
-        for (int i = 0; i < arities.Length; i++)
-        {
-            var n = arities[i];
-            if (n == 0)
-            {
-                result[i] = Array.Empty<Type>();
-                continue;
-            }
-
-            result[i] = flat.Skip(pos).Take(n).ToArray();
-            pos += n;
-        }
-
-        return result;
-    }
-}
-
-internal static class SymbolNestedLookupExtensions
-{
-    /// <summary>
-    /// Finds a nested type symbol under <paramref name="containing"/> that corresponds to the runtime nested type.
-    /// Matching is based on simple name + declared arity (not total runtime arity).
-    /// </summary>
-    public static NamedTypeSymbol? FindNestedTypeForRuntime(this NamedTypeSymbol containing, Type runtimeNestedType)
-    {
-        var (name, declaredArity) = runtimeNestedType.NestedNameAndDeclaredArity();
-
-        NamedTypeSymbol? bestNameOnly = null;
-
-        foreach (var candidate in containing.GetMembers().OfType<NamedTypeSymbol>())
-        {
-            if (string.Equals(candidate.Name, name, StringComparison.Ordinal) && candidate.Arity == declaredArity)
-                return candidate;
-
-            if (bestNameOnly is null && string.Equals(candidate.Name, name, StringComparison.Ordinal))
-                bestNameOnly = candidate;
-        }
-
-        return bestNameOnly;
     }
 }

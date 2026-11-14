@@ -1,0 +1,23 @@
+namespace Raven.CodeAnalysis.Metadata
+
+import System.*
+import System.Reflection.*
+
+internal static class ReflectionMetadataCacheKey {
+    internal static func Create(assembly: Assembly, metadataName: string) -> string {
+        return "${assembly.FullName ?? assembly.GetName().FullName}:${metadataName}"
+    }
+
+    internal static func TryCreate(type: Type, out key: string?) -> bool {
+        key = null
+        if type.IsGenericParameter || type.ContainsGenericParameters {
+            return false
+        }
+        let metadataName: string = type.FullName else {
+            return false
+        }
+        // FullName retains closed generic arguments, including enclosing types.
+        key = Create(type.Assembly, metadataName)
+        return true
+    }
+}

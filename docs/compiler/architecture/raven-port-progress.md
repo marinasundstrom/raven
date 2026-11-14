@@ -11,6 +11,36 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reflection identity and nested generic helpers
+
+Extract MethodIdentity, ReflectionTypeExtensions, ReflectionGenericArgumentExtensions
+and SymbolNestedLookupExtensions from the C# loader and port them to Raven. Retain
+record value/display semantics, constructed-method normalization, nullable type
+recognition and outer-to-inner generic argument ownership. Read each nested candidate
+name once while preserving exact-arity preference and the name-only fallback.
+
+Reduced regressions exposed a module cache collision between assembly versions and
+missing reuse of successfully resolved closed nested types. ReflectionMetadataCacheKey
+now retains full assembly identity and closed generic arguments in both sources;
+the C# loader caches successful closed nested resolutions. The loader itself remains
+to be ported. Remove its unused display-string computation. Open/context-dependent
+types and error results are not newly cached by the nested path. Broader assembly
+selection policy is unchanged; generic slice allocation remains a profiling candidate.
+
+Validation: 45 metadata/module baseline cases and 4 nested-loader baseline cases;
+two reduced failures before fixes; 18 focused cases, 4,128 C# parity cases, 67 adjacent
+metadata cases and 62 emitted Raven component contracts pass on modern .NET.
+The first Raven compile caught an incorrect `..<` translation; use Raven's `..`
+exclusive range. Jagged array allocation and per-level slicing execute successfully.
+Targeted core build, exact-file C# whitespace formatting and diff checks pass.
+No generator inputs changed, no RavenDoc generation ran, and native neoCLR execution
+is not claimed. Evidence: artifacts/compiler-port/pe-reflection and
+/tmp/raven-reflection-*.log (plus /tmp/raven-pe-cache-*.log).
+
+The immutable ff96759d4 integration build remains live on its earlier source;
+its pending result does not validate this slice. Next: introduce the loader's
+compilation services contract and port ReflectionTypeLoader itself.
+
 ## PE assembly/module ownership and friend access
 
 Port PEAssemblySymbol, PEModuleSymbol and FriendAssemblyAccess. Introduce matching

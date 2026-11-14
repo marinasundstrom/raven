@@ -51,6 +51,20 @@ first documentation lookup remains cached even if the sidecar later changes.
 
 ## Lookup identity
 
+Reflection metadata caches use the full assembly identity rather than its simple
+name. Loader keys retain the runtime type's closed generic arguments, including
+arguments inherited from enclosing types. Open types and generic parameters do
+not receive context-independent metadata keys. Successful closed nested resolutions
+are cached; error results are not newly retained by that path. Existing cache
+ownership and assembly-selection policy remain unchanged.
+
+ReflectionMetadataCacheKey, MethodIdentity and nested type/argument helpers are
+maintained in C# and Raven. Method keys normalize constructed generic methods to
+their definitions. Nested lookup prefers the exact declared arity before its
+existing name-only fallback and reads each candidate name once. These are CLI-host
+import rules, including CLI-host imports used by neoCLR; native neoCLR metadata
+identity is owned by its native importer and is not validated by these tests.
+
 The C# and Raven SymbolExtensions.LookupIdentity partials share lookup-key rules.
 A provider-owned IMethodLookupIdentity declaration key avoids resolving parameter
 and return types during shallow method deduplication; generic arguments remain
