@@ -1,0 +1,11 @@
+namespace Raven.CodeAnalysis.Metadata
+
+internal class CompositeSemanticDataLoader(compilation: Compilation, cli: ISemanticDataLoader) : ISemanticDataLoader {
+    func LoadReference(reference: MetadataReference) -> AssemblySymbol? {
+        return if let semantic: ISemanticMetadataReference = reference {
+            semantic.CreateAssemblySymbol(compilation)
+        } else {
+            cli.LoadReference(reference)
+        }
+    }
+}

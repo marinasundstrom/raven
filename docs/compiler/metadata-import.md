@@ -1,5 +1,22 @@
 # Explicit-only metadata import
 
+## Semantic-reference dispatch and compilation identity
+
+C# and Raven expose the same internal ISemanticMetadataReference boundary.
+CompositeSemanticDataLoader sends semantic references to their provider and other
+inputs to the supplied CLI loader. NativeSemanticDataLoader accepts semantic
+references exclusively and rejects other input before opening a file or creating
+a reflection context. Both pass through the exact owning compilation and provider
+failures; neither memoizes symbols or falls back after a semantic-provider failure.
+Validation remains in target configuration rather than being repeated by loading.
+
+CompilationReference wraps a compilation using its existing object equality/hash
+contract. Distinct wrappers around the same compilation compare equal; distinct
+compilation identities remain distinct. Its constructor stays internal, and loader
+primary-constructor captures stay private. Shared routing tests use inert compilation
+identity tokens only: they do not establish a completed Raven Compilation factory,
+semantic setup pipeline or native metadata execution.
+
 ## Assembly and module ownership
 
 ReflectionTypeLoader consumes ReflectionTypeServices rather than concrete

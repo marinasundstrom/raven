@@ -19522,3 +19522,20 @@ component cases total), plus C# configuration, nullable/source-root/failure/Self
 runtime regression coverage. Tests execute on a modern .NET compiler host; no
 native neoCLR execution is claimed. The parser gap exposed by qualified negative
 property patterns is shared and fixed in both source parsers separately.
+
+
+## Semantic-reference dispatch port
+
+The C# and Raven native/composite loaders now share ISemanticMetadataReference's
+unchanged compilation-based contract. Native-only loading rejects CLI references
+before file access; composite loading dispatches semantic inputs directly and
+leaves CLI inputs to the configured CLI loader. Neither caches provider symbols,
+repeats configuration validation or silently falls back after provider failure.
+CompilationReference retains compilation-identity equality and internal construction.
+
+This is a compiler-source port with no additional CLI encoding, native capability,
+or change to NeoClrMetadataReference's external implementation contract. Existing
+bridge restrictions and native replacement requirements remain unchanged. Sixteen
+Raven component tests include eleven shared routing/identity contracts; their
+compilation objects are identity tokens, not evidence of completed Raven semantic
+setup. Native execution is not claimed. See the semantic-routing port-progress entry.

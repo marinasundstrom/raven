@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port semantic-reference dispatch and compilation references to Raven, retaining
+  native-only input rejection, composite CLI dispatch, provider failure propagation,
+  compilation ownership and equality. The reference-provider contract is unchanged.
+
 - Port CLI runtime contracts and their .NET/neoCLR policies to Raven behind an
   internal semantic-services boundary. Preserve configuration validation, target
   capabilities, special-type mappings, normalization, slice helpers and runtime

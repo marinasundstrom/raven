@@ -11,6 +11,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Semantic-reference routing and compilation references
+
+Port ISemanticMetadataReference, CompositeSemanticDataLoader, NativeSemanticDataLoader
+and CompilationReference directly. Split the existing C# loader/reference classes
+into matching files without changing their APIs or behavior. Keep native rejection
+before file access, composite CLI omission results, exact compilation forwarding,
+provider exception propagation and fresh provider invocation. Validation remains
+owned by target configuration. Preserve compilation-reference equality/hash behavior,
+internal construction and private primary-constructor captures; a record conversion
+would not add value to these identity-based contracts.
+
+Validation: 27 reference/importer baseline cases; 38 final focused cases; all 4,281
+C# parity cases; and 16 emitted Raven component contracts pass. Eleven new shared
+cases exercise routing, failure/no-fallback behavior, per-compilation ownership,
+repeat invocation, equality and metadata visibility. Compilation values are inert
+identity tokens created solely for these boundary tests; no constructor, setup or
+semantic API is stubbed or claimed complete. Both modern .NET core builds and exact
+C# formatting pass. Raven files use primary constructors, typed captures and
+multiline bodies with declaration spacing. Evidence:
+artifacts/compiler-port/semantic-routing and /tmp/raven-semantic-routing-*.log.
+No syntax/semantic rule, generator input or default target changed; no RavenDoc ran.
+
+The external neoCLR reference adapter retains the same interface contract. These
+are .NET-hosted boundary tests, not native execution. The immutable ff96759d4 full
+integration remains active on its earlier snapshot. Next: DotNetCompilationServices
+and CompilationTarget composition, followed by the remaining Compilation internals.
+
 ## Runtime contracts and target policies
 
 Port the complete CliRuntimeContract partials, DotNetRuntimeContract and

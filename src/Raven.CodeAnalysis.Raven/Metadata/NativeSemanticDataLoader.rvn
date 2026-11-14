@@ -1,0 +1,11 @@
+namespace Raven.CodeAnalysis.Metadata
+
+// Native-only mode never creates a reflection metadata context or falls back to CLI.
+internal class NativeSemanticDataLoader(compilation: Compilation) : ISemanticDataLoader {
+    func LoadReference(reference: MetadataReference) -> AssemblySymbol? {
+        let semantic: ISemanticMetadataReference = reference else {
+            throw Targets.TargetInitializationException("native metadata mode requires semantic references exclusively")
+        }
+        return semantic.CreateAssemblySymbol(compilation)
+    }
+}
