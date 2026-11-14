@@ -1,5 +1,31 @@
 # Syntactic and semantic stabilization
 
+## Generic lookahead length (2026-11-14)
+
+Porting the extension-property grouper exposed NameSyntaxParser's arbitrary
+20-token lookahead cutoff. Valid named-tuple dictionary keys were parsed as
+expressions instead of generic arguments. Remove the cutoff in both sources;
+closing angle brackets and existing recovery boundaries still terminate the scan.
+Shared tests cover long named tuples, nested generics, function types, unterminated
+lists and expression/statement boundaries. The syntax model and grammar are unchanged.
+
+Validation: 633 syntax baseline cases; long-generic regressions reproduce the
+failure before the fix; 22 parser contracts pass against emitted Raven. The
+translated extension-property helper also emits successfully with the corrected
+bootstrap parser. Evidence: artifacts/compiler-port/generic-lookahead and pe-extprops.
+
+### Open follow-up: function-type parameter names
+
+The exploratory input `F<(first: int, second: int) -> int>` exposes a separate
+source-preservation problem: CreateImplicitFunctionType discards tuple NameColon
+nodes when converting the parameter list. The function-type syntax model currently
+stores parameter types without names. Review rejection/recovery versus named
+parameter support against the language contract, but preserve all source tokens
+and report invalid syntax rather than silently dropping text. Add shared parser
+regressions and fix both maintained sources in the next parser slice. The long
+lookahead regression uses the documented unnamed function-parameter syntax; this
+follow-up is not claimed fixed by removing the lookahead limit.
+
 ## Unavailable PE conversion shortcuts (2026-11-14)
 
 The parameter-conversion port exposed a shortcut reporting true/None for every

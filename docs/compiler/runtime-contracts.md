@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## Generic-name lookahead (2026-11-14)
+
+The C# and Raven name parsers recognize generic argument lists until their closing
+angle bracket or a lexical recovery boundary, rather than imposing a 20-token
+cutoff. Long tuple/function arguments and deeply nested generic names retain their
+syntax shape. EOF, missing tokens, statement/block boundaries and incompatible
+expression operators still stop lookahead without consuming the caller's tokens.
+This is shared syntax behavior; no target policy or metadata encoding changes.
+
 ## PE parameter-conversion fallback (2026-11-14)
 
 PEMethodSymbol retains reflection signature access and delegates primitive/array

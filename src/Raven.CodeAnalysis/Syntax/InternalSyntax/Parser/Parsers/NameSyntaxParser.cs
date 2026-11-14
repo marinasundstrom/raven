@@ -623,9 +623,6 @@ internal class NameSyntaxParser : SyntaxParser
             {
                 return false; // Not inside <...>
             }
-
-            if (i > 20)
-                return false; // bail out
         }
     }
 

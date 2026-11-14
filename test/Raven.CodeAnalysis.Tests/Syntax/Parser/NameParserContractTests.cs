@@ -7,6 +7,9 @@ public sealed class NameParserContractTests
 {
     [Theory]
     [InlineData("A.B<C<int>>", SyntaxKind.QualifiedName)]
+    [InlineData("Dictionary<(prefix: string?, name: string, arity: int, signature: string, valueType: string), (getter: object?, setter: object?)>", SyntaxKind.GenericName)]
+    [InlineData("A<B<C<D<E<F<G<H<I<J<K<int>>>>>>>>>>>", SyntaxKind.GenericName)]
+    [InlineData("F<(int, int, int, int, int, int, int, int) -> (left: int, right: int)>", SyntaxKind.GenericName)]
     [InlineData("int?", SyntaxKind.NullableType)]
     [InlineData("int[]", SyntaxKind.ArrayType)]
     [InlineData("int[10][,]", SyntaxKind.ArrayType)]
@@ -57,6 +60,19 @@ public sealed class NameParserContractTests
         Assert.Equal(SyntaxKind.TupleType, result.Kind);
         Assert.Equal("(int,)", result.CreateRed().ToFullString());
         Assert.Single(parser.Diagnostics);
+    }
+
+    [Theory]
+    [InlineData("A<B<C<D<E<F<G<H<I<J<K<int")]
+    [InlineData("A<B<C<D<E<F<G<H<I<J<K<int; next")]
+    [InlineData("A<B<C<D<E<F<G<H<I<J<K<int && next > value")]
+    public void UnterminatedOrExpressionLikeListsLeaveLessThanForCaller(string source)
+    {
+        var parser = Create(source);
+        var result = parser.ParseUnqualifiedName();
+        Assert.Equal(SyntaxKind.IdentifierName, result.Kind);
+        Assert.Equal("A", result.CreateRed().ToFullString());
+        Assert.Equal(SyntaxKind.LessThanToken, parser.PeekToken().Kind);
     }
 
     private static NameSyntaxParser Create(string source) => new(new BaseParseContext(new Lexer(new StringReader(source))));

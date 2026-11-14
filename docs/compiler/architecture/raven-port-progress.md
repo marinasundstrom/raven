@@ -11,6 +11,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Long generic-name parser stabilization
+
+The extension-property reflection port exposed the name parser's 20-token
+lookahead cutoff. Remove it in C# and Raven and retain the existing lexical stop
+conditions. Add shared source/shape and recovery tests for long tuple/function
+arguments and nested generics. Both core builds pass; 22 contracts execute against
+the emitted Raven name parser, following a 633-case syntax baseline. Evidence:
+artifacts/compiler-port/generic-lookahead. The parser is target-independent; native
+execution is not claimed. A separate source-retention issue for names in function
+parameter types is recorded in the stabilization log for the next parser slice.
+
 ## PE parameter-conversion shortcuts
 
 Extract PEParameterConversions from the PE method adapter and translate the name
