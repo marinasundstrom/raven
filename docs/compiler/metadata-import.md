@@ -1,5 +1,19 @@
 # Explicit-only metadata import
 
+## PE symbol host contracts
+
+The reflection symbol base uses ReflectionAssemblySymbol for assembly location
+and reflection identity, and ReflectionModuleSymbol for CLR type lookup. The
+concrete importers implement these internal contracts; they do not expose their
+cache organization to semantic consumers. PESymbol and its documentation adapter
+are ported to Raven without requiring placeholder assembly/module implementations.
+
+Documentation IDs belong to the concrete symbol that knows the reflection shape.
+Namespace, type, method, property, field and event IDs retain their existing form.
+Union cases retain their logical ID and lazy physical-carrier fallback. Explicit
+assembly paths still take precedence over reflection locations, and a symbol's
+first documentation lookup remains cached even if the sidecar later changes.
+
 ## Imported generic parameters
 
 The C# and Raven PETypeParameterSymbol implementations retain reflection identity,

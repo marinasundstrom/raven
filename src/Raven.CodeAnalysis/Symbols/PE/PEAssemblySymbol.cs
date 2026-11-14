@@ -5,7 +5,7 @@ using Raven.CodeAnalysis.Metadata;
 
 namespace Raven.CodeAnalysis.Symbols;
 
-internal partial class PEAssemblySymbol : PESymbol, ImportedAssemblySymbol
+internal partial class PEAssemblySymbol : PESymbol, ImportedAssemblySymbol, ReflectionAssemblySymbol
 {
     private readonly Assembly _assembly;
     private PEModuleSymbol[] _modules = [];
@@ -19,6 +19,8 @@ internal partial class PEAssemblySymbol : PESymbol, ImportedAssemblySymbol
     }
 
     internal string? AssemblyPath { get; private set; }
+
+    string? ReflectionAssemblySymbol.AssemblyPath => AssemblyPath;
 
     internal void SetAssemblyPath(string? assemblyPath)
     {

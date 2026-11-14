@@ -5,6 +5,8 @@ using System.Reflection;
 
 using Raven.CodeAnalysis;
 
+using Raven.CodeAnalysis.Documentation;
+
 namespace Raven.CodeAnalysis.Symbols;
 
 internal sealed class PEUnionCompanionSymbol : PENamedTypeSymbol, UnionCompanionSymbol
@@ -348,6 +350,11 @@ internal sealed class PEUnionSymbol : PENamedTypeSymbol, UnionSymbol
 
 internal sealed class PEUnionCaseSymbol : PENamedTypeSymbol, UnionCaseTypeSymbol
 {
+    internal override string DocumentationMemberId => DocumentationCommentIdBuilder.GetTypeMemberId(this);
+
+    internal override Func<string?>? DocumentationFallbackMemberId =>
+        () => DocumentationCommentIdBuilder.GetTypeMemberId(GetTypeInfo().AsType());
+
     private UnionSymbol? _union;
     private readonly UnionSymbol? _inferredUnion;
     private string? _logicalCaseName;

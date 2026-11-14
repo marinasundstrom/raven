@@ -1,7 +1,7 @@
-using System.Collections.Immutable;
 using System.Reflection;
 
 using Raven.CodeAnalysis.Documentation;
+using Raven.CodeAnalysis.Metadata;
 
 namespace Raven.CodeAnalysis.Symbols;
 
@@ -21,10 +21,10 @@ internal abstract class PESymbol : SymbolBase
 
     public override ModuleSymbol? ContainingModule => ContainingNamespace?.ContainingModule;
 
-    protected PEAssemblySymbol PEContainingAssembly => ContainingAssembly as PEAssemblySymbol
+    protected ReflectionAssemblySymbol PEContainingAssembly => ContainingAssembly as ReflectionAssemblySymbol
         ?? throw new InvalidOperationException($"Symbol '{MetadataName}' is not contained in a PE assembly.");
 
-    protected PEModuleSymbol PEContainingModule => ContainingModule as PEModuleSymbol
+    protected ReflectionModuleSymbol PEContainingModule => ContainingModule as ReflectionModuleSymbol
         ?? throw new InvalidOperationException($"Symbol '{MetadataName}' is not contained in a PE module.");
 
     protected Accessibility MapAccessibility(MemberInfo memberInfo)
@@ -35,6 +35,10 @@ internal abstract class PESymbol : SymbolBase
     }
 
     public bool IsCompleted { get; set; }
+
+    internal virtual string DocumentationMemberId => string.Empty;
+
+    internal virtual Func<string?>? DocumentationFallbackMemberId => null;
 
     public override DocumentationComment? GetDocumentationComment()
     {

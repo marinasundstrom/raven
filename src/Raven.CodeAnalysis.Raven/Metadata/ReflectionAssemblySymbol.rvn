@@ -1,0 +1,10 @@
+namespace Raven.CodeAnalysis.Metadata
+
+import System.*
+import System.Reflection.*
+
+internal interface ReflectionAssemblySymbol : AssemblySymbol {
+    func GetAssemblyInfo() -> Assembly
+
+    val AssemblyPath: string? { get; }
+}

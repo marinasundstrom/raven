@@ -1,9 +1,13 @@
 using System.Reflection;
 
+using Raven.CodeAnalysis.Documentation;
+
 namespace Raven.CodeAnalysis.Symbols;
 
 internal partial class PEFieldSymbol : PESymbol, FieldSymbol
 {
+    internal override string DocumentationMemberId => DocumentationCommentIdBuilder.GetFieldMemberId(GetFieldInfo());
+
     private readonly ReflectionTypeLoader _reflectionTypeLoader;
     private readonly FieldInfo _fieldInfo;
     private TypeSymbol? _type;

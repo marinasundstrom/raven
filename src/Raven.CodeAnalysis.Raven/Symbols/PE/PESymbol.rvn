@@ -1,0 +1,47 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import System.Reflection.*
+import Raven.CodeAnalysis.Documentation.*
+import Raven.CodeAnalysis.Metadata.*
+
+internal abstract class PESymbol : SymbolBase {
+    private field _lazyDocumentationComment: DocumentationComment? = null
+
+    private field _documentationInitialized: bool = false
+
+    protected init(containingSymbol: Symbol?, containingType: NamedTypeSymbol?,
+        containingNamespace: NamespaceSymbol?, locations: Location[], addAsMember: bool = true)
+        : base(containingSymbol, containingType, containingNamespace, locations, [], addAsMember: addAsMember) {
+    }
+
+    override val ContainingAssembly: AssemblySymbol? => ContainingNamespace?.ContainingAssembly
+
+    override val ContainingModule: ModuleSymbol? => ContainingNamespace?.ContainingModule
+
+    protected val PEContainingAssembly: ReflectionAssemblySymbol => ContainingAssembly as ReflectionAssemblySymbol
+        ?? throw InvalidOperationException("Symbol '${MetadataName}' is not contained in a PE assembly.")
+
+    protected val PEContainingModule: ReflectionModuleSymbol => ContainingModule as ReflectionModuleSymbol
+        ?? throw InvalidOperationException("Symbol '${MetadataName}' is not contained in a PE module.")
+
+    protected func MapAccessibility(memberInfo: MemberInfo) -> Accessibility => PEAccessibility.Map(memberInfo)
+
+    virtual func Complete() {
+    }
+
+    var IsCompleted: bool { get; set; } = false
+
+    internal virtual val DocumentationMemberId: string => string.Empty
+
+    internal virtual val DocumentationFallbackMemberId: (() -> string?)? => null
+
+    override func GetDocumentationComment() -> DocumentationComment? {
+        if _documentationInitialized {
+            return _lazyDocumentationComment
+        }
+        _lazyDocumentationComment = ExternalDocumentationProvider.GetDocumentationComment(self)
+        _documentationInitialized = true
+        return _lazyDocumentationComment
+    }
+}

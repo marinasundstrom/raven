@@ -239,7 +239,10 @@ language rules, update the language specification and website as well, and revie
 grammar and language-service support. This is stabilization during the port,
 not a deferred rewrite after it. Do not run RavenDoc/site generation during the
 port (author direction, 2026-11-01); maintain documentation and website sources
-and use focused source/link checks instead.
+and use focused source/link checks instead. When selecting ad hoc
+compiler test filters, also exclude `Profile=documentation-e2e` (for example,
+`(<focused filter>)&Profile!=documentation-e2e`); a class-name filter can otherwise
+include temporary RavenDoc site-generation tests alongside ordinary semantic tests.
 
 ### Intentional nullability is a porting directive
 

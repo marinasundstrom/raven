@@ -8,10 +8,14 @@ using System.Runtime.CompilerServices;
 
 using Raven.CodeAnalysis.Metadata;
 
+using Raven.CodeAnalysis.Documentation;
+
 namespace Raven.CodeAnalysis.Symbols;
 
 internal partial class PEMethodSymbol : PESymbol, MethodSymbol, Raven.CodeAnalysis.Metadata.ReflectionMethodSymbol, IMethodLookupIdentity, IMethodParameterInfo, IParameterConversionClassifier, IMethodOverloadPriority
 {
+    internal override string DocumentationMemberId => DocumentationCommentIdBuilder.GetMethodMemberId(ReflectionMethodBase);
+
     private static readonly ConditionalWeakTable<MethodBase, ParameterInfo[]> s_parameterInfoCache = new();
     private static readonly ConcurrentDictionary<MetadataMethodKey, int> s_parameterCountCache = new();
 

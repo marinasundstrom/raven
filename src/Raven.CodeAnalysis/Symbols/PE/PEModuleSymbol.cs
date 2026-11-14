@@ -2,9 +2,11 @@ using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Reflection;
 
+using Raven.CodeAnalysis.Metadata;
+
 namespace Raven.CodeAnalysis.Symbols;
 
-internal partial class PEModuleSymbol : PESymbol, ModuleSymbol
+internal partial class PEModuleSymbol : PESymbol, ModuleSymbol, ReflectionModuleSymbol
 {
     readonly ConcurrentDictionary<Type, TypeSymbol> _typeSymbolTypeInfoMapping = new();
     readonly ConcurrentDictionary<string, NamedTypeSymbol> _metadataIdentityTypeMapping = new(StringComparer.Ordinal);

@@ -1,0 +1,33 @@
+namespace Raven.CodeAnalysis.Symbols
+
+import System.*
+import Raven.CodeAnalysis.Documentation.*
+import Raven.CodeAnalysis.Metadata.*
+
+internal static partial class ExternalDocumentationProvider {
+    static func GetDocumentationComment(symbol: PESymbol) -> DocumentationComment? {
+        let memberId = symbol.DocumentationMemberId
+        if memberId.Length == 0 || !TryGetAssemblyLocation(symbol, out let assemblyLocation) {
+            return null
+        }
+        return GetDocumentationComment(assemblyLocation, memberId, symbol.DocumentationFallbackMemberId)
+    }
+
+    private static func TryGetAssemblyLocation(symbol: PESymbol, out assemblyLocation: string) -> bool {
+        assemblyLocation = string.Empty
+        try {
+            let peAssembly: ReflectionAssemblySymbol = symbol.ContainingAssembly else {
+                return false
+            }
+            if !string.IsNullOrWhiteSpace(peAssembly.AssemblyPath) {
+                assemblyLocation = peAssembly.AssemblyPath!
+                return true
+            }
+            let assembly = peAssembly.GetAssemblyInfo()
+            assemblyLocation = assembly.Location
+            return !string.IsNullOrWhiteSpace(assemblyLocation)
+        } catch {
+            return false
+        }
+    }
+}

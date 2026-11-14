@@ -11,6 +11,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## PE symbol base and documentation adapter
+
+Port PESymbol and ExternalDocumentationProvider.PE to Raven. ReflectionAssemblySymbol
+and ReflectionModuleSymbol remove concrete host dependencies from the base. Move
+documentation IDs to their owning PE symbols and retain the union-case lazy
+physical fallback. The base keeps completion state, accessibility mapping and its
+cached first documentation result, including null. Raven uses an optional function
+type for the callback; C# retains the equivalent Func contract. These are internal
+CLR host boundaries, with no change to shared language semantics or .NET defaults.
+
+Validation: 60 metadata/accessibility baseline cases and 29 documentation baseline
+cases; compiler builds; 3,864 C# parity cases; nine shared contracts against the
+emitted Raven base/adapter; 341 adjacent metadata/documentation cases. Concrete
+member-ID coverage and existing union-case metadata fallback tests pass. C# exact-
+file whitespace formatting, Raven layout review and diff checks pass. Evidence:
+artifacts/compiler-port/pe-base. Modern .NET host validation; no native neoCLR run.
+
+The initial documentation baseline inadvertently included two documentation-e2e
+cases that invoked RavenDoc with temporary output and cleaned it up. Subsequent
+runs exclude that profile, and the bootstrap procedure now makes that exclusion
+explicit for ad hoc filters. No repository site was regenerated. Full snapshot
+aad66a280 remains live on its immutable earlier source. Next: port dependent PE
+member symbols through similarly explicit contextual type-resolution contracts.
+
 ## Source type-parameter visitor parity
 
 Confirm and fix the visitor discrepancy noted during the imported parameter port.

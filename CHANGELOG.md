@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port the PE symbol base and documentation adapter to Raven behind reflection
+  host contracts; preserve member IDs, cached documentation and union fallback.
+
 - Dispatch source type parameters to `VisitTypeParameter` in both visitor forms
   and both compiler implementations, preserving default visitor fallback.
 

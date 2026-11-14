@@ -1,10 +1,14 @@
 using System.Collections.Immutable;
 using System.Reflection;
 
+using Raven.CodeAnalysis.Documentation;
+
 namespace Raven.CodeAnalysis.Symbols;
 
 internal partial class PEPropertySymbol : PESymbol, PropertySymbol
 {
+    internal override string DocumentationMemberId => DocumentationCommentIdBuilder.GetPropertyMemberId(GetPropertyInfo());
+
     private readonly ReflectionTypeLoader _reflectionTypeLoader;
     private readonly PropertyInfo _propertyInfo;
     private TypeSymbol? _type;

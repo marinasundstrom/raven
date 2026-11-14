@@ -3,10 +3,14 @@ using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Metadata;
 
+using Raven.CodeAnalysis.Documentation;
+
 namespace Raven.CodeAnalysis.Symbols;
 
 internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INamespaceExtensionLookup, SymbolMemberContainer
 {
+    internal override string DocumentationMemberId => IsGlobalNamespace ? string.Empty : "N:" + this.ToMetadataName();
+
     private readonly ReflectionTypeLoader _reflectionTypeLoader;
     private readonly PEModuleSymbol _module = default!;
     private readonly List<Symbol> _members = new(); // new(SymbolEqualityComparer.Default);

@@ -2,10 +2,14 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Reflection;
 
+using Raven.CodeAnalysis.Documentation;
+
 namespace Raven.CodeAnalysis.Symbols;
 
 internal sealed partial class PEEventSymbol : PESymbol, EventSymbol
 {
+    internal override string DocumentationMemberId => DocumentationCommentIdBuilder.GetEventMemberId(GetEventInfo());
+
     private readonly ReflectionTypeLoader _reflectionTypeLoader;
     private readonly EventInfo _eventInfo;
     private TypeSymbol? _type;

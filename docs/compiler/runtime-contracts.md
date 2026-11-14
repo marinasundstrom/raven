@@ -1,5 +1,21 @@
 # Runtime Contracts
 
+## PE symbol host and documentation boundaries (2026-11-14)
+
+PESymbol and the PE documentation adapter are now maintained in C# and Raven.
+ReflectionAssemblySymbol exposes assembly location/identity services, while
+ReflectionModuleSymbol resolves reflection types. These internal CLR-importer
+contracts replace concrete PE assembly/module dependencies; ordinary consumers
+continue to use AssemblySymbol, ModuleSymbol and the public semantic APIs.
+
+Each concrete PE symbol now owns its documentation member ID. Projected union
+cases also provide their lazy physical-carrier fallback callback. The provider
+retains path precedence, exception recovery and logical-before-physical lookup;
+PESymbol still caches the first documentation result, including absence. Raven
+expresses the optional callback as a nullable function type. Completion state and
+accessibility mapping are unchanged. This introduces no target policy, native
+encoding, public cache API or default-target change.
+
 ## Source type-parameter visitor dispatch (2026-11-14)
 
 SourceTypeParameterSymbol.Accept now calls VisitTypeParameter in both visitor

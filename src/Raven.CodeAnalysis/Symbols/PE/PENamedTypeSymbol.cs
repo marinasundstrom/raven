@@ -10,10 +10,14 @@ using System.Reflection;
 using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.Metadata;
 
+using Raven.CodeAnalysis.Documentation;
+
 namespace Raven.CodeAnalysis.Symbols;
 
 internal partial class PENamedTypeSymbol : PESymbol, NamedTypeSymbol, ICliRuntimeNamespaceContainer, INamespaceMemberContainer, INestedTypeDiscovery, IExtensionTypeInfo, IExtensionReceiverResolver, IArrayTypeProvider, SymbolMemberContainer
 {
+    internal override string DocumentationMemberId => DocumentationCommentIdBuilder.GetTypeMemberId(GetTypeInfo().AsType());
+
     private static readonly Dictionary<string, SpecialType> s_specialTypeByFullName = new(StringComparer.Ordinal)
     {
         ["System.Object"] = SpecialType.System_Object,

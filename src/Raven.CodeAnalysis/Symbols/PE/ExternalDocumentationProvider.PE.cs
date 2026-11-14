@@ -1,4 +1,5 @@
 using Raven.CodeAnalysis.Documentation;
+using Raven.CodeAnalysis.Metadata;
 
 namespace Raven.CodeAnalysis.Symbols;
 
@@ -6,15 +7,11 @@ internal static partial class ExternalDocumentationProvider
 {
     public static DocumentationComment? GetDocumentationComment(PESymbol symbol)
     {
-        if (!TryGetMemberId(symbol, out var memberId) ||
-            !TryGetAssemblyLocation(symbol, out var assemblyLocation))
+        var memberId = symbol.DocumentationMemberId;
+        if (memberId.Length == 0 || !TryGetAssemblyLocation(symbol, out var assemblyLocation))
             return null;
 
-        // Preserve the lazy physical-carrier fallback for projected union cases.
-        Func<string?>? fallback = symbol is PEUnionCaseSymbol unionCase
-            ? () => DocumentationCommentIdBuilder.GetTypeMemberId(unionCase.GetTypeInfo().AsType())
-            : null;
-        return GetDocumentationComment(assemblyLocation, memberId, fallback);
+        return GetDocumentationComment(assemblyLocation, memberId, symbol.DocumentationFallbackMemberId);
     }
 
     private static bool TryGetAssemblyLocation(PESymbol symbol, out string assemblyLocation)
@@ -23,7 +20,7 @@ internal static partial class ExternalDocumentationProvider
 
         try
         {
-            if (symbol.ContainingAssembly is not PEAssemblySymbol peAssembly)
+            if (symbol.ContainingAssembly is not ReflectionAssemblySymbol peAssembly)
                 return false;
 
             if (!string.IsNullOrWhiteSpace(peAssembly.AssemblyPath))
@@ -40,22 +37,5 @@ internal static partial class ExternalDocumentationProvider
         {
             return false;
         }
-    }
-
-    private static bool TryGetMemberId(PESymbol symbol, out string memberId)
-    {
-        memberId = symbol switch
-        {
-            PENamespaceSymbol { IsGlobalNamespace: false } ns => "N:" + ns.ToMetadataName(),
-            PEUnionCaseSymbol type => DocumentationCommentIdBuilder.GetTypeMemberId(type),
-            PENamedTypeSymbol type => DocumentationCommentIdBuilder.GetTypeMemberId(type.GetTypeInfo().AsType()),
-            PEMethodSymbol method => DocumentationCommentIdBuilder.GetMethodMemberId(method.ReflectionMethodBase),
-            PEPropertySymbol property => DocumentationCommentIdBuilder.GetPropertyMemberId(property.GetPropertyInfo()),
-            PEFieldSymbol field => DocumentationCommentIdBuilder.GetFieldMemberId(field.GetFieldInfo()),
-            PEEventSymbol @event => DocumentationCommentIdBuilder.GetEventMemberId(@event.GetEventInfo()),
-            _ => string.Empty
-        };
-
-        return memberId.Length > 0;
     }
 }

@@ -1,0 +1,7 @@
+namespace Raven.CodeAnalysis.Metadata
+
+import System.*
+
+internal interface ReflectionModuleSymbol : ModuleSymbol {
+    func GetType(type: Type) -> TypeSymbol?
+}
