@@ -1,5 +1,22 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## Parameter callback transport and reference identity (2026-11-14)
+
+The C# and Raven PE parameter importers now use ReflectionParameterTypeProvider for
+structural callback construction, preserving the reserved RuntimeServices-only
+Func/Action bridge and target capability check. Ordinary imported delegates remain
+nominal, and Action transport preserves a no-result return. This refactoring adds
+no CLI encoding or native restriction; native function metadata replaces the
+nominal CLI transport as described in the callback bridge sections below.
+
+Shared binary lookup now permits reference equality between compatible distinct
+reference types, including object and a more specific reference type. Both
+implementations use standard conversions and preserve operator overload precedence.
+CLI emission compares identity; native lowering must preserve identity using native
+reference representation. Shared contracts test enabled/disabled callback projection
+and ordinary-owner exclusion against C# and emitted Raven. Modern .NET runtime
+tests cover nullable object/DBNull identity. No native execution is claimed.
+
 ## Inherited collection-interface properties (2026-11-14)
 
 Sequence matching must resolve the input interface's inherited Count/Length and

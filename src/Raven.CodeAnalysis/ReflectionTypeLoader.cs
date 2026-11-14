@@ -10,7 +10,7 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflection.TypeInfo, ImmutableArray<DotNetInterfaceDeclaration>>? readInterfaces = null) : ReflectionGenericParameterTypeProvider, ReflectionFieldTypeProvider, ReflectionEventTypeProvider, ReflectionPropertyTypeProvider
+internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflection.TypeInfo, ImmutableArray<DotNetInterfaceDeclaration>>? readInterfaces = null) : ReflectionGenericParameterTypeProvider, ReflectionFieldTypeProvider, ReflectionEventTypeProvider, ReflectionPropertyTypeProvider, ReflectionParameterTypeProvider
 {
     private readonly ConcurrentDictionary<Type, TypeSymbol> _cache = new();
     private readonly ConcurrentDictionary<string, TypeSymbol> _metadataCache = new(StringComparer.Ordinal);
@@ -20,6 +20,16 @@ internal class ReflectionTypeLoader(Compilation compilation, Func<System.Reflect
     private readonly ConcurrentDictionary<(PEMethodSymbol method, Type parameter), TypeParameterSymbol> _methodTypeParameters = new();
 
     internal Compilation Compilation => compilation;
+
+    bool ReflectionParameterTypeProvider.UsesStructuralFunctions => compilation.UsesStructuralFunctions;
+
+    TypeSymbol ReflectionParameterTypeProvider.ErrorTypeSymbol => compilation.ErrorTypeSymbol;
+
+    TypeSymbol ReflectionParameterTypeProvider.GetSpecialType(SpecialType specialType) => compilation.GetSpecialType(specialType);
+
+    TypeSymbol ReflectionParameterTypeProvider.CreateStructuralFunctionType(ImmutableArray<TypeSymbol> parameters, ImmutableArray<RefKind> refKinds, TypeSymbol result)
+        => new StructuralFunctionTypeSymbol(parameters, refKinds, result,
+            (NamedTypeSymbol)compilation.GetSpecialType(SpecialType.System_Object), compilation);
 
     TypeSymbol ReflectionPropertyTypeProvider.ErrorTypeSymbol => compilation.ErrorTypeSymbol;
 

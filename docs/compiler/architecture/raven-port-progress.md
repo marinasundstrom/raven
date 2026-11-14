@@ -11,6 +11,41 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Imported parameters and compatible reference equality
+
+Port PEParameterSymbol through ReflectionParameterTypeProvider. Keep lazy type and
+binding-pattern lookup, ref/scoped/params flags, reflection identity, attributes,
+explicit defaults, optional type defaults and Option.None handling. Shared
+RefKindFacts supplies the previously unported by-reference convenience behavior;
+the public C# extension continues to delegate to that rule. Register generated
+parameter visitor dispatch. Use explicit unsigned casts and DateTime construction
+where Raven's literal/default syntax differs from C#; preserve boxed runtime types.
+
+The provider constructs reserved RuntimeServices structural callback signatures
+without changing their target capability gate, owner/name checks, parameter
+ref-kinds or Action no-result return. Six shared cases exercise enabled/disabled
+projection and ordinary-owner exclusion against both implementations. Ordinary
+Func/Action delegates remain nominal and .NET remains the default.
+
+The port exposed object? != DBNull.Value being rejected by binary lookup. Both
+operator implementations now admit standard reference conversions in either
+direction after overload lookup. Four runtime and two shared cases fail before the
+fix; two negative controls pass. A six-case type matrix covers classes/interfaces,
+including unrelated sealed types that must remain invalid. Specs, metadata docs,
+stabilization notes and native bridge notes record this shared semantic correction.
+
+Validation: 227 parameter/metadata baseline cases and 30 operator baseline cases;
+required generator/build script and targeted core rebuild passed; 129 focused
+cases plus six type-matrix cases; 3,941 C# parity cases; 73 shared contracts against
+emitted Raven (parameter/ref-kind and binary representation); 372 adjacent cases.
+Raven harness aliases are scoped inside the test namespace so binary lookup calls
+the newly emitted implementation, not the seed. Exact C# whitespace formatting,
+Raven layout review and diff checks passed. Evidence: artifacts/compiler-port/
+pe-parameter, /tmp/raven-pe-parameter-* and /tmp/raven-reference-equality-*.
+No RavenDoc site generation. This validates modern .NET and target policy in the
+CLI host, not native neoCLR execution. Full snapshot aad66a280 remains live on its
+earlier immutable source. Next: PE method import and its declaration dependencies.
+
 ## Imported property symbols and inherited sequence members
 
 Port PEPropertySymbol behind ReflectionPropertyTypeProvider, including accessor

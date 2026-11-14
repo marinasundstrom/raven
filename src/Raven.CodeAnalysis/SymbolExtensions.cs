@@ -279,7 +279,7 @@ public static partial class SymbolExtensions
     extension(RefKind refKind)
     {
         public bool IsByRef
-            => refKind is RefKind.Ref or RefKind.Out or RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter;
+            => RefKindFacts.IsByRef(refKind);
     }
 
     extension(ParameterSymbol parameter)

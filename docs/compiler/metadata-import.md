@@ -14,6 +14,22 @@ Union cases retain their logical ID and lazy physical-carrier fallback. Explicit
 assembly paths still take precedence over reflection locations, and a symbol's
 first documentation lookup remains cached even if the sidecar later changes.
 
+## Imported parameters
+
+PEParameterSymbol is maintained in C# and Raven behind ReflectionParameterTypeProvider.
+The contract extends attribute resolution with contextual parameter types, special
+types and structural function construction. The symbol retains reflection identity,
+ref/scoped/params flags, lazy binding patterns, attribute caches and explicit/type
+default distinctions, including missing Param-row handling and the Option.None
+sentinel. Shared RefKindFacts supplies the by-reference classification used by the
+public C# extension property and both parameter implementations.
+
+Only reserved RuntimeServices callbacks project standard CLI Func/Action transport
+into structural functions when the target capability enables it. Ordinary delegates
+and the default .NET target remain nominal. The provider creates the structural
+symbol with the same parameter ref-kinds and Action's no-result return type; it
+does not apply ordinary function-result rewriting to that transport signature.
+
 ## Imported properties
 
 PEPropertySymbol is maintained in C# and Raven behind ReflectionPropertyTypeProvider,

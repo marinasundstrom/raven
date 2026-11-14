@@ -11,6 +11,18 @@ let page = values[10..20]
 let normalized = input |> Trim() |> Normalize()
 ```
 
+## Reference identity comparisons
+
+After applicable overloaded operators are considered, `==` and `!=` compare
+reference identity when the operand types have an identity or standard reference
+conversion in either direction. Nullable reference annotations do not change this
+rule. Thus an `object?` can be compared with `DBNull.Value`; unrelated sealed
+classes without such a conversion remain invalid. Two interfaces may be compared
+when an explicit reference conversion exists. Boxing and user-defined conversions
+alone do not make the built-in reference operator applicable.
+
+This follows the [C# reference equality rules](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/expressions).
+
 ## Precedence
 
 Precedence determines which parts of an expression are grouped together when

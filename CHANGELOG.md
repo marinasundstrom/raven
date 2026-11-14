@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port imported parameter symbols to Raven, preserving defaults, ref/scoped flags
+  and target-specific bootstrap callback transport. Fix built-in reference equality
+  between types connected by a standard reference conversion in both compilers.
+
 - Port imported property symbols to Raven behind a reflection resolution contract.
   Fix sequence patterns and deconstruction on interfaces whose count property is
   inherited, including `IList<T>` and `IReadOnlyList<T>`.

@@ -80,10 +80,12 @@ internal partial class BoundBinaryOperator
         if (TryLookupUserDefinedOperator(compilation, kind, left, right, out op))
             return true;
 
-        // Reference equality/inequality (C#-style: same reference type)
-        if (left.IsReferenceType &&
-            right.IsReferenceType &&
-            SymbolEqualityComparer.Default.Equals(left, right))
+        // Reference identity is available when either standard reference conversion exists.
+        if (kind is SyntaxKind.EqualsEqualsToken or SyntaxKind.NotEqualsToken &&
+            left.IsReferenceType && right.IsReferenceType &&
+            (SymbolEqualityComparer.Default.Equals(left, right) ||
+             compilation.ClassifyConversion(left, right, includeUserDefined: false).IsReference ||
+             compilation.ClassifyConversion(right, left, includeUserDefined: false).IsReference))
         {
             if (kind == SyntaxKind.EqualsEqualsToken)
             {

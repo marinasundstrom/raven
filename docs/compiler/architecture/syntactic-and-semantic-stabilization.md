@@ -1,5 +1,17 @@
 # Syntactic and semantic stabilization
 
+## Reference equality across compatible types (2026-11-14)
+
+The imported-parameter port exposed rejection of object? != DBNull.Value. Both
+binary-operator implementations required identical reference types. They now admit
+standard reference conversions in either direction after user-defined operator
+lookup. Nullability wrappers still use their underlying reference representation;
+boxing/user-defined conversions do not enable this fallback. Four runtime cases
+and two shared lookup cases fail before the correction; two rejection controls
+already pass. A matrix covers base/derived classes, two interfaces, implemented
+interfaces and unrelated sealed types. The correction belongs to shared operator
+semantics, with runtime identity implemented by each target's representation.
+
 ## Inherited interface sequence members (2026-11-14)
 
 Porting PEPropertySymbol exposed rejection of a sequence/property pattern over

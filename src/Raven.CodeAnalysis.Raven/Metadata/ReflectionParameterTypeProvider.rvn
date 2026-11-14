@@ -1,0 +1,16 @@
+namespace Raven.CodeAnalysis.Metadata
+
+import System.Collections.Immutable.*
+import System.Reflection.*
+
+internal interface ReflectionParameterTypeProvider : ReflectionAttributeTypeProvider {
+    val UsesStructuralFunctions: bool { get; }
+
+    val ErrorTypeSymbol: TypeSymbol { get; }
+
+    func ResolveType(parameterInfo: ParameterInfo) -> TypeSymbol?
+
+    func GetSpecialType(specialType: SpecialType) -> TypeSymbol
+
+    func CreateStructuralFunctionType(parameters: ImmutableArray<TypeSymbol>, refKinds: ImmutableArray<RefKind>, result: TypeSymbol) -> TypeSymbol
+}

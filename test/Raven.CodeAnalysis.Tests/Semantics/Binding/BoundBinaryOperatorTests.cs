@@ -11,6 +11,25 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class BoundBinaryOperatorTests : CompilationTestBase
 {
+    [Theory]
+    [InlineData("System.Object", "System.DBNull", true)]
+    [InlineData("System.Exception", "System.InvalidOperationException", true)]
+    [InlineData("System.IDisposable", "System.ICloneable", true)]
+    [InlineData("System.String", "System.ICloneable", true)]
+    [InlineData("System.String", "System.IDisposable", false)]
+    [InlineData("System.String", "System.Text.StringBuilder", false)]
+    public void ReferenceEqualityUsesStandardReferenceCompatibility(string leftName, string rightName, bool expected)
+    {
+        var compilation = CreateCompilation();
+        var left = compilation.GetTypeByMetadataName(leftName)!;
+        var right = compilation.GetTypeByMetadataName(rightName)!;
+        foreach (var kind in new[] { SyntaxKind.EqualsEqualsToken, SyntaxKind.NotEqualsToken })
+        {
+            Assert.Equal(expected, BoundBinaryOperator.TryLookup(compilation, kind, left, right, out _));
+            Assert.Equal(expected, BoundBinaryOperator.TryLookup(compilation, kind, right, left, out _));
+        }
+    }
+
     [Fact]
     public void TryLookup_InvalidOperator_ReturnsFalse()
     {

@@ -259,6 +259,28 @@ public sealed class BoundBinaryRepresentationTests
         Assert.Same(operand, op.RightType);
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void DifferentReferenceTypesRequireAStandardReferenceConversion(bool reference, bool implicitConversion)
+    {
+        var services = new Services { CandidateConversion = new Conversion(isImplicit: implicitConversion, isReference: reference) };
+        var left = services.GetSpecialType(SpecialType.System_Object);
+        var right = services.GetSpecialType(SpecialType.System_String);
+        Set(right, "get_IsReferenceType", true);
+        Set(right, "get_IsValueType", false);
+        Set(right, "get_TypeKind", TypeKind.Class);
+        Assert.Equal(reference, BoundBinaryOperator.TryLookup(services, SyntaxKind.NotEqualsToken, Wrap(left), right, out var op));
+        if (reference)
+        {
+            Assert.Equal(BinaryOperatorKind.Inequality, op.OperatorKind);
+            Assert.Null(op.MethodSymbol);
+        }
+        Assert.All(services.ConversionFlags, Assert.False);
+    }
+
     private static MethodSymbol OperatorMethod(TypeSymbol operand)
     {
         var parameter = Make<ParameterSymbol>(SymbolKind.Parameter, "operand");
