@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Port XML documentation sidecar reading and Markdown formatting to Raven, with
+  shared coverage for lookup, malformed inputs and rendering. Annotate failed
+  member lookups as nullable while preserving the existing fallback behavior.
+
 - Port submission locals, synthesized macros and structural-function properties
   to Raven. Preserve state forwarding and documentation fallback; correct the
   structural Function getter's symbol kind to PropertyGet in both compilers.

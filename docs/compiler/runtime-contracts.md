@@ -1,5 +1,18 @@
 # Runtime Contracts
 
+## External XML documentation components (2026-11-14)
+
+FrameworkXmlDocumentationFile and XmlDocumentationMarkdownFormatter now have
+parallel C# and Raven implementations. Member lookup is ordinal, preserves parsed
+XElement identity, and reports failure through an explicitly nullable out parameter
+annotated NotNullWhen(true). Raven callers still need explicit captures; that
+attribute does not imply nullable-flow refinement. XName.Get avoids the nullable
+implicit-conversion boundary in both sources. Missing, malformed, empty and
+ambiguous duplicate-ID sidecars remain unavailable instead of failing compilation.
+These helpers use host file I/O and System.Xml.Linq; future neoCLR hosting must
+supply compatible APIs or an explicit host adapter. This is a compiler-host
+dependency, not a language feature exclusivity. Validation executes on modern .NET.
+
 ## Symbol adapters for submissions and structural functions (2026-11-14)
 
 Submission locals and synthesized macro symbols retain identity semantics in C#

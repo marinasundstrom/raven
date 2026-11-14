@@ -11,6 +11,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## XML documentation reader and formatter
+
+Split FrameworkXmlDocumentationFile and XmlDocumentationMarkdownFormatter out of
+the combined C# external-provider file and port both to Raven. Preserve sidecar
+lookup, ordinal member IDs, duplicate/malformed-file rejection, XML payload
+whitespace, inline markup, section ordering and fallback formatting. Failed member
+lookup now exposes XElement? with NotNullWhen(true), replacing the C# suppression.
+The stateful XML reader remains an identity class owning its parsed elements.
+
+Both sources use XName.Get, following the existing serializer/loader port convention:
+XName's implicit conversion has a nullable result and Raven intentionally does not
+apply NotNullIfNotNull refinement. Use explicit captures for nullable paths, XML
+nodes and the dictionary. Raven uses match where C# uses switch; both retain the
+same no-op fallback for unrelated XML node kinds. No new language/nullability rule.
+
+Validation: 50-test baseline; compiler builds; 3,601 C# parity cases; 17 shared
+contracts against emitted Raven; 67 adjacent documentation/metadata cases.
+Evidence: `artifacts/compiler-port/xml-docs`, using the completed 51bc30e4e seed.
+No RavenDoc generation; modern .NET execution only. File I/O and System.Xml.Linq
+remain host API dependencies for future native bootstrapping. Integration 5403077b7
+continues on its earlier immutable snapshot. Next: Markdown sidecar reading,
+locale selection and the external documentation set/provider boundaries.
+
 ## Submission, macro and structural-function symbol adapters
 
 Port SubmissionResultSymbol, SubmissionVariableSymbol, SynthesizedMacroSymbol,
