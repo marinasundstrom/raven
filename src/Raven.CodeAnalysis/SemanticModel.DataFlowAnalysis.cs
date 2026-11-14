@@ -565,6 +565,26 @@ static class DataFlowAnalysisHelpers
 {
     public static IEnumerable<LocalSymbol> GetAssignedLocals(SemanticModel semanticModel, ExpressionOrPatternSyntax left)
     {
+        // Existing-target deconstruction stages values in a block before its stores.
+        // Report source locals from those stores, not synthesized capture locals.
+        var bound = left.Parent is AssignmentStatementSyntax or AssignmentExpressionSyntax
+            ? semanticModel.GetBoundNode(left.Parent)
+            : null;
+        var block = bound switch
+        {
+            BoundExpressionStatement { Expression: BoundBlockExpression expression } => expression,
+            BoundBlockExpression expression => expression,
+            _ => null
+        };
+        if (block is not null)
+        {
+            return block.Statements.OfType<BoundAssignmentStatement>()
+                .Select(statement => statement.Expression)
+                .OfType<BoundLocalAssignmentExpression>()
+                .Select(assignment => assignment.Local)
+                .Where(local => !local.IsImplicitlyDeclared);
+        }
+
         return left switch
         {
             PatternSyntax pattern => GetAssignedLocals(semanticModel, pattern),

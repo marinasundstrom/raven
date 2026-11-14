@@ -12387,7 +12387,18 @@ partial class BlockBinder : Binder
         SyntaxKind declarationBindingKeywordKind = SyntaxKind.None)
     {
         var valueType = right.Type ?? Compilation.ErrorTypeSymbol;
-        var boundPattern = BindPatternForAssignment(patternSyntax, valueType, node, declarationBindingKeywordKind);
+        var previousContext = _deconstructionAssignment;
+        var context = declarationBindingKeywordKind == SyntaxKind.None ? new DeconstructionAssignmentContext() : null;
+        BoundPattern boundPattern;
+        try
+        {
+            _deconstructionAssignment = context;
+            boundPattern = BindPatternForAssignment(patternSyntax, valueType, node, declarationBindingKeywordKind);
+        }
+        finally
+        {
+            _deconstructionAssignment = previousContext;
+        }
 
         if (boundPattern.Reason == BoundExpressionReason.UnsupportedOperation)
         {
@@ -12395,7 +12406,15 @@ partial class BlockBinder : Binder
         }
 
         var assignmentType = right.Type ?? boundPattern.Type ?? Compilation.ErrorTypeSymbol;
-        return BoundFactory.CreatePatternAssignmentExpression(assignmentType, boundPattern, right);
+        var assignment = BoundFactory.CreatePatternAssignmentExpression(assignmentType, boundPattern, right);
+        if (context is null || context.Stores.Count == 0)
+            return assignment;
+
+        var statements = context.Captures;
+        statements.Add(new BoundExpressionStatement(assignment));
+        statements.AddRange(context.Conversions);
+        statements.AddRange(context.Stores);
+        return new BoundBlockExpression(statements, assignment.Type!);
     }
 
     private string GetPatternTypeDisplay(TypeSymbol type)
@@ -12477,6 +12496,8 @@ partial class BlockBinder : Binder
             DiscardPatternSyntax => new BoundDiscardPattern(valueType.TypeKind == TypeKind.Error ? Compilation.ErrorTypeSymbol : valueType),
             ConstantPatternSyntax { Expression: IdentifierNameSyntax identifierName }
                 => BindIdentifierPatternForAssignment(identifierName, valueType, declarationBindingKeywordKind),
+            ConstantPatternSyntax constant when _deconstructionAssignment is not null
+                => BindExistingDeconstructionTarget(constant.Expression, valueType),
             DeclarationPatternSyntax declaration => BindDeclarationPatternForAssignment(declaration, valueType, node, declarationBindingKeywordKind),
             _ => Misc(node)
         };
@@ -13017,6 +13038,14 @@ partial class BlockBinder : Binder
         SyntaxToken identifier,
         TypeSymbol valueType)
     {
+        if (_deconstructionAssignment is not null)
+        {
+            // Retain the original source position for ordinary assignment diagnostics.
+            var target = (IdentifierNameSyntax)SyntaxFactory.IdentifierName(identifier).Green
+                .CreateRed(identifier.Parent, identifier.Position);
+            return BindExistingDeconstructionTarget(target, valueType);
+        }
+
         var name = identifier.ValueText;
 
         LocalSymbol? local = null;

@@ -194,3 +194,18 @@ Useful assertions:
 Avoid tests that depend on a complete bound-tree shape unless the shape itself
 is the product contract. Prefer symbol identity, type identity, diagnostics, and
 observable semantic API behavior.
+
+## Existing-target deconstruction
+
+`BlockBinder` binds deconstruction locations through the ordinary assignment path,
+including accessibility, readonly writes and conversions. A context scoped to one
+assignment accumulates receiver/index captures, converted values and stores; nested
+binding restores the previous context in `finally`. Existing mutation stabilization
+preserves value-type storage instead of copying it. The resulting ordinary bound
+blocks and assignments are shared by CLI emission and portable lowering.
+
+Semantic clients continue to query `SemanticModel`: existing local references keep
+their declared symbol identity. The temporary locals and internal bound-block shape
+are implementation details, not an API for language-service consumers.
+Data-flow analysis reports the source-local stores from the capture block, excluding
+synthesized temporaries from `WrittenInside` and `DataFlowsOut`.

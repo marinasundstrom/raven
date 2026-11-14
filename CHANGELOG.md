@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Support existing fields, properties and indexers in deconstruction assignments,
+  preserving ordinary write restrictions and receiver/index, conversion and store
+  ordering. Update both C# and Raven parsers.
+
 - Port union import metadata and backing-field helpers to Raven, preserving
   provider validation and legacy case-name compatibility.
 

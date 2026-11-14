@@ -51,17 +51,6 @@ first + second
             .OfType<AssignmentStatementSyntax>()
             .Single();
 
-        var boundNode = model.GetBoundNode(assignment);
-        var patternAssignment = boundNode switch
-        {
-            BoundAssignmentStatement assignmentStatement => assignmentStatement.Expression,
-            BoundExpressionStatement expressionStatement => expressionStatement.Expression,
-            _ => null,
-        };
-
-        patternAssignment.ShouldNotBeNull();
-        (patternAssignment is BoundPatternAssignmentExpression or BoundErrorExpression).ShouldBeTrue();
-
         var analysis = model.AnalyzeDataFlow(assignment);
 
         analysis.Succeeded.ShouldBeTrue();

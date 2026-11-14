@@ -102,6 +102,22 @@ public sealed class PatternParserContractTests
         Assert.Equal(SyntaxKind.WhenKeyword, parser.PeekToken().Kind);
     }
 
+    [Theory]
+    [InlineData("(self.first, self.second)")]
+    [InlineData("(first, items[index])")]
+    [InlineData("(Get().Value, (self.second, self.third))")]
+    public void ExistingAssignmentLocationsParseInAssignmentContext(string source)
+    {
+        var parser = new PatternSyntaxParser(new BaseParseContext(new Lexer(new StringReader(source))),
+            allowImplicitDeconstructionElementBindings: true, allowWholePatternDesignation: false, allowAssignmentTargets: true);
+        var pattern = Assert.IsType<PositionalPatternSyntax>(parser.ParsePattern().CreateRed());
+        Assert.Equal(source, pattern.ToFullString());
+        Assert.Empty(parser.Diagnostics);
+        Assert.Equal(SyntaxKind.EndOfFileToken, parser.PeekToken().Kind);
+        Assert.Contains(pattern.DescendantNodes().OfType<ConstantPatternSyntax>(),
+            p => p.Expression is MemberAccessExpressionSyntax or ElementAccessExpressionSyntax);
+    }
+
     private static PatternSyntaxParser Parser(string source, bool implicitBindings = false) =>
         new(new BaseParseContext(new Lexer(new StringReader(source))),
             allowImplicitDeconstructionElementBindings: implicitBindings);

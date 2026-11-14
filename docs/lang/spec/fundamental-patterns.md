@@ -219,6 +219,14 @@ Range patterns participate in exhaustiveness and subsumption analysis alongside 
   existing runtime value uses `== existingValue`. In assignment
   and declaration deconstruction (`let (a, b) = expr`, `(a, b) = expr`), bare
   identifiers continue to act as deconstruction targets.
+  Existing-target assignments also accept writable fields, properties and indexers,
+  for example `(self.first, items[index]) = pair`. Ordinary assignment rules apply,
+  including readonly-field initialization restrictions. Target receivers and indices
+  are evaluated left to right before the right-hand value; element conversions
+  complete before stores occur left to right. This follows the location/conversion/
+  store ordering in [C# deconstructing assignment](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/expressions#12243-deconstructing-assignment).
+  Raven retains its existing assignment result semantics. Declaration deconstruction
+  still introduces bindings, rather than writing member or indexer locations.
   To constrain by type and capture a value in an element, both forms are valid:
   `let name: Type` (Raven-native typed binding style) and `Type name`
   (type-pattern style).

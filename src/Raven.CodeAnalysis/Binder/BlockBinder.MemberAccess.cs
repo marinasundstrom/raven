@@ -3435,14 +3435,17 @@ partial class BlockBinder
     private static bool IsRangeType(TypeSymbol? type)
         => type is NamedTypeSymbol named && named.ToFullyQualifiedMetadataName() == "System.Range";
 
-    private BoundExpression BindAssignment(ExpressionSyntax leftSyntax, ExpressionSyntax rightSyntax, SyntaxNode node, SyntaxKind operatorTokenKind)
+    private BoundExpression BindAssignment(ExpressionSyntax leftSyntax, ExpressionSyntax rightSyntax, SyntaxNode node, SyntaxKind operatorTokenKind, BoundExpression? boundRight = null)
     {
+        BoundExpression BindAssignmentValue(TypeSymbol? targetType)
+            => boundRight ?? BindExpressionWithTargetType(rightSyntax, targetType);
+
         if (operatorTokenKind != SyntaxKind.EqualsToken)
             return BindCompoundAssignment(leftSyntax, rightSyntax, node, operatorTokenKind);
 
         if (leftSyntax is DiscardExpressionSyntax)
         {
-            var right = BindExpression(rightSyntax);
+            var right = boundRight ?? BindExpression(rightSyntax);
             var assignmentType = right.Type ?? Compilation.ErrorTypeSymbol;
             var discardType = assignmentType.TypeKind == TypeKind.Error ? Compilation.ErrorTypeSymbol : assignmentType;
             var pattern = new BoundDiscardPattern(discardType);
@@ -3479,7 +3482,7 @@ partial class BlockBinder
                     return new BoundErrorExpression(receiver.Type!, null, BoundExpressionReason.NotFound);
                 }
 
-                var arrayRightExpression = BindExpressionWithTargetType(rightSyntax, arrayType.ElementType);
+                var arrayRightExpression = BindAssignmentValue(arrayType.ElementType);
 
                 if (IsErrorExpression(arrayRightExpression))
                     return AsErrorExpression(arrayRightExpression);
@@ -3527,7 +3530,7 @@ partial class BlockBinder
             }
 
             var assignmentTargetType = byRefElementType ?? indexer.Type;
-            var indexerRightExpression = BindExpressionWithTargetType(rightSyntax, assignmentTargetType);
+            var indexerRightExpression = BindAssignmentValue(assignmentTargetType);
 
             if (IsErrorExpression(indexerRightExpression))
                 return AsErrorExpression(indexerRightExpression);
@@ -3580,7 +3583,7 @@ partial class BlockBinder
                 return new BoundErrorExpression(dereference.ElementType, null, BoundExpressionReason.NotFound);
             }
 
-            var right2 = BindExpressionWithTargetType(rightSyntax, dereference.ElementType);
+            var right2 = BindAssignmentValue(dereference.ElementType);
 
             if (IsErrorExpression(right2))
                 return AsErrorExpression(right2);
@@ -3600,7 +3603,7 @@ partial class BlockBinder
             var rightTargetType = localType is RefTypeSymbol refTypeLocal
                 ? refTypeLocal.ElementType
                 : localType;
-            var right2 = BindExpressionWithTargetType(rightSyntax, rightTargetType);
+            var right2 = BindAssignmentValue(rightTargetType);
 
             if (IsErrorExpression(right2))
                 return AsErrorExpression(right2);
@@ -3654,7 +3657,7 @@ partial class BlockBinder
             var rightTargetType = parameterSymbol.RefKind is RefKind.Ref or RefKind.Out
                 ? parameterSymbol.GetByRefElementType()
                 : parameterType;
-            var right2 = BindExpressionWithTargetType(rightSyntax, rightTargetType);
+            var right2 = BindAssignmentValue(rightTargetType);
 
             if (IsErrorExpression(right2))
                 return AsErrorExpression(right2);
@@ -3695,7 +3698,7 @@ partial class BlockBinder
             var receiver = GetReceiver(left);
 
             var fieldInputType = NullableMetadataFacts.GetInputType(fieldSymbol, fieldSymbol.Type);
-            var right2 = BindExpressionWithTargetType(rightSyntax, fieldInputType);
+            var right2 = BindAssignmentValue(fieldInputType);
 
             if (IsErrorExpression(right2))
                 return AsErrorExpression(right2);
@@ -3746,7 +3749,7 @@ partial class BlockBinder
             }
 
             var propertyInputType = NullableMetadataFacts.GetInputType(propertySymbol, propertySymbol.Type);
-            var right2 = BindExpressionWithTargetType(rightSyntax, propertyInputType);
+            var right2 = BindAssignmentValue(propertyInputType);
 
             if (IsErrorExpression(right2))
                 return AsErrorExpression(right2);

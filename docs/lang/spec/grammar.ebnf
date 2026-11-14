@@ -462,14 +462,15 @@ UnsafeStatement          ::= 'unsafe' Block ;
    - LHS must be assignable OR a deconstruction designation.
    - General patterns are NOT assignment targets.
    - Only deconstruction-shaped designations (`(...)`, `[...]`, nested variable
-     designations) participate on the LHS. Property patterns, member/case
-     patterns, nominal deconstruction heads, comparison/range heads, and other
+     designations and writable member/indexer locations) participate on the LHS.
+     Property patterns, member/case patterns, nominal deconstruction heads,
+     comparison/range heads, and other
      match-only pattern forms do not. *)
 AssignmentStatement      ::= Assignable AssignmentOperator Expression
                            | DeconstructionAssignmentStatement ;
 
 DeconstructionAssignmentStatement
-                         ::= VariableDesignation AssignmentOperator Expression ;
+                         ::= DeconstructionTarget AssignmentOperator Expression ;
 
 (* ---------- Expressions & precedence (lowest → highest) ---------- *)
 
@@ -489,7 +490,12 @@ AssignmentExpression     ::= Assignable AssignmentOperator AssignmentExpression
                            | DeconstructionAssignment
                            | ConditionalNullCoalesceExpression ;
 
-DeconstructionAssignment ::= VariableDesignation AssignmentOperator AssignmentExpression ;
+DeconstructionAssignment ::= DeconstructionTarget AssignmentOperator AssignmentExpression ;
+DeconstructionTarget     ::= '(' DeconstructionTargetElement {',' DeconstructionTargetElement} ')'
+                           | '[' DeconstructionTargetElement {',' DeconstructionTargetElement} ']' ;
+DeconstructionTargetElement ::= VariableDesignation | MemberAccessExpression
+                           | MemberBindingExpression | ElementAccessExpression
+                           | '_' | DeconstructionTarget ;
 
 AssignmentOperator       ::= '=' | '+=' | '-=' | '*=' | '/=' | '%=' | '&=' | '|=' | '^=' | '<<=' | '>>=' | '>>>=' | '??=' ;
 

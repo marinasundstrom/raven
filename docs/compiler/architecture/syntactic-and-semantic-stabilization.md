@@ -1,5 +1,46 @@
 # Syntactic and semantic stabilization
 
+## Existing deconstruction locations (2026-11-14)
+
+The named-type importer port exposed tuple assignments to readonly fields failing
+with RAV0103 for bare names and parser errors for `self.field`. Both parsers now
+recognize member/indexer locations specifically in assignment deconstruction.
+The shared binder delegates target validation and conversions to ordinary assignment
+binding, retaining constructor-only readonly writes and source diagnostic locations.
+
+Capture receiver/index locations before evaluating the RHS, finish conversions,
+then store values in source order. Reuse mutation stabilization and existing bound
+blocks/declarations/assignments rather than adding backend-specific nodes. This
+binder has not yet been ported; both parser sources are updated. Match patterns
+and declaration deconstruction retain their existing meaning. Existing punctuation
+needs no new TextMate token rules; shared parser tests cover source preservation.
+Semantic tests verify public local-symbol references instead of internal bound shapes.
+Adjacent coverage also exposed missing `AnalyzeDataFlow` writes after introducing
+capture blocks. The data-flow helper now reads their ordinary source-local stores,
+excluding synthesized temporaries; the existing exact WrittenInside/DataFlowsOut
+regression remains intact. This semantic-model implementation is not yet ported.
+
+Validation includes readonly initialization/rejection, nullable/numeric conversions,
+array index capture, receiver/setter ordering and nested/swap assignments on modern
+.NET. A neoCLR portable-body regression validates shared field-store lowering only,
+not native execution. The translated parser component passes 104 shared tests.
+
+
+### Follow-up: concurrent semantic access
+
+A broad adjacent run stalled in
+`IncrementalBinderLifecycleTests.DocumentDiagnosticsAndSymbolQueries_ForPatternLoop_DoNotCorruptBinderLocalState`.
+The captured stack shows diagnostic binding of a collection expression waiting in
+`Compilation.EnterSourceDeclarationAccess`, alongside symbol queries and diagnostics
+waiting on semantic access/diagnostic locks. The same test passes in isolation on
+both the pre-deconstruction-fix compiler and the current compiler. This does not
+establish a deconstruction regression or a resolved concurrency defect. Investigate
+lock ordering under a repeated mixed-workspace workload separately; do not add a
+cache or weaken synchronization to hide it. Evidence:
+`/tmp/raven-deconstruction-managed-stack.log`,
+`/tmp/raven-deconstruction-before-concurrency.log` and
+`/tmp/raven-deconstruction-concurrency-isolated.log`.
+
 ## Indexer argument values in discarded assignments (2026-11-14)
 
 The direct union-field helper port exposed invalid CLI code when an indexer argument

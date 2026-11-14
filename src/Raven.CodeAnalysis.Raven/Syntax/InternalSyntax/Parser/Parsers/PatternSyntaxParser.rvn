@@ -10,6 +10,8 @@ internal open class PatternSyntaxParser : SyntaxParser {
     private val _allowPatternGuards: bool
     private val _allowTypeSyntaxConstantPatterns: bool
 
+    private val _allowAssignmentTargets: bool
+
     private val StopsOnOpenBrace: bool => Parent is ExpressionSyntaxParser { StopsOnOpenBrace: true }
 
     init(
@@ -17,11 +19,13 @@ internal open class PatternSyntaxParser : SyntaxParser {
         allowImplicitDeconstructionElementBindings: bool = false,
         allowWholePatternDesignation: bool = true,
         allowPatternGuards: bool = true,
-        allowTypeSyntaxConstantPatterns: bool = true) : base(parent) {
+        allowTypeSyntaxConstantPatterns: bool = true,
+        allowAssignmentTargets: bool = false) : base(parent) {
         _allowImplicitDeconstructionElementBindings = allowImplicitDeconstructionElementBindings
         _allowWholePatternDesignation = allowWholePatternDesignation
         _allowPatternGuards = allowPatternGuards
         _allowTypeSyntaxConstantPatterns = allowTypeSyntaxConstantPatterns
+        _allowAssignmentTargets = allowAssignmentTargets
     }
 
     func ParsePattern() -> PatternSyntax {
@@ -328,7 +332,8 @@ internal open class PatternSyntaxParser : SyntaxParser {
             self,
             _allowImplicitDeconstructionElementBindings,
             _allowWholePatternDesignation,
-            allowPatternGuards: true).ParsePattern()
+            allowPatternGuards: true,
+            allowAssignmentTargets: _allowAssignmentTargets).ParsePattern()
 
         return PropertySubpattern(List(memberPathElements.ToArray()), nameColon, pattern)
     }
@@ -718,6 +723,17 @@ internal open class PatternSyntaxParser : SyntaxParser {
     }
 
     private func ParseDeconstructionElementPattern() -> PatternSyntax {
+        if _allowAssignmentTargets &&
+            (PeekToken().Kind is SyntaxKind.SelfKeyword or SyntaxKind.BaseKeyword ||
+             CanTokenBeIdentifier(PeekToken()) && PeekToken(1).Kind is SyntaxKind.DotToken or SyntaxKind.OpenBracketToken or SyntaxKind.OpenParenToken) {
+            let checkpoint = CreateCheckpoint("assignment-target")
+            let expression = ExpressionSyntaxParser(self).ParseExpression()
+            if expression is MemberAccessExpressionSyntax or ElementAccessExpressionSyntax {
+                return ConstantPattern(expression)
+            }
+            checkpoint.Rewind()
+        }
+
         if (TryParseImplicitTypedVariablePattern(out let typedVariablePattern)) {
             return typedVariablePattern
         }
@@ -738,7 +754,8 @@ internal open class PatternSyntaxParser : SyntaxParser {
             self,
             _allowImplicitDeconstructionElementBindings,
             _allowWholePatternDesignation,
-            allowPatternGuards: true).ParsePattern()
+            allowPatternGuards: true,
+            allowAssignmentTargets: _allowAssignmentTargets).ParsePattern()
     }
 
     private func TryParseImplicitTypedVariablePattern(out pattern: PatternSyntax) -> bool {

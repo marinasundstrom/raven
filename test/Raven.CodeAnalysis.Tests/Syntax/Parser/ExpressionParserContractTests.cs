@@ -98,6 +98,20 @@ public sealed class ExpressionParserContractTests
         Assert.Empty(parser.Diagnostics);
     }
 
+    [Theory]
+    [InlineData("(self.first, self.second) = (1, 2)")]
+    [InlineData("(first, items[index]) = values")]
+    [InlineData("(Get().Value, (self.second, self.third)) = values")]
+    public void DeconstructionLocationsPreserveSource(string source)
+    {
+        var parser = Parser(source);
+        var assignment = Assert.IsType<AssignmentExpressionSyntax>(parser.ParseExpression().CreateRed());
+        Assert.IsType<PositionalPatternSyntax>(assignment.Left);
+        Assert.Equal(source, assignment.ToFullString());
+        Assert.Empty(parser.Diagnostics);
+        Assert.Equal(SyntaxKind.EndOfFileToken, parser.PeekToken().Kind);
+    }
+
     private static ExpressionSyntaxParser Parser(string source) =>
         new(new BaseParseContext(new Lexer(new StringReader(source))));
 }

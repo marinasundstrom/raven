@@ -7,6 +7,36 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 
 public class PortablePatternBodyTests
 {
+    [Fact]
+    [Trait("Target", "NeoCLR")]
+    public void NeoClrDeconstructionStoresUseSharedLocationAndConversionLowering()
+    {
+        var tree = SyntaxTree.ParseText("""
+            public record class Pair(Left: int, Right: int)
+            public class Consumer {
+                public field First: int = 0
+                public field Second: int = 0
+                public func Assign(pair: Pair) -> int {
+                    (First, self.Second) = pair
+                    return First + Second
+                }
+            }
+            """);
+        var compilation = Compilation.Create("NativeDeconstructionTargets", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(TargetPlatform.NeoCLR)
+                .WithMetadataImportOptions(new MetadataImportOptions()));
+        var model = compilation.GetSemanticModel(tree);
+        Assert.DoesNotContain(model.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single(m => m.Identifier.ValueText == "Assign");
+        var symbol = (MethodSymbol)model.GetDeclaredSymbol(syntax)!;
+        var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>(),
+            Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(),
+            allowsRootClassLocals: true, allowsRootClassSignatures: true, allowsManagedReferences: true,
+            allowsImportedCompositionCalls: true, allowsCasePatterns: true);
+        Assert.True(SourceCallablePlan.TryCreate(symbol, out var plan, capabilities));
+        Assert.True(plan!.TryLowerBody(compilation, _ => false, out _, out var failure, capabilities), failure?.Detail);
+    }
+
     [Theory]
     [InlineData("Response { Value: let value } => value")]
     [InlineData("Response { Value: 42 } => 42")]

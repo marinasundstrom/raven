@@ -11,6 +11,62 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## In progress: full named-type, array and union imports
+
+Translate PENamedTypeSymbol and its array, extension-receiver and closed-hierarchy
+partials together with PEArrayTypeSymbol and PEUnionSymbol/Case/Companion. This
+connected slice uses the provider boundary established in a0afe9962. The UnionFacts, UnionFieldUtilities and UnionCompanionSymbol
+prerequisites are now committed;
+existing substitution and extension-property sources are included in the component
+harness instead of replacing them with stubs.
+
+The initial 86-case adjacent baseline passes. Eleven new shared C# contracts pass
+for reflection shape, deferred provider classification, nested generic parameter
+ownership/cache behavior, constructed definitions, visitor dispatch and completion.
+They are prepared against the emitted component; defer their shared-project link
+until the named-type source slice is ready.
+Raven compilation is not yet successful: translation syntax/nullability repairs and
+component dependencies remain under investigation. Do not count this slice as ported
+or its C# tests as Raven parity. The field tuple-assignment binder/parser gap is
+addressed in the separately validated stabilization slice below. The related
+67-case assignment baseline passes. An independent indexer emission defect found
+in the union helpers was fixed and committed separately. No commit is made for this unvalidated slice.
+
+Working evidence: artifacts/compiler-port/pe-named, /tmp/raven-pe-named-baseline.log,
+/tmp/raven-pe-named-contract-csharp.log and /tmp/raven-pe-named-emit*.log. Finish
+source review, focused shared tests (including lazy members, arrays and unions),
+visitor registration and the required generation/build pass before committing.
+The immutable aad66a280 full integration snapshot has completed: required build,
+3,827 C# parity cases, the full Raven project build (zero errors), and 3,891 Raven
+parity cases pass. It predates the recent component slices and this working slice;
+it is not proof of full self-hosting. Evidence: artifacts/compiler-port/integration-aad66a280.
+Earlier entries below describe its historical in-flight state.
+
+## Existing-target deconstruction stabilization
+
+The named-type importer exposed field tuple assignments rejected during binding or
+parsing. Both parser sources now accept writable member/indexer targets in assignment
+context. Ordinary binder assignment rules validate readonly/accessibility/conversion
+requirements; existing mutation stabilization captures locations before RHS evaluation,
+then conversions precede stores. No backend-specific bound node is introduced.
+Public data-flow analysis reports the original local writes without exposing temporary
+locals; obsolete bound-shape assertions were removed while public API checks remain.
+
+Validation: 67-case pre-change assignment baseline; targeted compiler builds;
+4,066 C# parity cases; 104 shared tests against the emitted Raven parser component;
+and 125 final focused semantic/data-flow/runtime/neoCLR-lowering cases pass.
+The broader adjacent pass had 1,559 passes and one failure in an obsolete shape
+assertion; retaining that test's data-flow checks exposed the missing writes, now
+fixed and covered by the final 125-case pass. Formatting and diff checks pass.
+The initial broader run stalled in a workspace concurrency test; both old and new
+compiler versions pass it in isolation. Its captured lock-wait evidence is recorded
+in the stabilization log for separate investigation, not counted as a suite pass.
+
+Validation executes on modern .NET. The neoCLR case proves portable-body lowering,
+not native execution. The binder/data-flow owners are not yet Raven-ported. No
+RavenDoc generation. Evidence: artifacts/compiler-port/deconstruction-targets and
+/tmp/raven-deconstruction-*. The PE named-type importer remains an uncommitted slice.
+
 ## Union import helpers
 
 Port UnionFacts, UnionFieldUtilities and UnionCompanionSymbol as prerequisites for

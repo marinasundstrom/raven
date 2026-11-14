@@ -1,5 +1,16 @@
 # neoCLR CLI bridge and native metadata replacement
 
+## Shared deconstruction locations (2026-11-14)
+
+Existing-target deconstruction uses shared assignment validation and captures target
+locations before RHS evaluation, then converts values before stores. The binder
+produces ordinary blocks, locals and assignments for both backends. No new CLI
+encoding or native restriction is introduced; native field/indexer storage remains
+owned by portable lowering and the backend. A neoCLR portable-body test validates
+field deconstruction lowering, while runtime ordering tests execute on .NET only.
+This is not evidence of native neoCLR execution.
+
+
 ## Named-type classification ownership (2026-11-14)
 
 ReflectionTypeLoader now owns special-type policy through ReflectionNamedTypeProvider.

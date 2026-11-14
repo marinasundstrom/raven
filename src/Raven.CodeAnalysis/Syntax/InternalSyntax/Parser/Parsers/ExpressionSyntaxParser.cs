@@ -546,7 +546,8 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
         var parsedPattern = new PatternSyntaxParser(
             this,
             allowImplicitDeconstructionElementBindings: true,
-            allowWholePatternDesignation: false).ParsePattern();
+            allowWholePatternDesignation: false,
+            allowAssignmentTargets: true).ParsePattern();
 
         if (!PeekToken().IsKind(SyntaxKind.EqualsToken))
         {

@@ -445,7 +445,8 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
         let parsedPattern = PatternSyntaxParser(
             self,
             allowImplicitDeconstructionElementBindings: true,
-            allowWholePatternDesignation: false).ParsePattern()
+            allowWholePatternDesignation: false,
+            allowAssignmentTargets: true).ParsePattern()
         if (!PeekToken().IsKind(SyntaxKind.EqualsToken)) {
             checkpoint.Rewind()
             return false

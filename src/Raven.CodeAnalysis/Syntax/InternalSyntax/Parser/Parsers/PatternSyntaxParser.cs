@@ -13,6 +13,7 @@ internal class PatternSyntaxParser : SyntaxParser
     private readonly bool _allowWholePatternDesignation;
     private readonly bool _allowPatternGuards;
     private readonly bool _allowTypeSyntaxConstantPatterns;
+    private readonly bool _allowAssignmentTargets;
 
     private bool StopsOnOpenBrace => Parent is ExpressionSyntaxParser { StopsOnOpenBrace: true };
 
@@ -21,12 +22,14 @@ internal class PatternSyntaxParser : SyntaxParser
         bool allowImplicitDeconstructionElementBindings = false,
         bool allowWholePatternDesignation = true,
         bool allowPatternGuards = true,
-        bool allowTypeSyntaxConstantPatterns = true) : base(parent)
+        bool allowTypeSyntaxConstantPatterns = true,
+        bool allowAssignmentTargets = false) : base(parent)
     {
         _allowImplicitDeconstructionElementBindings = allowImplicitDeconstructionElementBindings;
         _allowWholePatternDesignation = allowWholePatternDesignation;
         _allowPatternGuards = allowPatternGuards;
         _allowTypeSyntaxConstantPatterns = allowTypeSyntaxConstantPatterns;
+        _allowAssignmentTargets = allowAssignmentTargets;
     }
 
     public PatternSyntax ParsePattern()
@@ -354,7 +357,8 @@ internal class PatternSyntaxParser : SyntaxParser
             this,
             _allowImplicitDeconstructionElementBindings,
             _allowWholePatternDesignation,
-            allowPatternGuards: true).ParsePattern();
+            allowPatternGuards: true,
+            allowAssignmentTargets: _allowAssignmentTargets).ParsePattern();
 
         return PropertySubpattern(List(memberPathElements.ToArray()), nameColon, pattern);
     }
@@ -788,6 +792,17 @@ internal class PatternSyntaxParser : SyntaxParser
 
     private PatternSyntax ParseDeconstructionElementPattern()
     {
+        if (_allowAssignmentTargets &&
+            (PeekToken().Kind is SyntaxKind.SelfKeyword or SyntaxKind.BaseKeyword ||
+             CanTokenBeIdentifier(PeekToken()) && PeekToken(1).Kind is SyntaxKind.DotToken or SyntaxKind.OpenBracketToken or SyntaxKind.OpenParenToken))
+        {
+            var checkpoint = CreateCheckpoint("assignment-target");
+            var expression = new ExpressionSyntaxParser(this).ParseExpression();
+            if (expression is MemberAccessExpressionSyntax or ElementAccessExpressionSyntax)
+                return ConstantPattern(expression);
+            checkpoint.Rewind();
+        }
+
         if (TryParseImplicitTypedVariablePattern(out var typedVariablePattern))
             return typedVariablePattern;
 
@@ -808,7 +823,8 @@ internal class PatternSyntaxParser : SyntaxParser
             this,
             _allowImplicitDeconstructionElementBindings,
             _allowWholePatternDesignation,
-            allowPatternGuards: true).ParsePattern();
+            allowPatternGuards: true,
+            allowAssignmentTargets: _allowAssignmentTargets).ParsePattern();
     }
 
     private bool TryParseImplicitTypedVariablePattern(out PatternSyntax pattern)
