@@ -20536,3 +20536,21 @@ reservation opcodes/native services, ldlen persistence and complete API renderin
 open. The bounded reference projection changes only the array factory because the
 older full CLI scaffold generator currently fails union identity projection.
 See neoCLR docs/validation/cli-initialized-arrays-20261121 for commands and evidence.
+
+### Dynamic array length allocation (2026-11-21)
+
+The companion neoCLR source/reference now adds
+`ArrayReflection.Create(arrayType: TypeInfo, length: int) -> Object`. Runtime Contract
+selection and Raven code generation do not change: ordinary calls target the public
+facade, which invokes the exact ReflectionArrayAllocate internal service. The neoCLR
+bridge owns the temporary CLI reference mapping; its reference-only body is not a
+.NET implementation. Use a matched reference/class-library/runtime bundle.
+
+Unlike .NET Array.CreateInstance, the argument is the array TypeInfo, preserving
+neoCLR's existing values-overload convention. Allocation is initialized and vector-only;
+invalid inputs fail terminally. Both runtime service implementations are tested, but
+a complete Raven extended-CLI sample remains unqualified. Bootstrap attempts identified
+static Abstract|Sealed reader admission, selected Object scope/nullable marker handling,
+and RuntimeTypeHandle/ValueType ownership prerequisites. These remain migration gaps,
+not new language semantics or evidence that full-core/default-format gates are met.
+See neoCLR's `docs/validation/dynamic-array-allocation-20261121/README.md`.

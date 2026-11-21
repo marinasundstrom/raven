@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Document the companion neoCLR ArrayReflection.Create(TypeInfo, int)
+  reference/runtime contract and remaining extended-CLI qualification gaps. Raven
+  code generation and Runtime Contract selection are unchanged.
+
 - 2026-11-21: Replace neoCLR CheckedStorage intrinsic mapping with the author's
   Array<T>.Create(length) factory and source-core NewArray<T> body, using standard
   initialized newarr. Ordinary .NET emission and Runtime Contract configuration are
