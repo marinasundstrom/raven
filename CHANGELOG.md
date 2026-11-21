@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify existing named-tuple reads through neoCLR extended CLI
+  ldfld/TypeSpec-owned field references in both engines. No compiler source or Runtime
+  Contract changes; full-core now reaches CreateInstance parameter-array metadata.
+
 - 2026-11-21: Qualify existing neoCLR floating conversions through standard
   conv.r4/r8/r.un in extended CLI, with Raven execution in both engines. Compiler
   source and Runtime Contract selection are unchanged; full-core reaches tuple.load.

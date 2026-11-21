@@ -20685,3 +20685,25 @@ The focused Raven sample and authored CLR controls exercise signed and unsigned
 32/64-bit inputs, rounding and infinity in both engines. Full source-core emission
 now reaches tuple.load, so native class-library qualification and the default-format
 switch remain open. See neoCLR docs/validation/cli-to-float-20261121/README.md.
+
+### Structural tuple field reads — 2026-11-21
+
+Existing LoadTupleElement authoring now writes standard ldfld with a field MemberRef
+whose parent is the structural tuple TypeSpec. Item1, Item2, etc. are canonical
+one-based positional member names; the FIELD signature must match that element.
+Source tuple names remain in the TypeSpec and do not change tuple identity.
+Both readers validate the field position/signature. The runtime lowers to its
+existing tuple Field operation with normal CLI stack adaptation.
+
+This reuses ECMA table and instruction framing; structural TypeSpec ownership is
+neoCLR-specific and is not executable by an unmodified CLR. No new opcode or feature
+bit is needed beyond the existing structural tuple signature feature. Tuple writes,
+addresses and construction remain separate persistence work; stfld is not repurposed
+to return an updated tuple. Invalid positional names/signatures are rejected.
+
+Raven needs no compiler source or Runtime Contract change. Rebuild its metadata DLL.
+The named-tuple sample and authored default-tuple consumer execute in both engines;
+interpreter calls with distinct nonzero elements additionally verify index selection.
+Full-core passes tuple.load and reaches the parameter-array marker on
+System.Runtime.Reflection.TypeReflectionExtensions.CreateInstance. Full-core execution
+and the default-format switch remain unqualified.
