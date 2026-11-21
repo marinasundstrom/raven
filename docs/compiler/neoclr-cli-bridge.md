@@ -20652,3 +20652,21 @@ Enum.Parse's struct requirement and reaches unsupported boxing/unboxing operands
 Full-core and default-format qualification remain open. Evidence:
 neoCLR docs/validation/cli-method-categories-20261121/README.md; source:
 samples/metadata-forwarding/method-constraints/Consumer.rvn.
+
+
+### Generic value boxing persistence — 2026-11-21
+
+The matching neoCLR writer/loader now persists primitive and value-constrained
+VAR/MVAR box/unbox.any operands with standard TypeSpec tokens. Raven already emits
+these operations; no compiler source or Runtime Contract change is required. Both
+engines execute the method and declaring-type parameter cases. Authored generic enum
+boxing also executes using a consistent core. Exact-type checks remain unchanged.
+
+The Raven sample uses the existing --object-library selection. Adding its retained
+EnumConsumer.rvn reproducer with a split CLI bootstrap core remains unqualified:
+the runtime requires Object, ValueType and Enum to share foundation ownership.
+This is not evidence of full native class-library execution. Unconstrained/reference
+generic boxing remains a metadata-profile gap. Full-core emission passes
+System.Enum.Parse's unbox.any !!0 and now reaches convertDouble persistence.
+See neoCLR docs/validation/cli-generic-boxing-20261121/README.md and
+samples/metadata-forwarding/generic-boxing for commands, evidence and limitations.

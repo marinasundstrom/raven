@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify existing neoCLR value-constrained generic boxing/casts through
+  extended CLI TypeSpec operands in both engines. Compiler source and Runtime
+  Contract selection are unchanged. Full-core reaches convertDouble; split bootstrap
+  Object/ValueType/Enum ownership remains an explicitly unqualified configuration.
+
 - 2026-11-21: Qualify existing neoCLR method class/struct/new() constraints through
   extended CLI GenericParam flags in both engines. Compiler source and Runtime
   Contract configuration are unchanged; full-core advances to boxing/unboxing operands.
