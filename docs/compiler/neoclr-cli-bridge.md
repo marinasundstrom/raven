@@ -20621,3 +20621,17 @@ Evidence: neoCLR `docs/validation/cli-out-20261121/README.md`. The focused Raven
 profile baseline passed 25 tests; the new probe and matching runtime fixtures
 provide emission and execution coverage. This is native metadata integration,
 not a new bridge encoding or a language-semantic change.
+
+
+### Array length persistence — 2026-11-21
+
+Raven's existing array Length lowering (ldlen then conv.i4) now persists through the
+matching neoCLR extended writer and decoder. No compiler source, Runtime Contract
+or .NET emission change is needed. The focused Array<T>.Create sample still selects
+--bootstrap-intrinsics with the CLI core reference; this does not qualify full-core
+native emission. Scalar, reference, jagged, empty and null array cases execute in
+both engines; null remains the existing terminal fault. Full-core now reaches
+System.Enum.Parse generic category constraints. Evidence and source:
+neoCLR docs/validation/cli-array-length-20261121/README.md and
+samples/metadata-forwarding/array-length/Consumer.rvn. Default-format migration
+remains open; no new metadata extension is introduced.

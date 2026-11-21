@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify existing neoCLR array Length emission with extended CLI ldlen
+  persistence in both engines. Compiler source and Runtime Contract settings are
+  unchanged. Full-core emission advances to Enum.Parse generic category constraints.
+
 - 2026-11-21: Preserve ref/out contracts when emitting imported neoCLR module-level
   function calls. Extend the matching metadata authoring contract; ordinary .NET
   emission and Runtime Contract selection are unchanged. Artifact-only Raven calls
