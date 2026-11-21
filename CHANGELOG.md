@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Preserve ref/out contracts when emitting imported neoCLR module-level
+  function calls. Extend the matching metadata authoring contract; ordinary .NET
+  emission and Runtime Contract selection are unchanged. Artifact-only Raven calls
+  execute in both engines; full-core emission advances to array.length persistence.
+
 - 2026-11-21: Qualify artifact-only optional-argument imports against neoCLR's
   extended Param/Constant persistence, including nominal defaults, in both engines.
   Compiler source, Runtime Contract selection and runtime call arity are unchanged;

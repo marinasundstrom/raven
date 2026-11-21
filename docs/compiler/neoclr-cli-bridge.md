@@ -20596,3 +20596,28 @@ not invoke the separate extended-boxing-core generator. Its imported Object base
 setup has now been completed explicitly, and that dedicated command passes. neoCLR's
 `docs/validation/cli-static-roots-20261121/root-contract.txt` records the corrected
 coverage. The earlier Raven interpreter/native results are unaffected.
+
+
+### Ref/out module-function imports — 2026-11-21
+
+The neoCLR symbol-only emitter now admits imported module-level ref/out parameters
+just like imported nominal methods. It maps them to managed-reference parameter
+signatures and preserves OutParameters when creating the metadata API contract.
+Matching neoCLR readers/writers persist BYREF signatures and Param.Out; scalar and
+generic writes use standard stobj. Param flags remain on the target MethodDef,
+not in the MemberRef signature. Runtime Contract configuration and ordinary .NET
+emission are unchanged. Rebuild matching compiler/metadata/runtime consumers.
+
+The new `--out-import-driver <driver> <neoclr-root> <fresh-output>` probe compiles
+a library and a separate consumer, checking imported scopes and ref/out signatures.
+The source samples are `samples/metadata-forwarding/out-parameters` in neoCLR.
+Both interpreter and native execution return 42 for imported output forwarding,
+ref reads and local generic output assignment. NeoCLR retains its existing
+managed-reference lifetime/assignment checks; callback byrefs, readonly/in and
+escaping references are not added. Default emission remains native until full-core
+qualification. Full-core now reaches array.length/ldlen persistence.
+
+Evidence: neoCLR `docs/validation/cli-out-20261121/README.md`. The focused Raven
+profile baseline passed 25 tests; the new probe and matching runtime fixtures
+provide emission and execution coverage. This is native metadata integration,
+not a new bridge encoding or a language-semantic change.

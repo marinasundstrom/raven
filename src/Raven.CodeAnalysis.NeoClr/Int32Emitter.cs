@@ -1690,7 +1690,7 @@ internal static class Int32Emitter
                 CallableSignature.TryCreate(symbol, out var callable, bodyCapabilities) &&
                 symbol.TypeParameters.All(p => (p.ConstraintKind & ~TypeParameterConstraintKind.TypeConstraint) == 0 &&
                     p.ConstraintTypes.All(t => t is INamedTypeSymbol { TypeKind: TypeKind.Interface, Arity: 0 } bound && IsSymbolOnlyOwnerDefinition(bound))) &&
-                IsSymbolOnlyType(symbol.ReturnType, true) && symbol.Parameters.All(p => p.RefKind == RefKind.None && IsSymbolOnlyType(p.Type, false)))
+                IsSymbolOnlyType(symbol.ReturnType, true) && symbol.Parameters.All(p => p.RefKind is RefKind.None or RefKind.Ref or RefKind.Out && IsSymbolOnlyType(p.Type, false)))
             {
                 if (artifact.Sha256 != binding.NativeArtifactSha256)
                     throw Unsupported("native dependency snapshot differs from semantic reference");
@@ -1698,7 +1698,8 @@ internal static class Int32Emitter
                 var contract = symbol.DeclaredFunctionType is { } dependentFunction
                     ? MethodSignature.FromFunctionType(MapSymbolOnlyType(dependentFunction))
                     : new MethodSignature(MapSymbolOnlyType(symbol.ReturnType, result: true),
-                    symbol.Parameters.Select(p => MapSymbolOnlyType(p.Type)), callable.GenericParameterNames);
+                    symbol.Parameters.Select(p => p.RefKind == RefKind.None ? MapSymbolOnlyType(p.Type) : SignatureType.ByReference(MapSymbolOnlyType(p.Type))),
+                    callable.GenericParameterNames, callable.OutParameters.IsDefault ? [] : callable.OutParameters);
                 return assembly.CreateFunctionReference(identity, binding.CoreLibrary, artifact.Sha256,
                     symbol.ContainingNamespace?.ToMetadataName() ?? "", symbol.MetadataName, contract,
                     interfaceBounds: symbol.TypeParameters.SelectMany(p => p.ConstraintTypes.Select(bound =>

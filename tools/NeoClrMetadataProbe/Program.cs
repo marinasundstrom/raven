@@ -16,6 +16,8 @@ using Raven.CodeAnalysis.NeoClr;
 using AssemblyBuilder = NeoCLR.Metadata.Experimental.Model.AssemblyBuilder;
 using AssemblyDefinition = NeoCLR.Metadata.Experimental.Model.AssemblyDefinition;
 
+if (args is ["--out-import-driver", var outDriver, var outRoot, var outOutput]) { await OutImportDriverChecks.Run(outDriver, outRoot, outOutput); return; }
+
 if (args is ["--extended-array-imports", var importArrayCore, var importArrayLibrary, var importArraySource, var importArrayOutput]) { ExtendedArrayImportChecks.Run(importArrayCore, importArrayLibrary, importArraySource, importArrayOutput); return; }
 
 if (args is ["--extended-project", var projectCore, var projectOutput]) { ExtendedProjectChecks.Run(projectCore, projectOutput); return; }
