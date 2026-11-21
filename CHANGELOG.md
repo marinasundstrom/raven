@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify generic typeof(T) through standard MVAR TypeSpec operands in
+  neoCLR extended CLI and both engines. No compiler source or Runtime Contract changes;
+  Value-operation encoding remains pending.
+
 - 2026-11-21: Qualify artifact-only nullable reference imports using extended CLI
   NullableAttribute persistence and both neoCLR engines. No compiler source or Runtime
   Contract changes. Full-core now reaches unsupported value.pack.

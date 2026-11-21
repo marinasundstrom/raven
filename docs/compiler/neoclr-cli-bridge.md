@@ -20499,3 +20499,12 @@ no new TypeSpec encoding or runtime checks. Existing temporary reference project
 unchanged; this advances the native extended format. Context compression and field/property
 annotations remain separate gaps. Full-core advances to unsupported value.pack.
 Evidence: neoCLR `docs/validation/cli-nullable-20261121/README.md`.
+
+## Method-parameter TypeSpec operands (2026-11-21)
+
+The extended metadata API now supports bare MVAR TypeSpec operands and runtime method-scope
+validation. Raven's existing Runtime TypeOf/source-ownership sample extends to typeof(T)
+in a generic method and executes both engines, with no compiler source or Runtime Contract
+change (source baseline 8b49fc998). This standard CLI prerequisite prepares Value helper
+bodies; value.pack persistence and nested MVAR compositions remain open. Existing temporary
+bridge encoding is unchanged. Evidence: neoCLR `docs/validation/cli-method-typespec-20261121/README.md`.
