@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify neoCLR extended parameter-array metadata for local and
+  imported expanded calls in both engines. Existing compiler expansion and Runtime
+  Contract configuration are unchanged; full-core reaches unconstrained boxing.
+
 - 2026-11-21: Qualify existing named-tuple reads through neoCLR extended CLI
   ldfld/TypeSpec-owned field references in both engines. No compiler source or Runtime
   Contract changes; full-core now reaches CreateInstance parameter-array metadata.

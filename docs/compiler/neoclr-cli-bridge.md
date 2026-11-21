@@ -20707,3 +20707,23 @@ interpreter calls with distinct nonzero elements additionally verify index selec
 Full-core passes tuple.load and reaches the parameter-array marker on
 System.Runtime.Reflection.TypeReflectionExtensions.CreateInstance. Full-core execution
 and the default-format switch remain unqualified.
+
+### Parameter-array metadata — 2026-11-21
+
+Extended persistence now writes System.ParamArrayAttribute on the final Param row,
+using the ordinary CustomAttribute table, a parameterless instance constructor and
+the standard empty attribute payload. The physical signature remains a by-value
+SZARRAY and the method calling convention is unchanged. Both readers reject
+malformed markers and placement outside the final by-value vector parameter.
+The C# inspection facade exposes the existing ParameterArrayIndex; loaded image
+roundtrips preserve the original attribute. The runtime validates this call-site
+marker but does not expand arguments or add a new parameter-reflection projection.
+
+Raven already owns params expansion and requires no compiler source or Runtime
+Contract configuration change. Rebuild the matching metadata DLL beside rvnc.
+Local and imported expanded calls (including zero arguments) compile and execute;
+an explicit array remains one argument. Authored CLR controls confirm ordinary
+ParamArrayAttribute reflection and execution. Full source-core emission passes
+CreateInstance's marker and reaches unconstrained generic boxing in
+TaskOutcome<T>.ToString. Full-core execution/default-format qualification remains
+open. See neoCLR docs/validation/cli-params-20261121/README.md.
