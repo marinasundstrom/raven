@@ -20508,3 +20508,14 @@ in a generic method and executes both engines, with no compiler source or Runtim
 change (source baseline 8b49fc998). This standard CLI prerequisite prepares Value helper
 bodies; value.pack persistence and nested MVAR compositions remain open. Existing temporary
 bridge encoding is unchanged. Evidence: neoCLR `docs/validation/cli-method-typespec-20261121/README.md`.
+
+## Existing Value-operation persistence (2026-11-21)
+
+The metadata writer now encodes existing Value pack/test/unpack instructions using required
+#Nex bit 0x800 and typed F0/F1/F2 opcodes. This restores existing native operations, without
+changing Object boxing, payload identity or language semantics. Raven source baseline
+8b49fc998 with explicit Value ownership emits generic helpers and scalar/tuple consumers;
+no compiler source or Runtime Contract behavior changes. The temporary CLR reference
+projection stays nonexecuting for these operations. Full-core advances to array.reserve;
+standard .NET array opcodes/semantics remain the author-selected direction.
+Evidence and bootstrap limitations: neoCLR `docs/validation/cli-value-operations-20261121/README.md`.
