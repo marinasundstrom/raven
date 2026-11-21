@@ -20452,3 +20452,15 @@ Raven compiler source baseline stays main 8b49fc998; ordinary casts emit the exi
 CLI opcodes without a target-specific workaround. No Runtime Contract settings change.
 The last full-core gate remains call.generic in the writer, unaffected by this reader/
 backend fix. Evidence: neoCLR docs/validation/cli-floating-conversions-20261121/README.md.
+
+## Generic method persistence (2026-11-21)
+
+Local unconstrained generic methods now use ordinary CLI GenericParam/MVAR/MethodSpec.
+Raven unified main source baseline 8b49fc998 uses the updated metadata assembly without
+compiler source or Runtime Contract changes. Forwarding, locals, scalar instantiations
+and structural tuple arguments retain existing semantics. The temporary bridge encoding
+is unchanged; this advances its native extended-CLI replacement. Imported generic methods,
+constructed generic method owners, generic virtual dispatch and constraints remain gaps.
+The full class-library build advances to unsupported `fail`; full qualification and the
+default-format switch remain pending. Optional metadata/attribute redesign is deferred.
+Qualification: neoCLR `docs/validation/cli-generic-methods-20261121/README.md`.

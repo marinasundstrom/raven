@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify existing generic method forwarding and structural tuple arguments
+  with neoCLR extended CLI metadata. No compiler source, Runtime Contract or language
+  changes. Full class-library emission now reaches unsupported `fail`; the format
+  remains opt-in pending full qualification.
+
 - 2026-11-21: Qualify ordinary floating-to-integer casts in extended CLI and both neoCLR
   engines, retaining existing truncation/saturation behavior. No compiler source or
   Runtime Contract changes; no target-specific cast workaround.
