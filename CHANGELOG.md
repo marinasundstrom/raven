@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify Self in constructed interface inheritance with the updated
+  neoCLR metadata API and both execution engines. Record the existing RAV1504 implicit
+  conversion gap in both output formats. Compiler source and Runtime Contracts are unchanged.
+
 - 2026-11-21: Qualify existing generic interface inheritance, covariance and
   contravariance with the extended CLI writer in both neoCLR engines. Compiler source,
   Runtime Contracts and Raven semantics are unchanged. Full-core reaches a Self owner gap.

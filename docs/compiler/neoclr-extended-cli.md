@@ -442,3 +442,31 @@ library qualification and default-format switching remain open.
 (TypeSpec), and II.9.5 (variance). This ports existing contracts into the standard
 encodings rather than introducing a new variance model. Evidence and reproduction:
 `docs/validation/cli-generic-interfaces-20261121/README.md` in neoCLR.
+
+### Self in constructed interface bases (2026-11-21)
+
+Existing `Related : Root<Self>` declarations now retain the owner-dependent argument
+inside standard GENERICINST TypeSpecs referenced by InterfaceImpl. The established
+Self signature tag 0x54 and feature 0x40 are reused; no new extension is introduced.
+Unlike CLI VAR, Self denotes the eventual implementing type, not an independently
+supplied generic argument. This is an existing neoCLR semantic difference from .NET;
+ordinary CLR tools cannot interpret this extended signature without neoCLR support.
+
+The writer and both readers now carry interface ownership into this context. Concrete
+interface-edge owners and executable MemberRef owners cannot contain open Self. Runtime
+body operands likewise reject such unbound signatures. The metadata author's inherited
+contract traversal resolves Self against the implementing class, fixing an adjacent
+conformance-check gap; class-base inheritance retains the base's resolved contracts.
+Persistence stack validation follows the same existing implementing-owner rule.
+
+An authored consumer dispatches Root<Box>.Copy on Box implementing Related; Raven
+emits the inheritance declaration and executes a concrete Copy call. Both execute in
+both engines. Raven currently rejects the implicit Box-to-Root<Box> source conversion
+with either legacy or extended output (RAV1504); that compiler gap remains open and
+must not be mistaken for a new semantic restriction. No compiler source change.
+
+Raven main source baseline remains 8b49fc998 with refreshed metadata DLL. Runtime
+Contract Self maps to the existing NeoCLR.CoreProbe compiler marker in the sample;
+there is no new setting. Full-core advances beyond Self inheritance but still fails
+at method metadata admission. The default output switch remains gated. Evidence:
+neoCLR `docs/validation/cli-self-interfaces-20261121/README.md`.
