@@ -20299,3 +20299,25 @@ semantics and explicit ownership/typeOf configuration. CLR control checks image 
 and nominal signatures, not execution using neoCLR's locally owned intrinsic handle.
 Full-core advances to System.ContextError<T> generic nominal constraints. Evidence:
 neoCLR docs/validation/cli-type-handle-20261121/README.md. Migration remains incomplete.
+
+### Extended nominal generic constraints (2026-11-21)
+
+Existing declaring-type class/interface bounds now persist through standard
+GenericParamConstraint (0x2c), indexed by GenericParam and a TypeDefOrRef-coded target.
+No #Nex bit or section is added. See ECMA-335 II.22.21:
+https://www.ecma-international.org/wp-content/uploads/ECMA-335_6th_edition_june_2012.pdf
+
+This ports the existing host contract: one local nongeneric nonstatic class or
+interface bound per type parameter. .NET supports richer combinations and constructed
+or imported targets; those remain gaps, not new permanent restrictions. Category flags
+are separate and remain unchanged. Readers reject invalid owners/targets, duplicates
+and conflicting value/class requirements, and materialize the existing TypeBound
+runtime contract. Runtime argument conformance remains enforced, not erased.
+
+Authored class/interface constraints execute on CLR and both neoCLR engines; unrelated
+arguments reject. Exact snapshots and public imported TypeConstraints retain the bounds.
+Raven's existing constrained static calls run in both engines. Compiler source remains
+8b49fc998 on unified main with the updated metadata DLL; Runtime Contracts and source
+semantics are unchanged. Full-core now reaches generic interface Sequence<T> admission.
+Evidence: neoCLR docs/validation/cli-nominal-constraints-20261121/README.md. Full-core,
+remaining generic/import/body gates and default switching remain incomplete.
