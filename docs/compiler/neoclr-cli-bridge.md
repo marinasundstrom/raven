@@ -20635,3 +20635,20 @@ System.Enum.Parse generic category constraints. Evidence and source:
 neoCLR docs/validation/cli-array-length-20261121/README.md and
 samples/metadata-forwarding/array-length/Consumer.rvn. Default-format migration
 remains open; no new metadata extension is introduced.
+
+
+### Method generic category persistence — 2026-11-21
+
+Raven already emits class/struct/new() method constraints into the metadata model.
+The matching extended CLI writer now persists their standard GenericParam flags,
+and both readers retain them. No compiler source or Runtime Contract changes are
+needed; ordinary .NET output is unchanged. The focused Raven method-constraints
+sample executes in both neoCLR engines. Existing argument validation rejects
+incompatible instantiations. Native FunctionType flags and method type bounds are
+not newly admitted; no temporary custom-attribute encoding is introduced.
+
+Rebuild the metadata DLL used by the compiler. Full source-core now passes
+Enum.Parse's struct requirement and reaches unsupported boxing/unboxing operands.
+Full-core and default-format qualification remain open. Evidence:
+neoCLR docs/validation/cli-method-categories-20261121/README.md; source:
+samples/metadata-forwarding/method-constraints/Consumer.rvn.

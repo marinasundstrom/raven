@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify existing neoCLR method class/struct/new() constraints through
+  extended CLI GenericParam flags in both engines. Compiler source and Runtime
+  Contract configuration are unchanged; full-core advances to boxing/unboxing operands.
+
 - 2026-11-21: Qualify existing neoCLR array Length emission with extended CLI ldlen
   persistence in both engines. Compiler source and Runtime Contract settings are
   unchanged. Full-core emission advances to Enum.Parse generic category constraints.
