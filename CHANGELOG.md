@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify existing `where T: func` declarations through neoCLR extended
+  generic-parameter metadata. Compiler emission and Runtime Contract settings are
+  unchanged; the matching metadata library preserves function-only constraints.
+
 - 2026-11-21: Qualify method/function attributes through neoCLR extended CLI
   persistence. Existing Raven attribute emission and Runtime Contract settings are
   unchanged; the matching metadata reader/writer now preserve MethodDef-owned data.

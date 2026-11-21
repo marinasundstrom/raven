@@ -20816,3 +20816,23 @@ Obsolete method annotation and reaches FunctionReflection.Invoke generic categor
 constraints. General parameter/return/field/property annotations and unsupported blob
 kinds remain separate gaps; this does not qualify full core or the default-format switch.
 See neoCLR docs/validation/cli-method-attributes-20261121/README.md.
+
+## Function-only generic categories in extended CLI (2026-11-21)
+
+Raven's existing `where T: func` category now persists for method and type parameters
+through required #Nex feature 0x1000, listing the affected standard GenericParam tokens.
+The writer does not copy internal FunctionType bit 32 into CLI flags, where it means
+AllowByRefLike. Both readers restore the existing category and reject conflicting
+standard flags, nominal bounds and malformed/duplicate extension tokens. Ordinary
+variance flags retain their meaning. Older readers reject this required feature.
+
+No compiler source, Runtime Contract configuration, source behavior or default format
+changes. The native generic constraint implementation continues to own enforcement;
+concrete function shapes still use TypeSpec. The ordinary .NET target is unaffected.
+The Raven sample forwards a bound function through a constrained generic Echo and
+invokes it; declaration tests cover a constrained generic class as well. Dependent
+function signatures/result projections and full-core qualification remain separate gaps.
+See neoCLR docs/validation/cli-function-constraints-20261121/README.md.
+
+The fresh full-core retry passes this constraint gate and stops at reference.test
+for System.Runtime.InteropServices.Ptr<T>; it does not qualify complete core emission.
