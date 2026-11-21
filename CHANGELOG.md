@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify artifact-only nullable reference imports using extended CLI
+  NullableAttribute persistence and both neoCLR engines. No compiler source or Runtime
+  Contract changes. Full-core now reaches unsupported value.pack.
+
 - 2026-11-21: Record the confirmed nullable-annotation blocker in extended-CLI full-core
   emission and improved metadata writer diagnostics. No compiler source or Runtime
   Contract changes; annotation transport remains pending.

@@ -20488,3 +20488,14 @@ baseline remains 8b49fc998, with no compiler or Runtime Contract change. Extende
 NullableAttribute parameter/return persistence remains the next implementation gap;
 no TypeSpec extension or nullability redesign is selected. Evidence and coordinated
 reader/writer scope: neoCLR `docs/validation/cli-nullable-audit-20261121/README.md`.
+
+## Explicit nullable annotations in extended CLI (2026-11-21)
+
+Standard NullableAttribute byte/byte[] payloads and Param return/parameter rows now
+preserve the existing callable annotation model through both metadata readers. Raven
+source baseline 8b49fc998 compiles a library and artifact-only nullable consumer, which
+runs in both engines. No compiler source, Runtime Contract or language nullability change;
+no new TypeSpec encoding or runtime checks. Existing temporary reference projections are
+unchanged; this advances the native extended format. Context compression and field/property
+annotations remain separate gaps. Full-core advances to unsupported value.pack.
+Evidence: neoCLR `docs/validation/cli-nullable-20261121/README.md`.
