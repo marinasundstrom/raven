@@ -3,7 +3,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.NeoClr;
 
-// Source-core managed intrinsic. This supplies the existing checked, uninitialized
+// Source-core managed intrinsic. This supplies the standard initialized
 // array operation without importing a bootstrap method or adding a host callback.
 internal static class NeoClrStorageDeclaration
 {
@@ -11,7 +11,7 @@ internal static class NeoClrStorageDeclaration
     {
         plan = null;
         if (!symbol.IsExtern || !symbol.IsStatic || symbol.DeclaredAccessibility != Accessibility.Internal ||
-            symbol.Name != "ReserveArray" || symbol.Arity != 1 || symbol.Parameters.Length != 1 ||
+            symbol.Name != "NewArray" || symbol.Arity != 1 || symbol.Parameters.Length != 1 ||
             symbol.Parameters[0].RefKind != RefKind.None || symbol.Parameters[0].Type.SpecialType != SpecialType.System_Int32 ||
             symbol.ReturnType is not IArrayTypeSymbol { Rank: 1, IsFixedArray: false } array ||
             !SymbolEqualityComparer.Default.Equals(array.ElementType, symbol.TypeParameters[0]) ||

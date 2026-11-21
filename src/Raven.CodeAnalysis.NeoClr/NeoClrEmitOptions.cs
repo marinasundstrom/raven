@@ -92,7 +92,7 @@ public sealed class NeoClrEmitOptions
     }
     /// <summary>Gets the selected persistence format; Native preserves existing defaults.</summary>
     public NeoClrOutputFormat OutputFormat { get; }
-    /// <summary>Gets the explicit implementation seed authorizing CheckedStorage.Reserve&lt;T&gt;(Int32).</summary>
+    /// <summary>Gets the explicit implementation seed authorizing selected core intrinsics, including Array&lt;T&gt;.Create(Int32).</summary>
     /// <remarks>Null disables native bootstrap intrinsics. The exact registered reference must supply the selected core; ordinary .NET emission is unchanged.</remarks>
     public MetadataReference? BootstrapReference { get; }
     /// <summary>Gets host-selected canonical primitive declarations implemented by this output.</summary>

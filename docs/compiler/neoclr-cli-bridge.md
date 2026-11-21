@@ -20519,3 +20519,20 @@ no compiler source or Runtime Contract behavior changes. The temporary CLR refer
 projection stays nonexecuting for these operations. Full-core advances to array.reserve;
 standard .NET array opcodes/semantics remain the author-selected direction.
 Evidence and bootstrap limitations: neoCLR `docs/validation/cli-value-operations-20261121/README.md`.
+
+## Initialized array factory (2026-11-21)
+
+Author-directed breaking migration: Array<T>.Create(length) replaces CheckedStorage.
+The source-core NewArray<T> helper and explicitly registered bootstrap Array factory
+emit standard newarr. Bootstrap recognition validates the generic owner and static
+nongeneric factory signature; old CheckedStorage calls are no longer intrinsic.
+Runtime Contract configuration is unchanged, and ordinary .NET emission is unchanged.
+Source library, compiler and references must be rebuilt together. The supplied .NET
+acceptance adapter uses a real initialized CLR array.
+
+The Raven sample proves zero/null defaults, identity and failure in both neoCLR engines.
+Full source-core extended emission advances to optional parameter defaults. Legacy
+reservation opcodes/native services, ldlen persistence and complete API rendering remain
+open. The bounded reference projection changes only the array factory because the
+older full CLI scaffold generator currently fails union identity projection.
+See neoCLR docs/validation/cli-initialized-arrays-20261121 for commands and evidence.
