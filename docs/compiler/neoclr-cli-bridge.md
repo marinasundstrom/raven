@@ -20572,3 +20572,27 @@ extended nominal runtime tests passing. See its
 `docs/validation/cli-static-roots-20261121/README.md` for commands and evidence.
 This closes the static/root-scope subset of the dynamic-array probe gaps; TypeHandle/
 ValueType ownership and full-library/default-format gates remain unqualified.
+
+### Extended parameter defaults (2026-11-21)
+
+The matched neoCLR metadata writer/reader now preserves existing ParameterDefaults
+through standard Optional|HasDefault Param and Constant rows. Native artifact imports
+expose those defaults to Raven's existing call lowering; ordinary caller IL supplies
+the missing source arguments. No compiler-source, Runtime Contract, .NET-target or
+runtime-arity change is made. Rebuild with the updated independent metadata project
+and matching runtime reader. No temporary custom bridge encoding is introduced.
+
+neoCLR's parameter-defaults Library.rvn and Consumer.rvn are compiled separately.
+Their artifacts (identities RavenDefaults2/RavenDefaultsConsumer2) execute omitted
+scalar arguments, explicit arguments and a nominal Token default in both engines.
+Validation includes 124 Rust nominal tests, 203 default C# checks, separate dedicated
+parameter-default checks, and the native consumer. Supported existing constant kinds
+remain bounded; enum/decimal/character defaults and optional-without-constant are
+not newly qualified. Full-core reaches Result.TryGetOutput's out signature.
+See neoCLR's `docs/validation/cli-parameter-defaults-20261121/README.md`.
+
+Validation correction for the preceding static-root slice: the default C# suite does
+not invoke the separate extended-boxing-core generator. Its imported Object base
+setup has now been completed explicitly, and that dedicated command passes. neoCLR's
+`docs/validation/cli-static-roots-20261121/root-contract.txt` records the corrected
+coverage. The earlier Raven interpreter/native results are unaffected.

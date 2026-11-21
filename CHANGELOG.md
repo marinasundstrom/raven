@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify artifact-only optional-argument imports against neoCLR's
+  extended Param/Constant persistence, including nominal defaults, in both engines.
+  Compiler source, Runtime Contract selection and runtime call arity are unchanged;
+  full-core emission now reaches Result.TryGetOutput's out signature.
+
 - 2026-11-21: Qualify existing neoCLR static-class emission and nullable Object calls
   with the updated metadata reader/writer. Selected-root construction executes in
   both engines; compiler source, Runtime Contract selection and .NET emission remain
