@@ -20855,3 +20855,23 @@ docs/validation/cli-constructed-isinst-20261121/README.md.
 
 The final source-core retry passes this gate and stops at unsupported ReturnType<!!0>
 signature persistence. Full-core/default-format qualification remains open.
+
+## Function result projections in extended CLI (2026-11-21)
+
+The existing ReturnType<T> type expression now persists with signature tag 0x55,
+followed by its VAR/MVAR operand, under required #Nex feature 0x2000. Concrete projections
+still reduce to their result type. C# and runtime readers retain open projections in
+method/type signatures, locals and nested structural function types. Function TypeSpecs
+can carry method-scoped variables; operand use still validates the applicable scope.
+The runtime importer selects existing native format-6 semantics for projection-bearing
+images, preserving the established function-constraint requirement and specialization.
+
+Raven emits these expressions already; no compiler source or Runtime Contract settings
+change. The sample forwards Int32/Boolean results through method- and owner-constrained
+projections, with execution in both engines. Ordinary .NET has no matching structural
+function result projection; the required feature makes this neoCLR-specific contract
+explicit. Older extended readers reject it. Dependent whole-function method declarations
+and unrelated structural/body gaps remain unqualified by this slice.
+Full-core emission passes the prior ReturnType<!!0> signature gate and reaches
+System.ErrorExtensions.WithContext generic type constraints. Full-core/default-format
+qualification remains open. See neoCLR docs/validation/cli-function-returns-20261121/README.md.

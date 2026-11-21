@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify existing ReturnType<T> method/type projections through neoCLR
+  extended CLI signatures. Compiler semantics and Runtime Contract settings are
+  unchanged; matching readers preserve the projection until generic specialization.
+
 - 2026-11-21: Qualify boxed constructed-struct type tests through neoCLR extended
   CLI isinst TypeSpec operands. Existing Raven pattern emission, generic ownership
   and Runtime Contract settings remain unchanged.
