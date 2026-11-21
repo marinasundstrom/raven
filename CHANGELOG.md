@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify boxed constructed-struct type tests through neoCLR extended
+  CLI isinst TypeSpec operands. Existing Raven pattern emission, generic ownership
+  and Runtime Contract settings remain unchanged.
+
 - 2026-11-21: Qualify existing `where T: func` declarations through neoCLR extended
   generic-parameter metadata. Compiler emission and Runtime Contract settings are
   unchanged; the matching metadata library preserves function-only constraints.

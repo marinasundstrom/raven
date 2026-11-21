@@ -20836,3 +20836,22 @@ See neoCLR docs/validation/cli-function-constraints-20261121/README.md.
 
 The fresh full-core retry passes this constraint gate and stops at reference.test
 for System.Runtime.InteropServices.Ptr<T>; it does not qualify complete core emission.
+
+## Constructed value type tests in extended CLI (2026-11-21)
+
+The matching metadata writer now admits `reference.test` for local constructed value
+types as standard isinst (0x75) with GENERICINST TypeSpec operands. This closes the
+writer gate encountered by Ptr<T>.Equals(object). The reader validates these operands through its existing boxed-value TypeSpec checks;
+the execution engines already represent these tests. No runtime semantic changes are introduced.
+Successful tests retain the original box, and mismatched type arguments/null return
+null. Castclass is not broadened to value types. Imported generic value targets and
+other structural tests remain separate coverage gaps.
+
+The Raven sample boxes Payload<int>, extracts its pattern payload, distinguishes
+Payload<bool>, and tests null through Payload<T>.Matches in an open generic owner.
+An authored CLR control additionally verifies retained box identity. No compiler source,
+Runtime Contract configuration or output-format default changes. See neoCLR
+docs/validation/cli-constructed-isinst-20261121/README.md.
+
+The final source-core retry passes this gate and stops at unsupported ReturnType<!!0>
+signature persistence. Full-core/default-format qualification remains open.
