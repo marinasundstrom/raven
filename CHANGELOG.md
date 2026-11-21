@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify existing neoCLR floating conversions through standard
+  conv.r4/r8/r.un in extended CLI, with Raven execution in both engines. Compiler
+  source and Runtime Contract selection are unchanged; full-core reaches tuple.load.
+
 - 2026-11-21: Qualify existing neoCLR value-constrained generic boxing/casts through
   extended CLI TypeSpec operands in both engines. Compiler source and Runtime
   Contract selection are unchanged. Full-core reaches convertDouble; split bootstrap
