@@ -20477,3 +20477,14 @@ The loader currently requires an adjacent literal pair at an empty-stack boundar
 computed diagnostics and panic cleanup are not newly qualified. Full-core now reaches
 GCKeepAlive method metadata. Qualification: neoCLR
 `docs/validation/cli-terminal-failure-20261121/README.md`.
+
+## Nullable persistence audit (2026-11-21)
+
+The updated metadata writer diagnostic confirms that the full-core GCKeepAlive blocker
+is explicit nullable annotations. It now names rejected metadata categories; admission
+and emission behavior are unchanged. The existing ordinary CLI/native nullable contract
+test passes, with an added temporary extended-admission boundary check. Raven source
+baseline remains 8b49fc998, with no compiler or Runtime Contract change. Extended
+NullableAttribute parameter/return persistence remains the next implementation gap;
+no TypeSpec extension or nullability redesign is selected. Evidence and coordinated
+reader/writer scope: neoCLR `docs/validation/cli-nullable-audit-20261121/README.md`.
