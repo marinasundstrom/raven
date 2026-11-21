@@ -20398,3 +20398,32 @@ Contract Self maps to the existing NeoCLR.CoreProbe compiler marker in the sampl
 there is no new setting. Full-core advances beyond Self inheritance but still fails
 at method metadata admission. The default output switch remains gated. Evidence:
 neoCLR `docs/validation/cli-self-interfaces-20261121/README.md`.
+
+### Bodyless runtime internal calls (2026-11-21)
+
+Existing global runtime services now persist with MethodDef.ImplFlags InternalCall
+(0x1000) and zero RVA, following ECMA-335 II.22.26 and II.23.1.11. Standard flags
+carry this contract; no #Nex extension or custom attribute encoding is added. The
+public SetInternalCall authoring API and runtime binding rules are unchanged.
+
+Both readers retain the flag, require static global bodyless declarations and reject
+unsupported flag combinations. The runtime skips IL lowering for these declarations
+and binds their exact existing service name/signature. Unknown service names still
+reject during runtime validation. This does not authorize P/Invoke, arbitrary native
+symbol lookup or new runtime services. CLR understands the metadata shape but cannot
+execute neoCLR's service registry; the control inspects standard metadata only.
+
+Authored and Raven MathAbs consumers compare the floating result and return 42 in
+the interpreter. Their WriteLine entry executes in both engines, using the native
+backend's existing explicit --bind-console-write-line option. Native MathAbs binding
+is currently absent and remains a separate backend qualification gap. Raven uses the existing host-core bootstrap to resolve MethodImplAttribute
+in this focused sample; full-core uses its own class-library declaration. Compiler
+source baseline remains main 8b49fc998 with the metadata DLL refreshed. There are no
+Runtime Contract or source-language changes. Broader runtime-service signatures still
+need their existing generic, byref and other persistence capabilities.
+
+Full-core advances to unsupported call.generic emission. A separate existing gap
+encountered by the first sample is floating-to-integer conv.i4 lowering (rejected as
+requiring I4/I8/native int); it remains migration work, not a semantic restriction.
+Evidence: neoCLR docs/validation/cli-internal-calls-20261121/README.md. Full library
+emission and default-format switching remain incomplete.

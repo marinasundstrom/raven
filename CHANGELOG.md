@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify existing MethodImpl(InternalCall) runtime-service emission in
+  extended CLI with WriteLine execution in both neoCLR engines and interpreter MathAbs.
+  No compiler source or Runtime Contract changes. Native math binding, generic calls
+  and floating-to-integer lowering remain gaps.
+
 - 2026-11-21: Qualify Self in constructed interface inheritance with the updated
   neoCLR metadata API and both execution engines. Record the existing RAV1504 implicit
   conversion gap in both output formats. Compiler source and Runtime Contracts are unchanged.
