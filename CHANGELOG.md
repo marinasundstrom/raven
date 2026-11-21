@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify local nominal generic method bounds through neoCLR extended
+  GenericParamConstraint rows. Existing compiler emission and Runtime Contract settings
+  are unchanged; full-core passes WithContext and reaches array type-test persistence.
+
 - 2026-11-21: Qualify existing ReturnType<T> method/type projections through neoCLR
   extended CLI signatures. Compiler semantics and Runtime Contract settings are
   unchanged; matching readers preserve the projection until generic specialization.

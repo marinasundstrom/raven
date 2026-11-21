@@ -20875,3 +20875,21 @@ and unrelated structural/body gaps remain unqualified by this slice.
 Full-core emission passes the prior ReturnType<!!0> signature gate and reaches
 System.ErrorExtensions.WithContext generic type constraints. Full-core/default-format
 qualification remains open. See neoCLR docs/validation/cli-function-returns-20261121/README.md.
+
+## Nominal generic method bounds in extended CLI (2026-11-21)
+
+The metadata writer now persists one local nongeneric class/interface bound per method
+parameter through standard GenericParamConstraint rows. The existing GenericParam row
+continues to identify its MethodDef owner. Both readers preserve bounds in existing
+method constraint views; runtime generic argument validation remains unchanged. No
+additional #Nex feature, signature tag or opcode is required.
+
+The Raven sample forwards derived-class arguments under a class bound and both class
+and struct implementers under an interface bound. Authored controls inspect and execute
+the equivalent ordinary/extended images on CLR, including invalid generic arguments.
+No compiler source or Runtime Contract configuration changes. Imported, constructed,
+multiple and structural method bounds remain explicit persistence gaps, rather than
+new language restrictions. Type-parameter bounds keep their existing behavior.
+Full-core emission passes ErrorExtensions.WithContext and reaches unsupported
+reference.test for System.Object[]. Full-core/default-format qualification remains open.
+See neoCLR docs/validation/cli-method-bounds-20261121/README.md.
