@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify ordinary System namespace classes against corrected extended CLI
+  readers in both neoCLR engines. Intrinsic binding checks, compiler source and Runtime
+  Contracts are unchanged. Generic interface and full-library admission remain open.
+
 - 2026-11-21: Qualify existing local class/interface type constraints in extended CLI
   and both neoCLR engines. Standard GenericParamConstraint rows preserve the bounds;
   compiler source, Runtime Contracts and Raven semantics are unchanged. Full-core now

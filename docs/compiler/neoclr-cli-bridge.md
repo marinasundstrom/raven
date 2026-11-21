@@ -20321,3 +20321,26 @@ Raven's existing constrained static calls run in both engines. Compiler source r
 semantics are unchanged. Full-core now reaches generic interface Sequence<T> admission.
 Evidence: neoCLR docs/validation/cli-nominal-constraints-20261121/README.md. Full-core,
 remaining generic/import/body gates and default switching remain incomplete.
+
+### Ordinary System namespace declarations (2026-11-21)
+
+A generic-interface audit exposed a prerequisite reader bug: ordinary declarations
+anywhere under System.* were rejected regardless of their actual type contract. The
+extended readers now allow ordinary nominal types in System and its child namespaces.
+This follows CLI namespace/name identity; a namespace prefix alone does not designate
+intrinsic storage. Explicit primitive, Object/ValueType and memory-view binding checks
+remain required for their exact canonical names. System.Runtime.Value and the legacy
+System.Value alias remain reserved. No new runtime type semantics or extension section.
+
+Authored class fields/constructors in System, System.Collections and System.Runtime,
+and Raven System.Collections.Probe, run in both engines. CLR controls execute ordinary
+class construction/field reads. Unbound intrinsic images still reject. Exact snapshots
+retain nominal namespace identity. Compiler source remains Raven 8b49fc998 with updated
+metadata DLL; source semantics and Runtime Contracts are unchanged. Evidence: neoCLR
+`docs/validation/cli-system-namespace-20261121/README.md`.
+
+Generic interface work remains open. Sequence<out T> : Collection<T> requires standard
+GenericParam variance bits and constructed InterfaceImpl TypeSpec targets, plus VAR
+method/property signatures and instantiated interface MemberRefs/dispatch. Merely
+removing the generic declaration guard would lose those contracts. The last full-core
+attempt still stops at Sequence<T>; this reader fix does not claim that gate is closed.
