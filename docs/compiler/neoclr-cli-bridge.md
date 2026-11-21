@@ -20554,3 +20554,21 @@ static Abstract|Sealed reader admission, selected Object scope/nullable marker h
 and RuntimeTypeHandle/ValueType ownership prerequisites. These remain migration gaps,
 not new language semantics or evidence that full-core/default-format gates are met.
 See neoCLR's `docs/validation/dynamic-array-allocation-20261121/README.md`.
+
+### Static-class/root-scope metadata qualification (2026-11-21)
+
+The matched neoCLR metadata dependency now admits Abstract|Sealed TypeDefs and retains
+selected Object scope for default ancestry and implicit constructor MemberRefs.
+Nullable/init markers no longer create an unrelated Object TypeRef. These use ordinary
+CLI flags, table relationships and custom attributes; no new bridge representation is
+introduced. Raven source semantics, Runtime Contract configuration and .NET codegen
+are unchanged. Rebuild Raven with the updated independent metadata project.
+
+neoCLR's `samples/metadata-forwarding/static-root/Consumer.rvn` (artifact identity
+RavenStaticRoots2) exercises static calls, nullable Object arguments/results, literal
+null and ordinary object construction. It returns 42 in both runtime engines with
+RavenObjectRoot2 selected explicitly. neoCLR reports 203 metadata contracts and 121
+extended nominal runtime tests passing. See its
+`docs/validation/cli-static-roots-20261121/README.md` for commands and evidence.
+This closes the static/root-scope subset of the dynamic-array probe gaps; TypeHandle/
+ValueType ownership and full-library/default-format gates remain unqualified.

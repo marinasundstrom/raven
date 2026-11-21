@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify existing neoCLR static-class emission and nullable Object calls
+  with the updated metadata reader/writer. Selected-root construction executes in
+  both engines; compiler source, Runtime Contract selection and .NET emission remain
+  unchanged. Full-core/default-format qualification is still open.
+
 - 2026-11-21: Document the companion neoCLR ArrayReflection.Create(TypeInfo, int)
   reference/runtime contract and remaining extended-CLI qualification gaps. Raven
   code generation and Runtime Contract selection are unchanged.
