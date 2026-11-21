@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify existing generic interface inheritance, covariance and
+  contravariance with the extended CLI writer in both neoCLR engines. Compiler source,
+  Runtime Contracts and Raven semantics are unchanged. Full-core reaches a Self owner gap.
+
 - 2026-11-21: Qualify ordinary System namespace classes against corrected extended CLI
   readers in both neoCLR engines. Intrinsic binding checks, compiler source and Runtime
   Contracts are unchanged. Generic interface and full-library admission remain open.

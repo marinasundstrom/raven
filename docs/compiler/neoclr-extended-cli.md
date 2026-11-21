@@ -416,3 +416,29 @@ Work is on unified main with explicit neoCLR capability ownership. The sample us
 host-primitive bootstrap; no porting-branch merge or broad source-core qualification
 is claimed. Class/interface built-in equality is a deferred general candidate;
 array support does not authorize unrelated structural or overloaded-equality work.
+
+### Local generic interfaces (2026-11-21)
+
+Existing interface variance and constructed inheritance now persist using standard
+GenericParam variance flags (0/1/2) and InterfaceImpl targets referencing GENERICINST
+TypeSpecs. Owner-scoped VAR arguments are retained, including inherited method slots.
+Constructed reference casts use ordinary castclass/isinst with TypeSpec operands.
+No new extension record, source semantics or Runtime Contract setting is introduced.
+
+Both readers reject reserved variance flags, bare generic InterfaceImpl targets and
+out-of-scope interface arguments. Runtime linking retains existing variance safety,
+reference-only conversions and dispatch rules. Persistence stack validation substitutes
+local inherited arguments before core linking; it does not replace runtime verification.
+Invariant declarations retain the existing empty runtime variance representation,
+including opaque memory views.
+
+Authored CLR controls and Raven exact/covariant/contravariant consumers return 42 in
+both neoCLR engines. The Raven compiler source baseline is main 8b49fc998 with only
+its metadata library refreshed. Imported generic owners and method generics remain
+unqualified. Full-core now stops at `Self requires an interface method owner`; full
+library qualification and default-format switching remain open.
+
+.NET comparison: ECMA-335 II.22.20 (GenericParam), II.22.23 (InterfaceImpl), II.23.2.14
+(TypeSpec), and II.9.5 (variance). This ports existing contracts into the standard
+encodings rather than introducing a new variance model. Evidence and reproduction:
+`docs/validation/cli-generic-interfaces-20261121/README.md` in neoCLR.
