@@ -20727,3 +20727,25 @@ ParamArrayAttribute reflection and execution. Full source-core emission passes
 CreateInstance's marker and reaches unconstrained generic boxing in
 TaskOutcome<T>.ToString. Full-core execution/default-format qualification remains
 open. See neoCLR docs/validation/cli-params-20261121/README.md.
+
+### Unconstrained generic boxing — 2026-11-21
+
+Extended box/unbox.any now admit scoped VAR/MVAR TypeSpec operands without a
+value-type constraint. Scope and generic argument validation remain in force.
+Both engines already specialize these operations: value instantiations use boxing
+and exact-type unboxing, while reference instantiations preserve identity/null and
+use reference cast semantics. No runtime representation or Raven semantic change
+is introduced. Ordinary .NET opcodes and generic signature codes are reused.
+
+Raven requires no compiler source or Runtime Contract configuration change. The
+sample selects the existing RavenObjectRoot2 provider explicitly and tests method
+and declaring-type parameters with Int32 and a reference class, including mutation
+through a returned alias and null. Authored CLR controls also verify unconstrained
+reference/null roundtrips and mismatched unboxing. Structural instantiations and
+direct concrete-reference token persistence are not qualified by these checks.
+The earlier split bootstrap Enum-foundation ownership gap is unchanged.
+
+Full source-core now passes TaskOutcome<T>.ToString and reaches the explicit
+interface implementation System.IO.MemoryStream.System.IO.SyncInputStream.Read.
+Full-core execution and the default-format switch remain open. See neoCLR
+docs/validation/cli-unconstrained-boxing-20261121/README.md.

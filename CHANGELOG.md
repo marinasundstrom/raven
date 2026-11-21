@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify unconstrained neoCLR generic boxing through extended CLI
+  VAR/MVAR operands. Raven method/owner generic value and reference consumers execute
+  in both engines with unchanged compiler emission and Runtime Contract settings.
+
 - 2026-11-21: Qualify neoCLR extended parameter-array metadata for local and
   imported expanded calls in both engines. Existing compiler expansion and Runtime
   Contract configuration are unchanged; full-core reaches unconstrained boxing.
