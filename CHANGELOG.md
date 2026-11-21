@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Admit reference-class virtual method groups in the portable planner
+  when class virtual slots are supported. The neoCLR extended writer uses ldvirtftn;
+  explicit base references keep the ordinary .NET fallback. Runtime Contract settings
+  are unchanged. Tests cover capability gating and CLR derived-override dispatch.
+
 - 2026-11-21: Qualify local explicit interface implementations through neoCLR
   extended MethodImpl metadata in both engines. Existing Raven emission and Runtime
   Contract settings remain unchanged; full-core reaches callable-target admission.

@@ -20772,3 +20772,29 @@ Full source-core emission passes MemoryStream.SyncInputStream.Read and reaches t
 existing callable-binding restriction requiring a nongeneric global static target.
 This is emission progress, not full-core execution qualification. The default-format
 switch remains open. See neoCLR docs/validation/cli-explicit-methods-20261121/README.md.
+
+## Virtual callback binding in extended CLI (2026-11-21)
+
+The shared portable planner admits reference-class virtual method groups only when
+class virtual slots are supported. Explicit base-method references remain outside
+that planner; ordinary .NET fallback retains direct base dispatch. No source syntax,
+Runtime Contract configuration or default output-format change is introduced.
+
+The matching neoCLR writer emits the standard dup/ldvirtftn/newobj sequence for
+virtual/interface targets, ldftn/newobj for nonvirtual instance methods and
+ldnull/ldftn/newobj for static methods. Local closed generic targets use MethodSpec;
+constructed owners use MemberRef. Constructor/Invoke members belong to the existing
+extended structural Function TypeSpec, rather than a permanent nominal delegate type.
+Both engines retain the receiver, honor overrides and report terminal NullReference
+at null binding even without invocation. This preserves neoCLR's exception-free model.
+
+The bounded reader rejects branches into construction sequences, escaping pointers
+and direct virtual ldftn (base-method binding). Value receivers, arbitrary calli and
+full-core/default-format qualification remain gaps. Native AOT projects class callback
+slots through its existing closed-world dispatch thunks. Ordinary CLR output retains
+Func/Action bridge carriers; native structural metadata is the intended replacement.
+Validation: neoCLR docs/validation/cli-bound-methods-20261121/README.md; Raven's
+PortableVirtualFunctionBindingTests tests capability gating and actual CLR dispatch.
+
+The final source-core retry still stops at System.String.GetUtf8ByteCount method
+attributes outside the extended profile; full-core qualification remains open.

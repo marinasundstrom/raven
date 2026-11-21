@@ -2280,7 +2280,8 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                 case BoundDelegateCreationExpression creation when capabilities?.AllowsFunctionValues == true &&
                     creation.Method is { } target &&
                     (!target.IsGenericMethod || capabilities.AllowsGenericMethods) &&
-                    (target.IsStatic || target is { IsVirtual: false, IsOverride: false, IsAbstract: false, ContainingType.IsReferenceType: true } && SupportedInstanceCall(target)
+                    (target.IsStatic || target.ContainingType is { IsReferenceType: true } && SupportedInstanceCall(target) &&
+                        (creation.Receiver is not BoundBaseExpression || !target.IsVirtual && !target.IsOverride)
                         || target.ContainingType?.TypeKind == TypeKind.Interface && capabilities.AllowsInterfaceDispatch) &&
                     (target.ContainingType?.Arity is not > 0 || capabilities.AllowsGenericClassOwners) &&
                     (!target.OriginalDefinition.DeclaringSyntaxReferences.IsEmpty ||
