@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify method/function attributes through neoCLR extended CLI
+  persistence. Existing Raven attribute emission and Runtime Contract settings are
+  unchanged; the matching metadata reader/writer now preserve MethodDef-owned data.
+
 - 2026-11-21: Admit reference-class virtual method groups in the portable planner
   when class virtual slots are supported. The neoCLR extended writer uses ldvirtftn;
   explicit base references keep the ordinary .NET fallback. Runtime Contract settings

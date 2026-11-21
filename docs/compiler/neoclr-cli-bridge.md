@@ -20798,3 +20798,21 @@ PortableVirtualFunctionBindingTests tests capability gating and actual CLR dispa
 
 The final source-core retry still stops at System.String.GetUtf8ByteCount method
 attributes outside the extended profile; full-core qualification remains open.
+
+## Method attributes in extended CLI (2026-11-21)
+
+The matching metadata library persists existing Raven method and module-level function
+attributes as standard CustomAttribute rows with MethodDef parents. Constructors retain
+local MethodDef or external TypeRef-owned MemberRef identity. Supported primitive/local
+Int32-enum fixed arguments and primitive named values reuse the existing blob rules;
+inspection does not instantiate attributes. Both the C# facade and runtime retain the
+data on their existing method/function views. No compiler source, Runtime Contract
+configuration, source semantics or output default changes.
+
+A Raven sample with global and class methods carries a local marker whose constructor
+would fail if inspection executed it. Authored CLR controls cover the same payload and
+external ObsoleteAttribute inspection. Full source-core emission passes String's
+Obsolete method annotation and reaches FunctionReflection.Invoke generic category
+constraints. General parameter/return/field/property annotations and unsupported blob
+kinds remain separate gaps; this does not qualify full core or the default-format switch.
+See neoCLR docs/validation/cli-method-attributes-20261121/README.md.
