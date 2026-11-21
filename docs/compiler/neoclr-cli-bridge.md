@@ -20275,3 +20275,27 @@ source remains Raven 8b49fc998 with refreshed metadata DLL; Runtime Contracts an
 source semantics are unchanged. AllowUnsafeBlocks enables existing unsafe syntax.
 Full-core now reaches RuntimeTypeHandle nominal admission; default switching stays
 blocked. Evidence: neoCLR docs/validation/cli-pointers-20261121/README.md.
+
+### RuntimeTypeHandle persistence (2026-11-21)
+
+Required primitive-binding feature 0x100 now recognizes kind 0x83 for canonical
+System.RuntimeTypeHandle. Its declaration remains an ordinary value TypeDef with
+ValueType ancestry; field/parameter/result signatures use VALUETYPE tokens. The
+binding preserves existing runtime handle storage, rather than treating an empty
+nominal declaration as a zero-size record. This is required to port the existing
+core contract, not a new introspection or metadata-annotation design.
+
+Like .NET, ldtoken produces a runtime type handle. neoCLR retains its existing loaded
+type descriptor identity; this is neither a native address nor an IntPtr replacement.
+This slice admits local handle signatures/storage and explicit Int32 token flows.
+Imported handle bindings, general token operands and default-handle behavior are not
+expanded. Unknown binding kinds continue to reject in older readers.
+
+Authored token/field/parameter/return flows and Raven typeof through an explicit
+Runtime TypeOf contract run in both engines. The sample owns RuntimeTypeHandle and
+Int32 with a bootstrap ownership manifest so token identity has a real declaration.
+Compiler source remains Raven 8b49fc998 with refreshed metadata DLL, unchanged source
+semantics and explicit ownership/typeOf configuration. CLR control checks image loading
+and nominal signatures, not execution using neoCLR's locally owned intrinsic handle.
+Full-core advances to System.ContextError<T> generic nominal constraints. Evidence:
+neoCLR docs/validation/cli-type-handle-20261121/README.md. Migration remains incomplete.

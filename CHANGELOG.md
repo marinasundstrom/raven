@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify configured typeof with source-owned RuntimeTypeHandle storage
+  in extended CLI and both neoCLR engines. The sample retains explicit primitive
+  ownership and Runtime TypeOf contracts; compiler source and semantics are unchanged.
+  Full-core now reaches ContextError<T> generic nominal constraints.
+
 - 2026-11-21: Qualify existing unsafe pointer-field and function-parameter emission
   through standard extended CLI PTR signatures in both neoCLR engines. Compiler source
   and Runtime Contracts are unchanged. General pointer operations remain unqualified;
