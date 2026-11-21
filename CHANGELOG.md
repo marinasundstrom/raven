@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify compiler-generated terminal guards through neoCLR extended CLI
+  ldstr/throw persistence, retaining the `fail` contract. Enum-match normal and failure
+  paths run in both engines. No compiler source or Runtime Contract changes.
+
 - 2026-11-21: Qualify existing generic method forwarding and structural tuple arguments
   with neoCLR extended CLI metadata. No compiler source, Runtime Contract or language
   changes. Full class-library emission now reaches unsupported `fail`; the format

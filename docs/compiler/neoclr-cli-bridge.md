@@ -20464,3 +20464,16 @@ constructed generic method owners, generic virtual dispatch and constraints rema
 The full class-library build advances to unsupported `fail`; full qualification and the
 default-format switch remain pending. Optional metadata/attribute redesign is deferred.
 Qualification: neoCLR `docs/validation/cli-generic-methods-20261121/README.md`.
+
+## Terminal failure persistence (2026-11-21)
+
+At the author's direction neoCLR keeps the `fail` name and terminal semantics, persisting
+its literal diagnostic with ordinary ldstr/throw. No new experimental opcode or feature
+flag, guest exception dispatch, compiler source change or Runtime Contract change.
+Raven unified main source baseline 8b49fc998, with the updated metadata library, executes
+an enum match's normal path and undeclared-value guard in both neoCLR engines. The native
+extended writer owns the mapping; the temporary CLR reference projection is unchanged.
+The loader currently requires an adjacent literal pair at an empty-stack boundary;
+computed diagnostics and panic cleanup are not newly qualified. Full-core now reaches
+GCKeepAlive method metadata. Qualification: neoCLR
+`docs/validation/cli-terminal-failure-20261121/README.md`.
