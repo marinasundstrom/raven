@@ -499,3 +499,28 @@ encountered by the first sample is floating-to-integer conv.i4 lowering (rejecte
 requiring I4/I8/native int); it remains migration work, not a semantic restriction.
 Evidence: neoCLR docs/validation/cli-internal-calls-20261121/README.md. Full library
 emission and default-format switching remain incomplete.
+
+### Unchecked floating-to-integer conversions (2026-11-21)
+
+Extended CLI now admits F-stack operands for conv.i1/u1/i2/u2/i4/u4/i8/u8/i/u. The
+interpreter already implements truncation toward zero, destination saturation and
+NaN-to-zero; its behavior is unchanged. Native value and scalar lowering now preserve
+that policy using nontrapping conversions, with explicit destination bounds for narrow
+integers. Signed/unsigned integer-source conversion behavior is unchanged.
+
+CLI conv instructions admit floating operands. For overflow/NaN results, compare
+[Microsoft's .NET 9 conversion change](https://learn.microsoft.com/en-us/dotnet/core/compatibility/jit/9.0/fp-to-integer)
+and the [.NET 11 small-integer extension](https://learn.microsoft.com/en-us/dotnet/core/compatibility/jit/11/fp-to-small-integer).
+The existing neoCLR saturation policy aligns with those documented rules. Installed
+.NET 10 controls cover in-range narrow conversions and 32/64/native bounds, NaN and
+infinities; narrow overflow is not asserted equal to that older .NET version.
+
+Authored tests exercise 96 Single/Double conversions and 72 installed-CLR controls.
+The same complete fixture and Raven explicit-cast sample run in both engines. A separate
+native scalar-profile test covers Single->Int32 and Double->UInt64->Int32. The remaining
+native math-service binding gap is independent of numeric conversion.
+
+Raven compiler source baseline stays main 8b49fc998; ordinary casts emit the existing
+CLI opcodes without a target-specific workaround. No Runtime Contract settings change.
+The last full-core gate remains call.generic in the writer, unaffected by this reader/
+backend fix. Evidence: neoCLR docs/validation/cli-floating-conversions-20261121/README.md.

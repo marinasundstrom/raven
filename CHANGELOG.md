@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-21: Qualify ordinary floating-to-integer casts in extended CLI and both neoCLR
+  engines, retaining existing truncation/saturation behavior. No compiler source or
+  Runtime Contract changes; no target-specific cast workaround.
+
 - 2026-11-21: Qualify existing MethodImpl(InternalCall) runtime-service emission in
   extended CLI with WriteLine execution in both neoCLR engines and interpreter MathAbs.
   No compiler source or Runtime Contract changes. Native math binding, generic calls
