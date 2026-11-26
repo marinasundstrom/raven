@@ -21448,3 +21448,14 @@ owner supplies the type argument and the call uses an initialized managed receiv
 No compiler, runtime, encoding or Runtime Contract change. This is bounded
 qualification, not general support for every generic/constraint/dispatch combination.
 Evidence: neoCLR docs/validation/cli-imported-generic-values-20261126/README.md.
+
+## Imported interface dispatch (2026-11-26)
+
+Extended CLI now admits nongeneric abstract interface instance imports through
+standard TypeRef-owned HASTHIS MemberRefs and callvirt. The Rust reader accepts an
+imported reference owner when resolved from the supplied catalog, retaining instance,
+constructor and value-receiver guards plus load-set binding/typed verification.
+Authored/Raven dispatch and a null-receiver case cover the path. Direct interface
+Call remains rejected by authoring. No compiler source or Runtime Contract changes;
+full-library/default-format gates and compiler discrepancy ownership remain open.
+Evidence: neoCLR docs/validation/cli-imported-interfaces-20261126/README.md.
