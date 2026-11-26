@@ -21497,3 +21497,18 @@ The complete Neo.Options.Abstractions source now emits. Configuration reaches a
 generic imported cast; DI and Logging reach generic imported interface relationships;
 Localization still reaches nested Optional.Some<T>. This is an emission checkpoint,
 not full-library runtime qualification. See [validation and limits](../../../neoclr/docs/validation/cli-imported-interface-edges-20261126/README.md).
+
+## Constructed imported interface relationships (2026-11-26)
+
+The metadata API now persists generic imported interface relationships and reference
+casts using standard GENERICINST TypeSpecs whose definition is a TypeRef. Owner VAR
+arguments and completed external contracts retain their existing semantics; runtime
+loading validates resolved interface kind and scope. No Raven compiler source,
+Runtime Contract setting, default output choice or source semantics changes.
+
+The full-source library retry advances Configuration to nested Optional.Some<T>,
+DI to RuntimeTypeHandle declaration admission, and Logging to call.virtual.generic.
+Localization still reaches nested Optional.Some<T>; Options still emits. These
+remain migration gaps, not permanent restrictions. Full-library execution and the
+compiler discrepancy handoff are not qualified by this checkpoint. See
+[the sample and validation](../../../neoclr/docs/validation/cli-imported-generic-edges-20261126/README.md).

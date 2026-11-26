@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Record generic imported interface relationship/cast persistence and
+  Raven coverage. Foundation libraries advance to nested imports, RuntimeTypeHandle
+  declaration admission and generic virtual calls. No compiler source or Runtime
+  Contract change.
+
 - 2026-11-26: Record imported interface relationship/cast persistence and Raven
   consumer execution in both neoCLR engines. Neo.Options.Abstractions now emits;
   generic imported relationships/casts and nested imports remain migration gaps.
