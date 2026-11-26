@@ -21005,3 +21005,15 @@ needed additional fixes on main. Raven sample entries run in both neoCLR engines
 Imported/generic-method mappings and full source-core/default-format qualification
 remain open. Nullable-reference attributes, structural semantics and target ownership
 are unchanged.
+
+## Source-owned Enum persistence qualification (2026-11-26)
+
+The matching neoCLR metadata API now preserves System.Enum as an abstract reference
+class over the local ValueType foundation, including immediately authored bases,
+and classifies local concrete enum descendants as values. Standard CLI TypeDef
+Extends tokens are used; native enum semantics and Raven code generation do not change.
+The bounded neoCLR sample samples/metadata-forwarding/enum-foundation uses
+RavenNeoClrSourceCore with a runtime-contract manifest selecting its own primitive
+and unit declarations; no probe-core dependency is used. Its enum consumer passes
+both engines. Full source-core emission advances to `MVAR outside method scope`;
+full-library execution and default-format qualification remain incomplete.
