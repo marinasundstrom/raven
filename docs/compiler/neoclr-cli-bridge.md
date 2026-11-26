@@ -21162,3 +21162,26 @@ Author clarification (2026-11-26): Raven compiler discrepancies are recorded her
 [Plan Raven branch bootstrapping](codex://threads/01a18ea9-a19d-7bd2-a706-3ee0552107ad)
 to fix during integration after the metadata migration goal is complete. This includes
 the init-only constructor assignment repro; no integration handoff has occurred yet.
+
+## Inherited interface implementation methods (2026-11-26)
+
+Both extended readers now admit the supported final/virtual/newslot method shape
+without requiring the declaring class itself to list an interface. A public base
+method can implement an interface introduced by a derived class. The existing writer
+already emits this shape, including a final method on RuntimeMemberInfo while its
+derived reflection descriptors introduce their interfaces. Other method flag checks
+remain in place. This is declaration admission, not new dispatch or Raven semantics.
+
+The authored and Raven closed-family fixture now calls Reader.Read through a Child
+that inherits Root.Read; Root has no interfaces. The CLR control and both neoCLR
+engines return 42. Existing family boundaries and malformed-image checks remain.
+The malformed WrongCategory fixture now identifies Child by its actual token instead
+of an obsolete hardcoded row after the Reader declaration was added.
+
+This follows ECMA-335 sixth edition II.15.4.2.2–3: final applies to virtual methods,
+and newslot requires virtual; listing an interface on the declaring class is not a
+requirement. Source: https://www.ecma-international.org/wp-content/uploads/ECMA-335_6th_edition_june_2012.pdf.
+Full-core advances to MVAR outside method scope. The next scoped-signature gap,
+full class-library execution and default-format qualification remain open. Compiler
+source and Runtime Contract configuration are unchanged; compiler discrepancies
+remain assigned to the eventual Raven bootstrapping integration handoff.
