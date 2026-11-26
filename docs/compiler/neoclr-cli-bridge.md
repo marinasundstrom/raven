@@ -20893,3 +20893,15 @@ new language restrictions. Type-parameter bounds keep their existing behavior.
 Full-core emission passes ErrorExtensions.WithContext and reaches unsupported
 reference.test for System.Object[]. Full-core/default-format qualification remains open.
 See neoCLR docs/validation/cli-method-bounds-20261121/README.md.
+
+## Array reference tests in extended CLI (2026-11-26)
+
+The matching neoCLR writer/reader now persist array isinst/castclass operands as
+standard SZARRAY TypeSpecs, including jagged arrays and Object-element arrays.
+Raven uses its existing array-pattern and reference-conversion emission; no source
+syntax, Runtime Contract setting or default output format changes. Existing mutable
+array invariance remains in force. The focused sample uses the bootstrap CLI core
+reference, bootstrap intrinsics and explicit RavenObjectRoot2 binding; these are
+harness dependencies, not full-core qualification. Native metadata uses the same
+array TypeSpecs; no new temporary delegate/array carrier is introduced.
+See neoCLR docs/validation/cli-array-casts-20261126/README.md for commands and evidence.
