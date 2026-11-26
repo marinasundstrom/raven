@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Qualify generic boxing against a source-owned neoCLR Object root with
+  the matching extended writer/reader fix. Source-core Runtime Contracts and compiler
+  code remain unchanged; other core token persistence gaps remain open.
+
 - 2026-11-26: Qualify method-scoped constructed owners with neoCLR's extended
   GENERICINST/MVAR persistence using an explicit native-core runtime-contract project.
   Compiler code and generic semantics remain unchanged.

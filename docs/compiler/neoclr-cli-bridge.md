@@ -21033,3 +21033,16 @@ Raven's project fixture explicitly supplies the selected native core's runtime
 contracts, including Self. The direct native-core CLI shorthand lacks those imported
 contracts and was not used as execution qualification. Compiler source and contract
 semantics are unchanged; broad source-core/default-format qualification remains open.
+
+## Source-owned Object boxing (2026-11-26)
+
+Boxing and value type tests no longer request an external Object TypeRef when the
+output owns the selected native Object root. The executable reader resolves that
+local TypeDef, preserving the same identity used by the host's explicit root selection.
+External roots still require one explicit scope; mixed/ambiguous candidates reject.
+Standard box/unbox.any/isinst instructions and nominal ancestry are unchanged.
+
+The writer now names unsupported self core-reference requests rather than producing
+an invalid self AssemblyRef and failing later during read-back. This does not remove
+all remaining core token gaps. Authored primitive boxing and Raven generic boxing
+are qualified in both engines with a source-owned Object/ValueType core fixture.
