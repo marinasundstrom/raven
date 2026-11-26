@@ -21282,3 +21282,19 @@ full-core load set and concrete consumer, not every API or dependent library. An
 System.Data build stops at the host metadata API's GetTypeConstraints ("type constraints
 are not materialized for this snapshot"). That metadata gap is next; default-format
 migration and eventual bootstrapping handoff remain pending.
+
+
+## Empty extended type constraints (2026-11-26)
+
+Extended snapshots now materialize an empty nominal-bound list for unconstrained and
+special-only type parameters. Previously GetTypeConstraints treated the absent list
+as an unavailable view and stopped System.Data import. Declared bounds and category
+flags are unchanged. C# introspection/snapshot/CLR controls and existing authored/Raven
+constraint consumers pass in both engines. No encoding, compiler source or Runtime
+Contract change.
+
+System.Data advances to unsupported BoundMemberAccessExpression at ArrayList<T>.Count.
+An isolated probe fails with extended core input in both output formats; the native-core
+control advances to an imported generic field encoding limitation. The next investigation
+is metadata import/projection, not an assumed language change. Dependent-library and
+default-format gates remain open.

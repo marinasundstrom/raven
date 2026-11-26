@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Qualify extended-core generic type-constraint inspection after the metadata
+  reader's empty-bound fix. System.Data reaches an imported property projection/emission
+  gap; record native/extended-core controls without changing compiler source.
+
 - 2026-11-26: Qualify full extended-core loading and verification plus an imported
   Math.Max/array consumer in both neoCLR engines. Record the System.Data metadata
   type-constraint introspection gap; compiler source and defaults are unchanged.
