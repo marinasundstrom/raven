@@ -21417,3 +21417,14 @@ Original dependency verification and the second typed verification pass remain.
 No compiler source, Runtime Contract, metadata encoding or Raven behavior changes.
 Full-library/default-format gates and Count/Dispose integration ownership remain open.
 Evidence: neoCLR docs/validation/cli-native-type-identity-20261126/README.md.
+
+## Imported struct instance calls (2026-11-26)
+
+Extended CLI now admits nongeneric concrete imported struct methods with the existing
+managed-address receiver contract. Standard call and TypeRef-owned HASTHIS MemberRefs
+preserve provider identity; no method body is copied. Authored and Raven Number.Read
+consumers extend the imported-value fixture. Passing the value instead of an initialized
+managed address is rejected. Value constructors, nested owners and interface dispatch
+are outside this slice. No compiler source or Runtime Contract change; full-library
+and default-format gates remain open. Evidence: neoCLR
+docs/validation/cli-imported-value-methods-20261126/README.md.
