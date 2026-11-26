@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Record constructed generic class method persistence and independent
+  owner/method parameter scopes, with Raven forwarding in both neoCLR engines.
+  No compiler source, Runtime Contract or output-default change.
+
 - 2026-11-27: Record generic class import support and Raven forwarding validation
   through extended CLI. Compiler source, Runtime Contract settings and output
   defaults are unchanged; constructed generic method owners remain open.

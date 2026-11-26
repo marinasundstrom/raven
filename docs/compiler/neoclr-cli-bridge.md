@@ -21637,3 +21637,17 @@ qualification uses full core, while executable fixtures use the selected minimal
 The previously recorded compiler finality/call-admission discrepancy is not fixed by
 metadata admission. Evidence: neoCLR
 `docs/validation/cli-imported-generic-class-20261127/README.md`.
+
+## Generic methods on constructed owners (2026-11-27)
+
+Existing MakeConstructedReference owner/method arguments now persist as MethodSpec over
+TypeSpec-owned MemberRef. Declaration VAR/MVAR scopes are preserved and substituted
+together, avoiding capture of caller method parameters carried by owner arguments.
+Authored local/imported class static calls, imported instance calls and Raven forwarding
+pass both engines with distinct Int32/Double arguments. Malformed instantiations reject.
+
+This uses standard CLI GENERICINST/MemberRef/MethodSpec; no compiler source, Runtime
+Contract settings, metadata extension or default format changed. Raven compiles against
+full core; executable tests use the selected minimal core. Generic interface-owner
+combinations and imported generic value receivers remain separate coverage gaps.
+Evidence: neoCLR `docs/validation/cli-constructed-generic-methods-20261127/README.md`.
