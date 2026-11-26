@@ -21081,3 +21081,14 @@ The Raven fixture also exposed the shared parser consuming the next declaration'
 reuses the two newline-boundary checks and three tests from porting commit
 5f65533a5f332c4fcab3253d25d8e57fbf5c0042. No branch merge was performed. This is a
 general syntax-boundary correction, not neoCLR-specific visibility semantics.
+
+## Source-owned implicit constructors (2026-11-26)
+
+The extended CLI writer now emits a direct MethodDef call to the owned Object
+parameterless constructor when supplying an implicit reference-class base call.
+External roots retain their existing MemberRef encoding. This follows ordinary CLI
+local-method token semantics without changing Raven construction or root selection.
+A missing owned parameterless constructor rejects explicitly. The source-core sample
+now constructs a reference class in addition to exercising struct and enum values.
+Full-core emission passes this path and reaches a duplicate/self AssemblyRef rejection;
+complete class-library execution and the default-format switch remain open.
