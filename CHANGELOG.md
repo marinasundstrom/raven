@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Add Raven coverage for constructed imported interface calls using
+  the existing extended CLI TypeSpec/MemberRef path; no compiler change.
+
 - 2026-11-26: Record imported interface dispatch qualification through extended CLI,
   including a Raven consumer; compiler source and Runtime Contracts unchanged.
 

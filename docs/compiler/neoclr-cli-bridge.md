@@ -21459,3 +21459,13 @@ Authored/Raven dispatch and a null-receiver case cover the path. Direct interfac
 Call remains rejected by authoring. No compiler source or Runtime Contract changes;
 full-library/default-format gates and compiler discrepancy ownership remain open.
 Evidence: neoCLR docs/validation/cli-imported-interfaces-20261126/README.md.
+
+## Constructed imported interface dispatch (2026-11-26)
+
+The existing TypeSpec-owned imported interface path now has Echoer<Int32>.Echo(42)
+authored and Raven coverage, plus a null constructed-interface receiver. MemberRef
+assertions preserve open VAR 0 parameter/result signatures and exact snapshot bytes.
+No compiler, runtime, encoding or Runtime Contract change; this qualifies a bounded
+combination of the existing generic-member and imported callvirt contracts.
+Full-library/default-format and remaining import-combination gates stay open.
+Evidence: neoCLR docs/validation/cli-imported-generic-interfaces-20261126/README.md.
