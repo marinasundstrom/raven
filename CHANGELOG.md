@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Record callvirt/MethodSpec persistence for local generic interface
+  calls and full-core Raven execution in both neoCLR engines. Logging abstractions
+  now emit. Compiler source, Runtime Contract and output defaults remain unchanged.
+
 - 2026-11-26: Record ordinary parameter attributes/imported enum argument support
   in extended CLI. Raven reflection-retention sample passes both neoCLR engines;
   DI abstractions now emit. No compiler source or Runtime Contract change.

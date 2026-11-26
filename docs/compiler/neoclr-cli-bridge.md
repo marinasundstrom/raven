@@ -21570,3 +21570,16 @@ No compiler source, Runtime Contract configuration, default format or new extens
 changes. Ordinary return/field/property/generic parameter attributes and type-valued or
 array arguments remain separate gaps. See neoCLR
 `docs/validation/cli-parameter-attributes-20261126/README.md` for qualification.
+
+## Generic interface callvirt persistence (2026-11-26)
+
+The extended writer now emits existing local generic interface invocation as ordinary
+callvirt with a MethodSpec. Forwarded caller MVAR arguments and concrete arguments retain
+the same instantiation semantics as direct generic calls. Runtime decoding admits the
+resolved MethodSpec while preserving instance/owner/constructor checks; static generic
+callvirt rejects and null receivers fault. CLR controls and authored/Raven execution
+in both engines pass. The Raven sample uses full extended core and its Runtime Contract.
+Logging abstractions now emit; full dependent-library execution/default-format gates
+remain open. No compiler source, Runtime Contract configuration or extension tag change.
+Imported generic methods and constructed generic method-owner support remain separate
+migration gaps. See neoCLR `docs/validation/cli-generic-virtual-20261126/README.md`.
