@@ -21596,3 +21596,16 @@ and imported generic call persistence, which remain metadata migration work here
 No compiler source, Runtime Contract or default output changes. Exact failures, inputs
 and reproduction: neoCLR `docs/validation/cli-implementation-audit-20261126/README.md`.
 No full implementation-library execution is claimed.
+
+## Imported generic global calls (2026-11-27)
+
+Existing generic global imports now persist through MemberRef-owned MethodSpec with
+standard GENERIC/MVAR signatures and the existing namespace import relationship.
+Runtime resolution admits generic globals, preserving exact dependency identity,
+constraints, parameters and substituted return checks. Authored concrete/open forwarding
+and Raven consumers pass both engines; malformed arity, missing instantiation and
+return mismatch checks reject. Raven compilation uses the full-core Runtime Contract;
+the focused executable tests use the selected fixture core. No compiler source, Runtime
+Contract configuration, default format or new extension tag changes. Imported generic
+interface/nominal methods remain open. Evidence: neoCLR
+`docs/validation/cli-imported-generic-calls-20261127/README.md`.
