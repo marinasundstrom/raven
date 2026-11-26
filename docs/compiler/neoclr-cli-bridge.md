@@ -21512,3 +21512,18 @@ Localization still reaches nested Optional.Some<T>; Options still emits. These
 remain migration gaps, not permanent restrictions. Full-library execution and the
 compiler discrepancy handoff are not qualified by this checkpoint. See
 [the sample and validation](../../../neoclr/docs/validation/cli-imported-generic-edges-20261126/README.md).
+
+## Nested imported scopes (2026-11-26)
+
+The metadata API now emits/reads nested TypeRef declaring scopes and retains them
+for imported methods and fields. Generic constructions remain standard TypeSpecs.
+Raven's existing nested constructor/member/field syntax compiles without a compiler
+source or Runtime Contract change. Native specialization now preserves uncaptured
+generic lexical owners through private metadata-only companions; source metadata
+and private-access semantics remain intact. This is not implicit parameter capture.
+
+Configuration and Options abstraction libraries emit. Localization advances to
+indexer parameter attributes; DI still reaches RuntimeTypeHandle declaration admission
+and Logging still reaches generic virtual-call persistence. Full-library execution,
+default output selection and final integration handoff remain open. See
+[validation and limits](../../../neoclr/docs/validation/cli-imported-nested-20261126/README.md).
