@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Persist imported constructed-owner method calls as TypeSpec-owned MemberRefs
+  with open signatures. Qualify authored/Raven static, constructor and direct-instance
+  calls in both engines; compiler source and Runtime Contracts are unchanged.
+
 - 2026-11-26: Support extended imported generic class/struct signatures using standard CLI
   GENERICINST and scoped TypeRefs. Validate provider arity/category and qualify
   authored/Raven nullable reference forwarding in both engines; member/storage

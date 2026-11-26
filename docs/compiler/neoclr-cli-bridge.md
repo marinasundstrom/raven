@@ -21318,3 +21318,14 @@ forwarding execute in both engines. No compiler source, Runtime Contract or sour
 semantics change. Generic member/storage and nested-import support remain gaps;
 interface-accessor finality remains deferred to compiler integration. Evidence:
 neoCLR docs/validation/cli-imported-generics-20261126/README.md.
+
+### Imported constructed calls (2026-11-26)
+
+Extended persistence now supports imported nongeneric methods on constructed generic
+owners via TypeSpec-owned MemberRefs with open VAR signatures. Authored/Raven static
+calls and allocation/direct instance calls execute in both engines; Capacity now
+passes the previous local-only writer gate. Compiler source and Runtime Contract
+configuration are unchanged. Count finality projection remains deferred to compiler
+integration. Generic methods, virtual/interface imports, nested owners and fields
+remain migration work. Evidence: neoCLR
+docs/validation/cli-imported-methods-20261126/README.md.
