@@ -21554,3 +21554,19 @@ gap. These are emission checkpoints, not full-library execution qualification.
 No compiler source, Runtime Contract configuration, default output selection or new
 extension format is introduced. Evidence: neoCLR
 `docs/validation/cli-imported-handles-20261126/README.md`.
+
+## Parameter attributes and imported enum arguments (2026-11-26)
+
+Extended CLI now preserves ordinary parameter CustomAttribute rows, including Raven's
+DynamicallyAccessedMembersAttribute contracts. Constructor signatures retain imported
+Int32 enum TypeRefs and blobs retain their values. Runtime decoding validates the
+explicit provider's enum declaration and attaches each attribute to its owning method
+with the original Param token, preserving introspection and retention analysis.
+The C# snapshot exposes read-only parameter attributes without executing constructors;
+external enum validation is deferred to dependency linking. Missing/nonenum providers
+reject. The full-core Raven retention sample returns42 in both engines and DI abstractions
+now emit. This is an emission checkpoint, not full DI execution qualification.
+No compiler source, Runtime Contract configuration, default format or new extension tag
+changes. Ordinary return/field/property/generic parameter attributes and type-valued or
+array arguments remain separate gaps. See neoCLR
+`docs/validation/cli-parameter-attributes-20261126/README.md` for qualification.
