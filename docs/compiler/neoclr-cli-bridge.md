@@ -21406,3 +21406,14 @@ Runtime Contract or metadata encoding change. The full-core cancellation probe a
 to a separate duplicate-type-name failure in native compilation; it is not yet a
 passing native consumer. Evidence: neoCLR
 docs/validation/cli-constructor-locals-20261126/README.md.
+
+## Native selected-core verification (2026-11-26)
+
+The native verification projection now uses an explicit empty System seed after
+selection, instead of implicitly adding bundled System to the supplied core. This
+removes the duplicate System.Optional.None declaration that blocked the full-core
+Raven CancellationTokenSource allocation/Cancel probe; it now executes natively to 42.
+Original dependency verification and the second typed verification pass remain.
+No compiler source, Runtime Contract, metadata encoding or Raven behavior changes.
+Full-library/default-format gates and Count/Dispose integration ownership remain open.
+Evidence: neoCLR docs/validation/cli-native-type-identity-20261126/README.md.

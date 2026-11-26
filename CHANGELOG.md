@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Record native selected-core verification qualification: the full-core
+  cancellation consumer now runs without duplicate bundled-core declarations;
+  no compiler or Runtime Contract change.
+
 - 2026-11-26: Qualify Raven constructor local initialization before base calls in both
   neoCLR engines. Native validation changes only; compiler and metadata contracts
   remain unchanged. Full-core duplicate-type investigation remains open.
