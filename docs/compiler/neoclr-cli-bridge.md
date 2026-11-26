@@ -21469,3 +21469,16 @@ No compiler, runtime, encoding or Runtime Contract change; this qualifies a boun
 combination of the existing generic-member and imported callvirt contracts.
 Full-library/default-format and remaining import-combination gates stay open.
 Evidence: neoCLR docs/validation/cli-imported-generic-interfaces-20261126/README.md.
+
+## Foundation-library emission checkpoint (2026-11-26)
+
+Five isolated complete foundation abstraction projects target the qualified extended
+System.Runtime with unchanged source globs and Runtime Contracts. Configuration, DI,
+Logging and Options stop at the writer's local-only interface-relationship gate.
+A minimal Raven `Child : Disposable` reproduces it. Localization stops at a nested
+System.Runtime Some<T> import; the writer diagnostic now identifies the type, arity
+and nesting. None of these builds is qualified for execution. No compiler source
+or semantic contract changes. Imported InterfaceImpl persistence/readback is the next
+bounded task; nested imports remain separately tracked. Count/Dispose compiler cases
+keep their integration ownership, and full-library/default-format gates stay open.
+Evidence: neoCLR docs/validation/cli-foundation-libraries-20261126/README.md.

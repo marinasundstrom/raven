@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Record full foundation-library emission blockers: imported interface
+  relationships and nested core Some<T> signatures. Compiler source and Runtime
+  Contracts remain unchanged; these are persistence gaps, not language restrictions.
+
 - 2026-11-26: Add Raven coverage for constructed imported interface calls using
   the existing extended CLI TypeSpec/MemberRef path; no compiler change.
 
