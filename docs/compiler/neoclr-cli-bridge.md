@@ -21250,3 +21250,19 @@ feature and public storage are rejected. Full source-core emission succeeds and 
 decoding advances to comparison operand classification. Full execution, dependent
 libraries and default-format migration remain open. The new required feature needs a
 matching reader. No additional compiler metadata redesign is included.
+
+
+## Pointer equality and full-core decoding (2026-11-26)
+
+Extended bodies now admit ceq/beq/bne.un for matching unmanaged pointer types, including
+owner-scoped pointers in Ptr<T>.Equals. Existing typed-pointer address equality and
+Raven semantics are unchanged. Native admission covers raw pointer equality and existing
+ptr.fromint for supported targets; no new opcode or Runtime Contract configuration.
+
+Authored/Raven functions exercise null, equal nonzero and different addresses without
+dereferencing. CLR controls cover authored equality/branches. Mixed pointer targets
+remain rejected; ordered comparisons and broader CLI native-int/pointer interchange
+are gaps rather than new semantic rules. No compiler source change.
+
+Full System.Runtime extended-image decoding now succeeds. Full load-set validation,
+verification/execution, dependent libraries and the default-format switch remain open.
