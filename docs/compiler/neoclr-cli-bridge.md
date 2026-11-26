@@ -21229,3 +21229,24 @@ property is rejected. Raven requires the sample's existing bootstrap ownership/S
 Runtime Contract mapping and matching assembly name. No compiler source or encoding
 change. Full-core decoding advances to constructed method definition/signature matching;
 full-library runtime and default-format qualification remain open.
+
+
+## Nominal array backing persistence (2026-11-26)
+
+The extended writer now persists the existing SetArrayBacking selection as required
+#Nex 0x4000 with one output TypeDef token. The existing RuntimeIterationContract
+arrayShapeTypeName drives it; compiler source and language semantics are unchanged.
+The declaration remains an ordinary generic class with its private T[] field and
+Object base, while array storage/instructions retain CLI semantics.
+
+Constructed member lookup follows declaring metadata ownership rather than assuming
+a nominal runtime owner representation. Runtime validation distinguishes the explicit
+backing from legacy intrinsic System.Array. Native specialization uses a private name
+for its executable shape, preserving source definition/origin metadata.
+
+Authored Array<T>.Create/newarr and a Raven source-core Array<T>.Echo consumer pass
+both engines; CLR and immutable readback controls pass. Malformed selection, missing
+feature and public storage are rejected. Full source-core emission succeeds and runtime
+decoding advances to comparison operand classification. Full execution, dependent
+libraries and default-format migration remain open. The new required feature needs a
+matching reader. No additional compiler metadata redesign is included.

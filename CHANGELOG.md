@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Qualify existing RuntimeIterationContract array-backing selection through
+  neoCLR extended metadata (#Nex 0x4000) and both execution engines. Compiler source
+  and array semantics are unchanged; use a matching metadata writer/runtime reader.
+
 - 2026-11-26: Qualify interface Self property emission against the corrected neoCLR
   runtime reader. Existing Runtime Contract mapping and Raven semantics are unchanged;
   full-core decoding progresses to constructed member matching.
