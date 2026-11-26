@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Preserve owner-qualified member names during native linking; private free-function
+  renaming no longer breaks collection constructors/getters. Qualify a direct Raven
+  ArrayList<int> allocation against the full extended core in both engines.
+
 - 2026-11-26: Persist imported constructed-owner method calls as TypeSpec-owned MemberRefs
   with open signatures. Qualify authored/Raven static, constructor and direct-instance
   calls in both engines; compiler source and Runtime Contracts are unchanged.

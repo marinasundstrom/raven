@@ -21329,3 +21329,11 @@ configuration are unchanged. Count finality projection remains deferred to compi
 integration. Generic methods, virtual/interface imports, nested owners and fields
 remain migration work. Evidence: neoCLR
 docs/validation/cli-imported-methods-20261126/README.md.
+
+### Native owned-member identity (2026-11-26)
+
+Full-core collection allocation exposed private native renaming of owner-qualified
+constructors/getters. The linker now limits standalone function renaming to ownerless
+functions; owned names and exact IDs remain paired. The direct Raven collection
+constructor sample returns 42 in both engines. No compiler source, Runtime Contract
+or format change. Evidence: neoCLR docs/validation/cli-constructor-identity-20261126/README.md.
