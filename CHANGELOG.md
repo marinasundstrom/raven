@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Qualify method-scoped constructed owners with neoCLR's extended
+  GENERICINST/MVAR persistence using an explicit native-core runtime-contract project.
+  Compiler code and generic semantics remain unchanged.
+
 - 2026-11-26: Qualify source-owned Enum/ValueType foundations and concrete enums
   against the matching extended CLI readers in both neoCLR engines. Compiler code
   and Runtime Contract behavior are unchanged; the fixture uses source-core mode.

@@ -21017,3 +21017,19 @@ RavenNeoClrSourceCore with a runtime-contract manifest selecting its own primiti
 and unit declarations; no probe-core dependency is used. Its enum consumer passes
 both engines. Full source-core emission advances to `MVAR outside method scope`;
 full-library execution and default-format qualification remain incomplete.
+
+## Method-scoped constructed owners (2026-11-26)
+
+GENERICINST TypeSpecs may now contain MVAR arguments, such as Box<!!0> inside a
+method Roundtrip<T>. Both readers admit the open signature; executable use-site
+scope verification remains required and rejects out-of-range method parameters.
+The host reader also preserves this scope while validating executable MemberRef
+owners. MemberRef signatures still describe the open type declaration using VAR;
+the constructed owner supplies its arguments. No new extension, instruction or
+semantic behavior is introduced. C# authoring/snapshot and CLR execution controls,
+Raven compilation, both execution engines and invalid-scope rejection are qualified.
+
+Raven's project fixture explicitly supplies the selected native core's runtime
+contracts, including Self. The direct native-core CLI shorthand lacks those imported
+contracts and was not used as execution qualification. Compiler source and contract
+semantics are unchanged; broad source-core/default-format qualification remains open.
