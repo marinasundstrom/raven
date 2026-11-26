@@ -20905,3 +20905,14 @@ reference, bootstrap intrinsics and explicit RavenObjectRoot2 binding; these are
 harness dependencies, not full-core qualification. Native metadata uses the same
 array TypeSpecs; no new temporary delegate/array carrier is introduced.
 See neoCLR docs/validation/cli-array-casts-20261126/README.md for commands and evidence.
+
+## Structural tuple construction in extended CLI (2026-11-26)
+
+Existing Raven NewTuple emission now persists through newobj and an intrinsic .ctor
+MemberRef owned by the structural tuple TypeSpec. The signature exactly matches
+positional elements; labels remain descriptive. The loader reconstructs the existing
+tuple operation, not a nominal carrier or user constructor. No compiler source,
+Runtime Contract configuration or default-format changes. Unmodified CLR does not
+understand the tuple TypeSpec. Named/nested Raven values are the executable consumer;
+see neoCLR docs/validation/cli-tuple-construction-20261126/README.md for validation.
+This does not qualify tuple updates/addresses or complete class-library execution.

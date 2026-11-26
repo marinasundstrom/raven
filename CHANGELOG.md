@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Qualify named and nested tuple construction with neoCLR's structural
+  TypeSpec constructor encoding. Existing Raven emission and Runtime Contract
+  configuration remain unchanged.
+
 - 2026-11-26: Qualify existing array type-test emission through neoCLR extended CLI
   SZARRAY TypeSpecs. Compiler semantics and Runtime Contract configuration remain
   unchanged; mutable-array invariance is preserved.
