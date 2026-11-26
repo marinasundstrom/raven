@@ -21609,3 +21609,15 @@ the focused executable tests use the selected fixture core. No compiler source, 
 Contract configuration, default format or new extension tag changes. Imported generic
 interface/nominal methods remain open. Evidence: neoCLR
 `docs/validation/cli-imported-generic-calls-20261127/README.md`.
+
+## Imported generic interface calls (2026-11-27)
+
+Generic methods on imported nongeneric interfaces now use TypeRef-owned MemberRefs,
+standard HASTHIS/GENERIC/MVAR signatures and callvirt MethodSpec. Explicit provider
+resolution validates interface ownership; existing dispatch and exact signature checks
+remain in effect. Authored and Raven forwarding consumers pass both engines, including
+null-receiver controls. Missing instantiations, incorrect arity and return mismatches
+reject. No compiler source, Runtime Contract setting, opcode or default output change.
+Generic methods on constructed owners and imported classes remain open. Raven compilation
+uses full core; executable fixture tests use the selected minimal core. Evidence:
+neoCLR `docs/validation/cli-imported-generic-interface-20261127/README.md`.
