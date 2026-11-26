@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Qualify nullable source-core signatures and params calls with owned
+  parameter-marker MethodDefs in neoCLR. The bounded fixture adds a Byte runtime
+  contract; compiler source is unchanged and full class-library qualification remains open.
+
 - 2026-11-26: Qualify source-core reference construction with the matching neoCLR
   owned Object constructor fix. Compiler source and Runtime Contract settings are
   unchanged; full-core/default-format qualification remains open.

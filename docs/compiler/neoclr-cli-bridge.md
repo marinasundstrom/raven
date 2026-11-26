@@ -21092,3 +21092,25 @@ A missing owned parameterless constructor rejects explicitly. The source-core sa
 now constructs a reference class in addition to exercising struct and enum values.
 Full-core emission passes this path and reaches a duplicate/self AssemblyRef rejection;
 complete class-library execution and the default-format switch remain open.
+
+## Source-owned parameter markers (2026-11-26)
+
+NullableAttribute and ParamArrayAttribute constructors now use local MethodDef tokens
+when the output owns its core identity. Both metadata readers accept these constructors
+and retain the same annotation flags and parameter-array view as external MemberRefs.
+The writer requires matching public constructor signatures and reports missing owned
+markers explicitly. No new nullable runtime checks or TypeSpec nullability encoding.
+
+Authored scalar/vector nullable markers round-trip without AssemblyRefs. The Raven
+source-core fixture now uses Cast(object?) -> string? and a params call with bounded
+local marker declarations. Both execution engines preserve success/null/mismatch
+behavior. Existing external-marker/CLR controls pass. The sample marker declarations
+are metadata fixtures, not complete class-library attribute implementations.
+
+Full-core now reports the missing owned NullableAttribute constructor. Adding its
+class-library declaration remains next; IsExternalInit ownership and full-library/
+default-format qualification remain open. Runtime Contract mapping in the sample adds
+source-owned Byte for marker constructor signatures; compiler source is unchanged.
+
+This retains .NET's ordinary CustomAttribute/MethodDef encoding and byte/byte[] forms;
+reference: https://github.com/dotnet/runtime/blob/main/src/libraries/System.Private.CoreLib/src/System/Runtime/CompilerServices/NullableAttribute.cs.
