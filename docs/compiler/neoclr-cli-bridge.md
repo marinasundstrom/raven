@@ -21337,3 +21337,14 @@ constructors/getters. The linker now limits standalone function renaming to owne
 functions; owned names and exact IDs remain paired. The direct Raven collection
 constructor sample returns 42 in both engines. No compiler source, Runtime Contract
 or format change. Evidence: neoCLR docs/validation/cli-constructor-identity-20261126/README.md.
+
+### Fields storing imported types (2026-11-26)
+
+Extended CLI now persists locally declared fields storing imported nominal types,
+including constructed generic classes/structs. Standard FIELD/GENERICINST signatures
+retain provider identity; local layout inspection no longer treats TypeRef tokens
+as TypeDefs. Authored storage and a Raven ArrayList<int> field/Capacity consumer run
+in both engines, the latter against the full extended production core. No compiler
+source, Runtime Contract or source semantic change. Imported field-member access and
+Count finality projection remain separate gaps. Evidence: neoCLR
+docs/validation/cli-imported-storage-20261126/README.md.

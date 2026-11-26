@@ -8,6 +8,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
   renaming no longer breaks collection constructors/getters. Qualify a direct Raven
   ArrayList<int> allocation against the full extended core in both engines.
 
+- 2026-11-26: Persist fields storing imported nominal/constructed types in extended CLI.
+  Keep external layout checks at dependency resolution; qualify authored storage
+  and a Raven collection holder against the full core in both engines.
+
 - 2026-11-26: Persist imported constructed-owner method calls as TypeSpec-owned MemberRefs
   with open signatures. Qualify authored/Raven static, constructor and direct-instance
   calls in both engines; compiler source and Runtime Contracts are unchanged.
