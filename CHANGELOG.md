@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Qualify source-core class/struct/enum consumers with implicit owned
+  foundation TypeDefs in neoCLR extended metadata. Compiler source and Runtime
+  Contract configuration remain unchanged; full-core qualification remains open.
+
 - 2026-11-26: Qualify generic boxing against a source-owned neoCLR Object root with
   the matching extended writer/reader fix. Source-core Runtime Contracts and compiler
   code remain unchanged; other core token persistence gaps remain open.

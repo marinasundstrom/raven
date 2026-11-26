@@ -21046,3 +21046,17 @@ The writer now names unsupported self core-reference requests rather than produc
 an invalid self AssemblyRef and failing later during read-back. This does not remove
 all remaining core token gaps. Authored primitive boxing and Raven generic boxing
 are qualified in both engines with a source-owned Object/ValueType core fixture.
+
+## Implicit owned core ancestry (2026-11-26)
+
+An implicit core base now resolves to the output's matching top-level nongeneric
+TypeDef when its full assembly identity equals the output identity. This covers
+Object, ValueType and Enum without requiring producers to supply an explicit local
+base for every declaration. Missing owned definitions reject instead of creating a
+self AssemblyRef. External identities retain their existing TypeRef path.
+
+This is ordinary CLI Extends persistence. Class/struct/enum classification, hierarchy,
+constructor behavior and Raven semantics do not change. Authored tests inspect the
+base tokens and absence of AssemblyRefs; authored and Raven source-core consumers
+exercise struct construction/reading and enum conversion in both engines. Full-core
+emission advances to the separate source-owned String operand/reference gap.
