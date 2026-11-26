@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Record imported constructed struct isinst persistence and Raven
+  pattern/unboxing checks in both neoCLR engines, including null and mismatch.
+  No compiler source, Runtime Contract or output-default change.
+
 - 2026-11-27: Record refreshed neoCLR implementation-library failures and the next
   reproduced metadata gap after generic import qualification. No compiler source,
   Runtime Contract or output-default change.

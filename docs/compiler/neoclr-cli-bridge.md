@@ -21708,3 +21708,13 @@ A separate public metadata probe confirms imported constructed value isinst is s
 rejected by the extended writer; that is the next bounded metadata slice. No Runtime
 Contract or format-default change. Full-library/default-format gates remain open.
 Evidence: neoCLR `docs/validation/cli-implementation-audit-20261127/README.md`.
+
+## Imported constructed value isinst (2026-11-27)
+
+The reproduced writer gap is closed with ordinary isinst/GENERICINST VALUETYPE TypeSpec.
+Matching boxed values retain the same Object reference; null and different generic
+instantiations return null. Authored identity controls and Raven match/unbox/field-read,
+null and mismatch consumers pass both engines, alongside local constructed regressions.
+No runtime implementation, compiler source, Runtime Contract settings or format-default
+change. Compile tests use full core; executable fixtures use the selected minimal core.
+Evidence: neoCLR `docs/validation/cli-imported-constructed-isinst-20261127/README.md`.
