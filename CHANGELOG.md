@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Qualify Raven constructor local initialization before base calls in both
+  neoCLR engines. Native validation changes only; compiler and metadata contracts
+  remain unchanged. Full-core duplicate-type investigation remains open.
+
 - 2026-11-26: Qualify imported nongeneric class construction through the extended
   metadata bridge in both engines. Full-core allocation now compiles and passes the
   interpreter; native constructor-prefix validation remains a separate runtime gap.

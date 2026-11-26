@@ -21395,3 +21395,14 @@ allocation now compiles and passes the interpreter, but native compilation rejec
 its local-initialization prefix before the base call. That is a separate next slice;
 full-library/default-format gates remain open. Evidence: neoCLR
 docs/validation/cli-imported-constructors-20261126/README.md.
+
+## Native constructor local initialization (2026-11-26)
+
+Native admission now permits complete local-address/initobj pairs before loading the
+receiver for the single base constructor call. Typed local validation, receiver escape
+checks and branch re-entry restrictions remain. A Raven nullable-field initializer
+qualifies the actual prefix and executes to 42 in both engines. No compiler source,
+Runtime Contract or metadata encoding change. The full-core cancellation probe advances
+to a separate duplicate-type-name failure in native compilation; it is not yet a
+passing native consumer. Evidence: neoCLR
+docs/validation/cli-constructor-locals-20261126/README.md.
