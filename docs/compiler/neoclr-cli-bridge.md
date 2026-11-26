@@ -21185,3 +21185,23 @@ Full-core advances to MVAR outside method scope. The next scoped-signature gap,
 full class-library execution and default-format qualification remain open. Compiler
 source and Runtime Contract configuration are unchanged; compiler discrepancies
 remain assigned to the eventual Raven bootstrapping integration handoff.
+
+## Method-scoped callable invocation (2026-11-26)
+
+Structural function Invoke MemberRefs now retain enclosing method parameters from
+their owning function TypeSpec. The C# reader reuses the already parsed owner signature
+after its exact signature-byte equality check; the Rust reader admits bounded MVARs
+while checking the same shape and retains executable use-site scope validation.
+Invoke does not become a generic method: its ordinary instance signature refers to
+the enclosing method's parameters. No writer encoding or Raven semantics change.
+
+Authored/Raven Apply<T>((T)->T, T) invokes a generic callback that constructs and reads
+Box<T>. Both engines return 42. The equivalent ordinary CLI projection passes the CLR
+control. Wrong constructed-owner and coherently mutated callable-owner/Invoke scopes
+are rejected before execution. Snapshot checks and API fingerprints pass.
+
+Full System.Runtime source-core emission now succeeds through extended CLI using the
+existing full source globs. This proves the compiler/writer/readback gate, not full
+runtime loading, verification, execution, dependent class-library builds or default-format
+readiness. Those remain the next migration gates. Compiler source and Runtime Contract
+settings are unchanged; compiler discrepancies remain for the eventual integration handoff.
