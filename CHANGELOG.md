@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Qualify full extended-core loading and verification plus an imported
+  Math.Max/array consumer in both neoCLR engines. Record the System.Data metadata
+  type-constraint introspection gap; compiler source and defaults are unchanged.
+
 - 2026-11-26: Qualify matching-pointer equality in neoCLR extended bodies with authored
   and Raven consumers. Compiler source and semantics are unchanged. Full System.Runtime
   decoding now succeeds; full-library runtime/default-format qualification remains open.

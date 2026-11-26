@@ -21266,3 +21266,19 @@ are gaps rather than new semantic rules. No compiler source change.
 
 Full System.Runtime extended-image decoding now succeeds. Full load-set validation,
 verification/execution, dependent libraries and the default-format switch remain open.
+
+
+## Full extended-core qualification (2026-11-26)
+
+The full System.Runtime source project emits, imports and loads through extended CLI.
+With an empty reserved System seed and explicit emitted Object root, all library IL
+functions pass typed-stack/control-flow verification. A Raven consumer allocates an
+initialized array and invokes imported System.Math.Max, returning 42 in both engines.
+The repeatable neoCLR scripts/verify-extended-core.py harness records tool/source and
+artifact hashes and only marks qualification after all commands pass.
+
+No compiler source, language semantics or Runtime Contract change. This qualifies the
+full-core load set and concrete consumer, not every API or dependent library. An isolated
+System.Data build stops at the host metadata API's GetTypeConstraints ("type constraints
+are not materialized for this snapshot"). That metadata gap is next; default-format
+migration and eventual bootstrapping handoff remain pending.
