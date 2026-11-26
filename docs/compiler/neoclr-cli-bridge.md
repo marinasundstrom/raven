@@ -21665,3 +21665,19 @@ No compiler source, Runtime Contract settings or default output changes. Compile
 use full core; executable fixtures use the selected minimal core. Imported generic value
 receivers and broader combinations remain open. Evidence: neoCLR
 `docs/validation/cli-constructed-generic-interfaces-20261127/README.md`.
+
+## Imported generic value receivers (2026-11-27)
+
+Concrete generic methods on imported structs now persist through ordinary MemberRef/
+MethodSpec, including constructed owners. Managed-address receivers are preserved:
+authored and Raven tests mutate Counter.Value and read the updated original storage.
+Constructed Cell<A>.Pick<B> forwarding also passes both engines. A raw ldloc-for-ldloca
+negative control rejects. Imported constructed initialization now emits TypeSpec;
+runtime decoding already supported it. The separate constructed-import ldtoken writer
+restriction remains open.
+
+Six interpreter and five native imported-generic test groups pass. No compiler source,
+Runtime Contract configuration, new opcode or output-default change. Compile tests use
+full core, executable fixtures the selected minimal core; full-library qualification
+remains open. Evidence: neoCLR
+`docs/validation/cli-generic-value-receivers-20261127/README.md`.
