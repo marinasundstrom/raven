@@ -823,7 +823,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                         else if (variable.Local.Type.GetNonNullableType() is INamedTypeSymbol { TypeKind: TypeKind.Interface } &&
                             TryType(variable.Local.Type, false, out var contractType) && capabilities?.Allows(contractType) == true)
                             localType = contractType;
-                        else if ((variable.Local.Type.GetNonNullableType() is IArrayTypeSymbol || variable.Local.Type is (ITypeParameterSymbol or IPointerTypeSymbol)) && TryType(variable.Local.Type, false, out var arrayType) && capabilities?.Allows(arrayType) == true)
+                        else if ((variable.Local.Type.GetNonNullableType() is IArrayTypeSymbol || variable.Local.Type is (ITypeParameterSymbol or IPointerTypeSymbol or IFunctionReturnTypeSymbol)) && TryType(variable.Local.Type, false, out var arrayType) && capabilities?.Allows(arrayType) == true)
                             localType = arrayType;
                         else return Reject("target does not support local type " + variable.Local.Type.Name, Syntax(variable));
                         if (variable.Initializer is not null && !LowerValue(variable.Initializer, variable.Local.Type, atStatementBoundary)) return false;
@@ -2043,7 +2043,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                     return true;
                 case BoundConversionExpression conversion when !conversion.IsUserDefined && conversion.Conversion.Exists &&
                     conversion.Type.GetNonNullableType().SpecialType == SpecialType.System_Object &&
-                    (conversion.IsBoxing || conversion.Expression.Type is ITypeParameterSymbol) &&
+                    (conversion.IsBoxing || conversion.Expression.Type is ITypeParameterSymbol or IFunctionReturnTypeSymbol) &&
                     capabilities?.Allows(LinearInstructionKind.BoxToObject) == true &&
                     TryType(conversion.Expression.Type, false, out var boxedType) && capabilities.Allows(boxedType):
                     if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
@@ -2052,7 +2052,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                 case BoundConversionExpression conversion when !conversion.IsUserDefined && conversion.Conversion.Exists &&
                     (conversion.Expression.Type.IsReferenceType ||
                      conversion.Expression.Type is IStructuralUnionTypeSymbol && capabilities?.AllowsImportedCompositionCalls == true) &&
-                    (conversion.Type is ITypeParameterSymbol || conversion.Conversion.IsUnboxing) &&
+                    (conversion.Type is ITypeParameterSymbol or IFunctionReturnTypeSymbol || conversion.Conversion.IsUnboxing) &&
                     capabilities?.Allows(LinearInstructionKind.UnboxAny) == true &&
                     TryType(conversion.Type, false, out var unboxedType) && capabilities.Allows(unboxedType):
                     if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;

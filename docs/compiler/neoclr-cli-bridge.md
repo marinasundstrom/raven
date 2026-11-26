@@ -20964,3 +20964,22 @@ with the matching local metadata build. No compiler implementation change in thi
 Author clarification (2026-11-26): check the Raven porting branch for existing fixes
 before duplicating compiler work. Integration of this migration into the porting
 branch remains deferred until ready; this slice performs no branch integration.
+
+## Function-result boxing in extended CLI (2026-11-26)
+
+Existing ReturnType<T> projections can now be operands of standard box/unbox.any.
+The operand is the existing extended TypeSpec (0x55, feature 0x2000), not a new opcode
+or nominal carrier. The runtime validates function constraints and resolves the
+projection before executable specialization; value extraction, reference identity,
+null and InvalidCast behavior remain unchanged. Terminal faults remain exception-free.
+
+Raven's portable planner also admits inferred/explicit projection locals and their
+conversions to/from object through the existing projection and boxing capability contracts.
+This corrects an implementation gap; it adds no syntax or Runtime Contract setting.
+The porting branch at 56632bd18 was inspected: the same local and conversion admission gaps were present there too.
+No branch integration was performed. The sample uses the existing native-core
+reference to supply neoCLR contracts; the ordinary .NET target remains unchanged.
+
+Evidence: neoCLR `docs/validation/cli-projected-boxing-20261126/README.md`. Full source-core
+emission advances to generic-interface MethodImpl persistence. Complete source-core
+execution and the default-format switch remain unqualified.
