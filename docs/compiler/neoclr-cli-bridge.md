@@ -21583,3 +21583,16 @@ Logging abstractions now emit; full dependent-library execution/default-format g
 remain open. No compiler source, Runtime Contract configuration or extension tag change.
 Imported generic methods and constructed generic method-owner support remain separate
 migration gaps. See neoCLR `docs/validation/cli-generic-virtual-20261126/README.md`.
+
+## Full implementation-library audit (2026-11-26)
+
+Configuration, DI, Logging and Options implementation source sets now have isolated
+build evidence against full extended core plus emitted abstraction dependencies.
+They reach compiler admission errors around Count, BeginScope<TState> and Find.
+Metadata retains valid final/virtual flags; Raven's imported IsFinal projection remains
+false. Keep compiler fixes with the agreed integration work, without altering CLI flags.
+Separate public metadata probes identify unsupported imported generic interface methods
+and imported generic call persistence, which remain metadata migration work here.
+No compiler source, Runtime Contract or default output changes. Exact failures, inputs
+and reproduction: neoCLR `docs/validation/cli-implementation-audit-20261126/README.md`.
+No full implementation-library execution is claimed.

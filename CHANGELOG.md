@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Record four full implementation-library build failures against extended
+  dependencies and distinguish compiler finality/call admission from imported generic
+  metadata gaps. No compiler source, Runtime Contract or default output change.
+
 - 2026-11-26: Record callvirt/MethodSpec persistence for local generic interface
   calls and full-core Raven execution in both neoCLR engines. Logging abstractions
   now emit. Compiler source, Runtime Contract and output defaults remain unchanged.
