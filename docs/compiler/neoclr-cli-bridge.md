@@ -21428,3 +21428,13 @@ managed address is rejected. Value constructors, nested owners and interface dis
 are outside this slice. No compiler source or Runtime Contract change; full-library
 and default-format gates remain open. Evidence: neoCLR
 docs/validation/cli-imported-value-methods-20261126/README.md.
+
+## Imported struct constructors (2026-11-26)
+
+The extended writer now admits imported nongeneric concrete struct constructors.
+TypeRef-owned .ctor MemberRefs and standard newobj use existing instance/void and
+constructor validation, producing values with unchanged semantics. Authored and Raven
+Number(42) consumers extend the imported-value regression fixture. No compiler source,
+Runtime Contract or reader/runtime changes; unsupported owner restrictions remain.
+Full-library/default-format gates and compiler discrepancy ownership are unchanged.
+Evidence: neoCLR docs/validation/cli-imported-value-constructors-20261126/README.md.
