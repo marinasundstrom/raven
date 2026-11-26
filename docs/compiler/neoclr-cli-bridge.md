@@ -21651,3 +21651,17 @@ Contract settings, metadata extension or default format changed. Raven compiles 
 full core; executable tests use the selected minimal core. Generic interface-owner
 combinations and imported generic value receivers remain separate coverage gaps.
 Evidence: neoCLR `docs/validation/cli-constructed-generic-methods-20261127/README.md`.
+
+## Constructed generic interface dispatch (2026-11-27)
+
+The constructed-method implementation now has explicit local/imported generic interface
+coverage. IBox<T>.Pick<U> and Choose<U> preserve both return scopes; Raven forwards a
+generic interface call through a generic factory. Authored/Raven calls return42 in both
+engines, null receivers fail with NullReference, and malformed instantiations reject.
+This qualification required no runtime or persistence implementation change. Standard
+callvirt/TypeSpec-owned MemberRef/MethodSpec remains the mapping.
+
+No compiler source, Runtime Contract settings or default output changes. Compile tests
+use full core; executable fixtures use the selected minimal core. Imported generic value
+receivers and broader combinations remain open. Evidence: neoCLR
+`docs/validation/cli-constructed-generic-interfaces-20261127/README.md`.
