@@ -21438,3 +21438,13 @@ Number(42) consumers extend the imported-value regression fixture. No compiler s
 Runtime Contract or reader/runtime changes; unsupported owner restrictions remain.
 Full-library/default-format gates and compiler discrepancy ownership are unchanged.
 Evidence: neoCLR docs/validation/cli-imported-value-constructors-20261126/README.md.
+
+## Constructed imported struct members (2026-11-26)
+
+The existing TypeSpec-owned MemberRef path is now covered by imported Cell<Int32>
+construction and instance Read calls, including a Raven consumer. Host assertions
+retain the open VAR 0 return signature and exact snapshot round-trip; the constructed
+owner supplies the type argument and the call uses an initialized managed receiver.
+No compiler, runtime, encoding or Runtime Contract change. This is bounded
+qualification, not general support for every generic/constraint/dispatch combination.
+Evidence: neoCLR docs/validation/cli-imported-generic-values-20261126/README.md.

@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Add Raven coverage for imported generic struct construction and instance
+  invocation through the existing extended CLI encoding; no compiler change.
+
 - 2026-11-26: Record extended CLI imported struct construction and Raven coverage;
   compiler source and Runtime Contracts remain unchanged.
 
