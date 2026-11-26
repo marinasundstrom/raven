@@ -21348,3 +21348,16 @@ in both engines, the latter against the full extended production core. No compil
 source, Runtime Contract or source semantic change. Imported field-member access and
 Count finality projection remain separate gaps. Evidence: neoCLR
 docs/validation/cli-imported-storage-20261126/README.md.
+
+## Imported field members (2026-11-26)
+
+Extended CLI field imports now use ordinary FIELD MemberRefs with TypeRef or generic
+TypeSpec owners. The generic reference-class importer admits extended snapshots;
+open VAR signatures survive persistence. Runtime resolution checks the exact provider,
+name, signature, access, opcode storage kind and readonly contract, retaining provider
+layout ordinals. Authored and Raven consumers return 42 in both engines; malformed
+provider contracts are rejected. No Raven source or Runtime Contract changes.
+Extended value-owner imports, field-address authoring and broader imported dispatch
+remain gaps. Complete dependent-library/default-format qualification is still open.
+
+Qualification: neoCLR docs/validation/cli-imported-fields-20261126/README.md; sample: neoCLR samples/metadata-forwarding/imported-fields/Consumer.rvn.

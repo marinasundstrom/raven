@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Qualify imported generic instance and nongeneric static field access in
+  extended neoCLR output, with provider contract validation and both-engine execution.
+  Rebuild the metadata bridge; Raven source and Runtime Contracts are unchanged.
+
 - 2026-11-26: Preserve owner-qualified member names during native linking; private free-function
   renaming no longer breaks collection constructors/getters. Qualify a direct Raven
   ArrayList<int> allocation against the full extended core in both engines.
