@@ -21718,3 +21718,12 @@ null and mismatch consumers pass both engines, alongside local constructed regre
 No runtime implementation, compiler source, Runtime Contract settings or format-default
 change. Compile tests use full core; executable fixtures use the selected minimal core.
 Evidence: neoCLR `docs/validation/cli-imported-constructed-isinst-20261127/README.md`.
+
+## Return attributes (2026-11-27)
+
+Existing return attributes now persist in standard sequence-zero Param/CustomAttribute
+rows, with immutable C# inspection and runtime return-token ownership. Imported enum
+arguments use existing dependency validation. Authored and full-core Raven return
+retention consumers pass both engines; no compiler source or Runtime Contract change.
+Field/property/generic-parameter attributes and broader payloads remain migration gaps.
+Full-library/default-format gates remain open.
