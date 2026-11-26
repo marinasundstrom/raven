@@ -21114,3 +21114,25 @@ source-owned Byte for marker constructor signatures; compiler source is unchange
 
 This retains .NET's ordinary CustomAttribute/MethodDef encoding and byte/byte[] forms;
 reference: https://github.com/dotnet/runtime/blob/main/src/libraries/System.Private.CoreLib/src/System/Runtime/CompilerServices/NullableAttribute.cs.
+
+## Nullable compiler marker declaration (2026-11-26)
+
+System.Runtime now declares System.Runtime.CompilerServices.NullableAttribute with
+public byte/byte[] constructors and a public readonly NullableFlags array field.
+The scalar form allocates one element; the vector form retains the supplied array.
+Flags are stored without constructor validation. AttributeUsage follows the .NET
+marker targets with inheritance disabled. Raven's ordinary class is sealed by default;
+no closed-hierarchy or runtime nullability semantics change is introduced.
+
+The extended writer also resolves explicitly scoped attributes locally when that
+scope equals the output identity. This avoids self AssemblyRefs for source-owned
+FlagsAttribute/AttributeUsageAttribute and uses ordinary MethodDef constructors.
+Raven's sample links the production marker/attribute sources and verifies scalar
+values and vector aliasing alongside nullable cast and params behavior in both engines.
+Compiler source and existing Runtime Contract mappings are unchanged.
+
+Full-core now advances beyond the missing marker and scoped-attribute path to another
+self AssemblyRef rejection. Its origin remains to be traced; whole-library execution
+and default-format migration remain open. The public API reference is refreshed by
+validating/promoting its existing embedded nullable marker; the historical native
+rendered archive has explicit manual coverage until full regeneration is possible.
