@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Qualify neoCLR source-core init-only property modifiers using local TypeDefs
+  and object-initializer calls. Record constructor-context RAV0200 as an open compiler
+  discrepancy against the language specification; compiler source is unchanged here.
+
 - 2026-11-26: Qualify the production neoCLR NullableAttribute constructors, field aliasing
   and local attribute usage with Raven source in both engines. Compiler source is
   unchanged; the matching metadata writer resolves explicitly source-owned attributes.

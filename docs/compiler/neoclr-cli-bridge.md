@@ -21136,3 +21136,29 @@ self AssemblyRef rejection. Its origin remains to be traced; whole-library execu
 and default-format migration remain open. The public API reference is refreshed by
 validating/promoting its existing embedded nullable marker; the historical native
 rendered archive has explicit manual coverage until full regeneration is possible.
+
+## Source-owned init-only modifiers (2026-11-26)
+
+IsExternalInit now has its production System.Runtime static marker declaration.
+Extended setter signatures use a required modifier whose TypeDefOrRef encoding
+selects the local TypeDef when the output owns the core; external cores retain
+TypeRefs. Both readers recognize local and external markers and continue to reject
+wrong marker names/kinds and invalid return signatures. No runtime initialization
+lock or change to init-only semantics is introduced.
+
+Authored constructor-to-setter calls and Raven object-initializer calls preserve 42
+in both engines. The owned image round-trips exactly without AssemblyRefs and a
+mutated local modifier is rejected. Existing external/CLR init-setter controls pass.
+Full-core now advances to GetCustomAttributesData declaration admission (flags 0x1e6,
+nonzero RVA); whole-library execution and the default-format gate remain incomplete.
+
+The Raven sample exposed a separate compiler discrepancy: assigning its init-only
+property in a constructor reports RAV0200, although the language specification allows
+that context. The sample uses supported object-initializer syntax to qualify persistence;
+constructor-context binding remains a tracked compiler follow-up, not a new language rule.
+No compiler source or Runtime Contract settings change in this slice.
+
+Author clarification (2026-11-26): Raven compiler discrepancies are recorded here for
+[Plan Raven branch bootstrapping](codex://threads/01a18ea9-a19d-7bd2-a706-3ee0552107ad)
+to fix during integration after the metadata migration goal is complete. This includes
+the init-only constructor assignment repro; no integration handoff has occurred yet.
