@@ -20941,3 +20941,26 @@ Follow-up observed in this slice: the compound expression
 unsupported BoundBinaryExpression. Its operator/conversion cause is not yet isolated;
 retain it as an open compiler case. The executable reference test proves aliasing
 through mutation instead. This does not redefine Raven reference-equality semantics.
+
+## Nominal type tokens in extended CLI (2026-11-26)
+
+The matching metadata writer/reader now preserve local nominal `typeof` operands
+with standard TypeDef ldtoken, supported imports with TypeRef, and existing structural
+or constructed operands with TypeSpec. Local open generic definition handles remain
+metadata descriptions, not constructed instances. Raven semantic binding and portable
+emission are unchanged; no new Runtime Contract settings are introduced. The sample
+explicitly supplies the existing unit, nativePrimitives, TypeOf
+contracts and uses source-owned System.Void, System.Int32 and RuntimeTypeHandle.
+
+This is extended CLI persistence, not a new bridge carrier. Imported generic/nested
+tokens remain outside the current import profile. Both execution engines are checked
+with authored handles and Raven unit/class/struct/constructed typeof flows.
+The full source-core attempt advances from System.Void ldtoken to unboxing
+`ReturnType<!!0>` in FunctionReflection.Invoke. Complete class-library execution and
+switching the default format remain open. Evidence: neoCLR
+`docs/validation/cli-nominal-tokens-20261126/README.md`; compiler main b8a16222e,
+with the matching local metadata build. No compiler implementation change in this slice.
+
+Author clarification (2026-11-26): check the Raven porting branch for existing fixes
+before duplicating compiler work. Integration of this migration into the porting
+branch remains deferred until ready; this slice performs no branch integration.

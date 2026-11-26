@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Qualify nominal typeof expressions with neoCLR's extended CLI token
+  persistence, including source-owned unit and local constructed types. Compiler
+  behavior and Runtime Contract configuration remain unchanged.
+
 - 2026-11-26: Admit generic declaration-pattern extraction in the portable planner
   through unbox.any, including implicit narrowing, while retaining capability checks.
   Qualify generic isinst against neoCLR extended VAR/MVAR TypeSpecs; ordinary CLR
