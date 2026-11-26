@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Qualify imported nongeneric class construction through the extended
+  metadata bridge in both engines. Full-core allocation now compiles and passes the
+  interpreter; native constructor-prefix validation remains a separate runtime gap.
+
 - 2026-11-26: Record dependent-library integration probes: final/virtual Dispose is
   rejected while nonvirtual Cancel compiles; allocation separately exposes a neoCLR
   constructor persistence gap. Compiler changes remain deferred to integration.

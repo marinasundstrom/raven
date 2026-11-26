@@ -21383,3 +21383,15 @@ correct CLI flags and defer compiler fixes to the agreed integration handoff.
 A separate allocation probe reaches the nongeneric imported constructor writer gate;
 that is the next bounded metadata slice. No compiler source or Runtime Contract changes.
 Evidence: neoCLR docs/validation/cli-dependent-audit-20261126/README.md.
+
+## Imported nongeneric constructors (2026-11-26)
+
+Imported reference-class constructors now persist through standard TypeRef-owned
+MemberRefs and newobj. Both readers require instance/void signatures; scoped linking
+retains provider identity. Authored and Raven Counter(42) consumers pass both engines,
+with malformed constructor rejection and preserved generic-constructor regressions.
+No compiler source or Runtime Contract changes. Full-core CancellationTokenSource
+allocation now compiles and passes the interpreter, but native compilation rejects
+its local-initialization prefix before the base call. That is a separate next slice;
+full-library/default-format gates remain open. Evidence: neoCLR
+docs/validation/cli-imported-constructors-20261126/README.md.
