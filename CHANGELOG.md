@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Qualify ordinary and generic imported struct field reads against extended
+  neoCLR providers in both engines. Metadata bridge admission changes only; compiler
+  source and Runtime Contracts are unchanged.
+
 - 2026-11-26: Qualify imported generic instance and nongeneric static field access in
   extended neoCLR output, with provider contract validation and both-engine execution.
   Rebuild the metadata bridge; Raven source and Runtime Contracts are unchanged.

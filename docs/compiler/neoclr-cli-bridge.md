@@ -21361,3 +21361,14 @@ Extended value-owner imports, field-address authoring and broader imported dispa
 remain gaps. Complete dependent-library/default-format qualification is still open.
 
 Qualification: neoCLR docs/validation/cli-imported-fields-20261126/README.md; sample: neoCLR samples/metadata-forwarding/imported-fields/Consumer.rvn.
+
+## Imported value-type field reads (2026-11-26)
+
+The public metadata field importer now admits extended CLI value-type snapshots,
+including generic struct fields bound through MakeConstructedReference. The existing
+MemberRef writer/readers and engine lowering preserve the same direct/addressed read
+contract as native snapshots. Authored and Raven consumers read nonzero fields in both
+engines; uninitialized addressed reads and external value-field stores remain rejected.
+No compiler source, Runtime Contract or instruction change. This closes value-owner
+read admission, not the existing external mutation gap or full-library/default-format
+qualification. Evidence: neoCLR docs/validation/cli-imported-value-fields-20261126/README.md.
