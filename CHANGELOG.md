@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Diagnose extended-core interface-property import: CLI final flags are preserved,
+  but Raven currently drops finality in its symbol projection. Record Count/Capacity
+  controls for integration handoff; no compiler or runtime semantics change.
+
 - 2026-11-26: Qualify extended-core generic type-constraint inspection after the metadata
   reader's empty-bound fix. System.Data reaches an imported property projection/emission
   gap; record native/extended-core controls without changing compiler source.

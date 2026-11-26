@@ -21298,3 +21298,13 @@ An isolated probe fails with extended core input in both output formats; the nat
 control advances to an imported generic field encoding limitation. The next investigation
 is metadata import/projection, not an assumed language change. Dependent-library and
 default-format gates remain open.
+
+### Extended interface-property import diagnosis (2026-11-26)
+
+ArrayList<T>.Count retains its getter association and CLI virtual/final/newslot flags.
+Raven imports virtual but currently reports IsFinal=false, so its portable property
+call gate rejects Count. Nonvirtual Capacity passes lowering and reaches the separate
+extended nominal-signature import limit. Preserve the valid CLI flags; defer the
+compiler symbol discrepancy to the requested integration handoff. No Runtime Contract,
+compiler source, language behavior or default-format change is made. Evidence and
+reproducers: neoCLR docs/validation/cli-property-import-20261126/README.md.
