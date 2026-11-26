@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Support extended imported generic class/struct signatures using standard CLI
+  GENERICINST and scoped TypeRefs. Validate provider arity/category and qualify
+  authored/Raven nullable reference forwarding in both engines; member/storage
+  migration and compiler finality projection remain open.
+
 - 2026-11-26: Diagnose extended-core interface-property import: CLI final flags are preserved,
   but Raven currently drops finality in its symbol projection. Record Count/Capacity
   controls for integration handoff; no compiler or runtime semantics change.

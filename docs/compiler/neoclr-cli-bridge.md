@@ -21308,3 +21308,13 @@ extended nominal-signature import limit. Preserve the valid CLI flags; defer the
 compiler symbol discrepancy to the requested integration handoff. No Runtime Contract,
 compiler source, language behavior or default-format change is made. Evidence and
 reproducers: neoCLR docs/validation/cli-property-import-20261126/README.md.
+
+### Imported generic signature persistence (2026-11-26)
+
+Extended output now writes standard GENERICINST signatures with AssemblyRef-scoped
+TypeRefs for imported generic classes/structs. Both readers validate arity/category;
+runtime resolution uses exact provider identity. Authored and Raven nullable Box<int>
+forwarding execute in both engines. No compiler source, Runtime Contract or source
+semantics change. Generic member/storage and nested-import support remain gaps;
+interface-accessor finality remains deferred to compiler integration. Evidence:
+neoCLR docs/validation/cli-imported-generics-20261126/README.md.
