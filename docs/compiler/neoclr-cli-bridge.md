@@ -21205,3 +21205,15 @@ existing full source globs. This proves the compiler/writer/readback gate, not f
 runtime loading, verification, execution, dependent class-library builds or default-format
 readiness. Those remain the next migration gates. Compiler source and Runtime Contract
 settings are unchanged; compiler discrepancies remain for the eventual integration handoff.
+
+
+## Extended overload identity (2026-11-26)
+
+The neoCLR extended reader now includes generic arity and instance shape in method
+identity, matching the VM. CreateInstance and CreateInstance<T> in full System.Runtime
+previously collided despite distinct generic arity. Return type alone still does not
+distinguish overloads. No persistence encoding, compiler source, target mapping or
+Runtime Contract setting changes. Authored and Raven Pick()/Pick<T>() calls pass both
+engines; authored CLR execution and snapshot checks pass, and a true duplicate remains
+rejected. Full-core decoding next rejects Self owner validation; full-library runtime
+qualification, dependent libraries and the default-format switch remain open.

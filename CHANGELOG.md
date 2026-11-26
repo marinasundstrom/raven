@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Qualify same-parameter generic/non-generic overload calls with neoCLR's
+  corrected extended reader in both engines. Compiler source and semantics are unchanged;
+  full-core decoding now advances to Self owner validation.
+
 - 2026-11-26: Qualify method-scoped structural callback invocation with matching neoCLR
   readers. Full System.Runtime source emission now succeeds in extended CLI; compiler
   source is unchanged and full-core runtime/default-format qualification remains open.
