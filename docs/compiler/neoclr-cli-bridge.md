@@ -20916,3 +20916,28 @@ Runtime Contract configuration or default-format changes. Unmodified CLR does no
 understand the tuple TypeSpec. Named/nested Raven values are the executable consumer;
 see neoCLR docs/validation/cli-tuple-construction-20261126/README.md for validation.
 This does not qualify tuple updates/addresses or complete class-library execution.
+
+## Generic type tests in extended CLI (2026-11-26)
+
+The matching metadata writer/reader persist generic isinst with ordinary VAR/MVAR
+TypeSpecs, validating owner/method parameter scope. The existing runtime specializes
+the test; matching value boxes and reference objects retain identity. No additional
+constraint, extension flag or Runtime Contract configuration is needed. Generic
+castclass is not newly admitted; existing unbox.any handles generic extraction.
+
+The portable planner now handles generic declaration-pattern extraction using
+unbox.any for both value and reference substitutions, including compiler-introduced
+flow narrowing. This general emission fix is not a new neoCLR-only language rule.
+Focused planner/CLR tests cover implicit narrowing, explicit discard and explicit
+binding; Raven consumers cover method/owner parameters and extraction in both engines.
+The bootstrap sample uses the CLI core reference and RavenObjectRoot2 binding;
+its nullable-annotation assembly scope is supplied explicitly by the test harness.
+See neoCLR docs/validation/cli-generic-isinst-20261126/README.md. Full-core emission
+advances to a System.Void type token; full runtime/default-format qualification
+remains open. No temporary carrier or alternative persisted signature is introduced.
+
+Follow-up observed in this slice: the compound expression
+`Matches<Payload>(original) && Extract<Payload>(original) == original` rejects as
+unsupported BoundBinaryExpression. Its operator/conversion cause is not yet isolated;
+retain it as an open compiler case. The executable reference test proves aliasing
+through mutation instead. This does not redefine Raven reference-equality semantics.

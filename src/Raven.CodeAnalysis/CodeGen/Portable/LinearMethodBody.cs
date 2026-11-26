@@ -472,7 +472,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                 return PatternDesignator(referencePattern.Designator, referencePattern.DeclaredType, syntax);
             }
             if (pattern is BoundDeclarationPattern { Designator: BoundSingleVariableDesignator } valuePattern &&
-                UsesReferenceStorage(input) && valuePattern.DeclaredType.IsValueType &&
+                UsesReferenceStorage(input) && (valuePattern.DeclaredType.IsValueType || valuePattern.DeclaredType is ITypeParameterSymbol) &&
                 capabilities?.Allows(LinearInstructionKind.TypeTest) == true && capabilities.Allows(LinearInstructionKind.UnboxAny) &&
                 TryType(input, false, out var boxedInputType) && capabilities.Allows(boxedInputType) &&
                 TryType(valuePattern.DeclaredType, false, out var unboxedPatternType) && capabilities.Allows(unboxedPatternType))

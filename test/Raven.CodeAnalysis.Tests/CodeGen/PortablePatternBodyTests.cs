@@ -8,6 +8,38 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public class PortablePatternBodyTests
 {
     [Theory]
+    [InlineData("")]
+    [InlineData(" _")]
+    [InlineData(" matched")]
+    public void GenericTypePatternPreservesClrBehavior(string designator)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            public static class Consumer {
+                public static func Matches<T>(value: object?) -> bool => value is T{{designator}}
+            }
+            """);
+        var compilation = Compilation.Create("GenericPattern" + Guid.NewGuid().ToString("N"), [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
+        var symbol = (IMethodSymbol)compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax)!;
+        var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>(),
+            Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(),
+            allowsRootClassLocals: true, allowsRootClassSignatures: true, allowsGenericMethods: true, allowsExternalReferenceSignatures: true,
+            allowsManagedReferences: true, allowsCasePatterns: true);
+        Assert.True(SourceCallablePlan.TryCreate(symbol, out var plan, capabilities));
+        Assert.True(plan!.TryLowerBody(compilation, _ => false, out _, out var failure, capabilities), failure?.Detail);
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.True(emitted.Success, string.Join("\n", emitted.Diagnostics));
+        var method = Assembly.Load(image.ToArray()).GetType("Consumer")!.GetMethod("Matches")!;
+        Assert.Equal(true, method.MakeGenericMethod(typeof(int)).Invoke(null, [42]));
+        Assert.Equal(false, method.MakeGenericMethod(typeof(bool)).Invoke(null, [42]));
+        Assert.Equal(true, method.MakeGenericMethod(typeof(object)).Invoke(null, [new object()]));
+        Assert.Equal(false, method.MakeGenericMethod(typeof(object)).Invoke(null, [null]));
+    }
+
+    [Theory]
     [InlineData("Response { Value: let value } => value")]
     [InlineData("Response { Value: 42 } => 42")]
     public void NativeUnionPropertyPatternExtractsValueReceiver(string arm)
