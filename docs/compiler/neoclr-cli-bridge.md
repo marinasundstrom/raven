@@ -21372,3 +21372,14 @@ engines; uninitialized addressed reads and external value-field stores remain re
 No compiler source, Runtime Contract or instruction change. This closes value-owner
 read admission, not the existing external mutation gap or full-library/default-format
 qualification. Evidence: neoCLR docs/validation/cli-imported-value-fields-20261126/README.md.
+
+## Dependent-library checkpoint (2026-11-26)
+
+Fresh full System.Data/System.Networking builds against the qualified extended core
+still stop in Raven lowering. Count retains its known projection issue; an isolated
+CancellationTokenSource.Dispose call exposes final/virtual method projection and
+symbol-only callable eligibility, while Cancel on the same owner compiles. Preserve
+correct CLI flags and defer compiler fixes to the agreed integration handoff.
+A separate allocation probe reaches the nongeneric imported constructor writer gate;
+that is the next bounded metadata slice. No compiler source or Runtime Contract changes.
+Evidence: neoCLR docs/validation/cli-dependent-audit-20261126/README.md.

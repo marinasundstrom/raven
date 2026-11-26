@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Record dependent-library integration probes: final/virtual Dispose is
+  rejected while nonvirtual Cancel compiles; allocation separately exposes a neoCLR
+  constructor persistence gap. Compiler changes remain deferred to integration.
+
 - 2026-11-26: Qualify ordinary and generic imported struct field reads against extended
   neoCLR providers in both engines. Metadata bridge admission changes only; compiler
   source and Runtime Contracts are unchanged.
