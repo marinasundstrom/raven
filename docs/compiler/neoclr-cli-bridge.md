@@ -21695,3 +21695,16 @@ the sample uses semantic TypeInfo APIs. No runtime or compiler implementation, R
 Contract configuration, new opcode or default format changed. Authored tests use the
 selected minimal core with explicit primitive identities; Raven execution uses full core.
 Evidence: neoCLR `docs/validation/cli-imported-constructed-tokens-20261127/README.md`.
+
+## Implementation-library re-audit (2026-11-27)
+
+After generic import and constructed-token qualification, full Configuration, DI,
+Logging and Options source sets still fail before metadata writing. Count member access,
+NullLogger.BeginScope<TState> and HashMap.Find admission remain compiler discrepancies;
+Logging's first reported failure is now FileLoggerProvider.rvn:205. Current IsFinal and
+method-arity predicates are recorded without changing compiler source or CLI flags.
+
+A separate public metadata probe confirms imported constructed value isinst is still
+rejected by the extended writer; that is the next bounded metadata slice. No Runtime
+Contract or format-default change. Full-library/default-format gates remain open.
+Evidence: neoCLR `docs/validation/cli-implementation-audit-20261127/README.md`.
