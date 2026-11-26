@@ -21527,3 +21527,16 @@ indexer parameter attributes; DI still reaches RuntimeTypeHandle declaration adm
 and Logging still reaches generic virtual-call persistence. Full-library execution,
 default output selection and final integration handoff remain open. See
 [validation and limits](../../../neoclr/docs/validation/cli-imported-nested-20261126/README.md).
+
+## Explicit parameter-array indexer markers (2026-11-26)
+
+The extended writer now accepts Raven's explicit selected-core
+System.ParamArrayAttribute on a final vector parameter, including indexer getters.
+It emits the same standard Param/CustomAttribute metadata as SetParameterArray,
+without duplicate markers when both views are present. Core identity, empty payload,
+and final vector shape are checked. No Runtime Contract configuration, compiler
+source, calling convention, argument expansion, or default output selection changes.
+Other parameter attributes remain outside this bounded profile. The tested sample is
+neoCLR `samples/metadata-forwarding/parameter-array-indexer/Consumer.rvn`; evidence
+is recorded in neoCLR `docs/validation/cli-indexer-attributes-20261126/README.md`.
+This uses the existing CLI representation and needs no new native extension.
