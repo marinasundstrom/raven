@@ -21540,3 +21540,17 @@ Other parameter attributes remain outside this bounded profile. The tested sampl
 neoCLR `samples/metadata-forwarding/parameter-array-indexer/Consumer.rvn`; evidence
 is recorded in neoCLR `docs/validation/cli-indexer-attributes-20261126/README.md`.
 This uses the existing CLI representation and needs no new native extension.
+
+## Imported RuntimeTypeHandle signatures (2026-11-26)
+
+PrimitiveType.RuntimeTypeHandle now persists as VALUETYPE with a selected-core TypeRef
+when no local primitive declaration exists. The runtime resolves intrinsic handle
+storage from the explicit provider's validated 0x83 binding; a matching name is not
+sufficient. Existing handle identity and non-address semantics remain unchanged.
+The authored cross-assembly forwarder and Raven typeof(int) sample pass both engines,
+with the Raven executable using the full production extended System.Runtime.
+Localization abstractions now emit; DI reaches another parameter-attribute admission
+gap. These are emission checkpoints, not full-library execution qualification.
+No compiler source, Runtime Contract configuration, default output selection or new
+extension format is introduced. Evidence: neoCLR
+`docs/validation/cli-imported-handles-20261126/README.md`.
