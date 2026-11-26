@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Record imported interface relationship/cast persistence and Raven
+  consumer execution in both neoCLR engines. Neo.Options.Abstractions now emits;
+  generic imported relationships/casts and nested imports remain migration gaps.
+  Compiler source and Runtime Contract configuration are unchanged.
+
 - 2026-11-26: Record full foundation-library emission blockers: imported interface
   relationships and nested core Some<T> signatures. Compiler source and Runtime
   Contracts remain unchanged; these are persistence gaps, not language restrictions.

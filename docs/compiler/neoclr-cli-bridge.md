@@ -21482,3 +21482,18 @@ or semantic contract changes. Imported InterfaceImpl persistence/readback is the
 bounded task; nested imports remain separately tracked. Count/Dispose compiler cases
 keep their integration ownership, and full-library/default-format gates stay open.
 Evidence: neoCLR docs/validation/cli-foundation-libraries-20261126/README.md.
+
+## Imported interface relationships (2026-11-26)
+
+Extended CLI now persists nongeneric imported interface inheritance/implementation
+with ordinary InterfaceImpl/TypeRef rows and imported reference casts with
+castclass/isinst. Raven's typed imported-interface locals use these existing
+contracts. No compiler source, Runtime Contract configuration, source semantics or
+default output selection changes. The metadata writer/reader and neoCLR loader
+own this persistence fix; generic imported relationships/casts and nested nominal
+imports remain migration gaps, not permanent language restrictions.
+
+The complete Neo.Options.Abstractions source now emits. Configuration reaches a
+generic imported cast; DI and Logging reach generic imported interface relationships;
+Localization still reaches nested Optional.Some<T>. This is an emission checkpoint,
+not full-library runtime qualification. See [validation and limits](../../../neoclr/docs/validation/cli-imported-interface-edges-20261126/README.md).
