@@ -260,3 +260,12 @@ recognized; the leading `let` / `val` / `var` binding keyword is required.
 * [Fundamental patterns](fundamental-patterns.md)
 * [Sequence and property patterns](sequence-and-property-patterns.md)
 * [Deconstruction, member, and union patterns](deconstruction-and-union-patterns.md)
+
+### Type-pattern capture boundaries (2026-11-26)
+
+An optional capture after a type or function-type pattern must start on the same
+line as that type. A newline ends that capture position, preserving modifiers on
+the following declaration. For example, an expression-bodied method ending in
+`value is string` must not consume `public` from the next method declaration.
+Same-line captures continue to work. This shared parser correction is validated
+independently of runtime target and is reused from porting commit 5f65533a5.

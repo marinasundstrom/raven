@@ -4,6 +4,11 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Preserve declaration modifiers after a newline-terminated type pattern;
+  reuse the focused parser fix and tests from porting commit 5f65533a5 without merging
+  the branch. Qualify source-owned String casts/type tests with the matching neoCLR
+  TypeDef operand fix. Source-core nullable-attribute persistence remains open.
+
 - 2026-11-26: Qualify source-core class/struct/enum consumers with implicit owned
   foundation TypeDefs in neoCLR extended metadata. Compiler source and Runtime
   Contract configuration remain unchanged; full-core qualification remains open.

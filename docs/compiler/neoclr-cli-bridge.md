@@ -21060,3 +21060,24 @@ constructor behavior and Raven semantics do not change. Authored tests inspect t
 base tokens and absence of AssemblyRefs; authored and Raven source-core consumers
 exercise struct construction/reading and enum conversion in both engines. Full-core
 emission advances to the separate source-owned String operand/reference gap.
+
+## Source-owned String cast operands (2026-11-26)
+
+String castclass/isinst operands now use the same exact-identity core token selection
+as owned ancestry: a local TypeDef when the output owns its core, otherwise the existing
+TypeRef. No String storage, reference identity, null, failure or Raven semantics change.
+The existing reader accepts the local intrinsic String binding without modification.
+Authored and Raven source-core fixtures cover successful casts/tests, null casts,
+failed tests and terminal InvalidCast on an incompatible reference.
+
+Nullable-annotated source-core signatures exposed a separate self-reference path
+through NullableAttribute emission; this remains an open persistence gap. The cast
+fixture uses a default-valued object local to exercise runtime null behavior without
+annotation metadata. Full-core emission now reaches another owned Object reference
+request; full-library and default-format qualification remain incomplete.
+
+The Raven fixture also exposed the shared parser consuming the next declaration's
+`public` modifier as a type-pattern capture, making RootValue internal. Main now
+reuses the two newline-boundary checks and three tests from porting commit
+5f65533a5f332c4fcab3253d25d8e57fbf5c0042. No branch merge was performed. This is a
+general syntax-boundary correction, not neoCLR-specific visibility semantics.
