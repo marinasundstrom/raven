@@ -21681,3 +21681,17 @@ Runtime Contract configuration, new opcode or output-default change. Compile tes
 full core, executable fixtures the selected minimal core; full-library qualification
 remains open. Evidence: neoCLR
 `docs/validation/cli-generic-value-receivers-20261127/README.md`.
+
+## Imported constructed ldtoken (2026-11-27)
+
+LoadTypeToken now emits standard GENERICINST TypeSpec for imported constructed types.
+Authored class/value tokens and generic forwarding preserve provider definition identity
+and argument identity; malformed TypeSpec tokens reject. The full-core Raven typeof
+consumer checks equality, generic arguments and value classification and returns42 in
+both engines. Native retains the existing DAM2004 reflection-retention warning.
+
+DisplayName remains a declaration display name rather than a unique constructed identity;
+the sample uses semantic TypeInfo APIs. No runtime or compiler implementation, Runtime
+Contract configuration, new opcode or default format changed. Authored tests use the
+selected minimal core with explicit primitive identities; Raven execution uses full core.
+Evidence: neoCLR `docs/validation/cli-imported-constructed-tokens-20261127/README.md`.
