@@ -21217,3 +21217,15 @@ Runtime Contract setting changes. Authored and Raven Pick()/Pick<T>() calls pass
 engines; authored CLR execution and snapshot checks pass, and a true duplicate remains
 rejected. Full-core decoding next rejects Self owner validation; full-library runtime
 qualification, dependent libraries and the default-format switch remain open.
+
+
+## Interface Self property decoding (2026-11-26)
+
+The Rust extended reader now retains Self in interface property result and index
+signatures before checking owner, generic scope and accessor consistency. The writer
+and C# reader already support this existing contract. Authored/Raven fixtures preserve
+the property signature and execute the concrete accessor; a concrete-owner Self
+property is rejected. Raven requires the sample's existing bootstrap ownership/Self
+Runtime Contract mapping and matching assembly name. No compiler source or encoding
+change. Full-core decoding advances to constructed method definition/signature matching;
+full-library runtime and default-format qualification remain open.

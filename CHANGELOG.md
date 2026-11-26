@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Qualify interface Self property emission against the corrected neoCLR
+  runtime reader. Existing Runtime Contract mapping and Raven semantics are unchanged;
+  full-core decoding progresses to constructed member matching.
+
 - 2026-11-26: Qualify same-parameter generic/non-generic overload calls with neoCLR's
   corrected extended reader in both engines. Compiler source and semantics are unchanged;
   full-core decoding now advances to Self owner validation.
