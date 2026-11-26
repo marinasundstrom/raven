@@ -21621,3 +21621,19 @@ reject. No compiler source, Runtime Contract setting, opcode or default output c
 Generic methods on constructed owners and imported classes remain open. Raven compilation
 uses full core; executable fixture tests use the selected minimal core. Evidence:
 neoCLR `docs/validation/cli-imported-generic-interface-20261127/README.md`.
+
+## Imported generic class methods (2026-11-27)
+
+Generic methods on imported nongeneric reference classes now persist via standard
+TypeRef-owned MemberRef/MethodSpec. Static, direct nonvirtual, null-checking instance
+and final virtual calls are covered by authored execution in both engines. Raven's
+generic instance forwarder also passes both engines. Existing interface/global cases
+remain green. Explicit provider ownership and substituted signature checks remain;
+constructed generic owners and value receivers are separate migration gaps.
+
+This uses ordinary CLI signatures and instructions, with no new extension or opcode.
+No compiler source, Runtime Contract configuration or output defaults changed. Compile
+qualification uses full core, while executable fixtures use the selected minimal core.
+The previously recorded compiler finality/call-admission discrepancy is not fixed by
+metadata admission. Evidence: neoCLR
+`docs/validation/cli-imported-generic-class-20261127/README.md`.
