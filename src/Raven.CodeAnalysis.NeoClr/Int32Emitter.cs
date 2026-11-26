@@ -1867,16 +1867,16 @@ internal static class Int32Emitter
         SourceCallablePlan GetPlan(IMethodSymbol method)
         {
             // Explicit method mappings are native metadata, independent of class virtual slots.
-            // Keep admission bounded to ordinary instance methods on nongeneric classes.
+            // Keep admission bounded to ordinary instance methods; the owner may be generic.
             if (!method.ExplicitInterfaceImplementations.IsDefaultOrEmpty &&
                 method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is MethodDeclarationSyntax { ExplicitInterfaceSpecifier: not null })
             {
                 if (method.IsStatic || method.IsAbstract || method.Arity != 0 ||
                     method.DeclaredAccessibility != Accessibility.Private ||
-                    method.ContainingType is not { TypeKind: TypeKind.Class, Arity: 0 } ||
+                    method.ContainingType is not { TypeKind: TypeKind.Class } ||
                     method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not MethodDeclarationSyntax declaration ||
                     !CallableSignature.TryCreate(method, out var explicitSignature, bodyCapabilities))
-                    throw Unsupported("explicit instance interface method on a nongeneric class");
+                    throw Unsupported("explicit instance interface method on a class");
                 var explicitBody = (SyntaxNode?)declaration.Body ?? declaration.ExpressionBody;
                 if (explicitBody is null) throw Unsupported("explicit interface method body");
                 var explicitPlan = new SourceCallablePlan(method, declaration, explicitBody, method.ContainingType,

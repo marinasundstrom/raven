@@ -4,6 +4,12 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-26: Distinguish explicit properties by qualified metadata name, preserve
+  constructed interface identity in CLR override matching, and include generic
+  arguments in private explicit member names. Reuse the porting branch's duplicate
+  property fix without merging it. Admit generic class owners for neoCLR explicit
+  instance methods with matching extended MethodImpl support; contracts are unchanged.
+
 - 2026-11-26: Admit ReturnType<T> locals and conversions to/from object in the portable
   planner under existing function-projection and boxing capabilities. Validate
   neoCLR projected boxing with the matching extended metadata implementation.

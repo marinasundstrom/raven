@@ -20983,3 +20983,25 @@ reference to supply neoCLR contracts; the ordinary .NET target remains unchanged
 Evidence: neoCLR `docs/validation/cli-projected-boxing-20261126/README.md`. Full source-core
 emission advances to generic-interface MethodImpl persistence. Complete source-core
 execution and the default-format switch remain unqualified.
+
+## Constructed explicit interface qualification (2026-11-26)
+
+Extended CLI now persists local generic-interface MethodImpl declarations with
+MemberRef owners encoded as TypeSpecs. Runtime Contract settings and default output
+selection are unchanged. The native emitter admits generic class owners for explicit
+instance methods; method-level generic/static contracts remain unsupported here.
+The host metadata writer and both readers own encoding/validation; existing runtime
+specialization and dispatch execute it without a new bridge representation.
+
+Two general compiler fixes are also required: qualified metadata names distinguish
+ordinary/explicit properties, and override matching preserves the constructed owner,
+not just OriginalDefinition. Private explicit generic member names now include type
+arguments, an observable metadata-name change for reflection consumers. The duplicate
+property fix was already present on the porting branch (6f0bfd7f1); it was adapted to
+main's IPropertySymbol API without merging that branch. Constructed naming/dispatch
+needed additional fixes on main. Raven sample entries run in both neoCLR engines;
+12 focused compiler tests include CLR executable dispatch returning 42.
+
+Imported/generic-method mappings and full source-core/default-format qualification
+remain open. Nullable-reference attributes, structural semantics and target ownership
+are unchanged.
