@@ -21759,3 +21759,13 @@ method-level duplicates. Preserve correct metadata and retention validation; the
 unqualified-targeting compiler discrepancy is deferred to the agreed Raven integration
 handoff, with no compiler source changes in this slice. Reproduce by removing
 `property:` from this sample and comparing emitted attribute targets/native execution.
+
+## Generic-parameter attributes (2026-11-27)
+
+Type and method generic-parameter annotations now persist through standard GenericParam
+and CustomAttribute rows; the extended writer previously omitted them. C# collections
+remain immutable and runtime token ownership distinguishes type/method parameters with
+the same ordinal. Authored and full-core Raven retention consumers pass both engines.
+No compiler source, Runtime Contract or output-default change. Broader attribute payloads,
+literal-field attributes and full-library/default-format gates remain open.
+Evidence: neoCLR `docs/validation/cli-generic-parameter-attributes-20261127/README.md`.
