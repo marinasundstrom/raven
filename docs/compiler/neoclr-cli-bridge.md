@@ -21727,3 +21727,13 @@ arguments use existing dependency validation. Authored and full-core Raven retur
 retention consumers pass both engines; no compiler source or Runtime Contract change.
 Field/property/generic-parameter attributes and broader payloads remain migration gaps.
 Full-library/default-format gates remain open.
+
+## Ordinary field attributes (2026-11-27)
+
+Existing instance/static field attributes now persist in standard Field/CustomAttribute
+rows, with immutable C# projections and exact runtime field-token ownership. Authored
+and full-core Raven retention consumers pass both engines. No compiler source, Runtime
+Contract or format-default change. Enum/literal-field attributes remain unsupported;
+reject enum-member annotations rather than silently dropping them. Property/generic-
+parameter attributes, broader payloads and full-library/default-format gates remain open.
+Evidence: neoCLR `docs/validation/cli-field-attributes-20261127/README.md`.
