@@ -22971,3 +22971,15 @@ gap for compiler integration, not a new language restriction. Intersections/stru
 bounds retain the closed-reference profile. Broader native persistence replaces the
 remaining temporary bridge limitations as qualified; full-library/default-format gates
 remain open. Evidence: neoCLR commit `345f026fb`, `docs/validation/cli-open-nominal-unions-20261127/README.md`.
+
+## Authored union import correction (2026-11-27)
+
+The preceding generic namespace-function import diagnostic originated in neoCLR's
+`CreateFunctionReference` signature admission, not Raven compiler admission. The
+metadata facade now recursively accepts union alternatives, matching authored method
+references while retaining ownership and scope checks. The unchanged generic importing
+Raven sample qualifies Native and ExtendedCli using existing union TypeSpecs and
+CLI generic-call mappings. Compiler source, Runtime Contracts, output defaults and
+runtime semantics are unchanged. This removes the previously recorded temporary
+facade restriction; full-library/default-format gates remain open. Evidence: neoCLR commit `9dea63b6f`,
+`docs/validation/cli-authored-union-imports-20261127/README.md`.
