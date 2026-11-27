@@ -23017,3 +23017,14 @@ source behavior, Runtime Contracts and defaults remain unchanged. The consumer r
 an imported public field and indexes its nested arrays; field visibility is intentional
 for this test. Evidence: neoCLR commit `d6e737703`,
 `docs/validation/cli-jagged-field-imports-20261127/README.md`. Full-platform gates remain open.
+
+## Nested nominal function references (2026-11-27)
+
+neoCLR's authored free-function reference API now accepts nested nominal signatures,
+matching method references. Existing TypeRef declaring scopes and GENERICINST/MethodSpec
+retain nested identity and arguments. The local/importing nested-struct sample returns
+42 after generic forwarding. The nested generic class source probe still fails Raven
+class-declaration admission; host metadata tests for that category are not source-form
+qualification. Compiler source, Runtime Contracts, defaults and runtime semantics remain
+unchanged. Evidence: neoCLR commit `ef4a8ed89`, `docs/validation/cli-nested-function-imports-20261127/README.md`.
+Full-library/default-format gates remain open.
