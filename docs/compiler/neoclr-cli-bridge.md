@@ -22650,3 +22650,32 @@ class requirement. Compiler source, Runtime Contracts and output defaults are un
 Full-library/default-format/handoff gates remain open.
 
 Evidence: neoCLR `docs/validation/cli-multiple-constraints-20261127/README.md`.
+
+## Structural method bounds (2026-11-27)
+
+Closed local nongeneric reference union/intersection method bounds now persist as
+GenericParamConstraint -> TypeSpec, with existing 0x51/0x52 signatures and #Nex feature
+bits. This keeps the ECMA-335 table/owner structure and neoCLR's structural constraint
+identity: conjunctions are not flattened into unrelated nominal rows. .NET does not
+interpret these extension signatures; the benefit is preserving existing neoCLR bounds,
+with the cost of requiring an extended reader. Ordinary nominal constraints retain CLI
+semantics. No new opcode or runtime value representation is introduced.
+
+The writer and C# reader now admit these closed local reference composition operands;
+the Rust reader resolves constraint TypeSpecs after signature decoding. Both reject
+nil/invalid targets and special-category combinations. All intersection constituents
+must be satisfied; any union alternative suffices. The native specialization gate now
+uses the existing runtime constraint validator for closed structural bounds, closing a
+JIT admission gap found by the direct Raven probe. Symbolic arguments still reject.
+
+Raven's existing emitter needs no source change: its source conjunction and union
+bounds already call AddExperimentalStructuralConstraint. Matching metadata DLL/PDB
+must be deployed beside rvnc. Runtime Contract ownership/configuration, nullable
+annotations and output defaults are unchanged. This is a bounded persistence profile:
+imported/constructed/mixed nested structural constraints, full implementation-library
+compilation, default-format cleanup and integration handoff remain open. Temporary
+carrier bridges elsewhere are unchanged; this mapping is native extended persistence.
+
+Evidence: neoCLR docs/validation/cli-structural-constraints-20261127; samples/metadata-forwarding/structural-constraints.
+
+Qualified neoCLR implementation: `05d35f91f`; static-helper test expectation correction: `9b262b423`.

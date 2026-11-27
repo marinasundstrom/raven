@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Document extended CLI persistence of existing closed local reference union/intersection method constraints and both-engine qualification with the matching neoCLR metadata bridge. No compiler source, Runtime Contract or format-default change; imported/constructed structural constraints remain unqualified.
+
 - 2026-11-27: Qualify importing and calling an extended CLI method with class/interface bounds in both neoCLR engines. Retain the source-conjunction structural constraint rejection separately; compiler source, Runtime Contracts and defaults unchanged.
 
 - 2026-11-27: Qualify imported class/interface method bounds through extended CLI using a two-assembly Raven consumer in both engines. Document standard TypeRef constraint persistence and provider validation; compiler source, Runtime Contracts and defaults unchanged.
