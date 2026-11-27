@@ -22803,3 +22803,29 @@ core remain required for these probes. Broader bounds and full-platform/default-
 handoff gates remain open. Evidence and reusable runner: neoCLR
 `docs/validation/cli-composition-casts-20261127`; working Raven sample:
 `samples/metadata-forwarding/composition-casts/StructuralWiden.rvn` in neoCLR.
+
+## Object-to-function cast persistence (2026-11-27)
+
+neoCLR's extended writer and reader now retain existing structural function targets
+for ordinary `castclass` and `isinst` operands. The function remains a TypeSpec;
+no nominal delegate carrier or new instruction is introduced. Existing exact
+signature matching, invocation, null preservation and terminal InvalidCast remain
+runtime contracts. Canonical function null comparisons retain ReferenceIsNull when
+lowered to runtime instructions. General callable identity codegen remains a separate
+qualification, after the full-core probe exposed ReferenceEqual's callable guard.
+
+A Raven consumer stores `Answer` in an Object local, pattern-binds it back to
+`() -> int`, and invokes the recovered callback. Before the change, Native output
+returned 42 in both engines but ExtendedCli rejected `reference.test` with NEOMETA003.
+After the change the same source runs on .NET and both neoCLR engines. API-authored
+controls also exercise casts/tests, mismatched signatures, nulls and terminal failure
+in both formats and both engines with their explicit core dependencies.
+
+No Raven compiler source, semantic model, Runtime Contract configuration or format
+default changes. The project still selects ExtendedCli and the existing ownership
+Runtime Contract/full core. Functions inside union signatures and broader callable
+profiles are separate unqualified paths; full-platform/default-format/handoff gates
+remain open. Evidence: neoCLR `docs/validation/cli-function-casts-20261127`;
+working source: `samples/metadata-forwarding/function-casts/Consumer.rvn` in neoCLR.
+
+Qualified neoCLR persistence implementation: `b8d572fbf`.
