@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Document extended CLI imported nongeneric inheritance support and direct Raven base-constructor/storage/override qualification in both engines. Compiler source, Runtime Contracts and output defaults remain unchanged.
+
 - 2026-11-27: Record the external class-base persistence gap: identical Raven inheritance code passes Native execution in both engines but ExtendedCli writer admission rejects it. Compiler behavior and output defaults remain unchanged.
 
 - 2026-11-27: Qualify a direct neoCLR full-core array consumer with initialized allocation, bound callbacks and iterator execution in both engines; compiler source and output defaults unchanged.

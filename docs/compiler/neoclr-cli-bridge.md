@@ -22257,3 +22257,20 @@ virtual behavior; constructed inheritance remains tracked follow-up. No semantic
 Runtime Contract, compiler source or default-format change is made by this audit.
 
 See [evidence](../../../neoclr/docs/validation/cli-external-base-audit-20261127/README.md).
+
+## Imported nongeneric class bases (2026-11-27)
+
+Extended CLI now persists existing nongeneric external class-base contracts through
+ordinary TypeDef.Extends/TypeRef/AssemblyRef identity. C# inspection preserves the
+scoped base; runtime dependency loading checks exact provider declarations and
+retains inherited field prefixes without copying fields into the derived definition.
+Missing, sealed, interface and value bases reject. Existing constructor chaining,
+object/value ancestry and virtual dispatch semantics remain unchanged.
+
+.NET controls, transitive provider storage and override fixtures, and a direct
+full-core Raven two-assembly inheritance consumer qualify both engines. Constructed
+external ancestry and imported abstract-class method combinations remain migration
+gaps. No compiler source, Runtime Contract or format-default change; full-library and
+handoff gates stay open.
+
+See [evidence](../../../neoclr/docs/validation/cli-external-bases-20261127/README.md).
