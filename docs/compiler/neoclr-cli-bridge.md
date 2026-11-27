@@ -22852,3 +22852,36 @@ Evidence and reproducible runner: neoCLR
 default-format and final handoff gates remain open.
 
 Qualified neoCLR backend implementation: `b74791852`.
+
+## Closed functions in union signatures (2026-11-27)
+
+neoCLR's extended writer/reader now admit closed structural function alternatives
+inside union signatures. Existing union and function TypeSpec tags/feature bits
+compose recursively, including function results containing unions; no carrier type
+or instruction is added. The Rust type decoder already understands the shape.
+CLI literal-null body lowering now uses destination union storage, preserving native
+null behavior without an incompatible temporary array cast.
+
+The Raven sample widens a callback to `(() -> int) | int`, pattern-binds the function
+alternative, and invokes it. Native compiled and ran before this slice; ExtendedCli
+failed with NEOMETA003 at the union signature. The same source now runs in both
+neoCLR engines and on .NET (with its existing Raven.Core dependency). API-authored
+controls qualify round-trips, nested results, retained receiver fields, nulls,
+mismatches and failed casts in Native and ExtendedCli on both engines; metadata
+import forwarders preserve the shape as well.
+
+Open callable alternatives, function intersections and callable structural method
+bounds remain outside the current extended profile. The writer checks method bounds
+before serialization so the broader union signature profile cannot expand constraints
+accidentally. No compiler source, Runtime Contract or output-default change.
+
+The initial equality audit found no Ceq format mismatch: the host verifier marks
+callable Ceq sites as reference comparisons; Native emits ref.eq and ExtendedCli
+emits CLI ceq. A separate callable value-equality emission path remains unqualified,
+and direct Raven function operators still need compiler integration.
+
+Evidence: neoCLR `docs/validation/cli-function-unions-20261127`; sample:
+`samples/metadata-forwarding/function-unions/Consumer.rvn` in neoCLR. Full-platform,
+default-format and handoff gates remain open.
+
+Implementation: neoCLR `387c99e5c` (closed function union persistence and null lowering).

@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Qualify existing callback-to-union widening and function-pattern invocation with neoCLR extended TypeSpec persistence in both engines and .NET. Record closed-function profile limits and destination-typed null lowering; compiler source, Runtime Contracts and output defaults are unchanged.
+
 - 2026-11-27: Record neoCLR native callable identity/value-equality qualification and Raven Object.ReferenceEquals controls on both formats/engines and .NET. Direct callable `!=` remains a documented neoCLR compiler-admission gap; no compiler source or default-output change.
 
 - 2026-11-27: Qualify existing Object-to-function pattern binding against neoCLR's extended cast/test persistence in both engines and .NET. Preserve callable matching and null behavior; record the separate native callable identity gap. Compiler source, Runtime Contracts and output defaults remain unchanged.
