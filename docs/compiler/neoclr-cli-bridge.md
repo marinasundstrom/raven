@@ -22885,3 +22885,27 @@ Evidence: neoCLR `docs/validation/cli-function-unions-20261127`; sample:
 default-format and handoff gates remain open.
 
 Implementation: neoCLR `387c99e5c` (closed function union persistence and null lowering).
+
+## Primitive union persistence and execution (2026-11-27)
+
+neoCLR's extended writer/reader now compose all 14 supported primitive/String types
+inside the existing union TypeSpec. Primitive isinst and union unbox.any flows retain
+Raven's existing native semantics. Native codegen keeps original alternative identities
+alongside machine storage, including signed/unsigned and native integers, and preserves
+narrow/Boolean CLI stack behavior. No additional CLI tags, feature bits, temporary
+nominal wrappers or compiler source changes; the C# metadata API, Rust reader and
+native backend own the mapping. Runtime Contract configuration and explicit format
+selection remain unchanged.
+
+The full Raven sample returns 42 in both engines with both formats. Metadata snapshots
+and import forwarders, exact-identity native execution, union/GC and reader regressions
+also pass. The full .NET control compiles but throws BadImageFormatException in
+Test_nint. A separately compiled copy excluding the two native-integer calls returns
+42. This compiler discrepancy remains for integration; it is not a successful full
+.NET control and does not justify changing Raven source semantics.
+
+Evidence: neoCLR `docs/validation/cli-primitive-unions-20261127`; executable source:
+`samples/metadata-forwarding/primitive-unions/Consumer.rvn`. Broader compiler admission,
+full-library, default-format and final handoff gates remain open.
+
+Implementation: neoCLR `5f9fb516d`.
