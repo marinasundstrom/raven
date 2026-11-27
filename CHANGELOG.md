@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Qualify generic constrained interface calls on value and reference receivers in extended CLI and both neoCLR engines. Document standard prefix persistence with existing Self semantics; compiler source, Runtime Contracts and defaults unchanged.
+
 - 2026-11-27: Document extended CLI checked conversion persistence, direct Raven casts and terminal overflow in both engines. Record double-to-native-integer source rejection separately; compiler source, Runtime Contracts and format defaults unchanged.
 
 - 2026-11-27: Document checked arithmetic in extended CLI with direct Raven success/overflow execution in both engines. Record full-core nint/nuint operator admission failures separately; compiler source, Runtime Contracts and defaults unchanged.
