@@ -22363,3 +22363,26 @@ No runtime opcode, compiler source, Runtime Contract or format-default change is
 Full-library compiler admission failures and final handoff gates remain open.
 
 See [validation](../../../neoclr/docs/validation/cli-generic-abstract-base-20261127/README.md).
+
+## Static interface helpers (2026-11-27)
+
+Extended CLI now preserves public static interface helper methods with bodies,
+including imports from separate providers. These are existing native API contracts,
+not default instance interface implementations or static abstract dispatch. The
+provider uses ordinary static MethodDef flags and an IL body; a consumer uses
+TypeRef/MemberRef and `call`. No new extension flag or opcode is needed. Both readers
+retain the static/helper distinction, and classes implementing the interface need
+only implement its abstract instance contracts.
+
+Writer and readers admit public, nonvirtual, nonabstract static helpers with bodies.
+Instance interface bodies remain rejected; the malformed fixture clears the static
+flag and is rejected by both readers. Existing static abstract contract handling is
+unchanged. The scope does not qualify every generic or dependent helper combination.
+
+.NET execution and exact reader/writer snapshots pass for API-authored provider and
+consumer images. Interpreter and native execution tests plus direct Raven compilation
+and both-engine execution cover the same helper behavior. Native interface obligation
+and constrained-call controls retain their previous semantics. No compiler source,
+Runtime Contract or format-default change is made; full-library/handoff gates remain open.
+
+See [validation](../../../neoclr/docs/validation/cli-static-interface-import-20261127/README.md).
