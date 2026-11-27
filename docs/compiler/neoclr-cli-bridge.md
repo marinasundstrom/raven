@@ -22112,3 +22112,22 @@ contract. Native-sized indices, remaining compact aliases and full-library/defau
 format/handoff qualification also remain open.
 
 Evidence: neoCLR docs/validation/cli-reference-compact-arrays-20261127/README.md.
+
+## Compact Boolean arrays (2026-11-27)
+
+Boolean element storage now admits ldelem.i1/ldelem.u1 and stelem.i1 in the extended
+reader, reusing existing byte truncation and noncanonical Boolean storage. Signed
+loads sign-extend; unsigned loads zero-extend. The array keeps its Boolean identity.
+No new runtime instruction, writer encoding, public API or Runtime Contract change.
+
+.NET and both-engine controls cover signed/unsigned loads, 16 boundary/noncanonical
+values, and null/bounds faults. A Raven bool[] sample compiles unchanged; a test-only
+copy normalizes six typed operations to ldelem.u1/stelem.i1 and returns 42 in both
+engines. The normalizer is restricted to this known homogeneous probe.
+
+This closes the compact Boolean alias gap without changing source Boolean semantics.
+Character storage is not reinterpreted here. Native-sized indices, reference-array
+covariance/dynamic incompatible stores and full-library/default-format/handoff gates
+remain open.
+
+Evidence: neoCLR docs/validation/cli-boolean-compact-arrays-20261127/README.md.
