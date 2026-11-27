@@ -21907,3 +21907,14 @@ a neoCLR extension; their transport representation is not a new .NET semantic ru
 Broader open/method-generic combinations, full-library/default-format and handoff
 gates remain open. Evidence: neoCLR
 `docs/validation/cli-dependent-arities-20261127/README.md`.
+
+## Imported init-only setter audit (2026-11-27)
+
+The C# authored imported constructed setter preserves standard IsExternalInit modreq,
+round-trips exactly, and executes on .NET. Both neoCLR engines reject that modifier
+at the shared reader. Raven's equivalent source compiles and executes in both engines,
+but its consumer MemberRef omits the modifier retained by the provider MethodDef.
+Execution alone therefore does not establish signature preservation. Next work must
+admit and validate exact imported modifier agreement; compiler emission discrepancy
+ownership remains separate. No executable/API/Runtime Contract changes in this audit.
+Evidence: neoCLR `docs/validation/cli-imported-init-audit-20261127/README.md`.
