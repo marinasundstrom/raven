@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Record neoCLR type-valued attribute payload audit and remaining
+  serialized-name/structural mapping work. No compiler source or support change.
+
 - 2026-11-27: Qualify type/method generic-parameter annotations in neoCLR extended
   CLI, fixing prior metadata omission; authored and Raven consumers pass both engines.
   No compiler source, Runtime Contract or output-default change.

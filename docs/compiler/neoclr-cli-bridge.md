@@ -21769,3 +21769,14 @@ the same ordinal. Authored and full-core Raven retention consumers pass both eng
 No compiler source, Runtime Contract or output-default change. Broader attribute payloads,
 literal-field attributes and full-library/default-format gates remain open.
 Evidence: neoCLR `docs/validation/cli-generic-parameter-attributes-20261127/README.md`.
+
+## Type-valued attribute audit (2026-11-27)
+
+Public probes retain nominal, vector, constructed-generic, tuple and function constants
+in native snapshots; the extended writer rejects all five. CLR controls use serialized
+type names, including reference-assembly scope distinct from resolved host types.
+The next payload slice needs standard name encoding/decoding and explicit catalog
+resolution; structural identity mapping remains required migration work. This audit
+adds no compiler/runtime/API implementation or Runtime Contract changes. Full-library/
+default-format gates remain open.
+Evidence: neoCLR `docs/validation/cli-type-attribute-audit-20261127/README.md`.
