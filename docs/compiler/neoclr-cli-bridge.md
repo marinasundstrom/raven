@@ -22472,3 +22472,27 @@ is unchanged. Checked conversions, constrained calls, pointer casts and tuple st
 remain inventoried follow-up; full-library/default-format/handoff gates remain open.
 
 See [validation](../../../neoclr/docs/validation/cli-checked-arithmetic-20261127/README.md).
+
+## Checked conversion persistence (2026-11-27)
+
+Extended CLI now writes and reads all twenty standard `conv.ovf.*` and
+`conv.ovf.*.un` instructions using the existing checked-conversion runtime operations.
+The destination is signed/unsigned 8/16/32/64-bit or native-sized integer; `.un`
+controls source interpretation. Nominal loading accepts I4, I8, native int and F,
+rejects reference operands and underflow, and normalizes results to CLI stack widths.
+No extension flag or numerical engine policy changes. .NET OverflowException remains
+neoCLR terminal ArithmeticOverflow, preserving exception-free semantics.
+
+The 852-case .NET reference matrix covers bounds, signedness, fractional floating
+inputs, NaN and infinities. Extended snapshots round-trip exactly; all cases pass
+interpreter and native backend execution on macOS ARM64. Direct Raven samples qualify
+26 nonidentity checked casts and overflow in interpreter and JIT against full extended
+System.Runtime. Raven currently rejects double-to-nint/nuint casts before emission;
+API-authored native-width cases qualify persistence independently. Runtime Contract
+configuration and compiler source are unchanged. No 32-bit qualification is claimed.
+
+Constrained calls, pointer casts and tuple stores remain inventoried follow-up.
+Retired array reserve is not restored. Full-library, default-format and handoff gates
+remain open.
+
+Evidence: neoCLR `docs/validation/cli-checked-conversions-20261127/README.md`.
