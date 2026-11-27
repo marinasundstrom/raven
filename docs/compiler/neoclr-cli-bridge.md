@@ -22983,3 +22983,15 @@ CLI generic-call mappings. Compiler source, Runtime Contracts, output defaults a
 runtime semantics are unchanged. This removes the previously recorded temporary
 facade restriction; full-library/default-format gates remain open. Evidence: neoCLR commit `9dea63b6f`,
 `docs/validation/cli-authored-union-imports-20261127/README.md`.
+
+## Generic free-function tuple imports (2026-11-27)
+
+neoCLR metadata APIs now admit closed tuples in authored function references and in
+imports of generic free functions. The previous `tuple import requires a nongeneric
+native free function` diagnostic came from the metadata facade; no Raven compiler
+source or Runtime Contract changes are needed. Existing tuple TypeSpecs and CLI generic
+specialization preserve source behavior. Open tuple elements such as `(T, int)` still
+fail the current closed-tuple API contract and remain separately unqualified. The
+local/importing consumer passes `(40, 2)` through `Echo<T>` with a separate `T` context
+parameter. Evidence: neoCLR commit `25ff1b108`, `docs/validation/cli-authored-tuple-imports-20261127/README.md`.
+This removes facade restrictions, not the complete-library/default-format gates.

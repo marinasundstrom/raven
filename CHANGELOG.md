@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Document neoCLR metadata support for closed tuples across generic free-function imports and authored references. Existing source and Runtime Contracts are preserved; open tuple elements remain outside this qualification.
+
 - 2026-11-27: Correct the generic union-import gap attribution: neoCLR authored-function metadata admission omitted unions. Its facade fix supports the unchanged Raven cross-assembly consumer in both formats without compiler or Runtime Contract changes.
 
 - 2026-11-27: Document external neoCLR scoped nominal-union persistence: local generic consumers pass both formats/engines and .NET; generic imported-function admission still fails in both neoCLR formats. No compiler source or Runtime Contract changes.
