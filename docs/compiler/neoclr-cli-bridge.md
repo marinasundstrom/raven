@@ -22995,3 +22995,14 @@ fail the current closed-tuple API contract and remain separately unqualified. Th
 local/importing consumer passes `(40, 2)` through `Echo<T>` with a separate `T` context
 parameter. Evidence: neoCLR commit `25ff1b108`, `docs/validation/cli-authored-tuple-imports-20261127/README.md`.
 This removes facade restrictions, not the complete-library/default-format gates.
+
+## Jagged-array method reference admission (2026-11-27)
+
+neoCLR's `CreateMethodReference` now admits recursive vector signatures, matching its
+namespace-function reference API. The prior `unsupported authored method signature`
+for `Echo<T>(T[][])` came from a single-level whitelist, not Raven semantic admission.
+Existing CLI SZARRAY/MemberRef/MethodSpec encoding and runtime array behavior remain.
+The local/importing sample indexes `[[40, 2]]` after generic forwarding and returns 42.
+Compiler source, Runtime Contracts and format defaults are unchanged; scope, ownership
+and dispatch checks remain. Evidence: neoCLR commit `91596de8f`,
+`docs/validation/cli-jagged-method-imports-20261127/README.md`. Full-platform gates remain open.
