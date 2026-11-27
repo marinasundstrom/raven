@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Document neoCLR metadata native-stack authoring normalization and both-engine Raven nuint call/return qualification. Declared storage signatures, compiler source, Runtime Contracts and output defaults remain unchanged.
+
 - 2026-11-27: Document neoCLR native-sized newarr length support and a both-engine Raven-provider harness. Public Array.Create signature, compiler source, Runtime Contracts and format defaults remain unchanged.
 
 - 2026-11-27: Document neoCLR array fault-order correction and both-engine Raven null/negative-index checks. No compiler source, Runtime Contract or output-format changes.
