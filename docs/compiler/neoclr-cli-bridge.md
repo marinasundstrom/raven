@@ -22386,3 +22386,24 @@ and constrained-call controls retain their previous semantics. No compiler sourc
 Runtime Contract or format-default change is made; full-library/handoff gates remain open.
 
 See [validation](../../../neoclr/docs/validation/cli-static-interface-import-20261127/README.md).
+
+## Generic interface helper qualification (2026-11-27)
+
+The static-helper persistence path also supports a nongeneric static method on an
+invariant generic interface owner. The API fixture uses `Reader<T>.Answer(T) -> T`,
+imports it from a separate provider, constructs the owner with Int32, and returns 42
+through the ordinary TypeSpec/MemberRef `call` path. .NET, both neoCLR engines and exact
+reader/writer snapshots pass; the nongeneric fixture still passes. No further reader,
+writer or runtime implementation change was needed. Method-generic helpers and
+variance combinations are not qualified by this test.
+
+Direct Raven source does not reach metadata writing: both Native and ExtendedCli
+reject the generic provider with NEOMETA001. `SourceInterfacePlan.TryCreate` currently
+requires `type.Arity == 0` in both `AllowsStaticBody` and nonabstract-method admission.
+This is a compiler admission gap, not a persistence restriction or a new language
+rule. Removing those checks alone is not claimed sufficient; downstream emission and
+both-target behavior still need validation by the agreed compiler integration owner.
+The failing Raven probe is retained as diagnostic evidence, not a working sample.
+No compiler source, Runtime Contract or format-default change is made here.
+
+See [evidence](../../../neoclr/docs/validation/cli-generic-interface-helper-20261127/README.md).

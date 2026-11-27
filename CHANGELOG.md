@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Record passing neoCLR generic-interface helper metadata/runtime controls and a direct Raven provider rejected in both Native and ExtendedCli. Identify generic-owner static-body admission checks for later compiler integration; no compiler source change.
+
 - 2026-11-27: Document extended CLI static interface helper persistence/imports and direct Raven execution in both neoCLR engines. Compiler source, Runtime Contracts and format defaults unchanged.
 
 - 2026-11-27: Record neoCLR metadata definition imports for generic abstract-class slots, with API-authored and direct Raven execution in both engines. Compiler source, Runtime Contracts and format defaults unchanged.
