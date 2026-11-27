@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Record direct Raven checked-add execution in both neoCLR engines with native output and extended writer rejection at add.checked. Track the persistence gap independently of compiler admission failures; compiler source and defaults unchanged.
+
 - 2026-11-27: Document neoCLR static interface property accessor persistence and direct Raven provider/consumer execution in both engines. Compiler source, Runtime Contracts and format defaults unchanged.
 
 - 2026-11-27: Record passing neoCLR generic-interface helper metadata/runtime controls and a direct Raven provider rejected in both Native and ExtendedCli. Identify generic-owner static-body admission checks for later compiler integration; no compiler source change.
