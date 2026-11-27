@@ -21930,3 +21930,14 @@ its missing modifier, preserving the integration gap instead of silently ignorin
 Int32Emitter's symbol-only CreateMethodReference path lacks init-only propagation;
 its API/interop contract needs a subsequent slice. No compiler or Runtime Contract
 change here. Evidence: neoCLR `docs/validation/cli-imported-init-20261127/README.md`.
+
+## Symbol-authored init-only references (2026-11-27)
+
+CreateMethodReference now accepts isInitOnly, validates setter shape, preserves the
+standard required return modifier and rejects conflicting interned contracts. Explicit
+semantic-fact authoring passes C#/.NET and both engines; a symbol-authored harness over
+Raven provider bodies also returns 42 in both engines. Binary API consumers must rebuild;
+the unchanged Raven driver rebuild and source-consumer compilation pass. Its emitter
+still needs to pass MethodKind.InitOnly to the new parameter in the agreed integration
+work. No compiler source or Runtime Contract changes. Evidence: neoCLR
+`docs/validation/cli-symbol-init-20261127/README.md`.
