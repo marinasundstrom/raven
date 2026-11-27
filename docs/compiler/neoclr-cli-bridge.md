@@ -22046,3 +22046,19 @@ element operations. Its ordinary .NET emitter already selects compact forms. No
 compiler source or Runtime Contract changes; other compact array opcodes, reference
 covariance and remaining compiler/default-format/handoff gates remain open.
 See neoCLR `docs/validation/cli-compact-arrays-20261127/README.md`.
+
+## Compact I8 and floating array instructions (2026-11-27)
+
+The extended reader now also accepts ldelem.i8/stelem.i8, ldelem.r4/stelem.r4 and
+ldelem.r8/stelem.r8. Int64/UInt64 retain the I8 stack category; Single/Double retain
+separate storage while using the existing CLI floating-stack promotion/rounding.
+Storage is derived from the actual array; incompatible kinds reject. Literal null
+is adapted to the instruction's expected storage without allocating an array.
+
+.NET and both-engine controls cover integer extremes, unsigned high-bit patterns,
+Single/Double values, NaN/infinities and null/bounds faults. A Raven Double-array probe
+passes both engines after controlled normalization of five typed operations to compact
+R8 forms. Compiler emission and writer defaults remain token-bearing; this is reader
+compatibility qualification. No new native operation, feature bit or Runtime Contract.
+Other compact forms, native-sized indices and full-library/default-format/handoff
+gates remain open. See neoCLR `docs/validation/cli-wide-compact-arrays-20261127/README.md`.
