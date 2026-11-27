@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Document external neoCLR scoped nominal-union persistence: local generic consumers pass both formats/engines and .NET; generic imported-function admission still fails in both neoCLR formats. No compiler source or Runtime Contract changes.
+
 - 2026-11-27: Qualify local and cross-assembly struct unions with neoCLR extended nominal-value signatures and ancestry binding. Both formats/engines and the local .NET control pass; enum signature snapshots remain distinct from runtime qualification. Compiler source, Runtime Contracts and defaults are unchanged.
 
 - 2026-11-27: Qualify generic function alternatives inside neoCLR union signatures and body TypeSpecs. Method/type-generic Raven consumers and authored generic locals/casts pass both formats/engines, with a matching .NET source control and invalid-scope rejection. Compiler source, Runtime Contracts and defaults are unchanged.

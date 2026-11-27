@@ -22957,3 +22957,17 @@ Evidence: neoCLR `docs/validation/cli-value-unions-20261127`; sources:
 and broader open/value profiles remain separate work.
 
 Implementation: neoCLR `217970126`.
+
+## Scoped nominal union persistence (2026-11-27)
+
+The neoCLR metadata reader/writer now persists nominal generic union alternatives such
+as `Payload<T> | int` with ordinary GENERICINST/VAR/MVAR inside the existing extended
+union TypeSpec. This preserves Native semantics and Object/ValueType ancestry without
+compiler source, Runtime Contract, target default, carrier or opcode changes. Local
+method/type-generic Raven consumers return 42 in Native/ExtendedCli on both engines;
+the same source returns 42 on .NET. Generic cross-assembly calls still fail with
+`unsupported authored function signature` in both neoCLR formats; this is an admission
+gap for compiler integration, not a new language restriction. Intersections/structural
+bounds retain the closed-reference profile. Broader native persistence replaces the
+remaining temporary bridge limitations as qualified; full-library/default-format gates
+remain open. Evidence: neoCLR commit `345f026fb`, `docs/validation/cli-open-nominal-unions-20261127/README.md`.
