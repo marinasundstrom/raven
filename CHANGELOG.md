@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Document neoCLR imported constructed class-base persistence and direct Raven generic inheritance/override execution in both engines. Compiler source, Runtime Contracts and format defaults unchanged.
+
 - 2026-11-27: Document neoCLR local constructed base persistence and direct Raven generic inheritance execution in both engines. Compiler source, Runtime Contracts and format defaults unchanged; constructed external ancestry remains open.
 
 - 2026-11-27: Document neoCLR abstract-class slot import/persistence and corrected class/interface classification. Direct Raven abstract-base override dispatch passes both engines; compiler source, Runtime Contracts and output defaults unchanged.

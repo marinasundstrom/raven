@@ -22309,3 +22309,21 @@ compiler source, Runtime Contract, type semantics or format-default change; full
 and handoff gates remain open.
 
 See [evidence](../../../neoclr/docs/validation/cli-constructed-base-20261127/README.md).
+
+## Imported constructed class bases (2026-11-27)
+
+Extended CLI now persists external generic ancestry using GENERICINST TypeSpec
+Extends with scoped TypeRef identity and declaring-type argument origins. The C#
+reader admits reference constructions and validates scope. Runtime declaration
+loading checks provider class kind/arity, follows generic provider ancestry for field
+prefixes, and preserves the full generic base signature for linking and substitution.
+Missing/sealed/interface/value bases and invalid argument scopes reject; ambiguous
+scoped references reject. No provider fields are copied into derived TypeDefs.
+
+.NET controls cover forwarded VAR 1, a generic provider ancestor, inherited storage
+and virtual overrides. Both engines and a direct two-assembly Raven generic-base
+consumer pass. This closes the identified constructed-external-ancestry persistence
+gap without changing Raven/compiler source, Runtime Contracts, type semantics or
+format defaults. Full-library and final handoff qualification remain open.
+
+See [evidence](../../../neoclr/docs/validation/cli-imported-constructed-base-20261127/README.md).
