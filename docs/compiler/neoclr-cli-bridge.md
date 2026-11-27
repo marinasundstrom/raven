@@ -22029,3 +22029,20 @@ Readonly prefixes, reference-element covariance, general record/structural eleme
 addresses and GC stress with interior borrows are not newly qualified. Existing
 reserved-array borrow restrictions remain. Full-library/default-format/handoff gates
 remain open. See neoCLR `docs/validation/cli-array-addresses-20261127/README.md`.
+
+## Compact I4 array instructions (2026-11-27)
+
+The extended reader now accepts standard ldelem.i4 (0x94) and stelem.i4 (0x9e),
+without type-token operands. It derives exact storage identity from the array and
+uses existing I4 stack adaptation for Int32, UInt32 and provider-validated Int32 enums.
+Literal-null receivers retain null faults; incompatible element widths reject.
+No new runtime instruction, feature bit or metadata table is introduced.
+
+C# snapshot/.NET controls and both engines cover scalar and enum reads/writes plus
+null/bounds failures. A Raven Int32-array program is tested after a controlled rewrite
+of its five token-bearing operations to compact forms (four nops preserve offsets).
+This qualifies reader/runtime compatibility; Raven's neoCLR writer still emits typed
+element operations. Its ordinary .NET emitter already selects compact forms. No
+compiler source or Runtime Contract changes; other compact array opcodes, reference
+covariance and remaining compiler/default-format/handoff gates remain open.
+See neoCLR `docs/validation/cli-compact-arrays-20261127/README.md`.
