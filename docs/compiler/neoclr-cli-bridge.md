@@ -21802,3 +21802,13 @@ Structural constants still need mapping; full-library/default-format gates remai
 The Raven sample also exposed imported NominalTypeInfo-to-MemberInfo receiver upcasts
 being rejected by runtime CLI verification; fix this separately, without changing Raven.
 Evidence: neoCLR `docs/validation/cli-type-values-20261127/README.md`.
+
+## Imported reference upcasts (2026-11-27)
+
+Runtime CLI lowering now walks explicit dependency reference ancestry when checking
+stack assignments and inherited receivers. This closes the NominalTypeInfo-to-MemberInfo
+failure discovered by the preceding Raven sample. Transitive upcast and reverse-conversion
+negative fixtures pass; the full-core Raven consumer passes both engines. C# authoring
+uses existing DeclareClassBase contracts. No compiler source, Runtime Contract, opcode,
+format default or language semantic changes. Structural constants and full-library gates
+remain open. Evidence: neoCLR `docs/validation/cli-reference-upcasts-20261127/README.md`.
