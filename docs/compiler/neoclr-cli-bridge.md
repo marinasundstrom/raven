@@ -22597,3 +22597,30 @@ The direct-operation inventory is closed except retired reserve, but imported no
 constraints remain a concrete metadata guard limitation for the next qualification.
 
 Evidence: [library checkpoint](https://github.com/marinasundstrom/neoCLR/blob/main/docs/validation/cli-library-operations-20261127/README.md).
+
+## Imported nominal method constraints (2026-11-27)
+
+Extended method generic parameters now retain a single nongeneric imported class or
+interface bound using the ordinary GenericParamConstraint TypeDefOrRef coded index:
+local bounds use TypeDef and external bounds use assembly-scoped TypeRef. No new
+signature code or extension flag is introduced. Existing native constraints and Raven
+language rules are unchanged; constructed/multiple/structural bounds and imported
+bounds on authored declaring-type parameters remain separate migration work.
+
+The C# reader preserves the scoped reference in MethodDefinition.TypeConstraints and
+requires reference-category resolution. Its explicit resolver rejects a value type
+supplied for an external bound. The Rust reader retains the scoped TypeBound and,
+when loading the dependency set, validates the provider's category, arity and class/
+interface status. Class bounds still conflict with value-category constraints;
+interface bounds can constrain value types. Missing dependencies reject. Descriptive
+standalone snapshots do not establish a provider's complete semantics without resolution.
+
+Authored class/interface bounds pass .NET execution, exact snapshots, scoped facade
+resolution and interpreter/native execution. Both dependency orders pass. A provider
+that changes the expected interface into a value type rejects. A two-assembly Raven
+consumer with imported class and interface bounds executes against full extended core
+in interpreter and JIT. Compiler source, Runtime Contracts and target defaults are
+unchanged. This qualifies method-bound persistence; complete implementation-library
+builds and default-format/handoff gates remain open.
+
+Evidence: neoCLR `docs/validation/cli-imported-constraints-20261127/README.md`.
