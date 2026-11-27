@@ -22585,3 +22585,15 @@ Full-library compilation, default-format simplification and final integration ha
 remain open.
 
 Evidence: neoCLR `docs/validation/cli-pointer-casts-20261127/README.md`.
+
+## Full-library checkpoint after operation persistence (2026-11-27)
+
+Fresh complete Configuration/DI/Logging/Options builds still exit 1 in Raven emission
+admission before metadata writing. Count/member-access and virtual/callable admission
+failures remain; Logging now first reports SyncFileLoggerProvider.rvn:79, which does
+not establish an earlier failure was fixed. Preserve source contracts and CLI flags;
+compiler discrepancies retain integration ownership. No default switch or handoff.
+The direct-operation inventory is closed except retired reserve, but imported nominal
+constraints remain a concrete metadata guard limitation for the next qualification.
+
+Evidence: [library checkpoint](https://github.com/marinasundstrom/neoCLR/blob/main/docs/validation/cli-library-operations-20261127/README.md).
