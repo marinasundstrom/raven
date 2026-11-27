@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Record neoCLR imported init-setter admission and strict provider agreement. Raven provider bodies pass both engines through a faithful metadata import; the existing symbol-only consumer now rejects its omitted modifier. Track CreateMethodReference init-only propagation for integration; no compiler source change.
+
 - 2026-11-27: Record imported init-only setter emission discrepancy: consumer MemberRef omits IsExternalInit modreq retained by the provider. Both neoCLR execution paths pass only without the marker; correctly authored metadata exposes a runtime reader gap. No compiler changes in this audit.
 
 - 2026-11-27: Qualify zero/two-argument dependent callbacks and complete SignalsDemo in both neoCLR engines after runtime parameter-origin specialization fixes. No compiler source or Runtime Contract changes.

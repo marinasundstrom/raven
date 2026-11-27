@@ -21918,3 +21918,15 @@ Execution alone therefore does not establish signature preservation. Next work m
 admit and validate exact imported modifier agreement; compiler emission discrepancy
 ownership remains separate. No executable/API/Runtime Contract changes in this audit.
 Evidence: neoCLR `docs/validation/cli-imported-init-audit-20261127/README.md`.
+
+## Imported init-only setter admission (2026-11-27)
+
+Direct generic/nongeneric imported setters now admit standard IsExternalInit return
+modifiers and validate agreement with provider properties. Authored controls pass
+.NET and both neoCLR engines; malformed/missing/extra modifiers reject. The complete
+nominal suite passes 212 tests. Raven-authored provider bodies execute through a
+correctly authored import in both engines. The unchanged Raven consumer now rejects
+its missing modifier, preserving the integration gap instead of silently ignoring it.
+Int32Emitter's symbol-only CreateMethodReference path lacks init-only propagation;
+its API/interop contract needs a subsequent slice. No compiler or Runtime Contract
+change here. Evidence: neoCLR `docs/validation/cli-imported-init-20261127/README.md`.
