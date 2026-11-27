@@ -22062,3 +22062,17 @@ R8 forms. Compiler emission and writer defaults remain token-bearing; this is re
 compatibility qualification. No new native operation, feature bit or Runtime Contract.
 Other compact forms, native-sized indices and full-library/default-format/handoff
 gates remain open. See neoCLR `docs/validation/cli-wide-compact-arrays-20261127/README.md`.
+
+## Compact narrow integer array instructions (2026-11-27)
+
+The extended reader now accepts ldelem.i1/u1/i2/u2 and stelem.i1/i2. It retains the
+array's Byte/SByte/Int16/UInt16 storage identity, applies the load opcode's signed or
+unsigned extension independently, and reuses existing narrow storage truncation.
+.NET and both-engine controls cover all eight storage/load-signedness combinations,
+13 boundary values per combination, and null/bounds faults.
+
+A Raven byte-array program passes both engines after controlled normalization of
+five typed operations to ldelem.u1/stelem.i1. Writer defaults, compiler source and
+Runtime Contracts are unchanged. Boolean/Char aliases, native-int/reference compact
+forms, native-sized indices and full-library/default-format/handoff gates remain open.
+No new runtime operation or metadata extension. See neoCLR `docs/validation/cli-narrow-compact-arrays-20261127/README.md`.
