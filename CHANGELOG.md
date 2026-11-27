@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Qualify neoCLR structural type-valued attributes with full-core Raven
+  tuple/function inspection in both engines. Required metadata feature 0x8000 needs
+  updated readers; no compiler source, Runtime Contract or output-default changes.
+
 - 2026-11-27: Qualify inherited introspection calls after neoCLR imported-reference
   upcast verification fix. No compiler source, Runtime Contract or format change.
 

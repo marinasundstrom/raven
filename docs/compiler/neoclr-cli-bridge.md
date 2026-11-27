@@ -21812,3 +21812,16 @@ negative fixtures pass; the full-core Raven consumer passes both engines. C# aut
 uses existing DeclareClassBase contracts. No compiler source, Runtime Contract, opcode,
 format default or language semantic changes. Structural constants and full-library gates
 remain open. Evidence: neoCLR `docs/validation/cli-reference-upcasts-20261127/README.md`.
+
+## Structural type constants in attributes (2026-11-27)
+
+Closed structural tuple/vector, union, intersection and function type-valued arguments
+now persist using a required 0x8000 feature and tagged TypeSpec operand in the fixed
+attribute payload. Existing semantic APIs and signature rules stay intact; nominal
+constants retain standard serialized names. C# snapshots preserve shapes and exact
+images; malformed feature/token/open-signature controls reject. Authored consumers
+and the full-core Raven tuple/function inspection sample pass both engines.
+No compiler source, Runtime Contract or format-default change. Older readers reject
+the required feature; stock CLR does not interpret structural payloads. Full-library
+and default-format/handoff gates remain open. Evidence: neoCLR
+`docs/validation/cli-structural-attributes-20261127/README.md`.
