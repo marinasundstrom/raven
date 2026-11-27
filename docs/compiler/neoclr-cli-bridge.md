@@ -22679,3 +22679,37 @@ carrier bridges elsewhere are unchanged; this mapping is native extended persist
 Evidence: neoCLR docs/validation/cli-structural-constraints-20261127; samples/metadata-forwarding/structural-constraints.
 
 Qualified neoCLR implementation: `05d35f91f`; static-helper test expectation correction: `9b262b423`.
+
+## Imported structural method bounds (2026-11-27)
+
+Extended CLI structural union/intersection method bounds now admit closed nongeneric
+imported reference constituents. GenericParamConstraint still points to a TypeSpec;
+its existing 0x51/0x52 composition contains CLASS signatures with TypeRef-coded leaves.
+The TypeRef/AssemblyRef retains the dependency identity. No new flag, table or opcode
+is introduced. This follows CLI scoping while preserving neoCLR structural semantics;
+ordinary .NET cannot interpret the structural signature extensions.
+
+The C# writer/reader retain scoped constituent identities and expected reference
+categories. Inspection can retain unresolved references; explicit resolver use checks
+provider identity/category, and full linking/verification checks actual definitions,
+including intersection extension eligibility. The Rust reader now preserves scoped
+reference constituents for that existing validation path. Missing/value providers and
+a sealed intersection constituent reject; an unused generic method does not bypass
+intersection validation. Authoring imported intersections still requires definition
+snapshots, and explicit DeclareClassBase facts remain necessary for host-side class
+conformance where required by that existing API.
+
+Raven needs no compiler source change. The source sample separately compiles the
+provider, a direct importing caller, and a consumer that declares imported structural
+bounds and forwards its generic parameter. Both consumers return 42 in both engines;
+a caller supplying Root alone to the intersection is rejected by RAV0320. Synchronize
+the matching metadata DLL/PDB beside rvnc. Runtime Contracts, nullable annotations,
+ordinary .NET emission and format defaults are unchanged. This is native extended
+persistence, not a new temporary carrier encoding.
+
+Constructed/open and mixed nested structural bounds, full implementation-library
+compilation, default-output cleanup and final integration handoff remain open.
+
+Evidence: neoCLR `docs/validation/cli-structural-imports-20261127`; samples in `samples/metadata-forwarding/structural-imports`.
+
+Qualified neoCLR implementation: `b48beaa93`.
