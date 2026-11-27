@@ -22292,3 +22292,20 @@ format-default change. Constructed external ancestry, other generic abstract
 combinations and full-library/handoff qualification remain open.
 
 See [evidence](../../../neoclr/docs/validation/cli-abstract-bases-20261127/README.md).
+
+## Local constructed class bases (2026-11-27)
+
+Extended CLI now persists a local generic base through GENERICINST TypeSpec in
+TypeDef.Extends, retaining the derived declaration's VAR scope. Both readers validate
+constructed ancestry after signatures are available. Runtime layout follows local
+base definitions by name and arity, preserving generic inherited storage and virtual
+overrides. Out-of-scope VAR, method parameters and inheritance cycles reject.
+
+.NET controls, transitive storage/override and same-name/different-arity fixtures,
+and a direct full-core Raven derived-class consumer qualify both engines. This closes
+a prerequisite found while examining external generic bases. Constructed external
+ancestry remains unported, including imported classes with generic ancestors. No
+compiler source, Runtime Contract, type semantics or format-default change; full-library
+and handoff gates remain open.
+
+See [evidence](../../../neoclr/docs/validation/cli-constructed-base-20261127/README.md).
