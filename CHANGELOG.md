@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Qualify existing Raven reference-union widening with neoCLR's extended castclass/isinst TypeSpec persistence in both engines. Record separate source-admission gaps for union-to-intersection casts and constructed/open method bounds. Compiler behavior, Runtime Contracts and format defaults are unchanged.
+
 - 2026-11-27: Record mixed structural-bound source/import gaps: RAV0364 for an intersection containing a union, RAV0103 for the opposite source formula, and IntersectionTypeSymbol rejection during metadata import. neoCLR API-authored native/extended execution is qualified separately; compiler behavior and defaults unchanged.
 
 - 2026-11-27: Qualify closed constructed reference constituents in extended CLI structural constraints using local/importing/forwarding Raven consumers in both neoCLR engines and a .NET local control. Preserve RAV0320 for incomplete intersections; compiler source, Runtime Contracts and defaults unchanged.

@@ -22777,3 +22777,29 @@ qualifies persistence only, not complete platform or compiler support.
 Evidence: neoCLR `docs/validation/cli-mixed-structural-20261127`.
 
 Qualified neoCLR persistence implementation: `5c6b03d9f`; Raven mixed source/import support remains unqualified.
+
+## Structural cast/test persistence (2026-11-27)
+
+neoCLR `813cc5ca1` persists existing structural union/intersection casts through
+ordinary `castclass`/`isinst` TypeSpec operands. The host metadata writer and runtime
+reader own this encoding; no synthetic nominal wrapper or new opcode is needed.
+Runtime conformance, null behavior and exception-free terminal cast failure are
+preserved. Canonical union null tests lower to the existing null-check operation;
+general union reference equality is not added.
+
+Raven's existing implicit widening from a class implementing First/Second to
+`First | Second` previously compiled as Native but failed ExtendedCli with NEOMETA003.
+The same source now compiles and returns 42 in both neoCLR engines. API-authored
+native/extended fixtures additionally qualify intersection narrowing and dispatch,
+successful/failed tests, null casts/tests and terminal cast failure. Source-level
+union-to-intersection `as` still rejects with RAV1503 before persistence in both
+formats. Nominal constructed and open structural method-bound source probes also
+reject before writing (NEOMETA001 in both formats); the nominal constructed control
+runs on .NET. These are compiler-admission gaps, not permanent metadata exclusions.
+
+Compiler source, semantic model, Runtime Contract configuration and format defaults
+are unchanged. Explicit ExtendedCli output and the existing ownership contract/full
+core remain required for these probes. Broader bounds and full-platform/default-format/
+handoff gates remain open. Evidence and reusable runner: neoCLR
+`docs/validation/cli-composition-casts-20261127`; working Raven sample:
+`samples/metadata-forwarding/composition-casts/StructuralWiden.rvn` in neoCLR.
