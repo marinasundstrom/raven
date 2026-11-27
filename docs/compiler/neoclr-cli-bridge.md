@@ -21941,3 +21941,13 @@ the unchanged Raven driver rebuild and source-consumer compilation pass. Its emi
 still needs to pass MethodKind.InitOnly to the new parameter in the agreed integration
 work. No compiler source or Runtime Contract changes. Evidence: neoCLR
 `docs/validation/cli-symbol-init-20261127/README.md`.
+
+## Imported enum conversion audit (2026-11-27)
+
+The rebuilt Raven driver still fails four implementation libraries before writing;
+Logging now reports DefaultLoggerFactory member access. A separate imported Int32-enum
+conversion probe passes ordinary CLI/.NET and Raven Native output in both engines,
+but ExtendedCli fails at the local-only conversion writer guard. Next work must retain
+CLI I4 stack semantics and provider-scoped nominal enum storage without a new opcode.
+No implementation/API/compiler changes in this checkpoint. Evidence: neoCLR
+`docs/validation/cli-imported-enum-audit-20261127/README.md`.

@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Record rebuilt-driver implementation-library failures and imported enum conversion audit: unchanged Raven Native control runs in both engines, while ExtendedCli reaches the local-enum-only writer guard. No compiler source changes.
+
 - 2026-11-27: Record the new neoCLR CreateMethodReference.isInitOnly contract and successful driver rebuild. Symbol-authored imports and Raven-provider harnesses pass both engines. The emitter must still pass its InitOnly semantic fact; no compiler source changes in this slice.
 
 - 2026-11-27: Record neoCLR imported init-setter admission and strict provider agreement. Raven provider bodies pass both engines through a faithful metadata import; the existing symbol-only consumer now rejects its omitted modifier. Track CreateMethodReference init-only propagation for integration; no compiler source change.
