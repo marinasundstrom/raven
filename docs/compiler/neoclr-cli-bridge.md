@@ -22445,3 +22445,30 @@ then checked conversions and the remaining inventoried families. Full-library,
 format-default and handoff gates remain open; no compiler/runtime implementation changed.
 
 See [audit](../../../neoclr/docs/validation/cli-operation-audit-20261127/README.md).
+
+## Checked arithmetic persistence (2026-11-27)
+
+Extended CLI now emits and decodes the six standard checked arithmetic instructions:
+add.ovf/add.ovf.un (D6/D7), mul.ovf/mul.ovf.un (D8/D9), and sub.ovf/sub.ovf.un (DA/DB).
+Rust `cil::Operation` exposes AddChecked/AddCheckedUnsigned,
+MultiplyChecked/MultiplyCheckedUnsigned and SubtractChecked/SubtractCheckedUnsigned.
+Both CLI lowering paths use existing runtime checked operations. Nominal verification
+requires matching I4, I8 or native-integer evaluation categories and rejects floating
+operands and stack underflow. Signedness comes from the opcode, not the storage type.
+There is no new extension feature, runtime arithmetic policy or instruction encoding.
+.NET reports OverflowException; neoCLR preserves terminal ArithmeticOverflow.
+
+The existing 108-case .NET matrix now emits extended fixtures, covering six operations
+across signed/unsigned 32-bit, 64-bit and native-width signatures with success, overflow
+and signedness-sensitive bit patterns. Extended snapshots round-trip exactly. The same
+fixtures are exercised by interpreter and native backend tests. A direct Raven sample
+covers all six operations through Int32/UInt32/Int64/UInt64 plus terminal overflow in
+both interpreter and JIT execution against full extended core.
+
+Raven's full-core nint/nuint arithmetic source probe is rejected with RAV0024 before
+emission; retain that compiler diagnostic rather than claiming direct Raven coverage
+of those widths. Native-width API/backend coverage remains explicit. Compiler ownership
+is unchanged. Checked conversions, constrained calls, pointer casts and tuple stores
+remain inventoried follow-up; full-library/default-format/handoff gates remain open.
+
+See [validation](../../../neoclr/docs/validation/cli-checked-arithmetic-20261127/README.md).
