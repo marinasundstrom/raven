@@ -21880,3 +21880,13 @@ passes the interpreter and reaches native unit-boxing admission as the next gap.
 Public same-name assembly types and friend imports remain separate qualification gaps.
 No compiler source, Runtime Contract, CLI encoding or instruction change.
 Evidence: neoCLR `docs/validation/cli-internal-owners-20261127/README.md`.
+
+## Native unit boxing (2026-11-27)
+
+The native backend now admits inhabited unit through its existing scalar-box and
+exact-tag query paths. Authored round-trip, distinct-reference, wrong-type and null
+controls agree with the interpreter and a CLR fieldless-value control. A full-core
+Raven generic unit-boxing sample returns 42 in both engines. No compiler source,
+Runtime Contract, CLI encoding or instruction changes. Signals native compilation
+now reaches metadata-origin validation; complete native execution remains open.
+Evidence: neoCLR `docs/validation/cli-unit-boxes-20261127/README.md`.
