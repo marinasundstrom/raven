@@ -22162,3 +22162,18 @@ automatic literal interning remains unselected and is not changed by this migrat
 No implementation or new Raven-source qualification is claimed by this audit.
 
 Evidence: neoCLR docs/validation/cli-string-scope-audit-20261127/README.md.
+
+## Literal-null compact reference arrays (2026-11-27)
+
+Compact reference loads and null stores through a literal-null array no longer
+require an Object TypeRef. Lowering uses the existing internal null storage and
+retains a null analysis marker for the unreachable load result. No assembly scope
+is guessed, no public type is added, and an actual runtime array operation still
+produces the NullReference fault. Non-null arrays retain their element contracts.
+
+.NET controls and both engines cover discarded loads, null stores and a String
+return consumer without any Object TypeRef. Raven's typed and normalized compact
+null-array consumers retain the terminal fault. Existing fresh literal identity,
+compiler semantics, Runtime Contracts and writer defaults are unchanged.
+
+Evidence: neoCLR docs/validation/cli-null-reference-arrays-20261127/README.md.

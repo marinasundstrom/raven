@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Document neoCLR literal-null compact reference-array fix and both-engine Raven fault preservation. No compiler source, Runtime Contract, literal identity or writer-default changes.
+
 - 2026-11-27: Correct neoCLR String-scope audit diagnosis using isolated .NET/both-engine controls: compact literal-null array reads are the failing scope consumer. Existing literal identity and compiler behavior remain unchanged.
 
 - 2026-11-27: Document neoCLR native-sized array index support and direct Raven nint-index NEOMETA001 gap. A Raven-provider harness passes both engines; compiler source, Runtime Contracts and format defaults are unchanged.
