@@ -22524,3 +22524,29 @@ migration. Pointer casts, tuple stores and full-library/default-format/handoff g
 remain open. Retired checked-array reserve stays retired.
 
 Evidence: neoCLR `docs/validation/cli-constrained-20261127/README.md`.
+
+## Structural tuple-store persistence (2026-11-27)
+
+`StoreTupleElement` now persists in extended CLI without changing its value-returning
+contract. The writer spills the incoming tuple and replacement element to private
+locals, updates the tuple through `ldloca`/`stfld`, then reloads the resulting value.
+The original tuple copy is untouched. Temporary slots are reused for each tuple/element
+pair and bounded by the local budget; the public authoring graph is unchanged.
+Field references retain their structural TypeSpec owner, positional name and exact
+element signature. No new opcode or extension feature is introduced.
+
+The nominal reader now accepts structural tuple `stfld` with an addressed receiver,
+using existing runtime field storage. Ordinary tuple reads share the standard field
+lowering path. Unaddressed stores reject; static tuple fields and tuple field-address
+operations remain outside this slice. Compared with .NET's nominal ValueTuple, the
+instruction mechanics are the same while neoCLR retains structural tuple identity.
+
+Native and extended authored controls preserve copy independence, nested values and
+reference-element updates in interpreter and native execution. The same Raven tuple
+assignment/copy sample returns 42 on .NET and in both neoCLR engines against full
+extended System.Runtime. Compiler source, Runtime Contracts, target defaults and
+runtime tuple semantics are unchanged. Pointer casts remain the direct writer gap;
+retired array reserve stays retired. Full-library/default-format/handoff gates remain
+open, and matched writer cases do not prove every supported type combination.
+
+Evidence: neoCLR `docs/validation/cli-tuple-stores-20261127/README.md`.
