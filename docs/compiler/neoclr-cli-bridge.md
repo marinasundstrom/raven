@@ -21825,3 +21825,14 @@ No compiler source, Runtime Contract or format-default change. Older readers rej
 the required feature; stock CLR does not interpret structural payloads. Full-library
 and default-format/handoff gates remain open. Evidence: neoCLR
 `docs/validation/cli-structural-attributes-20261127/README.md`.
+
+## Whole dependent method-signature blocker (2026-11-27)
+
+A complete Neo.Signals build now isolates an additional persistence gap: SignalSource<T>.Emit
+uses T as its whole method signature. Native metadata supports the public function shape
+and boxed implementation ABI; extended CLI does not yet preserve this pair. Corrected the
+writer diagnostic so it reports the unsupported method instead of querying unresolved
+parameter/result views. Native materialization tests remain green. No compiler source,
+Runtime Contract, runtime behavior or output-default change. The next mapping must retain
+both public signature and transport ABI through required metadata, then qualify Raven
+in both engines. Evidence/proposed mapping: neoCLR `docs/validation/cli-signals-library-20261127/README.md`.
