@@ -21951,3 +21951,13 @@ but ExtendedCli fails at the local-only conversion writer guard. Next work must 
 CLI I4 stack semantics and provider-scoped nominal enum storage without a new opcode.
 No implementation/API/compiler changes in this checkpoint. Evidence: neoCLR
 `docs/validation/cli-imported-enum-audit-20261127/README.md`.
+
+## Imported enum conversion (2026-11-27)
+
+Explicit imported Int32 enum conversions now use the existing CLI I4 evaluation-stack
+semantics, with provider-classified nominal storage/call adaptation. Authored snapshot,
+.NET, interpreter/native and full-core Raven consumers pass, including named, undefined
+and Int32 boundary values. Wrong-category and wrong-scope decoy controls reject.
+No compiler source, Runtime Contract, opcode or feature-bit changes. Other imported enum
+storage/boxing combinations and full-library/default-format gates remain open.
+Evidence: neoCLR `docs/validation/cli-imported-enums-20261127/README.md`.
