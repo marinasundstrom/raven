@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Record mixed structural-bound source/import gaps: RAV0364 for an intersection containing a union, RAV0103 for the opposite source formula, and IntersectionTypeSymbol rejection during metadata import. neoCLR API-authored native/extended execution is qualified separately; compiler behavior and defaults unchanged.
+
 - 2026-11-27: Qualify closed constructed reference constituents in extended CLI structural constraints using local/importing/forwarding Raven consumers in both neoCLR engines and a .NET local control. Preserve RAV0320 for incomplete intersections; compiler source, Runtime Contracts and defaults unchanged.
 
 - 2026-11-27: Qualify imported structural constraint declarations and generic forwarding through extended CLI in both neoCLR engines, retaining RAV0320 for unsatisfied imported intersections. Document matching metadata bridge requirements; compiler source, Runtime Contracts and defaults unchanged.

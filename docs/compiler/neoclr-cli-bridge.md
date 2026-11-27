@@ -22743,3 +22743,37 @@ implementation-library compilation, default-format cleanup and handoff remain op
 Evidence: neoCLR `docs/validation/cli-constructed-structural-20261127`; sources in `samples/metadata-forwarding/constructed-structural`.
 
 Qualified neoCLR implementation: `294423ab7`.
+
+## Mixed structural grouping (2026-11-27)
+
+Extended CLI now preserves closed mixed union/intersection groups already supported
+by the native metadata API, such as Root & (First | Second) and (Root & First) | Second.
+The existing structural TypeSpec tags recursively encode the groups. There is no
+flattening across different operators, distributive rewrite, synthetic definition,
+new opcode or feature bit. This reuses the CLI TypeSpec/table envelope; unlike ordinary
+.NET nominal constraint lists, interpreting these structural groups requires neoCLR's
+existing extension semantics. Intersections still require eligible reference leaves,
+including through a nested union; scalar alternatives nested below an intersection
+reject. Runtime constraint semantics and both execution engines are unchanged.
+
+API-authored native and extended versions both return 42 in interpreter and JIT.
+Exact snapshots retain the opposite-kind child, and tests reject incomplete arguments
+and malformed scalar-under-intersection metadata. Previous scalar-union and interface-
+intersection authoring regressions also pass.
+
+Raven qualification is incomplete and is recorded without a workaround: source
+Root & (First | Second) rejects with RAV0364; (Root & First) | Second rejects with
+RAV0103. Importing the authored mixed provider fails in NativeAssemblySymbol.MapView,
+which calls CreateIntersectionTypeSymbol; IntersectionTypeSymbol currently requires
+nominal interface/extendable-class bounds and rejects the nested union. The checked-in
+probes reproduce these failures. They are compiler source/import gaps retained for
+the author-directed integration work, not successful Raven consumers. No compiler
+source, Runtime Contract, nullable-reference or format-default change is made.
+
+Open structural bounds, nominal constructed bounds, these mixed Raven gaps and the
+full-library/default-format/handoff gates remain open. The native/extended comparison
+qualifies persistence only, not complete platform or compiler support.
+
+Evidence: neoCLR `docs/validation/cli-mixed-structural-20261127`.
+
+Qualified neoCLR persistence implementation: `5c6b03d9f`; Raven mixed source/import support remains unqualified.
