@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Qualify full-core neoCLR unit values and type tokens in both engines after imported-unit binding admission. Correct the Signals dependency diagnosis; compiler sources and Runtime Contracts remain unchanged.
+
 - 2026-11-27: Qualify neoCLR dependent signature persistence and local Raven forwarding
   in both engines. Full Neo.Signals and SignalsDemo emit; imported execution remains
   blocked by runtime TypeSpec-owner admission. No compiler source or Runtime Contract changes.

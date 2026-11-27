@@ -21848,3 +21848,14 @@ execution exposes initial TypeRef admission for a constructed SignalSource<T> me
 owner as the next gap. No compiler source, Runtime Contract or default-format change.
 Open/method-generic dependent calls and full-library/imported execution remain unqualified.
 Evidence: neoCLR `docs/validation/cli-dependent-signatures-20261127/README.md`.
+
+## Imported unit binding and Signals diagnosis (2026-11-27)
+
+The explicit provider binding now admits imported inhabited System.Void storage and
+initobj. Authored and full-core Raven unit consumers pass both engines. Missing scope
+and wrong CLASS categories still reject. No compiler source, Runtime Contract or
+format selection changes. The earlier Signals TypeSpec-owner diagnosis was incomplete:
+provider unit admission was the underlying blocker. Signals now reaches a duplicate-type
+validation error. Imported unit-valued function results also require an independent
+no-result discriminator in FunctionImport; this remains open.
+Evidence: neoCLR `docs/validation/cli-imported-unit-20261127/README.md`.
