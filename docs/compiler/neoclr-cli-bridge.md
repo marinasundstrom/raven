@@ -22713,3 +22713,33 @@ compilation, default-output cleanup and final integration handoff remain open.
 Evidence: neoCLR `docs/validation/cli-structural-imports-20261127`; samples in `samples/metadata-forwarding/structural-imports`.
 
 Qualified neoCLR implementation: `b48beaa93`.
+
+## Constructed structural method bounds (2026-11-27)
+
+Closed reference constructions now persist as constituents of extended union/
+intersection method bounds, both local and imported. GenericParamConstraint still
+points to the structural TypeSpec; a constructed leaf uses ordinary GENERICINST
+(0x15), CLASS (0x12), its TypeDefOrRef-coded definition, argument count and argument
+signatures. Existing composition feature bits and scoped identity remain unchanged.
+This reuses .NET's construction encoding while retaining neoCLR's structural grouping;
+ordinary .NET readers still cannot interpret the structural composition tags.
+
+C# authoring validates closed constituent ownership/scopes, the reader retains generic
+arguments in the facade, and the Rust decoder admits closed local/scoped constructions
+for existing constraint verification. No new opcode, runtime representation or generic
+variance is introduced. The qualification checks that First<Int64> does not satisfy
+First<Int32>, rejects value providers and unused sealed intersection constituents,
+and preserves the current rejection of open structural bound persistence.
+
+Raven local, importing and generic-forwarding samples compile unchanged against full
+extended core and return 42 in both engines. The local source also returns 42 on .NET;
+a missing intersection requirement still produces RAV0320. No compiler source,
+Runtime Contract, nullable-reference or default-output change. Synchronize the matching
+metadata DLL/PDB beside rvnc. This is native extended persistence, not a carrier bridge.
+
+Open and mixed nested structural bounds, nominal constructed-bound paths, full
+implementation-library compilation, default-format cleanup and handoff remain open.
+
+Evidence: neoCLR `docs/validation/cli-constructed-structural-20261127`; sources in `samples/metadata-forwarding/constructed-structural`.
+
+Qualified neoCLR implementation: `294423ab7`.
