@@ -22327,3 +22327,20 @@ gap without changing Raven/compiler source, Runtime Contracts, type semantics or
 format defaults. Full-library and final handoff qualification remain open.
 
 See [evidence](../../../neoclr/docs/validation/cli-imported-constructed-base-20261127/README.md).
+
+## Inherited generic interfaces and library checkpoint (2026-11-27)
+
+A direct two-assembly Raven consumer now qualifies interface conformance and override
+dispatch inherited through an imported generic class base. Provider Reader<int>
+dispatch reaches the concrete leaf and returns 42 in both engines. The existing .NET
+constructed-base/interface control also passes. No implementation change was needed.
+
+Fresh full-source Configuration, DI, Logging and Options builds still exit 1 in Raven
+emission admission. Configuration currently reports MemoryConfiguration.entries.Count;
+Logging reports NullLogger.BeginScope<TState>; DI and Options retain their member/call
+errors. Different first diagnostics do not establish that earlier failures are fixed.
+The compiler driver hash is unchanged. Preserve correct metadata flags and source
+contracts; compiler discrepancies retain the agreed integration ownership. Full-library,
+format-default and handoff gates remain open.
+
+Evidence: [consumer](../../../neoclr/docs/validation/cli-inherited-generic-interface-20261127/README.md), [library builds](../../../neoclr/docs/validation/cli-library-checkpoint-20261127/README.md).
