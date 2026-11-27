@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Qualify generic function alternatives inside neoCLR union signatures and body TypeSpecs. Method/type-generic Raven consumers and authored generic locals/casts pass both formats/engines, with a matching .NET source control and invalid-scope rejection. Compiler source, Runtime Contracts and defaults are unchanged.
+
 - 2026-11-27: Qualify all 14 primitive/String union round-trips in Native/ExtendedCli on both neoCLR engines, including primitive pattern/extraction persistence and exact backend identity. Record the full .NET control's Test_nint BadImageFormatException and passing subset separately; no compiler source, Runtime Contract or output-default changes.
 
 - 2026-11-27: Qualify existing callback-to-union widening and function-pattern invocation with neoCLR extended TypeSpec persistence in both engines and .NET. Record closed-function profile limits and destination-typed null lowering; compiler source, Runtime Contracts and output defaults are unchanged.

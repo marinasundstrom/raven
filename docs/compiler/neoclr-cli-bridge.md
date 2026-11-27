@@ -22909,3 +22909,25 @@ Evidence: neoCLR `docs/validation/cli-primitive-unions-20261127`; executable sou
 full-library, default-format and final handoff gates remain open.
 
 Implementation: neoCLR `5f9fb516d`.
+
+## Generic function union scope (2026-11-27)
+
+neoCLR now persists function alternatives with enclosing method/type generic parameters
+inside extended union signatures and TypeSpecs. Existing VAR/MVAR encodings compose
+with the function/union extensions; the C# metadata reader/writer and Rust reader own
+the mapping. There is no new nominal wrapper, opcode, feature bit or temporary bridge
+encoding. Declaration/use scopes still validate indices; closed nominal composition
+constituents and structural method-bound rules remain unchanged.
+
+The Raven sample forwards `((T) -> T) | int` through a generic function and generic
+class method before narrowing/invoking the callback. It returns 42 in Native and
+ExtendedCli on both engines, and on .NET. Authored generic locals/casts and specialized
+calls also execute on both engines/formats; host/Rust malformed-scope checks reject.
+This supersedes the earlier closed-function-only persistence limitation. It makes
+no compiler-source, Runtime Contract, nullable-reference or output-default change.
+
+Evidence: neoCLR `docs/validation/cli-open-function-unions-20261127`; sample:
+`samples/metadata-forwarding/open-function-unions/Consumer.rvn`. Broader open structural
+shapes and full-library/default-format/handoff gates remain separate qualifications.
+
+Implementation: neoCLR `42743d55c`.
