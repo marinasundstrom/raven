@@ -22240,3 +22240,20 @@ change is involved. This qualifies actual library implementation paths beyond di
 array instruction fixtures; it does not close full-library or format-default gates.
 
 See [evidence](../../../neoclr/docs/validation/cli-array-api-20261127/README.md).
+
+## Imported class-base audit (2026-11-27)
+
+A two-assembly Raven program with an open provider class, private base storage,
+constructor chaining and an inherited call returns 42 in both engines using Native
+format. ExtendedCli emits the provider but rejects the consumer in nominal writer
+admission. Existing .NET external-base controls pass. This is a persistence gap,
+separate from the deferred compiler member-projection/admission discrepancies.
+
+The next slice must preserve TypeDef.Extends/TypeRef dependency identity and provider
+layout across the writer and both readers; simply removing the writer guard would
+misencode arbitrary bases. Native APIs already support external class bases, including
+constructed forms. Start with nongeneric ownership and qualify constructor/storage/
+virtual behavior; constructed inheritance remains tracked follow-up. No semantics,
+Runtime Contract, compiler source or default-format change is made by this audit.
+
+See [evidence](../../../neoclr/docs/validation/cli-external-base-audit-20261127/README.md).
