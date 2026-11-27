@@ -22931,3 +22931,29 @@ Evidence: neoCLR `docs/validation/cli-open-function-unions-20261127`; sample:
 shapes and full-library/default-format/handoff gates remain separate qualifications.
 
 Implementation: neoCLR `42743d55c`.
+
+## Nominal value union persistence (2026-11-27)
+
+neoCLR's C# metadata API now persists closed nominal value alternatives using standard
+VALUETYPE/GENERICINST signatures inside its union TypeSpec extension. Owned and imported
+identities and exact generic arguments survive snapshots and forwarding imports.
+Intersections and structural method bounds retain their reference-only rules.
+
+The shared runtime linker now binds ancestry before constructed-union validation,
+preserving System.Object/System.ValueType and checking base ownership. This fixes the
+extended-load failure caused by observing a struct's still-scoped ValueType base.
+No compiler source, Runtime Contract, nullability, feature-bit, opcode, carrier or
+format-default change is made; the persistence extension has no temporary replacement
+representation beyond the existing union TypeSpec tag.
+
+Local and separate-provider Raven consumers return 42 in both Native/ExtendedCli and
+both engines; the same local source runs on .NET. The tests include ordinary and
+constructed structs, wrong-construction patterns, field extraction, metadata imports,
+21 constructed-type regressions and invalid base ownership. Enum signature snapshots
+are qualified only for inspection; enum-union execution is not newly supported.
+
+Evidence: neoCLR `docs/validation/cli-value-unions-20261127`; sources:
+`samples/metadata-forwarding/value-unions`. Full-library/default-format/handoff gates
+and broader open/value profiles remain separate work.
+
+Implementation: neoCLR `217970126`.
