@@ -21737,3 +21737,25 @@ Contract or format-default change. Enum/literal-field attributes remain unsuppor
 reject enum-member annotations rather than silently dropping them. Property/generic-
 parameter attributes, broader payloads and full-library/default-format gates remain open.
 Evidence: neoCLR `docs/validation/cli-field-attributes-20261127/README.md`.
+
+## Property attributes (2026-11-27)
+
+Existing instance/static property attributes now persist in standard Property and
+CustomAttribute rows. C# projections remain immutable; runtime Property tokens retain
+ownership independently from accessor MethodDef annotations. Authored and full-core
+Raven retention consumers pass both engines. No compiler source, Runtime Contract or
+format-default change. Generic-parameter attributes, broader payloads and full-library/
+default-format gates remain open.
+Evidence: neoCLR `docs/validation/cli-property-attributes-20261127/README.md`.
+
+### Raven attribute-target discrepancy
+
+An unqualified `[DynamicallyAccessedMembers(...)]` on the expression-bodied property
+was emitted on both Property and getter MethodDef. C# inspection confirmed the two
+targets; native execution rejected the method contract with DAM1001 on get_Type.
+Explicit `[property: DynamicallyAccessedMembers(...)]` emits only the Property
+annotation. The tested sample uses this explicit target and asserts the absence of
+method-level duplicates. Preserve correct metadata and retention validation; the
+unqualified-targeting compiler discrepancy is deferred to the agreed Raven integration
+handoff, with no compiler source changes in this slice. Reproduce by removing
+`property:` from this sample and comparing emitted attribute targets/native execution.
