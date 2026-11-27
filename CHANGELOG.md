@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Qualify full-core imported enum default/ref/copy flows in both neoCLR engines after runtime storage admission. No compiler source, Runtime Contract or encoding changes.
+
 - 2026-11-27: Qualify imported Int32 enum conversions against the extended core in both neoCLR engines after writer/stack-lowering support. Preserve named and undefined values; no compiler source or Runtime Contract changes.
 
 - 2026-11-27: Record rebuilt-driver implementation-library failures and imported enum conversion audit: unchanged Raven Native control runs in both engines, while ExtendedCli reaches the local-enum-only writer guard. No compiler source changes.

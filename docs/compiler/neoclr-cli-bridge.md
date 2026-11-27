@@ -21961,3 +21961,13 @@ and Int32 boundary values. Wrong-category and wrong-scope decoy controls reject.
 No compiler source, Runtime Contract, opcode or feature-bit changes. Other imported enum
 storage/boxing combinations and full-library/default-format gates remain open.
 Evidence: neoCLR `docs/validation/cli-imported-enums-20261127/README.md`.
+
+## Imported enum managed storage (2026-11-27)
+
+Provider-validated Int32 enums now admit standard initobj/ldobj/stobj with exact nominal
+managed-address identity. Authored .NET and both neoCLR engines preserve zero default,
+undefined values and independent copies; a full-core Raven ref/default sample returns
+42 in both engines. A distinct enum address rejects even with the same underlying type.
+No compiler source, Runtime Contract or encoding changes. Other enum operation
+combinations and full-library/default-format gates remain open. Evidence: neoCLR
+`docs/validation/cli-imported-enum-storage-20261127/README.md`.
