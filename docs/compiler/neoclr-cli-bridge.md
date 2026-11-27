@@ -22344,3 +22344,22 @@ contracts; compiler discrepancies retain the agreed integration ownership. Full-
 format-default and handoff gates remain open.
 
 Evidence: [consumer](../../../neoclr/docs/validation/cli-inherited-generic-interface-20261127/README.md), [library builds](../../../neoclr/docs/validation/cli-library-checkpoint-20261127/README.md).
+
+## Imported generic abstract-class slots (2026-11-27)
+
+Definition-based `AssemblyBuilder.ImportReference(MethodDefinition, ...)` now accepts
+public nongeneric abstract instance slots declared by generic abstract reference
+classes. Construct the returned method reference with the declaring-type arguments
+before emitting `callvirt`. The previous generic-owner guard rejected these definitions
+even though symbol-authored references already executed correctly. Method-generic
+abstract class slots remain outside this admission change. Static, final, nonvirtual
+and nonabstract-owner contracts retain their existing validation.
+
+Ordinary CLI TypeSpec/MemberRef signatures preserve owner VAR substitution. The same
+API-authored image passes .NET and both neoCLR engines, including null-receiver checks;
+direct calls to abstract slots reject. Reader/writer snapshots round-trip exactly.
+A separate Raven provider/consumer passes both engines against full extended core.
+No runtime opcode, compiler source, Runtime Contract or format-default change is needed.
+Full-library compiler admission failures and final handoff gates remain open.
+
+See [validation](../../../neoclr/docs/validation/cli-generic-abstract-base-20261127/README.md).
