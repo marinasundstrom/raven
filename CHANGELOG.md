@@ -4,9 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
-- 2026-11-27: Record the complete Neo.Signals extended-emission blocker and corrected
-  metadata diagnostic for whole dependent method signatures. Compiler source and
-  Runtime Contracts are unchanged; persistence support remains pending.
+- 2026-11-27: Qualify neoCLR dependent signature persistence and local Raven forwarding
+  in both engines. Full Neo.Signals and SignalsDemo emit; imported execution remains
+  blocked by runtime TypeSpec-owner admission. No compiler source or Runtime Contract changes.
 
 - 2026-11-27: Qualify neoCLR structural type-valued attributes with full-core Raven
   tuple/function inspection in both engines. Required metadata feature 0x8000 needs

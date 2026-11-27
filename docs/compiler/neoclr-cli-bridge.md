@@ -21836,3 +21836,15 @@ parameter/result views. Native materialization tests remain green. No compiler s
 Runtime Contract, runtime behavior or output-default change. The next mapping must retain
 both public signature and transport ABI through required metadata, then qualify Raven
 in both engines. Evidence/proposed mapping: neoCLR `docs/validation/cli-signals-library-20261127/README.md`.
+
+## Dependent method-signature persistence (2026-11-27)
+
+Required feature `0x10000` now preserves dependent public FunctionType separately from
+abstract/boxed MethodDef transport signatures. C# snapshots and Rust loading restore
+existing native contracts; closed local owner calls validate the materialized public
+shape. Authored and full-core Raven forwarding consumers pass both engines, with malformed
+relationship/ABI/call rejection. Complete Neo.Signals and SignalsDemo now emit; their
+execution exposes initial TypeRef admission for a constructed SignalSource<T> member
+owner as the next gap. No compiler source, Runtime Contract or default-format change.
+Open/method-generic dependent calls and full-library/imported execution remain unqualified.
+Evidence: neoCLR `docs/validation/cli-dependent-signatures-20261127/README.md`.
