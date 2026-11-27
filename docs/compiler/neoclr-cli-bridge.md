@@ -23006,3 +23006,14 @@ The local/importing sample indexes `[[40, 2]]` after generic forwarding and retu
 Compiler source, Runtime Contracts and format defaults are unchanged; scope, ownership
 and dispatch checks remain. Evidence: neoCLR commit `91596de8f`,
 `docs/validation/cli-jagged-method-imports-20261127/README.md`. Full-platform gates remain open.
+
+## Jagged-array field reference admission (2026-11-27)
+
+neoCLR's `CreateFieldReference` now accepts recursive vectors such as `T[][]` on generic
+owners, matching function/method reference admission. Generic field substitution already
+preserves each array level. The former `unsupported native field contract` diagnostic
+came from the metadata facade. CLI SZARRAY/MemberRef encoding, runtime layout, Raven
+source behavior, Runtime Contracts and defaults remain unchanged. The consumer reads
+an imported public field and indexes its nested arrays; field visibility is intentional
+for this test. Evidence: neoCLR commit `d6e737703`,
+`docs/validation/cli-jagged-field-imports-20261127/README.md`. Full-platform gates remain open.

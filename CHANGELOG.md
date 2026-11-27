@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Document neoCLR authored jagged-array field references with generic owner substitution and preserved CLI array semantics; no compiler source or Runtime Contract changes.
+
 - 2026-11-27: Document neoCLR authored method-reference support for jagged generic arrays, retaining CLI array semantics and nested scope/ownership checks without compiler or Runtime Contract changes.
 
 - 2026-11-27: Document neoCLR metadata support for closed tuples across generic free-function imports and authored references. Existing source and Runtime Contracts are preserved; open tuple elements remain outside this qualification.
