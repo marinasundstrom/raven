@@ -22177,3 +22177,18 @@ null-array consumers retain the terminal fault. Existing fresh literal identity,
 compiler semantics, Runtime Contracts and writer defaults are unchanged.
 
 Evidence: neoCLR docs/validation/cli-null-reference-arrays-20261127/README.md.
+
+## Array fault ordering (2026-11-27)
+
+The interpreter now checks a null array receiver before converting/validating a
+negative index. This aligns its terminal fault with .NET controls and native code:
+null plus an invalid index produces NullReference; a non-null array still produces
+IndexOutOfRange for invalid indices. Operand expressions are still evaluated before
+the array instruction. No catchable exceptions or compiler semantics are introduced.
+
+Typed/compact Int32 and String controls cover negative I4/native and high-bit native
+indices on null arrays, including scalar element addresses. Both engines pass. Raven
+original/compact negative-index null-array consumers retain NullReference. Compiler
+source, Runtime Contracts and format defaults remain unchanged.
+
+Evidence: neoCLR docs/validation/cli-array-fault-order-20261127/README.md.
