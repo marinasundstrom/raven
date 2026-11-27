@@ -22192,3 +22192,23 @@ original/compact negative-index null-array consumers retain NullReference. Compi
 source, Runtime Contracts and format defaults remain unchanged.
 
 Evidence: neoCLR docs/validation/cli-array-fault-order-20261127/README.md.
+
+## Native-sized array allocation lengths (2026-11-27)
+
+NewArray/newarr authoring and extended loading accept I4 and native-integer counts,
+including a direct ldlen result. Native execution checks the full count before calling
+its existing Int32-length allocator ABI. Negative values retain RuntimeError; counts
+above the existing Int32 array limit retain ArrayLimitExceeded. The .NET controls
+report OverflowException for the tested invalid values; neoCLR retains terminal faults.
+
+Byte, Int32, String and jagged-array controls pass both engines, including zero/one,
+ldlen-to-newarr and a high count whose low 32 bits are zero. A metadata-authored
+caller allocates using a Raven nint-returning provider and passes both engines.
+Array<T>.Create retains its existing Int32 public parameter; no new source overload,
+compiler emission, Runtime Contract or format-default change is implied.
+
+Full-library compiler blockers, array covariance/store checks and default-format/
+handoff qualification remain open. The Raven driver hash matches the prior library
+audit, so those unchanged failing builds were not repeated in this slice.
+
+Evidence: neoCLR docs/validation/cli-native-lengths-20261127/README.md.
