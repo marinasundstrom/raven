@@ -22407,3 +22407,23 @@ The failing Raven probe is retained as diagnostic evidence, not a working sample
 No compiler source, Runtime Contract or format-default change is made here.
 
 See [evidence](../../../neoclr/docs/validation/cli-generic-interface-helper-20261127/README.md).
+
+## Static interface property accessors (2026-11-27)
+
+The extended writer now accepts the CLI SpecialName flag on static interface helpers
+when they are associated property accessors. It uses the same association-aware flag
+normalization as ordinary class properties; the flag is not admitted indiscriminately
+on unrelated helpers. Existing Property/PropertyMap/MethodSemantics rows, static
+PROPERTY signatures and ordinary MemberRef `call` instructions preserve the contract.
+Both readers and engines already handle these rows and need no implementation change.
+
+The API fixture verifies a read-only static property through .NET reflection and a
+separate imported accessor call, exact reader/writer snapshots, and malformed instance
+accessor rejection. API-authored and direct Raven provider/consumer images return 42
+in both engines against full extended core. Ordinary and generic-owner helper controls
+still pass. This test qualifies the read-only case; static setter and broader generic
+property combinations are not claimed as executed coverage. No compiler source,
+Runtime Contract, type semantics or format-default change; full-library/handoff gates
+remain open.
+
+See [validation](../../../neoclr/docs/validation/cli-static-interface-property-20261127/README.md).
