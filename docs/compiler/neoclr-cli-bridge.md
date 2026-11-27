@@ -22274,3 +22274,21 @@ gaps. No compiler source, Runtime Contract or format-default change; full-librar
 handoff gates stay open.
 
 See [evidence](../../../neoclr/docs/validation/cli-external-bases-20261127/README.md).
+
+## Imported abstract class slots (2026-11-27)
+
+Extended CLI now writes public abstract-class callvirt references using ordinary
+TypeRef/MemberRef identity. The provider owns the abstract declaration; derived
+classes retain normal override metadata. Definition-based ImportReference admits
+nongeneric, public, instance, virtual, abstract, nonfinal slots on nongeneric abstract
+reference classes. Symbol-authored references remain supported. IsInterfaceMethod
+now reflects the declaring interface, not abstractness; use RequiresVirtualDispatch
+for call selection. Direct abstract calls still reject before body mutation.
+
+.NET snapshots/dispatch/null controls, interface regressions, both-engine authored
+fixtures and a direct two-assembly Raven sample pass. Null retains neoCLR's terminal
+fault semantics. No runtime implementation, compiler source, Runtime Contract or
+format-default change. Constructed external ancestry, other generic abstract
+combinations and full-library/handoff qualification remain open.
+
+See [evidence](../../../neoclr/docs/validation/cli-abstract-bases-20261127/README.md).
