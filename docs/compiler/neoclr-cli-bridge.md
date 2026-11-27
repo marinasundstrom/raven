@@ -21991,3 +21991,20 @@ qualification remain open. See neoCLR evidence `docs/validation/cli-imported-enu
 Native selection also retains types used only by unbox.any; CLI string operands
 receive their Object reference view before boxed-value queries. Negative tests compile
 each entry independently, including consumers with no matching box producer.
+
+## Imported enum arrays (2026-11-27)
+
+The existing standard newarr/ldelem/stelem encoding now has explicit imported Int32
+enum qualification: provider-scoped TypeRefs retain nominal array storage, zero
+initialization and undefined enum values. C# snapshot and .NET controls, focused
+interpreter/native tests and a full-core Raven Array<StringComparison> consumer cover
+these paths. Null and empty-array indexed reads preserve NullReference and
+IndexOutOfRange faults. Native newarr now admits Int32 enums and allocates initialized
+pointer-free scalar storage, retaining nominal array and element identities. Typed
+stores use the corresponding primitive-storage path rather than tracing numeric bits
+as references. No writer, reader, opcode, Runtime Contract or compiler-source change.
+
+This qualification does not cover enum array covariance/equivalence, managed element
+addresses, wider enum underlying types or every generic array member. Full-library
+compiler blockers, init-only emitter propagation, default-format cleanup and final
+handoff remain open. See neoCLR `docs/validation/cli-imported-enum-arrays-20261127/README.md`.
