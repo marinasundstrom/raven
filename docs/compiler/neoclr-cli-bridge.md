@@ -22008,3 +22008,24 @@ This qualification does not cover enum array covariance/equivalence, managed ele
 addresses, wider enum underlying types or every generic array member. Full-library
 compiler blockers, init-only emitter propagation, default-format cleanup and final
 handoff remain open. See neoCLR `docs/validation/cli-imported-enum-arrays-20261127/README.md`.
+
+## Managed array element addresses (2026-11-27)
+
+The metadata API now persists existing Ldelema authoring as CLI opcode 0x8f with its
+scoped type token. The reader validates complete operands, exact array element types
+and I4 indices, then produces the existing typed managed address. Native execution
+adds initialized scalar/Int32-enum element addresses to the previously supported byte
+path, checking null and bounds before exposing the address. No feature bit, guest API,
+Runtime Contract or new native service is needed.
+
+C# snapshot/.NET controls and both engines cover typed ref writes, default reads,
+ordinary indexed reads and null/bounds faults. Raven rejects ref values[0] before
+emission (NEOMETA001: only owned locals or ref/out parameter addresses). A separate
+metadata-authored caller exercises a Raven-authored ref function in both engines;
+that does not qualify the rejected source consumer. Raven emitter integration must
+lower supported array-element lvalues to Ldelema rather than requiring copied locals.
+
+Readonly prefixes, reference-element covariance, general record/structural element
+addresses and GC stress with interior borrows are not newly qualified. Existing
+reserved-array borrow restrictions remain. Full-library/default-format/handoff gates
+remain open. See neoCLR `docs/validation/cli-array-addresses-20261127/README.md`.

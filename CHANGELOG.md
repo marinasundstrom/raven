@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Document extended CLI ldelema/runtime support and the remaining Raven ref-array-element emission gap. A metadata-authored array caller invokes a Raven ref function in both engines; the direct source consumer remains rejected. No compiler source or Runtime Contract changes.
+
 - 2026-11-27: Qualify full-core Array<StringComparison> initialized reads and typed writes in both neoCLR engines. No compiler source, Runtime Contract or metadata encoding changes.
 
 - 2026-11-27: Document imported Int32 enum boxing and pattern qualification against the extended metadata writer; preserve existing exact enum-unboxing semantics and record the .NET cross-enum difference. No compiler source or Runtime Contract change.
