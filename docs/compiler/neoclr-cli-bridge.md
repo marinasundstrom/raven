@@ -21869,3 +21869,14 @@ Authored calls and a two-assembly Raven Identity<unit> sample return 42 in both 
 No compiler source, Runtime Contract, CLI extension or instruction changes. Signals
 duplicate-type validation and full-library/default-format/handoff gates remain open.
 Evidence: neoCLR `docs/validation/cli-unit-import-calls-20261127/README.md`.
+
+## Assembly-owned internal CLI declarations (2026-11-27)
+
+Internal top-level types and their nested descendants now receive assembly-qualified
+execution keys while preserving source names, metadata origins and identities. This
+reuses the native writer's separation of execution keys and introspection names.
+Authored and Raven two-assembly callback consumers pass both engines; complete Signals
+passes the interpreter and reaches native unit-boxing admission as the next gap.
+Public same-name assembly types and friend imports remain separate qualification gaps.
+No compiler source, Runtime Contract, CLI encoding or instruction change.
+Evidence: neoCLR `docs/validation/cli-internal-owners-20261127/README.md`.

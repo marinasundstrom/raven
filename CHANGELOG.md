@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Qualify independent internal callback adapters in both neoCLR engines after assembly-owned runtime name mapping. Complete Signals passes the interpreter; native unit boxing remains open. No compiler source or Runtime Contract changes.
+
 - 2026-11-27: Qualify cross-assembly Identity<unit> and no-result calls in both neoCLR engines after preserving imported result shape. No compiler source or Runtime Contract changes.
 
 - 2026-11-27: Qualify full-core neoCLR unit values and type tokens in both engines after imported-unit binding admission. Correct the Signals dependency diagnosis; compiler sources and Runtime Contracts remain unchanged.
