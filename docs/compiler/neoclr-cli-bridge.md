@@ -21890,3 +21890,20 @@ Raven generic unit-boxing sample returns 42 in both engines. No compiler source,
 Runtime Contract, CLI encoding or instruction changes. Signals native compilation
 now reaches metadata-origin validation; complete native execution remains open.
 Evidence: neoCLR `docs/validation/cli-unit-boxes-20261127/README.md`.
+
+## Dependent signature parameter origins (2026-11-27)
+
+Native specialization now rebuilds parameter-origin slots for the closed public
+function signature. The boxed implementation's one Object[] transport parameter
+cannot describe a zero- or two-argument callback. Source metadata and persisted
+Param rows remain unchanged; synthesized execution slots use zero tokens. Origin
+validation remains strict and now identifies the failing member and slot counts.
+
+The Raven zero/two-argument forwarding sample returns 42 in both engines. Complete
+SignalsDemo now passes both engines, including ordered subscriptions, duplicate
+handles, nullable arguments and removal. No compiler source, Runtime Contract,
+CLI encoding or calling-convention changes. Boxed dependent implementations remain
+a neoCLR extension; their transport representation is not a new .NET semantic rule.
+Broader open/method-generic combinations, full-library/default-format and handoff
+gates remain open. Evidence: neoCLR
+`docs/validation/cli-dependent-arities-20261127/README.md`.

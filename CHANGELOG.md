@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Qualify zero/two-argument dependent callbacks and complete SignalsDemo in both neoCLR engines after runtime parameter-origin specialization fixes. No compiler source or Runtime Contract changes.
+
 - 2026-11-27: Qualify generic unit/object boxing in both neoCLR engines after native scalar-box admission. Signals native metadata-origin validation remains open; compiler source and Runtime Contracts are unchanged.
 
 - 2026-11-27: Qualify independent internal callback adapters in both neoCLR engines after assembly-owned runtime name mapping. Complete Signals passes the interpreter; native unit boxing remains open. No compiler source or Runtime Contract changes.
