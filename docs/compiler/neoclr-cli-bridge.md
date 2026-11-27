@@ -22131,3 +22131,22 @@ covariance/dynamic incompatible stores and full-library/default-format/handoff g
 remain open.
 
 Evidence: neoCLR docs/validation/cli-boolean-compact-arrays-20261127/README.md.
+
+## Native-sized array indices (2026-11-27)
+
+Metadata authoring and extended body loading now accept Int32 and native integer
+indices for array reads, writes and element addresses. Native execution checks all
+index bits before adapting to the existing Int32-bounded array layout. Interpreter
+and shared verification already supported these index types. Literal-null compact
+reference stores now retain the stored reference category and reach the null fault.
+
+Typed/compact Int32 and String fixtures pass .NET and both engines, including
+4294967296, negative indices, nulls and scalar addresses on the 64-bit host. Raven's
+direct nint-index sample still reports NEOMETA001; a metadata-authored caller using
+a Raven nint-returning provider passes both engines. This does not qualify direct
+source indexing. Compiler source, Runtime Contracts and format defaults are unchanged.
+
+Native-sized allocation lengths, broader array covariance/store checks, compiler
+emission gaps and full-library/default-format/handoff gates remain open.
+
+Evidence: neoCLR docs/validation/cli-native-indices-20261127/README.md.

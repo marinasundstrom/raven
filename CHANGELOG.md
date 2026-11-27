@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Document neoCLR native-sized array index support and direct Raven nint-index NEOMETA001 gap. A Raven-provider harness passes both engines; compiler source, Runtime Contracts and format defaults are unchanged.
+
 - 2026-11-27: Document neoCLR compact Boolean-array support and both-engine qualification of a normalized Raven bool-array sample. No compiler source, Runtime Contract or writer-default changes.
 
 - 2026-11-27: Document compact reference-array support in neoCLR and both-engine execution of a normalized Raven string-array sample. Compiler source, Runtime Contracts and writer defaults remain unchanged; covariance remains an alignment gap.
