@@ -22150,3 +22150,15 @@ Native-sized allocation lengths, broader array covariance/store checks, compiler
 emission gaps and full-library/default-format/handoff gates remain open.
 
 Evidence: neoCLR docs/validation/cli-native-indices-20261127/README.md.
+
+## String scope audit correction (2026-11-27)
+
+Isolated controls show that same-reference String equality works in both engines
+without Object TypeRef. The missing-scope error reported during native-index testing
+comes from compact literal-null array loads, which currently request an Object
+element contract. That loader gap remains open. Repeated equal string literals have
+fresh identities in both engines, consistent with the existing platform design;
+automatic literal interning remains unselected and is not changed by this migration.
+No implementation or new Raven-source qualification is claimed by this audit.
+
+Evidence: neoCLR docs/validation/cli-string-scope-audit-20261127/README.md.
