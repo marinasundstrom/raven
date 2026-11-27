@@ -22090,3 +22090,25 @@ both engines on the tested 64-bit platform. Writer defaults, compiler source and
 Runtime Contracts remain unchanged. Raw pointer arrays, Boolean/Char aliases,
 reference compact forms, native-sized indices and full-library/default-format/handoff
 gates remain open. See neoCLR `docs/validation/cli-native-compact-arrays-20261127/README.md`.
+
+## Compact reference arrays (2026-11-27)
+
+The extended reader accepts standard ldelem.ref/stelem.ref and derives the element
+contract from the array operand. Existing typed reference-array operations handle
+initialized nulls, identity, replacement, null-array and bounds faults. Scalar
+storage is rejected. No new runtime opcode, metadata extension or public API.
+
+.NET controls and both engines cover local class, Object, string and jagged arrays.
+The Object fixture explicitly casts its local class instance to the bootstrap Object
+view; implicit bootstrap-root assignment is not qualified by this test. A Raven
+string-array sample executes in both engines after five typed operations are
+normalized to compact reference operations. This test-only rewrite preserves method
+offsets and is restricted to this known homogeneous probe. Compiler source, writer
+defaults and Runtime Contracts remain unchanged.
+
+Array covariance and runtime-checked incompatible reference stores remain alignment
+gaps, not newly defined semantics. This slice preserves the existing exact array
+contract. Native-sized indices, remaining compact aliases and full-library/default-
+format/handoff qualification also remain open.
+
+Evidence: neoCLR docs/validation/cli-reference-compact-arrays-20261127/README.md.
