@@ -22624,3 +22624,29 @@ unchanged. This qualifies method-bound persistence; complete implementation-libr
 builds and default-format/handoff gates remain open.
 
 Evidence: neoCLR `docs/validation/cli-imported-constraints-20261127/README.md`.
+
+## Multiple nominal method bounds (2026-11-27)
+
+Extended GenericParamConstraint tables now permit repeated parameter owners with
+distinct nominal targets, using ordinary CLI rows. Method authoring retains the full
+list of class/interface requirements. Both readers reject duplicate owner/target pairs,
+unsorted owners and multiple resolved class bounds; existing category conflicts and
+runtime generic-argument conformance remain enforced. A class plus two interfaces
+round-trips and executes on .NET and both neoCLR engines. No new extension flag,
+constraint semantics or opcode is introduced.
+
+Raven imports the API-authored three-bound method and calls it with a conforming
+imported class in interpreter and JIT against full extended core. Source-level Raven
+conjunction declarations are a separate remaining gap: NeoClrCallableDefinitionBuilder
+uses a structural intersection constraint for multiple source bounds. The retained
+probe returns 42 on .NET but extended writing rejects its structural bound. Do not
+flatten it into nominal rows and erase its native structural representation merely
+to pass this slice. Structural TypeSpec constraint persistence is the next mapping.
+
+The old DuplicateOwner negative fixture now duplicates the target as well: repeating
+only the owner with a distinct interface/class bound is valid. Updated tests still
+reject real duplicates, conflicting class bounds and an argument satisfying only the
+class requirement. Compiler source, Runtime Contracts and output defaults are unchanged.
+Full-library/default-format/handoff gates remain open.
+
+Evidence: neoCLR `docs/validation/cli-multiple-constraints-20261127/README.md`.
