@@ -22550,3 +22550,38 @@ retired array reserve stays retired. Full-library/default-format/handoff gates r
 open, and matched writer cases do not prove every supported type combination.
 
 Evidence: neoCLR `docs/validation/cli-tuple-stores-20261127/README.md`.
+
+## Unmanaged pointer-cast persistence (2026-11-27)
+
+Existing pointer-to-pointer casts now persist through standard `conv.u` followed by
+a private local whose CLI PTR signature records the destination type. Slots are
+reused by target signature and bounded by the existing local budget. No new opcode,
+feature flag or nominal pointer wrapper is introduced. Nominal stack adaptation
+retargets pointer values at typed storage/call/return boundaries using the existing
+`PointerCast` operation. Pointer `conv.u` preserves its address/tracking representation
+until that typed boundary; general pointer/native-integer interchange remains a gap.
+Managed references and integers do not gain implicit unmanaged-pointer conversions.
+Mixed-pointee equality remains rejected unless the source explicitly casts to a
+common type, preserving the existing verifier contract.
+
+Qualification exposed a native backend gap: PointerCast was rejected despite existing
+interpreter/runtime support. Native raw-pointer admission now requires a raw-pointer
+operand and supported destination; emission preserves the address lane without
+allocation or dereferencing. This fills existing operation support rather than adding
+a new language cast. Full unsafe memory access and tracking behavior are not newly
+qualified by address-only tests.
+
+Five .NET controls compare zero/nonzero addresses after an Int32*/Byte*/Int32* round
+trip. Authored and Raven libraries pass the same five cases in interpreter and native
+execution. A full-core Raven executable also returns 42 on .NET and both neoCLR engines.
+Existing pointer storage/equality/signature tests and integer-fabrication rejection
+pass. Compiler source, Runtime Contracts and output defaults are unchanged; unsafe
+source remains explicitly enabled.
+
+All active direct cases in the audited native-writer operation inventory now have
+extended mappings. `array.reserve` remains deliberately retired. This bounded inventory
+does not prove every guard/type/import combination or full-platform readiness.
+Full-library compilation, default-format simplification and final integration handoff
+remain open.
+
+Evidence: neoCLR `docs/validation/cli-pointer-casts-20261127/README.md`.

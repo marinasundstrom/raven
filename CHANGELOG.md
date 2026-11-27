@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Qualify unsafe pointer-cast source on .NET and both neoCLR engines, including nonzero-address library controls. Document extended conv.u/typed-local persistence and native backend support; compiler source, Runtime Contracts and defaults unchanged.
+
 - 2026-11-27: Qualify the same tuple-assignment/copy consumer on .NET and both neoCLR engines; document extended structural tuple-store persistence. Compiler source, Runtime Contracts and defaults unchanged.
 
 - 2026-11-27: Qualify generic constrained interface calls on value and reference receivers in extended CLI and both neoCLR engines. Document standard prefix persistence with existing Self semantics; compiler source, Runtime Contracts and defaults unchanged.
