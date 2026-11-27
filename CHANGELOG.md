@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Document compact native-integer/U4 array reader support and both-engine execution of a normalized Raven nint-array probe. No compiler source, Runtime Contract or writer-default changes.
+
 - 2026-11-27: Document compact narrow integer array support in neoCLR and both-engine execution of a normalized Raven byte-array program. Compiler source, Runtime Contracts and writer defaults remain unchanged.
 
 - 2026-11-27: Document compact I8/R4/R8 array reader support in neoCLR and both-engine execution of a normalized Raven Double-array program. No compiler source, Runtime Contract or writer-default changes.

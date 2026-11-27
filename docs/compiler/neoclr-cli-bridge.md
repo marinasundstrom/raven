@@ -22076,3 +22076,17 @@ five typed operations to ldelem.u1/stelem.i1. Writer defaults, compiler source a
 Runtime Contracts are unchanged. Boolean/Char aliases, native-int/reference compact
 forms, native-sized indices and full-library/default-format/handoff gates remain open.
 No new runtime operation or metadata extension. See neoCLR `docs/validation/cli-narrow-compact-arrays-20261127/README.md`.
+
+## Compact native-integer and U4 arrays (2026-11-27)
+
+The extended reader now accepts ldelem.i/stelem.i for IntPtr/UIntPtr arrays and
+ldelem.u4 for the existing I4 storage family. U4 loads retain I4 stack bits; subsequent
+unsigned widening remains an explicit conversion. Native-integer loads/stores reuse
+the native stack category and preserve the array's signed/unsigned storage identity.
+
+.NET and both-engine controls cover high-bit values, values beyond 32 bits, unsigned
+U4-to-I8 widening and null/bounds faults. A normalized Raven nint-array consumer passes
+both engines on the tested 64-bit platform. Writer defaults, compiler source and
+Runtime Contracts remain unchanged. Raw pointer arrays, Boolean/Char aliases,
+reference compact forms, native-sized indices and full-library/default-format/handoff
+gates remain open. See neoCLR `docs/validation/cli-native-compact-arrays-20261127/README.md`.
