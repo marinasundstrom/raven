@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-11-27: Document neoCLR nominal type-valued attribute migration and full-core
+  Raven execution in both engines; record the runtime imported-ancestry verification
+  gap. No compiler source, Runtime Contract or output-default changes.
+
 - 2026-11-27: Record neoCLR serialized type-name syntax foundation and .NET parity
   fixtures. Attribute payload integration and Raven execution qualification remain open;
   no compiler source or support change.

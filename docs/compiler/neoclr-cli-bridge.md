@@ -21790,3 +21790,15 @@ to attribute loading yet; type-valued payloads still reject. Catalog resolution,
 payload integration, structural mapping and Raven execution qualification remain next.
 No compiler source, Runtime Contract or format-default change.
 Evidence: neoCLR `docs/validation/cli-type-name-codec-20261127/README.md`.
+
+## Nominal type-valued attributes (2026-11-27)
+
+Extended CLI now persists nominal/nested/imported/constructed, primitive and vector
+fixed type constants through standard serialized type names and explicit catalog
+resolution. C# authoring/inspection and CLR controls pass; authored and full-core Raven
+consumers pass both engines. Primitive constants preserve provider storage binding.
+No new extension tag, compiler source, Runtime Contract or output-default change.
+Structural constants still need mapping; full-library/default-format gates remain open.
+The Raven sample also exposed imported NominalTypeInfo-to-MemberInfo receiver upcasts
+being rejected by runtime CLI verification; fix this separately, without changing Raven.
+Evidence: neoCLR `docs/validation/cli-type-values-20261127/README.md`.
