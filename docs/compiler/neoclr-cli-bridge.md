@@ -22829,3 +22829,26 @@ remain open. Evidence: neoCLR `docs/validation/cli-function-casts-20261127`;
 working source: `samples/metadata-forwarding/function-casts/Consumer.rvn` in neoCLR.
 
 Qualified neoCLR persistence implementation: `b8d572fbf`.
+
+## Callable equality backend qualification (2026-11-27)
+
+neoCLR native codegen now executes the existing callable ReferenceEqual and Equal
+contracts. Reference identity compares binding descriptors; value equality compares
+matching shapes' closed targets and retained receiver identities. Copies, separate
+bindings, different methods, closed generic arguments, class receivers and nulls are
+checked against interpreter behavior. No descriptor layout or runtime instruction
+change is made; native Equal is not being redefined as reference identity.
+
+Raven's Object.ReferenceEquals consumer runs on .NET and, with Native or ExtendedCli
+output, both neoCLR engines. Direct function `!=` remains a compiler-admission gap:
+both neoCLR writers are bypassed by NEOMETA001 on BoundBinaryExpression, whereas the
+same control runs on .NET. No Raven source/compiler semantic-model change, Runtime
+Contract change or format-default change. The direct native value-equality control
+does not qualify extended value-equality persistence; that remains a separate audit.
+
+Evidence and reproducible runner: neoCLR
+`docs/validation/cli-callable-identity-20261127`; working Raven identity sample:
+`samples/metadata-forwarding/callable-identity/Consumer.rvn` in neoCLR. Full-platform,
+default-format and final handoff gates remain open.
+
+Qualified neoCLR backend implementation: `b74791852`.
