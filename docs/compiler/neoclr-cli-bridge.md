@@ -21859,3 +21859,13 @@ provider unit admission was the underlying blocker. Signals now reaches a duplic
 validation error. Imported unit-valued function results also require an independent
 no-result discriminator in FunctionImport; this remains open.
 Evidence: neoCLR `docs/validation/cli-imported-unit-20261127/README.md`.
+
+## Imported result shape (2026-11-27)
+
+Extended CLI import lowering now preserves the signature's no-result discriminator
+in FunctionImport. Unit-valued calls remain value-returning after generic substitution.
+Legacy native imports without the optional field retain their earlier inference.
+Authored calls and a two-assembly Raven Identity<unit> sample return 42 in both engines.
+No compiler source, Runtime Contract, CLI extension or instruction changes. Signals
+duplicate-type validation and full-library/default-format/handoff gates remain open.
+Evidence: neoCLR `docs/validation/cli-unit-import-calls-20261127/README.md`.
