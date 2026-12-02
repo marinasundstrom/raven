@@ -23166,3 +23166,17 @@ representation, compiler source, Runtime Contract or format default. Full-platfo
 gates remain open.
 
 Qualification: neoCLR commit `02d0f68d8`, `docs/validation/cli-open-intersection-fields-20261202/README.md`. Raven object-to-open-intersection casts remain rejected with RAV1503; executable coverage uses a generic forwarding function.
+
+## Imported explicit interface audit (2026-12-02)
+
+A Reader<T> provider and explicit Reader<int>.Read consumer compile to Native and
+return 42 in both engines. The extended provider compiles; its consumer fails in
+metadata writing at the local-only MethodImpl guard. This is a persistence gap,
+not a reason to alter Raven's explicit-interface semantics or correct CLI flags.
+Use standard MethodImpl with MemberRef/TypeSpec imported declarations in the next
+slice; both readers also need this mapping and provider validation. No compiler
+source, Runtime Contract or default-format change. Evidence in neoCLR:
+`docs/validation/cli-imported-explicit-audit-20261202/README.md`.
+
+Audit revision: neoCLR `1b1c31220`. The separate ordinary .NET provider/consumer
+control also returns 42; extended support remains pending.
