@@ -23083,3 +23083,15 @@ admission, owner/scope checks and value semantics remain. No compiler source,
 Runtime Contract or format-default changes; full-platform gates remain open.
 
 Qualification: neoCLR commit `e8a1903e7`, `docs/validation/cli-union-field-signatures-20261202/README.md`.
+
+## Generic union field substitution (2026-12-02)
+
+Local and imported constructed field references now substitute owner parameters
+inside composition constituents, matching constructed method signatures. A field
+`Payload<T> | int` on `Holder<int>` is seen as `Payload<int> | int`. Existing generic
+scopes, union identity and CLI owner/signature encoding remain. This fixes metadata
+facade stack validation before emission. Runtime compound-field validation now
+uses the declaring owner arity, matching general field validation; no runtime representation, compiler source,
+Runtime Contract or format-default changes are introduced. Full-platform gates remain open.
+
+Qualification: neoCLR commit `f2fe976c4`, `docs/validation/cli-generic-union-fields-20261202/README.md`.
