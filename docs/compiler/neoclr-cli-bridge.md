@@ -23050,3 +23050,14 @@ Compiler source, Runtime Contracts and defaults are unchanged. Nested generic cl
 source declaration admission remains separate from this nested-struct qualification.
 Evidence: neoCLR commit `a32e05b00`, `docs/validation/cli-nested-field-signatures-20261202/README.md`.
 Full-library/default-format gates remain open.
+
+## Closed structural tuple fields (2026-12-02)
+
+Stored fields and authored field references now admit existing closed structural
+tuples. Field/MemberRef signatures reuse tuple encoding 0x50 and ordinary field IL;
+.NET uses nominal ValueTuple storage instead. Existing tuple identity, ownership
+checks and copy semantics are preserved. Raven local and importing consumers pass
+both formats and engines, with a matching .NET control. Open tuple elements and
+full-platform gates remain unqualified. No Runtime Contract or format-default change.
+
+Qualification: neoCLR commit `db1a0d76a`, `docs/validation/cli-tuple-field-signatures-20261202/README.md`. Compiler source is unchanged.
