@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-02: Record Raven qualification of distinct imported explicit-property slots across constructed interfaces, with both neoCLR formats/engines and .NET controls. No compiler-source change.
+
 - 2026-12-02: Document extended CLI imported explicit-interface mappings and Raven provider/consumer qualification, including inherited generic conformance. No compiler-source, Runtime Contract or format-default change.
 
 - 2026-12-02: Record the imported explicit-interface MethodImpl persistence gap with a Raven provider/consumer audit. Native execution passes both neoCLR engines; extended writing remains unsupported. No compiler-source or Runtime Contract change.
