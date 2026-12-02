@@ -23180,3 +23180,22 @@ source, Runtime Contract or default-format change. Evidence in neoCLR:
 
 Audit revision: neoCLR `1b1c31220`. The separate ordinary .NET provider/consumer
 control also returns 42; extended support remains pending.
+
+## Imported explicit interface mappings (2026-12-02)
+
+Extended CLI now persists explicit implementations of imported nongeneric and
+constructed interfaces using ordinary MethodImpl rows, local MethodDef bodies and
+MemberRef declarations parented by TypeRef/TypeSpec. Existing explicit-interface
+views retain the external owner and generic arguments; immutable snapshots preserve
+bytes. The reader validates local body/signature shape and duplicates. External
+interface category, inherited conformance and exact declaration identity are checked
+when providers bind, as with other imported contracts. Generic explicit methods
+remain outside the existing bounded profile; this does not add a new semantic rule.
+Native code generation resolves mapping imports before flattening load-set identities,
+matching its treatment of imported calls. No new #Nex extension or public signature,
+compiler source, Runtime Contract or format-default change.
+
+Qualification receipt in neoCLR: `docs/validation/cli-imported-explicit-20261202/README.md`.
+
+Qualification revision: neoCLR `56cfe6add`; inherited Raven dispatch returns 42 in
+Native/ExtendedCli output in both engines and in the ordinary .NET control.
