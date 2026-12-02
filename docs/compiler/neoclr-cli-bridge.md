@@ -23131,3 +23131,15 @@ dereference, runtime, compiler-source, Runtime Contract or format-default behavi
 Full-platform gates remain open.
 
 Qualification: neoCLR commit `9b4d6bd61`, `docs/validation/cli-pointer-field-imports-20261202/README.md`.
+
+## Return-type projection fields (2026-12-02)
+
+Extended stored fields and authored field references now admit existing ReturnType<T>
+projections. Imported constructed fields substitute their function operand and reduce
+the result, matching local fields. Signature extension 0x55 and ordinary field IL
+preserve the existing runtime type expression. Function constraints and owner scopes
+remain required. .NET has no equivalent CLI projection type; Raven retains the target
+boundary. No runtime layout, compiler-source, Runtime Contract or format-default changes.
+Full-platform gates remain open.
+
+Qualification: neoCLR commit `09cba7ef2`, `docs/validation/cli-projected-field-imports-20261202/README.md`.

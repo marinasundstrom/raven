@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-02: Document neoCLR ReturnType<T> field persistence and imported owner substitution, retaining function constraints and the .NET target boundary. No compiler source or Runtime Contract changes.
+
 - 2026-12-02: Document neoCLR pointer field-reference admission, retaining existing unsafe mode, pointer semantics and generic scope checks. No compiler source or Runtime Contract changes.
 
 - 2026-12-02: Document neoCLR generic namespace-function imports with intersection parameters/results, preserving the .NET target exclusion and existing scope checks. No compiler source or Runtime Contract changes.
