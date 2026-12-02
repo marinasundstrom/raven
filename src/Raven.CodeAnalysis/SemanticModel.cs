@@ -2658,17 +2658,20 @@ public partial class SemanticModel
             return earlyMemberBindingInfo;
         }
 
+        // A visible value owns this name before contextual method-group lookup.
+        // Avoid searching every import and completing declarations for ordinary
+        // local/parameter arguments queried by analyzers and language services.
+        if (node is IdentifierNameSyntax earlyValueIdentifier &&
+            TryGetVisibleValueIdentifierSymbolInfo(earlyValueIdentifier, out var earlyValueInfo))
+        {
+            return earlyValueInfo;
+        }
+
         if (node is IdentifierNameSyntax contextualArgumentIdentifier &&
             TryGetContextualArgumentSymbolInfo(contextualArgumentIdentifier, out var contextualArgumentInfo))
         {
             StoreSymbolMapping(node, contextualArgumentInfo);
             return contextualArgumentInfo;
-        }
-
-        if (node is IdentifierNameSyntax earlyValueIdentifier &&
-            TryGetVisibleValueIdentifierSymbolInfo(earlyValueIdentifier, out var earlyValueInfo))
-        {
-            return earlyValueInfo;
         }
 
         if (TryGetCachedSymbolInfo(node, out var symbolInfo))

@@ -37,6 +37,32 @@ class C {
         Assert.Equal("count", local.Name);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GetSymbolInfo_ValueArgumentDoesNotCompleteUnrelatedDeclarations(bool parameter)
+    {
+        var source = parameter
+            ? "class C { func Consume(value: int) -> unit {} func Run(count: int) -> unit { Consume(count) } }"
+            : "class C { func Consume(value: int) -> unit {} func Run() -> unit { let count: int = 42; Consume(count) } }";
+        var instrumentation = new PerformanceInstrumentation();
+        var tree = SyntaxTree.ParseText(source);
+        var compilation = Compilation.Create("value-argument-query", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary, performanceInstrumentation: instrumentation));
+        var model = compilation.GetSemanticModel(tree);
+        var argument = tree.GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>()
+            .Single(node => node.Identifier.ValueText == "count" && node.Parent is ArgumentSyntax);
+
+        var before = instrumentation.Setup.CaptureSnapshot();
+        var symbol = model.GetSymbolInfo(argument).Symbol;
+        var delta = CompilerSetupInstrumentation.Subtract(instrumentation.Setup.CaptureSnapshot(), before);
+
+        Assert.Equal("count", symbol?.Name);
+        Assert.Equal(parameter ? SymbolKind.Parameter : SymbolKind.Local, symbol?.Kind);
+        Assert.Equal(0, delta.EnsureSourceDeclarationsDeclaredCalls);
+        Assert.Equal(0, delta.EnsureSourceDeclarationsCompleteCalls);
+    }
+
     [Fact]
     public void GetTypeInfo_ResolvesLocalReferenceTypeWithoutPrecomputingDiagnostics()
     {

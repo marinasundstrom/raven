@@ -393,6 +393,15 @@ checks needed before changing it. Keep these notes with the other compiler clean
 items. Do not add broad caches without establishing their lifetime, identity and
 invalidation rules, or claim measured speedups without measurements.
 
+When a compiler build or parity run takes unexpectedly long, investigate within
+minutes instead of repeatedly waiting for completion. Capture the exact command,
+process tree, elapsed time and latest output, then collect a short managed stack
+sample or trace to identify the active phase and repeated work. CPU activity alone
+does not establish useful progress. Reduce a suspected hot path to a focused
+reproduction, preserve the original logs, and validate correctness before retrying
+the full workload. Report microbenchmark results separately from full-build
+timings; do not disable analyzers or omit parity checks to conceal a slowdown.
+
 ### Prefer Raven function types for callable values
 
 Author direction, 2026-11-14: use Raven function types instead of `Action` and

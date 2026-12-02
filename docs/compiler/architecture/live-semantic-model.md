@@ -57,6 +57,14 @@ incremental descriptors, binder-owned caches, targeted binding, or a complete
 bind. Consumers should not need cache-specific helper APIs to get correct
 answers.
 
+For an identifier used as an invocation argument, resolve a visible local or
+parameter before considering a contextual method group. Ordinary value queries
+must not search all imported functions or complete unrelated source declarations
+merely because the identifier occurs in an argument. If no visible value is
+available, retain contextual binding so method-group overload selection remains
+authoritative. This ordering belongs in the shared semantic API, not in analyzer
+or language-server workarounds.
+
 Narrow semantic queries are not diagnostic-production APIs. They may bind the
 state needed to answer the requested symbol, type, constant, or operation, but
 they should not collect full binder diagnostics as a side effect. Full diagnostic
