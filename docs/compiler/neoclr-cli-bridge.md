@@ -23109,3 +23109,14 @@ Raven keeps this source feature neoCLR-only. No runtime layout, compiler source,
 Runtime Contract or format-default changes; full-platform gates remain open.
 
 Qualification: neoCLR commit `05061ea3d`, `docs/validation/cli-intersection-field-signatures-20261202/README.md`.
+
+## Intersection namespace-function imports (2026-12-02)
+
+Authored namespace-function signatures now admit validated intersections, matching
+method-reference admission. Generic calls retain scope and explicit composition
+storage checks. Existing function manifests, MemberRef/MethodSpec and intersection
+TypeSpecs carry the contract; no runtime, compiler-source, Runtime Contract or
+format-default change. Runtime intersections remain neoCLR-specific, while .NET
+continues to reject that type position. Full-platform gates remain open.
+
+Qualification: neoCLR commit `eacaa729a`, `docs/validation/cli-intersection-function-imports-20261202/README.md`.
