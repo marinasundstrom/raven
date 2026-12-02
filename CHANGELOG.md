@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-02: Document neoCLR intersection-field persistence and import qualification, preserving the .NET target exclusion and existing reference-bound semantics.
+
 - 2026-12-02: Document neoCLR generic union-field substitution in local/imported metadata references and matching runtime owner-scope validation, with no compiler source, Runtime Contract or format-default changes.
 
 - 2026-12-02: Document neoCLR union-field persistence and cross-assembly storage qualification without compiler, Runtime Contract or format-default changes.

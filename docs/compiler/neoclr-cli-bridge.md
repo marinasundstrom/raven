@@ -23095,3 +23095,17 @@ uses the declaring owner arity, matching general field validation; no runtime re
 Runtime Contract or format-default changes are introduced. Full-platform gates remain open.
 
 Qualification: neoCLR commit `f2fe976c4`, `docs/validation/cli-generic-union-fields-20261202/README.md`.
+
+## Intersection field persistence (2026-12-02)
+
+Extended stored fields and authored field references now admit existing intersection
+storage, using signature extension 0x52 and ordinary CLI field instructions. Existing
+reference-only, extendable-bound and explicit composition admission checks remain.
+Composition authoring recognizes explicitly registered interface contracts as valid
+bounds; unresolved class bounds still reject. Authored method/constructor
+signatures also admit validated intersections, enabling the importing constructor.
+.NET has nominal interfaces/constraints but no matching first-class CLI intersection;
+Raven keeps this source feature neoCLR-only. No runtime layout, compiler source,
+Runtime Contract or format-default changes; full-platform gates remain open.
+
+Qualification: neoCLR commit `05061ea3d`, `docs/validation/cli-intersection-field-signatures-20261202/README.md`.
