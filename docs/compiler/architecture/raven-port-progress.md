@@ -139,6 +139,33 @@ remain green. Both net10.0 and net11.0 compiler builds and the refreshed net11.0
 driver build succeed; all 4,333 full C# parity cases pass. The
 full parity retry was deliberately stopped again; no full Raven pass is claimed.
 
+Two subsequent traces consistently identify syntax-list equality boxing,
+source-namespace name reconstruction and repeated parent-scope list copying.
+Stop that retry and address these local operations together. `SyntaxList<TNode>`
+already had typed equality but lacked `IEquatable<T>`; add the interface and route
+nullable operators through typed equality in both sources. Preserve null versus
+default-list behavior and the existing green-node/parent identity contract.
+Compute source namespace names once per symbol in both sources. In the shared
+binder, copy inherited scopes only when appending a missing scope, retaining
+reference-identity deduplication, order, parent ownership and fresh lookup of
+global roots under declaration suppression. The binder itself is not yet ported.
+
+The focused baseline passes 37 cases. The new equality-contract test fails before
+the change. Review catches an initialization-order issue in the first eager
+source-name cache: the base constructor registers the symbol before the derived
+constructor runs. A registration-time identity test fails against that attempt;
+lazy name initialization preserves the original behavior in both sources.
+
+Final validation passes 43 focused C# cases, four shared syntax-list tests against
+Raven, nine Raven namespace contracts and all 4,340 C# parity cases. The adjacent
+190-case import/alias/generic/incremental suite passes for the scope changes. Both
+compiler frameworks build. Add the previously unlinked syntax-list contracts to
+both regular parity projects. Warmed-up probes allocate zero bytes after the
+changes: 100,000 syntax comparisons previously allocated 11.2 MB, 100,000 source
+namespace-name queries 17.6 MB, and 5,000 lookups through 20 binder levels 17.6 MB.
+These are local measurements, not whole-compilation timing. Record allocation
+review explicitly in the porting procedure. Full Raven integration remains pending.
+
 No RavenDoc site generation ran. .NET remains the default. The .NET-hosted
 component tests do not establish native execution for the whole compiler.
 

@@ -381,6 +381,13 @@ in both implementations, preserve lazy resolution and cache ownership, and test
 observable behavior. Include frequently executed small computations in this
 review, and record unproven opportunities with their validation needs in the
 [follow-up list](post-port-raven-idioms.md#performance-candidates-to-profile).
+Review allocations explicitly as part of each porting slice. Eliminate unnecessary
+boxing, temporary collections, repeated collection copies, closure allocations and
+reconstructed strings in both implementations where applicable. Prefer typed value
+equality and reuse within the current operation before introducing caches. Preserve
+ownership, nullable behavior, lazy binding and concurrent access; do not trade these
+for fewer allocations. Use focused allocation measurements when a hot path warrants
+them, and distinguish warmed-up probes from whole-compilation results.
 Prefer reusing a result within the current operation when its inputs are stable.
 Even a small calculation or allocation deserves review when the path runs often;
 cost per call alone does not establish its overall impact. Preserve evaluation

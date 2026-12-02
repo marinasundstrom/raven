@@ -8,6 +8,7 @@ internal sealed partial class SourceNamespaceSymbol : SourceSymbol, NamespaceSym
     private readonly List<Symbol> _members = new();
     private readonly object _membersGate = new();
     private readonly SourceModuleSymbol? _containingModule;
+    private string? _metadataName;
 
     public SourceNamespaceSymbol(SourceModuleSymbol containingModule, string name, Symbol containingSymbol,
         NamedTypeSymbol? containingType, NamespaceSymbol? containingNamespace,
@@ -22,7 +23,6 @@ internal sealed partial class SourceNamespaceSymbol : SourceSymbol, NamespaceSym
         Location[] locations, SyntaxReference[] declaringSyntaxReferences)
     : base(SymbolKind.Namespace, name, containingSymbol, null, containingNamespace, locations, declaringSyntaxReferences)
     {
-
     }
 
     public override AssemblySymbol ContainingAssembly => ContainingModule!.ContainingAssembly!;
@@ -92,7 +92,11 @@ internal sealed partial class SourceNamespaceSymbol : SourceSymbol, NamespaceSym
 
     public override string ToString() => IsGlobalNamespace ? "<global>" : ToMetadataName();
 
-    public string ToMetadataName()
+    // The base constructor registers this symbol with its parent. Keep identity
+    // available during registration as well as after construction.
+    public string ToMetadataName() => _metadataName ??= ComputeMetadataName();
+
+    private string ComputeMetadataName()
     {
         var parts = new Stack<string>();
         NamespaceSymbol current = this;

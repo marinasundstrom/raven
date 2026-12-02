@@ -1,7 +1,35 @@
 namespace Raven.CodeAnalysis.Syntax.Tests;
 
+[Trait("Target", "Shared")]
 public sealed class SyntaxListContractTests
 {
+    [Fact]
+    public void EqualityPreservesIdentityAndNullableValueSemantics()
+    {
+        var empty = default(SyntaxList<BlockSyntax>);
+        var value = empty.Add(SyntaxFactory.Block());
+        var other = empty.Add(SyntaxFactory.Block());
+        var equatable = Assert.IsAssignableFrom<IEquatable<SyntaxList<BlockSyntax>>>(value);
+        Assert.True(equatable.Equals(value));
+        Assert.False(equatable.Equals(other));
+
+        SyntaxList<BlockSyntax>?[] values = [null, empty, value, value, other];
+        foreach (var left in values)
+        {
+            foreach (var right in values)
+            {
+                var expected = object.Equals(left, right);
+                Assert.Equal(expected, left == right);
+                Assert.Equal(!expected, left != right);
+                if (left.HasValue)
+                {
+                    Assert.Equal(expected, left.Value == right);
+                    Assert.Equal(!expected, left.Value != right);
+                }
+            }
+        }
+    }
+
     [Fact]
     public void DefaultValue_IsAnEmptyMutableValue()
     {

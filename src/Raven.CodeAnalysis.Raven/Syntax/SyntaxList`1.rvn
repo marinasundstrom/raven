@@ -9,7 +9,7 @@ import System.Text.*
 import Raven.CodeAnalysis.Text.*
 
 [DebuggerDisplay("{GetDebuggerDisplay(), nq}")]
-public struct SyntaxList<TNode> : IEnumerable<TNode>, IReadOnlyCollection<TNode>, IReadOnlyList<TNode> where TNode: SyntaxNode {
+public struct SyntaxList<TNode> : IEnumerable<TNode>, IReadOnlyCollection<TNode>, IReadOnlyList<TNode>, IEquatable<SyntaxList<TNode>> where TNode: SyntaxNode {
     static readonly field Empty: SyntaxList<TNode> = SyntaxList<TNode>(InternalSyntax.SyntaxList([]), null, 0)
 
     internal readonly field Green: InternalSyntax.SyntaxList?
@@ -77,13 +77,13 @@ public struct SyntaxList<TNode> : IEnumerable<TNode>, IReadOnlyCollection<TNode>
 
     func IEnumerable.GetEnumerator() -> IEnumerator => GetEnumerator()
 
-    static func ==(left: SyntaxList<TNode>, right: SyntaxList<TNode>?) -> bool => Equals(left, right)
+    static func ==(left: SyntaxList<TNode>, right: SyntaxList<TNode>?) -> bool => Nullable.Equals<SyntaxList<TNode>>(left, right)
 
-    static func !=(left: SyntaxList<TNode>, right: SyntaxList<TNode>?) -> bool => !Equals(left, right)
+    static func !=(left: SyntaxList<TNode>, right: SyntaxList<TNode>?) -> bool => !Nullable.Equals<SyntaxList<TNode>>(left, right)
 
-    static func ==(left: SyntaxList<TNode>?, right: SyntaxList<TNode>?) -> bool => Equals(left, right)
+    static func ==(left: SyntaxList<TNode>?, right: SyntaxList<TNode>?) -> bool => Nullable.Equals<SyntaxList<TNode>>(left, right)
 
-    static func !=(left: SyntaxList<TNode>?, right: SyntaxList<TNode>?) -> bool => !Equals(left, right)
+    static func !=(left: SyntaxList<TNode>?, right: SyntaxList<TNode>?) -> bool => !Nullable.Equals<SyntaxList<TNode>>(left, right)
 
     func Equals(other: SyntaxList<TNode>) -> bool => Green == other.Green && _parent == other._parent
 

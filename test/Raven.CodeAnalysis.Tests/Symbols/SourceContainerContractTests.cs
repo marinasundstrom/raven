@@ -59,6 +59,51 @@ public sealed class SourceContainerContractTests
     }
 
     [Fact]
+    public void NamespaceIdentityIsAvailableDuringParentRegistration()
+    {
+        var assembly = new SourceAssemblySymbol(new Services(), "Test", []);
+        var module = new SourceModuleSymbol("Main", assembly, [], [], []);
+        var parent = Make<RegistrationNamespace>(SymbolKind.Namespace, "Parent");
+        Set(parent, "get_IsGlobalNamespace", false);
+        Set(parent, "get_ContainingNamespace", module.GlobalNamespace);
+        string? registeredName = null;
+        Set(parent, "AddMember", (Func<object?[]?, object?>)(arguments =>
+        {
+            registeredName = ((NamespaceSymbol)arguments![0]!).MetadataName;
+            return null;
+        }));
+
+        var child = new SourceNamespaceSymbol("Inner", parent, parent, [], []);
+
+        Assert.Equal("Parent.Inner", registeredName);
+        Assert.Equal(registeredName, child.MetadataName);
+    }
+
+    internal interface RegistrationNamespace : NamespaceSymbol, SymbolMemberContainer { }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NestedNamespaceIdentityDoesNotCompleteDeclarations(bool explicitModule)
+    {
+        var services = new Services();
+        var assembly = new SourceAssemblySymbol(services, "Test", []);
+        var module = new SourceModuleSymbol("Main", assembly, [], [], []);
+        var global = module.GlobalNamespace;
+        var parent = new SourceNamespaceSymbol("Demo", global, global, [], []);
+        var child = explicitModule
+            ? new SourceNamespaceSymbol(module, "Inner", parent, null, parent, [], [])
+            : new SourceNamespaceSymbol("Inner", parent, parent, [], []);
+
+        Assert.Equal("Demo.Inner", child.ToMetadataName());
+        Assert.Equal("Demo.Inner", child.MetadataName);
+        Assert.Equal("Demo.Inner", child.ToString());
+        Assert.Equal(string.Empty, global.ToMetadataName());
+        Assert.Same(module, child.ContainingModule);
+        Assert.Empty(services.CompletionRequests);
+    }
+
+    [Fact]
     public void MetadataLookupHandlesGenericNestedTypesAndNamespaceCollisions()
     {
         var assembly = new SourceAssemblySymbol(new Services(), "Test", []);

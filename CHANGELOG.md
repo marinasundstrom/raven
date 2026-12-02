@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-02: Implement `IEquatable<SyntaxList<TNode>>` and use typed nullable equality in both compiler sources, preserving list identity and null behavior without boxing each comparison. Compute source namespace metadata names once, and extend inherited binder lookup scopes only when needed without mutating parent scopes or caching across semantic states.
+
 - 2026-12-02: Keep ordinary type-name formatting from querying union classification and binding source attributes unnecessarily. Union member expansion still applies when requested for a union symbol; the correction is shared by the C# and Raven implementations.
 
 - 2026-12-02: Compute imported namespace metadata names once per symbol in both compiler sources, preserving namespace identity and lazy member loading while avoiding repeated ancestry walks and allocations during binding.

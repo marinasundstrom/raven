@@ -13,6 +13,8 @@ internal partial class SourceNamespaceSymbol : SourceSymbol, NamespaceSymbol, Sy
 
     private readonly field _containingModule: SourceModuleSymbol? = null
 
+    private field _metadataName: string? = null
+
     init(containingModule: SourceModuleSymbol, name: string, containingSymbol: Symbol,
         containingType: NamedTypeSymbol?, containingNamespace: NamespaceSymbol?, locations: Location[], declaringSyntaxReferences: SyntaxReference[])
         : base(SymbolKind.Namespace, name, containingSymbol, containingType, containingNamespace, locations, declaringSyntaxReferences) {
@@ -98,7 +100,18 @@ internal partial class SourceNamespaceSymbol : SourceSymbol, NamespaceSymbol, Sy
         ToMetadataName()
     }
 
+    // The base constructor registers this symbol with its parent. Keep identity
+    // available during registration as well as after construction.
     func ToMetadataName() -> string {
+        if let cachedName: string = _metadataName {
+            return cachedName
+        }
+        let metadataName = ComputeMetadataName()
+        _metadataName = metadataName
+        return metadataName
+    }
+
+    private func ComputeMetadataName() -> string {
         let parts = Stack<string>()
         var current: NamespaceSymbol = self
         while !current.IsGlobalNamespace {

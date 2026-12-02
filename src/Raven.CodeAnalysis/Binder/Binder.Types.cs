@@ -1261,27 +1261,41 @@ internal abstract partial class Binder
     {
         // If a more-derived binder (ImportBinder) has better info, it should override.
         // If not overridden, fall back to parent binder’s scopes (so scopes accumulate).
-        var scopes = ParentBinder?.GetImportedScopesForTypeResolution()?.ToList()
-                     ?? new List<NamespaceOrTypeSymbol>(capacity: 2);
+        IReadOnlyList<NamespaceOrTypeSymbol> scopes = ParentBinder?.GetImportedScopesForTypeResolution()
+            ?? Array.Empty<NamespaceOrTypeSymbol>();
+        List<NamespaceOrTypeSymbol>? expandedScopes = null;
+
+        void AddScopeIfMissing(NamespaceOrTypeSymbol scope)
+        {
+            for (var i = 0; i < scopes.Count; i++)
+            {
+                if (ReferenceEquals(scopes[i], scope))
+                    return;
+            }
+
+            // Most binder levels add nothing. Copy only when this level extends
+            // the sequence, preserving parent ownership and reference identity.
+            expandedScopes ??= new List<NamespaceOrTypeSymbol>(scopes);
+            expandedScopes.Add(scope);
+            scopes = expandedScopes;
+        }
 
         // Ensure current namespace is present once.
-        if (CurrentNamespace is not null && !scopes.Any(scope => ReferenceEquals(scope, CurrentNamespace)))
-            scopes.Add(CurrentNamespace);
+        if (CurrentNamespace is { } currentNamespace)
+            AddScopeIfMissing(currentNamespace);
 
         if (Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed)
         {
             foreach (var globalRoot in Compilation.SymbolLookup.EnumerateGlobalNamespaceRoots())
             {
-                if (!scopes.Any(scope => ReferenceEquals(scope, globalRoot)))
-                    scopes.Add(globalRoot);
+                AddScopeIfMissing(globalRoot);
             }
 
             return scopes;
         }
 
         // Ensure global namespace is always present once.
-        if (!scopes.Any(scope => ReferenceEquals(scope, Compilation.GlobalNamespace)))
-            scopes.Add(Compilation.GlobalNamespace);
+        AddScopeIfMissing(Compilation.GlobalNamespace);
 
         return scopes;
     }

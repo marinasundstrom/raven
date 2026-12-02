@@ -5,7 +5,7 @@ using System.Text;
 namespace Raven.CodeAnalysis.Syntax;
 
 [DebuggerDisplay("{GetDebuggerDisplay(), nq}")]
-public struct SyntaxList<TNode> : IEnumerable<TNode>, IReadOnlyCollection<TNode>, IReadOnlyList<TNode>
+public struct SyntaxList<TNode> : IEnumerable<TNode>, IReadOnlyCollection<TNode>, IReadOnlyList<TNode>, IEquatable<SyntaxList<TNode>>
     where TNode : SyntaxNode
 {
     public static readonly SyntaxList<TNode> Empty = new SyntaxList<TNode>(new InternalSyntax.SyntaxList([]), null, 0);
@@ -102,13 +102,13 @@ public struct SyntaxList<TNode> : IEnumerable<TNode>, IReadOnlyCollection<TNode>
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
-    public static bool operator ==(SyntaxList<TNode> left, SyntaxList<TNode>? right) => Equals(left, right);
+    public static bool operator ==(SyntaxList<TNode> left, SyntaxList<TNode>? right) => Nullable.Equals<SyntaxList<TNode>>(left, right);
 
-    public static bool operator !=(SyntaxList<TNode> left, SyntaxList<TNode>? right) => !Equals(left, right);
+    public static bool operator !=(SyntaxList<TNode> left, SyntaxList<TNode>? right) => !Nullable.Equals<SyntaxList<TNode>>(left, right);
 
-    public static bool operator ==(SyntaxList<TNode>? left, SyntaxList<TNode>? right) => Equals(left, right);
+    public static bool operator ==(SyntaxList<TNode>? left, SyntaxList<TNode>? right) => Nullable.Equals(left, right);
 
-    public static bool operator !=(SyntaxList<TNode>? left, SyntaxList<TNode>? right) => !Equals(left, right);
+    public static bool operator !=(SyntaxList<TNode>? left, SyntaxList<TNode>? right) => !Nullable.Equals(left, right);
 
     public bool Equals(SyntaxList<TNode> other)
     {

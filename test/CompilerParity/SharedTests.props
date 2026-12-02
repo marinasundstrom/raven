@@ -204,6 +204,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/GreenNodeAnnotationTests.cs" Link="GreenNodeAnnotationTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/SyntaxFactoryParsingContractTests.cs" Link="SyntaxFactoryParsingContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/SyntaxTreeContractTests.cs" Link="SyntaxTreeContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/SyntaxListContractTests.cs" Link="SyntaxListContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/SubmissionCompletenessTests.cs" Link="SubmissionCompletenessTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/IncrementalSyntaxTreeUpdatesTest.cs" Link="IncrementalSyntaxTreeUpdatesTest.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/NameParserContractTests.cs" Link="NameParserContractTests.cs" />
