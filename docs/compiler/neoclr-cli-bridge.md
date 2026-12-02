@@ -23249,3 +23249,26 @@ Porting and metadata integration are one bootstrapping effort, with porting prim
 (author direction, 2026-12-02). Apply shared fixes to both source implementations
 where ported; NativeMethodSymbol itself has no Raven port yet. Existing port work
 remains preserved for validated reconciliation with the unified main line.
+
+## Imported final virtual callable admission (2026-12-02)
+
+The native emitter admits a nonabstract final virtual method through its existing
+symbol-only nominal method contract. CLI final virtual methods include ordinary
+interface implementations: the persisted virtual bit alone must not reject them.
+All existing owner, visibility, signature and type-argument restrictions remain.
+NativeMethodSymbol supplies finality; Int32Emitter owns callable admission. No
+reader-definition fallback, flag rewriting or target-default change is introduced.
+The adapter has no Raven implementation yet, so this correction currently applies
+to its C# implementation; preserve it when that component is ported.
+
+The method-finality import probe now checks production HashMap.Find flags and
+emits a consumer through the project-selected backend. It fails before admission
+and passes afterward. A separate Find provider/consumer returns 42 in interpreter
+and JIT. Full Configuration, DependencyInjection and Options sources compile with
+the retained core and abstraction dependencies. Logging advances to the separate
+metadata error `class slot requires an ordinary nongeneric instance method`;
+generic final interface implementations must not be confused with ordinary class
+virtual slots. This is an integration gap, not a neoCLR language restriction.
+Fresh full-core/class-library qualification and real library consumers remain
+required before format-default cleanup. Evidence: neoCLR
+`docs/validation/cli-callable-admission-20261202/README.md`.

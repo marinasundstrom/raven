@@ -13,6 +13,9 @@ target validation and deferred gaps together. Metadata fixtures do not replace
 full class-library and interpreter/JIT consumer gates, just as component parity
 does not establish a complete self-hosted compiler. Preserve existing porting work
 when reconciling branches; inspect ancestry and validate the combined result.
+Finish the current neoCLR metadata integration and its validation gates first,
+then resume the ordinary dependency-ordered porting procedure. The unified effort
+does not replace compiler porting with an indefinite metadata workstream.
 
 This procedure implements [ADR-0004](decisions/0004-port-first-bootstrap.md).
 It supersedes the earlier mandatory sequence of a frozen C# foundation,

@@ -4,6 +4,7 @@ using NeoCLR.Metadata.Experimental.Model;
 
 using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.NeoClr;
+using Raven.CodeAnalysis.Syntax;
 
 using AssemblyBuilder = NeoCLR.Metadata.Experimental.Model.AssemblyBuilder;
 using AssemblyDefinition = NeoCLR.Metadata.Experimental.Model.AssemblyDefinition;
@@ -52,7 +53,22 @@ internal static class NativeMethodFinalityChecks
             Check(count.IsVirtual && count.IsFinal && !capacity.IsVirtual && !capacity.IsFinal,
                 "production ArrayList Count/Capacity flags differ");
         }
-        Console.WriteLine("PASS native finality import, CLR controls, generic owner/method projection and production properties");
+        var map = compilation.GetTypeByMetadataName("System.Collections.HashMap`2") ?? throw new Exception("HashMap missing");
+        var find = map.GetMembers("Find").OfType<IMethodSymbol>().Single();
+        Check(find.IsVirtual && find.IsFinal && !find.IsAbstract, "production HashMap.Find finality differs");
+        var source = SyntaxTree.ParseText("""
+            module FinalityConsumer
+            import System.Collections.*
+
+            public func Read(items: HashMap<int, int>) -> System.Optional<int> => items.Find(7)
+            """);
+        var consumer = Compilation.Create("FinalityConsumer", [source], project.References.ToArray(), project.Options);
+        using var output = new MemoryStream();
+        var result = consumer.Emit(output, null, new EmitOptions().WithBackend(
+            provider.GetConfiguration(projectPath).CreateEmissionBackend("FinalityConsumer")));
+        Check(result.Success, string.Join("\n", result.Diagnostics.Select(d => d.ToString())));
+        Check(output.Length > 0, "final virtual call emitted no image");
+        Console.WriteLine("PASS native finality import, CLR controls, generic owner/method projection, production properties and final virtual call emission");
     }
 
     private static byte[] Build(AssemblyIdentity core)

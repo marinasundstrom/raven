@@ -7,8 +7,10 @@ compiler final/virtual flags against CLR reflection, constructed generic owner a
 method views, property accessors and production ArrayList Count/Capacity. The
 project supplies the matching native references and ownership configuration.
 Build with the current `NeoClrMetadataProject`; no private reader model is used.
-This import regression alone does not qualify callable admission or full libraries.
-
+The finality mode also checks the production `HashMap.Find` final virtual method
+and emits a caller through the project-selected backend, covering symbol-only
+callable admission independently of runtime execution.
+This regression alone does not qualify runtime execution or full libraries.
 
 > The original default runner and CLI-projection examples below are historical.
 > Against the current metadata library, the default runner fails its old container
