@@ -29,6 +29,8 @@ internal partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INamespace
 
     private readonly field _name: string
 
+    private readonly field _metadataName: string
+
     private field _membersLoading: bool = false
 
     private field _membersLoaded: bool = false
@@ -36,12 +38,14 @@ internal partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INamespace
     init(reflectionTypeLoader: ReflectionNamespaceTypeProvider, name: string, containingSymbol: Symbol, containingNamespace: NamespaceSymbol?) : base(containingSymbol, null, containingNamespace, []) {
         _reflectionTypeLoader = reflectionTypeLoader
         _name = name
+        _metadataName = ComputeMetadataName()
     }
 
     init(reflectionTypeLoader: ReflectionNamespaceTypeProvider, containingModule: ReflectionNamespaceModule, name: string, containingSymbol: Symbol, containingNamespace: NamespaceSymbol?) : base(containingSymbol, null, containingNamespace, []) {
         _reflectionTypeLoader = reflectionTypeLoader
         _module = containingModule
         _name = name
+        _metadataName = ComputeMetadataName()
     }
 
     override val ContainingAssembly: AssemblySymbol => ContainingModule!.ContainingAssembly!
@@ -176,7 +180,10 @@ internal partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INamespace
         ToMetadataName()
     }
 
-    func ToMetadataName() -> string {
+    func ToMetadataName() -> string => _metadataName
+
+    // Namespace ancestry is immutable; identity queries must not rebuild it.
+    private func ComputeMetadataName() -> string {
         let parts = Stack<string>()
         var current: NamespaceSymbol = self
         while !current.IsGlobalNamespace {

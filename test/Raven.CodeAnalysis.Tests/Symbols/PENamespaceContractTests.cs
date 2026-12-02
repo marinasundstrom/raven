@@ -81,6 +81,26 @@ public sealed class PENamespaceContractTests
         Assert.Same(fixture.Module, fixture.Namespace.ContainingModule);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NestedNamespaceIdentityDoesNotLoadMembers(bool explicitModule)
+    {
+        var fixture = new Fixture();
+        var nested = explicitModule
+            ? new PENamespaceSymbol(fixture.Provider, fixture.Module, "Inner", fixture.Namespace, fixture.Namespace)
+            : new PENamespaceSymbol(fixture.Provider, "Inner", fixture.Namespace, fixture.Namespace);
+
+        Assert.Equal("Example.Inner", nested.ToMetadataName());
+        Assert.Equal("Example.Inner", nested.MetadataName);
+        Assert.Equal("Example.Inner", nested.ToString());
+        Assert.Equal("N:Example.Inner", nested.DocumentationMemberId);
+        Assert.Equal(string.Empty, fixture.Root.ToMetadataName());
+        Assert.Same(fixture.Module, nested.ContainingModule);
+        Assert.Equal(0, fixture.NamedReads);
+        Assert.Equal(0, fixture.AllReads);
+    }
+
     [Fact]
     public void ExtensionLookupUsesModuleIndex()
     {

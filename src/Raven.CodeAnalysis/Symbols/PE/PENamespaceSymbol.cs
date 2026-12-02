@@ -18,6 +18,7 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
     private readonly HashSet<string> _memberNamesLoaded = new(StringComparer.Ordinal);
     private readonly HashSet<string> _memberNamesLoading = new(StringComparer.Ordinal);
     private readonly string _name;
+    private readonly string _metadataName;
     private bool _membersLoading;
     private bool _membersLoaded;
 
@@ -26,6 +27,7 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
     {
         _reflectionTypeLoader = reflectionTypeLoader;
         _name = name;
+        _metadataName = ComputeMetadataName();
     }
 
     public PENamespaceSymbol(ReflectionNamespaceTypeProvider reflectionTypeLoader, ReflectionNamespaceModule containingModule, string name, Symbol containingSymbol, NamespaceSymbol? containingNamespace)
@@ -34,6 +36,7 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
         _reflectionTypeLoader = reflectionTypeLoader;
         _module = containingModule;
         _name = name;
+        _metadataName = ComputeMetadataName();
     }
 
     public override AssemblySymbol ContainingAssembly => ContainingModule!.ContainingAssembly!;
@@ -145,7 +148,10 @@ internal sealed partial class PENamespaceSymbol : PESymbol, NamespaceSymbol, INa
 
     public override string ToString() => IsGlobalNamespace ? "<global>" : ToMetadataName();
 
-    public string ToMetadataName()
+    public string ToMetadataName() => _metadataName;
+
+    // Namespace ancestry is immutable; identity queries must not rebuild it.
+    private string ComputeMetadataName()
     {
         var parts = new Stack<string>();
         for (NamespaceSymbol current = this; !current.IsGlobalNamespace; current = current.ContainingNamespace!)

@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-02: Compute imported namespace metadata names once per symbol in both compiler sources, preserving namespace identity and lazy member loading while avoiding repeated ancestry walks and allocations during binding.
+
 - 2026-12-02: Resolve visible local and parameter argument symbols before contextual method-group lookup in `GetSymbolInfo`, avoiding repeated imported-function searches and unrelated declaration completion during analyzer and editor queries. Contextual method-group binding remains the fallback when no visible value is available.
 
 
