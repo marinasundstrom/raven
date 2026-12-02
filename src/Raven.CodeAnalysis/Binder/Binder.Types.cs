@@ -1253,51 +1253,53 @@ internal abstract partial class Binder
     }
 
     /// <summary>
-    /// Returns the scopes used for type name lookup.
-    /// Default implementation includes the current namespace (if any) and the global namespace.
-    /// Specialized binders (e.g. ImportBinder) should override to include imported namespaces/types.
+    /// Returns a query-owned sequence of type lookup scopes, preserving import
+    /// precedence and deduplicating by reference identity.
     /// </summary>
-    protected virtual IReadOnlyList<NamespaceOrTypeSymbol> GetImportedScopesForTypeResolution()
+    protected IReadOnlyList<NamespaceOrTypeSymbol> GetImportedScopesForTypeResolution()
     {
-        // If a more-derived binder (ImportBinder) has better info, it should override.
-        // If not overridden, fall back to parent binder’s scopes (so scopes accumulate).
-        IReadOnlyList<NamespaceOrTypeSymbol> scopes = ParentBinder?.GetImportedScopesForTypeResolution()
-            ?? Array.Empty<NamespaceOrTypeSymbol>();
-        List<NamespaceOrTypeSymbol>? expandedScopes = null;
+        var scopes = new List<NamespaceOrTypeSymbol>(capacity: 8);
+        CollectImportedScopesForTypeResolution(scopes);
+        return scopes;
+    }
 
-        void AddScopeIfMissing(NamespaceOrTypeSymbol scope)
-        {
-            for (var i = 0; i < scopes.Count; i++)
-            {
-                if (ReferenceEquals(scopes[i], scope))
-                    return;
-            }
+    /// <summary>
+    /// Appends this binder's scopes to the current query. Import binders prepend
+    /// their imports before delegating here; namespace scopes follow their parents.
+    /// </summary>
+    protected virtual void CollectImportedScopesForTypeResolution(List<NamespaceOrTypeSymbol> scopes)
+    {
+        ParentBinder?.CollectImportedScopesForTypeResolution(scopes);
 
-            // Most binder levels add nothing. Copy only when this level extends
-            // the sequence, preserving parent ownership and reference identity.
-            expandedScopes ??= new List<NamespaceOrTypeSymbol>(scopes);
-            expandedScopes.Add(scope);
-            scopes = expandedScopes;
-        }
-
-        // Ensure current namespace is present once.
         if (CurrentNamespace is { } currentNamespace)
-            AddScopeIfMissing(currentNamespace);
+            AddTypeResolutionScopeIfMissing(scopes, currentNamespace);
+
+        // The root contributes global scopes once per query, at the same position
+        // as inherited scopes. Never retain them across declaration-completion states.
+        if (ParentBinder is not null)
+            return;
 
         if (Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed)
         {
             foreach (var globalRoot in Compilation.SymbolLookup.EnumerateGlobalNamespaceRoots())
-            {
-                AddScopeIfMissing(globalRoot);
-            }
+                AddTypeResolutionScopeIfMissing(scopes, globalRoot);
+        }
+        else
+        {
+            AddTypeResolutionScopeIfMissing(scopes, Compilation.GlobalNamespace);
+        }
+    }
 
-            return scopes;
+    protected static void AddTypeResolutionScopeIfMissing(
+        List<NamespaceOrTypeSymbol> scopes, NamespaceOrTypeSymbol scope)
+    {
+        for (var i = 0; i < scopes.Count; i++)
+        {
+            if (ReferenceEquals(scopes[i], scope))
+                return;
         }
 
-        // Ensure global namespace is always present once.
-        AddScopeIfMissing(Compilation.GlobalNamespace);
-
-        return scopes;
+        scopes.Add(scope);
     }
 
     /// <summary>

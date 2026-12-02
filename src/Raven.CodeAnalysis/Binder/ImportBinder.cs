@@ -637,28 +637,15 @@ class ImportBinder : Binder
     private static string GetExtensionPropertyDedupKey(PropertySymbol property)
         => property.GetShallowLookupIdentityKey();
 
-    protected override IReadOnlyList<NamespaceOrTypeSymbol> GetImportedScopesForTypeResolution()
+    protected override void CollectImportedScopesForTypeResolution(List<NamespaceOrTypeSymbol> scopes)
     {
-        var scopes = new List<NamespaceOrTypeSymbol>(capacity: 8);
-
-        // 1) add imported scopes first (highest priority)
-        foreach (var s in _namespaceOrTypeScopeImports) // whatever your internal representation is
+        // Nearest imports precede ancestor imports and namespace scopes.
+        foreach (var scope in _namespaceOrTypeScopeImports)
         {
-            if (s is null)
-                continue;
-
-            if (!scopes.Any(existing => ReferenceEquals(existing, s)))
-                scopes.Add(s);
+            if (scope is not null)
+                AddTypeResolutionScopeIfMissing(scopes, scope);
         }
 
-        // 2) then append the base/parent scopes
-        var baseScopes = base.GetImportedScopesForTypeResolution();
-        foreach (var s in baseScopes)
-        {
-            if (!scopes.Any(existing => ReferenceEquals(existing, s)))
-                scopes.Add(s);
-        }
-
-        return scopes;
+        base.CollectImportedScopesForTypeResolution(scopes);
     }
 }

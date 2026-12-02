@@ -9,42 +9,51 @@ public sealed class BinderScopeContractTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void ScopeLookupPreservesOrderIdentityAndParentOwnership(bool suppressed)
+    public void NestedImportsPreserveOrderIdentityAndInputOwnership(bool initiallySuppressed)
     {
         var compilation = Compilation.Create("ScopeContracts", [], TestMetadataReferences.Default,
             new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         _ = compilation.GetSpecialType(SpecialType.System_String);
-        using var suppression = suppressed ? compilation.SuppressSourceNamespaceLookupDeclarationCompletion() : null;
         var imported = MetadataSymbolFixture.Make<NamespaceSymbol>(SymbolKind.Namespace, "SameName");
-        var current = MetadataSymbolFixture.Make<NamespaceSymbol>(SymbolKind.Namespace, "SameName");
-        var parentScopes = new List<NamespaceOrTypeSymbol> { imported };
-        var parent = new ScopeSourceBinder(compilation, parentScopes);
-        var binder = new ScopeProbeBinder(parent, current);
-        var scopes = binder.GetScopes();
-        var roots = suppressed
-            ? compilation.SymbolLookup.EnumerateGlobalNamespaceRoots().ToArray()
-            : [compilation.GlobalNamespace];
+        var outer = MetadataSymbolFixture.Make<NamespaceSymbol>(SymbolKind.Namespace, "SameName");
+        var inner = MetadataSymbolFixture.Make<NamespaceSymbol>(SymbolKind.Namespace, "Inner");
+        var nearest = MetadataSymbolFixture.Make<NamespaceSymbol>(SymbolKind.Namespace, "Nearest");
+        var outerImports = new List<NamespaceOrTypeSymbol> { imported, outer };
+        var innerImports = new List<NamespaceOrTypeSymbol> { nearest, imported };
+        var root = new RootBinder(compilation);
+        var outerBinder = new ScopeProbeBinder(root, outer);
+        var firstImport = new ImportBinder(outerBinder, outerImports, [], new Dictionary<string, IReadOnlyList<AliasSymbol>>());
+        var innerBinder = new ScopeProbeBinder(firstImport, inner);
+        var secondImport = new ImportBinder(innerBinder, innerImports, [], new Dictionary<string, IReadOnlyList<AliasSymbol>>());
+        var binder = new ScopeProbeBinder(secondImport, inner);
 
-        Assert.Same(imported, scopes[0]);
-        Assert.Same(current, scopes[1]);
-        Assert.Equal(2 + roots.Length, scopes.Count);
-        for (var i = 0; i < roots.Length; i++)
-            Assert.Same(roots[i], scopes[i + 2]);
-        Assert.Same(imported, Assert.Single(parentScopes));
+        foreach (var suppressed in new[] { initiallySuppressed, !initiallySuppressed, initiallySuppressed })
+        {
+            using var suppression = suppressed ? compilation.SuppressSourceNamespaceLookupDeclarationCompletion() : null;
+            var roots = suppressed
+                ? compilation.SymbolLookup.EnumerateGlobalNamespaceRoots().ToArray()
+                : [compilation.GlobalNamespace];
+            NamespaceOrTypeSymbol[] expected = [nearest, imported, outer, .. roots, inner];
+            var actual = binder.GetScopes();
+            Assert.Equal(expected.Length, actual.Count);
+            for (var i = 0; i < expected.Length; i++)
+                Assert.Same(expected[i], actual[i]);
+        }
 
-        parentScopes.Add(current);
-        var repeated = binder.GetScopes();
-        Assert.Equal(scopes.Count, repeated.Count);
-        for (var i = 0; i < scopes.Count; i++)
-            Assert.Same(scopes[i], repeated[i]);
-        Assert.Equal(2, parentScopes.Count);
+        Assert.Equal(2, outerImports.Count);
+        Assert.Equal(2, innerImports.Count);
+        var before = binder.GetScopes();
+        var added = MetadataSymbolFixture.Make<NamespaceSymbol>(SymbolKind.Namespace, "Added");
+        innerImports.Add(added);
+        var after = binder.GetScopes();
+        Assert.Equal(before.Count + 1, after.Count);
+        Assert.Same(added, after[2]);
+        Assert.DoesNotContain(before, scope => ReferenceEquals(scope, added));
     }
 
-    private sealed class ScopeSourceBinder(Compilation compilation, IReadOnlyList<NamespaceOrTypeSymbol> scopes) : Binder(null)
+    private sealed class RootBinder(Compilation compilation) : Binder(null)
     {
         public override Compilation Compilation => compilation;
-
-        protected override IReadOnlyList<NamespaceOrTypeSymbol> GetImportedScopesForTypeResolution() => scopes;
     }
 
     private sealed class ScopeProbeBinder(Binder parent, NamespaceSymbol currentNamespace) : Binder(parent)

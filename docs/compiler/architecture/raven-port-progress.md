@@ -166,6 +166,30 @@ namespace-name queries 17.6 MB, and 5,000 lookups through 20 binder levels 17.6 
 These are local measurements, not whole-compilation timing. Record allocation
 review explicitly in the porting procedure. Full Raven integration remains pending.
 
+The next full-port retry was deliberately stopped after roughly nine minutes:
+profiles showed every binder level enumerating all global namespace roots again.
+The earlier scope microprobe supplied an already-complete parent scope list and
+therefore did not represent this real declaration-suppressed path. A replacement
+probe uses 177 reference/source roots and 20 actual binder levels. For 1,000
+queries, the baseline takes 15,245.335 ms and allocates 6,616,000 bytes; a single
+query-owned collector takes 82.808 ms and allocates 4,272,000 bytes. These local
+measurements do not establish whole-build performance. Root enumeration also
+uses the module's typed immutable array to avoid enumerable boxing. Import binders
+contribute to the collector before parent scopes, preserving precedence and
+reference-identity deduplication. No state persists across queries. Binder and
+CompilationSymbolLookup are not yet translated; their eventual Raven port must
+carry this shared implementation, with .NET still the default.
+
+The pre-change run exposed a separate concurrent diagnostic/symbol-query stall
+in DocumentDiagnosticsAndSymbolQueries_ForPatternLoop_DoNotCorruptBinderLocalState.
+Captured stacks show diagnostics and source-declaration gate waits. The remaining
+191 import/alias/generic/scope/incremental cases pass before the refactoring; the
+stalled case remains an explicit stabilization item, not a passing baseline. The
+same 191 cases pass after the change, along with all 4,340 C# parity cases and
+both net10.0/net11.0 compiler builds. Exact-file whitespace formatting passes.
+The isolated concurrency test passes on retry, confirming the stall is scheduling
+dependent; retain the captured failing run for the next stabilization slice.
+
 No RavenDoc site generation ran. .NET remains the default. The .NET-hosted
 component tests do not establish native execution for the whole compiler.
 

@@ -164,20 +164,19 @@ is a sampled interval, not a whole-build timing or a passing integration result.
 
 - `CompilationSymbolLookup.EnumerateGlobalNamespaceRoots`: the public
   `Compilation.ReferencedAssemblySymbols` enumerable boxes its underlying
-  `ImmutableArray`. Evaluate iterating `Module.ReferencedAssemblySymbols` directly
-  inside this compiler-owned helper, preserving setup behavior, reference order,
-  source-first roots and target ownership. Keep the public API unchanged and test
-  both declaration-suppressed and ordinary lookup before applying the reduction.
+  `ImmutableArray`. Resolved in the 2026-12-03 scope-collection slice by iterating
+  `Module.ReferencedAssemblySymbols` directly. Public API, setup, source-first
+  order and target ownership remain unchanged.
 - `Compilation.HasTopLevelAttributeSyntax`: the `SelectMany` pipeline over syntax
   lists appears in boxing stacks. Evaluate direct nested traversal, preserving
   attribute-name recognition and early exit. Cover aliases, qualified names and
   ordinary types that must not become namespace member containers.
 - `Binder.GetImportedScopesForTypeResolution`: even after removing redundant list
   copies, every binder level enumerates global roots and checks for duplicates.
-  Before consolidating that work, establish the override contract and verify
-  import ordering, reference-identity deduplication, declaration suppression and
-  source completion. Do not retain a root list across semantic states merely to
-  avoid allocations.
+  Resolved in the 2026-12-03 scope-collection slice: one query-owned collector,
+  global roots added at the root binder, nearest imports before ancestor scopes.
+  Nested import contracts preserve order, reference identity, input ownership and
+  declaration-suppression changes. No scope list is cached across queries.
 
 ## Open candidates
 

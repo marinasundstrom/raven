@@ -43,7 +43,7 @@ internal sealed class CompilationSymbolLookup
         if (_compilation.SourceGlobalNamespace is not null)
             yield return _compilation.SourceGlobalNamespace;
 
-        foreach (var assembly in _compilation.ReferencedAssemblySymbols)
+        foreach (var assembly in _compilation.Module.ReferencedAssemblySymbols)
             yield return assembly.GlobalNamespace;
     }
 
