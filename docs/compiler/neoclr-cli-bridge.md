@@ -23072,3 +23072,14 @@ with nominal delegate types. No runtime layout, callable semantics, compiler sou
 Runtime Contract or format-default changes. Full-platform gates remain open.
 
 Qualification: neoCLR commit `ca0cabea8`, `docs/validation/cli-callable-field-signatures-20261202/README.md`.
+
+## Structural union fields (2026-12-02)
+
+Extended stored fields and authored field references now admit existing union
+storage. Field signatures retain the union extension (0x51); ordinary field IL
+loads/stores the existing runtime value. Unlike ordinary CLI nominal carrier
+representations, structural identity remains in the signature. Explicit composition
+admission, owner/scope checks and value semantics remain. No compiler source,
+Runtime Contract or format-default changes; full-platform gates remain open.
+
+Qualification: neoCLR commit `e8a1903e7`, `docs/validation/cli-union-field-signatures-20261202/README.md`.
