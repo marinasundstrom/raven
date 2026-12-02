@@ -16,6 +16,8 @@ using Raven.CodeAnalysis.NeoClr;
 using AssemblyBuilder = NeoCLR.Metadata.Experimental.Model.AssemblyBuilder;
 using AssemblyDefinition = NeoCLR.Metadata.Experimental.Model.AssemblyDefinition;
 
+if (args is ["--generic-final-call-import", var genericFinalProject]) { NativeMethodFinalityChecks.RunGeneric(genericFinalProject); return; }
+
 if (args is ["--method-finality-import", var finalityProject, var finalityCore]) { NativeMethodFinalityChecks.Run(finalityProject, finalityCore); return; }
 
 if (args is ["--out-import-driver", var outDriver, var outRoot, var outOutput]) { await OutImportDriverChecks.Run(outDriver, outRoot, outOutput); return; }

@@ -1728,6 +1728,7 @@ internal static class Int32Emitter
                     ? NeoClrTypeMapper.Instance.Map(Enum.Parse<EmissionPrimitiveType>(owner.SpecialType.ToString()[7..])) : null, visibility: symbol.DeclaredAccessibility == Accessibility.ProtectedAndProtected ? MethodVisibility.Protected : MethodVisibility.Public,
                     isVirtual: owner.TypeKind == TypeKind.Class && (owner.Arity == 0 || bodyCapabilities.AllowsGenericClassVirtualSlots && (!symbol.IsAbstract || bodyCapabilities.AllowsAbstractGenericClasses)) && (symbol.IsVirtual || symbol.IsOverride || symbol.IsAbstract),
                     isAbstract: owner.TypeKind == TypeKind.Class && symbol.IsAbstract,
+                    isFinal: owner.TypeKind == TypeKind.Class && symbol.IsFinal && !symbol.IsOverride,
                     interfaceBounds: symbol.TypeParameters.SelectMany(p => p.ConstraintTypes.Select(bound =>
                         new GenericMethodTypeConstraint(p.Ordinal, ImportExternalType((INamedTypeSymbol)bound)))).ToArray(),
                     functionParameters: symbol.TypeParameters.Where(p => p.ConstraintKind.HasFlag(TypeParameterConstraintKind.FunctionType)).Select(p => p.Ordinal).ToArray(),

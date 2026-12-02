@@ -18,6 +18,16 @@ This regression alone does not qualify runtime execution or full libraries.
 > for the bounded current integration gate; do not treat old validation JSON files
 > as results for a newly built compiler.
 
+## Generic final implementation imports
+
+`--generic-final-call-import <native-project.rvnproj>` requires the production
+Neo.Logging.Abstractions reference and its matching core/ownership configuration.
+It verifies NullLogger.BeginScope<T> finality on ordinary and generic owners, then
+emits calls through concrete, constructed and interface receivers. Rebuild with
+the matching metadata SDK's `CreateMethodReference.isFinal` contract. Emission
+success does not qualify the native loader/runtime; remaining failures are recorded
+in neoCLR's `docs/validation/cli-generic-final-20261202/README.md`.
+
 ## Current source-core check
 
 Build this tool with the explicit `NeoClrMetadataProject` property, then run:

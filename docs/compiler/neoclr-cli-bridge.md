@@ -23272,3 +23272,25 @@ virtual slots. This is an integration gap, not a neoCLR language restriction.
 Fresh full-core/class-library qualification and real library consumers remain
 required before format-default cleanup. Evidence: neoCLR
 `docs/validation/cli-callable-admission-20261202/README.md`.
+
+## Generic final callable contracts (2026-12-02)
+
+Int32Emitter now supplies the metadata author's explicit `isFinal` contract for
+final new-slot reference-class implementations. The metadata API retains virtual
+dispatch and receiver checks without modeling such an implementation as an
+overridable generic class slot. Imported symbol flags remain intact; no reader
+definition access or ordinary .NET change is involved. Final overrides continue
+through the existing override path. The adapter is not yet ported to Raven.
+
+The new `--generic-final-call-import` probe emits concrete, constructed-owner and
+interface calls to production NullLogger.BeginScope<T>. The metadata regression
+executes an authored generic final call on the CLR, including null-receiver
+failure, and checks interning/conflicts and rejection of nonfinal generic slots.
+This closes the earlier class-slot admission error. Full Logging compilation now
+reaches `imported generic signature requires complete construction`. Both native
+engines still reject the reduced consumers: a constructed NullLogger<int> fails
+external nominal type loading, and the concrete/interface control fails imported
+MethodSpec loading. These remain integration gaps; emitted output alone is not
+runtime qualification. Configuration, DependencyInjection and Options still build
+against retained dependencies. No format-default or runtime-contract change is
+made. See neoCLR `docs/validation/cli-generic-final-20261202/README.md`.
