@@ -23154,3 +23154,15 @@ non-function argument rejection and exact snapshots. No implementation or target
 semantic change; full-platform gates remain open.
 
 Qualification: neoCLR commit `33775907c`, `docs/validation/cli-projected-function-imports-20261202/README.md`.
+
+## Scoped nominal intersection operands (2026-12-02)
+
+Extended intersection signatures now preserve scoped VAR/MVAR arguments inside
+nominal reference constituents, including standalone TypeSpecs. Existing declaration
+and use-site scope validation remains; structural method constraints still require
+closed bounds. Existing First<T> & Second field/forwarding signatures and API-authored casts use the
+same 0x52 extension and standard generic/cast/field IL. No new type category, runtime
+representation, compiler source, Runtime Contract or format default. Full-platform
+gates remain open.
+
+Qualification: neoCLR commit `02d0f68d8`, `docs/validation/cli-open-intersection-fields-20261202/README.md`. Raven object-to-open-intersection casts remain rejected with RAV1503; executable coverage uses a generic forwarding function.

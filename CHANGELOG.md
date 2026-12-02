@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-02: Document extended neoCLR persistence of scoped nominal intersection arguments, with generic fields/forwarders and API-authored casts retaining separate owner/method scopes. No compiler source or Runtime Contract changes.
+
 - 2026-12-02: Record regression qualification of existing reader-backed ReturnType<T> namespace-function imports and retained func constraints. No compiler or metadata implementation changes.
 
 - 2026-12-02: Document neoCLR ReturnType<T> field persistence and imported owner substitution, retaining function constraints and the .NET target boundary. No compiler source or Runtime Contract changes.
