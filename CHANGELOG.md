@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-02: Document neoCLR callable field-reference admission, preserving generic substitution, scope validation and existing callback semantics without compiler or Runtime Contract changes.
+
 - 2026-12-02: Document neoCLR closed tuple field persistence and imports, qualified with Raven copy/replacement consumers in both engines and a .NET control. No compiler source, Runtime Contract or default-format changes.
 
 - 2026-12-02: Document neoCLR nested nominal field signatures and cross-assembly nested-struct storage, preserving declaring-chain identity and runtime semantics without compiler or Runtime Contract changes.
