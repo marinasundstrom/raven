@@ -23143,3 +23143,14 @@ boundary. No runtime layout, compiler-source, Runtime Contract or format-default
 Full-platform gates remain open.
 
 Qualification: neoCLR commit `09cba7ef2`, `docs/validation/cli-projected-field-imports-20261202/README.md`.
+
+## Projected namespace-function import qualification (2026-12-02)
+
+Existing reader-backed function imports preserve ReturnType<T> and the func
+constraint. Raven selects this path for constrained native functions; the authored
+CreateFunctionReference path is not a substitute for that contract. Regression
+coverage now checks Native/ExtendedCli provider imports, projection reduction,
+non-function argument rejection and exact snapshots. No implementation or target
+semantic change; full-platform gates remain open.
+
+Qualification: neoCLR commit `33775907c`, `docs/validation/cli-projected-function-imports-20261202/README.md`.
