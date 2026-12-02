@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-02: Record neoCLR imported scalar receiver-storage qualification and the shared .NET metadata/IL direction. Scalar calls pass both engines and nominal metadata tests; production generic consumers advance to an imported-interface ancestry gap. No Raven compiler source or default change.
+
 - 2026-12-02: Supply finality in neoCLR symbol-authored method references, permitting generic final interface implementations without discarding virtual dispatch. Add concrete/constructed/interface import-emission regressions; CLR metadata controls pass, while native MethodSpec/type loading and full Logging generic-signature encoding remain integration gaps. Rebuild the adapter with the matching metadata SDK; .NET and defaults are unchanged.
 
 - 2026-12-02: Admit imported final virtual methods through the neoCLR symbol-only callable contract. HashMap.Find emits and its provider/consumer returns 42 in interpreter and JIT. Configuration, DependencyInjection and Options compile; Logging still exposes generic class-slot encoding limits. Complete metadata integration before resuming the ordinary porting procedure; .NET and output-format defaults are unchanged.

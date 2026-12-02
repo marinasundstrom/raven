@@ -14,7 +14,12 @@ full class-library and interpreter/JIT consumer gates, just as component parity
 does not establish a complete self-hosted compiler. Preserve existing porting work
 when reconciling branches; inspect ancestry and validate the combined result.
 Finish the current neoCLR metadata integration and its validation gates first,
-then resume the ordinary dependency-ordered porting procedure. The unified effort
+then resume the ordinary dependency-ordered porting procedure.
+Author clarification, 2026-12-02: where semantics are shared, .NET and neoCLR
+metadata persistence and emitted IL should follow the same foundational contracts.
+Use standard metadata relationships and instruction behavior; document deliberate
+neoCLR encodings and runtime representation differences rather than treating
+import/emission gaps as target semantics. The unified effort
 does not replace compiler porting with an indefinite metadata workstream.
 
 This procedure implements [ADR-0004](decisions/0004-port-first-bootstrap.md).

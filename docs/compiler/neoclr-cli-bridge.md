@@ -23294,3 +23294,23 @@ MethodSpec loading. These remain integration gaps; emitted output alone is not
 runtime qualification. Configuration, DependencyInjection and Options still build
 against retained dependencies. No format-default or runtime-contract change is
 made. See neoCLR `docs/validation/cli-generic-final-20261202/README.md`.
+
+## Imported scalar receiver storage (2026-12-02)
+
+The neoCLR extended CLI loader now accepts scalar storage bindings from the exact
+validated dependency declaration. It keeps the nominal MemberRef owner identity
+for lookup and maps the call receiver to its registered runtime storage. This
+fixes imported Int32 instance/static calls without changing Raven emission,
+persistence format, CLI flags or .NET behavior. The native representation of scalar
+receiver storage remains runtime-owned; ordinary call/signature relationships
+follow CLI semantics. No Raven adapter implementation has been ported for this layer.
+
+A minimal scalar caller returns 42 in interpreter and JIT. All 274 nominal metadata
+tests pass, followed by the focused exact-scope negative control. A fresh Logging
+abstraction and generic consumers still compile; they now pass the earlier
+scalar/MethodSpec/type-admission errors and reach an imported Sequence<Object> to
+Collection<Object> stack-conversion failure in both engines. Thus the earlier
+MethodSpec/type errors were secondary to dependency admission, not evidence that
+those encodings needed weakening. Full Logging encoding and fresh full-library
+qualification remain open. See neoCLR
+`docs/validation/cli-imported-scalar-20261202/README.md`.
