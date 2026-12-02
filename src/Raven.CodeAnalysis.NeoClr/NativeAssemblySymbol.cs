@@ -353,7 +353,7 @@ internal sealed class NativeMethodSymbol : Symbol, IMethodSymbol
     public bool IsGenericMethod => !TypeParameters.IsEmpty;
     public bool IsOverride => view.IsVirtual && !view.IsNewSlot;
     public bool IsReadOnly => false;
-    public bool IsFinal => false;
+    public bool IsFinal => view.IsFinal;
     public bool IsVirtual { get; }
     public bool IsIterator => false;
     public IteratorMethodKind IteratorKind => IteratorMethodKind.None;

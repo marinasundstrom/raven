@@ -5,6 +5,15 @@ original C# implementation alongside it. Establish behavioral parity and reliabl
 self-hosting before freezing C# development. Continue toward idiomatic Raven,
 then move the compiler host to neoCLR by implementing the APIs it needs there.
 
+Author direction, 2026-12-02: compiler porting and metadata/runtime integration
+are one bootstrapping effort, with porting still the main goal. Integrate changes
+on the shared compiler line, retain .NET as the default, and carry applicable
+corrections into both C# and Raven implementations. Track compiler discrepancies,
+target validation and deferred gaps together. Metadata fixtures do not replace
+full class-library and interpreter/JIT consumer gates, just as component parity
+does not establish a complete self-hosted compiler. Preserve existing porting work
+when reconciling branches; inspect ancestry and validate the combined result.
+
 This procedure implements [ADR-0004](decisions/0004-port-first-bootstrap.md).
 It supersedes the earlier mandatory sequence of a frozen C# foundation,
 Raven.Core API adoption inside C#, and only then a Raven source port. API adoption

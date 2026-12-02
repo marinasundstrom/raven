@@ -23227,3 +23227,25 @@ Raven semantics and format defaults are unchanged. Evidence in neoCLR:
 `docs/validation/cli-method-finality-20261202/README.md`.
 
 Metadata prerequisite revision: neoCLR `5a0f6ca3a`.
+
+## Native method finality integration (2026-12-02)
+
+NativeMethodSymbol now projects MethodInfo.IsFinal through the supported host
+metadata view. Virtual+final interface implementations remain non-overridable;
+constructed owners/methods and property accessors retain that fact. This corrects
+compiler import, not persisted metadata flags or language semantics. No temporary
+CLI encoding, Runtime Contract option or format-default change is introduced.
+
+The new --method-finality-import probe compares CLR flags, generic projections,
+property accessors and production ArrayList Count/Capacity. With a freshly rebuilt
+driver/bridge, Count now compiles and a real imported consumer returns 42 in the
+neoCLR interpreter and JIT. Two adjacent modern .NET tests pass. A full-source
+implementation-library recheck compiles DependencyInjection, but Configuration,
+Logging and Options still fail symbol-only callable admission. This is not a full
+class-library or native-bootstrap qualification. Evidence and hashes live in
+neoCLR docs/validation/cli-compiler-finality-20261202/README.md.
+
+Porting and metadata integration are one bootstrapping effort, with porting primary
+(author direction, 2026-12-02). Apply shared fixes to both source implementations
+where ported; NativeMethodSymbol itself has no Raven port yet. Existing port work
+remains preserved for validated reconciliation with the unified main line.

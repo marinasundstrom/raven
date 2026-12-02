@@ -1,5 +1,15 @@
 # Independent neoCLR metadata consumer
 
+## Native method finality import
+
+`--method-finality-import <native-project.rvnproj> <extended-core.dll>` checks
+compiler final/virtual flags against CLR reflection, constructed generic owner and
+method views, property accessors and production ArrayList Count/Capacity. The
+project supplies the matching native references and ownership configuration.
+Build with the current `NeoClrMetadataProject`; no private reader model is used.
+This import regression alone does not qualify callable admission or full libraries.
+
+
 > The original default runner and CLI-projection examples below are historical.
 > Against the current metadata library, the default runner fails its old container
 > assumption (`invalid DOS signature`). Use the native source-core checks below

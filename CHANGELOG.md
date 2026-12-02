@@ -4,7 +4,7 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
-- 2026-12-02: Document the neoCLR host MethodInfo.IsFinal API prerequisite and remaining Raven projection/admission work. No compiler-source or Runtime Contract changes.
+- 2026-12-02: Import native method finality through the supported metadata view, preserving final interface implementations and constructed generic/accessor flags. Imported Count executes in interpreter and JIT; DependencyInjection compiles, while three full libraries retain callable-admission gaps. Treat porting and metadata integration as one bootstrapping effort, with porting primary. .NET and format defaults remain unchanged.
 
 - 2026-12-02: Record Raven qualification of distinct imported explicit-property slots across constructed interfaces, with both neoCLR formats/engines and .NET controls. No compiler-source change.
 
