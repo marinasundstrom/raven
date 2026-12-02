@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-02: Document neoCLR nested nominal field signatures and cross-assembly nested-struct storage, preserving declaring-chain identity and runtime semantics without compiler or Runtime Contract changes.
+
 - 2026-12-02: Document neoCLR nominal value field-reference admission, including generic struct storage and owner substitution. Preserve CLI value encoding and runtime semantics without compiler or Runtime Contract changes.
 
 - 2026-11-27: Document neoCLR nested nominal function-reference admission and nested-struct import qualification. Preserve declaring-chain identity; keep the nested generic class source-admission gap separate. No compiler source or Runtime Contract changes.

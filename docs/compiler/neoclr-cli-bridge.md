@@ -23039,3 +23039,14 @@ checks remain. No compiler source, Runtime Contract, output-default or runtime-s
 change is introduced. Ordinary struct local/importing execution is qualified separately
 from broader value-type categories. Evidence: neoCLR commit `96e2dc6a7`,
 `docs/validation/cli-value-field-signatures-20261202/README.md`. Full-platform gates remain open.
+
+## Nested nominal field signature admission (2026-12-02)
+
+neoCLR's authored field API now accepts nested nominal types, including generic nested
+struct storage such as `Holder<T>.Item: Envelope.Payload<T>`. The former importing
+failure originated in its top-level-only whitelist. Existing CLI declaring scopes,
+GENERICINST/MemberRef encoding, generic substitution and runtime field behavior remain.
+Compiler source, Runtime Contracts and defaults are unchanged. Nested generic class
+source declaration admission remains separate from this nested-struct qualification.
+Evidence: neoCLR commit `a32e05b00`, `docs/validation/cli-nested-field-signatures-20261202/README.md`.
+Full-library/default-format gates remain open.
