@@ -155,6 +155,30 @@ These are profiling candidates, not measured bottlenecks. Prefer verified local
 reductions of repeated work during porting; defer changes requiring broader cache
 ownership or invalidation decisions.
 
+### Follow-ups from the compiler-port allocation trace
+
+The 2026-12-02 full-port trace after `5bb810b5a` identifies further allocation
+callers while declaration binding is active. Address safe local reductions during
+porting; these notes do not require waiting until the port is complete. The trace
+is a sampled interval, not a whole-build timing or a passing integration result.
+
+- `CompilationSymbolLookup.EnumerateGlobalNamespaceRoots`: the public
+  `Compilation.ReferencedAssemblySymbols` enumerable boxes its underlying
+  `ImmutableArray`. Evaluate iterating `Module.ReferencedAssemblySymbols` directly
+  inside this compiler-owned helper, preserving setup behavior, reference order,
+  source-first roots and target ownership. Keep the public API unchanged and test
+  both declaration-suppressed and ordinary lookup before applying the reduction.
+- `Compilation.HasTopLevelAttributeSyntax`: the `SelectMany` pipeline over syntax
+  lists appears in boxing stacks. Evaluate direct nested traversal, preserving
+  attribute-name recognition and early exit. Cover aliases, qualified names and
+  ordinary types that must not become namespace member containers.
+- `Binder.GetImportedScopesForTypeResolution`: even after removing redundant list
+  copies, every binder level enumerates global roots and checks for duplicates.
+  Before consolidating that work, establish the override contract and verify
+  import ordering, reference-identity deduplication, declaration suppression and
+  source completion. Do not retain a root list across semantic states merely to
+  avoid allocations.
+
 ## Open candidates
 
 | Source | Change to evaluate after parity | What the change must preserve |
