@@ -178,6 +178,32 @@ is a sampled interval, not a whole-build timing or a passing integration result.
   Nested import contracts preserve order, reference identity, input ownership and
   declaration-suppression changes. No scope list is cached across queries.
 
+### Remaining namespace-discovery costs after scope collection
+
+The full-port retry with `620db8542` and `38f6e4b1d` still spends substantial
+sampled time in declaration binding and extension-member discovery. Its trace
+shows the following candidates; none is a completed optimization or proof that
+full Raven parity passes:
+
+- `Compilation.GetNamespaceMemberContainers`: ordinary namespace types are hashed
+  with `SymbolEqualityComparer` before checking whether they are containers.
+  Evaluate classifying first so rejected types need no recursive identity hash.
+  Preserve duplicate-container suppression, synthesized-container precedence,
+  lazy declaration behavior and merged source/imported namespaces.
+- `PENamedTypeSymbol` namespace-container classification repeatedly calls
+  `GetCustomAttributesData`. Evaluate per-symbol reuse in both C# and Raven, but
+  preserve retry behavior when attribute types or metadata are temporarily
+  unresolved. Do not cache a resolution failure as permanent absence. Keep the
+  exact runtime-container marker distinct from the broader language marker.
+- `SourceNamespaceSymbol.LookupTypeDeclared`, `MergedNamespaceSymbol.LookupType`
+  and global import collection still appear in boxing paths. Inspect the concrete
+  collection types before changing traversal; retain ordering, arity rules and
+  declaration-state freshness. Keep both translated implementations aligned.
+
+Evidence: `artifacts/compiler-port/main-reconciliation-20261202/` contains the
+`compiler-after-root-traversal` trace and `root-traversal-allocation-paths.txt`.
+Sampled thread time is not a controlled whole-build or CPU-time comparison.
+
 ## Open candidates
 
 | Source | Change to evaluate after parity | What the change must preserve |
