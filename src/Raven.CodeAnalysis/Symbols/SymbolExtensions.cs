@@ -381,10 +381,11 @@ public static partial class SymbolExtensions
                 text = memberKeyword + " " + text;
             }
 
-            if (typeSymbol is NamedTypeSymbol namedUnionType &&
-                namedUnionType.IsUnion &&
+            // Ordinary type-name display must not bind attributes to classify unions.
+            if (format.MiscellaneousOptions.HasFlag(SymbolDisplayMiscellaneousOptions.IncludeUnionMemberTypes) &&
+                typeSymbol is NamedTypeSymbol namedUnionType &&
                 namedUnionType is UnionSymbol unionSymbol &&
-                format.MiscellaneousOptions.HasFlag(SymbolDisplayMiscellaneousOptions.IncludeUnionMemberTypes) &&
+                namedUnionType.IsUnion &&
                 !unionSymbol.MemberTypes.IsDefaultOrEmpty)
             {
                 var memberFormat = format.WithKindOptions(format.KindOptions & ~SymbolDisplayKindOptions.IncludeTypeKeyword);

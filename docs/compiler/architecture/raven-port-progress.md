@@ -94,9 +94,51 @@ execution. Full C# parity now passes 4,329 cases. Restart the original remaining
 project loop from Raven parity with this counterpart included; its results remain
 pending.
 
-Full Raven parity was interrupted to investigate excessive compilation time.
-Focused profiling corrections are being validated separately; the full gate
-remains pending and the unresolved watcher failure is retained.
+That full Raven build was deliberately interrupted after a timed trace identified
+excessive semantic-query work during analysis. Nearly the entire 20-second sample
+was in the unused-variable analyzer, with about 18.8 seconds inside contextual
+argument function lookup. This is measured work in a sampled interval, not proof
+that the process was blocked or that this path explains the entire build time.
+The focused pre-change baseline passes 113 cases. Two new local/parameter argument
+query tests fail because they force unrelated source declaration completion.
+Move the existing visible-value lookup before contextual method-group lookup in
+the shared semantic model; preserve the contextual fallback. This host component
+is not yet translated, so there is no Raven counterpart to change at this stage.
+All 162 focused/adjacent cases pass after the change, including the two new
+regressions, node-interest queries, generic method inference, unused-variable
+analysis and .NET/neoCLR pattern-scope configurations. A small repeated-query
+probe drops from about 5,003 ms to 29 ms for 1,000 calls; source-declaration
+completion calls drop from one to zero. This single local measurement is not a
+full-build speedup claim. The full Raven parity rerun remains pending. Preserve
+the interrupted run and trace separately from completed test results.
+
+The corrected host builds for net10.0 and net11.0, and the net11.0 driver's
+compiler DLL matches the rebuilt library. An early trace of the parity retry
+shows project loading/parsing; a second 20-second trace shows declaration binding
+with about 5.2 seconds in imported namespace metadata-name construction. Stop
+that retry deliberately to address this measured repeated allocation, rather than
+waiting for another long run. Both C# and Raven now compute this immutable name
+once in the namespace constructor. The 57-test namespace baseline passes; added
+shared cases cover nested identity through both constructors without member
+loading. All 59 focused C# cases and all 13 shared cases against the newly emitted
+Raven component pass. The net11.0 compiler and refreshed driver build successfully.
+A 100,000-query microprobe measures about 42 ms and 20.8 MB allocated before,
+versus 13 ms and 40 bytes after (including the stopwatch allocation). These are
+local measurements, not full-build timing. All 4,331 full C# parity cases pass.
+Full Raven parity remains pending.
+
+A further early trace exposes source attribute binding through ordinary
+`ToDisplayString` calls used to capture binder lifecycle keys. Union classification
+was queried before checking whether union-member expansion was requested or the
+symbol implemented the union contract. Move those cheap guards first in both
+sources. The 130-test display/lifecycle baseline passes; both new ordinary-name
+regressions fail before the fix. All 132 focused C# cases and all 46 shared display
+contracts against the emitted Raven component pass afterward, including the two
+regressions. Existing nominal/structural union display and binder lifecycle tests
+remain green. Both net10.0 and net11.0 compiler builds and the refreshed net11.0
+driver build succeed; all 4,333 full C# parity cases pass. The
+full parity retry was deliberately stopped again; no full Raven pass is claimed.
+
 No RavenDoc site generation ran. .NET remains the default. The .NET-hosted
 component tests do not establish native execution for the whole compiler.
 

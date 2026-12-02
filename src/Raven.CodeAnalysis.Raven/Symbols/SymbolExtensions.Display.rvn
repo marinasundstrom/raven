@@ -87,7 +87,8 @@ public static partial class SymbolExtensions {
             if (current_format.KindOptions.HasFlag(SymbolDisplayKindOptions.IncludeMemberKeyword) && current_symbol is NamedTypeSymbol namedMemberType && GetMemberKindKeyword(namedMemberType)is { Length: > 0 } memberKeyword) {
                 text = memberKeyword + " " + text
             }
-            if (typeSymbol is NamedTypeSymbol namedUnionType && namedUnionType.IsUnion && namedUnionType is UnionSymbol unionSymbol && current_format.MiscellaneousOptions.HasFlag(SymbolDisplayMiscellaneousOptions.IncludeUnionMemberTypes) && !unionSymbol.MemberTypes.IsDefaultOrEmpty) {
+            // Ordinary type-name display must not bind attributes to classify unions.
+            if (current_format.MiscellaneousOptions.HasFlag(SymbolDisplayMiscellaneousOptions.IncludeUnionMemberTypes) && typeSymbol is NamedTypeSymbol namedUnionType && namedUnionType is UnionSymbol unionSymbol && namedUnionType.IsUnion && !unionSymbol.MemberTypes.IsDefaultOrEmpty) {
                 let memberFormat = current_format.WithKindOptions(current_format.KindOptions & ~SymbolDisplayKindOptions.IncludeTypeKeyword)
                 let memberTypes = System.Collections.Generic.List<TypeSymbol>()
                 var includeNullMember = false

@@ -65,6 +65,12 @@ available, retain contextual binding so method-group overload selection remains
 authoritative. This ordering belongs in the shared semantic API, not in analyzer
 or language-server workarounds.
 
+Ordinary type-name formatting must not probe union classification just to decide
+whether to append union alternatives. Check the requested display options and the
+union-symbol contract first: source union classification can bind attributes.
+This keeps formatting used by binder lifecycle snapshots from triggering unrelated
+declaration work, while preserving explicitly requested union display.
+
 Narrow semantic queries are not diagnostic-production APIs. They may bind the
 state needed to answer the requested symbol, type, constant, or operation, but
 they should not collect full binder diagnostics as a side effect. Full diagnostic

@@ -11,6 +11,23 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 public sealed class SymbolDisplayContractTests
 {
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OrdinaryTypeNameDoesNotInspectUnionMetadata(bool includeUnionMembers)
+    {
+        var type = Type("Widget");
+        // Reading IsUnion can bind attributes on source symbols. A nominal name
+        // must not request that information, even when union expansion is enabled.
+        ((SymbolProxy)type).Values.Remove("get_IsUnion");
+        var format = SymbolDisplayFormat.MinimallyQualifiedFormat;
+        if (includeUnionMembers)
+            format = format.WithMiscellaneousOptions(format.MiscellaneousOptions |
+                SymbolDisplayMiscellaneousOptions.IncludeUnionMemberTypes);
+
+        Assert.Equal("Widget", SymbolExtensions.ToDisplayString(type, format));
+    }
+
+    [Theory]
     [InlineData("Int32", SpecialType.System_Int32, "int")]
     [InlineData("String", SpecialType.System_String, "string")]
     [InlineData("Boolean", SpecialType.System_Boolean, "bool")]
