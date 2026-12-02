@@ -665,6 +665,8 @@ public partial class SemanticModel
 
     internal IImmutableList<Diagnostic> GetDocumentDiagnostics(CancellationToken cancellationToken = default)
     {
+        using var semanticAccess = EnterSemanticAccess(cancellationToken);
+
         InvalidateStaleFreestandingMacroExpansions();
 
         if (_documentDiagnostics is null)

@@ -371,6 +371,23 @@ public sealed class IncrementalBinderLifecycleTests(ITestOutputHelper output)
             .ShouldBeEmpty();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DocumentDiagnostics_HonorCancellationBeforeAccess(bool cached)
+    {
+        var tree = SyntaxTree.ParseText("let value = 1");
+        var compilation = Compilation.Create("document-cancellation", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.ConsoleApplication));
+        var model = compilation.GetSemanticModel(tree);
+        if (cached)
+            _ = model.GetDocumentDiagnostics();
+
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        Assert.Throws<OperationCanceledException>(() => model.GetDocumentDiagnostics(cancellation.Token));
+    }
+
     [Fact]
     public async Task DocumentDiagnosticsAndSymbolQueries_ForPatternLoop_DoNotCorruptBinderLocalState()
     {

@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Acquire semantic access for document diagnostics before collecting diagnostics or invalidating macro state, preventing inverted declaration/diagnostic lock ordering with concurrent symbol queries. Honor cancellation for cached document diagnostics as for ordinary semantic queries.
+
 - 2026-12-03: Collect type-resolution scopes once per query, avoiding repeated global-root enumeration and intermediate import lists while preserving import precedence, namespace identity and declaration-state freshness. Keep reference-assembly iteration strongly typed to avoid boxing. Shared compiler behavior and the default .NET target are unchanged.
 
 - 2026-12-02: Implement `IEquatable<SyntaxList<TNode>>` and use typed nullable equality in both compiler sources, preserving list identity and null behavior without boxing each comparison. Compute source namespace metadata names once, and extend inherited binder lookup scopes only when needed without mutating parent scopes or caching across semantic states.

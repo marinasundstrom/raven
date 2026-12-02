@@ -190,6 +190,20 @@ both net10.0/net11.0 compiler builds. Exact-file whitespace formatting passes.
 The isolated concurrency test passes on retry, confirming the stall is scheduling
 dependent; retain the captured failing run for the next stabilization slice.
 
+The concurrency investigation finds that internal document diagnostics omitted
+EnterSemanticAccess, unlike ordinary semantic queries. It could hold the diagnostic
+collection lock while waiting for source declaration access, while a symbol query
+held declaration access and needed diagnostics. Acquire the existing semantic lease
+before invalidating macro state or reading/collecting document diagnostics. A new
+cached/uncached cancellation theory fails on the cached case before this fix. The
+existing mixed diagnostic/symbol-query concurrency test remains enabled. SemanticModel
+has not yet been ported, so the shared host fix must carry into its future Raven
+translation; no native neoCLR execution is established by these .NET-hosted checks.
+Validation passes all 65 focused cases, including cached/uncached cancellation,
+mixed diagnostics and symbol queries, cross-document macro concurrency, document
+scoping and diagnostic caching. The net11.0 compiler and refreshed driver build,
+with matching compiler assembly hashes; exact-file whitespace formatting passes.
+
 No RavenDoc site generation ran. .NET remains the default. The .NET-hosted
 component tests do not establish native execution for the whole compiler.
 

@@ -216,6 +216,11 @@ A request cannot hold one document's semantic gate while another declaration
 pass needs it. After declaration initialization, documents retain independent
 semantic gates. Async callers establish ambient initialization ownership alongside
 their semantic lease; background try-acquire paths remain non-blocking.
+Document diagnostics acquire the same semantic lease before invalidating macro
+state or entering the diagnostic-collection lock, including cached-result queries.
+This preserves declaration → semantic → diagnostic lock order and honors cancelled
+requests before returning cached diagnostics. Calling the internal document API
+directly must be as safe as calling through the workspace.
 On runtimes without multithreading, both declaration and semantic access skip
 semaphore acquisition while still honoring cancellation. In particular, the
 single-threaded WebAssembly compiler worker cannot call synchronous semaphore
