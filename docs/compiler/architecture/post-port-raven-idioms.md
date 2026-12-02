@@ -195,10 +195,12 @@ full Raven parity passes:
   preserve retry behavior when attribute types or metadata are temporarily
   unresolved. Do not cache a resolution failure as permanent absence. Keep the
   exact runtime-container marker distinct from the broader language marker.
-- `SourceNamespaceSymbol.LookupTypeDeclared`, `MergedNamespaceSymbol.LookupType`
-  and global import collection still appear in boxing paths. Inspect the concrete
-  collection types before changing traversal; retain ordering, arity rules and
-  declaration-state freshness. Keep both translated implementations aligned.
+- `SourceNamespaceSymbol.LookupTypeDeclared` and `MergedNamespaceSymbol.LookupType`
+  still appear in boxing paths. Inspect the concrete collection types before
+  changing traversal; retain ordering, arity rules and declaration-state freshness.
+  Keep both translated implementations aligned. The repeated whole-compilation
+  global-import scan was resolved separately on 2026-12-03 with a syntax-only
+  compilation snapshot, preserving order, duplicate locations and edit freshness.
 
 Evidence: `artifacts/compiler-port/main-reconciliation-20261202/` contains the
 `compiler-after-root-traversal` trace and `root-traversal-allocation-paths.txt`.

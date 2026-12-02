@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Index global import syntax once per compilation snapshot instead of rescanning every source tree during namespace and compilation-unit binding. Preserve directive order, duplicate locations, ordinal redundancy checks and fresh imports after source changes; macro-only trees remain outside the consumer import scope.
+
 - 2026-12-03: Acquire semantic access for document diagnostics before collecting diagnostics or invalidating macro state, preventing inverted declaration/diagnostic lock ordering with concurrent symbol queries. Honor cancellation for cached document diagnostics as for ordinary semantic queries.
 
 - 2026-12-03: Collect type-resolution scopes once per query, avoiding repeated global-root enumeration and intermediate import lists while preserving import precedence, namespace identity and declaration-state freshness. Keep reference-assembly iteration strongly typed to avoid boxing. Shared compiler behavior and the default .NET target are unchanged.

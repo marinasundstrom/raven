@@ -226,6 +226,15 @@ semaphore acquisition while still honoring cancellation. In particular, the
 single-threaded WebAssembly compiler worker cannot call synchronous semaphore
 waits, even when the semaphore is available.
 
+Global import directives and their ordinal name set are syntax-only facts owned
+by one compilation snapshot. Build and publish them together without consulting
+the semantic declaration index, which can require binders while it is being built.
+Preserve directive ordering, duplicates and original syntax locations. Namespace
+binders copy the name set before adding local or ancestor imports. New source
+snapshots get fresh facts; no resolved import symbols or binding diagnostics are
+shared through this index. Macro-only syntax trees remain outside the consumer
+scope, matching ordinary import enumeration.
+
 Incremental reuse retains only compilation-independent metadata and declaration
 state, never the previous compilation itself. Superseded editor compilations and
 their bound symbols must remain eligible for garbage collection. Portable reference

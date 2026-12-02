@@ -204,6 +204,32 @@ mixed diagnostics and symbol queries, cross-document macro concurrency, document
 scoping and diagnostic caching. The net11.0 compiler and refreshed driver build,
 with matching compiler assembly hashes; exact-file whitespace formatting passes.
 
+The next full-port retry with scope collection and diagnostic access fixes was
+stopped deliberately after about ten minutes, still in declaration work. Besides
+namespace hashing and imported attribute reads, later stacks show namespace binder
+creation repeatedly walking every syntax tree for global imports. Index the ordered
+global directives and their ordinal name set once per compilation snapshot, with
+atomic publication. This is syntax-only: it neither consults the semantic declaration
+index nor shares resolved symbols or diagnostics. Keep duplicate directives and
+syntax identity; namespace binders copy the keys before adding inherited imports.
+Macro-only trees remain outside the consumer import scope. These host components
+have not yet been translated and must retain this behavior in their Raven port.
+
+The 59-case pre-change import/alias/namespace/macro-concurrency baseline passes.
+A warmed probe creating 1,000 namespace binders over 1,000 syntax trees improves
+from 2,526.775 ms and 449,904,000 bytes to 29.319 ms and 15,272,000 bytes. It calls
+the actual BinderFactory path, but is not a full-build performance measurement.
+New contracts cover directive ordering, duplicates, ordinal names, concurrent reads,
+macro-only tree exclusion and fresh diagnostics after adding source trees.
+All 61 focused cases and all 4,340 C# parity cases pass. Both compiler frameworks
+(net10.0/net11.0) build and exact-file whitespace formatting completes. The first
+contract assertion incorrectly required stable red-wrapper identity; list traversal
+recreates those wrappers. The corrected assertion checks shared green identity,
+syntax tree and span. No compiler workaround was introduced for that test issue.
+Host swap use was about 34 GB during validation, so treat probe timings as
+host-dependent; allocated-byte counts provide the direct local cost comparison.
+Full Raven integration remains unqualified after the deliberately stopped retry.
+
 No RavenDoc site generation ran. .NET remains the default. The .NET-hosted
 component tests do not establish native execution for the whole compiler.
 

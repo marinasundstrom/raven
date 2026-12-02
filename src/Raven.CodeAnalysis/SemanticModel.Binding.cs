@@ -2188,7 +2188,7 @@ public partial class SemanticModel
         var unresolvedAliases = new List<AliasDirectiveSyntax>();
         var deferredWildcardImports = new List<NameSyntax>();
         var deferredConstantImports = new List<NameSyntax>();
-        var globalImportKeys = CollectGlobalImportKeys();
+        var globalImportKeys = Compilation.GlobalImportKeys;
 
         var provisionalImportBinder = new ImportBinder(namespaceBinder, namespaceImports, typeImports, aliases);
 
@@ -2787,17 +2787,8 @@ public partial class SemanticModel
 
         IEnumerable<(ImportDirectiveSyntax Import, bool IsGlobal)> EnumerateEffectiveImportDirectives(CompilationUnitSyntax compilationUnit)
         {
-            foreach (var tree in Compilation.SyntaxTrees)
-            {
-                if (tree.GetRoot() is not CompilationUnitSyntax root)
-                    continue;
-
-                foreach (var globalImport in root.Members.OfType<GlobalImportBlockSyntax>())
-                {
-                    foreach (var import in globalImport.Imports)
-                        yield return (import, true);
-                }
-            }
+            foreach (var import in Compilation.GlobalImportDirectives)
+                yield return (import, true);
 
             foreach (var import in compilationUnit.Imports)
                 yield return (import, false);
@@ -2807,25 +2798,6 @@ public partial class SemanticModel
                 foreach (var import in fileScopedNamespace.Imports)
                     yield return (import, false);
             }
-        }
-
-        HashSet<string> CollectGlobalImportKeys()
-        {
-            var keys = new HashSet<string>(StringComparer.Ordinal);
-
-            foreach (var tree in Compilation.SyntaxTrees)
-            {
-                if (tree.GetRoot() is not CompilationUnitSyntax root)
-                    continue;
-
-                foreach (var globalImport in root.Members.OfType<GlobalImportBlockSyntax>())
-                {
-                    foreach (var import in globalImport.Imports)
-                        keys.Add(import.Name.ToValueString());
-                }
-            }
-
-            return keys;
         }
 
         IEnumerable<AliasDirectiveSyntax> EnumerateGlobalAliasDirectives()

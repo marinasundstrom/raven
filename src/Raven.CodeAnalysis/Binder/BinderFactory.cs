@@ -273,7 +273,7 @@ class BinderFactory
 
         HashSet<string> CollectInheritedImportKeys()
         {
-            var keys = CollectGlobalImportKeys();
+            var keys = new HashSet<string>(_compilation.GlobalImportKeys, StringComparer.Ordinal);
 
             if (nsSyntax.SyntaxTree.GetRoot() is CompilationUnitSyntax compilationUnit)
             {
@@ -287,25 +287,6 @@ class BinderFactory
             {
                 foreach (var import in ancestorNamespace.Imports)
                     keys.Add(import.Name.ToValueString());
-            }
-
-            return keys;
-        }
-
-        HashSet<string> CollectGlobalImportKeys()
-        {
-            var keys = new HashSet<string>(StringComparer.Ordinal);
-
-            foreach (var tree in _compilation.SyntaxTrees)
-            {
-                if (tree.GetRoot() is not CompilationUnitSyntax root)
-                    continue;
-
-                foreach (var globalImport in root.Members.OfType<GlobalImportBlockSyntax>())
-                {
-                    foreach (var import in globalImport.Imports)
-                        keys.Add(import.Name.ToValueString());
-                }
             }
 
             return keys;
