@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-02: Record scoped generic ancestry qualification in neoCLR: 319 metadata/generic/variance/inheritance tests pass and the fixture matches CLR behavior. Production consumers now reach a cycle/depth rejection; integration remains incomplete pending reconciliation. No Raven compiler source or default change.
+
+- 2026-12-02: Make main-to-port reconciliation a prerequisite for further porting, semantic fixes and general stabilization. Preserve the existing port worktree and validate paired-source parity before continuing.
+
 - 2026-12-02: Record neoCLR imported scalar receiver-storage qualification and the shared .NET metadata/IL direction. Scalar calls pass both engines and nominal metadata tests; production generic consumers advance to an imported-interface ancestry gap. No Raven compiler source or default change.
 
 - 2026-12-02: Supply finality in neoCLR symbol-authored method references, permitting generic final interface implementations without discarding virtual dispatch. Add concrete/constructed/interface import-emission regressions; CLR metadata controls pass, while native MethodSpec/type loading and full Logging generic-signature encoding remain integration gaps. Rebuild the adapter with the matching metadata SDK; .NET and defaults are unchanged.

@@ -22,6 +22,13 @@ neoCLR encodings and runtime representation differences rather than treating
 import/emission gaps as target semantics. The unified effort
 does not replace compiler porting with an indefinite metadata workstream.
 
+Author clarification, 2026-12-02: reconcile Raven main into the existing compiler
+port worktree before further porting, semantic fixes or general stabilization.
+Preserve both histories, resolve architecture/API conflicts deliberately, carry
+applicable main changes into the Raven sources, and validate the reconciled result.
+This reconciliation gate takes priority over further metadata-gap work; finish
+recording work already under validation, then address the branch split first.
+
 This procedure implements [ADR-0004](decisions/0004-port-first-bootstrap.md).
 It supersedes the earlier mandatory sequence of a frozen C# foundation,
 Raven.Core API adoption inside C#, and only then a Raven source port. API adoption

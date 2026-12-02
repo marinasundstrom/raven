@@ -23314,3 +23314,21 @@ MethodSpec/type errors were secondary to dependency admission, not evidence that
 those encodings needed weakening. Full Logging encoding and fresh full-library
 qualification remain open. See neoCLR
 `docs/validation/cli-imported-scalar-20261202/README.md`.
+
+## Scoped generic ancestry (2026-12-02)
+
+neoCLR's shared metadata type helper now returns the stored arguments of imported
+Scoped types as it does for local Constructed types. Imported interface ancestry
+substitution therefore retains its declaring type arguments, matching ordinary
+.NET generic inheritance semantics without changing persistence or emitted IL.
+The C# metadata fixture executes on the CLR; native regression coverage includes
+transitive upcasts and rejection of downcasts and mismatched type arguments.
+All 319 tests across nominal metadata and adjacent generic/variance/inheritance
+suites pass. Production Logging consumers advance beyond the earlier ancestry
+stack mismatch, but both engines now reject cyclic or excessively deep interface
+inheritance; that failure still requires investigation. Full Logging encoding is
+also unresolved. Evidence: neoCLR
+`docs/validation/cli-generic-upcast-20261202/README.md`.
+
+Further integration fixes are deferred until Raven main and the compiler port
+worktree have been reconciled and validated, per the author's latest direction.
