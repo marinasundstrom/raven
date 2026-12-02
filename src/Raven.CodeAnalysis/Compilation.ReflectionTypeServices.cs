@@ -28,7 +28,7 @@ public partial class Compilation : ReflectionTypeServices
     {
         var assemblyName = type.Assembly.GetName().Name;
         var metadataName = Targets.NeoClrCliCompatibility.GetSpecialTypeMetadataName(
-            assemblyName, type.IsValueType, type.FullName);
+            Options, assemblyName, type.IsValueType, type.FullName);
         var asyncAssemblyName = Options.MetadataImportOptions?.AsyncAssemblyName
             ?? Options.MetadataImportOptions?.CoreAssemblyName ?? Options.TargetCoreAssemblyName;
         var specialType = PESpecialTypeFacts.Classify(metadataName,

@@ -86,7 +86,7 @@ internal static class NativeSourceCoreChecks
             }
             public class Example {
                 static func Answer() -> int {
-                    let items = neoCLR.Runtime.ReserveArray<int>(2)
+                    let items = neoCLR.Runtime.NewArray<int>(2)
                     items[0] = 40
                     items[1] = 2
                     var sum = 0
@@ -95,8 +95,8 @@ internal static class NativeSourceCoreChecks
                     }
                     return sum + Read(items) - 2
                 }
-                static func ReadUninitialized() -> int => neoCLR.Runtime.ReserveArray<int>(1)[0]
-                static func NegativeLength() -> int => neoCLR.Runtime.ReserveArray<int>(-1).Length
+                static func ReadDefault() -> int => neoCLR.Runtime.NewArray<int>(1)[0]
+                static func NegativeLength() -> int => neoCLR.Runtime.NewArray<int>(-1).Length
                 static func Read(items: int[]) -> int {
                     let view: Sequence<int> = items
                     return view.GetCount()
@@ -126,6 +126,11 @@ internal static class NativeSourceCoreChecks
         var provider = new NeoClrProjectMetadataProvider();
         var projectPath = Path.Combine(directory, "Core.rvnproj");
         var properties = new Dictionary<string, string> { ["RavenNeoClrSourceCore"] = "true", ["RavenNeoClrRuntimeContracts"] = ownershipPath };
+        properties["RavenNeoClrOutputFormat"] = "ExtendedCli";
+        provider.Load(projectPath, name, CompilationOptions.NeoCLR.WithOutputKind(OutputKind.DynamicallyLinkedLibrary), properties, []);
+        if (provider.GetConfiguration(projectPath).OutputFormat != NeoClrOutputFormat.ExtendedCli)
+            throw new Exception("source core lost output selection");
+        properties.Remove("RavenNeoClrOutputFormat");
         var configured = provider.Load(projectPath, name, CompilationOptions.NeoCLR.WithOutputKind(OutputKind.DynamicallyLinkedLibrary), properties, []);
         if (configured.References.Length != 0 || provider.GetConfiguration(projectPath).Catalog.CoreReference is not null)
             throw new Exception("Source core acquired a reference core.");
@@ -153,7 +158,7 @@ internal static class NativeSourceCoreChecks
             module neoCLR.Runtime
             [MethodImpl(MethodImplOptions.InternalCall)]
             internal extern func GCCollectionCount() -> long;
-            internal extern func ReserveArray<T>(count: int) -> T[];
+            internal extern func NewArray<T>(count: int) -> T[];
             internal extern func TypeHandle<T>() -> System.RuntimeTypeHandle;
             """);
         var overloads = SyntaxTree.ParseText("""
@@ -212,6 +217,11 @@ internal static class NativeSourceCoreChecks
             ["RavenNeoClrNativeCoreReference"] = corePath,
             ["RavenNeoClrRuntimeContracts"] = ownershipPath
         };
+        nativeProperties["RavenNeoClrOutputFormat"] = "ExtendedCli";
+        provider.Load(consumerProject, "Consumer", CompilationOptions.NeoCLR.WithOutputKind(OutputKind.ConsoleApplication), nativeProperties, []);
+        if (provider.GetConfiguration(consumerProject).OutputFormat != NeoClrOutputFormat.ExtendedCli)
+            throw new Exception("native core consumer lost output selection");
+        nativeProperties.Remove("RavenNeoClrOutputFormat");
         var nativeConfiguration = provider.Load(consumerProject, "Consumer", CompilationOptions.NeoCLR.WithOutputKind(OutputKind.ConsoleApplication),
             nativeProperties, []);
         var nativeProject = provider.GetConfiguration(consumerProject);
@@ -366,7 +376,7 @@ internal static class NativeSourceCoreChecks
         if (displayResult.Success || !displayResult.Diagnostics.Any(d => d.ToString().Contains(
             "record formatting requires supported scalar components and native text helpers", StringComparison.Ordinal)))
             throw new Exception("Record display without native text helpers was not clearly rejected: " + string.Join("\n", displayResult.Diagnostics));
-        foreach (var operation in new[] { "ReadUninitialized", "NegativeLength" })
+        foreach (var operation in new[] { "ReadDefault", "NegativeLength" })
         {
             var faultConsumer = Compilation.Create(operation, [SyntaxTree.ParseText("func Main() -> int => System.Example." + operation + "()")], catalog.References.ToArray(), consumerOptions);
             using var faultImage = new MemoryStream();

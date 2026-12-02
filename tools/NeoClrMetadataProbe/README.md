@@ -1,10 +1,34 @@
 # Independent neoCLR metadata consumer
 
+## Native method finality import
+
+`--method-finality-import <native-project.rvnproj> <extended-core.dll>` checks
+compiler final/virtual flags against CLR reflection, constructed generic owner and
+method views, property accessors and production ArrayList Count/Capacity. The
+project supplies the matching native references and ownership configuration. Use
+`OutputType=Library`: the probe emits library functions without an entry point.
+Build with the current `NeoClrMetadataProject`; no private reader model is used.
+The finality mode also checks the production `HashMap.Find` final virtual method
+and emits a caller through the project-selected backend, covering symbol-only
+callable admission independently of runtime execution.
+This regression alone does not qualify runtime execution or full libraries.
+
 > The original default runner and CLI-projection examples below are historical.
 > Against the current metadata library, the default runner fails its old container
 > assumption (`invalid DOS signature`). Use the native source-core checks below
 > for the bounded current integration gate; do not treat old validation JSON files
 > as results for a newly built compiler.
+
+## Generic final implementation imports
+
+`--generic-final-call-import <native-project.rvnproj>` requires the production
+Neo.Logging.Abstractions reference and its matching core/ownership configuration.
+Use a library project here as well; the generated caller has no `Main`.
+It verifies NullLogger.BeginScope<T> finality on ordinary and generic owners, then
+emits calls through concrete, constructed and interface receivers. Rebuild with
+the matching metadata SDK's `CreateMethodReference.isFinal` contract. Emission
+success does not qualify the native loader/runtime; remaining failures are recorded
+in neoCLR's `docs/validation/cli-generic-final-20261202/README.md`.
 
 ## Current source-core check
 
@@ -809,3 +833,13 @@ fixture bodies return their argument to isolate signature emission. It records
 current rejection controls for inherited-only Self conformance and nominal-bound
 instance dispatch; these are metadata-library implementation gaps, not permanent
 language restrictions. See Raven's target reconciliation ledger.
+
+### Physical module attributes (2026-11-21)
+
+`--native-attributes <core-probe>` now also emits `[assembly: Tests.Default]` and
+`[module: Tests.Default]` through extended CLI, checks separate metadata collections,
+reimports the module annotation through IModuleSymbol and checks atomic NEOMETA003
+rejection under legacy native persistence. Uses the matching metadata API containing
+ModuleDefinition.CustomAttributes/GetPhysicalModuleCustomAttributes. This does not
+change Runtime Contracts or qualify full source-core extended output. See neoCLR's
+`docs/validation/cli-attributes-20261121` for executable Raven tests in both engines.

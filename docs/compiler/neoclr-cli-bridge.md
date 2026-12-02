@@ -1,3 +1,10 @@
+> 2026-11-14: [Opt-in extended CLI persistence](neoclr-extended-cli.md) now selects
+> the authoritative table/signature/body writer for bounded global forwarding
+> libraries. Parameter names use standard Param rows; tuple/union identity and scoped
+> namespace imports are retained. Legacy output and Runtime Contract defaults remain;
+> unsupported module manifests/bodies fail. Interpreter/native validation is recorded
+> in the companion neoCLR `raven-extended-cli-20261114` receipt. No port-branch merge.
+
 # neoCLR CLI bridge and native metadata replacement
 
 ## Emitter validation ownership during porting (2026-11-14)
@@ -365,6 +372,46 @@ its base-typed copy returns 42, checking derived-state retention and unchanged
 original state. Native JIT/AOT, generic record inheritance, .NET Framework and
 NanoFramework were not executed for this slice. No native runtime source change
 was needed; the integration correction is in Raven's native backend.
+
+## Imported generic base arguments (2026-11-14)
+
+Native application classes can derive from an imported generic base using a type
+owned by the same application, such as `JsonConverter<ProductCode>`. The emitter
+must declare that source type identity on demand while binding the imported base,
+independently of source traversal order. The explicit native target owns this fix;
+ordinary .NET emission and Runtime Contract settings do not change.
+
+Native generic base metadata retains the constructed base and its owned argument;
+no new CLI encoding or JSON-specific compiler rule is introduced. Existing temporary
+CLI projections retain their prior restrictions; this change needs no later native
+replacement. Qualification: `NeoClrMetadataProbe --generic-base <System.Runtime.dll>
+<output>` emits an independent library/consumer pair and the neoCLR interpreter
+returns 42. The JSON converter application exposed the original missing-key failure.
+This does not qualify type-valued attribute arguments, arbitrary generic virtual
+combinations or other execution targets.
+
+
+## Native type-valued attribute arguments (2026-11-14)
+
+The native emitter maps a typeof constant's declared descriptor and represented type
+separately. The metadata SDK carries CustomAttributeTypeValue as a native signature;
+NativeAttributeData recreates TypedConstantKind.Type with a symbol resolved in the
+importing catalog. This preserves identity rather than serializing a display name.
+Native attribute validation recognizes TypeInfo/Type parameters and delegates scope
+and ownership validation to the metadata/runtime contracts.
+
+Production native projects keep existing explicit core/object ownership and clear
+the legacy RuntimeTypeOfContract. Ordinary .NET behavior is unchanged. Native
+metadata replaces the need for a temporary CLI type-name encoding here; the SDK
+rejects CLI attribute-blob projection rather than silently emitting incomplete data.
+Named type values, attribute arrays, generic attribute owners and unbound generic
+type constants are not qualified in this slice.
+
+Qualification: neoCLR's json-converters project emits both type and property
+JsonConverter(typeof(...)) attributes and runs natively. Use
+`NeoClrMetadataProbe --type-attributes <System.Runtime.dll> <System.Data.dll>
+<sample/app.dll>` to check those compiler-produced identities through a separate
+symbol import. SDK round-trip and runtime malformed-identity tests live in neoCLR.
 
 ## Binding-policy ownership after consolidation (2026-10-31)
 
@@ -19576,3 +19623,5110 @@ cover this traversal correction.
 No new CLI encoding or permanent native restriction is introduced. Shared tests
 validate metadata round trips and unit/branch behavior on modern .NET; they do not
 establish native neoCLR execution. See the port progress log for validation counts.
+
+
+## Source-owned Value transport (2026-11-14)
+
+The selected native System.Runtime.Value owner may declare internal PackValue<T>(T): Value,
+in addition to IsValue<T> and UnpackValue<T>. These exact helper declarations emit
+native value.pack/is/unpack bodies without runtime InternalCalls. Runtime Contract
+primitive ownership remains the authority; its Value key moves from System.Value
+to System.Runtime.Value.
+
+Explicit casts from the core Value owner now classify as checked extraction on the
+neoCLR target and lower to value.unpack T. Identity casts remain identity operations.
+This does not enable implicit packing or change .NET conversions. It does not unpack
+a union's active alternative, coerce numbers or grant Object ancestry. Application
+namesakes are excluded by core assembly identity. Native metadata retains structural
+type operands; executable CLI projection remains unsupported rather than encoding
+these values as Object. The compiler owns classification/emission, while neoCLR owns
+exact checking, copying, lifetime restrictions and the private native snapshot layout.
+
+Validation is the neoCLR structural-values sample with exact mismatch rejection in
+both engines, metadata packing tests, and the target profile's namesake rejection
+control. No dynamic binder or reflection ref/out lowering is added.
+
+The facade also requires nonvirtual generic value-receiver calls. The native
+compiler capability now admits those calls through the existing managed-receiver
+path; the runtime verifier admits the matching bodies. Registered primitive owners
+remain canonical when authored member references omit a repeated designation.
+The consumer uses inferred packing for intersections (`Value.From(view)`): explicit
+intersection type arguments remain an unqualified Raven overload-resolution gap.
+`default(Value)` represents unit/Void, permitting inactive fields in generic
+containers such as Optional<Value>; it does not represent a typed null.
+
+The 2026-11-14 vector-array follow-up qualifies direct extended output for `int[]`
+forwarders with the matching metadata API. SZARRAY replaces no runtime semantics
+or default bridge path. Jagged callable imports remain capability-rejected; see
+[the qualification and limits](neoclr-extended-cli.md#vector-array-qualification-2026-11-14).
+
+Follow-up: neoCLR imported vector types now admit recursively supported vector
+elements, closing the jagged callable-import gap. The existing ArrayRef/native and
+SZARRAY/extended mappings remain unchanged; default .NET and native output choices
+are unaffected. See [the owning emitter change and evidence](neoclr-extended-cli.md#jagged-callable-imports-2026-11-14-follow-up).
+
+Explicit-module follow-up (2026-11-14): the metadata writer now preserves Raven's
+existing logical-module manifest in required #Nex records. The physical CLI Module
+row and language-level ownership semantics are unchanged. Namespaced tuple
+forwarding plus an empty declaration pass both neoCLR engines; use matching readers.
+See [encoding, ownership and limits](neoclr-extended-cli.md#explicit-logical-modules-2026-11-14-follow-up).
+
+Typed-local follow-up (2026-11-14): existing Raven locals now persist in the extended
+writer as ordinary StandAloneSig records and CIL loads/stores. This uses the same
+compiler/body contract and existing runtime reader; no source or default-target
+semantics change. Scalar and imported-tuple cases execute in both neoCLR engines.
+See [qualification and limitations](neoclr-extended-cli.md#typed-locals-2026-11-14-follow-up).
+
+
+### Extended CLI Int32 arithmetic qualification (2026-11-14)
+
+The matching neoCLR metadata writer now persists existing Int32 add, subtract,
+multiply and negate operations as standard CIL 0x58/0x59/0x5A/0x65. No compiler
+binding or lowering change is needed: parameterized Raven arithmetic preserves
+operand order and overflow wrapping, including minimum-integer negation, in both
+neoCLR engines. Runtime Contract settings, native output defaults and the ordinary
+.NET target remain unchanged. The unsupported-body regression now uses division
+and still requires atomic NEOMETA003 failure; native division emission succeeds.
+
+Reproduce with direct `rvnc neoclr --extended-cli --library`, selecting the native
+core using `--native-core-reference`, and neoCLR's
+`samples/metadata-forwarding/Arithmetic.rvn`. Source/artifact hashes and commands
+are recorded in `docs/validation/extended-cli-arithmetic-20261114/` in neoCLR.
+This qualifies the native semantic model's standard CLI persistence, not a new
+attribute/nominal-carrier bridge. No arithmetic information is lost in this
+Int32 subset. Checked arithmetic, division, wider numeric types and general bodies
+remain outside extended output; neoCLR owns writer/reader expansion, Raven owns
+source emission and output selection. Unified main is used; no porting-branch
+integration is implied. Use the matching arithmetic-capable neoCLR reader/writer.
+
+
+### Extended CLI bitwise qualification (2026-11-14)
+
+The matching neoCLR writer persists existing Int32 &, |, ^ and ~ plus Boolean
+&, | and ^ as standard CIL and/or/xor/not. Raven syntax, binding, inference and
+eager Boolean semantics are unchanged. Runtime Contract settings, ordinary .NET
+behavior and native default output are unchanged. No compiler implementation
+change or carrier encoding is needed; no information is lost for this subset.
+neoCLR owns persistence and typed runtime admission, including a native verifier
+fix for matching Boolean operands; Raven owns existing source emission and output
+selection. Wider integers, enums, shifts and general bodies remain output gaps.
+
+Compile neoCLR's samples/metadata-forwarding/Bitwise.rvn with direct rvnc neoclr
+--extended-cli --library and --native-core-reference selecting System.Runtime.dll.
+Int32 masks/complement/sign bits and Boolean truth tables run in both engines.
+See neoCLR docs/validation/extended-cli-bitwise-20261114/ for commands, exact
+revisions and hashes. Use matching bitwise-capable readers/writers. Work uses
+unified main; no porting-branch integration is implied. Broader native CLI output
+qualification remains separate from compiler integration status.
+
+
+### Extended CLI signed-shift qualification (2026-11-14)
+
+The matching neoCLR writer persists existing Int32 << and >> as ordinary CIL
+shl/shr. Raven source binding, lowering, Runtime Contract settings, native default
+output and .NET behavior remain unchanged. neoCLR owns persistence and runtime
+admission; Raven already emits the corresponding operations. No carrier encoding
+or information loss is introduced for this subset. Unsigned and wider shifts
+remain outside this bounded output profile. Both engines retain five-bit Int32
+count masking, including negative counts, and signed-right sign extension.
+
+Compile neoCLR samples/metadata-forwarding/Shifts.rvn with direct rvnc neoclr
+--extended-cli --library using the existing host-primitive bootstrap (no explicit
+core reference) for this self-contained Int32-only fixture. The same source
+compiled to default native output with the previous compiler is
+compared against the extended image in both engines. Commands, revisions and
+hashes are in neoCLR docs/validation/extended-cli-shifts-20261114/. Matching shift-
+capable writer/readers are required. This qualification uses unified main, with
+no porting-branch integration and no new compiler implementation change.
+
+
+### Extended CLI signed-division qualification (2026-11-14)
+
+The matching neoCLR writer persists existing Int32 / and % as standard div/rem.
+Raven binding, lowering, Runtime Contract settings, native default output and .NET
+behavior remain unchanged. neoCLR owns persistence and runtime admission; Raven
+already emits these graph operations. No carrier or information loss is introduced
+for this subset. Existing neoCLR terminal faults remain: DivideByZero for zero
+divisors and ArithmeticOverflow for minimum/-1 division and remainder. The latter
+remainder edge is not identical across all CLR implementations; this slice keeps
+neoCLR behavior rather than changing source/runtime semantics.
+
+Compile neoCLR samples/metadata-forwarding/Division.rvn using direct rvnc neoclr
+--extended-cli --library and its existing host-primitive bootstrap. Compare with
+previous-compiler native output of the same source in both engines. This fixture
+is Int32-only; it does not qualify core-dependent consumers. Exact revisions,
+hashes and commands are in neoCLR docs/validation/extended-cli-division-20261114/.
+Unsigned/wider division and comparisons remain output gaps. ExtendedCliChecks now
+uses comparison to check atomic NEOMETA003 rejection and successful native output.
+Work uses unified main, with matching writer/readers and no porting-branch merge.
+
+
+### Extended CLI comparison qualification (2026-11-14)
+
+The matching neoCLR writer persists existing Int32 ==, < and > and Boolean ==
+as standard ceq/clt/cgt. Boolean results and locals remain Boolean in neoCLR.
+Raven binding, lowering, Runtime Contract configuration, native defaults and the
+.NET backend are unchanged. No carrier or signature extension is introduced.
+neoCLR owns persistence and typed admission; Raven already emits the operations.
+The ordinary scalar CLI loader separately adapts results to Int32 0/1; general
+CLI evaluation-stack normalization remains a gap in typed loading.
+
+Compile neoCLR samples/metadata-forwarding/Comparisons.rvn with direct rvnc neoclr
+--extended-cli --library, using the host-primitive bootstrap for this self-contained
+fixture. Compare with previous-compiler native output in both engines. Commands,
+exact revisions and hashes are in neoCLR docs/validation/extended-cli-comparisons-20261114/.
+Boolean literals/negation, <=/>=/!= lowering, wider/unordered/reference comparisons
+and branches remain output gaps. ExtendedCliChecks now checks atomic rejection of
+Boolean negation and successful native emission. Unified main is used with matching
+writer/readers; no porting-branch integration or core-dependent qualification.
+
+
+### CLI Boolean stack alignment (2026-11-14)
+
+The matching neoCLR metadata writer and runtime now use CLI Int32 evaluation
+values for Boolean loads, literals and comparison results. Declared Boolean
+signatures, boxing and storage retain their identity; stores truncate to a byte,
+loads zero-extend. This supersedes the previous typed-Boolean workaround and
+comparison adapter. Existing Raven !, <=, >= and != lowering requires no compiler
+change; ordinary .NET semantics and Runtime Contract configuration remain unchanged.
+
+neoCLR owns the C# graph verifier, persistence, runtime verifier and both engines.
+Native output remains the default. Extended output is opt-in; no new temporary
+carrier or #Nex flag is introduced. ExtendedCliChecks uses a conditional branch
+for atomic NEOMETA003 rejection, also checking that native output still emits it.
+Broader extended branch ingestion and wider/unordered/reference comparisons are
+still gaps, not permanent source restrictions.
+
+Qualification uses unified main and neoCLR samples/metadata-forwarding/Booleans.rvn,
+compiled through the self-contained host-primitive bootstrap into both native and
+extended output. Both run in interpreter and native arm64. Reproduction, revisions
+and hashes: neoCLR docs/validation/cli-boolean-stack-20261114/. No porting-branch
+merge or broader source-core/experimental capability qualification is claimed.
+
+### Extended CLI branch qualification (2026-11-14)
+
+The matching neoCLR metadata writer now persists existing Raven labels and
+br/brtrue/brfalse lowering with standard CLI relative offsets. The nominal/extended
+reader validates typed CFG joins, assignment and backedges; both engines use their
+existing branch instructions. Raven binding, short-circuit behavior, loop control,
+Runtime Contract settings, native defaults and the .NET target are unchanged.
+No carrier, signature extension or #Nex feature is introduced. neoCLR owns encoding,
+reader verification and runtime lowering; no compiler semantic change is needed.
+
+The sample neoCLR/samples/metadata-forwarding/Branches.rvn covers conditionals,
+early returns, loops, break/continue and short-circuit expressions that skip or
+execute division by zero. Native output from the previous compiler and extended
+output from the matching writer run in both engines. Reproduction and revisions
+are in neoCLR/docs/validation/cli-branches-20261114/. The self-contained primitive
+fixture uses host-primitive bootstrap on unified main, without a porting-branch merge.
+
+ExtendedCliChecks now accepts branches and checks atomic NEOMETA003 rejection of
+Int64 signatures while native emission still succeeds. Direct comparison branches,
+switch, exception flow and broader body/type admission remain separate gaps,
+not source-language restrictions or broader capability qualification.
+
+### Comparison branch qualification (2026-11-14)
+
+The matching neoCLR metadata writer now fuses adjacent Ceq/Clt/Cgt and
+Brtrue/Brfalse into signed I4 comparison branches. It never fuses across labels.
+Raven binding, semantic lowering, Runtime Contract settings, native defaults and
+ordinary .NET emission are unchanged; no compiler source change is needed.
+neoCLR owns persistence, verification and expansion into existing runtime branches.
+No new bridge carrier, signature or #Nex extension is introduced.
+
+The neoCLR sample `samples/metadata-forwarding/ComparisonBranches.rvn` checks all
+six relations with equality, negative values and Int32 extremes: 36 inputs in each
+of native and extended formats in interpreter and native arm64. The primitive
+bootstrap uses unified main, not a porting branch or broader source-core support.
+See neoCLR `docs/validation/cli-comparison-branches-20261114/` for reproduction,
+matching revisions and hashes. Native baseline uses the preceding compiler.
+Unsigned ordering, floating/unordered and reference comparisons, switch and EH
+remain metadata-profile gaps, not new Raven language restrictions.
+
+### Unsigned branch qualification (2026-11-14)
+
+The matching neoCLR metadata reader/writer supports standard UInt32 signatures
+and unsigned I4 comparison branches, including standalone clt.un/cgt.un. Adjacent
+comparison/branch pairs fuse without crossing labels. UInt32 signature/storage
+identity remains distinct from the I4 evaluation category. No new #Nex extension,
+bridge carrier, runtime opcode or Raven semantic lowering is introduced.
+
+`neoCLR/samples/metadata-forwarding/UnsignedBranches.rvn` checks all six relations
+with zero, equality, UInt32.MaxValue and both sides of the sign bit, plus UInt32
+locals, calls and returns. Native baseline and extended images run unchanged in
+both engines: 36 inputs per format (72 per engine). Evidence and hashes are in
+neoCLR `docs/validation/cli-unsigned-branches-20261114/`. This uses unified main's
+host-primitive bootstrap, without a porting-branch merge or source-core qualification.
+Runtime Contract settings, native defaults and ordinary .NET behavior are unchanged.
+Floating/unordered and reference comparisons, switch and EH remain profile gaps;
+UInt32 union alternatives remain outside the existing scalar-union profile.
+
+### Floating branch qualification (2026-11-14)
+
+The matching neoCLR metadata library admits Single/Double signatures and ldc.r4/
+ldc.r8 with ordered/unordered CLI comparison branches. Typed fusion accounts for
+NaN: floating clt + brfalse maps to bge.un, clt.un + brfalse maps to bge, and cgt
+has corresponding ble mappings. Integer mappings stay unchanged. Graph validation
+normalizes Single/Double to F while retaining declaration/storage types. neoCLR
+owns this persistence and verification work; no Raven source lowering changes.
+
+The author reaffirmed that Raven should use the same IL instructions and .NET
+semantics unless a justified intentional divergence exists. This closes admission
+gaps without a new runtime instruction, #Nex extension or bridge carrier. Runtime
+Contract settings, native defaults and ordinary .NET emission remain unchanged.
+
+neoCLR `samples/metadata-forwarding/FloatingBranches.rvn` exercises six relations
+for Single/Double with NaN in either/both operands, signed zero, infinities and
+finite values, plus local/call/return boundaries. There are 32 invocations per
+engine across native/extended images, exercising 192 comparisons. C# authoring
+also runs against .NET. Revisions, hashes and results are in neoCLR
+`docs/validation/cli-floating-branches-20261114/`. The primitive bootstrap uses
+unified main, without a porting-branch merge or broader source-core qualification.
+Reference comparisons, switch, EH and broader floating bodies remain gaps.
+
+### Reference comparison branches (2026-11-14)
+
+The extended/nominal body reader accepts beq/bne.un (short/long), ceq and conditional
+brtrue/brfalse on admitted object references. Equality compares identity, not contents.
+The existing runtime ReferenceEqual/ReferenceIsNull operations provide execution;
+no new execution opcode, metadata signature or #Nex flag is needed. Object ordering
+branches and mixed integer/reference operands reject. Managed pointers and structural
+value unions are not treated as object references by this admission.
+
+Standard ldnull is admitted for comparisons, null tests and dup/pop. Its untyped
+null marker is consumed during lowering without allocating a runtime object.
+General null storage, call/return and null/reference control-flow joins remain gaps.
+The bounded cgt.un reference case requires a literal null right operand and means
+non-null; other reference cgt.un pairs remain unqualified. These are admission limits,
+not alternative .NET semantics. Existing typed null references can flow through
+already supported signatures/locals/calls independently of literal-null admission.
+
+C# Ceq authoring verifies object operands and writes ceq/beq/bne.un for CLI or the
+existing ref.eq for native images. Raven's portable backend gains an explicit,
+default-off AllowsArrayReferenceEquality capability enabled by neoCLR. It lowers
+built-in array ==/!= only when no operator method is bound and both operand types
+are admitted. Overloaded equality, string equality and ordinary .NET emission are
+unchanged. Prior neoCLR rejection was a bridge gap, not Raven language semantics.
+
+`ReferenceBranches.rvn` tests same allocation, distinct equal-content arrays, both
+null and either-null pairs: 15 cases per format, 30 per neoCLR engine, plus 15 cases
+compiled/executed with Raven's .NET target. Native uses the existing reference-arena
+profile with the explicit test foundation. Runtime Contract settings are unchanged.
+See neoCLR `docs/validation/cli-reference-branches-20261114/`.
+
+Work is on unified main with explicit neoCLR capability ownership. The sample uses
+host-primitive bootstrap; no porting-branch merge or broad source-core qualification
+is claimed. Class/interface built-in equality is a deferred general candidate;
+array support does not authorize unrelated structural or overloaded-equality work.
+
+### Extended CLI literal-null flows — 2026-11-14
+
+The author-directed metadata slice adds standard ldnull stores, arguments, returns
+and null/reference CFG joins in neoCLR's extended reader. C# metadata authoring
+persists private reference defaults as ldnull; the loader materializes typed nulls
+and reconciles edges using existing operations in both engines. Native persistence
+and the .NET target retain their existing paths. No runtime type-system change.
+
+Raven's portable local admission now recognizes nullable arrays through the existing
+nullable ABI projection and AllowsArrays capability. Previously these locals were
+rejected even though nullable array signatures already mapped to array storage.
+The fix changes admission only: nullability diagnostics, symbol types, Runtime
+Contract settings and ordinary .NET defaults remain unchanged. It does not enable
+arrays for adapters that have not opted in. No grammar/editor changes are needed.
+
+The extended writer still rejects nullable signature annotations rather than losing
+them. NullFlows.rvn therefore uses nullable locals and explicit suppression at
+nonnullable method/expression boundaries; null remains null at runtime. Direct
+null-valued conditional arms remain a separate portable-lowering gap. Permanent
+replacement is native CLI-authoritative body/annotation support; this bounded
+bridge is not a language restriction. Compiler owns capability/ABI projection;
+metadata owns persisted instructions; runtime owns verifier and engine lowering.
+
+Validation: focused PortableNullableArrayLocalTests plus NullFlows.rvn compiled for
+.NET and both neoCLR formats, executed on .NET and both neoCLR engines. Exact CIL
+null-flow cases also execute on the CLR and both engines. Tests use the explicit
+reference-arena foundation; these results do not qualify every library/reference
+profile or imply a published release. See neoCLR `docs/validation/cli-null-flows-20261114/README.md`.
+
+### Extended switch-table persistence — 2026-11-14
+
+The metadata API now authors switch label arrays in ordinary CLI, extended CLI and
+native bodies. The extended loader validates table-relative offsets and typed CFG
+edges; both engines implement I4 index selection with out-of-range fallthrough.
+Raven compiler code, source semantics, Runtime Contract settings and the default
+native format are unchanged. This does not add a portable switch instruction or
+change Raven match-lowering policy. SwitchConsumer.rvn imports namespace-level
+functions with real switch bodies and exercises calls, locals and conditionals.
+
+Extended consumers compile against the extended supplier; native consumers compile
+against its native counterpart and pin that dependency identity. Their declarations
+use the same namespace/function signatures. Ordinary Raven/.NET imports do not
+recognize the temporary namespaced-global projection, so the .NET fixture exposes
+an explicit static facade over the same CLI switch functions. The same consumer
+source then compiles/runs on .NET. This adapter is test-only; native metadata owns
+the real namespace relation. General .NET global projection import remains separate
+from switch support and is not silently declared a language restriction.
+
+Validation covers negative/high indices, empty/repeated targets, backward switch
+edges, default paths and surviving null/reference stacks in both neoCLR engines.
+No new compiler capability switch, grammar/editor feature or runtime ABI. Native
+codegen currently emits comparison dispatch; jump-table optimization and EH remain
+future work. See neoCLR `docs/validation/cli-switch-20261114/README.md`.
+
+
+## Normal-exit CLI cleanup qualification — 2026-11-14
+
+The author explicitly retained exception-free guest semantics. neoCLR now inspects
+standard small/fat/chained EH metadata and executes a bounded single straight-line
+finally on normal leave exits. Catch/filter/fault execution and panic unwinding
+remain unsupported. This does not change Raven's `UseExceptionHandling: false`,
+Runtime Contract defaults, native default output or ordinary .NET semantics.
+
+The Raven `FinallyConsumer.rvn` sample imports three namespace-level functions
+whose standard CLI bodies contain short/long leave, multiple exits and a loop.
+Twelve cases pass in both neoCLR engines. The same source passes on .NET via a
+static facade over identical producer bodies. This qualifies imported cleanup,
+not source try/using emission. Persistence uses ordinary CLI EH sections, not a
+custom bridge carrier; the runtime temporarily lowers handlers to ordinary CFG
+operations. C# metadata authors still cannot construct/edit EH regions through the
+graph API. General and nested finally, fault-capable operations and future Panic
+cleanup require separate work; their absence is a gap, not Raven language policy.
+
+Raven compiler main is `3dd4a2a1a` (compiler code `020a7e1d4`); no compiler code was
+changed. neoCLR implementation and pinned build evidence are in
+`docs/validation/cli-finally-20261114/` in neoCLR commit `4ee6f6f66`. Integration does
+not qualify general exception support or change unrelated targets.
+
+
+## Metadata regression audit — 2026-11-14
+
+The metadata host SDK fixes three implementation defects: local primitive nominal
+owners survive generic interface-bound checking, synthetic method-function views
+retain the full existing component nesting budget, and CLI Module pseudo-types
+are rejected as nominal method bounds. Supported scalar persistence and ordinary
+.NET constraint semantics remain unchanged. Stale tests now accept already-supported
+Boolean/I4 compatibility, reference Ceq, generic/interface contracts and Character
+identity. Small standalone fixtures replace oversized test-executable inputs;
+metadata resource limits are unchanged.
+
+All 197 C# metadata groups pass. Raven main `c0289727b`, built with the patched
+metadata project, passes 23 focused pointer/constraint tests on net11.0. Existing
+Raven Boolean source fixtures pass in the interpreter and native engine in both
+persistence formats. No Raven compiler code, language policy, Runtime Contract
+settings, bridge encoding or target capability switches change. This qualifies
+regression fixes, not additional structural or exception support. See neoCLR
+`docs/validation/metadata-fixes-20261114/README.md` in commit `dd9847947` for the per-failure audit and logs.
+
+
+## Finally-region authoring qualification — 2026-11-15
+
+The host metadata API now authors one bounded finally region through four
+method-owned labels and standard Leave/Endfinally instructions. Ordinary and
+extended CLI writers emit standard small/fat EH clauses. Validation retains
+stack/local checks through temporary per-leave cleanup copies; native-format
+writing rejects the region explicitly. Loaded snapshots preserve the original
+CLI bytes. No bridge encoding or native runtime opcode is added.
+
+Raven main `3a98c225c`, built against the matching metadata API, compiles the existing
+FinallyConsumer.rvn against a supplier generated entirely through public APIs.
+Twelve cases pass in each neoCLR engine and on .NET. This qualifies imported
+normal-exit cleanup; Raven's source try/using support, Runtime Contract defaults,
+`UseExceptionHandling: false` and native default output are unchanged.
+
+The author reiterated Rust/Go-like error handling and existing Result APIs.
+Result remains the recoverable-error contract. This slice adds no guest exceptions
+or panic-unwinding policy; calls/faulting operations, nested/general finally and
+loaded-body editing remain gaps. See neoCLR
+`docs/validation/finally-authoring-20261115/README.md` in commit `ff929f0fe` for precise limits and evidence.
+
+## Structural function persistence — 2026-11-16
+
+Raven main's existing function-type import and mapping contracts now consume the
+extended CLI managed-callable signature (`0x53`, required feature `0x20`). The
+metadata library and Rust reader preserve recursive result/parameter shapes,
+no-result identity, typed locals and structural TypeSpec tokens. No compiler source
+change, Runtime Contract configuration change or language semantic change is needed.
+Use `neoclr --extended-cli --library` with the matching metadata library; ordinary
+.NET output remains the default and retains Func/Action transport.
+
+The tested Raven consumer forwards simple and nested callbacks. Existing runtime
+host operations bind/invoke them in the interpreter and managed-reference native
+arm64 profile; .NET comparison retains delegate identity and returns the same 42.
+Direct binding/invocation inside extended CLI bodies remains unsupported, as do
+byref/out and generic/varargs calling conventions. These are migration gaps rather
+than language restrictions. Native callable semantics remain owned by neoCLR;
+Raven owns target mapping and capability checks. The ordinary CLI bridge does not
+preserve structural callable ldtoken identity. Future native body emission must
+replace the remaining host setup without changing callable semantics.
+
+Evidence: neoCLR `docs/validation/cli-functions-20261116/README.md`.
+
+Tested neoCLR slice: `95d59cff6` on main; Raven compiler input: `4e3d79b4f` on main.
+This qualification does not imply broader extended-body callable support.
+
+## Extended CLI callback bodies — 2026-11-20
+
+Existing Raven main FunctionBind/FunctionInvoke lowering now persists through the
+matching neoCLR metadata library as ldnull/ldftn/newobj and callvirt Invoke.
+The intentional extension is the structural function TypeSpec owner of .ctor and
+Invoke MemberRefs. Imported global targets retain exact AssemblyRef/namespace
+identity. No compiler source, language semantics or Runtime Contract configuration
+changes are needed; .NET continues to use ordinary Func/Action transport.
+
+The tested sample binds local Increment and imported Echo, forwards and invokes
+callbacks, including a function returning another function. Both interpreter and
+native arm64 managed-reference profiles return 42, as does the .NET build.
+Existing runtime binding/invocation owns execution; the C# API owns CLI emission
+and declaration inspection; Raven owns explicit target mapping and selection.
+Use `neoclr --extended-cli --library` with the matching metadata build.
+
+The native extended-body replacement is now available for nongeneric global static
+callbacks. Instance/captured binding, ldvirtftn, generic targets and escaping method
+pointers/calli remain migration gaps, not permanent Raven restrictions. The reader
+requires contiguous construction and rejects interior branch targets; no general
+CLI pointer model or nominal Delegate/multicast semantics are added. The ordinary
+CLI bridge still cannot preserve structural callable ldtoken identity.
+
+Evidence: neoCLR `docs/validation/cli-callbacks-20261120/README.md`.
+
+Tested neoCLR slice: `4e309eea8` on main; Raven compiler input: `1e7f43b20` on main.
+This is static callback persistence qualification, not full extended CLI parity.
+
+## Extended CLI Self declarations — 2026-11-20
+
+Raven main's existing interface/Self emission now persists public nongeneric
+bodyless methods through standard TypeDef/MethodDef ownership, abstract flags and
+zero RVA. Self uses signature 0x54 under required feature 0x40, recursively including
+SZARRAY components. It retains the existing owner-bound implementing-type semantics;
+no hidden TSelf parameter or Object substitution is added.
+
+The sample selects RuntimeSelfTypeContract using `--bootstrap-ownership` with
+`Self.AssemblyName=NeoCLR.CoreProbe` and
+`Self.TypeName=System.Runtime.CompilerServices.Self`, plus `--core-reference` and
+`--extended-cli --library`. This is existing host configuration, not a new compiler
+option. Without the explicit Self contract, Self remains out of scope as before.
+No compiler source change was required. Ordinary .NET compilation does not provide
+this native Self semantics; ordinary generic TSelf is a different contract.
+
+The C# API owns persistence/inspection; Raven owns semantic projection and target
+mapping; neoCLR retains substitution, conformance and execution. Tests decode both
+C# and Raven contracts, attach an existing native-IR implementation/generic caller,
+and run both engines. The Raven Answer body also runs. Generic metadata, interface
+inheritance/properties/defaults and extended CLI Self dispatch bodies are not yet
+qualified. Native nongeneric direct-callself specialization is a separately tracked
+engine gap; native verification uses the existing generic-bound path.
+
+Per author clarification, ordinary nullable reference annotations retain .NET
+custom-attribute transport for now. The proposed signature-level redesign is deferred.
+
+Evidence: neoCLR `docs/validation/cli-self-20261120/README.md`.
+
+Tested neoCLR slice: `1d3d71eaf` on main; Raven compiler input: `b8e1dc5b1` on main.
+The contracts are canonical extended CLI declarations; the implementation and generic
+Self dispatch probe still use existing native IR as documented.
+
+## Native direct Self lowering correction — 2026-11-21
+
+The native engine now enters its existing Self specialization whenever a selected
+input contains CallSelf, even without generic type or method declarations. Both
+standalone and linked paths share this trigger; conformance and supported-target
+checks remain in the existing lowering. No Raven source behavior, Runtime Contract
+configuration or metadata encoding changes are introduced.
+
+Qualification reuses the previously emitted C# and Raven Self declarations, then
+executes direct and generic-bound native-IR callers in both engines. The Raven
+Answer method also executes. No compiler rebuild or broader Self encoding support
+is implied; the original artifact provenance remains in the declaration evidence.
+Extended CLI generic/implementation/dispatch-body persistence remains pending.
+
+Evidence: neoCLR `docs/validation/cli-self-direct-20261121/README.md`.
+Tested runtime revision: neoCLR `fbefcad7e` on main; compiler artifact provenance
+remains the previously qualified Raven `b8e1dc5b1` output.
+
+## Extended CLI local interface inheritance — 2026-11-21
+
+Raven's existing local nongeneric base-interface projection now persists through the
+metadata writer as standard InterfaceImpl rows. No compiler semantic/emission code or
+Runtime Contract option changes are needed. The InheritedSelfContracts.rvn sample
+uses the existing bootstrap ownership configuration for RuntimeSelfTypeContract and
+a Factory/Left/Right/Derived diamond. Self remains the existing implicit implementing
+type, not a substituted .NET generic convention.
+
+C# and Raven artifacts load in both engines. A native-IR Count implementation declares
+only Derived, supplies the inherited Factory members and returns 42 via existing
+Self dispatch. Raven's emitted Answer function also executes. C# snapshot/introspection
+checks preserve direct edges, distinct transitive bases and original method ownership;
+malformed edges are rejected. The ordinary .NET inheritance comparison still returns
+42, True, 4, 3. This comparison qualifies relationship semantics, not native Self.
+
+Generic/external base interfaces, class implementation persistence and extended CLI
+Self call bodies remain gaps. The test implementation/caller still use native IR;
+this is not a qualification of full Raven executable Self emission. Nullable-reference
+annotations remain custom attributes. Metadata/runtime owners are neoCLR; Raven owns
+its existing source-to-metadata projection. No temporary transport is replaced by a
+new bridge: these are the standard authoritative CLI relationship rows.
+
+Evidence: neoCLR `docs/validation/cli-inheritance-20261121/README.md`.
+Compiler input: Raven `5fd87ffa2` on unified main, rebuilt against the metadata writer
+from this neoCLR slice. Native validation is on macOS arm64 with managed GC and
+UBSan/bounds checks.
+
+Tested neoCLR runtime/metadata revision: `d09d690ea` on main.
+
+## Extended CLI root nominal declarations and tuple admission — 2026-11-21
+
+Root classes and structs now use standard TypeDef.Extends/TypeRef/AssemblyRef ancestry,
+Field and MethodDef ownership, constructors and static methods in extended CLI.
+The bounded storage profile is mutable instance Int32 fields. Root class initialization
+uses the standard Object constructor call; class identity and struct value copies keep
+their existing meaning. Raven emits ordinary newobj/ldfld/stfld/call and uses ldarga/
+ldloca for value field access; the runtime maps those to its existing slot operations.
+No new metadata extension is required for these ordinary CLI concepts.
+
+The compiler's shared portable callable planner had an additional primitive-only
+filter for tuple components. It now uses recursive component admission and the
+selected target's existing capabilities. This is a general compiler fix discovered
+through neoCLR, validated independently with .NET tuple forwarding and shared
+capability tests. It changes emission availability, not binding or tuple identity.
+No Runtime Contract configuration changes are needed.
+
+NominalContracts.rvn demonstrates construction, static reads, struct copy mutation
+and forwarding `(Cell, Pair)`. Both engines execute its persisted declarations and
+bodies. A native-IR tuple caller constructs arguments and checks reference identity
+and struct contents; this does not claim extended CLI tuple-construction body support.
+C# authoring also persists nominal components inside a named structural tuple.
+The selected Object root/core assembly remains explicit and exact identities are
+retained, rather than implicitly binding to the bundled runtime.
+
+Generic/derived/implementation declarations, ordinary instance/virtual methods,
+richer/readonly/static fields, attributes and external nominal member imports remain
+migration work. These limits do not redefine Raven semantics. Metadata and runtime
+lowering are owned by neoCLR; portable type admission is compiler-owned and physical
+ValueTuple versus structural tuple mapping remains target-owned. Standard CLI rows
+replace the previous extended writer rejection; no new bridge representation is added.
+
+Evidence: neoCLR `docs/validation/cli-nominal-extended-20261121/README.md`, including
+compiler inputs, source/binary fingerprints, selected-core fixtures and limits.
+
+Tested neoCLR runtime/metadata revision: `2bbd9058c` on main. The compiler input
+was Raven `433cd27ac` plus the shared tuple admission fix in this paired commit.
+
+## Extended CLI direct instance methods — 2026-11-21
+
+The metadata writer/readers now accept local nongeneric nonvirtual instance methods
+on root classes/structs. Raven's existing target emission uses standard HASTHIS and
+`call`; no Runtime Contract configuration, compiler semantic or emission changes
+are needed. Class receivers remain implicit references and struct receivers are
+managed pointers to selected storage. `NominalContracts.rvn` qualifies class reads,
+struct setters and copy independence in interpreter and native execution. Ordinary
+CLI execution of the equivalent C# authoring graph also returns 42.
+
+This is native extended metadata/body persistence, not a new temporary carrier.
+Nominal callvirt, virtual declarations and external member imports remain explicit
+migration gaps. No nullable annotations or failure policy changes. Tested Raven
+unified main `238ec3302`, with the matching local metadata build; this does not
+qualify unrelated capabilities. Evidence: neoCLR
+`docs/validation/cli-instance-20261121/README.md`.
+
+Matching neoCLR implementation commit: `0b55521c6` on main.
+
+## Extended CLI root virtual slots and callvirt — 2026-11-21
+
+Existing Raven `open class`/`virtual func` behavior now persists through the extended
+metadata API with standard public Virtual/NewSlot MethodDefs and callvirt bodies.
+`NominalContracts.rvn` returns 42 from `VirtualMain` in both engines; decoded code
+retains CallVirtual rather than Call. No compiler, Runtime Contract configuration or
+language semantic change is needed. Unified main compiler `e46b2af14` (unchanged code
+since `238ec3302`) is qualified with the matching local metadata library.
+
+The metadata authoring CallVirtual(MethodBuilder) overload also now accepts valid
+nonvirtual class methods, following the existing runtime/.NET receiver null-check
+contract. C# fixtures exercise null virtual and nonvirtual constant bodies against
+.NET and both neoCLR engines. Failure remains terminal in neoCLR, with no guest
+exception introduction. This is native extended persistence, not a new temporary
+bridge carrier. Derived overrides, abstract class persistence, external nominal
+imports and interface calls remain gaps. Evidence in neoCLR:
+`docs/validation/cli-virtual-20261121/README.md`.
+
+Matching neoCLR implementation commit: `45094ee3b` on main.
+
+## Extended CLI local class inheritance and overrides — 2026-11-21
+
+Raven's existing local class inheritance, explicit base initializer and override
+emission now persist through standard Extends and Virtual/reuse-slot metadata.
+`NominalContracts.rvn` adds DerivedCell with an inherited and a declared Int32 field,
+a base constructor call, and an overridden Answer. DerivedMain returns 42 through
+a Cell view in both engines. The view emits standard castclass, now admitted for
+local class targets. No compiler, language or Runtime Contract configuration changes.
+
+Native lowering retains implicit upcasts rather than obscuring leading constructor
+initialization with temporary stores. The runtime's existing constructor-publication,
+copy/reference and dispatch rules remain authoritative. C# fixtures also qualify
+successful and failed downcasts against .NET and both neoCLR engines; InvalidCast
+remains terminal in neoCLR. No temporary carrier encoding is introduced.
+
+Tested unified Raven main `2017a2823` (compiler code unchanged since `238ec3302`) using
+the matching metadata library. Abstract classes, interface implementation, external
+and generic inheritance, and broader branch-stack join rules remain migration gaps.
+Evidence: neoCLR `docs/validation/cli-derived-20261121/README.md`.
+
+Author clarification (2026-11-21): reducing neoCLR-specific compiler code generation
+is an explicit migration objective. Reuse ordinary CLI emission and shared metadata
+contracts where semantics match, audit superseded bridge workarounds, and retain
+special handling only for intentional platform differences. This slice adds no
+compiler special cases and claims no removal of existing compiler paths.
+
+Matching neoCLR implementation commit: `956a3e4dd` on main.
+
+## Extended CLI abstract classes and reabstracted slots — 2026-11-21
+
+Standard TypeDef.Abstract and bodyless MethodDef.Abstract/Virtual declarations now
+persist through the metadata API. Abstract overrides reuse their inherited slot
+without NewSlot. NominalContracts.rvn qualifies ValueSource, IntermediateSource's
+abstract override, and ConcreteSource's implementation through a base method call.
+
+The test exposed two real gaps: the metadata API rejected detached abstract overrides,
+and NeoClrCallableDefinitionBuilder chose AddOverride before considering abstractness.
+The adapter now creates virtual/abstract/override declarations through one standard
+CLI-flag path, replacing three mutually exclusive helper selections. Native metadata
+inspection preserves both abstract and override flags. This reduces a target-specific
+case split without changing Raven binding or ordinary .NET emission. Runtime Contract
+configuration and explicit target ownership are unchanged.
+
+The focused compiler regression checks .NET execution and abstract reuse-slot
+reflection in Debug and Release; the saved Raven sample runs in both neoCLR engines.
+The metadata layer still enforces abstract construction/direct-call restrictions.
+No new carrier encoding or guest exception policy is introduced. Interface
+implementation, generic slots and external members remain migration gaps. The older
+native reference-assembly projection still rejects class inheritance explicitly.
+Evidence: neoCLR docs/validation/cli-abstract-20261121/README.md.
+
+Matching neoCLR implementation commit: `36d81765e` on main.
+
+## Extended CLI nominal interface implementations — 2026-11-21
+
+Raven's existing InterfaceImpl, castclass and callvirt emission now executes local
+class-reference interface calls through extended metadata. NominalContracts.rvn
+qualifies both a nonvirtual Cell implementation and an implementation inherited from
+an abstract ValueSource and dispatched to ConcreteSource's override. No compiler
+special case, language change or Runtime Contract option was added for this slice.
+
+The metadata API retains Virtual|Final|NewSlot for implicit nonvirtual implementations;
+the native reader projects that bounded form to the existing nonvirtual method model.
+Call behavior is qualified, while general Final semantics and runtime-reflection flag
+parity remain gaps. This is an execution-model projection, not a new persisted carrier
+or a permanent platform divergence. Invalid casts and null interface calls retain
+terminal neoCLR faults; no guest exceptions are introduced.
+
+Tested Raven unified main 209e8c7e9 with this slice's metadata DLL. InterfaceImpl
+relationships can be declared on nominal types; class-reference execution is what is
+qualified here. Boxing/constrained value calls, explicit MethodImpl mappings, default
+bodies, external/generic interface contracts and Self dispatch still need migration.
+Evidence: neoCLR docs/validation/cli-interface-20261121/README.md.
+
+Matching neoCLR implementation commit: `86b2dd631` on main.
+
+## Reference field persistence — 2026-11-21
+
+Extended CLI now preserves instance fields typed as local classes or interfaces in
+classes and structs, alongside Int32 storage. FIELD signatures use ordinary CLASS
+TypeDef references; ldfld/stfld preserve reference identity, interface views and null
+stores. The loader checks field signatures and adapts literal null without spilling
+an unchanged managed receiver. Raven uses existing field emission; no new compiler
+special case, Runtime Contract option or extension tag is needed.
+
+The NominalContracts sample qualifies class sharing and struct copies containing
+references in both engines. C# authoring also checks null stores and compares ordinary
+.NET execution. Other field types, static/readonly fields, external/generic fields and
+full class-library migration remain separate gaps. Evidence:
+neoCLR docs/validation/cli-reference-fields-20261121/README.md.
+
+The author requires full class-library compilation followed by Raven consumer
+execution against it. Current project builds select native persistence; --extended-cli
+is currently a direct-source option. Project-level format selection and source-core
+metadata support remain prerequisites, not qualified capabilities.
+
+Matching neoCLR implementation commit: `248f4ae96` on main.
+
+## Project persistence migration — 2026-11-21
+
+During migration, a neoCLR project can select the existing extended CLI backend with
+`RavenNeoClrOutputFormat=ExtendedCli`. `Native` or an omitted/empty setting retains
+current output; names are case-insensitive and unknown/numeric/composite values fail
+project loading. `NeoClrProjectConfiguration.OutputFormat` exposes the immutable
+selection and `CreateEmissionBackend` passes it to the same `NeoClrEmitOptions` used
+by direct-source compilation. This applies to reference-core, native-core consumer
+and source-core configurations. Runtime Contract selection, reference identities,
+binding and source semantics are unchanged. Output remains under `bin/neoclr`.
+
+This is a **temporary migration selector**, not the intended permanent user choice.
+Author direction: once the full class-library and consumer gates pass, targeting
+neoCLR should select extended CLI by default. Remove redundant format switches and
+legacy-default paths then; ordinary users choose .NET or neoCLR. The current switch
+cannot safely disappear while the full library still requires native persistence.
+
+The project-built nominal Raven fixture passes both engines. A full System.Runtime
+project using the unchanged source set and ownership manifest reaches emission but
+fails with NEOMETA003 at the initial extended writer guard, publishing no assembly.
+System.Runtime contains assembly attributes and module constants, both rejected there;
+source-owned core roots/primitives, generics and other richer declarations are further
+known unsupported features. These are migration blockers, not new semantic limits.
+The full class library and downstream consumers are **not yet qualified**.
+
+Validation: extended-project probe (selection/defaults/invalid values/artifact validation/
+atomic failure), source-core regression probe (including all three configuration paths),
+six Rust nominal tests and the native nominal test (24 executions). The saved fixture
+comes from `rvnc neoclr --project`; no separate emission implementation was added.
+Evidence: neoCLR `docs/validation/cli-project-20261121/README.md`.
+
+## Extended module constants — 2026-11-21
+
+`AssemblyBuilder.AddConstant` and `ModuleDefinition.Constants` now round-trip the
+existing finite Double/public-or-internal contract through extended CLI, including
+constant-only assemblies. Standard global literal FIELD/R8 and Constant rows preserve
+exact bits; #Nex required feature 0x80 carries logical namespaces on their FieldDef
+tokens. Constants retain no runtime storage and consumers inline values. Ordinary
+.NET reflection can read the global literal; tools unaware of #Nex see its simple name.
+No signature or language behavior changes. Existing validation rejects nonfinite
+values, invalid flags/parents/signatures, missing feature admission and namespace
+relationships on instance fields.
+
+Raven's existing constant emission and import paths require no new compiler case or
+Runtime Contract setting. The Constants/ConstantConsumer samples prove cross-assembly
+inlining; the private-constant check retains RAV0500. Project-built nominal fixtures
+and the imported constant consumer execute in both engines. Tested compiler is Raven
+main 19e0e5d90 with this slice's metadata DLL. Extended CLI remains temporary opt-in
+until the full library and consumers qualify; default cutover and selector removal
+remain required. Full System.Runtime reaches emission and fails specifically on
+assembly custom attributes, without publishing an artifact.
+Evidence: neoCLR docs/validation/cli-constants-20261121/README.md.
+
+Matching neoCLR implementation: `155058090` on main.
+
+## Assembly and physical-module attribute persistence (2026-11-21)
+
+Raven now emits existing `[module: ...]` annotations onto the physical CLI Module
+row, separate from assembly annotations, and imports them through `IModuleSymbol`.
+No new syntax, binding semantics or Runtime Contract setting is introduced.
+Extended persistence uses ordinary CustomAttribute/MemberRef/TypeRef/AssemblyRef
+rows and primitive fixed/named blobs. External constructors are metadata only;
+local constructors, richer arguments and other targets remain unported. Legacy
+native output rejects physical-module attributes atomically with NEOMETA003 rather
+than silently discarding them. Module attributes do not grant assembly friendship.
+
+Host API: `MainModule.CustomAttributes` and the metadata-only
+`AssemblyInfo.GetPhysicalModuleCustomAttributes()`; logical declaration ModuleInfo
+is unchanged. Compiler/runtime owners must retain the physical/assembly distinction.
+Raven's probe covers emission, reimport and legacy rejection. The sample executes
+in both engines with explicit faulting test dependencies. Source-built native core
+and attribute definitions are used only as compiler references: legacy hashed native
+identities still require migration before direct extended/native linking works.
+No full-library readiness or default-format switch is claimed. The eventual extended
+backend replaces this transitional dependency arrangement; the format selector is
+removed only after full-library and consumer qualification.
+
+Evidence: neoCLR `docs/validation/cli-attributes-20261121/README.md`; compiler regression in `NeoClrMetadataProbe --native-attributes`.
+
+## Local attribute constructor persistence (2026-11-21)
+
+The matching metadata library now emits local assembly/module attribute constructors
+as standard MethodDef tokens and admits the fieldless selected-core System.Attribute
+base/parameterless constructor. Raven's existing emitter needs no new codegen case,
+Runtime Contract setting or semantic change. LocalAttributes.rvn qualifies local
+annotation data and explicit construction in both engines against an explicit test
+core. The native source-built core is used as a compiler reference; this does not
+qualify direct legacy/extended linking or full class-library execution.
+
+The full-core project now passes local constructor selection and rejects source-owned
+System.Object as outside the current nominal profile. Source roots, richer signatures/
+bodies, String storage, properties and type annotations still require migration.
+Local MethodDef constructors are ordinary executable methods; only inspection avoids
+execution. Native defaults remain until the full-core/consumer gate is met.
+
+Evidence: neoCLR `docs/validation/cli-local-attributes-20261121/README.md`; compiler main efdb29a5a is unchanged.
+
+## String signatures and literal persistence (2026-11-21)
+
+Existing Raven String signatures, typed locals and literals now emit through extended
+CLI's ordinary STRING/ldstr/#US path without a compiler codegen change. Runtime
+Contract configuration is unchanged. Explicit fieldless Object bases from the chosen
+native core reference now use the same supported ancestry as implicit Object bases.
+The checked Strings.rvn sample uses Raven's supported `\u0000` spelling for NUL.
+
+C#/.NET comparisons and Raven execution cover Unicode, empty text, argument/local/
+return flows and native cross-assembly String results. The native consumer explicitly
+opts into the existing UTF-8 text binding. The runtime retains its UTF-8 String
+contract; unpaired UTF-16 surrogates reject. This is not new CLR String reference,
+null, interning or boxing qualification. No new extension bit or guest API is added.
+
+The source-built core remains a compiler reference; execution uses the recorded test
+core. Source-owned System.Object remains outside the current profile. This slice is
+its ToString signature/literal prerequisite; full-core compilation, consumer execution
+and removal of temporary format selectors are still required for migration completion.
+
+Evidence: neoCLR `docs/validation/cli-strings-20261121/README.md`; compiler main 5049260be is unchanged.
+
+## Source-owned Object persistence (2026-11-21)
+
+Existing `--source-object-root --library --core-reference <bootstrap>` emission now
+passes the extended CLI backend for a minimal root library. Runtime Contract
+configuration and Raven semantics are unchanged: object aliases select the explicit
+source root, derived classes call its protected constructor, and root-typed virtual
+GetHashCode dispatch reaches the override. No new compiler codegen case is required.
+The metadata writer omits a bootstrap constructor call on the baseless root itself.
+
+The extended representation is a standard baseless TypeDef and MethodDef bodies,
+with CLASS/local-TypeDef root signatures. No serialized flag selects the runtime root;
+the host supplies the exact library identity and validates all three slots. This
+preserves neoCLR's existing abstract Object contract. Ordinary .NET executable output
+for a native root remains unsupported; native/extended dependency identity linking
+is not newly qualified. The production System.Runtime build now progresses from
+System.Object to the HebrewCalendar nominal-profile guard; properties, broader
+source-core types and bodies remain gaps. Extended output is still opt-in until the
+complete class library and consumers qualify.
+
+Validation uses Raven unified main 1bd81e786 with the matching neoCLR metadata changes
+based on f4507cd61, and the explicit CLI bootstrap reference NeoCLR.CoreProbe.dll.
+No compiler source changed. C# and Raven root libraries pass interpreter and macOS
+ARM64 native virtual dispatch; the root is a dependency of a separate test application,
+with an empty System seed. See neoCLR's
+`docs/validation/cli-object-root-20261121/README.md` and
+`samples/metadata-forwarding/object-root/` for artifacts, limitations and reproduction.
+
+## Extended CLI property persistence (2026-11-21)
+
+Raven's existing property/accessor emission now persists through standard Property,
+PropertyMap and MethodSemantics tables. `samples/metadata-forwarding/Properties.rvn`
+assigns and reads an instance property, with an additional static String property.
+The sample runs in interpreter and macOS ARM64 native codegen; no compiler source,
+Runtime Contract selection or source property semantics changed.
+
+Validation uses the matching neoCLR metadata API based on a07cf7ba7 and Raven unified
+main 313e624e3 (compiler sources unchanged from the preceding source-root qualification).
+Emission uses --extended-cli --library and the source-built 2026-11-14 native
+System.Runtime as --native-core-reference. Runtime execution still selects the explicit
+test core, so this is not native/extended identity-linking or complete class-library
+qualification. C# metadata tests also preserve tuple-indexed, class/struct/interface
+properties; primitive properties pass ordinary .NET reflection execution.
+
+The native runtime already has property descriptors and accessors. This slice ports
+those into ordinary CLI tables, with extended signature grammar only where required
+for structural types. Getter/setter signatures and ownership are checked; no property
+opcode, storage inference or new compiler workaround is added. Init-only metadata,
+property attributes, generic declarations and external member imports remain migration
+gaps. Full System.Runtime now passes the HebrewCalendar property guard and stops at
+System.SByte native declaration admission. Extended output remains opt-in pending the
+full-core/consumer gate. See neoCLR's `docs/validation/cli-properties-20261121/README.md`.
+
+## Primitive migration prerequisites (audit, 2026-11-21)
+
+After the property slice, full System.Runtime still stops at System.SByte. A separate
+Raven Echo(sbyte)/Narrow(int) probe emits successfully using the existing native format,
+while --extended-cli rejects its signature. This is compile-time audit evidence, not
+execution qualification. No compiler or Runtime Contract change is made.
+
+neoCLR's docs/design/extended-cli-primitives.md proposes the explicit storage-binding
+persistence needed to retain primitive owner/reference semantics, along with local
+ValueType ancestry. That proposal is not an accepted encoding yet. First port the
+missing narrow integer signatures and CLI stack/conversion behavior using existing
+Raven operations, then the declaration/ownership mapping and remaining source-core
+dependencies. Evidence and matching binaries are recorded under
+neoCLR's docs/validation/cli-primitive-audit-20261121. Full-core and default-format gates
+remain open; neither a successful native emission nor an unused primitive declaration
+is sufficient to qualify the extended target.
+
+## Extended narrow integer signatures and conversions (2026-11-21)
+
+Existing Raven SByte/Byte/Int16/UInt16 signatures and conversion operations now persist
+through extended CLI. The metadata backend writes ordinary I1/U1/I2/U2 signatures and
+conv.i1/u1/i2/u2/i4 instructions. Raven promotes narrow values with conv.i4 for arithmetic
+and comparison; that existing emission is retained. No compiler source, Runtime Contract
+setting or constant-overflow rule changes. The sample uses runtime-parameter conversion
+functions, preserving rejection of overflowing compile-time constant casts.
+
+C# .NET comparisons and Raven's samples/metadata-forwarding/NarrowIntegers.rvn pass
+interpreter and macOS ARM64 native execution. The preceding audit ScalarProbe.rvn also
+now emits in extended format. Qualification covers I4 inputs, typed calls/locals/results
+and arithmetic followed by narrowing. Wider/floating inputs, checked conversions,
+record-field composition and primitive declaration ownership remain unported.
+
+Validation uses the compiler source represented by Raven main 93ea234bb (documentation
+changes only since the reused compiler build), the matching neoCLR metadata API based
+on 06dc0e867, and the 2026-11-14 native core as an explicit compiler reference. Execution
+uses the existing selected test core; it does not load source-owned SByte methods or
+qualify native/extended identity linking. The System.SByte full-core declaration guard
+is unchanged. See neoCLR docs/validation/cli-narrow-20261121/README.md for exact artifacts.
+
+## Local struct storage qualification (2026-11-21)
+
+Raven's existing struct Copy emission now persists as standard ldobj with a local
+value TypeDef token in extended CLI and returns independent values in both engines.
+The metadata API also authors stobj whole-value replacement, tested separately in
+both engines and against .NET. Raven source uses field mutation for replacement;
+self-assignment is not introduced. No compiler or Runtime Contract configuration
+changes. Runtime validation uses an explicit synthetic core, not a fully migrated
+source core. Primitive bindings, broader storage token categories and byref
+provenance remain gaps; this is ordinary CLI body support, with no new bridge
+encoding or extension flag. neoCLR owns reader/writer admission and lowering.
+
+Evidence: neoCLR `docs/validation/cli-storage-20261121/README.md`.
+
+## Explicit scalar storage persistence (2026-11-21)
+
+neoCLR extended CLI now persists explicitly designated scalar providers and
+memberless references in required #Nex feature 0x100, with ordinary TypeDef/Extends
+and unchanged Object/ValueType ancestry. The existing Raven primitive-emission path
+needs no compiler changes: canonical m_value source storage lowers to existing
+ldobj/stobj authoring and a local scalar TypeDef token. Native semantic intent is
+unchanged; the binding is the native storage extension, not a custom-attribute bridge.
+
+The tested SByte sample uses an explicit CLI core reference, bootstrap intrinsics and
+an ownership manifest selecting RavenPrimitiveStorage. Its Read/Replace methods and
+signed boundary checks run in both engines. Runtime execution uses the explicit test
+core, not a fully migrated class library. No Runtime Contract configuration behavior
+changes. The native metadata APIs remain provisional; this does not qualify every
+primitive provider, generic interface or external-member import. The actual 263-source
+source-core build was retried and stops at System.ObsoleteAttribute declaration
+admission. Format-default cleanup remains gated on full class-library qualification.
+
+Owners: neoCLR reader/writer preserve binding/ancestry and reject malformed records;
+Raven's existing target contract selects source ownership. Standard .NET emission is
+unchanged. Unit, String provider, handles, erased Value, Character and wider scalar
+bindings remain separate migration work.
+
+Evidence: neoCLR `docs/validation/cli-binding-20261121/README.md`.
+
+Extended assemblies with type declarations may now omit methods and module constants,
+so a memberless primitive-reference library needs no dummy function. Ordinary CLI
+admission is unchanged. The reference-only fixture is linked in both engines.
+
+## Type-level attribute persistence (2026-11-21)
+
+Raven's existing AddCustomAttribute emission now persists supported class, struct and
+interface annotations as ordinary CustomAttribute rows owned by TypeDef. Fixed
+String/Int32/Boolean arguments and a named Int32 field assignment are tested against
+.NET metadata inspection and in both neoCLR engines. Reading attributes never invokes
+the constructor; the fixture would fail if instantiated with the stored argument.
+
+No compiler code or Runtime Contract configuration changes. neoCLR owns the extended
+writer/reader admission and maps data to existing TypeDef custom attributes. No new
+bridge encoding or #Nex flag. The sample compiles against the explicitly selected
+source-built native core; runtime qualification uses an explicit synthetic core and
+does not establish full source-core execution. Member/parameter/return annotations,
+non-primitive arguments and other full-core prerequisites remain unsupported. The
+263-source System.Runtime retry now reports `extended attributes require primitive
+arguments`; AttributeUsage enum payloads are a remaining requirement. Ordinary .NET
+emission and Raven source semantics are unchanged.
+
+Evidence: neoCLR `docs/validation/cli-type-attributes-20261121/README.md`.
+
+## Local enum persistence qualification (2026-11-21)
+
+Raven's existing local Int32 enum declarations and conversion emission now work in
+neoCLR extended CLI. EnumStorage retains aliases, negative values and FlagsAttribute;
+its calls, mutable local and class field return 42 in interpreter and native execution,
+including unnamed and extreme Int32 round trips. No compiler source or Runtime Contract
+configuration changes. Ordinary .NET target emission remains unchanged.
+
+neoCLR owns standard TypeDef/FieldDef/Constant admission and CLI I4-to-nominal storage
+adaptation. This uses ordinary enum CLI representation, not an additional temporary
+bridge encoding. The source-built native core is selected explicitly at compilation;
+execution uses the synthetic test core. This does not qualify a migrated class library.
+Imported/wider enums, source-owned System.Enum and enum-valued custom attributes
+remain gaps. Native metadata semantics and format defaults are unchanged.
+
+Evidence: neoCLR `docs/validation/cli-enum-20261121/README.md`.
+
+## Enum fixed attribute qualification (2026-11-21)
+
+Existing Raven enum-valued annotations now emit through neoCLR extended CLI when the
+enum is local and Int32-backed. The EnumAttributes fixture retains its declared enum
+identity and negative payload; inspection does not execute the constructor, and an
+explicit construction with another value returns 42 in both engines. .NET metadata
+inspection of the matching authored fixture agrees. No compiler source or Runtime
+Contract configuration change; ordinary .NET target behavior remains unchanged.
+
+neoCLR owns output token assignment and reader validation. The representation is the
+standard CLI VALUETYPE constructor parameter and underlying fixed payload, with no
+new temporary bridge encoding. Compilation selects the source-built native core;
+execution uses the explicit synthetic core. Imported enum arguments, named enum
+values and type/array payloads remain gaps. The actual full System.Runtime emission
+now gets past the attribute guard and rejects System.Character. This is not complete
+class-library qualification, and format defaults remain unchanged.
+
+Evidence: neoCLR `docs/validation/cli-enum-attributes-20261121/README.md`.
+
+## Character storage persistence and source-provider fixes (2026-11-21)
+
+Extended CLI now writes canonical System.Character as a normal value TypeDef with
+#Nex runtime-storage kind 0x80. Native intent is unchanged: one immutable UTF-8 grapheme,
+with whole-value copies and typed managed storage. CLI signatures use VALUETYPE tokens,
+not UTF-16 ELEMENT_TYPE_CHAR. neoCLR owns persistence/readback and runtime projection.
+
+Raven's standalone command now selects `System.Character` in the NativePrimitives
+ownership map, matching project mode, instead of attempting to parse Character as a
+numeric PrimitiveType. Source-provider signatures normalize to the selected canonical
+grapheme identity. The temporary CLI bridge recognizes Character as System_Char only
+for the explicit neoCLR target and selected value-type provider; .NET, unrelated
+assemblies and reference classes retain their ordinary identity. Ownership validation
+and native-core/CLI-bootstrap configuration restrictions are unchanged.
+
+The focused driver fixture supplies a private copy of the retained documentation CLI
+bootstrap with its historical System.Char declaration renamed to System.Character.
+It does not update the public reference snapshot or qualify that old bootstrap wholesale.
+The manifest selects RavenGraphemeStorage as source provider; the emitted extended
+assembly runs against the explicit synthetic runtime core in both engines. Native core
+imports cannot replace an already executable Character provider with a duplicate.
+Source m_value mutation remains unsupported: the sample replaces the whole local value.
+
+Five target/profile cases and the driver probe pass. Runtime qualification preserves
+combining sequences/emoji in the interpreter and decomposed UTF-8 byte length natively.
+The actual full-core project gets past Character declaration admission and next rejects
+System.Text.EncodingError. Imported grapheme storage and broader source-core bodies
+remain unqualified. Native source-core metadata/backend completion replaces the
+fixture's temporary CLI bootstrap; no format-default switch is claimed.
+
+Evidence: neoCLR `docs/validation/cli-grapheme-20261121/README.md`.
+
+## Extended nested ownership (2026-11-21)
+
+Existing Raven nested classes/structs now persist through standard CLI NestedClass
+rows with unchanged source semantics, constructor/field IL and Runtime Contract
+configuration. No compiler source change is required. The matching metadata writer,
+C# reader and Rust loader preserve lexical ownership and outer logical module mapping;
+metadata origins retain CLI names while runtime names keep existing dotted qualification.
+The temporary CLI bridge and native-format behavior are unchanged.
+
+The tested Raven NestedTypes sample returns 42 in interpreter and native code. C#
+authoring also compares ordinary and extended images on .NET and rejects malformed
+ownership. Nested interfaces/enums, generic nesting, imported nested references and
+colliding dotted runtime names remain outside the profile. Full nominal union carriers
+still reject: the reduced Choice and actual full-core retry (System.UriError) have not
+qualified. Reader/writer/runtime owners must extend those declaration/body contracts
+before format-default or full-core claims. Evidence: neoCLR
+`docs/validation/cli-nested-20261121/README.md`; Raven baseline 548420ba5.
+
+## Extended value override slots (2026-11-21)
+
+Existing Raven nongeneric struct ToString/GetHashCode emission now passes extended
+CLI authoring and both engines using ordinary reused virtual MethodDef slots and
+ldloca/call. Runtime Contract configuration, compiler source and source semantics are
+unchanged. The temporary CLI bridge is unchanged; ordinary .NET comparison confirms
+Object slot identity and direct execution. Matching metadata writer/reader and Rust
+loader owners removed the blanket virtual-value rejection while retaining rejection
+of new/abstract value slots.
+
+Raven baseline 869e54f7f uses the matching updated metadata library. The reduced Choice
+union and actual full-core retry now pass the earlier value override guard and reject
+at nominal field storage. Readonly field flags, discriminator/payload storage, generic
+owners and boxed/constrained extended bodies remain gaps; no full-core or format-default
+qualification is implied. See neoCLR `docs/validation/cli-value-override-20261121/README.md`
+for sample, artifact hashes and focused engine evidence.
+
+## Extended carrier storage and field addresses (2026-11-21)
+
+Existing Raven byte discriminator and nested struct payload layout now persists using
+standard CLI FIELD signatures. Supported local mutable addresses emit ordinary ldflda
+and map to runtime FieldAddress, without copying the receiver. Runtime Contract
+configuration, compiler source and source semantics are unchanged; the temporary CLI
+bridge is unchanged. C# authoring compares ordinary .NET truncation/copy behavior;
+Raven's CarrierStorage sample passes both interpreter and native macOS ARM64 execution.
+
+Matching metadata writer/reader and Rust loader changes admit Byte and local nominal
+struct fields, retain existing stack/storage conversions and reject recursive/deep
+inline value layouts. Reduced Choice now reaches the imported instance-method guard.
+Readonly fields, generic payloads, imported fields and other primitive field kinds
+remain gaps. Complete union and class-library readiness are not implied. Raven baseline
+4568d03e8 uses the matching metadata DLL. See neoCLR
+`docs/validation/cli-carrier-20261121/README.md` for qualification and next full-core blocker.
+
+## Extended scalar fields (2026-11-21)
+
+The metadata adapter now persists existing Boolean, 8/16/32-bit integer, Single,
+Double and String signatures as mutable instance fields. Raven's ordinary uint cast
+also emits standard conv.u4 on the supported I4 path. No compiler source, Runtime
+Contract configuration or source-semantics changes; the temporary CLI bridge is unchanged.
+
+The Rust adapter promotes Single producers to the CLI floating stack representation
+and rounds Single consumers using existing runtime conversions, fixing a native
+field-store mismatch exposed by the new comparison. Ordinary .NET and both engines
+validate truncation/rounding and the Raven settings fixture. Readonly/static fields,
+wider/native integer signatures and nullable String flows remain gaps. Full-core
+emission now reports System.String declaration admission; complete class-library and
+format-default qualification remain open. Raven baseline 6d88c03cf uses the rebuilt
+matching metadata DLL. Evidence: neoCLR `docs/validation/cli-scalar-fields-20261121/README.md`.
+
+## Extended owned String binding (2026-11-21)
+
+Existing source-owned System.String now persists with #Nex binding kind 0x0e, class
+metadata and Object ancestry. The runtime keeps intrinsic UTF-8 storage and a direct
+receiver, not ordinary record-object storage. This ports the existing contract and
+makes no CLR UTF-16 compatibility claim. Constructors, imported bindings and
+reference-only String providers remain gaps.
+
+No compiler source or Runtime Contract configuration change. The Raven sample uses
+--bootstrap-intrinsics and an explicit --bootstrap-ownership manifest with the retained
+CLI CoreProbe reference. Its m_value convention is normalized by existing source-owner
+lowering. That legacy bootstrap fixture is not proof of a complete native core.
+C# and Raven direct calls execute in both engines; interpreter round-trip preserves
+Unicode bytes. Runtime/writer/reader owners retain canonical binding validation.
+The actual full-core retry next reports generic TaskRunWork<T>; full String bodies,
+nullable String flows and full-core readiness remain open. Raven baseline 30b702323;
+matching metadata DLL and evidence in neoCLR `docs/validation/cli-string-binding-20261121/README.md`.
+
+## Extended nominal static imports (2026-11-21)
+
+Existing static methods on external nongeneric classes/structs now persist through
+ordinary TypeRef-owned MemberRefs. Raven provider/consumer fixtures use --reference
+and unchanged source semantics, Runtime Contract settings and compiler code. The
+metadata writer, reader and runtime preserve exact dependency identity, scoped owner,
+parameters, result signature and access. FunctionImport's runtime contract now accepts
+nongeneric static nominal owners with an empty namespace; serialized fields are unchanged.
+
+C# authoring compares ordinary and extended consumers on .NET; facade resolution uses
+an explicit resolver and rejects mismatched returns. Both engines execute the Raven
+pair. The temporary CLI bridge is unchanged. Imports with instance/virtual/constructor,
+generic/interface/nested ownership or external nominal parameter/result signatures
+remain gaps. Audit corrected the reduced-union diagnosis: the first import was static
+System.String.Concat, not an instance call. It now reaches unsupported System.Object
+signature emission. Generic TaskRunWork<T> remains the last full-core blocker from the
+previous slice. Raven baseline 64e3d90e0; evidence and matching artifact hashes are in
+neoCLR `docs/validation/cli-static-import-20261121/README.md`.
+
+## Core Object signatures (development, 2026-11-21)
+
+`AssemblyBuilder.CoreObjectType` now persists through `WriteExtendedCliAssembly`
+as standard CLI `OBJECT` (0x1c). The writer retains one explicitly scoped
+System.Object TypeRef; the C# and Rust readers reconstruct that nominal identity,
+rejecting missing or ambiguous Object references. This does not infer the host core.
+`MethodBuilder.CastReference` also accepts that external core Object as a castclass
+target. Linking still validates the dependency and selected Object root.
+
+The tested Raven sample passes a Cell through Object parameters and an Object return,
+then returns 42 in both engines. C# authoring verifies the exact signature bytes and
+object/null identity on .NET. External non-core nominal signatures, Object instance
+imports, boxing and isinst are not newly enabled by this slice. Source-owned Object
+short-form signatures require further work; existing local nominal encoding remains.
+
+No Raven compiler source or Runtime Contract configuration changed. Qualification
+uses compiler build 548420ba5 with the matching metadata DLL. Reduced Choice next
+fails at reference.test (isinst); full-core readiness remains unproven. Evidence in
+neoCLR `docs/validation/cli-object-20261121/README.md`.
+
+## Reference type tests (development, 2026-11-21)
+
+`MethodBuilder.Emit(OpCode.Isinst, SignatureType)` now persists as standard CLI
+isinst (0x75) in extended bodies. Local classes/interfaces, explicitly scoped core
+Object and intrinsic String are admitted. String castclass uses the same type-token
+mapping. The decoder exposes `Operation.IsInstance(u32)` and validates complete,
+non-nil TypeDef/TypeRef/TypeSpec token operands; target admission is the loader's job.
+The current loader rejects structural TypeSpec and boxed-value isinst targets.
+
+Compatible references retain identity; mismatch and null return null. This reuses
+the existing runtime IsInstance operation in both engines, without changing Raven
+pattern semantics. A tested Raven sample combines class and String matches/misses;
+C# authoring additionally compares null and reference identity on ordinary and extended
+.NET execution. Nullable method annotations remain a separate persistence gap.
+
+No compiler source or Runtime Contract setting changed. The 548420ba5 compiler build
+uses the matching metadata DLL. Reduced Choice now reaches imported String.Replace
+instance ownership. Full-core generic admission remains open. Evidence lives in
+neoCLR `docs/validation/cli-isinst-20261121/README.md`.
+
+## Direct imported instance calls (development, 2026-11-21)
+
+`WriteExtendedCliAssembly` now emits nongeneric reference-instance imports using
+ordinary TypeRef-owned MemberRefs with HASTHIS (0x20). `MemberReference.ResolveMethod`
+compares instance/static shape in addition to exact assembly identity, public access,
+name and complete signature. `FunctionImport` retains its existing serialized fields;
+FunctionRef carries owner and instance shape. Direct call consumes the receiver before
+arguments; imported core base constructors retain their separate validation.
+
+Intrinsic String receivers use existing runtime String storage, while the exact
+provider identity remains on FunctionImport. A separate Raven consumer selects the
+existing source-owned String provider with the explicit bootstrap ownership manifest.
+The C# and Raven provider/consumer pairs return 42 in both engines. No Raven compiler
+source, Runtime Contract settings or instruction semantics changed.
+
+Imported constructors, value receivers, callvirt, interface/generic/nested owners,
+inherited member lookup and general imported nominal signatures remain gaps. The
+String binding remains neoCLR's UTF-8 contract, not a CLR application-defined String;
+these fixtures do not claim ordinary .NET execution of that runtime designation.
+
+Qualification uses compiler build 548420ba5 with the matching metadata DLL. The
+consumer uses CLI CoreProbe and the existing String ownership manifest; selecting
+the earlier native core alongside this provider correctly rejects its different
+CoreProbe dependency. Reduced Choice advances to a System.Character type test.
+Evidence: neoCLR `docs/validation/cli-instance-import-20261121/README.md`.
+
+## Local value boxing (development, 2026-11-21)
+
+`WriteExtendedCliAssembly` now emits `MethodBuilder.Emit` Box, Isinst and UnboxAny
+for supported local nominal value types using standard CLI 0x8c, 0x75 and 0xa5
+instructions with TypeDef operands. `cil::Operation` exposes BoxValue(u32) and
+UnboxAny(u32); token shape/truncation is checked by the decoder, and the loader
+validates local value storage and an explicit unambiguous Object reference.
+
+Boxing copies the value into an object; a successful value-target isinst retains
+the box as an Object reference, while mismatch/null yields null. UnboxAny extracts
+a value copy. Raven and C# fixtures verify that mutating the extracted copy does not
+change the boxed payload. Runtime instructions and exception-free failure semantics
+are unchanged. No new #Nex encoding is needed.
+
+Imported value targets (including Character), structural/generic targets, unbox
+managed addresses and reference-target unbox.any remain persistence gaps. Existing
+local storage bindings and Object/ValueType ancestry remain intact. The loader does
+not infer an imported Character's grapheme representation from its name: dependency
+classification must accompany the later imported-value slice.
+
+Compiler source remains build 548420ba5 with the matching metadata DLL and explicit
+native core reference; no Runtime Contract configuration changes. The original
+Choice Character-type-test gap and full-core generic admission remain open. Evidence:
+neoCLR `docs/validation/cli-local-value-boxing-20261121/README.md`.
+
+## Imported-value audit (2026-11-21)
+
+neoCLR's `docs/design/extended-cli-imported-values.md` records the next loader
+boundary: resolve dependency declarations before lowering CLI bodies, preserving
+standard TypeRef/VALUETYPE signatures and explicit provider storage designations.
+A reproducible C# metadata probe confirms existing native identity for both ordinary
+struct and grapheme imports; extended emission still rejects both. This is a plan,
+not compiler support or a new wire extension. Compiler code, Runtime Contract settings
+and Raven semantics are unchanged; Character and full-core blockers remain open.
+
+## Deferred nominal CLI bodies (2026-11-21)
+
+neoCLR now collects nominal declarations/signatures before decoding and lowering
+method bodies, as an internal foundation for imported-value resolution. Public
+decode still performs full admission; no compiler, Runtime Contract, wire format or
+Raven semantic change is introduced. Existing Raven fixtures are replayed in both
+engines rather than rebuilding the unaffected compiler. The dependency declaration
+context and imported Character admission remain unfinished. Evidence is in neoCLR
+`docs/validation/cli-deferred-declarations-20261121/README.md`.
+
+## Internal CLI dependency declaration catalog (2026-11-21)
+
+The neoCLR loader now has an internal borrowed catalog of collected nominal images,
+keyed by exact assembly identity. TypeRef lookup retains provider identity, nominal
+value classification and explicit storage binding as separate facts. Missing,
+mismatched and duplicate providers fail; no unqualified-name primitive inference is
+introduced. This is the next prerequisite in the imported-value plan, not executable
+import admission. Compiler emission, Runtime Contract configuration, public metadata
+APIs, Raven semantics and temporary bridge representation remain unchanged.
+
+Focused declaration tests pass using existing C# and Raven fixtures. Public decode
+and both execution engines do not yet consume this catalog, so their previous validation
+is reused. Imported value signatures/operands and full-core compilation remain open.
+See neoCLR `docs/design/extended-cli-imported-values.md` and
+`docs/validation/cli-declaration-catalog-20261121/README.md` for bounds and evidence.
+
+## Resolved CLI nominal import signatures (2026-11-21)
+
+neoCLR's internal declaration collector now accepts the dependency catalog and checks
+ordinary imported CLASS/VALUETYPE signatures against the selected declaration. A
+System.Reflection.Metadata fixture forwards a struct through the interpreter after
+normal linking/verification; the contradictory CLASS fixture fails. No new wire flags
+or category attributes are introduced. Scoped identity is retained during lowering.
+
+This is not yet wired to public dependency loading. Raven emission, Runtime Contract
+configuration, temporary bridge representation and language semantics are unchanged.
+Imported primitive binding, value opcode operands, cyclic dependency orchestration and
+native qualification remain open. The C# extended writer still rejects these imported
+value signatures. See neoCLR `docs/validation/cli-imported-signatures-20261121/README.md`.
+
+## Explicit CLI dependency-set loading (2026-11-21)
+
+neoCLR now exposes `metadata_container::decode_modules` for bounded explicitly supplied
+PE sets and uses it in interpreter mixed-input loading and native root/module loading.
+Nominal providers are collected before dependent bodies, selected by exact identity,
+and all nominal inputs are rechecked against the complete catalog before lowering.
+An ordinary CLI imported-struct forwarding consumer returns 42 in both engines.
+Existing Raven fixtures pass the interpreter regression suite; no new Raven imported
+value emission is claimed. Compiler behavior and Runtime Contract configuration are
+unchanged. No bridge encoding or target-specific code generation was added.
+
+Unresolved mutually dependent value signatures, imported primitive bindings beyond
+existing String support and imported value operands remain gaps. The extended writer
+still needs to emit ordinary imported nominal signatures. See neoCLR
+`docs/validation/cli-pe-set-20261121/README.md` and its host API reference for limits.
+
+## Imported nominal signature emission (2026-11-21)
+
+The metadata facade now emits ordinary top-level nongeneric imported CLASS/VALUETYPE
+signatures under exact AssemblyRef/TypeRef scope. Reading retains category expectations
+and explicit resolution checks them against provider declarations. A nongeneric import
+no longer requests unmaterialized generic constraint metadata. No new wire extension
+or Raven target-specific codegen case is introduced; Runtime Contract settings and
+language semantics remain unchanged.
+
+Raven compiler source on unified main is unchanged from build 548420ba5; the matching
+rebuilt metadata DLL compiles `samples/metadata-forwarding/imported-values/Consumer.rvn`.
+That consumer and its Raven provider execute in both engines. The authored equivalent
+also executes on .NET. Explicit PE-set loading is required; imported value operands,
+generic/nested nominal shapes, Character binding and unresolved mutually dependent
+value declarations remain open. Full source-core compilation is not established.
+See neoCLR `docs/validation/cli-imported-emission-20261121/README.md` for evidence.
+
+## Imported ordinary struct operands (2026-11-21)
+
+The metadata writer now emits standard TypeRef operands for imported ordinary struct
+box/isinst/unbox.any and ldobj/stobj. The runtime resolves the selected provider's
+category and record storage before lowering, retaining exact scope. No new required
+feature bits, consumer category hints or Raven target-specific codegen were introduced.
+A new Boxes.rvn consumer compiled with the matching metadata DLL executes in both
+engines, including guest null/wrong-type tests. The C# fixture also tests managed copy
+and compares box identity/null/mismatch on .NET. Runtime Contract and Raven semantics
+are unchanged; implicit object references and Object/ValueType ancestry remain intact.
+
+Imported Character/primitive binding, enum stack mapping, generic/nested operands and
+unresolved declaration cycles remain open. An existing verifier gap rejects ldloca
+before initialization; this slice uses initialized local storage and records follow-up
+alignment rather than treating that restriction as a permanent semantic contract.
+See neoCLR `docs/validation/cli-imported-boxes-20261121/README.md`.
+
+
+## Imported Character provider storage (2026-11-21)
+
+The extended CLI writer admits provider-scoped System.Character signatures and
+box/isinst/unbox.any/ldobj/stobj operands. The existing provider #Nex grapheme binding
+selects UTF-8 runtime storage; consumers use standard TypeRef VALUETYPE signatures
+and CLI instructions without shadow declarations or new extensions. Scope survives
+body lowering and is checked against the linked Runtime declaration before normalization.
+This preserves neoCLR graphemes rather than introducing CLI UTF-16 Char semantics.
+
+Raven's explicitly configured bootstrap may expose qualified Character signatures
+without a SpecialType classification after a native provider is selected. Emission
+now redirects only that bootstrap's matching canonical primitive declaration to the
+selected artifact provider. Unrelated assembly symbols are not redirected. Existing
+Runtime Contract and ownership-manifest configuration remain unchanged; .NET emission
+is unaffected. This is temporary bootstrap symbol transport, not a new language rule.
+Native-only metadata binding remains the intended replacement.
+
+The driver probe compiles the provider and a qualified Character forwarding consumer.
+Interpreter tests preserve ASCII, combining marks, ZWJ emoji and flags; native ARM64
+executes the combining-mark consumer. Authored storage/boxing executes in both engines.
+The six existing Character profile cases pass before and after the change; the driver
+regression covers the new compiler mapping. Other primitive/enum stack mappings, generic/nested
+operands and source-core TaskRunWork<T> remain open. A richer bootstrap-source boxing
+consumer reaches an unregistered bootstrap Object dependency; record that separately
+rather than claiming it is covered by forwarding.
+
+See neoCLR `docs/validation/cli-imported-grapheme-20261121/README.md`.
+
+
+## Selected external Object boxing (2026-11-21)
+
+Follow-up corrects the previous imported Character record: omission of a runtime Object
+owner is an intentional configuration rejection, not a missing implicit bootstrap mapping.
+The actual persistence gaps were a cast rejection and insertion of the bootstrap Object
+scope even when an external root had been explicitly selected. Extended signatures,
+castclass/isinst and value boxing now reuse one TypeRef to that selected root. Standard
+CLI opcodes and OBJECT signatures remain; no #Nex extension is added. Unlike ordinary
+.NET's fixed core root, neoCLR retains its existing explicit host-selected root contract.
+This ports existing semantics; it does not broaden arbitrary external class casts.
+
+Raven's native emitter now recognizes a fieldless abstract System.ValueType directly
+extending Object in the explicitly selected native Object provider, even when ValueType
+has no bootstrap SpecialType classification. It checks provider identity, canonical name,
+shape and exact Object ancestry. Runtime validation still requires Object and ValueType
+in the same foundation assembly. Ordinary .NET emission is unchanged.
+
+The sample uses the existing --object-library and primitive ownership manifest with a
+private CLI bootstrap. The manifest points to the C# provider authoring fixture; it is
+consumer configuration, not a Raven provider build recipe. BoxingCore is a bounded
+Object/ValueType/Character provider, not a complete core library. The driver rejects
+missing root selection before publishing output and compiles the positive case. Both
+engines execute authored and Raven boxing round-trips. Wrong runtime root selection
+rejects. The bootstrap remains temporary semantic transport; native-core/full-class-library
+qualification and eventual default-format cleanup remain outstanding.
+
+See neoCLR `docs/validation/cli-selected-object-boxing-20261121/README.md`.
+
+
+## Nominal literal Field/Constant persistence (2026-11-21)
+
+Extended CLI now retains existing Int32/Single/Double nominal constants as static literal
+Field rows with typed Constant blobs. Both readers preserve value type and exact bits,
+including NaNs and signed zero, without adding storage or a type initializer. Imported
+Raven constants use the existing semantic/constant-emission API and normal inline literal
+instructions. No compiler source, Runtime Contract configuration or language semantics
+change. Mutable static fields and other constant types remain outside this slice.
+
+C# authoring checks readback and ordinary .NET raw-constant reflection; separate fixtures
+use the host CLR core identity or the explicit neoCLR CLI bootstrap identity. Mixing these
+identities was rejected by Raven's catalog, so the validated consumer uses the matching
+bootstrap fixture. Raven imports the constants and compares NaNs/infinities in both
+engines. Exact NaN payload/negative-zero metadata checks are independent of that consumer.
+
+The fresh unmodified 263-source System.Runtime build initially rejected Single.NaN and
+now reaches System.ReadOnlySlice`1 declaration admission. Earlier TaskRunWork<T> records
+remain historical evidence, not a guarantee of today's first diagnostic. A consumer with
+floating division/addition also exposed the nominal body's Int32-only arithmetic admission;
+that is recorded for the next slice. Final literal tests use comparisons, not those
+unsupported arithmetic flows. No full-core/default-format completion is claimed.
+
+See neoCLR `docs/validation/cli-literal-fields-20261121/README.md`.
+
+## Floating CLI arithmetic (development, 2026-11-21)
+
+Extended CLI nominal bodies now admit add/sub/mul/div/rem/neg on the existing CLI F
+stack category. Single and Double loads share that category, with Single rounding at
+storage/return boundaries. Mixed integer/floating arithmetic and floating bitwise/shift
+operands reject. Native floating remainder uses platform fmod/fmodf; host linking must
+resolve those symbols. Raven source and Runtime Contract configuration are unchanged.
+No new metadata record or compiler emission case is introduced. Broader generic and
+full-class-library qualification remains open.
+
+Validated against neoCLR's `samples/metadata-forwarding/floating-arithmetic/Consumer.rvn`
+and `docs/validation/cli-floating-arithmetic-20261121/README.md` with Raven compiler
+5cadb9164. This is a runtime loader/backend admission fix; ordinary .NET emission and
+Raven semantics are unchanged. The existing explicit extended-CLI selector remains
+temporary until full-core and consumer qualification complete.
+
+## Formal generic declarations (development, 2026-11-21)
+
+`WriteExtendedCliAssembly` and its reader now support unconstrained invariant top-level
+classes/structs with standard GenericParam rows and VAR (0x13) field, method and local
+signatures. The existing `TypeDefinition.GenericArity`/`GenericParameterNames`, field
+`TryGetSignature` and method `TryGetSignature` expose these declarations. Snapshots
+preserve physical names and parameter tokens; runtime owner substitution retains
+existing nominal identity and Object/ValueType ancestry. Different arities of the same
+name stay distinct, including during native specialization. Malformed owner/order/flags,
+arity or parameter scopes reject. No new #Nex encoding or source semantics are added.
+
+A Raven library's generic identity methods execute on closed Int32 and structural-tuple
+owners in both engines using runtime test hosts. Imported return contracts are checked
+after owner substitution, with assembly identity and signature validation retained.
+Raven-generated constructed references still need GENERICINST/TypeSpec-owned member
+support. Default generic field initialization (initobj), method generics, constraints,
+variance, nested generic ownership, generic properties/interfaces and memory views
+remain gaps. The explicit extended selector remains temporary; full core is not qualified.
+Runtime Contract configuration and ordinary .NET emission are unchanged.
+
+Validation uses Raven compiler source 5cadb9164 with the updated neoCLR metadata DLL,
+`samples/metadata-forwarding/generic-declarations/Library.rvn` (under neoCLR), and
+`docs/validation/cli-generic-declarations-20261121/README.md`. Runtime test hosts supply
+the closed owner; this does not yet qualify Raven-generated constructed call-site emission.
+
+## Generic initialization in extended CLI (2026-11-21, development)
+
+The metadata writer now preserves Raven's existing `default(T)` emission as standard
+`initobj` (FE 15) with a TypeSpec containing VAR (13 plus the type parameter ordinal).
+Both readers preserve the signature and original image. Instruction validation remains
+runtime-owned: the loader checks the type parameter against the method's declaring
+type, the managed pointer's exact storage type, and definite assignment. A fresh local
+may be initialized through an adjacent `ldloca`/`initobj` pair; branches into its second
+instruction reject. General uninitialized managed-pointer provenance remains a gap.
+
+The existing runtime initialization instruction supplies zero/default values after
+owner substitution, including structural tuples and null references. No new runtime
+instruction, Raven syntax, target mapping or Runtime Contract configuration is needed.
+This uses ECMA-335 III `initobj` and II.23.2 VAR/TypeSpec encoding; no #Nex record is added.
+The .NET target is unchanged. Direct nominal/primitive initobj operands, GENERICINST,
+method-generic operands and general open structural TypeSpecs remain unported. The
+writer still rejects unsupported operands explicitly. Full-core qualification and
+making extended CLI the default remain pending.
+
+Raven sample: `samples/metadata-forwarding/generic-initialization/Library.rvn` in neoCLR.
+Both class and struct generic reset methods execute with Int32, tuple and String type
+arguments in both engines using runtime-authored closed call sites. These are not yet
+Raven-generated constructed-call-site tests. The authored image also runs on .NET for
+Int32/String default behavior; malformed VAR scope rejects in the runtime loader.
+
+The generic-field probe now advances beyond initialization to the constructed field
+operand check (`extended CLI field operation requires a local instance field`).
+That member-encoding gap remains separate from the qualified default(T) fixture.
+
+## Constructed generic fields (development, 2026-11-21)
+
+Extended CLI now preserves local constructed nominal signatures with standard
+GENERICINST (15, CLASS/VALUETYPE, TypeDefOrRef, count, arguments). A field reference
+uses a standard MemberRef with a TypeSpec parent and FIELD (06) signature expressed
+in the definition's formal type parameters. This matches ECMA-335 II.22.25 and II.23.2;
+no #Nex record is added. Runtime lowering substitutes the constructed owner's arguments
+and reuses existing typed field read, write and address operations. Object/ValueType
+ancestry, structural tuple values and Raven semantics remain unchanged.
+
+Both metadata readers validate local definition identity, category, arity and the
+field's declaration/signature. The runtime additionally checks owner parameter scope
+at instruction use, exact receivers, pointer requirements and field-versus-method token
+use. The C# snapshot retains TypeSpec and MemberRef tokens/blobs, preserving exact PE
+bytes. `MemberReference.GetSignature()` exposes the original FIELD blob;
+`ResolveMethod()` intentionally does not resolve field references. No new public API
+is needed for `GenericTypeInstance` or `ConstructedFieldReference` authoring.
+
+`InitializeObject` authoring now accepts exact managed field references as well as
+locals, retaining local/output definite-assignment tracking and rejecting mismatched
+storage types. This removes an authoring restriction; both engines already support
+the operation. The ordinary .NET writer benefits from the same validation correction.
+Unmanaged pointers remain outside this authoring contract.
+
+The Raven sample in neoCLR, `samples/metadata-forwarding/generic-fields/Library.rvn`,
+contains generic class/struct constructors, getters, replacements, defaults and a
+concrete Identity<int> field reader. Runtime hosts execute the actual extended images
+with Int32 and structural-tuple arguments in both engines. Authored field-address
+initialization also runs on both engines and .NET. No Raven compiler source, Runtime
+Contract configuration or target-mapping changes are required.
+
+Imported generic definitions/fields, constructed method/constructor MemberRefs,
+method generics, constraints, generic inheritance/interfaces and memory views remain
+unqualified. A fresh Raven constructed-call probe reaches the explicit `new.constructed`
+writer rejection. This slice does not qualify complete Raven-generated
+constructed call sites or full core; the extended selector remains temporary.
+
+Nested constructed field storage (a field whose declared type is itself GENERICINST)
+remains unqualified; this slice covers scalar/formal fields on constructed owners.
+
+## Constructed generic calls (development, 2026-11-21)
+
+Extended CLI now emits standard newobj/call/callvirt with TypeSpec-owned MemberRefs
+for nongeneric methods and constructors on local constructed generic classes/structs.
+Member signatures retain formal owner VARs. Both readers match the local declaration
+before substituting the TypeSpec's arguments; runtime admission checks the caller's
+VAR scope and opcode/receiver contract. The runtime reference keeps the exact method
+definition identity, so overloads such as Pick(T) and Pick(int) remain distinct when
+T is Int32. This follows ECMA-335 II.22.25 and II.23.2 without a #Nex extension.
+
+Raven's existing constructed-call operations now map directly to those CLI opcodes.
+The sample `samples/metadata-forwarding/generic-calls/Consumer.rvn` in neoCLR constructs
+classes/structs, calls static and virtual methods, forwards through an open generic
+owner, and round-trips a structural tuple through a constructed class. The call sites
+inside that code are emitted by Raven; the runtime test host only supplies/projects
+the tuple argument/result. Both engines execute those actual extended images.
+No Raven compiler source, Runtime Contract configuration or source semantics change.
+
+The overload case exposed a native specialization gap. Distinct direct static methods
+that collapse to the same closed signature now receive distinct private native names;
+exact definition references follow the rename, and source identities remain in the
+specialization report. The ordinary verifier's declaration uniqueness rule is retained.
+Virtual/interface/constructor overload collisions are not newly qualified here.
+
+The authored extended image also executes on .NET, including overload selection and
+null callvirt behavior. neoCLR retains its existing terminal NullReference fault;
+this does not introduce exceptions. Raven's nullable-reference check rejects the
+source-level null-call example, so that runtime control is authored directly in IL.
+Malformed member signatures, caller scope and constructor targets reject.
+
+The snapshot preserves original TypeSpec/MemberRef blobs and exact image bytes.
+`ConstructedMethodReference`, `NewObject`, `Call` and `CallVirtual` use their existing
+contracts; `MemberReference.ResolveMethod` still excludes constructed snapshot parents.
+Imported generic owners/members, method-generic MethodSpec, generic inheritance,
+constraints, nested constructed field storage and memory views remain unqualified.
+Full-core completion and changing the default format remain pending.
+
+A bare MethodDef operand cannot supply a generic owner's instantiation: the CLR control
+rejects it with InvalidProgramException, and runtime admission now rejects it explicitly.
+Nongeneric MethodDef operands retain their exact definition identity. Generic calls use
+TypeSpec-owned MemberRefs even when forwarding inside the same generic owner.
+
+## Nominal default initialization (development, 2026-11-21)
+
+Extended CLI persists `InitializeObject`/`LoadDefault` for local nominal types using
+standard `initobj` with TypeDef tokens. Imported nominal operands use TypeRef tokens;
+type parameters and structural/constructed operands retain TypeSpecs. Runtime admission
+requires an exact managed-reference element type and rejects nil/module tokens, wrong
+operand families, mismatched locals and uninstantiated generic definitions. Fresh local
+address-taking still requires the checked adjacent address/initialization pair.
+No runtime opcode or Raven language semantics change. Object/ValueType ancestry remains.
+
+The retained Raven sample uses `default(Cell)` for fresh and previously nonzero struct
+locals. Authored controls also reset live local class and Object references to null.
+All six entries run in interpreter and native ARM64, and the authored image agrees with
+.NET. Core Object operands reuse the existing scoped TypeRef rather than creating a
+second row inconsistent with short-form OBJECT signatures. Snapshot round-trips preserve
+exact image bytes. Evidence is in neoCLR `docs/validation/cli-nominal-initialization-20261121/`.
+The source is `samples/metadata-forwarding/nominal-initialization/Consumer.rvn`.
+Compiler source remains 5cadb9164 with the updated metadata DLL; Runtime Contract
+configuration and target ownership are unchanged. No compiler code change is needed.
+
+Imported value operands retain the existing resolved ordinary-struct/Character storage
+admission; imported enum/other primitive storage remains a gap. This slice qualifies
+TypeRef initialization with core Object, not a new imported-storage matrix. Unbound
+primitive signature operands without a nominal token remain unsupported. `ldtoken`
+operand admission is unchanged. Imported generics, MethodSpec, memory views and full
+class-library qualification remain open; the extended format is not yet the default.
+
+## Memory-view declaration persistence (development, 2026-11-21)
+
+Extended CLI now retains the existing opaque memory-view marker in required #Nex
+feature 0x200 records, keyed by ordinary TypeDef tokens. Canonical one-parameter
+fieldless System Slice/ReadOnlySlice/Memory/ReadOnlyMemory declarations retain
+GenericParam rows and ValueType ancestry. Generic property/index signatures now
+validate against their owner's VAR scope, with standard Property/MethodSemantics
+rows and constructed calls. Runtime representation and borrowing rules do not change.
+
+Raven source remains 5cadb9164; no compiler source, Runtime Contract configuration
+or ordinary .NET emission change is needed. The existing source-core emitter's
+SetMemoryView contract now persists. A full 263-source class-library build advances
+past ReadOnlySlice<T> and stops at the function-valued FunctionEqualityComparer<T>.equal
+field. Complete core/view-body/import qualification and the default-format change
+remain pending. Generic imports, MethodSpec, readonly/function-valued field storage
+and broader native memory-view element types remain gaps.
+
+The retained Raven GenericProperties.rvn sample runs getter, indexer and static
+property consumers in both engines. Four authored byte-view entries also execute in
+both engines; interpreter checks confirm opaque persistent defaults and borrowed-field
+rejection. This does not establish Raven memory-view consumer qualification: source-core
+and imported generic prerequisites are still incomplete. A minimal source-core probe
+lacks required primitive/unit declarations and is not retained as a passing sample.
+Native Int32-view rejection is preserved; native storage remains byte-view-only.
+See neoCLR docs/validation/cli-memory-view-declarations-20261121 for full evidence and
+its docs/design/extended-cli-v1.md for encoding, .NET comparison and limitations.
+
+## Callable field persistence (development, 2026-11-21)
+
+Extended CLI now admits existing structural callable expressions in instance fields,
+including declaring-type VARs. Standard Field/MemberRef tokens and field/callvirt IL
+remain authoritative. Function TypeSpecs/Invoke MemberRefs preserve owner placeholders;
+use-site validation checks the actual caller scope before execution. No new #Nex bit,
+Raven syntax, compiler source or Runtime Contract configuration is needed.
+
+Raven source 5cadb9164 with the updated metadata DLL compiles the retained
+samples/metadata-forwarding/callable-fields/Consumer.rvn. Its generic callback box
+initializes, replaces, returns and invokes stored static callbacks in both engines.
+Authored generic class/struct controls also pass both engines and agree with the same
+graph's ordinary .NET output. Invalid field scope/convention and out-of-scope Invoke
+operands reject. Callable initialization/lifetime rules are unchanged.
+
+The unchanged 263-source full-core project advances past the comparer callback fields
+to System.Time.Instant.StoredTicks (Int64 field storage). Full class-library admission,
+view bodies/imports, MethodSpec and default-format qualification remain pending.
+Readonly fields, captured/instance binding and generic method binding remain gaps.
+See neoCLR docs/validation/cli-callable-fields-20261121 and docs/design/extended-cli-v1.md.
+
+## Wide integer persistence — 2026-11-21
+
+Extended CLI now retains Int64/UInt64 signatures (ELEMENT_TYPE_I8/U8, 0x0a/0x0b),
+instance fields, locals, arguments and results. Both use the CLI I8 evaluation category;
+unsigned typed storage retains the full bits. Standard ldc.i8, conv.i8/u8, integer
+conversions from I4/I8, arithmetic, bitwise operations, comparisons and branches map
+to existing runtime operations. Shift counts remain I4 while the shifted value may
+be I4 or I8. div.un/rem.un/shr.un are admitted for both widths. Mixed-width binary
+operands and noninteger shift counts reject. Switch remains I4.
+
+Existing required #Nex 0x100 primitive bindings add kinds 10/11 for System.Int64/UInt64;
+Object/ValueType ancestry and Runtime representation are unchanged. No new feature
+bit, instruction or source semantic is introduced. Older bounded readers may reject
+these previously unsupported kinds. Native-sized integers, float/integer conversions,
+wide Constant-table fields, imported generic owners and full-core execution remain gaps.
+
+Raven's six wide-value entries and three authored .NET controls pass interpreter and
+native ARM64. The exact authored PE also executes on .NET. Runtime Contract settings
+are unchanged; compiler source remains 5cadb9164 on unified main, with the refreshed
+metadata writer DLL. Full core (all 263 sources) now stops at
+System.Collections.HashSet<T>.comparer field storage, after passing Instant.StoredTicks.
+See neoCLR docs/validation/cli-wide-integers-20261121 for validation and reproduction.
+
+## Constructed generic instance-field storage — 2026-11-21
+
+Extended CLI field signatures now admit existing local GENERICINST expressions,
+including nested constructed types and owner-scoped VAR arguments. They use ordinary
+FIELD/GENERICINST/CLASS/VALUETYPE encodings and existing field instructions/MemberRefs.
+The writer and runtime field whitelists now match the already-supported signature
+parser and C# reader facade. No new #Nex feature, runtime layout, instruction or Raven
+semantic is introduced. Definition ownership, generic arity, class/value category and
+VAR scope remain checked; malformed signatures reject in both readers.
+
+Raven class and struct storage, replacement and nested Box<T> consumers execute in
+both engines. An authored constructed-field program also runs directly from the same
+PE on .NET; exact snapshot and ReferencedGenericInstance inspection preserve the
+formal argument. This follows ECMA-335 constructed field signatures, reusing the
+existing generic declaration/call research and implementation.
+
+The fresh all-263-source core attempt advances past HashSet<T>.comparer and now stops
+at readonly System.Range.start (field flags 0x21). This proves writer progress only;
+complete core execution, readonly storage, imported generic definitions and the
+format-default switch remain open. Raven compiler source remains 5cadb9164 on unified
+main with a refreshed metadata writer DLL; Runtime Contract configuration is unchanged.
+Validation: neoCLR docs/validation/cli-constructed-storage-20261121.
+
+## Readonly instance-field persistence — 2026-11-21
+
+Extended CLI now accepts the ordinary FieldAttributes.InitOnly bit (0x20) alongside
+existing instance access flags. The C# facade retains Attributes and exact snapshots;
+the runtime retains the bit in field_readonly provenance. No extension bit, instruction,
+layout or language semantic changes. Other unsupported field flags still reject.
+
+Existing runtime verification permits initialization by the declaring constructor,
+rejects later direct stores, and propagates readonly managed addresses. Existing
+associated init-accessor privileges remain unchanged; this slice does not add init
+accessor metadata or static-field support. The .NET comparison uses valid constructor
+initialization and reflection IsInitOnly on the exact emitted PE. Rejection of invalid
+stores is a neoCLR verification check, not a claim that .NET JIT execution verifies
+arbitrary invalid IL. These are the existing ECMA initonly mechanics and neoCLR access
+rules, now retained by extended persistence.
+
+Raven generic class, struct and readonly contained-struct reads return 42 in both
+engines. An authored readonly constructor program also returns 42 on .NET. A patched
+post-construction store is rejected by the runtime verifier; the C# snapshot reader
+preserves its body without claiming executable validation. Existing readonly-address
+regressions pass. Runtime Contract configuration and Raven compiler source (5cadb9164
+on unified main) are unchanged; the compiler uses the refreshed metadata DLL.
+
+Full core includes all 263 sources and now passes System.Range.start/end before
+stopping at the System.Collections.KeyValuePair<K,V> record-struct declaration profile.
+Full-library/default-format qualification remains open. Evidence: neoCLR
+docs/validation/cli-readonly-fields-20261121.
+
+## Full-core gate clarification — 2026-11-21
+
+Targeted inspection identifies KeyValuePair<K,V>'s init-only property setters as the
+unsupported contract; its nominal record-struct flags/overrides are already admitted.
+The writer now reports specific unsupported property/generic/closed-hierarchy
+contracts. No new encoding or runtime behavior is admitted by this diagnostic change.
+Independent same-input full-core attempts also reach ContextError<E> constraints and
+HashSet<T>.buckets array storage. First-error order varies: earlier reports are observed
+run outcomes, not proof of an exhaustive ordering or completion of previous gaps.
+The next planned slice is ordinary CLI IsExternalInit required return modifiers and
+existing property/init-accessor semantics. Both-reader/Raven execution validation
+remains required. Compiler source and Runtime Contracts are unchanged. Evidence:
+neoCLR docs/validation/cli-core-gate-audit-20261121.
+
+## Init-only setter return modifiers — 2026-11-21
+
+Extended CLI now persists an initialization-only setter as an ordinary instance
+method whose Void return has required modifier 0x1f referencing an AssemblyRef-scoped
+System.Runtime.CompilerServices.IsExternalInit TypeRef. Property/MethodSemantics
+remain authoritative. No #Nex flag or new instruction is used. This follows the
+existing ordinary CLI writer's .NET IsExternalInit encoding; it is not a custom
+attribute or an object-initialization runtime barrier.
+
+Both readers require a recognized required marker on an instance Void setter associated
+with a property. Optional, unknown and non-Void modifiers reject. Constructed setter
+MemberRefs retain the same modifier as their declaration; omission/mismatch rejects.
+The public snapshot exposes PropertyDefinition.IsInitOnly and retains exact bytes.
+Runtime Property.init_only preserves the existing associated-accessor privilege to
+write declaring readonly fields. Call sites remain ordinary calls; Raven's existing
+source assignment rules are unchanged. General custom modifiers, locally defined
+marker types, imported init setters and static/init-accessor extensions remain outside
+this bounded profile.
+
+A Raven generic class and struct with explicit init-accessor bodies compile and execute
+reads in both engines. An authored generic constructor invokes its init setter through
+an open constructed MemberRef, initializes readonly backing storage, and returns 42
+in both engines and .NET from the exact same PE. Four malformed modifier controls
+reject in both readers. The tiny Raven constructor-to-init-property assignment probe
+was rejected by the current compiler (RAV0200); this slice preserves that behavior and
+does not claim Raven constructor assignment or full record qualification.
+
+The fresh all-263-source full-core attempt reports System.IO.StreamWriter.buffer array
+field storage. As established by the gate audit, first-error ordering does not prove
+that all other declarations pass. Generic constraints, array storage, complete core
+and the format-default change remain open. Compiler source is 5cadb9164 on unified
+main with a refreshed metadata DLL; Runtime Contracts are unchanged. Evidence:
+neoCLR docs/validation/cli-init-setters-20261121.
+
+## Vector-array fields and executable operations — 2026-11-21
+
+Extended CLI now admits SZARRAY (0x1d) instance fields, including owner-scoped element
+parameters and jagged arrays. Mutable/InitOnly flags retain existing field semantics;
+readonly fields do not freeze the referenced array's contents. Existing nominal
+Array<T> views and structural runtime arrays are unchanged.
+
+The writer emits standard newarr (0x8d), typed ldelem (0xa3) and typed stelem (0xa4).
+Element operands use existing nominal/constructed/VAR tokens or ordinary scalar
+TypeSpecs; both readers now admit the already-supported scalar signature encodings
+as TypeSpecs. Runtime admission validates element tokens even in unreachable code,
+requires I4 lengths/indices, and preserves existing element-storage checks and I4/I8/F
+stack normalization. Literal-null array operands use the existing typed null lowering.
+These operations map to existing runtime instructions; no execution-engine semantics,
+new opcode or #Nex bit is added. Older bounded readers may reject scalar TypeSpecs.
+
+Raven generic class fields, readonly struct fields, replacement, generic element
+loads, jagged arrays and shared array contents execute in both engines. An authored
+program's exact PE also executes on .NET, with matching zero initialization and
+out-of-range/null behavior (terminal neoCLR faults rather than exceptions). Malformed
+Void element storage and nil element tokens reject; the decoder checks token lengths.
+
+This does not qualify every array instruction: ldlen/native-sized counts, ldelema,
+specialized ldelem/stelem forms and open array TypeSpecs containing VAR remain gaps.
+General array covariance and additional element categories are not redefined or newly
+qualified. Compiler source and Runtime Contracts remain unchanged (source 5cadb9164
+on unified main with refreshed metadata DLL). Full core includes all 263 sources;
+this attempt reports System.String declaration admission. First-error ordering does
+not prove other gates are closed. Constraints and full-library/default-format gates
+remain open. Evidence: neoCLR docs/validation/cli-array-fields-20261121.
+
+## Argument stores and intrinsic String constructors — 2026-11-21
+
+Extended CLI now persists standard starg (0xfe0b), and decodes both starg and starg.s
+(0x10). The operand is a zero-based argument slot including an instance receiver.
+Admission validates index bounds, applies existing CLI stack/storage conversions, and
+lowers to the existing StoreArg instruction. Invalid indices reject even in unreachable
+code; truncated operands reject in the decoder. Existing managed-reference and
+constructor receiver restrictions remain runtime-verifier responsibilities.
+
+Explicit executable String bindings may now declare ordinary instance constructors.
+Other primitive constructors, primitive-reference constructors and type initializers
+remain unsupported. String retains Object ancestry, intrinsic text storage and its
+existing receiver-slot initialization contract: Raven's m_value assignment emits
+starg 0 plus removal of the old receiver. The direct fieldless Object base-constructor
+call is admitted under the existing intrinsic String rule. No record field is added,
+no Object/ValueType classification changes, and no runtime engine implementation changes.
+
+This is a deliberate existing neoCLR representation: its UTF-8 String constructor
+updates the runtime receiver slot, and native codegen projects the verified body to a
+private factory. Ordinary CLI starg semantics are compared with .NET on a separate
+exact-PE argument-store control. We do not claim that a custom fieldless CLR class
+named System.String has this intrinsic constructor behavior. Chained String constructors
+remain outside the existing native factory projection and are not newly qualified.
+
+The Raven bootstrap sample compiles with explicit String ownership, executes StringMain
+in both engines, and preserves decomposed Unicode/emoji in interpreter Roundtrip checks.
+Authored String metadata round-trips exactly; ordinary long/short starg controls execute
+in both engines. All 79 nominal tests, 203 C# metadata groups and decoder/API checks pass.
+Compiler source remains 5cadb9164 on unified main; Runtime Contract semantics are unchanged.
+The full 263-source attempt now reports System.Runtime.Value declaration admission;
+first-error ordering does not establish completion of other gates. Constraints,
+remaining bodies/imports and full-library/default-format qualification remain open.
+Evidence: neoCLR docs/validation/cli-string-construction-20261121.
+
+## Runtime Value storage binding — 2026-11-21
+
+Required #Nex feature 0x100 now admits storage kind 0x81 for the fieldless,
+nongeneric System.Runtime.Value declaration. Existing flags distinguish executable
+owners (0) from memberless references (1); reserved bits, mismatched canonical names
+and constructors reject. The maximum binding count is fourteen. Older readers reject
+the unknown kind. Value retains its ValueType/Object ancestry and runtime erased
+storage; this is not a new CLI primitive or an Object conversion.
+
+Signatures use ordinary VALUETYPE TypeDef tokens through the attached nominal type.
+SetNativePrimitive(PrimitiveType.Value) marks storage; PrimitiveType.Value is not an
+implicit SignatureType. Existing default initialization, parameters, returns and
+instance fields retain carrier storage. Both readers preserve the binding and the
+public immutable snapshot round-trips exactly. Native projection now retains
+System.Runtime ownership for Value methods rather than incorrectly moving them to
+System. Runtime carrier semantics and Raven emission are unchanged.
+
+Raven's explicit bootstrap ownership sample executes defaults and field round-trips
+in both engines. Interpreter tests additionally pass nonempty host-created carriers
+through Echo and reject bare unwrapped values. The ordinary CLR control validates
+nominal struct default flow only, not neoCLR's erased carrier representation.
+Extended packing/unpacking opcodes, generic Value APIs and imported ownership are
+not qualified by this slice. The full 263-source core attempt reports System.IntPtr
+admission first; ordering does not prove other constraints or declarations pass.
+Compiler source remains Raven main 5cadb9164 with the refreshed metadata library;
+Runtime Contract settings are unchanged. This replaces persistence admission only,
+not the temporary bootstrap ownership contract. Full-core/default-format gates stay
+open. Evidence: neoCLR docs/validation/cli-value-binding-20261121.
+
+## Native integers in extended CLI — 2026-11-21
+
+Native-integer signatures use standard ELEMENT_TYPE_I (0x18) and ELEMENT_TYPE_U
+(0x19), including fields and scalar TypeSpecs. Existing #Nex required feature 0x100
+uses the same storage-kind values for explicit System.IntPtr/System.UIntPtr bindings;
+the maximum binding count is now sixteen. Canonical names, fieldless declarations,
+ValueType ancestry and owner/reference rules remain unchanged. Unknown binding kinds
+reject in older readers. No new public type or primitive opcode is invented.
+
+Standard conv.i (0xd3) and conv.u (0xe0) accept admitted I4/I8/native integer inputs.
+UIntPtr loads normalize to the common CLI native-integer stack category; consumers
+restore unsigned storage at fields, locals, arguments and returns. Opcode signedness
+governs widening, comparisons, division and right shift. Same-category native arithmetic,
+bitwise operations, comparisons, integer branches and I4-count shifts now pass the existing runtime
+operations. Host authoring and native backend admission gaps for these operations are
+closed; native backend instructions already implement target-width integer operations.
+
+This follows ECMA-335 II.23.2 signatures and III.3.27 conversion semantics:
+[ECMA-335 sixth edition](https://www.ecma-international.org/wp-content/uploads/ECMA-335_6th_edition_june_2012.pdf).
+Native-width storage is distinct from a typed unmanaged pointer. The author is
+considering Ptr<T> for address-facing APIs; this persistence work preserves current
+IntPtr/UIntPtr semantics and does not decide that API migration.
+
+Raven source main 5cadb9164 emits the tested native field/conversion flows without
+compiler changes or Runtime Contract changes. Direct native-integer arithmetic syntax
+is not accepted by the current Raven frontend, so arithmetic is tested through authored
+CLI controls instead of inventing language behavior. Twenty authored probes agree
+with .NET; three Raven entry points execute in both neoCLR engines. Interpreter Echo
+also preserves UIntPtr zero, 42 and usize::MAX through struct storage and return.
+Validation is on 64-bit macOS ARM64, not a 32-bit qualification. Mixed I8/native operands
+reject. The scalar-signature rejection test now uses an incomplete pointer signature,
+not an admitted integer type whose method body would fail for a different reason.
+
+Mixed I4/native arithmetic, native shift counts, floating/native conversions, unmanaged
+pointer signatures and broader full-core imports/bodies remain gaps. The 263-source
+final full-core attempt reports System.Console.inputReader storage admission first;
+an earlier attempt reported generic .Ok`1 admission. Diagnostic ordering does not
+prove that other declarations or constraints pass. The extended format is
+still opt-in. Evidence: neoCLR docs/validation/cli-native-integers-20261121.
+
+## Static storage and type initializers — 2026-11-21
+
+Ordinary FieldDef Static (0x10) and InitOnly (0x20) flags now persist stored static
+fields, independently from instance fields and literals. Standard ldsfld (0x7e) and
+stsfld (0x80) use FieldDef or existing local constructed-owner MemberRef operands.
+Both readers preserve flags; runtime admission checks opcode/static-category agreement,
+including unreachable instructions. Static indices are independent of instance layout.
+Inherited instance offsets exclude static and literal rows. Original FieldDef tokens
+remain in metadata order; instance access/readonly arrays retain their existing scope.
+
+The ordinary private static parameterless void .cctor (SpecialName/RTSpecialName,
+optional HideBySig) is admitted on supported nominal owners. The TypeDef BeforeFieldInit
+flag retains its existing meaning. Native engines already implement initialization;
+this slice does not change timing, lifetime, synchronization, reentrancy or failure
+semantics. See neoCLR docs/design/readonly-fields.md for the existing .NET comparison and runtime contract.
+Only the exact owning initializer may write readonly static storage; ordinary calls
+must not invoke initializers directly. Existing verifier rules remain authoritative.
+Intrinsic primitive/enum owners still cannot acquire initializers or record storage.
+
+Raven main source 5cadb9164 emits the tested fields, explicit initializer and generic
+static accesses unchanged. No Runtime Contract or source semantic changes. Both engines
+execute State.Read twice with one initialization and separate Cache<int>/Cache<string>
+storage. The interpreter invokes each entry twice to check existing invocation lifetime.
+The synthetic core fixture now provides canonical Int32/String identities required for
+closed static keys; it is not a new relaxation of runtime identity checking.
+Authored controls agree with .NET on initialization and derived instance layout despite
+base static fields. Malformed field opcodes, public initializers and unauthorized readonly stores reject.
+
+Static field addresses (ldsflda), imported static fields, structural storage beyond
+already admitted field kinds and broader generic/core bodies remain unqualified. The
+full 263-source core attempt now reports System.Void declaration admission first;
+first-error order does not establish that all other declarations pass. The extended
+format remains opt-in. Evidence: neoCLR docs/validation/cli-static-storage-20261121.
+
+### Unit storage and consumed calls (2026-11-21)
+
+The explicit `unit` Runtime Contract selects the inhabited unit representation.
+Ordinary Raven unit methods retain no-result signatures. The shared portable lowerer
+now materializes the selected nominal default after a no-result unit call when used
+as a value (for example `let value = Echo(())` or a nested argument). Statement/discard
+calls retain their ABI. Binding and source semantics are unchanged.
+
+The paired neoCLR metadata change persists canonical System.Void through a required
+#Nex binding kind 0x82 and nominal VALUETYPE signatures. Raw CLI VOID remains no-result.
+The metadata library owns authoring and the runtime reader owns stack/storage mapping;
+this adds no instruction or execution-engine semantics. It ports existing native unit
+behavior. Both neoCLR engines run the source-owned unit sample; ordinary .NET regression
+coverage checks call side effects and void ABI. Full-core constraints, imports and
+broader body gaps remain unqualified. See neoCLR's
+`docs/validation/cli-unit-binding-20261121/README.md` for retained evidence.
+
+### Extended generic category constraints (2026-11-21)
+
+Existing Raven class/struct/new() constraints on supported invariant classes/structs
+now persist in the paired neoCLR metadata library using standard GenericParam flags
+4/8/16. Compiler source remains unified main 8b49fc998, with refreshed metadata DLL;
+Runtime Contracts and language semantics are unchanged. The C# facade retains constraint
+views and the Rust reader feeds existing runtime argument validation. Four Raven
+entrypoints and authored .NET controls execute; both neoCLR engines are covered.
+
+FunctionType's host enum value 32 is not an extended wire encoding: .NET uses that bit
+for AllowByRefLike. It rejects until an explicit encoding is implemented. Nominal bounds,
+generic interfaces, method constraints and imported generic owners remain gaps. Full core
+now reaches RuntimeMemberInfo closed-hierarchy admission; full qualification and format
+default changes remain pending. Evidence: neoCLR
+`docs/validation/cli-category-constraints-20261121/README.md`.
+
+### Extended closed hierarchy persistence (2026-11-21)
+
+The paired neoCLR metadata library now writes required #Nex 0x400 TypeDef markers
+for existing closed classes/interfaces. Standard Abstract/Sealed, Extends and
+InterfaceImpl retain their CLI meanings. The C# facade preserves closure/direct-child
+views; the Rust reader retains existing assembly-local runtime checks. Direct children
+remain local, open branches remain extensible, and source-file/permits policy stays in
+Raven. No instruction or new family rule is introduced.
+
+Compiler source is unchanged from unified main 8b49fc998; the tested bundle refreshes
+the metadata DLL and retains Runtime Contracts. Authored and Raven samples execute in
+both neoCLR engines. Shared linker checks reject external direct children and permit
+open branches. .NET controls verify ordinary inheritance, not enforcement of this
+neoCLR-specific extension. Full core now reports nested .Completed<T> generic declaration
+admission; full qualification and the format-default switch remain pending. Evidence:
+neoCLR `docs/validation/cli-closed-hierarchies-20261121/README.md`.
+
+### Extended nested generic persistence (2026-11-21)
+
+Existing explicit nested class/struct generic scopes now persist through standard
+NestedClass, GenericParam, VAR and GENERICINST encodings. No #Nex section or feature
+bit is added. Each nested definition declares its complete parameter scope; lexical
+ownership does not implicitly capture parameters. Enclosing arities remain in runtime
+qualified names, preserving distinct owners with the same name but different arity.
+Runtime ownership validation accepts exactly that arity-qualified form while retaining
+same-module/revision definition identity checks.
+
+Raven's existing nested generic value-type consumer is verified separately from host
+metadata authoring. Ordinary source nested classes inside generic owners are still
+rejected by Raven's SourceTypePlan in both native and extended formats; the retained
+reproducer documents a pre-existing compiler gap, not a newly supported language feature.
+No compiler source, Runtime Contract configuration or source semantics changed. Compiler
+source baseline: 8b49fc998 on unified main, with the updated metadata writer DLL.
+Validation and remaining full-core gate: docs/validation/cli-nested-generics-20261121/README.md
+in neoCLR. Imported generic owners and broader generic constraints remain separate gaps.
+
+### Extended pointer persistence (2026-11-21)
+
+Existing unmanaged pointer fields, parameters and returns now use standard CLI PTR
+(0x0f) followed by the target signature, including VOID and owner-scoped VAR. This
+follows ECMA-335 II.23.2.12/II.23.1.16, with no new #Nex section:
+https://www.ecma-international.org/wp-content/uploads/ECMA-335_6th_edition_june_2012.pdf
+
+Native specialization/selection retain supported pointers. Value profiling uses an
+exact pointee-tagged address lane, distinct from integers and excluded from GC roots.
+Existing native ABI target limits remain (Void/Byte/Int32 and admitted local named
+targets). General pointer operations, indirect access, nested-pointer execution and
+imports remain unqualified. No lifetime, ownership or Ptr<T>/IntPtr redesign is added.
+
+Authored generic pointer storage and forwarding pass the CLR control and both neoCLR
+engines. Raven's unsafe project reads a default struct pointer field and passes it to
+a function in both engines. Malformed targets and out-of-scope VAR reject. Compiler
+source remains Raven 8b49fc998 with refreshed metadata DLL; Runtime Contracts and
+source semantics are unchanged. AllowUnsafeBlocks enables existing unsafe syntax.
+Full-core now reaches RuntimeTypeHandle nominal admission; default switching stays
+blocked. Evidence: neoCLR docs/validation/cli-pointers-20261121/README.md.
+
+### RuntimeTypeHandle persistence (2026-11-21)
+
+Required primitive-binding feature 0x100 now recognizes kind 0x83 for canonical
+System.RuntimeTypeHandle. Its declaration remains an ordinary value TypeDef with
+ValueType ancestry; field/parameter/result signatures use VALUETYPE tokens. The
+binding preserves existing runtime handle storage, rather than treating an empty
+nominal declaration as a zero-size record. This is required to port the existing
+core contract, not a new introspection or metadata-annotation design.
+
+Like .NET, ldtoken produces a runtime type handle. neoCLR retains its existing loaded
+type descriptor identity; this is neither a native address nor an IntPtr replacement.
+This slice admits local handle signatures/storage and explicit Int32 token flows.
+Imported handle bindings, general token operands and default-handle behavior are not
+expanded. Unknown binding kinds continue to reject in older readers.
+
+Authored token/field/parameter/return flows and Raven typeof through an explicit
+Runtime TypeOf contract run in both engines. The sample owns RuntimeTypeHandle and
+Int32 with a bootstrap ownership manifest so token identity has a real declaration.
+Compiler source remains Raven 8b49fc998 with refreshed metadata DLL, unchanged source
+semantics and explicit ownership/typeOf configuration. CLR control checks image loading
+and nominal signatures, not execution using neoCLR's locally owned intrinsic handle.
+Full-core advances to System.ContextError<T> generic nominal constraints. Evidence:
+neoCLR docs/validation/cli-type-handle-20261121/README.md. Migration remains incomplete.
+
+### Extended nominal generic constraints (2026-11-21)
+
+Existing declaring-type class/interface bounds now persist through standard
+GenericParamConstraint (0x2c), indexed by GenericParam and a TypeDefOrRef-coded target.
+No #Nex bit or section is added. See ECMA-335 II.22.21:
+https://www.ecma-international.org/wp-content/uploads/ECMA-335_6th_edition_june_2012.pdf
+
+This ports the existing host contract: one local nongeneric nonstatic class or
+interface bound per type parameter. .NET supports richer combinations and constructed
+or imported targets; those remain gaps, not new permanent restrictions. Category flags
+are separate and remain unchanged. Readers reject invalid owners/targets, duplicates
+and conflicting value/class requirements, and materialize the existing TypeBound
+runtime contract. Runtime argument conformance remains enforced, not erased.
+
+Authored class/interface constraints execute on CLR and both neoCLR engines; unrelated
+arguments reject. Exact snapshots and public imported TypeConstraints retain the bounds.
+Raven's existing constrained static calls run in both engines. Compiler source remains
+8b49fc998 on unified main with the updated metadata DLL; Runtime Contracts and source
+semantics are unchanged. Full-core now reaches generic interface Sequence<T> admission.
+Evidence: neoCLR docs/validation/cli-nominal-constraints-20261121/README.md. Full-core,
+remaining generic/import/body gates and default switching remain incomplete.
+
+### Ordinary System namespace declarations (2026-11-21)
+
+A generic-interface audit exposed a prerequisite reader bug: ordinary declarations
+anywhere under System.* were rejected regardless of their actual type contract. The
+extended readers now allow ordinary nominal types in System and its child namespaces.
+This follows CLI namespace/name identity; a namespace prefix alone does not designate
+intrinsic storage. Explicit primitive, Object/ValueType and memory-view binding checks
+remain required for their exact canonical names. System.Runtime.Value and the legacy
+System.Value alias remain reserved. No new runtime type semantics or extension section.
+
+Authored class fields/constructors in System, System.Collections and System.Runtime,
+and Raven System.Collections.Probe, run in both engines. CLR controls execute ordinary
+class construction/field reads. Unbound intrinsic images still reject. Exact snapshots
+retain nominal namespace identity. Compiler source remains Raven 8b49fc998 with updated
+metadata DLL; source semantics and Runtime Contracts are unchanged. Evidence: neoCLR
+`docs/validation/cli-system-namespace-20261121/README.md`.
+
+Generic interface work remains open. Sequence<out T> : Collection<T> requires standard
+GenericParam variance bits and constructed InterfaceImpl TypeSpec targets, plus VAR
+method/property signatures and instantiated interface MemberRefs/dispatch. Merely
+removing the generic declaration guard would lose those contracts. The last full-core
+attempt still stops at Sequence<T>; this reader fix does not claim that gate is closed.
+
+### Local generic interfaces (2026-11-21)
+
+Existing interface variance and constructed inheritance now persist using standard
+GenericParam variance flags (0/1/2) and InterfaceImpl targets referencing GENERICINST
+TypeSpecs. Owner-scoped VAR arguments are retained, including inherited method slots.
+Constructed reference casts use ordinary castclass/isinst with TypeSpec operands.
+No new extension record, source semantics or Runtime Contract setting is introduced.
+
+Both readers reject reserved variance flags, bare generic InterfaceImpl targets and
+out-of-scope interface arguments. Runtime linking retains existing variance safety,
+reference-only conversions and dispatch rules. Persistence stack validation substitutes
+local inherited arguments before core linking; it does not replace runtime verification.
+Invariant declarations retain the existing empty runtime variance representation,
+including opaque memory views.
+
+Authored CLR controls and Raven exact/covariant/contravariant consumers return 42 in
+both neoCLR engines. The Raven compiler source baseline is main 8b49fc998 with only
+its metadata library refreshed. Imported generic owners and method generics remain
+unqualified. Full-core now stops at `Self requires an interface method owner`; full
+library qualification and default-format switching remain open.
+
+.NET comparison: ECMA-335 II.22.20 (GenericParam), II.22.23 (InterfaceImpl), II.23.2.14
+(TypeSpec), and II.9.5 (variance). This ports existing contracts into the standard
+encodings rather than introducing a new variance model. Evidence and reproduction:
+`docs/validation/cli-generic-interfaces-20261121/README.md` in neoCLR.
+
+### Self in constructed interface bases (2026-11-21)
+
+Existing `Related : Root<Self>` declarations now retain the owner-dependent argument
+inside standard GENERICINST TypeSpecs referenced by InterfaceImpl. The established
+Self signature tag 0x54 and feature 0x40 are reused; no new extension is introduced.
+Unlike CLI VAR, Self denotes the eventual implementing type, not an independently
+supplied generic argument. This is an existing neoCLR semantic difference from .NET;
+ordinary CLR tools cannot interpret this extended signature without neoCLR support.
+
+The writer and both readers now carry interface ownership into this context. Concrete
+interface-edge owners and executable MemberRef owners cannot contain open Self. Runtime
+body operands likewise reject such unbound signatures. The metadata author's inherited
+contract traversal resolves Self against the implementing class, fixing an adjacent
+conformance-check gap; class-base inheritance retains the base's resolved contracts.
+Persistence stack validation follows the same existing implementing-owner rule.
+
+An authored consumer dispatches Root<Box>.Copy on Box implementing Related; Raven
+emits the inheritance declaration and executes a concrete Copy call. Both execute in
+both engines. Raven currently rejects the implicit Box-to-Root<Box> source conversion
+with either legacy or extended output (RAV1504); that compiler gap remains open and
+must not be mistaken for a new semantic restriction. No compiler source change.
+
+Raven main source baseline remains 8b49fc998 with refreshed metadata DLL. Runtime
+Contract Self maps to the existing NeoCLR.CoreProbe compiler marker in the sample;
+there is no new setting. Full-core advances beyond Self inheritance but still fails
+at method metadata admission. The default output switch remains gated. Evidence:
+neoCLR `docs/validation/cli-self-interfaces-20261121/README.md`.
+
+### Bodyless runtime internal calls (2026-11-21)
+
+Existing global runtime services now persist with MethodDef.ImplFlags InternalCall
+(0x1000) and zero RVA, following ECMA-335 II.22.26 and II.23.1.11. Standard flags
+carry this contract; no #Nex extension or custom attribute encoding is added. The
+public SetInternalCall authoring API and runtime binding rules are unchanged.
+
+Both readers retain the flag, require static global bodyless declarations and reject
+unsupported flag combinations. The runtime skips IL lowering for these declarations
+and binds their exact existing service name/signature. Unknown service names still
+reject during runtime validation. This does not authorize P/Invoke, arbitrary native
+symbol lookup or new runtime services. CLR understands the metadata shape but cannot
+execute neoCLR's service registry; the control inspects standard metadata only.
+
+Authored and Raven MathAbs consumers compare the floating result and return 42 in
+the interpreter. Their WriteLine entry executes in both engines, using the native
+backend's existing explicit --bind-console-write-line option. Native MathAbs binding
+is currently absent and remains a separate backend qualification gap. Raven uses the existing host-core bootstrap to resolve MethodImplAttribute
+in this focused sample; full-core uses its own class-library declaration. Compiler
+source baseline remains main 8b49fc998 with the metadata DLL refreshed. There are no
+Runtime Contract or source-language changes. Broader runtime-service signatures still
+need their existing generic, byref and other persistence capabilities.
+
+Full-core advances to unsupported call.generic emission. A separate existing gap
+encountered by the first sample is floating-to-integer conv.i4 lowering (rejected as
+requiring I4/I8/native int); it remains migration work, not a semantic restriction.
+Evidence: neoCLR docs/validation/cli-internal-calls-20261121/README.md. Full library
+emission and default-format switching remain incomplete.
+
+### Unchecked floating-to-integer conversions (2026-11-21)
+
+Extended CLI now admits F-stack operands for conv.i1/u1/i2/u2/i4/u4/i8/u8/i/u. The
+interpreter already implements truncation toward zero, destination saturation and
+NaN-to-zero; its behavior is unchanged. Native value and scalar lowering now preserve
+that policy using nontrapping conversions, with explicit destination bounds for narrow
+integers. Signed/unsigned integer-source conversion behavior is unchanged.
+
+CLI conv instructions admit floating operands. For overflow/NaN results, compare
+[Microsoft's .NET 9 conversion change](https://learn.microsoft.com/en-us/dotnet/core/compatibility/jit/9.0/fp-to-integer)
+and the [.NET 11 small-integer extension](https://learn.microsoft.com/en-us/dotnet/core/compatibility/jit/11/fp-to-small-integer).
+The existing neoCLR saturation policy aligns with those documented rules. Installed
+.NET 10 controls cover in-range narrow conversions and 32/64/native bounds, NaN and
+infinities; narrow overflow is not asserted equal to that older .NET version.
+
+Authored tests exercise 96 Single/Double conversions and 72 installed-CLR controls.
+The same complete fixture and Raven explicit-cast sample run in both engines. A separate
+native scalar-profile test covers Single->Int32 and Double->UInt64->Int32. The remaining
+native math-service binding gap is independent of numeric conversion.
+
+Raven compiler source baseline stays main 8b49fc998; ordinary casts emit the existing
+CLI opcodes without a target-specific workaround. No Runtime Contract settings change.
+The last full-core gate remains call.generic in the writer, unaffected by this reader/
+backend fix. Evidence: neoCLR docs/validation/cli-floating-conversions-20261121/README.md.
+
+## Generic method persistence (2026-11-21)
+
+Local unconstrained generic methods now use ordinary CLI GenericParam/MVAR/MethodSpec.
+Raven unified main source baseline 8b49fc998 uses the updated metadata assembly without
+compiler source or Runtime Contract changes. Forwarding, locals, scalar instantiations
+and structural tuple arguments retain existing semantics. The temporary bridge encoding
+is unchanged; this advances its native extended-CLI replacement. Imported generic methods,
+constructed generic method owners, generic virtual dispatch and constraints remain gaps.
+The full class-library build advances to unsupported `fail`; full qualification and the
+default-format switch remain pending. Optional metadata/attribute redesign is deferred.
+Qualification: neoCLR `docs/validation/cli-generic-methods-20261121/README.md`.
+
+## Terminal failure persistence (2026-11-21)
+
+At the author's direction neoCLR keeps the `fail` name and terminal semantics, persisting
+its literal diagnostic with ordinary ldstr/throw. No new experimental opcode or feature
+flag, guest exception dispatch, compiler source change or Runtime Contract change.
+Raven unified main source baseline 8b49fc998, with the updated metadata library, executes
+an enum match's normal path and undeclared-value guard in both neoCLR engines. The native
+extended writer owns the mapping; the temporary CLR reference projection is unchanged.
+The loader currently requires an adjacent literal pair at an empty-stack boundary;
+computed diagnostics and panic cleanup are not newly qualified. Full-core now reaches
+GCKeepAlive method metadata. Qualification: neoCLR
+`docs/validation/cli-terminal-failure-20261121/README.md`.
+
+## Nullable persistence audit (2026-11-21)
+
+The updated metadata writer diagnostic confirms that the full-core GCKeepAlive blocker
+is explicit nullable annotations. It now names rejected metadata categories; admission
+and emission behavior are unchanged. The existing ordinary CLI/native nullable contract
+test passes, with an added temporary extended-admission boundary check. Raven source
+baseline remains 8b49fc998, with no compiler or Runtime Contract change. Extended
+NullableAttribute parameter/return persistence remains the next implementation gap;
+no TypeSpec extension or nullability redesign is selected. Evidence and coordinated
+reader/writer scope: neoCLR `docs/validation/cli-nullable-audit-20261121/README.md`.
+
+## Explicit nullable annotations in extended CLI (2026-11-21)
+
+Standard NullableAttribute byte/byte[] payloads and Param return/parameter rows now
+preserve the existing callable annotation model through both metadata readers. Raven
+source baseline 8b49fc998 compiles a library and artifact-only nullable consumer, which
+runs in both engines. No compiler source, Runtime Contract or language nullability change;
+no new TypeSpec encoding or runtime checks. Existing temporary reference projections are
+unchanged; this advances the native extended format. Context compression and field/property
+annotations remain separate gaps. Full-core advances to unsupported value.pack.
+Evidence: neoCLR `docs/validation/cli-nullable-20261121/README.md`.
+
+## Method-parameter TypeSpec operands (2026-11-21)
+
+The extended metadata API now supports bare MVAR TypeSpec operands and runtime method-scope
+validation. Raven's existing Runtime TypeOf/source-ownership sample extends to typeof(T)
+in a generic method and executes both engines, with no compiler source or Runtime Contract
+change (source baseline 8b49fc998). This standard CLI prerequisite prepares Value helper
+bodies; value.pack persistence and nested MVAR compositions remain open. Existing temporary
+bridge encoding is unchanged. Evidence: neoCLR `docs/validation/cli-method-typespec-20261121/README.md`.
+
+## Existing Value-operation persistence (2026-11-21)
+
+The metadata writer now encodes existing Value pack/test/unpack instructions using required
+#Nex bit 0x800 and typed F0/F1/F2 opcodes. This restores existing native operations, without
+changing Object boxing, payload identity or language semantics. Raven source baseline
+8b49fc998 with explicit Value ownership emits generic helpers and scalar/tuple consumers;
+no compiler source or Runtime Contract behavior changes. The temporary CLR reference
+projection stays nonexecuting for these operations. Full-core advances to array.reserve;
+standard .NET array opcodes/semantics remain the author-selected direction.
+Evidence and bootstrap limitations: neoCLR `docs/validation/cli-value-operations-20261121/README.md`.
+
+## Initialized array factory (2026-11-21)
+
+Author-directed breaking migration: Array<T>.Create(length) replaces CheckedStorage.
+The source-core NewArray<T> helper and explicitly registered bootstrap Array factory
+emit standard newarr. Bootstrap recognition validates the generic owner and static
+nongeneric factory signature; old CheckedStorage calls are no longer intrinsic.
+Runtime Contract configuration is unchanged, and ordinary .NET emission is unchanged.
+Source library, compiler and references must be rebuilt together. The supplied .NET
+acceptance adapter uses a real initialized CLR array.
+
+The Raven sample proves zero/null defaults, identity and failure in both neoCLR engines.
+Full source-core extended emission advances to optional parameter defaults. Legacy
+reservation opcodes/native services, ldlen persistence and complete API rendering remain
+open. The bounded reference projection changes only the array factory because the
+older full CLI scaffold generator currently fails union identity projection.
+See neoCLR docs/validation/cli-initialized-arrays-20261121 for commands and evidence.
+
+### Dynamic array length allocation (2026-11-21)
+
+The companion neoCLR source/reference now adds
+`ArrayReflection.Create(arrayType: TypeInfo, length: int) -> Object`. Runtime Contract
+selection and Raven code generation do not change: ordinary calls target the public
+facade, which invokes the exact ReflectionArrayAllocate internal service. The neoCLR
+bridge owns the temporary CLI reference mapping; its reference-only body is not a
+.NET implementation. Use a matched reference/class-library/runtime bundle.
+
+Unlike .NET Array.CreateInstance, the argument is the array TypeInfo, preserving
+neoCLR's existing values-overload convention. Allocation is initialized and vector-only;
+invalid inputs fail terminally. Both runtime service implementations are tested, but
+a complete Raven extended-CLI sample remains unqualified. Bootstrap attempts identified
+static Abstract|Sealed reader admission, selected Object scope/nullable marker handling,
+and RuntimeTypeHandle/ValueType ownership prerequisites. These remain migration gaps,
+not new language semantics or evidence that full-core/default-format gates are met.
+See neoCLR's `docs/validation/dynamic-array-allocation-20261121/README.md`.
+
+### Static-class/root-scope metadata qualification (2026-11-21)
+
+The matched neoCLR metadata dependency now admits Abstract|Sealed TypeDefs and retains
+selected Object scope for default ancestry and implicit constructor MemberRefs.
+Nullable/init markers no longer create an unrelated Object TypeRef. These use ordinary
+CLI flags, table relationships and custom attributes; no new bridge representation is
+introduced. Raven source semantics, Runtime Contract configuration and .NET codegen
+are unchanged. Rebuild Raven with the updated independent metadata project.
+
+neoCLR's `samples/metadata-forwarding/static-root/Consumer.rvn` (artifact identity
+RavenStaticRoots2) exercises static calls, nullable Object arguments/results, literal
+null and ordinary object construction. It returns 42 in both runtime engines with
+RavenObjectRoot2 selected explicitly. neoCLR reports 203 metadata contracts and 121
+extended nominal runtime tests passing. See its
+`docs/validation/cli-static-roots-20261121/README.md` for commands and evidence.
+This closes the static/root-scope subset of the dynamic-array probe gaps; TypeHandle/
+ValueType ownership and full-library/default-format gates remain unqualified.
+
+### Extended parameter defaults (2026-11-21)
+
+The matched neoCLR metadata writer/reader now preserves existing ParameterDefaults
+through standard Optional|HasDefault Param and Constant rows. Native artifact imports
+expose those defaults to Raven's existing call lowering; ordinary caller IL supplies
+the missing source arguments. No compiler-source, Runtime Contract, .NET-target or
+runtime-arity change is made. Rebuild with the updated independent metadata project
+and matching runtime reader. No temporary custom bridge encoding is introduced.
+
+neoCLR's parameter-defaults Library.rvn and Consumer.rvn are compiled separately.
+Their artifacts (identities RavenDefaults2/RavenDefaultsConsumer2) execute omitted
+scalar arguments, explicit arguments and a nominal Token default in both engines.
+Validation includes 124 Rust nominal tests, 203 default C# checks, separate dedicated
+parameter-default checks, and the native consumer. Supported existing constant kinds
+remain bounded; enum/decimal/character defaults and optional-without-constant are
+not newly qualified. Full-core reaches Result.TryGetOutput's out signature.
+See neoCLR's `docs/validation/cli-parameter-defaults-20261121/README.md`.
+
+Validation correction for the preceding static-root slice: the default C# suite does
+not invoke the separate extended-boxing-core generator. Its imported Object base
+setup has now been completed explicitly, and that dedicated command passes. neoCLR's
+`docs/validation/cli-static-roots-20261121/root-contract.txt` records the corrected
+coverage. The earlier Raven interpreter/native results are unaffected.
+
+
+### Ref/out module-function imports — 2026-11-21
+
+The neoCLR symbol-only emitter now admits imported module-level ref/out parameters
+just like imported nominal methods. It maps them to managed-reference parameter
+signatures and preserves OutParameters when creating the metadata API contract.
+Matching neoCLR readers/writers persist BYREF signatures and Param.Out; scalar and
+generic writes use standard stobj. Param flags remain on the target MethodDef,
+not in the MemberRef signature. Runtime Contract configuration and ordinary .NET
+emission are unchanged. Rebuild matching compiler/metadata/runtime consumers.
+
+The new `--out-import-driver <driver> <neoclr-root> <fresh-output>` probe compiles
+a library and a separate consumer, checking imported scopes and ref/out signatures.
+The source samples are `samples/metadata-forwarding/out-parameters` in neoCLR.
+Both interpreter and native execution return 42 for imported output forwarding,
+ref reads and local generic output assignment. NeoCLR retains its existing
+managed-reference lifetime/assignment checks; callback byrefs, readonly/in and
+escaping references are not added. Default emission remains native until full-core
+qualification. Full-core now reaches array.length/ldlen persistence.
+
+Evidence: neoCLR `docs/validation/cli-out-20261121/README.md`. The focused Raven
+profile baseline passed 25 tests; the new probe and matching runtime fixtures
+provide emission and execution coverage. This is native metadata integration,
+not a new bridge encoding or a language-semantic change.
+
+
+### Array length persistence — 2026-11-21
+
+Raven's existing array Length lowering (ldlen then conv.i4) now persists through the
+matching neoCLR extended writer and decoder. No compiler source, Runtime Contract
+or .NET emission change is needed. The focused Array<T>.Create sample still selects
+--bootstrap-intrinsics with the CLI core reference; this does not qualify full-core
+native emission. Scalar, reference, jagged, empty and null array cases execute in
+both engines; null remains the existing terminal fault. Full-core now reaches
+System.Enum.Parse generic category constraints. Evidence and source:
+neoCLR docs/validation/cli-array-length-20261121/README.md and
+samples/metadata-forwarding/array-length/Consumer.rvn. Default-format migration
+remains open; no new metadata extension is introduced.
+
+
+### Method generic category persistence — 2026-11-21
+
+Raven already emits class/struct/new() method constraints into the metadata model.
+The matching extended CLI writer now persists their standard GenericParam flags,
+and both readers retain them. No compiler source or Runtime Contract changes are
+needed; ordinary .NET output is unchanged. The focused Raven method-constraints
+sample executes in both neoCLR engines. Existing argument validation rejects
+incompatible instantiations. Native FunctionType flags and method type bounds are
+not newly admitted; no temporary custom-attribute encoding is introduced.
+
+Rebuild the metadata DLL used by the compiler. Full source-core now passes
+Enum.Parse's struct requirement and reaches unsupported boxing/unboxing operands.
+Full-core and default-format qualification remain open. Evidence:
+neoCLR docs/validation/cli-method-categories-20261121/README.md; source:
+samples/metadata-forwarding/method-constraints/Consumer.rvn.
+
+
+### Generic value boxing persistence — 2026-11-21
+
+The matching neoCLR writer/loader now persists primitive and value-constrained
+VAR/MVAR box/unbox.any operands with standard TypeSpec tokens. Raven already emits
+these operations; no compiler source or Runtime Contract change is required. Both
+engines execute the method and declaring-type parameter cases. Authored generic enum
+boxing also executes using a consistent core. Exact-type checks remain unchanged.
+
+The Raven sample uses the existing --object-library selection. Adding its retained
+EnumConsumer.rvn reproducer with a split CLI bootstrap core remains unqualified:
+the runtime requires Object, ValueType and Enum to share foundation ownership.
+This is not evidence of full native class-library execution. Unconstrained/reference
+generic boxing remains a metadata-profile gap. Full-core emission passes
+System.Enum.Parse's unbox.any !!0 and now reaches convertDouble persistence.
+See neoCLR docs/validation/cli-generic-boxing-20261121/README.md and
+samples/metadata-forwarding/generic-boxing for commands, evidence and limitations.
+
+### Floating conversion persistence — 2026-11-21
+
+Extended bodies now persist existing floating conversions as standard conv.r4,
+conv.r8 and conv.r.un. The loader validates numeric operands and lowers through
+existing runtime conversion operations; conv.r4 rounds to binary32 before returning
+to the common CLI F stack category. Unsigned conversion reinterprets integer high
+bits. Runtime semantics and Raven source behavior are unchanged.
+
+Raven already emits these instructions: no compiler source or Runtime Contract
+configuration changes are needed. Rebuild the metadata DLL beside the compiler.
+The focused Raven sample and authored CLR controls exercise signed and unsigned
+32/64-bit inputs, rounding and infinity in both engines. Full source-core emission
+now reaches tuple.load, so native class-library qualification and the default-format
+switch remain open. See neoCLR docs/validation/cli-to-float-20261121/README.md.
+
+### Structural tuple field reads — 2026-11-21
+
+Existing LoadTupleElement authoring now writes standard ldfld with a field MemberRef
+whose parent is the structural tuple TypeSpec. Item1, Item2, etc. are canonical
+one-based positional member names; the FIELD signature must match that element.
+Source tuple names remain in the TypeSpec and do not change tuple identity.
+Both readers validate the field position/signature. The runtime lowers to its
+existing tuple Field operation with normal CLI stack adaptation.
+
+This reuses ECMA table and instruction framing; structural TypeSpec ownership is
+neoCLR-specific and is not executable by an unmodified CLR. No new opcode or feature
+bit is needed beyond the existing structural tuple signature feature. Tuple writes,
+addresses and construction remain separate persistence work; stfld is not repurposed
+to return an updated tuple. Invalid positional names/signatures are rejected.
+
+Raven needs no compiler source or Runtime Contract change. Rebuild its metadata DLL.
+The named-tuple sample and authored default-tuple consumer execute in both engines;
+interpreter calls with distinct nonzero elements additionally verify index selection.
+Full-core passes tuple.load and reaches the parameter-array marker on
+System.Runtime.Reflection.TypeReflectionExtensions.CreateInstance. Full-core execution
+and the default-format switch remain unqualified.
+
+### Parameter-array metadata — 2026-11-21
+
+Extended persistence now writes System.ParamArrayAttribute on the final Param row,
+using the ordinary CustomAttribute table, a parameterless instance constructor and
+the standard empty attribute payload. The physical signature remains a by-value
+SZARRAY and the method calling convention is unchanged. Both readers reject
+malformed markers and placement outside the final by-value vector parameter.
+The C# inspection facade exposes the existing ParameterArrayIndex; loaded image
+roundtrips preserve the original attribute. The runtime validates this call-site
+marker but does not expand arguments or add a new parameter-reflection projection.
+
+Raven already owns params expansion and requires no compiler source or Runtime
+Contract configuration change. Rebuild the matching metadata DLL beside rvnc.
+Local and imported expanded calls (including zero arguments) compile and execute;
+an explicit array remains one argument. Authored CLR controls confirm ordinary
+ParamArrayAttribute reflection and execution. Full source-core emission passes
+CreateInstance's marker and reaches unconstrained generic boxing in
+TaskOutcome<T>.ToString. Full-core execution/default-format qualification remains
+open. See neoCLR docs/validation/cli-params-20261121/README.md.
+
+### Unconstrained generic boxing — 2026-11-21
+
+Extended box/unbox.any now admit scoped VAR/MVAR TypeSpec operands without a
+value-type constraint. Scope and generic argument validation remain in force.
+Both engines already specialize these operations: value instantiations use boxing
+and exact-type unboxing, while reference instantiations preserve identity/null and
+use reference cast semantics. No runtime representation or Raven semantic change
+is introduced. Ordinary .NET opcodes and generic signature codes are reused.
+
+Raven requires no compiler source or Runtime Contract configuration change. The
+sample selects the existing RavenObjectRoot2 provider explicitly and tests method
+and declaring-type parameters with Int32 and a reference class, including mutation
+through a returned alias and null. Authored CLR controls also verify unconstrained
+reference/null roundtrips and mismatched unboxing. Structural instantiations and
+direct concrete-reference token persistence are not qualified by these checks.
+The earlier split bootstrap Enum-foundation ownership gap is unchanged.
+
+Full source-core now passes TaskOutcome<T>.ToString and reaches the explicit
+interface implementation System.IO.MemoryStream.System.IO.SyncInputStream.Read.
+Full-core execution and the default-format switch remain open. See neoCLR
+docs/validation/cli-unconstrained-boxing-20261121/README.md.
+
+### Local explicit interface implementations — 2026-11-21
+
+Extended persistence now emits standard MethodImpl rows linking a private concrete
+body to its local nongeneric interface MethodDef declaration. Dotted implementation
+names are accepted only for explicitly mapped bodies. Existing Private, Final,
+Virtual and NewSlot flags retain normal CLI meaning. InterfaceImpl relationships
+remain authoritative; both readers validate ownership, signature and implemented
+interface membership, and reject duplicate slot mappings. C# inspection exposes
+the existing ExplicitInterfaceImplementations collection and snapshot roundtrips
+retain the table. The runtime lowers to its existing explicit dispatch mapping.
+
+Authored CLR controls and Raven consumers distinguish two interfaces with a
+same-named method, each backed by a different private implementation. No compiler
+source, Runtime Contract or runtime dispatch redesign is needed. Rebuild the
+metadata DLL beside Raven. This slice admits local MethodDef declarations; imported
+or constructed generic interface declarations through MemberRef and static mappings
+remain separate persistence work, not new language restrictions.
+
+Full source-core emission passes MemoryStream.SyncInputStream.Read and reaches the
+existing callable-binding restriction requiring a nongeneric global static target.
+This is emission progress, not full-core execution qualification. The default-format
+switch remains open. See neoCLR docs/validation/cli-explicit-methods-20261121/README.md.
+
+## Virtual callback binding in extended CLI (2026-11-21)
+
+The shared portable planner admits reference-class virtual method groups only when
+class virtual slots are supported. Explicit base-method references remain outside
+that planner; ordinary .NET fallback retains direct base dispatch. No source syntax,
+Runtime Contract configuration or default output-format change is introduced.
+
+The matching neoCLR writer emits the standard dup/ldvirtftn/newobj sequence for
+virtual/interface targets, ldftn/newobj for nonvirtual instance methods and
+ldnull/ldftn/newobj for static methods. Local closed generic targets use MethodSpec;
+constructed owners use MemberRef. Constructor/Invoke members belong to the existing
+extended structural Function TypeSpec, rather than a permanent nominal delegate type.
+Both engines retain the receiver, honor overrides and report terminal NullReference
+at null binding even without invocation. This preserves neoCLR's exception-free model.
+
+The bounded reader rejects branches into construction sequences, escaping pointers
+and direct virtual ldftn (base-method binding). Value receivers, arbitrary calli and
+full-core/default-format qualification remain gaps. Native AOT projects class callback
+slots through its existing closed-world dispatch thunks. Ordinary CLR output retains
+Func/Action bridge carriers; native structural metadata is the intended replacement.
+Validation: neoCLR docs/validation/cli-bound-methods-20261121/README.md; Raven's
+PortableVirtualFunctionBindingTests tests capability gating and actual CLR dispatch.
+
+The final source-core retry still stops at System.String.GetUtf8ByteCount method
+attributes outside the extended profile; full-core qualification remains open.
+
+## Method attributes in extended CLI (2026-11-21)
+
+The matching metadata library persists existing Raven method and module-level function
+attributes as standard CustomAttribute rows with MethodDef parents. Constructors retain
+local MethodDef or external TypeRef-owned MemberRef identity. Supported primitive/local
+Int32-enum fixed arguments and primitive named values reuse the existing blob rules;
+inspection does not instantiate attributes. Both the C# facade and runtime retain the
+data on their existing method/function views. No compiler source, Runtime Contract
+configuration, source semantics or output default changes.
+
+A Raven sample with global and class methods carries a local marker whose constructor
+would fail if inspection executed it. Authored CLR controls cover the same payload and
+external ObsoleteAttribute inspection. Full source-core emission passes String's
+Obsolete method annotation and reaches FunctionReflection.Invoke generic category
+constraints. General parameter/return/field/property annotations and unsupported blob
+kinds remain separate gaps; this does not qualify full core or the default-format switch.
+See neoCLR docs/validation/cli-method-attributes-20261121/README.md.
+
+## Function-only generic categories in extended CLI (2026-11-21)
+
+Raven's existing `where T: func` category now persists for method and type parameters
+through required #Nex feature 0x1000, listing the affected standard GenericParam tokens.
+The writer does not copy internal FunctionType bit 32 into CLI flags, where it means
+AllowByRefLike. Both readers restore the existing category and reject conflicting
+standard flags, nominal bounds and malformed/duplicate extension tokens. Ordinary
+variance flags retain their meaning. Older readers reject this required feature.
+
+No compiler source, Runtime Contract configuration, source behavior or default format
+changes. The native generic constraint implementation continues to own enforcement;
+concrete function shapes still use TypeSpec. The ordinary .NET target is unaffected.
+The Raven sample forwards a bound function through a constrained generic Echo and
+invokes it; declaration tests cover a constrained generic class as well. Dependent
+function signatures/result projections and full-core qualification remain separate gaps.
+See neoCLR docs/validation/cli-function-constraints-20261121/README.md.
+
+The fresh full-core retry passes this constraint gate and stops at reference.test
+for System.Runtime.InteropServices.Ptr<T>; it does not qualify complete core emission.
+
+## Constructed value type tests in extended CLI (2026-11-21)
+
+The matching metadata writer now admits `reference.test` for local constructed value
+types as standard isinst (0x75) with GENERICINST TypeSpec operands. This closes the
+writer gate encountered by Ptr<T>.Equals(object). The reader validates these operands through its existing boxed-value TypeSpec checks;
+the execution engines already represent these tests. No runtime semantic changes are introduced.
+Successful tests retain the original box, and mismatched type arguments/null return
+null. Castclass is not broadened to value types. Imported generic value targets and
+other structural tests remain separate coverage gaps.
+
+The Raven sample boxes Payload<int>, extracts its pattern payload, distinguishes
+Payload<bool>, and tests null through Payload<T>.Matches in an open generic owner.
+An authored CLR control additionally verifies retained box identity. No compiler source,
+Runtime Contract configuration or output-format default changes. See neoCLR
+docs/validation/cli-constructed-isinst-20261121/README.md.
+
+The final source-core retry passes this gate and stops at unsupported ReturnType<!!0>
+signature persistence. Full-core/default-format qualification remains open.
+
+## Function result projections in extended CLI (2026-11-21)
+
+The existing ReturnType<T> type expression now persists with signature tag 0x55,
+followed by its VAR/MVAR operand, under required #Nex feature 0x2000. Concrete projections
+still reduce to their result type. C# and runtime readers retain open projections in
+method/type signatures, locals and nested structural function types. Function TypeSpecs
+can carry method-scoped variables; operand use still validates the applicable scope.
+The runtime importer selects existing native format-6 semantics for projection-bearing
+images, preserving the established function-constraint requirement and specialization.
+
+Raven emits these expressions already; no compiler source or Runtime Contract settings
+change. The sample forwards Int32/Boolean results through method- and owner-constrained
+projections, with execution in both engines. Ordinary .NET has no matching structural
+function result projection; the required feature makes this neoCLR-specific contract
+explicit. Older extended readers reject it. Dependent whole-function method declarations
+and unrelated structural/body gaps remain unqualified by this slice.
+Full-core emission passes the prior ReturnType<!!0> signature gate and reaches
+System.ErrorExtensions.WithContext generic type constraints. Full-core/default-format
+qualification remains open. See neoCLR docs/validation/cli-function-returns-20261121/README.md.
+
+## Nominal generic method bounds in extended CLI (2026-11-21)
+
+The metadata writer now persists one local nongeneric class/interface bound per method
+parameter through standard GenericParamConstraint rows. The existing GenericParam row
+continues to identify its MethodDef owner. Both readers preserve bounds in existing
+method constraint views; runtime generic argument validation remains unchanged. No
+additional #Nex feature, signature tag or opcode is required.
+
+The Raven sample forwards derived-class arguments under a class bound and both class
+and struct implementers under an interface bound. Authored controls inspect and execute
+the equivalent ordinary/extended images on CLR, including invalid generic arguments.
+No compiler source or Runtime Contract configuration changes. Imported, constructed,
+multiple and structural method bounds remain explicit persistence gaps, rather than
+new language restrictions. Type-parameter bounds keep their existing behavior.
+Full-core emission passes ErrorExtensions.WithContext and reaches unsupported
+reference.test for System.Object[]. Full-core/default-format qualification remains open.
+See neoCLR docs/validation/cli-method-bounds-20261121/README.md.
+
+## Array reference tests in extended CLI (2026-11-26)
+
+The matching neoCLR writer/reader now persist array isinst/castclass operands as
+standard SZARRAY TypeSpecs, including jagged arrays and Object-element arrays.
+Raven uses its existing array-pattern and reference-conversion emission; no source
+syntax, Runtime Contract setting or default output format changes. Existing mutable
+array invariance remains in force. The focused sample uses the bootstrap CLI core
+reference, bootstrap intrinsics and explicit RavenObjectRoot2 binding; these are
+harness dependencies, not full-core qualification. Native metadata uses the same
+array TypeSpecs; no new temporary delegate/array carrier is introduced.
+See neoCLR docs/validation/cli-array-casts-20261126/README.md for commands and evidence.
+
+## Structural tuple construction in extended CLI (2026-11-26)
+
+Existing Raven NewTuple emission now persists through newobj and an intrinsic .ctor
+MemberRef owned by the structural tuple TypeSpec. The signature exactly matches
+positional elements; labels remain descriptive. The loader reconstructs the existing
+tuple operation, not a nominal carrier or user constructor. No compiler source,
+Runtime Contract configuration or default-format changes. Unmodified CLR does not
+understand the tuple TypeSpec. Named/nested Raven values are the executable consumer;
+see neoCLR docs/validation/cli-tuple-construction-20261126/README.md for validation.
+This does not qualify tuple updates/addresses or complete class-library execution.
+
+## Generic type tests in extended CLI (2026-11-26)
+
+The matching metadata writer/reader persist generic isinst with ordinary VAR/MVAR
+TypeSpecs, validating owner/method parameter scope. The existing runtime specializes
+the test; matching value boxes and reference objects retain identity. No additional
+constraint, extension flag or Runtime Contract configuration is needed. Generic
+castclass is not newly admitted; existing unbox.any handles generic extraction.
+
+The portable planner now handles generic declaration-pattern extraction using
+unbox.any for both value and reference substitutions, including compiler-introduced
+flow narrowing. This general emission fix is not a new neoCLR-only language rule.
+Focused planner/CLR tests cover implicit narrowing, explicit discard and explicit
+binding; Raven consumers cover method/owner parameters and extraction in both engines.
+The bootstrap sample uses the CLI core reference and RavenObjectRoot2 binding;
+its nullable-annotation assembly scope is supplied explicitly by the test harness.
+See neoCLR docs/validation/cli-generic-isinst-20261126/README.md. Full-core emission
+advances to a System.Void type token; full runtime/default-format qualification
+remains open. No temporary carrier or alternative persisted signature is introduced.
+
+Follow-up observed in this slice: the compound expression
+`Matches<Payload>(original) && Extract<Payload>(original) == original` rejects as
+unsupported BoundBinaryExpression. Its operator/conversion cause is not yet isolated;
+retain it as an open compiler case. The executable reference test proves aliasing
+through mutation instead. This does not redefine Raven reference-equality semantics.
+
+## Nominal type tokens in extended CLI (2026-11-26)
+
+The matching metadata writer/reader now preserve local nominal `typeof` operands
+with standard TypeDef ldtoken, supported imports with TypeRef, and existing structural
+or constructed operands with TypeSpec. Local open generic definition handles remain
+metadata descriptions, not constructed instances. Raven semantic binding and portable
+emission are unchanged; no new Runtime Contract settings are introduced. The sample
+explicitly supplies the existing unit, nativePrimitives, TypeOf
+contracts and uses source-owned System.Void, System.Int32 and RuntimeTypeHandle.
+
+This is extended CLI persistence, not a new bridge carrier. Imported generic/nested
+tokens remain outside the current import profile. Both execution engines are checked
+with authored handles and Raven unit/class/struct/constructed typeof flows.
+The full source-core attempt advances from System.Void ldtoken to unboxing
+`ReturnType<!!0>` in FunctionReflection.Invoke. Complete class-library execution and
+switching the default format remain open. Evidence: neoCLR
+`docs/validation/cli-nominal-tokens-20261126/README.md`; compiler main b8a16222e,
+with the matching local metadata build. No compiler implementation change in this slice.
+
+Author clarification (2026-11-26): check the Raven porting branch for existing fixes
+before duplicating compiler work. Integration of this migration into the porting
+branch remains deferred until ready; this slice performs no branch integration.
+
+## Function-result boxing in extended CLI (2026-11-26)
+
+Existing ReturnType<T> projections can now be operands of standard box/unbox.any.
+The operand is the existing extended TypeSpec (0x55, feature 0x2000), not a new opcode
+or nominal carrier. The runtime validates function constraints and resolves the
+projection before executable specialization; value extraction, reference identity,
+null and InvalidCast behavior remain unchanged. Terminal faults remain exception-free.
+
+Raven's portable planner also admits inferred/explicit projection locals and their
+conversions to/from object through the existing projection and boxing capability contracts.
+This corrects an implementation gap; it adds no syntax or Runtime Contract setting.
+The porting branch at 56632bd18 was inspected: the same local and conversion admission gaps were present there too.
+No branch integration was performed. The sample uses the existing native-core
+reference to supply neoCLR contracts; the ordinary .NET target remains unchanged.
+
+Evidence: neoCLR `docs/validation/cli-projected-boxing-20261126/README.md`. Full source-core
+emission advances to generic-interface MethodImpl persistence. Complete source-core
+execution and the default-format switch remain unqualified.
+
+## Constructed explicit interface qualification (2026-11-26)
+
+Extended CLI now persists local generic-interface MethodImpl declarations with
+MemberRef owners encoded as TypeSpecs. Runtime Contract settings and default output
+selection are unchanged. The native emitter admits generic class owners for explicit
+instance methods; method-level generic/static contracts remain unsupported here.
+The host metadata writer and both readers own encoding/validation; existing runtime
+specialization and dispatch execute it without a new bridge representation.
+
+Two general compiler fixes are also required: qualified metadata names distinguish
+ordinary/explicit properties, and override matching preserves the constructed owner,
+not just OriginalDefinition. Private explicit generic member names now include type
+arguments, an observable metadata-name change for reflection consumers. The duplicate
+property fix was already present on the porting branch (6f0bfd7f1); it was adapted to
+main's IPropertySymbol API without merging that branch. Constructed naming/dispatch
+needed additional fixes on main. Raven sample entries run in both neoCLR engines;
+12 focused compiler tests include CLR executable dispatch returning 42.
+
+Imported/generic-method mappings and full source-core/default-format qualification
+remain open. Nullable-reference attributes, structural semantics and target ownership
+are unchanged.
+
+## Source-owned Enum persistence qualification (2026-11-26)
+
+The matching neoCLR metadata API now preserves System.Enum as an abstract reference
+class over the local ValueType foundation, including immediately authored bases,
+and classifies local concrete enum descendants as values. Standard CLI TypeDef
+Extends tokens are used; native enum semantics and Raven code generation do not change.
+The bounded neoCLR sample samples/metadata-forwarding/enum-foundation uses
+RavenNeoClrSourceCore with a runtime-contract manifest selecting its own primitive
+and unit declarations; no probe-core dependency is used. Its enum consumer passes
+both engines. Full source-core emission advances to `MVAR outside method scope`;
+full-library execution and default-format qualification remain incomplete.
+
+## Method-scoped constructed owners (2026-11-26)
+
+GENERICINST TypeSpecs may now contain MVAR arguments, such as Box<!!0> inside a
+method Roundtrip<T>. Both readers admit the open signature; executable use-site
+scope verification remains required and rejects out-of-range method parameters.
+The host reader also preserves this scope while validating executable MemberRef
+owners. MemberRef signatures still describe the open type declaration using VAR;
+the constructed owner supplies its arguments. No new extension, instruction or
+semantic behavior is introduced. C# authoring/snapshot and CLR execution controls,
+Raven compilation, both execution engines and invalid-scope rejection are qualified.
+
+Raven's project fixture explicitly supplies the selected native core's runtime
+contracts, including Self. The direct native-core CLI shorthand lacks those imported
+contracts and was not used as execution qualification. Compiler source and contract
+semantics are unchanged; broad source-core/default-format qualification remains open.
+
+## Source-owned Object boxing (2026-11-26)
+
+Boxing and value type tests no longer request an external Object TypeRef when the
+output owns the selected native Object root. The executable reader resolves that
+local TypeDef, preserving the same identity used by the host's explicit root selection.
+External roots still require one explicit scope; mixed/ambiguous candidates reject.
+Standard box/unbox.any/isinst instructions and nominal ancestry are unchanged.
+
+The writer now names unsupported self core-reference requests rather than producing
+an invalid self AssemblyRef and failing later during read-back. This does not remove
+all remaining core token gaps. Authored primitive boxing and Raven generic boxing
+are qualified in both engines with a source-owned Object/ValueType core fixture.
+
+## Implicit owned core ancestry (2026-11-26)
+
+An implicit core base now resolves to the output's matching top-level nongeneric
+TypeDef when its full assembly identity equals the output identity. This covers
+Object, ValueType and Enum without requiring producers to supply an explicit local
+base for every declaration. Missing owned definitions reject instead of creating a
+self AssemblyRef. External identities retain their existing TypeRef path.
+
+This is ordinary CLI Extends persistence. Class/struct/enum classification, hierarchy,
+constructor behavior and Raven semantics do not change. Authored tests inspect the
+base tokens and absence of AssemblyRefs; authored and Raven source-core consumers
+exercise struct construction/reading and enum conversion in both engines. Full-core
+emission advances to the separate source-owned String operand/reference gap.
+
+## Source-owned String cast operands (2026-11-26)
+
+String castclass/isinst operands now use the same exact-identity core token selection
+as owned ancestry: a local TypeDef when the output owns its core, otherwise the existing
+TypeRef. No String storage, reference identity, null, failure or Raven semantics change.
+The existing reader accepts the local intrinsic String binding without modification.
+Authored and Raven source-core fixtures cover successful casts/tests, null casts,
+failed tests and terminal InvalidCast on an incompatible reference.
+
+Nullable-annotated source-core signatures exposed a separate self-reference path
+through NullableAttribute emission; this remains an open persistence gap. The cast
+fixture uses a default-valued object local to exercise runtime null behavior without
+annotation metadata. Full-core emission now reaches another owned Object reference
+request; full-library and default-format qualification remain incomplete.
+
+The Raven fixture also exposed the shared parser consuming the next declaration's
+`public` modifier as a type-pattern capture, making RootValue internal. Main now
+reuses the two newline-boundary checks and three tests from porting commit
+5f65533a5f332c4fcab3253d25d8e57fbf5c0042. No branch merge was performed. This is a
+general syntax-boundary correction, not neoCLR-specific visibility semantics.
+
+## Source-owned implicit constructors (2026-11-26)
+
+The extended CLI writer now emits a direct MethodDef call to the owned Object
+parameterless constructor when supplying an implicit reference-class base call.
+External roots retain their existing MemberRef encoding. This follows ordinary CLI
+local-method token semantics without changing Raven construction or root selection.
+A missing owned parameterless constructor rejects explicitly. The source-core sample
+now constructs a reference class in addition to exercising struct and enum values.
+Full-core emission passes this path and reaches a duplicate/self AssemblyRef rejection;
+complete class-library execution and the default-format switch remain open.
+
+## Source-owned parameter markers (2026-11-26)
+
+NullableAttribute and ParamArrayAttribute constructors now use local MethodDef tokens
+when the output owns its core identity. Both metadata readers accept these constructors
+and retain the same annotation flags and parameter-array view as external MemberRefs.
+The writer requires matching public constructor signatures and reports missing owned
+markers explicitly. No new nullable runtime checks or TypeSpec nullability encoding.
+
+Authored scalar/vector nullable markers round-trip without AssemblyRefs. The Raven
+source-core fixture now uses Cast(object?) -> string? and a params call with bounded
+local marker declarations. Both execution engines preserve success/null/mismatch
+behavior. Existing external-marker/CLR controls pass. The sample marker declarations
+are metadata fixtures, not complete class-library attribute implementations.
+
+Full-core now reports the missing owned NullableAttribute constructor. Adding its
+class-library declaration remains next; IsExternalInit ownership and full-library/
+default-format qualification remain open. Runtime Contract mapping in the sample adds
+source-owned Byte for marker constructor signatures; compiler source is unchanged.
+
+This retains .NET's ordinary CustomAttribute/MethodDef encoding and byte/byte[] forms;
+reference: https://github.com/dotnet/runtime/blob/main/src/libraries/System.Private.CoreLib/src/System/Runtime/CompilerServices/NullableAttribute.cs.
+
+## Nullable compiler marker declaration (2026-11-26)
+
+System.Runtime now declares System.Runtime.CompilerServices.NullableAttribute with
+public byte/byte[] constructors and a public readonly NullableFlags array field.
+The scalar form allocates one element; the vector form retains the supplied array.
+Flags are stored without constructor validation. AttributeUsage follows the .NET
+marker targets with inheritance disabled. Raven's ordinary class is sealed by default;
+no closed-hierarchy or runtime nullability semantics change is introduced.
+
+The extended writer also resolves explicitly scoped attributes locally when that
+scope equals the output identity. This avoids self AssemblyRefs for source-owned
+FlagsAttribute/AttributeUsageAttribute and uses ordinary MethodDef constructors.
+Raven's sample links the production marker/attribute sources and verifies scalar
+values and vector aliasing alongside nullable cast and params behavior in both engines.
+Compiler source and existing Runtime Contract mappings are unchanged.
+
+Full-core now advances beyond the missing marker and scoped-attribute path to another
+self AssemblyRef rejection. Its origin remains to be traced; whole-library execution
+and default-format migration remain open. The public API reference is refreshed by
+validating/promoting its existing embedded nullable marker; the historical native
+rendered archive has explicit manual coverage until full regeneration is possible.
+
+## Source-owned init-only modifiers (2026-11-26)
+
+IsExternalInit now has its production System.Runtime static marker declaration.
+Extended setter signatures use a required modifier whose TypeDefOrRef encoding
+selects the local TypeDef when the output owns the core; external cores retain
+TypeRefs. Both readers recognize local and external markers and continue to reject
+wrong marker names/kinds and invalid return signatures. No runtime initialization
+lock or change to init-only semantics is introduced.
+
+Authored constructor-to-setter calls and Raven object-initializer calls preserve 42
+in both engines. The owned image round-trips exactly without AssemblyRefs and a
+mutated local modifier is rejected. Existing external/CLR init-setter controls pass.
+Full-core now advances to GetCustomAttributesData declaration admission (flags 0x1e6,
+nonzero RVA); whole-library execution and the default-format gate remain incomplete.
+
+The Raven sample exposed a separate compiler discrepancy: assigning its init-only
+property in a constructor reports RAV0200, although the language specification allows
+that context. The sample uses supported object-initializer syntax to qualify persistence;
+constructor-context binding remains a tracked compiler follow-up, not a new language rule.
+No compiler source or Runtime Contract settings change in this slice.
+
+Author clarification (2026-11-26): Raven compiler discrepancies are recorded here for
+[Plan Raven branch bootstrapping](codex://threads/01a18ea9-a19d-7bd2-a706-3ee0552107ad)
+to fix during integration after the metadata migration goal is complete. This includes
+the init-only constructor assignment repro; no integration handoff has occurred yet.
+
+## Inherited interface implementation methods (2026-11-26)
+
+Both extended readers now admit the supported final/virtual/newslot method shape
+without requiring the declaring class itself to list an interface. A public base
+method can implement an interface introduced by a derived class. The existing writer
+already emits this shape, including a final method on RuntimeMemberInfo while its
+derived reflection descriptors introduce their interfaces. Other method flag checks
+remain in place. This is declaration admission, not new dispatch or Raven semantics.
+
+The authored and Raven closed-family fixture now calls Reader.Read through a Child
+that inherits Root.Read; Root has no interfaces. The CLR control and both neoCLR
+engines return 42. Existing family boundaries and malformed-image checks remain.
+The malformed WrongCategory fixture now identifies Child by its actual token instead
+of an obsolete hardcoded row after the Reader declaration was added.
+
+This follows ECMA-335 sixth edition II.15.4.2.2–3: final applies to virtual methods,
+and newslot requires virtual; listing an interface on the declaring class is not a
+requirement. Source: https://www.ecma-international.org/wp-content/uploads/ECMA-335_6th_edition_june_2012.pdf.
+Full-core advances to MVAR outside method scope. The next scoped-signature gap,
+full class-library execution and default-format qualification remain open. Compiler
+source and Runtime Contract configuration are unchanged; compiler discrepancies
+remain assigned to the eventual Raven bootstrapping integration handoff.
+
+## Method-scoped callable invocation (2026-11-26)
+
+Structural function Invoke MemberRefs now retain enclosing method parameters from
+their owning function TypeSpec. The C# reader reuses the already parsed owner signature
+after its exact signature-byte equality check; the Rust reader admits bounded MVARs
+while checking the same shape and retains executable use-site scope validation.
+Invoke does not become a generic method: its ordinary instance signature refers to
+the enclosing method's parameters. No writer encoding or Raven semantics change.
+
+Authored/Raven Apply<T>((T)->T, T) invokes a generic callback that constructs and reads
+Box<T>. Both engines return 42. The equivalent ordinary CLI projection passes the CLR
+control. Wrong constructed-owner and coherently mutated callable-owner/Invoke scopes
+are rejected before execution. Snapshot checks and API fingerprints pass.
+
+Full System.Runtime source-core emission now succeeds through extended CLI using the
+existing full source globs. This proves the compiler/writer/readback gate, not full
+runtime loading, verification, execution, dependent class-library builds or default-format
+readiness. Those remain the next migration gates. Compiler source and Runtime Contract
+settings are unchanged; compiler discrepancies remain for the eventual integration handoff.
+
+
+## Extended overload identity (2026-11-26)
+
+The neoCLR extended reader now includes generic arity and instance shape in method
+identity, matching the VM. CreateInstance and CreateInstance<T> in full System.Runtime
+previously collided despite distinct generic arity. Return type alone still does not
+distinguish overloads. No persistence encoding, compiler source, target mapping or
+Runtime Contract setting changes. Authored and Raven Pick()/Pick<T>() calls pass both
+engines; authored CLR execution and snapshot checks pass, and a true duplicate remains
+rejected. Full-core decoding next rejects Self owner validation; full-library runtime
+qualification, dependent libraries and the default-format switch remain open.
+
+
+## Interface Self property decoding (2026-11-26)
+
+The Rust extended reader now retains Self in interface property result and index
+signatures before checking owner, generic scope and accessor consistency. The writer
+and C# reader already support this existing contract. Authored/Raven fixtures preserve
+the property signature and execute the concrete accessor; a concrete-owner Self
+property is rejected. Raven requires the sample's existing bootstrap ownership/Self
+Runtime Contract mapping and matching assembly name. No compiler source or encoding
+change. Full-core decoding advances to constructed method definition/signature matching;
+full-library runtime and default-format qualification remain open.
+
+
+## Nominal array backing persistence (2026-11-26)
+
+The extended writer now persists the existing SetArrayBacking selection as required
+#Nex 0x4000 with one output TypeDef token. The existing RuntimeIterationContract
+arrayShapeTypeName drives it; compiler source and language semantics are unchanged.
+The declaration remains an ordinary generic class with its private T[] field and
+Object base, while array storage/instructions retain CLI semantics.
+
+Constructed member lookup follows declaring metadata ownership rather than assuming
+a nominal runtime owner representation. Runtime validation distinguishes the explicit
+backing from legacy intrinsic System.Array. Native specialization uses a private name
+for its executable shape, preserving source definition/origin metadata.
+
+Authored Array<T>.Create/newarr and a Raven source-core Array<T>.Echo consumer pass
+both engines; CLR and immutable readback controls pass. Malformed selection, missing
+feature and public storage are rejected. Full source-core emission succeeds and runtime
+decoding advances to comparison operand classification. Full execution, dependent
+libraries and default-format migration remain open. The new required feature needs a
+matching reader. No additional compiler metadata redesign is included.
+
+
+## Pointer equality and full-core decoding (2026-11-26)
+
+Extended bodies now admit ceq/beq/bne.un for matching unmanaged pointer types, including
+owner-scoped pointers in Ptr<T>.Equals. Existing typed-pointer address equality and
+Raven semantics are unchanged. Native admission covers raw pointer equality and existing
+ptr.fromint for supported targets; no new opcode or Runtime Contract configuration.
+
+Authored/Raven functions exercise null, equal nonzero and different addresses without
+dereferencing. CLR controls cover authored equality/branches. Mixed pointer targets
+remain rejected; ordered comparisons and broader CLI native-int/pointer interchange
+are gaps rather than new semantic rules. No compiler source change.
+
+Full System.Runtime extended-image decoding now succeeds. Full load-set validation,
+verification/execution, dependent libraries and the default-format switch remain open.
+
+
+## Full extended-core qualification (2026-11-26)
+
+The full System.Runtime source project emits, imports and loads through extended CLI.
+With an empty reserved System seed and explicit emitted Object root, all library IL
+functions pass typed-stack/control-flow verification. A Raven consumer allocates an
+initialized array and invokes imported System.Math.Max, returning 42 in both engines.
+The repeatable neoCLR scripts/verify-extended-core.py harness records tool/source and
+artifact hashes and only marks qualification after all commands pass.
+
+No compiler source, language semantics or Runtime Contract change. This qualifies the
+full-core load set and concrete consumer, not every API or dependent library. An isolated
+System.Data build stops at the host metadata API's GetTypeConstraints ("type constraints
+are not materialized for this snapshot"). That metadata gap is next; default-format
+migration and eventual bootstrapping handoff remain pending.
+
+
+## Empty extended type constraints (2026-11-26)
+
+Extended snapshots now materialize an empty nominal-bound list for unconstrained and
+special-only type parameters. Previously GetTypeConstraints treated the absent list
+as an unavailable view and stopped System.Data import. Declared bounds and category
+flags are unchanged. C# introspection/snapshot/CLR controls and existing authored/Raven
+constraint consumers pass in both engines. No encoding, compiler source or Runtime
+Contract change.
+
+System.Data advances to unsupported BoundMemberAccessExpression at ArrayList<T>.Count.
+An isolated probe fails with extended core input in both output formats; the native-core
+control advances to an imported generic field encoding limitation. The next investigation
+is metadata import/projection, not an assumed language change. Dependent-library and
+default-format gates remain open.
+
+### Extended interface-property import diagnosis (2026-11-26)
+
+ArrayList<T>.Count retains its getter association and CLI virtual/final/newslot flags.
+Raven imports virtual but currently reports IsFinal=false, so its portable property
+call gate rejects Count. Nonvirtual Capacity passes lowering and reaches the separate
+extended nominal-signature import limit. Preserve the valid CLI flags; defer the
+compiler symbol discrepancy to the requested integration handoff. No Runtime Contract,
+compiler source, language behavior or default-format change is made. Evidence and
+reproducers: neoCLR docs/validation/cli-property-import-20261126/README.md.
+
+### Imported generic signature persistence (2026-11-26)
+
+Extended output now writes standard GENERICINST signatures with AssemblyRef-scoped
+TypeRefs for imported generic classes/structs. Both readers validate arity/category;
+runtime resolution uses exact provider identity. Authored and Raven nullable Box<int>
+forwarding execute in both engines. No compiler source, Runtime Contract or source
+semantics change. Generic member/storage and nested-import support remain gaps;
+interface-accessor finality remains deferred to compiler integration. Evidence:
+neoCLR docs/validation/cli-imported-generics-20261126/README.md.
+
+### Imported constructed calls (2026-11-26)
+
+Extended persistence now supports imported nongeneric methods on constructed generic
+owners via TypeSpec-owned MemberRefs with open VAR signatures. Authored/Raven static
+calls and allocation/direct instance calls execute in both engines; Capacity now
+passes the previous local-only writer gate. Compiler source and Runtime Contract
+configuration are unchanged. Count finality projection remains deferred to compiler
+integration. Generic methods, virtual/interface imports, nested owners and fields
+remain migration work. Evidence: neoCLR
+docs/validation/cli-imported-methods-20261126/README.md.
+
+### Native owned-member identity (2026-11-26)
+
+Full-core collection allocation exposed private native renaming of owner-qualified
+constructors/getters. The linker now limits standalone function renaming to ownerless
+functions; owned names and exact IDs remain paired. The direct Raven collection
+constructor sample returns 42 in both engines. No compiler source, Runtime Contract
+or format change. Evidence: neoCLR docs/validation/cli-constructor-identity-20261126/README.md.
+
+### Fields storing imported types (2026-11-26)
+
+Extended CLI now persists locally declared fields storing imported nominal types,
+including constructed generic classes/structs. Standard FIELD/GENERICINST signatures
+retain provider identity; local layout inspection no longer treats TypeRef tokens
+as TypeDefs. Authored storage and a Raven ArrayList<int> field/Capacity consumer run
+in both engines, the latter against the full extended production core. No compiler
+source, Runtime Contract or source semantic change. Imported field-member access and
+Count finality projection remain separate gaps. Evidence: neoCLR
+docs/validation/cli-imported-storage-20261126/README.md.
+
+## Imported field members (2026-11-26)
+
+Extended CLI field imports now use ordinary FIELD MemberRefs with TypeRef or generic
+TypeSpec owners. The generic reference-class importer admits extended snapshots;
+open VAR signatures survive persistence. Runtime resolution checks the exact provider,
+name, signature, access, opcode storage kind and readonly contract, retaining provider
+layout ordinals. Authored and Raven consumers return 42 in both engines; malformed
+provider contracts are rejected. No Raven source or Runtime Contract changes.
+Extended value-owner imports, field-address authoring and broader imported dispatch
+remain gaps. Complete dependent-library/default-format qualification is still open.
+
+Qualification: neoCLR docs/validation/cli-imported-fields-20261126/README.md; sample: neoCLR samples/metadata-forwarding/imported-fields/Consumer.rvn.
+
+## Imported value-type field reads (2026-11-26)
+
+The public metadata field importer now admits extended CLI value-type snapshots,
+including generic struct fields bound through MakeConstructedReference. The existing
+MemberRef writer/readers and engine lowering preserve the same direct/addressed read
+contract as native snapshots. Authored and Raven consumers read nonzero fields in both
+engines; uninitialized addressed reads and external value-field stores remain rejected.
+No compiler source, Runtime Contract or instruction change. This closes value-owner
+read admission, not the existing external mutation gap or full-library/default-format
+qualification. Evidence: neoCLR docs/validation/cli-imported-value-fields-20261126/README.md.
+
+## Dependent-library checkpoint (2026-11-26)
+
+Fresh full System.Data/System.Networking builds against the qualified extended core
+still stop in Raven lowering. Count retains its known projection issue; an isolated
+CancellationTokenSource.Dispose call exposes final/virtual method projection and
+symbol-only callable eligibility, while Cancel on the same owner compiles. Preserve
+correct CLI flags and defer compiler fixes to the agreed integration handoff.
+A separate allocation probe reaches the nongeneric imported constructor writer gate;
+that is the next bounded metadata slice. No compiler source or Runtime Contract changes.
+Evidence: neoCLR docs/validation/cli-dependent-audit-20261126/README.md.
+
+## Imported nongeneric constructors (2026-11-26)
+
+Imported reference-class constructors now persist through standard TypeRef-owned
+MemberRefs and newobj. Both readers require instance/void signatures; scoped linking
+retains provider identity. Authored and Raven Counter(42) consumers pass both engines,
+with malformed constructor rejection and preserved generic-constructor regressions.
+No compiler source or Runtime Contract changes. Full-core CancellationTokenSource
+allocation now compiles and passes the interpreter, but native compilation rejects
+its local-initialization prefix before the base call. That is a separate next slice;
+full-library/default-format gates remain open. Evidence: neoCLR
+docs/validation/cli-imported-constructors-20261126/README.md.
+
+## Native constructor local initialization (2026-11-26)
+
+Native admission now permits complete local-address/initobj pairs before loading the
+receiver for the single base constructor call. Typed local validation, receiver escape
+checks and branch re-entry restrictions remain. A Raven nullable-field initializer
+qualifies the actual prefix and executes to 42 in both engines. No compiler source,
+Runtime Contract or metadata encoding change. The full-core cancellation probe advances
+to a separate duplicate-type-name failure in native compilation; it is not yet a
+passing native consumer. Evidence: neoCLR
+docs/validation/cli-constructor-locals-20261126/README.md.
+
+## Native selected-core verification (2026-11-26)
+
+The native verification projection now uses an explicit empty System seed after
+selection, instead of implicitly adding bundled System to the supplied core. This
+removes the duplicate System.Optional.None declaration that blocked the full-core
+Raven CancellationTokenSource allocation/Cancel probe; it now executes natively to 42.
+Original dependency verification and the second typed verification pass remain.
+No compiler source, Runtime Contract, metadata encoding or Raven behavior changes.
+Full-library/default-format gates and Count/Dispose integration ownership remain open.
+Evidence: neoCLR docs/validation/cli-native-type-identity-20261126/README.md.
+
+## Imported struct instance calls (2026-11-26)
+
+Extended CLI now admits nongeneric concrete imported struct methods with the existing
+managed-address receiver contract. Standard call and TypeRef-owned HASTHIS MemberRefs
+preserve provider identity; no method body is copied. Authored and Raven Number.Read
+consumers extend the imported-value fixture. Passing the value instead of an initialized
+managed address is rejected. Value constructors, nested owners and interface dispatch
+are outside this slice. No compiler source or Runtime Contract change; full-library
+and default-format gates remain open. Evidence: neoCLR
+docs/validation/cli-imported-value-methods-20261126/README.md.
+
+## Imported struct constructors (2026-11-26)
+
+The extended writer now admits imported nongeneric concrete struct constructors.
+TypeRef-owned .ctor MemberRefs and standard newobj use existing instance/void and
+constructor validation, producing values with unchanged semantics. Authored and Raven
+Number(42) consumers extend the imported-value regression fixture. No compiler source,
+Runtime Contract or reader/runtime changes; unsupported owner restrictions remain.
+Full-library/default-format gates and compiler discrepancy ownership are unchanged.
+Evidence: neoCLR docs/validation/cli-imported-value-constructors-20261126/README.md.
+
+## Constructed imported struct members (2026-11-26)
+
+The existing TypeSpec-owned MemberRef path is now covered by imported Cell<Int32>
+construction and instance Read calls, including a Raven consumer. Host assertions
+retain the open VAR 0 return signature and exact snapshot round-trip; the constructed
+owner supplies the type argument and the call uses an initialized managed receiver.
+No compiler, runtime, encoding or Runtime Contract change. This is bounded
+qualification, not general support for every generic/constraint/dispatch combination.
+Evidence: neoCLR docs/validation/cli-imported-generic-values-20261126/README.md.
+
+## Imported interface dispatch (2026-11-26)
+
+Extended CLI now admits nongeneric abstract interface instance imports through
+standard TypeRef-owned HASTHIS MemberRefs and callvirt. The Rust reader accepts an
+imported reference owner when resolved from the supplied catalog, retaining instance,
+constructor and value-receiver guards plus load-set binding/typed verification.
+Authored/Raven dispatch and a null-receiver case cover the path. Direct interface
+Call remains rejected by authoring. No compiler source or Runtime Contract changes;
+full-library/default-format gates and compiler discrepancy ownership remain open.
+Evidence: neoCLR docs/validation/cli-imported-interfaces-20261126/README.md.
+
+## Constructed imported interface dispatch (2026-11-26)
+
+The existing TypeSpec-owned imported interface path now has Echoer<Int32>.Echo(42)
+authored and Raven coverage, plus a null constructed-interface receiver. MemberRef
+assertions preserve open VAR 0 parameter/result signatures and exact snapshot bytes.
+No compiler, runtime, encoding or Runtime Contract change; this qualifies a bounded
+combination of the existing generic-member and imported callvirt contracts.
+Full-library/default-format and remaining import-combination gates stay open.
+Evidence: neoCLR docs/validation/cli-imported-generic-interfaces-20261126/README.md.
+
+## Foundation-library emission checkpoint (2026-11-26)
+
+Five isolated complete foundation abstraction projects target the qualified extended
+System.Runtime with unchanged source globs and Runtime Contracts. Configuration, DI,
+Logging and Options stop at the writer's local-only interface-relationship gate.
+A minimal Raven `Child : Disposable` reproduces it. Localization stops at a nested
+System.Runtime Some<T> import; the writer diagnostic now identifies the type, arity
+and nesting. None of these builds is qualified for execution. No compiler source
+or semantic contract changes. Imported InterfaceImpl persistence/readback is the next
+bounded task; nested imports remain separately tracked. Count/Dispose compiler cases
+keep their integration ownership, and full-library/default-format gates stay open.
+Evidence: neoCLR docs/validation/cli-foundation-libraries-20261126/README.md.
+
+## Imported interface relationships (2026-11-26)
+
+Extended CLI now persists nongeneric imported interface inheritance/implementation
+with ordinary InterfaceImpl/TypeRef rows and imported reference casts with
+castclass/isinst. Raven's typed imported-interface locals use these existing
+contracts. No compiler source, Runtime Contract configuration, source semantics or
+default output selection changes. The metadata writer/reader and neoCLR loader
+own this persistence fix; generic imported relationships/casts and nested nominal
+imports remain migration gaps, not permanent language restrictions.
+
+The complete Neo.Options.Abstractions source now emits. Configuration reaches a
+generic imported cast; DI and Logging reach generic imported interface relationships;
+Localization still reaches nested Optional.Some<T>. This is an emission checkpoint,
+not full-library runtime qualification. See [validation and limits](../../../neoclr/docs/validation/cli-imported-interface-edges-20261126/README.md).
+
+## Constructed imported interface relationships (2026-11-26)
+
+The metadata API now persists generic imported interface relationships and reference
+casts using standard GENERICINST TypeSpecs whose definition is a TypeRef. Owner VAR
+arguments and completed external contracts retain their existing semantics; runtime
+loading validates resolved interface kind and scope. No Raven compiler source,
+Runtime Contract setting, default output choice or source semantics changes.
+
+The full-source library retry advances Configuration to nested Optional.Some<T>,
+DI to RuntimeTypeHandle declaration admission, and Logging to call.virtual.generic.
+Localization still reaches nested Optional.Some<T>; Options still emits. These
+remain migration gaps, not permanent restrictions. Full-library execution and the
+compiler discrepancy handoff are not qualified by this checkpoint. See
+[the sample and validation](../../../neoclr/docs/validation/cli-imported-generic-edges-20261126/README.md).
+
+## Nested imported scopes (2026-11-26)
+
+The metadata API now emits/reads nested TypeRef declaring scopes and retains them
+for imported methods and fields. Generic constructions remain standard TypeSpecs.
+Raven's existing nested constructor/member/field syntax compiles without a compiler
+source or Runtime Contract change. Native specialization now preserves uncaptured
+generic lexical owners through private metadata-only companions; source metadata
+and private-access semantics remain intact. This is not implicit parameter capture.
+
+Configuration and Options abstraction libraries emit. Localization advances to
+indexer parameter attributes; DI still reaches RuntimeTypeHandle declaration admission
+and Logging still reaches generic virtual-call persistence. Full-library execution,
+default output selection and final integration handoff remain open. See
+[validation and limits](../../../neoclr/docs/validation/cli-imported-nested-20261126/README.md).
+
+## Explicit parameter-array indexer markers (2026-11-26)
+
+The extended writer now accepts Raven's explicit selected-core
+System.ParamArrayAttribute on a final vector parameter, including indexer getters.
+It emits the same standard Param/CustomAttribute metadata as SetParameterArray,
+without duplicate markers when both views are present. Core identity, empty payload,
+and final vector shape are checked. No Runtime Contract configuration, compiler
+source, calling convention, argument expansion, or default output selection changes.
+Other parameter attributes remain outside this bounded profile. The tested sample is
+neoCLR `samples/metadata-forwarding/parameter-array-indexer/Consumer.rvn`; evidence
+is recorded in neoCLR `docs/validation/cli-indexer-attributes-20261126/README.md`.
+This uses the existing CLI representation and needs no new native extension.
+
+## Imported RuntimeTypeHandle signatures (2026-11-26)
+
+PrimitiveType.RuntimeTypeHandle now persists as VALUETYPE with a selected-core TypeRef
+when no local primitive declaration exists. The runtime resolves intrinsic handle
+storage from the explicit provider's validated 0x83 binding; a matching name is not
+sufficient. Existing handle identity and non-address semantics remain unchanged.
+The authored cross-assembly forwarder and Raven typeof(int) sample pass both engines,
+with the Raven executable using the full production extended System.Runtime.
+Localization abstractions now emit; DI reaches another parameter-attribute admission
+gap. These are emission checkpoints, not full-library execution qualification.
+No compiler source, Runtime Contract configuration, default output selection or new
+extension format is introduced. Evidence: neoCLR
+`docs/validation/cli-imported-handles-20261126/README.md`.
+
+## Parameter attributes and imported enum arguments (2026-11-26)
+
+Extended CLI now preserves ordinary parameter CustomAttribute rows, including Raven's
+DynamicallyAccessedMembersAttribute contracts. Constructor signatures retain imported
+Int32 enum TypeRefs and blobs retain their values. Runtime decoding validates the
+explicit provider's enum declaration and attaches each attribute to its owning method
+with the original Param token, preserving introspection and retention analysis.
+The C# snapshot exposes read-only parameter attributes without executing constructors;
+external enum validation is deferred to dependency linking. Missing/nonenum providers
+reject. The full-core Raven retention sample returns42 in both engines and DI abstractions
+now emit. This is an emission checkpoint, not full DI execution qualification.
+No compiler source, Runtime Contract configuration, default format or new extension tag
+changes. Ordinary return/field/property/generic parameter attributes and type-valued or
+array arguments remain separate gaps. See neoCLR
+`docs/validation/cli-parameter-attributes-20261126/README.md` for qualification.
+
+## Generic interface callvirt persistence (2026-11-26)
+
+The extended writer now emits existing local generic interface invocation as ordinary
+callvirt with a MethodSpec. Forwarded caller MVAR arguments and concrete arguments retain
+the same instantiation semantics as direct generic calls. Runtime decoding admits the
+resolved MethodSpec while preserving instance/owner/constructor checks; static generic
+callvirt rejects and null receivers fault. CLR controls and authored/Raven execution
+in both engines pass. The Raven sample uses full extended core and its Runtime Contract.
+Logging abstractions now emit; full dependent-library execution/default-format gates
+remain open. No compiler source, Runtime Contract configuration or extension tag change.
+Imported generic methods and constructed generic method-owner support remain separate
+migration gaps. See neoCLR `docs/validation/cli-generic-virtual-20261126/README.md`.
+
+## Full implementation-library audit (2026-11-26)
+
+Configuration, DI, Logging and Options implementation source sets now have isolated
+build evidence against full extended core plus emitted abstraction dependencies.
+They reach compiler admission errors around Count, BeginScope<TState> and Find.
+Metadata retains valid final/virtual flags; Raven's imported IsFinal projection remains
+false. Keep compiler fixes with the agreed integration work, without altering CLI flags.
+Separate public metadata probes identify unsupported imported generic interface methods
+and imported generic call persistence, which remain metadata migration work here.
+No compiler source, Runtime Contract or default output changes. Exact failures, inputs
+and reproduction: neoCLR `docs/validation/cli-implementation-audit-20261126/README.md`.
+No full implementation-library execution is claimed.
+
+## Imported generic global calls (2026-11-27)
+
+Existing generic global imports now persist through MemberRef-owned MethodSpec with
+standard GENERIC/MVAR signatures and the existing namespace import relationship.
+Runtime resolution admits generic globals, preserving exact dependency identity,
+constraints, parameters and substituted return checks. Authored concrete/open forwarding
+and Raven consumers pass both engines; malformed arity, missing instantiation and
+return mismatch checks reject. Raven compilation uses the full-core Runtime Contract;
+the focused executable tests use the selected fixture core. No compiler source, Runtime
+Contract configuration, default format or new extension tag changes. Imported generic
+interface/nominal methods remain open. Evidence: neoCLR
+`docs/validation/cli-imported-generic-calls-20261127/README.md`.
+
+## Imported generic interface calls (2026-11-27)
+
+Generic methods on imported nongeneric interfaces now use TypeRef-owned MemberRefs,
+standard HASTHIS/GENERIC/MVAR signatures and callvirt MethodSpec. Explicit provider
+resolution validates interface ownership; existing dispatch and exact signature checks
+remain in effect. Authored and Raven forwarding consumers pass both engines, including
+null-receiver controls. Missing instantiations, incorrect arity and return mismatches
+reject. No compiler source, Runtime Contract setting, opcode or default output change.
+Generic methods on constructed owners and imported classes remain open. Raven compilation
+uses full core; executable fixture tests use the selected minimal core. Evidence:
+neoCLR `docs/validation/cli-imported-generic-interface-20261127/README.md`.
+
+## Imported generic class methods (2026-11-27)
+
+Generic methods on imported nongeneric reference classes now persist via standard
+TypeRef-owned MemberRef/MethodSpec. Static, direct nonvirtual, null-checking instance
+and final virtual calls are covered by authored execution in both engines. Raven's
+generic instance forwarder also passes both engines. Existing interface/global cases
+remain green. Explicit provider ownership and substituted signature checks remain;
+constructed generic owners and value receivers are separate migration gaps.
+
+This uses ordinary CLI signatures and instructions, with no new extension or opcode.
+No compiler source, Runtime Contract configuration or output defaults changed. Compile
+qualification uses full core, while executable fixtures use the selected minimal core.
+The previously recorded compiler finality/call-admission discrepancy is not fixed by
+metadata admission. Evidence: neoCLR
+`docs/validation/cli-imported-generic-class-20261127/README.md`.
+
+## Generic methods on constructed owners (2026-11-27)
+
+Existing MakeConstructedReference owner/method arguments now persist as MethodSpec over
+TypeSpec-owned MemberRef. Declaration VAR/MVAR scopes are preserved and substituted
+together, avoiding capture of caller method parameters carried by owner arguments.
+Authored local/imported class static calls, imported instance calls and Raven forwarding
+pass both engines with distinct Int32/Double arguments. Malformed instantiations reject.
+
+This uses standard CLI GENERICINST/MemberRef/MethodSpec; no compiler source, Runtime
+Contract settings, metadata extension or default format changed. Raven compiles against
+full core; executable tests use the selected minimal core. Generic interface-owner
+combinations and imported generic value receivers remain separate coverage gaps.
+Evidence: neoCLR `docs/validation/cli-constructed-generic-methods-20261127/README.md`.
+
+## Constructed generic interface dispatch (2026-11-27)
+
+The constructed-method implementation now has explicit local/imported generic interface
+coverage. IBox<T>.Pick<U> and Choose<U> preserve both return scopes; Raven forwards a
+generic interface call through a generic factory. Authored/Raven calls return42 in both
+engines, null receivers fail with NullReference, and malformed instantiations reject.
+This qualification required no runtime or persistence implementation change. Standard
+callvirt/TypeSpec-owned MemberRef/MethodSpec remains the mapping.
+
+No compiler source, Runtime Contract settings or default output changes. Compile tests
+use full core; executable fixtures use the selected minimal core. Imported generic value
+receivers and broader combinations remain open. Evidence: neoCLR
+`docs/validation/cli-constructed-generic-interfaces-20261127/README.md`.
+
+## Imported generic value receivers (2026-11-27)
+
+Concrete generic methods on imported structs now persist through ordinary MemberRef/
+MethodSpec, including constructed owners. Managed-address receivers are preserved:
+authored and Raven tests mutate Counter.Value and read the updated original storage.
+Constructed Cell<A>.Pick<B> forwarding also passes both engines. A raw ldloc-for-ldloca
+negative control rejects. Imported constructed initialization now emits TypeSpec;
+runtime decoding already supported it. The separate constructed-import ldtoken writer
+restriction remains open.
+
+Six interpreter and five native imported-generic test groups pass. No compiler source,
+Runtime Contract configuration, new opcode or output-default change. Compile tests use
+full core, executable fixtures the selected minimal core; full-library qualification
+remains open. Evidence: neoCLR
+`docs/validation/cli-generic-value-receivers-20261127/README.md`.
+
+## Imported constructed ldtoken (2026-11-27)
+
+LoadTypeToken now emits standard GENERICINST TypeSpec for imported constructed types.
+Authored class/value tokens and generic forwarding preserve provider definition identity
+and argument identity; malformed TypeSpec tokens reject. The full-core Raven typeof
+consumer checks equality, generic arguments and value classification and returns42 in
+both engines. Native retains the existing DAM2004 reflection-retention warning.
+
+DisplayName remains a declaration display name rather than a unique constructed identity;
+the sample uses semantic TypeInfo APIs. No runtime or compiler implementation, Runtime
+Contract configuration, new opcode or default format changed. Authored tests use the
+selected minimal core with explicit primitive identities; Raven execution uses full core.
+Evidence: neoCLR `docs/validation/cli-imported-constructed-tokens-20261127/README.md`.
+
+## Implementation-library re-audit (2026-11-27)
+
+After generic import and constructed-token qualification, full Configuration, DI,
+Logging and Options source sets still fail before metadata writing. Count member access,
+NullLogger.BeginScope<TState> and HashMap.Find admission remain compiler discrepancies;
+Logging's first reported failure is now FileLoggerProvider.rvn:205. Current IsFinal and
+method-arity predicates are recorded without changing compiler source or CLI flags.
+
+A separate public metadata probe confirms imported constructed value isinst is still
+rejected by the extended writer; that is the next bounded metadata slice. No Runtime
+Contract or format-default change. Full-library/default-format gates remain open.
+Evidence: neoCLR `docs/validation/cli-implementation-audit-20261127/README.md`.
+
+## Imported constructed value isinst (2026-11-27)
+
+The reproduced writer gap is closed with ordinary isinst/GENERICINST VALUETYPE TypeSpec.
+Matching boxed values retain the same Object reference; null and different generic
+instantiations return null. Authored identity controls and Raven match/unbox/field-read,
+null and mismatch consumers pass both engines, alongside local constructed regressions.
+No runtime implementation, compiler source, Runtime Contract settings or format-default
+change. Compile tests use full core; executable fixtures use the selected minimal core.
+Evidence: neoCLR `docs/validation/cli-imported-constructed-isinst-20261127/README.md`.
+
+## Return attributes (2026-11-27)
+
+Existing return attributes now persist in standard sequence-zero Param/CustomAttribute
+rows, with immutable C# inspection and runtime return-token ownership. Imported enum
+arguments use existing dependency validation. Authored and full-core Raven return
+retention consumers pass both engines; no compiler source or Runtime Contract change.
+Field/property/generic-parameter attributes and broader payloads remain migration gaps.
+Full-library/default-format gates remain open.
+
+## Ordinary field attributes (2026-11-27)
+
+Existing instance/static field attributes now persist in standard Field/CustomAttribute
+rows, with immutable C# projections and exact runtime field-token ownership. Authored
+and full-core Raven retention consumers pass both engines. No compiler source, Runtime
+Contract or format-default change. Enum/literal-field attributes remain unsupported;
+reject enum-member annotations rather than silently dropping them. Property/generic-
+parameter attributes, broader payloads and full-library/default-format gates remain open.
+Evidence: neoCLR `docs/validation/cli-field-attributes-20261127/README.md`.
+
+## Property attributes (2026-11-27)
+
+Existing instance/static property attributes now persist in standard Property and
+CustomAttribute rows. C# projections remain immutable; runtime Property tokens retain
+ownership independently from accessor MethodDef annotations. Authored and full-core
+Raven retention consumers pass both engines. No compiler source, Runtime Contract or
+format-default change. Generic-parameter attributes, broader payloads and full-library/
+default-format gates remain open.
+Evidence: neoCLR `docs/validation/cli-property-attributes-20261127/README.md`.
+
+### Raven attribute-target discrepancy
+
+An unqualified `[DynamicallyAccessedMembers(...)]` on the expression-bodied property
+was emitted on both Property and getter MethodDef. C# inspection confirmed the two
+targets; native execution rejected the method contract with DAM1001 on get_Type.
+Explicit `[property: DynamicallyAccessedMembers(...)]` emits only the Property
+annotation. The tested sample uses this explicit target and asserts the absence of
+method-level duplicates. Preserve correct metadata and retention validation; the
+unqualified-targeting compiler discrepancy is deferred to the agreed Raven integration
+handoff, with no compiler source changes in this slice. Reproduce by removing
+`property:` from this sample and comparing emitted attribute targets/native execution.
+
+## Generic-parameter attributes (2026-11-27)
+
+Type and method generic-parameter annotations now persist through standard GenericParam
+and CustomAttribute rows; the extended writer previously omitted them. C# collections
+remain immutable and runtime token ownership distinguishes type/method parameters with
+the same ordinal. Authored and full-core Raven retention consumers pass both engines.
+No compiler source, Runtime Contract or output-default change. Broader attribute payloads,
+literal-field attributes and full-library/default-format gates remain open.
+Evidence: neoCLR `docs/validation/cli-generic-parameter-attributes-20261127/README.md`.
+
+## Type-valued attribute audit (2026-11-27)
+
+Public probes retain nominal, vector, constructed-generic, tuple and function constants
+in native snapshots; the extended writer rejects all five. CLR controls use serialized
+type names, including reference-assembly scope distinct from resolved host types.
+The next payload slice needs standard name encoding/decoding and explicit catalog
+resolution; structural identity mapping remains required migration work. This audit
+adds no compiler/runtime/API implementation or Runtime Contract changes. Full-library/
+default-format gates remain open.
+Evidence: neoCLR `docs/validation/cli-type-attribute-audit-20261127/README.md`.
+
+## Serialized type-name codec foundation (2026-11-27)
+
+An internal Rust parser/encoder now preserves escaped nominal names, per-argument
+assembly scopes, nested generic constructions and vector depth. Twelve .NET TypeName
+projections and malformed/bounded-input tests qualify syntax only. It is not connected
+to attribute loading yet; type-valued payloads still reject. Catalog resolution, C#
+payload integration, structural mapping and Raven execution qualification remain next.
+No compiler source, Runtime Contract or format-default change.
+Evidence: neoCLR `docs/validation/cli-type-name-codec-20261127/README.md`.
+
+## Nominal type-valued attributes (2026-11-27)
+
+Extended CLI now persists nominal/nested/imported/constructed, primitive and vector
+fixed type constants through standard serialized type names and explicit catalog
+resolution. C# authoring/inspection and CLR controls pass; authored and full-core Raven
+consumers pass both engines. Primitive constants preserve provider storage binding.
+No new extension tag, compiler source, Runtime Contract or output-default change.
+Structural constants still need mapping; full-library/default-format gates remain open.
+The Raven sample also exposed imported NominalTypeInfo-to-MemberInfo receiver upcasts
+being rejected by runtime CLI verification; fix this separately, without changing Raven.
+Evidence: neoCLR `docs/validation/cli-type-values-20261127/README.md`.
+
+## Imported reference upcasts (2026-11-27)
+
+Runtime CLI lowering now walks explicit dependency reference ancestry when checking
+stack assignments and inherited receivers. This closes the NominalTypeInfo-to-MemberInfo
+failure discovered by the preceding Raven sample. Transitive upcast and reverse-conversion
+negative fixtures pass; the full-core Raven consumer passes both engines. C# authoring
+uses existing DeclareClassBase contracts. No compiler source, Runtime Contract, opcode,
+format default or language semantic changes. Structural constants and full-library gates
+remain open. Evidence: neoCLR `docs/validation/cli-reference-upcasts-20261127/README.md`.
+
+## Structural type constants in attributes (2026-11-27)
+
+Closed structural tuple/vector, union, intersection and function type-valued arguments
+now persist using a required 0x8000 feature and tagged TypeSpec operand in the fixed
+attribute payload. Existing semantic APIs and signature rules stay intact; nominal
+constants retain standard serialized names. C# snapshots preserve shapes and exact
+images; malformed feature/token/open-signature controls reject. Authored consumers
+and the full-core Raven tuple/function inspection sample pass both engines.
+No compiler source, Runtime Contract or format-default change. Older readers reject
+the required feature; stock CLR does not interpret structural payloads. Full-library
+and default-format/handoff gates remain open. Evidence: neoCLR
+`docs/validation/cli-structural-attributes-20261127/README.md`.
+
+## Whole dependent method-signature blocker (2026-11-27)
+
+A complete Neo.Signals build now isolates an additional persistence gap: SignalSource<T>.Emit
+uses T as its whole method signature. Native metadata supports the public function shape
+and boxed implementation ABI; extended CLI does not yet preserve this pair. Corrected the
+writer diagnostic so it reports the unsupported method instead of querying unresolved
+parameter/result views. Native materialization tests remain green. No compiler source,
+Runtime Contract, runtime behavior or output-default change. The next mapping must retain
+both public signature and transport ABI through required metadata, then qualify Raven
+in both engines. Evidence/proposed mapping: neoCLR `docs/validation/cli-signals-library-20261127/README.md`.
+
+## Dependent method-signature persistence (2026-11-27)
+
+Required feature `0x10000` now preserves dependent public FunctionType separately from
+abstract/boxed MethodDef transport signatures. C# snapshots and Rust loading restore
+existing native contracts; closed local owner calls validate the materialized public
+shape. Authored and full-core Raven forwarding consumers pass both engines, with malformed
+relationship/ABI/call rejection. Complete Neo.Signals and SignalsDemo now emit; their
+execution exposes initial TypeRef admission for a constructed SignalSource<T> member
+owner as the next gap. No compiler source, Runtime Contract or default-format change.
+Open/method-generic dependent calls and full-library/imported execution remain unqualified.
+Evidence: neoCLR `docs/validation/cli-dependent-signatures-20261127/README.md`.
+
+## Imported unit binding and Signals diagnosis (2026-11-27)
+
+The explicit provider binding now admits imported inhabited System.Void storage and
+initobj. Authored and full-core Raven unit consumers pass both engines. Missing scope
+and wrong CLASS categories still reject. No compiler source, Runtime Contract or
+format selection changes. The earlier Signals TypeSpec-owner diagnosis was incomplete:
+provider unit admission was the underlying blocker. Signals now reaches a duplicate-type
+validation error. Imported unit-valued function results also require an independent
+no-result discriminator in FunctionImport; this remains open.
+Evidence: neoCLR `docs/validation/cli-imported-unit-20261127/README.md`.
+
+## Imported result shape (2026-11-27)
+
+Extended CLI import lowering now preserves the signature's no-result discriminator
+in FunctionImport. Unit-valued calls remain value-returning after generic substitution.
+Legacy native imports without the optional field retain their earlier inference.
+Authored calls and a two-assembly Raven Identity<unit> sample return 42 in both engines.
+No compiler source, Runtime Contract, CLI extension or instruction changes. Signals
+duplicate-type validation and full-library/default-format/handoff gates remain open.
+Evidence: neoCLR `docs/validation/cli-unit-import-calls-20261127/README.md`.
+
+## Assembly-owned internal CLI declarations (2026-11-27)
+
+Internal top-level types and their nested descendants now receive assembly-qualified
+execution keys while preserving source names, metadata origins and identities. This
+reuses the native writer's separation of execution keys and introspection names.
+Authored and Raven two-assembly callback consumers pass both engines; complete Signals
+passes the interpreter and reaches native unit-boxing admission as the next gap.
+Public same-name assembly types and friend imports remain separate qualification gaps.
+No compiler source, Runtime Contract, CLI encoding or instruction change.
+Evidence: neoCLR `docs/validation/cli-internal-owners-20261127/README.md`.
+
+## Native unit boxing (2026-11-27)
+
+The native backend now admits inhabited unit through its existing scalar-box and
+exact-tag query paths. Authored round-trip, distinct-reference, wrong-type and null
+controls agree with the interpreter and a CLR fieldless-value control. A full-core
+Raven generic unit-boxing sample returns 42 in both engines. No compiler source,
+Runtime Contract, CLI encoding or instruction changes. Signals native compilation
+now reaches metadata-origin validation; complete native execution remains open.
+Evidence: neoCLR `docs/validation/cli-unit-boxes-20261127/README.md`.
+
+## Dependent signature parameter origins (2026-11-27)
+
+Native specialization now rebuilds parameter-origin slots for the closed public
+function signature. The boxed implementation's one Object[] transport parameter
+cannot describe a zero- or two-argument callback. Source metadata and persisted
+Param rows remain unchanged; synthesized execution slots use zero tokens. Origin
+validation remains strict and now identifies the failing member and slot counts.
+
+The Raven zero/two-argument forwarding sample returns 42 in both engines. Complete
+SignalsDemo now passes both engines, including ordered subscriptions, duplicate
+handles, nullable arguments and removal. No compiler source, Runtime Contract,
+CLI encoding or calling-convention changes. Boxed dependent implementations remain
+a neoCLR extension; their transport representation is not a new .NET semantic rule.
+Broader open/method-generic combinations, full-library/default-format and handoff
+gates remain open. Evidence: neoCLR
+`docs/validation/cli-dependent-arities-20261127/README.md`.
+
+## Imported init-only setter audit (2026-11-27)
+
+The C# authored imported constructed setter preserves standard IsExternalInit modreq,
+round-trips exactly, and executes on .NET. Both neoCLR engines reject that modifier
+at the shared reader. Raven's equivalent source compiles and executes in both engines,
+but its consumer MemberRef omits the modifier retained by the provider MethodDef.
+Execution alone therefore does not establish signature preservation. Next work must
+admit and validate exact imported modifier agreement; compiler emission discrepancy
+ownership remains separate. No executable/API/Runtime Contract changes in this audit.
+Evidence: neoCLR `docs/validation/cli-imported-init-audit-20261127/README.md`.
+
+## Imported init-only setter admission (2026-11-27)
+
+Direct generic/nongeneric imported setters now admit standard IsExternalInit return
+modifiers and validate agreement with provider properties. Authored controls pass
+.NET and both neoCLR engines; malformed/missing/extra modifiers reject. The complete
+nominal suite passes 212 tests. Raven-authored provider bodies execute through a
+correctly authored import in both engines. The unchanged Raven consumer now rejects
+its missing modifier, preserving the integration gap instead of silently ignoring it.
+Int32Emitter's symbol-only CreateMethodReference path lacks init-only propagation;
+its API/interop contract needs a subsequent slice. No compiler or Runtime Contract
+change here. Evidence: neoCLR `docs/validation/cli-imported-init-20261127/README.md`.
+
+## Symbol-authored init-only references (2026-11-27)
+
+CreateMethodReference now accepts isInitOnly, validates setter shape, preserves the
+standard required return modifier and rejects conflicting interned contracts. Explicit
+semantic-fact authoring passes C#/.NET and both engines; a symbol-authored harness over
+Raven provider bodies also returns 42 in both engines. Binary API consumers must rebuild;
+the unchanged Raven driver rebuild and source-consumer compilation pass. Its emitter
+still needs to pass MethodKind.InitOnly to the new parameter in the agreed integration
+work. No compiler source or Runtime Contract changes. Evidence: neoCLR
+`docs/validation/cli-symbol-init-20261127/README.md`.
+
+## Imported enum conversion audit (2026-11-27)
+
+The rebuilt Raven driver still fails four implementation libraries before writing;
+Logging now reports DefaultLoggerFactory member access. A separate imported Int32-enum
+conversion probe passes ordinary CLI/.NET and Raven Native output in both engines,
+but ExtendedCli fails at the local-only conversion writer guard. Next work must retain
+CLI I4 stack semantics and provider-scoped nominal enum storage without a new opcode.
+No implementation/API/compiler changes in this checkpoint. Evidence: neoCLR
+`docs/validation/cli-imported-enum-audit-20261127/README.md`.
+
+## Imported enum conversion (2026-11-27)
+
+Explicit imported Int32 enum conversions now use the existing CLI I4 evaluation-stack
+semantics, with provider-classified nominal storage/call adaptation. Authored snapshot,
+.NET, interpreter/native and full-core Raven consumers pass, including named, undefined
+and Int32 boundary values. Wrong-category and wrong-scope decoy controls reject.
+No compiler source, Runtime Contract, opcode or feature-bit changes. Other imported enum
+storage/boxing combinations and full-library/default-format gates remain open.
+Evidence: neoCLR `docs/validation/cli-imported-enums-20261127/README.md`.
+
+## Imported enum managed storage (2026-11-27)
+
+Provider-validated Int32 enums now admit standard initobj/ldobj/stobj with exact nominal
+managed-address identity. Authored .NET and both neoCLR engines preserve zero default,
+undefined values and independent copies; a full-core Raven ref/default sample returns
+42 in both engines. A distinct enum address rejects even with the same underlying type.
+No compiler source, Runtime Contract or encoding changes. Other enum operation
+combinations and full-library/default-format gates remain open. Evidence: neoCLR
+`docs/validation/cli-imported-enum-storage-20261127/README.md`.
+
+## Imported enum boxing (2026-11-27)
+
+Explicit imported Int32 enum references now persist box, unbox.any and isinst using
+standard scoped TypeRef operands. Provider classification and existing nominal enum
+storage remain authoritative; no opcode, extension feature, Runtime Contract or
+compiler emission change is needed. C# snapshots and stock .NET controls cover exact
+type tests, identity, null and unrelated-value failures. Focused engine tests and a
+full-core Raven pattern consumer qualify the corresponding neoCLR paths.
+
+A deliberate existing semantic difference remains visible: .NET unbox.any accepts
+a box of another enum with the same underlying type, whereas neoCLR requires exact
+enum identity and returns InvalidCast. This slice preserves that documented behavior;
+it does not claim complete .NET enum-unboxing alignment. Wider enum storage, remaining
+operation combinations, full-library compiler blockers and default-format/handoff
+qualification remain open. See neoCLR evidence `docs/validation/cli-imported-enum-boxes-20261127/README.md`.
+
+Native selection also retains types used only by unbox.any; CLI string operands
+receive their Object reference view before boxed-value queries. Negative tests compile
+each entry independently, including consumers with no matching box producer.
+
+## Imported enum arrays (2026-11-27)
+
+The existing standard newarr/ldelem/stelem encoding now has explicit imported Int32
+enum qualification: provider-scoped TypeRefs retain nominal array storage, zero
+initialization and undefined enum values. C# snapshot and .NET controls, focused
+interpreter/native tests and a full-core Raven Array<StringComparison> consumer cover
+these paths. Null and empty-array indexed reads preserve NullReference and
+IndexOutOfRange faults. Native newarr now admits Int32 enums and allocates initialized
+pointer-free scalar storage, retaining nominal array and element identities. Typed
+stores use the corresponding primitive-storage path rather than tracing numeric bits
+as references. No writer, reader, opcode, Runtime Contract or compiler-source change.
+
+This qualification does not cover enum array covariance/equivalence, managed element
+addresses, wider enum underlying types or every generic array member. Full-library
+compiler blockers, init-only emitter propagation, default-format cleanup and final
+handoff remain open. See neoCLR `docs/validation/cli-imported-enum-arrays-20261127/README.md`.
+
+## Managed array element addresses (2026-11-27)
+
+The metadata API now persists existing Ldelema authoring as CLI opcode 0x8f with its
+scoped type token. The reader validates complete operands, exact array element types
+and I4 indices, then produces the existing typed managed address. Native execution
+adds initialized scalar/Int32-enum element addresses to the previously supported byte
+path, checking null and bounds before exposing the address. No feature bit, guest API,
+Runtime Contract or new native service is needed.
+
+C# snapshot/.NET controls and both engines cover typed ref writes, default reads,
+ordinary indexed reads and null/bounds faults. Raven rejects ref values[0] before
+emission (NEOMETA001: only owned locals or ref/out parameter addresses). A separate
+metadata-authored caller exercises a Raven-authored ref function in both engines;
+that does not qualify the rejected source consumer. Raven emitter integration must
+lower supported array-element lvalues to Ldelema rather than requiring copied locals.
+
+Readonly prefixes, reference-element covariance, general record/structural element
+addresses and GC stress with interior borrows are not newly qualified. Existing
+reserved-array borrow restrictions remain. Full-library/default-format/handoff gates
+remain open. See neoCLR `docs/validation/cli-array-addresses-20261127/README.md`.
+
+## Compact I4 array instructions (2026-11-27)
+
+The extended reader now accepts standard ldelem.i4 (0x94) and stelem.i4 (0x9e),
+without type-token operands. It derives exact storage identity from the array and
+uses existing I4 stack adaptation for Int32, UInt32 and provider-validated Int32 enums.
+Literal-null receivers retain null faults; incompatible element widths reject.
+No new runtime instruction, feature bit or metadata table is introduced.
+
+C# snapshot/.NET controls and both engines cover scalar and enum reads/writes plus
+null/bounds failures. A Raven Int32-array program is tested after a controlled rewrite
+of its five token-bearing operations to compact forms (four nops preserve offsets).
+This qualifies reader/runtime compatibility; Raven's neoCLR writer still emits typed
+element operations. Its ordinary .NET emitter already selects compact forms. No
+compiler source or Runtime Contract changes; other compact array opcodes, reference
+covariance and remaining compiler/default-format/handoff gates remain open.
+See neoCLR `docs/validation/cli-compact-arrays-20261127/README.md`.
+
+## Compact I8 and floating array instructions (2026-11-27)
+
+The extended reader now also accepts ldelem.i8/stelem.i8, ldelem.r4/stelem.r4 and
+ldelem.r8/stelem.r8. Int64/UInt64 retain the I8 stack category; Single/Double retain
+separate storage while using the existing CLI floating-stack promotion/rounding.
+Storage is derived from the actual array; incompatible kinds reject. Literal null
+is adapted to the instruction's expected storage without allocating an array.
+
+.NET and both-engine controls cover integer extremes, unsigned high-bit patterns,
+Single/Double values, NaN/infinities and null/bounds faults. A Raven Double-array probe
+passes both engines after controlled normalization of five typed operations to compact
+R8 forms. Compiler emission and writer defaults remain token-bearing; this is reader
+compatibility qualification. No new native operation, feature bit or Runtime Contract.
+Other compact forms, native-sized indices and full-library/default-format/handoff
+gates remain open. See neoCLR `docs/validation/cli-wide-compact-arrays-20261127/README.md`.
+
+## Compact narrow integer array instructions (2026-11-27)
+
+The extended reader now accepts ldelem.i1/u1/i2/u2 and stelem.i1/i2. It retains the
+array's Byte/SByte/Int16/UInt16 storage identity, applies the load opcode's signed or
+unsigned extension independently, and reuses existing narrow storage truncation.
+.NET and both-engine controls cover all eight storage/load-signedness combinations,
+13 boundary values per combination, and null/bounds faults.
+
+A Raven byte-array program passes both engines after controlled normalization of
+five typed operations to ldelem.u1/stelem.i1. Writer defaults, compiler source and
+Runtime Contracts are unchanged. Boolean/Char aliases, native-int/reference compact
+forms, native-sized indices and full-library/default-format/handoff gates remain open.
+No new runtime operation or metadata extension. See neoCLR `docs/validation/cli-narrow-compact-arrays-20261127/README.md`.
+
+## Compact native-integer and U4 arrays (2026-11-27)
+
+The extended reader now accepts ldelem.i/stelem.i for IntPtr/UIntPtr arrays and
+ldelem.u4 for the existing I4 storage family. U4 loads retain I4 stack bits; subsequent
+unsigned widening remains an explicit conversion. Native-integer loads/stores reuse
+the native stack category and preserve the array's signed/unsigned storage identity.
+
+.NET and both-engine controls cover high-bit values, values beyond 32 bits, unsigned
+U4-to-I8 widening and null/bounds faults. A normalized Raven nint-array consumer passes
+both engines on the tested 64-bit platform. Writer defaults, compiler source and
+Runtime Contracts remain unchanged. Raw pointer arrays, Boolean/Char aliases,
+reference compact forms, native-sized indices and full-library/default-format/handoff
+gates remain open. See neoCLR `docs/validation/cli-native-compact-arrays-20261127/README.md`.
+
+## Compact reference arrays (2026-11-27)
+
+The extended reader accepts standard ldelem.ref/stelem.ref and derives the element
+contract from the array operand. Existing typed reference-array operations handle
+initialized nulls, identity, replacement, null-array and bounds faults. Scalar
+storage is rejected. No new runtime opcode, metadata extension or public API.
+
+.NET controls and both engines cover local class, Object, string and jagged arrays.
+The Object fixture explicitly casts its local class instance to the bootstrap Object
+view; implicit bootstrap-root assignment is not qualified by this test. A Raven
+string-array sample executes in both engines after five typed operations are
+normalized to compact reference operations. This test-only rewrite preserves method
+offsets and is restricted to this known homogeneous probe. Compiler source, writer
+defaults and Runtime Contracts remain unchanged.
+
+Array covariance and runtime-checked incompatible reference stores remain alignment
+gaps, not newly defined semantics. This slice preserves the existing exact array
+contract. Native-sized indices, remaining compact aliases and full-library/default-
+format/handoff qualification also remain open.
+
+Evidence: neoCLR docs/validation/cli-reference-compact-arrays-20261127/README.md.
+
+## Compact Boolean arrays (2026-11-27)
+
+Boolean element storage now admits ldelem.i1/ldelem.u1 and stelem.i1 in the extended
+reader, reusing existing byte truncation and noncanonical Boolean storage. Signed
+loads sign-extend; unsigned loads zero-extend. The array keeps its Boolean identity.
+No new runtime instruction, writer encoding, public API or Runtime Contract change.
+
+.NET and both-engine controls cover signed/unsigned loads, 16 boundary/noncanonical
+values, and null/bounds faults. A Raven bool[] sample compiles unchanged; a test-only
+copy normalizes six typed operations to ldelem.u1/stelem.i1 and returns 42 in both
+engines. The normalizer is restricted to this known homogeneous probe.
+
+This closes the compact Boolean alias gap without changing source Boolean semantics.
+Character storage is not reinterpreted here. Native-sized indices, reference-array
+covariance/dynamic incompatible stores and full-library/default-format/handoff gates
+remain open.
+
+Evidence: neoCLR docs/validation/cli-boolean-compact-arrays-20261127/README.md.
+
+## Native-sized array indices (2026-11-27)
+
+Metadata authoring and extended body loading now accept Int32 and native integer
+indices for array reads, writes and element addresses. Native execution checks all
+index bits before adapting to the existing Int32-bounded array layout. Interpreter
+and shared verification already supported these index types. Literal-null compact
+reference stores now retain the stored reference category and reach the null fault.
+
+Typed/compact Int32 and String fixtures pass .NET and both engines, including
+4294967296, negative indices, nulls and scalar addresses on the 64-bit host. Raven's
+direct nint-index sample still reports NEOMETA001; a metadata-authored caller using
+a Raven nint-returning provider passes both engines. This does not qualify direct
+source indexing. Compiler source, Runtime Contracts and format defaults are unchanged.
+
+Native-sized allocation lengths, broader array covariance/store checks, compiler
+emission gaps and full-library/default-format/handoff gates remain open.
+
+Evidence: neoCLR docs/validation/cli-native-indices-20261127/README.md.
+
+## String scope audit correction (2026-11-27)
+
+Isolated controls show that same-reference String equality works in both engines
+without Object TypeRef. The missing-scope error reported during native-index testing
+comes from compact literal-null array loads, which currently request an Object
+element contract. That loader gap remains open. Repeated equal string literals have
+fresh identities in both engines, consistent with the existing platform design;
+automatic literal interning remains unselected and is not changed by this migration.
+No implementation or new Raven-source qualification is claimed by this audit.
+
+Evidence: neoCLR docs/validation/cli-string-scope-audit-20261127/README.md.
+
+## Literal-null compact reference arrays (2026-11-27)
+
+Compact reference loads and null stores through a literal-null array no longer
+require an Object TypeRef. Lowering uses the existing internal null storage and
+retains a null analysis marker for the unreachable load result. No assembly scope
+is guessed, no public type is added, and an actual runtime array operation still
+produces the NullReference fault. Non-null arrays retain their element contracts.
+
+.NET controls and both engines cover discarded loads, null stores and a String
+return consumer without any Object TypeRef. Raven's typed and normalized compact
+null-array consumers retain the terminal fault. Existing fresh literal identity,
+compiler semantics, Runtime Contracts and writer defaults are unchanged.
+
+Evidence: neoCLR docs/validation/cli-null-reference-arrays-20261127/README.md.
+
+## Array fault ordering (2026-11-27)
+
+The interpreter now checks a null array receiver before converting/validating a
+negative index. This aligns its terminal fault with .NET controls and native code:
+null plus an invalid index produces NullReference; a non-null array still produces
+IndexOutOfRange for invalid indices. Operand expressions are still evaluated before
+the array instruction. No catchable exceptions or compiler semantics are introduced.
+
+Typed/compact Int32 and String controls cover negative I4/native and high-bit native
+indices on null arrays, including scalar element addresses. Both engines pass. Raven
+original/compact negative-index null-array consumers retain NullReference. Compiler
+source, Runtime Contracts and format defaults remain unchanged.
+
+Evidence: neoCLR docs/validation/cli-array-fault-order-20261127/README.md.
+
+## Native-sized array allocation lengths (2026-11-27)
+
+NewArray/newarr authoring and extended loading accept I4 and native-integer counts,
+including a direct ldlen result. Native execution checks the full count before calling
+its existing Int32-length allocator ABI. Negative values retain RuntimeError; counts
+above the existing Int32 array limit retain ArrayLimitExceeded. The .NET controls
+report OverflowException for the tested invalid values; neoCLR retains terminal faults.
+
+Byte, Int32, String and jagged-array controls pass both engines, including zero/one,
+ldlen-to-newarr and a high count whose low 32 bits are zero. A metadata-authored
+caller allocates using a Raven nint-returning provider and passes both engines.
+Array<T>.Create retains its existing Int32 public parameter; no new source overload,
+compiler emission, Runtime Contract or format-default change is implied.
+
+Full-library compiler blockers, array covariance/store checks and default-format/
+handoff qualification remain open. The Raven driver hash matches the prior library
+audit, so those unchanged failing builds were not repeated in this slice.
+
+Evidence: neoCLR docs/validation/cli-native-lengths-20261127/README.md.
+
+## Native stack authoring normalization (2026-11-27)
+
+The metadata body validator now uses one native-integer evaluation category for
+IntPtr and UIntPtr, matching the existing runtime reader. Raw ldlen uses that category
+instead of a special marker. It can feed array indices/addresses, native locals,
+arguments and returns without an artificial conversion. Declared storage signatures
+retain their signed/unsigned identity; returning a native value as Int32 still needs
+conversion. The obsolete conv.i4-only length diagnostic is removed.
+
+.NET and both-engine controls cover raw length flows and signed/unsigned calls with
+all high bits set, while reflection checks retain IntPtr/UIntPtr signatures. A Raven
+nuint-returning count consumer executes in both engines. No runtime opcode, compiler
+source, Runtime Contract or output-format change. Mixed-width arithmetic and broader
+full-library/default-format qualification are not established by this slice.
+
+Evidence: neoCLR docs/validation/cli-native-stack-20261127/README.md.
+
+## Full-core array API qualification (2026-11-27)
+
+A direct Raven consumer now executes Array<T>.Create, Empty, ForEach with a bound
+instance callback, and GetIterator/MoveNext/Current/Dispose from full extended core.
+Initialized elements and matching callback/iterator totals return 42 in both engines.
+No opcode normalization, compiler source, Runtime Contract, public API or runtime
+change is involved. This qualifies actual library implementation paths beyond direct
+array instruction fixtures; it does not close full-library or format-default gates.
+
+See [evidence](../../../neoclr/docs/validation/cli-array-api-20261127/README.md).
+
+## Imported class-base audit (2026-11-27)
+
+A two-assembly Raven program with an open provider class, private base storage,
+constructor chaining and an inherited call returns 42 in both engines using Native
+format. ExtendedCli emits the provider but rejects the consumer in nominal writer
+admission. Existing .NET external-base controls pass. This is a persistence gap,
+separate from the deferred compiler member-projection/admission discrepancies.
+
+The next slice must preserve TypeDef.Extends/TypeRef dependency identity and provider
+layout across the writer and both readers; simply removing the writer guard would
+misencode arbitrary bases. Native APIs already support external class bases, including
+constructed forms. Start with nongeneric ownership and qualify constructor/storage/
+virtual behavior; constructed inheritance remains tracked follow-up. No semantics,
+Runtime Contract, compiler source or default-format change is made by this audit.
+
+See [evidence](../../../neoclr/docs/validation/cli-external-base-audit-20261127/README.md).
+
+## Imported nongeneric class bases (2026-11-27)
+
+Extended CLI now persists existing nongeneric external class-base contracts through
+ordinary TypeDef.Extends/TypeRef/AssemblyRef identity. C# inspection preserves the
+scoped base; runtime dependency loading checks exact provider declarations and
+retains inherited field prefixes without copying fields into the derived definition.
+Missing, sealed, interface and value bases reject. Existing constructor chaining,
+object/value ancestry and virtual dispatch semantics remain unchanged.
+
+.NET controls, transitive provider storage and override fixtures, and a direct
+full-core Raven two-assembly inheritance consumer qualify both engines. Constructed
+external ancestry and imported abstract-class method combinations remain migration
+gaps. No compiler source, Runtime Contract or format-default change; full-library and
+handoff gates stay open.
+
+See [evidence](../../../neoclr/docs/validation/cli-external-bases-20261127/README.md).
+
+## Imported abstract class slots (2026-11-27)
+
+Extended CLI now writes public abstract-class callvirt references using ordinary
+TypeRef/MemberRef identity. The provider owns the abstract declaration; derived
+classes retain normal override metadata. Definition-based ImportReference admits
+nongeneric, public, instance, virtual, abstract, nonfinal slots on nongeneric abstract
+reference classes. Symbol-authored references remain supported. IsInterfaceMethod
+now reflects the declaring interface, not abstractness; use RequiresVirtualDispatch
+for call selection. Direct abstract calls still reject before body mutation.
+
+.NET snapshots/dispatch/null controls, interface regressions, both-engine authored
+fixtures and a direct two-assembly Raven sample pass. Null retains neoCLR's terminal
+fault semantics. No runtime implementation, compiler source, Runtime Contract or
+format-default change. Constructed external ancestry, other generic abstract
+combinations and full-library/handoff qualification remain open.
+
+See [evidence](../../../neoclr/docs/validation/cli-abstract-bases-20261127/README.md).
+
+## Local constructed class bases (2026-11-27)
+
+Extended CLI now persists a local generic base through GENERICINST TypeSpec in
+TypeDef.Extends, retaining the derived declaration's VAR scope. Both readers validate
+constructed ancestry after signatures are available. Runtime layout follows local
+base definitions by name and arity, preserving generic inherited storage and virtual
+overrides. Out-of-scope VAR, method parameters and inheritance cycles reject.
+
+.NET controls, transitive storage/override and same-name/different-arity fixtures,
+and a direct full-core Raven derived-class consumer qualify both engines. This closes
+a prerequisite found while examining external generic bases. Constructed external
+ancestry remains unported, including imported classes with generic ancestors. No
+compiler source, Runtime Contract, type semantics or format-default change; full-library
+and handoff gates remain open.
+
+See [evidence](../../../neoclr/docs/validation/cli-constructed-base-20261127/README.md).
+
+## Imported constructed class bases (2026-11-27)
+
+Extended CLI now persists external generic ancestry using GENERICINST TypeSpec
+Extends with scoped TypeRef identity and declaring-type argument origins. The C#
+reader admits reference constructions and validates scope. Runtime declaration
+loading checks provider class kind/arity, follows generic provider ancestry for field
+prefixes, and preserves the full generic base signature for linking and substitution.
+Missing/sealed/interface/value bases and invalid argument scopes reject; ambiguous
+scoped references reject. No provider fields are copied into derived TypeDefs.
+
+.NET controls cover forwarded VAR 1, a generic provider ancestor, inherited storage
+and virtual overrides. Both engines and a direct two-assembly Raven generic-base
+consumer pass. This closes the identified constructed-external-ancestry persistence
+gap without changing Raven/compiler source, Runtime Contracts, type semantics or
+format defaults. Full-library and final handoff qualification remain open.
+
+See [evidence](../../../neoclr/docs/validation/cli-imported-constructed-base-20261127/README.md).
+
+## Inherited generic interfaces and library checkpoint (2026-11-27)
+
+A direct two-assembly Raven consumer now qualifies interface conformance and override
+dispatch inherited through an imported generic class base. Provider Reader<int>
+dispatch reaches the concrete leaf and returns 42 in both engines. The existing .NET
+constructed-base/interface control also passes. No implementation change was needed.
+
+Fresh full-source Configuration, DI, Logging and Options builds still exit 1 in Raven
+emission admission. Configuration currently reports MemoryConfiguration.entries.Count;
+Logging reports NullLogger.BeginScope<TState>; DI and Options retain their member/call
+errors. Different first diagnostics do not establish that earlier failures are fixed.
+The compiler driver hash is unchanged. Preserve correct metadata flags and source
+contracts; compiler discrepancies retain the agreed integration ownership. Full-library,
+format-default and handoff gates remain open.
+
+Evidence: [consumer](../../../neoclr/docs/validation/cli-inherited-generic-interface-20261127/README.md), [library builds](../../../neoclr/docs/validation/cli-library-checkpoint-20261127/README.md).
+
+## Imported generic abstract-class slots (2026-11-27)
+
+Definition-based `AssemblyBuilder.ImportReference(MethodDefinition, ...)` now accepts
+public nongeneric abstract instance slots declared by generic abstract reference
+classes. Construct the returned method reference with the declaring-type arguments
+before emitting `callvirt`. The previous generic-owner guard rejected these definitions
+even though symbol-authored references already executed correctly. Method-generic
+abstract class slots remain outside this admission change. Static, final, nonvirtual
+and nonabstract-owner contracts retain their existing validation.
+
+Ordinary CLI TypeSpec/MemberRef signatures preserve owner VAR substitution. The same
+API-authored image passes .NET and both neoCLR engines, including null-receiver checks;
+direct calls to abstract slots reject. Reader/writer snapshots round-trip exactly.
+A separate Raven provider/consumer passes both engines against full extended core.
+No runtime opcode, compiler source, Runtime Contract or format-default change is needed.
+Full-library compiler admission failures and final handoff gates remain open.
+
+See [validation](../../../neoclr/docs/validation/cli-generic-abstract-base-20261127/README.md).
+
+## Static interface helpers (2026-11-27)
+
+Extended CLI now preserves public static interface helper methods with bodies,
+including imports from separate providers. These are existing native API contracts,
+not default instance interface implementations or static abstract dispatch. The
+provider uses ordinary static MethodDef flags and an IL body; a consumer uses
+TypeRef/MemberRef and `call`. No new extension flag or opcode is needed. Both readers
+retain the static/helper distinction, and classes implementing the interface need
+only implement its abstract instance contracts.
+
+Writer and readers admit public, nonvirtual, nonabstract static helpers with bodies.
+Instance interface bodies remain rejected; the malformed fixture clears the static
+flag and is rejected by both readers. Existing static abstract contract handling is
+unchanged. The scope does not qualify every generic or dependent helper combination.
+
+.NET execution and exact reader/writer snapshots pass for API-authored provider and
+consumer images. Interpreter and native execution tests plus direct Raven compilation
+and both-engine execution cover the same helper behavior. Native interface obligation
+and constrained-call controls retain their previous semantics. No compiler source,
+Runtime Contract or format-default change is made; full-library/handoff gates remain open.
+
+See [validation](../../../neoclr/docs/validation/cli-static-interface-import-20261127/README.md).
+
+## Generic interface helper qualification (2026-11-27)
+
+The static-helper persistence path also supports a nongeneric static method on an
+invariant generic interface owner. The API fixture uses `Reader<T>.Answer(T) -> T`,
+imports it from a separate provider, constructs the owner with Int32, and returns 42
+through the ordinary TypeSpec/MemberRef `call` path. .NET, both neoCLR engines and exact
+reader/writer snapshots pass; the nongeneric fixture still passes. No further reader,
+writer or runtime implementation change was needed. Method-generic helpers and
+variance combinations are not qualified by this test.
+
+Direct Raven source does not reach metadata writing: both Native and ExtendedCli
+reject the generic provider with NEOMETA001. `SourceInterfacePlan.TryCreate` currently
+requires `type.Arity == 0` in both `AllowsStaticBody` and nonabstract-method admission.
+This is a compiler admission gap, not a persistence restriction or a new language
+rule. Removing those checks alone is not claimed sufficient; downstream emission and
+both-target behavior still need validation by the agreed compiler integration owner.
+The failing Raven probe is retained as diagnostic evidence, not a working sample.
+No compiler source, Runtime Contract or format-default change is made here.
+
+See [evidence](../../../neoclr/docs/validation/cli-generic-interface-helper-20261127/README.md).
+
+## Static interface property accessors (2026-11-27)
+
+The extended writer now accepts the CLI SpecialName flag on static interface helpers
+when they are associated property accessors. It uses the same association-aware flag
+normalization as ordinary class properties; the flag is not admitted indiscriminately
+on unrelated helpers. Existing Property/PropertyMap/MethodSemantics rows, static
+PROPERTY signatures and ordinary MemberRef `call` instructions preserve the contract.
+Both readers and engines already handle these rows and need no implementation change.
+
+The API fixture verifies a read-only static property through .NET reflection and a
+separate imported accessor call, exact reader/writer snapshots, and malformed instance
+accessor rejection. API-authored and direct Raven provider/consumer images return 42
+in both engines against full extended core. Ordinary and generic-owner helper controls
+still pass. This test qualifies the read-only case; static setter and broader generic
+property combinations are not claimed as executed coverage. No compiler source,
+Runtime Contract, type semantics or format-default change; full-library/handoff gates
+remain open.
+
+See [validation](../../../neoclr/docs/validation/cli-static-interface-property-20261127/README.md).
+
+## Remaining operation-family audit (2026-11-27)
+
+A source comparison finds 30 of the native writer's 115 named operation cases absent
+from direct extended emission: six checked arithmetic operations, twenty checked
+conversions, constrained calls, pointer casts, tuple stores and array reserve. This
+is an authoring-facade inventory, not a complete ISA/semantic-equivalence audit.
+Array reserve is retired by author direction and must not be restored as checked storage.
+The other families need persistence qualification with existing semantics.
+
+A direct Raven checked-add probe compiles to Native and returns 42 in both engines;
+ExtendedCli fails in the writer at `add.checked`. Format-matched full cores avoid
+mixing native and extended dependency identities. This concrete persistence gap is
+independent of the deferred compiler admission failures. Prioritize checked arithmetic,
+then checked conversions and the remaining inventoried families. Full-library,
+format-default and handoff gates remain open; no compiler/runtime implementation changed.
+
+See [audit](../../../neoclr/docs/validation/cli-operation-audit-20261127/README.md).
+
+## Checked arithmetic persistence (2026-11-27)
+
+Extended CLI now emits and decodes the six standard checked arithmetic instructions:
+add.ovf/add.ovf.un (D6/D7), mul.ovf/mul.ovf.un (D8/D9), and sub.ovf/sub.ovf.un (DA/DB).
+Rust `cil::Operation` exposes AddChecked/AddCheckedUnsigned,
+MultiplyChecked/MultiplyCheckedUnsigned and SubtractChecked/SubtractCheckedUnsigned.
+Both CLI lowering paths use existing runtime checked operations. Nominal verification
+requires matching I4, I8 or native-integer evaluation categories and rejects floating
+operands and stack underflow. Signedness comes from the opcode, not the storage type.
+There is no new extension feature, runtime arithmetic policy or instruction encoding.
+.NET reports OverflowException; neoCLR preserves terminal ArithmeticOverflow.
+
+The existing 108-case .NET matrix now emits extended fixtures, covering six operations
+across signed/unsigned 32-bit, 64-bit and native-width signatures with success, overflow
+and signedness-sensitive bit patterns. Extended snapshots round-trip exactly. The same
+fixtures are exercised by interpreter and native backend tests. A direct Raven sample
+covers all six operations through Int32/UInt32/Int64/UInt64 plus terminal overflow in
+both interpreter and JIT execution against full extended core.
+
+Raven's full-core nint/nuint arithmetic source probe is rejected with RAV0024 before
+emission; retain that compiler diagnostic rather than claiming direct Raven coverage
+of those widths. Native-width API/backend coverage remains explicit. Compiler ownership
+is unchanged. Checked conversions, constrained calls, pointer casts and tuple stores
+remain inventoried follow-up; full-library/default-format/handoff gates remain open.
+
+See [validation](../../../neoclr/docs/validation/cli-checked-arithmetic-20261127/README.md).
+
+## Checked conversion persistence (2026-11-27)
+
+Extended CLI now writes and reads all twenty standard `conv.ovf.*` and
+`conv.ovf.*.un` instructions using the existing checked-conversion runtime operations.
+The destination is signed/unsigned 8/16/32/64-bit or native-sized integer; `.un`
+controls source interpretation. Nominal loading accepts I4, I8, native int and F,
+rejects reference operands and underflow, and normalizes results to CLI stack widths.
+No extension flag or numerical engine policy changes. .NET OverflowException remains
+neoCLR terminal ArithmeticOverflow, preserving exception-free semantics.
+
+The 852-case .NET reference matrix covers bounds, signedness, fractional floating
+inputs, NaN and infinities. Extended snapshots round-trip exactly; all cases pass
+interpreter and native backend execution on macOS ARM64. Direct Raven samples qualify
+26 nonidentity checked casts and overflow in interpreter and JIT against full extended
+System.Runtime. Raven currently rejects double-to-nint/nuint casts before emission;
+API-authored native-width cases qualify persistence independently. Runtime Contract
+configuration and compiler source are unchanged. No 32-bit qualification is claimed.
+
+Constrained calls, pointer casts and tuple stores remain inventoried follow-up.
+Retired array reserve is not restored. Full-library, default-format and handoff gates
+remain open.
+
+Evidence: neoCLR `docs/validation/cli-checked-conversions-20261127/README.md`.
+
+## Constrained interface-call persistence (2026-11-27)
+
+Existing `CallConstrained` authoring now persists as standard `constrained.` (FE16)
+with a TypeDef/TypeRef/TypeSpec operand, followed by static `call` or instance
+`callvirt`. Constructed targets retain MemberRef composition. The CIL reader exposes
+an atomic `Operation::ConstrainedCall { implementing_type, method, instance }` and
+rejects truncation, nil/wrong token categories, separated prefixes and branches into
+the call interior. Nominal loading checks target mode and stack operands, substitutes
+owner-bound Self, and emits existing `CallSelf`; normal runtime verification enforces
+interface conformance and bounded generic dispatch. No new extension flag or dispatch
+policy is introduced. MethodSpec/TypeSpec representation and Runtime Contracts remain
+unchanged. The legacy nonnominal CLI reader does not acquire nominal dispatch support.
+
+Qualification covers local interface/value receiver mutation and copy independence,
+static generic dispatch, and static owner-bound Self through a generic method. Ordinary
+.NET executes the comparable nominal cases; Self retains neoCLR's existing extension.
+Exact extended snapshots and interpreter/native backend execution pass. A Raven generic
+consumer runs both value and reference implementations against full extended core in
+interpreter and JIT. Compiler source and target defaults are unchanged.
+
+This ports the existing explicit implementing-type interface contract; it does not
+claim broader CLR Object-method/boxing fallbacks or qualify every imported/constructed
+constraint combination. Existing writer/declaration limits remain gaps for subsequent
+migration. Pointer casts, tuple stores and full-library/default-format/handoff gates
+remain open. Retired checked-array reserve stays retired.
+
+Evidence: neoCLR `docs/validation/cli-constrained-20261127/README.md`.
+
+## Structural tuple-store persistence (2026-11-27)
+
+`StoreTupleElement` now persists in extended CLI without changing its value-returning
+contract. The writer spills the incoming tuple and replacement element to private
+locals, updates the tuple through `ldloca`/`stfld`, then reloads the resulting value.
+The original tuple copy is untouched. Temporary slots are reused for each tuple/element
+pair and bounded by the local budget; the public authoring graph is unchanged.
+Field references retain their structural TypeSpec owner, positional name and exact
+element signature. No new opcode or extension feature is introduced.
+
+The nominal reader now accepts structural tuple `stfld` with an addressed receiver,
+using existing runtime field storage. Ordinary tuple reads share the standard field
+lowering path. Unaddressed stores reject; static tuple fields and tuple field-address
+operations remain outside this slice. Compared with .NET's nominal ValueTuple, the
+instruction mechanics are the same while neoCLR retains structural tuple identity.
+
+Native and extended authored controls preserve copy independence, nested values and
+reference-element updates in interpreter and native execution. The same Raven tuple
+assignment/copy sample returns 42 on .NET and in both neoCLR engines against full
+extended System.Runtime. Compiler source, Runtime Contracts, target defaults and
+runtime tuple semantics are unchanged. Pointer casts remain the direct writer gap;
+retired array reserve stays retired. Full-library/default-format/handoff gates remain
+open, and matched writer cases do not prove every supported type combination.
+
+Evidence: neoCLR `docs/validation/cli-tuple-stores-20261127/README.md`.
+
+## Unmanaged pointer-cast persistence (2026-11-27)
+
+Existing pointer-to-pointer casts now persist through standard `conv.u` followed by
+a private local whose CLI PTR signature records the destination type. Slots are
+reused by target signature and bounded by the existing local budget. No new opcode,
+feature flag or nominal pointer wrapper is introduced. Nominal stack adaptation
+retargets pointer values at typed storage/call/return boundaries using the existing
+`PointerCast` operation. Pointer `conv.u` preserves its address/tracking representation
+until that typed boundary; general pointer/native-integer interchange remains a gap.
+Managed references and integers do not gain implicit unmanaged-pointer conversions.
+Mixed-pointee equality remains rejected unless the source explicitly casts to a
+common type, preserving the existing verifier contract.
+
+Qualification exposed a native backend gap: PointerCast was rejected despite existing
+interpreter/runtime support. Native raw-pointer admission now requires a raw-pointer
+operand and supported destination; emission preserves the address lane without
+allocation or dereferencing. This fills existing operation support rather than adding
+a new language cast. Full unsafe memory access and tracking behavior are not newly
+qualified by address-only tests.
+
+Five .NET controls compare zero/nonzero addresses after an Int32*/Byte*/Int32* round
+trip. Authored and Raven libraries pass the same five cases in interpreter and native
+execution. A full-core Raven executable also returns 42 on .NET and both neoCLR engines.
+Existing pointer storage/equality/signature tests and integer-fabrication rejection
+pass. Compiler source, Runtime Contracts and output defaults are unchanged; unsafe
+source remains explicitly enabled.
+
+All active direct cases in the audited native-writer operation inventory now have
+extended mappings. `array.reserve` remains deliberately retired. This bounded inventory
+does not prove every guard/type/import combination or full-platform readiness.
+Full-library compilation, default-format simplification and final integration handoff
+remain open.
+
+Evidence: neoCLR `docs/validation/cli-pointer-casts-20261127/README.md`.
+
+## Full-library checkpoint after operation persistence (2026-11-27)
+
+Fresh complete Configuration/DI/Logging/Options builds still exit 1 in Raven emission
+admission before metadata writing. Count/member-access and virtual/callable admission
+failures remain; Logging now first reports SyncFileLoggerProvider.rvn:79, which does
+not establish an earlier failure was fixed. Preserve source contracts and CLI flags;
+compiler discrepancies retain integration ownership. No default switch or handoff.
+The direct-operation inventory is closed except retired reserve, but imported nominal
+constraints remain a concrete metadata guard limitation for the next qualification.
+
+Evidence: [library checkpoint](https://github.com/marinasundstrom/neoCLR/blob/main/docs/validation/cli-library-operations-20261127/README.md).
+
+## Imported nominal method constraints (2026-11-27)
+
+Extended method generic parameters now retain a single nongeneric imported class or
+interface bound using the ordinary GenericParamConstraint TypeDefOrRef coded index:
+local bounds use TypeDef and external bounds use assembly-scoped TypeRef. No new
+signature code or extension flag is introduced. Existing native constraints and Raven
+language rules are unchanged; constructed/multiple/structural bounds and imported
+bounds on authored declaring-type parameters remain separate migration work.
+
+The C# reader preserves the scoped reference in MethodDefinition.TypeConstraints and
+requires reference-category resolution. Its explicit resolver rejects a value type
+supplied for an external bound. The Rust reader retains the scoped TypeBound and,
+when loading the dependency set, validates the provider's category, arity and class/
+interface status. Class bounds still conflict with value-category constraints;
+interface bounds can constrain value types. Missing dependencies reject. Descriptive
+standalone snapshots do not establish a provider's complete semantics without resolution.
+
+Authored class/interface bounds pass .NET execution, exact snapshots, scoped facade
+resolution and interpreter/native execution. Both dependency orders pass. A provider
+that changes the expected interface into a value type rejects. A two-assembly Raven
+consumer with imported class and interface bounds executes against full extended core
+in interpreter and JIT. Compiler source, Runtime Contracts and target defaults are
+unchanged. This qualifies method-bound persistence; complete implementation-library
+builds and default-format/handoff gates remain open.
+
+Evidence: neoCLR `docs/validation/cli-imported-constraints-20261127/README.md`.
+
+## Multiple nominal method bounds (2026-11-27)
+
+Extended GenericParamConstraint tables now permit repeated parameter owners with
+distinct nominal targets, using ordinary CLI rows. Method authoring retains the full
+list of class/interface requirements. Both readers reject duplicate owner/target pairs,
+unsorted owners and multiple resolved class bounds; existing category conflicts and
+runtime generic-argument conformance remain enforced. A class plus two interfaces
+round-trips and executes on .NET and both neoCLR engines. No new extension flag,
+constraint semantics or opcode is introduced.
+
+Raven imports the API-authored three-bound method and calls it with a conforming
+imported class in interpreter and JIT against full extended core. Source-level Raven
+conjunction declarations are a separate remaining gap: NeoClrCallableDefinitionBuilder
+uses a structural intersection constraint for multiple source bounds. The retained
+probe returns 42 on .NET but extended writing rejects its structural bound. Do not
+flatten it into nominal rows and erase its native structural representation merely
+to pass this slice. Structural TypeSpec constraint persistence is the next mapping.
+
+The old DuplicateOwner negative fixture now duplicates the target as well: repeating
+only the owner with a distinct interface/class bound is valid. Updated tests still
+reject real duplicates, conflicting class bounds and an argument satisfying only the
+class requirement. Compiler source, Runtime Contracts and output defaults are unchanged.
+Full-library/default-format/handoff gates remain open.
+
+Evidence: neoCLR `docs/validation/cli-multiple-constraints-20261127/README.md`.
+
+## Structural method bounds (2026-11-27)
+
+Closed local nongeneric reference union/intersection method bounds now persist as
+GenericParamConstraint -> TypeSpec, with existing 0x51/0x52 signatures and #Nex feature
+bits. This keeps the ECMA-335 table/owner structure and neoCLR's structural constraint
+identity: conjunctions are not flattened into unrelated nominal rows. .NET does not
+interpret these extension signatures; the benefit is preserving existing neoCLR bounds,
+with the cost of requiring an extended reader. Ordinary nominal constraints retain CLI
+semantics. No new opcode or runtime value representation is introduced.
+
+The writer and C# reader now admit these closed local reference composition operands;
+the Rust reader resolves constraint TypeSpecs after signature decoding. Both reject
+nil/invalid targets and special-category combinations. All intersection constituents
+must be satisfied; any union alternative suffices. The native specialization gate now
+uses the existing runtime constraint validator for closed structural bounds, closing a
+JIT admission gap found by the direct Raven probe. Symbolic arguments still reject.
+
+Raven's existing emitter needs no source change: its source conjunction and union
+bounds already call AddExperimentalStructuralConstraint. Matching metadata DLL/PDB
+must be deployed beside rvnc. Runtime Contract ownership/configuration, nullable
+annotations and output defaults are unchanged. This is a bounded persistence profile:
+imported/constructed/mixed nested structural constraints, full implementation-library
+compilation, default-format cleanup and integration handoff remain open. Temporary
+carrier bridges elsewhere are unchanged; this mapping is native extended persistence.
+
+Evidence: neoCLR docs/validation/cli-structural-constraints-20261127; samples/metadata-forwarding/structural-constraints.
+
+Qualified neoCLR implementation: `05d35f91f`; static-helper test expectation correction: `9b262b423`.
+
+## Imported structural method bounds (2026-11-27)
+
+Extended CLI structural union/intersection method bounds now admit closed nongeneric
+imported reference constituents. GenericParamConstraint still points to a TypeSpec;
+its existing 0x51/0x52 composition contains CLASS signatures with TypeRef-coded leaves.
+The TypeRef/AssemblyRef retains the dependency identity. No new flag, table or opcode
+is introduced. This follows CLI scoping while preserving neoCLR structural semantics;
+ordinary .NET cannot interpret the structural signature extensions.
+
+The C# writer/reader retain scoped constituent identities and expected reference
+categories. Inspection can retain unresolved references; explicit resolver use checks
+provider identity/category, and full linking/verification checks actual definitions,
+including intersection extension eligibility. The Rust reader now preserves scoped
+reference constituents for that existing validation path. Missing/value providers and
+a sealed intersection constituent reject; an unused generic method does not bypass
+intersection validation. Authoring imported intersections still requires definition
+snapshots, and explicit DeclareClassBase facts remain necessary for host-side class
+conformance where required by that existing API.
+
+Raven needs no compiler source change. The source sample separately compiles the
+provider, a direct importing caller, and a consumer that declares imported structural
+bounds and forwards its generic parameter. Both consumers return 42 in both engines;
+a caller supplying Root alone to the intersection is rejected by RAV0320. Synchronize
+the matching metadata DLL/PDB beside rvnc. Runtime Contracts, nullable annotations,
+ordinary .NET emission and format defaults are unchanged. This is native extended
+persistence, not a new temporary carrier encoding.
+
+Constructed/open and mixed nested structural bounds, full implementation-library
+compilation, default-output cleanup and final integration handoff remain open.
+
+Evidence: neoCLR `docs/validation/cli-structural-imports-20261127`; samples in `samples/metadata-forwarding/structural-imports`.
+
+Qualified neoCLR implementation: `b48beaa93`.
+
+## Constructed structural method bounds (2026-11-27)
+
+Closed reference constructions now persist as constituents of extended union/
+intersection method bounds, both local and imported. GenericParamConstraint still
+points to the structural TypeSpec; a constructed leaf uses ordinary GENERICINST
+(0x15), CLASS (0x12), its TypeDefOrRef-coded definition, argument count and argument
+signatures. Existing composition feature bits and scoped identity remain unchanged.
+This reuses .NET's construction encoding while retaining neoCLR's structural grouping;
+ordinary .NET readers still cannot interpret the structural composition tags.
+
+C# authoring validates closed constituent ownership/scopes, the reader retains generic
+arguments in the facade, and the Rust decoder admits closed local/scoped constructions
+for existing constraint verification. No new opcode, runtime representation or generic
+variance is introduced. The qualification checks that First<Int64> does not satisfy
+First<Int32>, rejects value providers and unused sealed intersection constituents,
+and preserves the current rejection of open structural bound persistence.
+
+Raven local, importing and generic-forwarding samples compile unchanged against full
+extended core and return 42 in both engines. The local source also returns 42 on .NET;
+a missing intersection requirement still produces RAV0320. No compiler source,
+Runtime Contract, nullable-reference or default-output change. Synchronize the matching
+metadata DLL/PDB beside rvnc. This is native extended persistence, not a carrier bridge.
+
+Open and mixed nested structural bounds, nominal constructed-bound paths, full
+implementation-library compilation, default-format cleanup and handoff remain open.
+
+Evidence: neoCLR `docs/validation/cli-constructed-structural-20261127`; sources in `samples/metadata-forwarding/constructed-structural`.
+
+Qualified neoCLR implementation: `294423ab7`.
+
+## Mixed structural grouping (2026-11-27)
+
+Extended CLI now preserves closed mixed union/intersection groups already supported
+by the native metadata API, such as Root & (First | Second) and (Root & First) | Second.
+The existing structural TypeSpec tags recursively encode the groups. There is no
+flattening across different operators, distributive rewrite, synthetic definition,
+new opcode or feature bit. This reuses the CLI TypeSpec/table envelope; unlike ordinary
+.NET nominal constraint lists, interpreting these structural groups requires neoCLR's
+existing extension semantics. Intersections still require eligible reference leaves,
+including through a nested union; scalar alternatives nested below an intersection
+reject. Runtime constraint semantics and both execution engines are unchanged.
+
+API-authored native and extended versions both return 42 in interpreter and JIT.
+Exact snapshots retain the opposite-kind child, and tests reject incomplete arguments
+and malformed scalar-under-intersection metadata. Previous scalar-union and interface-
+intersection authoring regressions also pass.
+
+Raven qualification is incomplete and is recorded without a workaround: source
+Root & (First | Second) rejects with RAV0364; (Root & First) | Second rejects with
+RAV0103. Importing the authored mixed provider fails in NativeAssemblySymbol.MapView,
+which calls CreateIntersectionTypeSymbol; IntersectionTypeSymbol currently requires
+nominal interface/extendable-class bounds and rejects the nested union. The checked-in
+probes reproduce these failures. They are compiler source/import gaps retained for
+the author-directed integration work, not successful Raven consumers. No compiler
+source, Runtime Contract, nullable-reference or format-default change is made.
+
+Open structural bounds, nominal constructed bounds, these mixed Raven gaps and the
+full-library/default-format/handoff gates remain open. The native/extended comparison
+qualifies persistence only, not complete platform or compiler support.
+
+Evidence: neoCLR `docs/validation/cli-mixed-structural-20261127`.
+
+Qualified neoCLR persistence implementation: `5c6b03d9f`; Raven mixed source/import support remains unqualified.
+
+## Structural cast/test persistence (2026-11-27)
+
+neoCLR `813cc5ca1` persists existing structural union/intersection casts through
+ordinary `castclass`/`isinst` TypeSpec operands. The host metadata writer and runtime
+reader own this encoding; no synthetic nominal wrapper or new opcode is needed.
+Runtime conformance, null behavior and exception-free terminal cast failure are
+preserved. Canonical union null tests lower to the existing null-check operation;
+general union reference equality is not added.
+
+Raven's existing implicit widening from a class implementing First/Second to
+`First | Second` previously compiled as Native but failed ExtendedCli with NEOMETA003.
+The same source now compiles and returns 42 in both neoCLR engines. API-authored
+native/extended fixtures additionally qualify intersection narrowing and dispatch,
+successful/failed tests, null casts/tests and terminal cast failure. Source-level
+union-to-intersection `as` still rejects with RAV1503 before persistence in both
+formats. Nominal constructed and open structural method-bound source probes also
+reject before writing (NEOMETA001 in both formats); the nominal constructed control
+runs on .NET. These are compiler-admission gaps, not permanent metadata exclusions.
+
+Compiler source, semantic model, Runtime Contract configuration and format defaults
+are unchanged. Explicit ExtendedCli output and the existing ownership contract/full
+core remain required for these probes. Broader bounds and full-platform/default-format/
+handoff gates remain open. Evidence and reusable runner: neoCLR
+`docs/validation/cli-composition-casts-20261127`; working Raven sample:
+`samples/metadata-forwarding/composition-casts/StructuralWiden.rvn` in neoCLR.
+
+## Object-to-function cast persistence (2026-11-27)
+
+neoCLR's extended writer and reader now retain existing structural function targets
+for ordinary `castclass` and `isinst` operands. The function remains a TypeSpec;
+no nominal delegate carrier or new instruction is introduced. Existing exact
+signature matching, invocation, null preservation and terminal InvalidCast remain
+runtime contracts. Canonical function null comparisons retain ReferenceIsNull when
+lowered to runtime instructions. General callable identity codegen remains a separate
+qualification, after the full-core probe exposed ReferenceEqual's callable guard.
+
+A Raven consumer stores `Answer` in an Object local, pattern-binds it back to
+`() -> int`, and invokes the recovered callback. Before the change, Native output
+returned 42 in both engines but ExtendedCli rejected `reference.test` with NEOMETA003.
+After the change the same source runs on .NET and both neoCLR engines. API-authored
+controls also exercise casts/tests, mismatched signatures, nulls and terminal failure
+in both formats and both engines with their explicit core dependencies.
+
+No Raven compiler source, semantic model, Runtime Contract configuration or format
+default changes. The project still selects ExtendedCli and the existing ownership
+Runtime Contract/full core. Functions inside union signatures and broader callable
+profiles are separate unqualified paths; full-platform/default-format/handoff gates
+remain open. Evidence: neoCLR `docs/validation/cli-function-casts-20261127`;
+working source: `samples/metadata-forwarding/function-casts/Consumer.rvn` in neoCLR.
+
+Qualified neoCLR persistence implementation: `b8d572fbf`.
+
+## Callable equality backend qualification (2026-11-27)
+
+neoCLR native codegen now executes the existing callable ReferenceEqual and Equal
+contracts. Reference identity compares binding descriptors; value equality compares
+matching shapes' closed targets and retained receiver identities. Copies, separate
+bindings, different methods, closed generic arguments, class receivers and nulls are
+checked against interpreter behavior. No descriptor layout or runtime instruction
+change is made; native Equal is not being redefined as reference identity.
+
+Raven's Object.ReferenceEquals consumer runs on .NET and, with Native or ExtendedCli
+output, both neoCLR engines. Direct function `!=` remains a compiler-admission gap:
+both neoCLR writers are bypassed by NEOMETA001 on BoundBinaryExpression, whereas the
+same control runs on .NET. No Raven source/compiler semantic-model change, Runtime
+Contract change or format-default change. The direct native value-equality control
+does not qualify extended value-equality persistence; that remains a separate audit.
+
+Evidence and reproducible runner: neoCLR
+`docs/validation/cli-callable-identity-20261127`; working Raven identity sample:
+`samples/metadata-forwarding/callable-identity/Consumer.rvn` in neoCLR. Full-platform,
+default-format and final handoff gates remain open.
+
+Qualified neoCLR backend implementation: `b74791852`.
+
+## Closed functions in union signatures (2026-11-27)
+
+neoCLR's extended writer/reader now admit closed structural function alternatives
+inside union signatures. Existing union and function TypeSpec tags/feature bits
+compose recursively, including function results containing unions; no carrier type
+or instruction is added. The Rust type decoder already understands the shape.
+CLI literal-null body lowering now uses destination union storage, preserving native
+null behavior without an incompatible temporary array cast.
+
+The Raven sample widens a callback to `(() -> int) | int`, pattern-binds the function
+alternative, and invokes it. Native compiled and ran before this slice; ExtendedCli
+failed with NEOMETA003 at the union signature. The same source now runs in both
+neoCLR engines and on .NET (with its existing Raven.Core dependency). API-authored
+controls qualify round-trips, nested results, retained receiver fields, nulls,
+mismatches and failed casts in Native and ExtendedCli on both engines; metadata
+import forwarders preserve the shape as well.
+
+Open callable alternatives, function intersections and callable structural method
+bounds remain outside the current extended profile. The writer checks method bounds
+before serialization so the broader union signature profile cannot expand constraints
+accidentally. No compiler source, Runtime Contract or output-default change.
+
+The initial equality audit found no Ceq format mismatch: the host verifier marks
+callable Ceq sites as reference comparisons; Native emits ref.eq and ExtendedCli
+emits CLI ceq. A separate callable value-equality emission path remains unqualified,
+and direct Raven function operators still need compiler integration.
+
+Evidence: neoCLR `docs/validation/cli-function-unions-20261127`; sample:
+`samples/metadata-forwarding/function-unions/Consumer.rvn` in neoCLR. Full-platform,
+default-format and handoff gates remain open.
+
+Implementation: neoCLR `387c99e5c` (closed function union persistence and null lowering).
+
+## Primitive union persistence and execution (2026-11-27)
+
+neoCLR's extended writer/reader now compose all 14 supported primitive/String types
+inside the existing union TypeSpec. Primitive isinst and union unbox.any flows retain
+Raven's existing native semantics. Native codegen keeps original alternative identities
+alongside machine storage, including signed/unsigned and native integers, and preserves
+narrow/Boolean CLI stack behavior. No additional CLI tags, feature bits, temporary
+nominal wrappers or compiler source changes; the C# metadata API, Rust reader and
+native backend own the mapping. Runtime Contract configuration and explicit format
+selection remain unchanged.
+
+The full Raven sample returns 42 in both engines with both formats. Metadata snapshots
+and import forwarders, exact-identity native execution, union/GC and reader regressions
+also pass. The full .NET control compiles but throws BadImageFormatException in
+Test_nint. A separately compiled copy excluding the two native-integer calls returns
+42. This compiler discrepancy remains for integration; it is not a successful full
+.NET control and does not justify changing Raven source semantics.
+
+Evidence: neoCLR `docs/validation/cli-primitive-unions-20261127`; executable source:
+`samples/metadata-forwarding/primitive-unions/Consumer.rvn`. Broader compiler admission,
+full-library, default-format and final handoff gates remain open.
+
+Implementation: neoCLR `5f9fb516d`.
+
+## Generic function union scope (2026-11-27)
+
+neoCLR now persists function alternatives with enclosing method/type generic parameters
+inside extended union signatures and TypeSpecs. Existing VAR/MVAR encodings compose
+with the function/union extensions; the C# metadata reader/writer and Rust reader own
+the mapping. There is no new nominal wrapper, opcode, feature bit or temporary bridge
+encoding. Declaration/use scopes still validate indices; closed nominal composition
+constituents and structural method-bound rules remain unchanged.
+
+The Raven sample forwards `((T) -> T) | int` through a generic function and generic
+class method before narrowing/invoking the callback. It returns 42 in Native and
+ExtendedCli on both engines, and on .NET. Authored generic locals/casts and specialized
+calls also execute on both engines/formats; host/Rust malformed-scope checks reject.
+This supersedes the earlier closed-function-only persistence limitation. It makes
+no compiler-source, Runtime Contract, nullable-reference or output-default change.
+
+Evidence: neoCLR `docs/validation/cli-open-function-unions-20261127`; sample:
+`samples/metadata-forwarding/open-function-unions/Consumer.rvn`. Broader open structural
+shapes and full-library/default-format/handoff gates remain separate qualifications.
+
+Implementation: neoCLR `42743d55c`.
+
+## Nominal value union persistence (2026-11-27)
+
+neoCLR's C# metadata API now persists closed nominal value alternatives using standard
+VALUETYPE/GENERICINST signatures inside its union TypeSpec extension. Owned and imported
+identities and exact generic arguments survive snapshots and forwarding imports.
+Intersections and structural method bounds retain their reference-only rules.
+
+The shared runtime linker now binds ancestry before constructed-union validation,
+preserving System.Object/System.ValueType and checking base ownership. This fixes the
+extended-load failure caused by observing a struct's still-scoped ValueType base.
+No compiler source, Runtime Contract, nullability, feature-bit, opcode, carrier or
+format-default change is made; the persistence extension has no temporary replacement
+representation beyond the existing union TypeSpec tag.
+
+Local and separate-provider Raven consumers return 42 in both Native/ExtendedCli and
+both engines; the same local source runs on .NET. The tests include ordinary and
+constructed structs, wrong-construction patterns, field extraction, metadata imports,
+21 constructed-type regressions and invalid base ownership. Enum signature snapshots
+are qualified only for inspection; enum-union execution is not newly supported.
+
+Evidence: neoCLR `docs/validation/cli-value-unions-20261127`; sources:
+`samples/metadata-forwarding/value-unions`. Full-library/default-format/handoff gates
+and broader open/value profiles remain separate work.
+
+Implementation: neoCLR `217970126`.
+
+## Scoped nominal union persistence (2026-11-27)
+
+The neoCLR metadata reader/writer now persists nominal generic union alternatives such
+as `Payload<T> | int` with ordinary GENERICINST/VAR/MVAR inside the existing extended
+union TypeSpec. This preserves Native semantics and Object/ValueType ancestry without
+compiler source, Runtime Contract, target default, carrier or opcode changes. Local
+method/type-generic Raven consumers return 42 in Native/ExtendedCli on both engines;
+the same source returns 42 on .NET. Generic cross-assembly calls still fail with
+`unsupported authored function signature` in both neoCLR formats; this is an admission
+gap for compiler integration, not a new language restriction. Intersections/structural
+bounds retain the closed-reference profile. Broader native persistence replaces the
+remaining temporary bridge limitations as qualified; full-library/default-format gates
+remain open. Evidence: neoCLR commit `345f026fb`, `docs/validation/cli-open-nominal-unions-20261127/README.md`.
+
+## Authored union import correction (2026-11-27)
+
+The preceding generic namespace-function import diagnostic originated in neoCLR's
+`CreateFunctionReference` signature admission, not Raven compiler admission. The
+metadata facade now recursively accepts union alternatives, matching authored method
+references while retaining ownership and scope checks. The unchanged generic importing
+Raven sample qualifies Native and ExtendedCli using existing union TypeSpecs and
+CLI generic-call mappings. Compiler source, Runtime Contracts, output defaults and
+runtime semantics are unchanged. This removes the previously recorded temporary
+facade restriction; full-library/default-format gates remain open. Evidence: neoCLR commit `9dea63b6f`,
+`docs/validation/cli-authored-union-imports-20261127/README.md`.
+
+## Generic free-function tuple imports (2026-11-27)
+
+neoCLR metadata APIs now admit closed tuples in authored function references and in
+imports of generic free functions. The previous `tuple import requires a nongeneric
+native free function` diagnostic came from the metadata facade; no Raven compiler
+source or Runtime Contract changes are needed. Existing tuple TypeSpecs and CLI generic
+specialization preserve source behavior. Open tuple elements such as `(T, int)` still
+fail the current closed-tuple API contract and remain separately unqualified. The
+local/importing consumer passes `(40, 2)` through `Echo<T>` with a separate `T` context
+parameter. Evidence: neoCLR commit `25ff1b108`, `docs/validation/cli-authored-tuple-imports-20261127/README.md`.
+This removes facade restrictions, not the complete-library/default-format gates.
+
+## Jagged-array method reference admission (2026-11-27)
+
+neoCLR's `CreateMethodReference` now admits recursive vector signatures, matching its
+namespace-function reference API. The prior `unsupported authored method signature`
+for `Echo<T>(T[][])` came from a single-level whitelist, not Raven semantic admission.
+Existing CLI SZARRAY/MemberRef/MethodSpec encoding and runtime array behavior remain.
+The local/importing sample indexes `[[40, 2]]` after generic forwarding and returns 42.
+Compiler source, Runtime Contracts and format defaults are unchanged; scope, ownership
+and dispatch checks remain. Evidence: neoCLR commit `91596de8f`,
+`docs/validation/cli-jagged-method-imports-20261127/README.md`. Full-platform gates remain open.
+
+## Jagged-array field reference admission (2026-11-27)
+
+neoCLR's `CreateFieldReference` now accepts recursive vectors such as `T[][]` on generic
+owners, matching function/method reference admission. Generic field substitution already
+preserves each array level. The former `unsupported native field contract` diagnostic
+came from the metadata facade. CLI SZARRAY/MemberRef encoding, runtime layout, Raven
+source behavior, Runtime Contracts and defaults remain unchanged. The consumer reads
+an imported public field and indexes its nested arrays; field visibility is intentional
+for this test. Evidence: neoCLR commit `d6e737703`,
+`docs/validation/cli-jagged-field-imports-20261127/README.md`. Full-platform gates remain open.
+
+## Nested nominal function references (2026-11-27)
+
+neoCLR's authored free-function reference API now accepts nested nominal signatures,
+matching method references. Existing TypeRef declaring scopes and GENERICINST/MethodSpec
+retain nested identity and arguments. The local/importing nested-struct sample returns
+42 after generic forwarding. The nested generic class source probe still fails Raven
+class-declaration admission; host metadata tests for that category are not source-form
+qualification. Compiler source, Runtime Contracts, defaults and runtime semantics remain
+unchanged. Evidence: neoCLR commit `ef4a8ed89`, `docs/validation/cli-nested-function-imports-20261127/README.md`.
+Full-library/default-format gates remain open.
+
+## Nominal value field signature admission (2026-12-02)
+
+neoCLR's `CreateFieldReference` now admits top-level nominal value types, including
+`Holder<T>.Item: Payload<T>`. The previous importing-consumer failure came from the
+metadata facade's reference-only whitelist; local runtime storage already worked.
+Existing VALUETYPE/GENERICINST/MemberRef encoding, owner substitution, scope and ownership
+checks remain. No compiler source, Runtime Contract, output-default or runtime-semantic
+change is introduced. Ordinary struct local/importing execution is qualified separately
+from broader value-type categories. Evidence: neoCLR commit `96e2dc6a7`,
+`docs/validation/cli-value-field-signatures-20261202/README.md`. Full-platform gates remain open.
+
+## Nested nominal field signature admission (2026-12-02)
+
+neoCLR's authored field API now accepts nested nominal types, including generic nested
+struct storage such as `Holder<T>.Item: Envelope.Payload<T>`. The former importing
+failure originated in its top-level-only whitelist. Existing CLI declaring scopes,
+GENERICINST/MemberRef encoding, generic substitution and runtime field behavior remain.
+Compiler source, Runtime Contracts and defaults are unchanged. Nested generic class
+source declaration admission remains separate from this nested-struct qualification.
+Evidence: neoCLR commit `a32e05b00`, `docs/validation/cli-nested-field-signatures-20261202/README.md`.
+Full-library/default-format gates remain open.
+
+## Closed structural tuple fields (2026-12-02)
+
+Stored fields and authored field references now admit existing closed structural
+tuples. Field/MemberRef signatures reuse tuple encoding 0x50 and ordinary field IL;
+.NET uses nominal ValueTuple storage instead. Existing tuple identity, ownership
+checks and copy semantics are preserved. Raven local and importing consumers pass
+both formats and engines, with a matching .NET control. Open tuple elements and
+full-platform gates remain unqualified. No Runtime Contract or format-default change.
+
+Qualification: neoCLR commit `db1a0d76a`, `docs/validation/cli-tuple-field-signatures-20261202/README.md`. Compiler source is unchanged.
+
+## Callable field imports (2026-12-02)
+
+Authored field references now admit structural callable signatures, recursively
+validating result and parameter storage, including Void results. Imported owner substitution now traverses function
+parameters and results, matching local fields; foreign/scope checks remain. Standard CLI MemberRef field access
+uses the existing function TypeSpec extension; ordinary .NET represents such fields
+with nominal delegate types. No runtime layout, callable semantics, compiler source,
+Runtime Contract or format-default changes. Full-platform gates remain open.
+
+Qualification: neoCLR commit `ca0cabea8`, `docs/validation/cli-callable-field-signatures-20261202/README.md`.
+
+## Structural union fields (2026-12-02)
+
+Extended stored fields and authored field references now admit existing union
+storage. Field signatures retain the union extension (0x51); ordinary field IL
+loads/stores the existing runtime value. Unlike ordinary CLI nominal carrier
+representations, structural identity remains in the signature. Explicit composition
+admission, owner/scope checks and value semantics remain. No compiler source,
+Runtime Contract or format-default changes; full-platform gates remain open.
+
+Qualification: neoCLR commit `e8a1903e7`, `docs/validation/cli-union-field-signatures-20261202/README.md`.
+
+## Generic union field substitution (2026-12-02)
+
+Local and imported constructed field references now substitute owner parameters
+inside composition constituents, matching constructed method signatures. A field
+`Payload<T> | int` on `Holder<int>` is seen as `Payload<int> | int`. Existing generic
+scopes, union identity and CLI owner/signature encoding remain. This fixes metadata
+facade stack validation before emission. Runtime compound-field validation now
+uses the declaring owner arity, matching general field validation; no runtime representation, compiler source,
+Runtime Contract or format-default changes are introduced. Full-platform gates remain open.
+
+Qualification: neoCLR commit `f2fe976c4`, `docs/validation/cli-generic-union-fields-20261202/README.md`.
+
+## Intersection field persistence (2026-12-02)
+
+Extended stored fields and authored field references now admit existing intersection
+storage, using signature extension 0x52 and ordinary CLI field instructions. Existing
+reference-only, extendable-bound and explicit composition admission checks remain.
+Composition authoring recognizes explicitly registered interface contracts as valid
+bounds; unresolved class bounds still reject. Authored method/constructor
+signatures also admit validated intersections, enabling the importing constructor.
+.NET has nominal interfaces/constraints but no matching first-class CLI intersection;
+Raven keeps this source feature neoCLR-only. No runtime layout, compiler source,
+Runtime Contract or format-default changes; full-platform gates remain open.
+
+Qualification: neoCLR commit `05061ea3d`, `docs/validation/cli-intersection-field-signatures-20261202/README.md`.
+
+## Intersection namespace-function imports (2026-12-02)
+
+Authored namespace-function signatures now admit validated intersections, matching
+method-reference admission. Generic calls retain scope and explicit composition
+storage checks. Existing function manifests, MemberRef/MethodSpec and intersection
+TypeSpecs carry the contract; no runtime, compiler-source, Runtime Contract or
+format-default change. Runtime intersections remain neoCLR-specific, while .NET
+continues to reject that type position. Full-platform gates remain open.
+
+Qualification: neoCLR commit `eacaa729a`, `docs/validation/cli-intersection-function-imports-20261202/README.md`.
+
+## Pointer field imports (2026-12-02)
+
+Authored field references now admit bounded unmanaged-pointer signatures, matching
+existing function/method contracts. Pointer target construction, ownership and owner
+scope checks remain authoritative, including substitution. Standard CLI PTR and field
+MemberRef encoding retain the existing raw-pointer representation. No new allocation,
+dereference, runtime, compiler-source, Runtime Contract or format-default behavior.
+Full-platform gates remain open.
+
+Qualification: neoCLR commit `9b4d6bd61`, `docs/validation/cli-pointer-field-imports-20261202/README.md`.
+
+## Return-type projection fields (2026-12-02)
+
+Extended stored fields and authored field references now admit existing ReturnType<T>
+projections. Imported constructed fields substitute their function operand and reduce
+the result, matching local fields. Signature extension 0x55 and ordinary field IL
+preserve the existing runtime type expression. Function constraints and owner scopes
+remain required. .NET has no equivalent CLI projection type; Raven retains the target
+boundary. No runtime layout, compiler-source, Runtime Contract or format-default changes.
+Full-platform gates remain open.
+
+Qualification: neoCLR commit `09cba7ef2`, `docs/validation/cli-projected-field-imports-20261202/README.md`.
+
+## Projected namespace-function import qualification (2026-12-02)
+
+Existing reader-backed function imports preserve ReturnType<T> and the func
+constraint. Raven selects this path for constrained native functions; the authored
+CreateFunctionReference path is not a substitute for that contract. Regression
+coverage now checks Native/ExtendedCli provider imports, projection reduction,
+non-function argument rejection and exact snapshots. No implementation or target
+semantic change; full-platform gates remain open.
+
+Qualification: neoCLR commit `33775907c`, `docs/validation/cli-projected-function-imports-20261202/README.md`.
+
+## Scoped nominal intersection operands (2026-12-02)
+
+Extended intersection signatures now preserve scoped VAR/MVAR arguments inside
+nominal reference constituents, including standalone TypeSpecs. Existing declaration
+and use-site scope validation remains; structural method constraints still require
+closed bounds. Existing First<T> & Second field/forwarding signatures and API-authored casts use the
+same 0x52 extension and standard generic/cast/field IL. No new type category, runtime
+representation, compiler source, Runtime Contract or format default. Full-platform
+gates remain open.
+
+Qualification: neoCLR commit `02d0f68d8`, `docs/validation/cli-open-intersection-fields-20261202/README.md`. Raven object-to-open-intersection casts remain rejected with RAV1503; executable coverage uses a generic forwarding function.
+
+## Imported explicit interface audit (2026-12-02)
+
+A Reader<T> provider and explicit Reader<int>.Read consumer compile to Native and
+return 42 in both engines. The extended provider compiles; its consumer fails in
+metadata writing at the local-only MethodImpl guard. This is a persistence gap,
+not a reason to alter Raven's explicit-interface semantics or correct CLI flags.
+Use standard MethodImpl with MemberRef/TypeSpec imported declarations in the next
+slice; both readers also need this mapping and provider validation. No compiler
+source, Runtime Contract or default-format change. Evidence in neoCLR:
+`docs/validation/cli-imported-explicit-audit-20261202/README.md`.
+
+Audit revision: neoCLR `1b1c31220`. The separate ordinary .NET provider/consumer
+control also returns 42; extended support remains pending.
+
+## Imported explicit interface mappings (2026-12-02)
+
+Extended CLI now persists explicit implementations of imported nongeneric and
+constructed interfaces using ordinary MethodImpl rows, local MethodDef bodies and
+MemberRef declarations parented by TypeRef/TypeSpec. Existing explicit-interface
+views retain the external owner and generic arguments; immutable snapshots preserve
+bytes. The reader validates local body/signature shape and duplicates. External
+interface category, inherited conformance and exact declaration identity are checked
+when providers bind, as with other imported contracts. Generic explicit methods
+remain outside the existing bounded profile; this does not add a new semantic rule.
+Native code generation resolves mapping imports before flattening load-set identities,
+matching its treatment of imported calls. No new #Nex extension or public signature,
+compiler source, Runtime Contract or format-default change.
+
+Qualification receipt in neoCLR: `docs/validation/cli-imported-explicit-20261202/README.md`.
+
+Qualification revision: neoCLR `56cfe6add`; inherited Raven dispatch returns 42 in
+Native/ExtendedCli output in both engines and in the ordinary .NET control.
+
+## Imported explicit property qualification (2026-12-02)
+
+Counter<int>.Count and Counter<bool>.Count retain separate explicit slots on one
+consumer class with an imported interface provider. The Raven consumer returns 42
+in Native/ExtendedCli output in both engines and on .NET. C# snapshot inspection
+retains both property/accessor relationships and constructed mapping arguments.
+No production, compiler-source, Runtime Contract or format-default change.
+Evidence in neoCLR: `docs/validation/cli-imported-explicit-properties-20261202/README.md`.
+
+Qualification revision: neoCLR `f8a0a98f0`.
+
+## Compiler-facing finality view (2026-12-02)
+
+The host metadata MethodInfo now exposes IsFinal from CLI bit 0x20. It remains
+independent of IsVirtual/IsNewSlot and survives generic owner/method projections.
+The production extended core's ArrayList<T>.Count reports virtual+final; Capacity
+reports nonvirtual/nonfinal. This closes the missing public view needed by Raven's
+symbol-only import contract, without reopening reader definitions or removing flags.
+
+NativeMethodSymbol still reports IsFinal as false. Projecting the new property is
+one required compiler change; Int32Emitter's symbol-only callable admission and
+LinearMethodBody generic-virtual admission also need focused review. This API change
+alone does not qualify full-library compilation. Runtime Contract configuration,
+Raven semantics and format defaults are unchanged. Evidence in neoCLR:
+`docs/validation/cli-method-finality-20261202/README.md`.
+
+Metadata prerequisite revision: neoCLR `5a0f6ca3a`.
+
+## Native method finality integration (2026-12-02)
+
+NativeMethodSymbol now projects MethodInfo.IsFinal through the supported host
+metadata view. Virtual+final interface implementations remain non-overridable;
+constructed owners/methods and property accessors retain that fact. This corrects
+compiler import, not persisted metadata flags or language semantics. No temporary
+CLI encoding, Runtime Contract option or format-default change is introduced.
+
+The new --method-finality-import probe compares CLR flags, generic projections,
+property accessors and production ArrayList Count/Capacity. With a freshly rebuilt
+driver/bridge, Count now compiles and a real imported consumer returns 42 in the
+neoCLR interpreter and JIT. Two adjacent modern .NET tests pass. A full-source
+implementation-library recheck compiles DependencyInjection, but Configuration,
+Logging and Options still fail symbol-only callable admission. This is not a full
+class-library or native-bootstrap qualification. Evidence and hashes live in
+neoCLR docs/validation/cli-compiler-finality-20261202/README.md.
+
+Porting and metadata integration are one bootstrapping effort, with porting primary
+(author direction, 2026-12-02). Apply shared fixes to both source implementations
+where ported; NativeMethodSymbol itself has no Raven port yet. Existing port work
+remains preserved for validated reconciliation with the unified main line.
+
+## Imported final virtual callable admission (2026-12-02)
+
+The native emitter admits a nonabstract final virtual method through its existing
+symbol-only nominal method contract. CLI final virtual methods include ordinary
+interface implementations: the persisted virtual bit alone must not reject them.
+All existing owner, visibility, signature and type-argument restrictions remain.
+NativeMethodSymbol supplies finality; Int32Emitter owns callable admission. No
+reader-definition fallback, flag rewriting or target-default change is introduced.
+The adapter has no Raven implementation yet, so this correction currently applies
+to its C# implementation; preserve it when that component is ported.
+
+The method-finality import probe now checks production HashMap.Find flags and
+emits a consumer through the project-selected backend. It fails before admission
+and passes afterward. A separate Find provider/consumer returns 42 in interpreter
+and JIT. Full Configuration, DependencyInjection and Options sources compile with
+the retained core and abstraction dependencies. Logging advances to the separate
+metadata error `class slot requires an ordinary nongeneric instance method`;
+generic final interface implementations must not be confused with ordinary class
+virtual slots. This is an integration gap, not a neoCLR language restriction.
+Fresh full-core/class-library qualification and real library consumers remain
+required before format-default cleanup. Evidence: neoCLR
+`docs/validation/cli-callable-admission-20261202/README.md`.
+
+## Generic final callable contracts (2026-12-02)
+
+Int32Emitter now supplies the metadata author's explicit `isFinal` contract for
+final new-slot reference-class implementations. The metadata API retains virtual
+dispatch and receiver checks without modeling such an implementation as an
+overridable generic class slot. Imported symbol flags remain intact; no reader
+definition access or ordinary .NET change is involved. Final overrides continue
+through the existing override path. The adapter is not yet ported to Raven.
+
+The new `--generic-final-call-import` probe emits concrete, constructed-owner and
+interface calls to production NullLogger.BeginScope<T>. The metadata regression
+executes an authored generic final call on the CLR, including null-receiver
+failure, and checks interning/conflicts and rejection of nonfinal generic slots.
+This closes the earlier class-slot admission error. Full Logging compilation now
+reaches `imported generic signature requires complete construction`. Both native
+engines still reject the reduced consumers: a constructed NullLogger<int> fails
+external nominal type loading, and the concrete/interface control fails imported
+MethodSpec loading. These remain integration gaps; emitted output alone is not
+runtime qualification. Configuration, DependencyInjection and Options still build
+against retained dependencies. No format-default or runtime-contract change is
+made. See neoCLR `docs/validation/cli-generic-final-20261202/README.md`.
+
+## Imported scalar receiver storage (2026-12-02)
+
+The neoCLR extended CLI loader now accepts scalar storage bindings from the exact
+validated dependency declaration. It keeps the nominal MemberRef owner identity
+for lookup and maps the call receiver to its registered runtime storage. This
+fixes imported Int32 instance/static calls without changing Raven emission,
+persistence format, CLI flags or .NET behavior. The native representation of scalar
+receiver storage remains runtime-owned; ordinary call/signature relationships
+follow CLI semantics. No Raven adapter implementation has been ported for this layer.
+
+A minimal scalar caller returns 42 in interpreter and JIT. All 274 nominal metadata
+tests pass, followed by the focused exact-scope negative control. A fresh Logging
+abstraction and generic consumers still compile; they now pass the earlier
+scalar/MethodSpec/type-admission errors and reach an imported Sequence<Object> to
+Collection<Object> stack-conversion failure in both engines. Thus the earlier
+MethodSpec/type errors were secondary to dependency admission, not evidence that
+those encodings needed weakening. Full Logging encoding and fresh full-library
+qualification remain open. See neoCLR
+`docs/validation/cli-imported-scalar-20261202/README.md`.
+
+## Scoped generic ancestry (2026-12-02)
+
+neoCLR's shared metadata type helper now returns the stored arguments of imported
+Scoped types as it does for local Constructed types. Imported interface ancestry
+substitution therefore retains its declaring type arguments, matching ordinary
+.NET generic inheritance semantics without changing persistence or emitted IL.
+The C# metadata fixture executes on the CLR; native regression coverage includes
+transitive upcasts and rejection of downcasts and mismatched type arguments.
+All 319 tests across nominal metadata and adjacent generic/variance/inheritance
+suites pass. Production Logging consumers advance beyond the earlier ancestry
+stack mismatch, but both engines now reject cyclic or excessively deep interface
+inheritance; that failure still requires investigation. Full Logging encoding is
+also unresolved. Evidence: neoCLR
+`docs/validation/cli-generic-upcast-20261202/README.md`.
+
+Further integration fixes are deferred until Raven main and the compiler port
+worktree have been reconciled and validated, per the author's latest direction.

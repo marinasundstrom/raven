@@ -8,6 +8,57 @@ then move the compiler host to neoCLR by implementing the APIs it needs there.
 The active component map, shared C# test harness and defect ledger are tracked in
 [Raven compiler source port](raven-port-progress.md).
 
+Author scope clarification, 2026-12-02: the source port primarily covers the
+`Raven.CodeAnalysis` library: the compiler itself. Translating the language server,
+editor, command-line tooling and other surrounding projects is deferred and is
+not a prerequisite for completing this port. Keep the existing C# tooling and
+generator output modes working. This boundary does not prevent fixes in those
+projects when compiler integration, parity testing or stabilization requires them.
+NeoCLR target and extended-metadata consistency remain part of the integrated
+compiler effort; .NET remains the primary/default compilation target.
+
+Author direction, 2026-12-02: compiler porting and metadata/runtime integration
+are one bootstrapping effort, with porting still the main goal. Integrate changes
+on the shared compiler line, retain .NET as the default, and carry applicable
+corrections into both C# and Raven implementations. Track compiler discrepancies,
+target validation and deferred gaps together. Metadata fixtures do not replace
+full class-library and interpreter/JIT consumer gates, just as component parity
+does not establish a complete self-hosted compiler. Preserve existing porting work
+when reconciling branches; inspect ancestry and validate the combined result.
+Finish the current neoCLR metadata integration and its validation gates first,
+then resume the ordinary dependency-ordered porting procedure.
+Author clarification, 2026-12-02: where semantics are shared, .NET and neoCLR
+metadata persistence and emitted IL should follow the same foundational contracts.
+Use standard metadata relationships and instruction behavior; document deliberate
+neoCLR encodings and runtime representation differences rather than treating
+import/emission gaps as target semantics. The unified effort
+does not replace compiler porting with an indefinite metadata workstream.
+
+Author clarification, 2026-12-02: reconcile Raven main into the existing compiler
+port worktree before further porting, semantic fixes or general stabilization.
+Preserve both histories, resolve architecture/API conflicts deliberately, carry
+applicable main changes into the Raven sources, and validate the reconciled result.
+This reconciliation gate takes priority over further metadata-gap work; finish
+recording work already under validation, then address the branch split first.
+
+Author clarification, 2026-12-02: the final integration is a merge of
+`codex/raven-compiler-port` back into `main` after compiler porting, parity work
+and stabilization are complete and validated. Reconciling main into the port
+branch is an intermediate synchronization step, not completion of the port or
+a substitute for that final merge. Keep the C# bootstrap source alongside the
+Raven implementation, and retain .NET as the default target at integration.
+
+Author clarification, 2026-12-02: after reconciliation, continue the extended
+metadata-image work as part of compiler porting and stabilization. Fix neoCLR
+extended-metadata gaps as they are encountered; the primary focus remains the
+Raven source port and semantic parity with the C# compiler. Keep neoCLR target
+behavior consistent with shared foundational semantics, carrying applicable fixes
+across target implementations and both source languages. Retain focused metadata
+regressions and target-specific execution evidence. Deliberate runtime encoding
+differences must be explicit; unimplemented behavior is a gap, not an implicit
+language divergence. This supersedes treating completion of all metadata work as
+a separate prerequisite for every subsequent porting slice.
+
 This procedure implements [ADR-0004](decisions/0004-port-first-bootstrap.md).
 It supersedes the earlier mandatory sequence of a frozen C# foundation,
 Raven.Core API adoption inside C#, and only then a Raven source port. API adoption

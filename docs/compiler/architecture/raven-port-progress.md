@@ -5,11 +5,105 @@ The port follows [ADR-0004](decisions/0004-port-first-bootstrap.md) and the
 Raven. The initial compiler host and output target are .NET; neither self-hosting
 nor neoCLR hosting is claimed by these component tests.
 
+The port completion scope is the `Raven.CodeAnalysis` compiler library. Language
+server and surrounding-project translation are deferred; those projects remain
+eligible for fixes needed by compiler integration and stabilization. Preserve the
+existing C# driver/tooling and generators while validating the library port.
+
 Work proceeds on `codex/raven-compiler-port` in the separate
 `Raven-compiler-port` worktree. Commit each validated slice; keep the C# compiler
 alongside the Raven sources as the maintained reference and future bootstrap seed.
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
+
+## Main reconciliation (2026-12-02; validation in progress)
+
+Reconcile main `9b3dabcfb` into port `56632bd18`, preserving both histories and
+retaining the renamed symbol API, target-service boundaries and receiver-aware
+portable lowering. Main's extended metadata, native finality, constructed explicit
+property identity and portable emission changes remain part of the shared compiler.
+Carry character-provider normalization into the Raven target contracts; PE special
+type classification continues through the port's reflection service boundary.
+Keep main's exact-owned `System.Runtime.Value` conversion admission during this
+merge. Its direct neoCLR condition in Compilation.Conversions is a follow-up
+architecture item: move that policy behind an explicit target contract after
+reconciliation, preserving selected-owner checks, .NET exclusion and conversion
+regressions. Do not mix that refactoring into the merge resolution.
+Shared C# contract tests cover selected provider identity, fallback precedence,
+.NET exclusion and source-character normalization against both implementations.
+All 182 shared component tests pass against the emitted Raven implementation;
+307 focused C# compiler tests pass. This is component parity, not a full Raven
+compiler build or self-hosting claim.
+
+The pre-merge baseline terminated with 4,469 passed and eight failed tests in
+IncrementalCompilationReuseTests. Its metadata-context helper still looks for
+_metadataSession directly on DotNetCompilationServices after metadata lifecycle
+ownership moved to DotNetMetadataServices. Later baseline batches/projects did not
+run. Update that test helper to follow the existing _metadata owner without
+changing the lifetime assertions or adding a compiler API. The focused rerun
+passes, including all incremental-reuse cases. Preserve this pre-existing failure
+evidence separately from merged validation.
+Evidence is under artifacts/compiler-port/main-reconciliation-20261202.
+Both C# core framework builds pass (net10.0 and net11.0), as do the native adapter
+and probe builds against the current metadata SDK. Exact-file C# whitespace
+formatting completes. The native finality probe passes CLR controls, generic
+projection, production property flags and final virtual call emission. Generic
+final implementation calls (ordinary/constructed owners and interface dispatch)
+and managed-resource rejection/provider-laziness probes also pass. Remaining
+C# parity passes all 4,327 cases; broad baseline validation is still pending.
+Native probe projects must use Library
+output and explicit native references; an executable fixture correctly fails for
+missing Main, and inheriting repository .NET language targets adds an invalid
+Raven.Core reference. The isolated fixture retains the original native dependency
+and ownership settings. These setup failures are preserved in the logs.
+The fresh native-enabled driver compiles an imported ArrayList.Count provider and
+consumer; both the neoCLR interpreter and JIT return 42. Inputs retain the qualified
+extended core and runtime binaries, with fresh provider/consumer output hashes and
+commands recorded under native-execution. This is a bounded native execution check,
+not full class-library or bootstrap qualification. No Rust build was required.
+The first post-merge baseline exposed a stale ownership fixture still declaring
+System.Value after main moved the configured carrier to System.Runtime.Value.
+Update the positive fixture and retain negative old-name, unrelated-name and
+wrong-owner controls. Both imported/source CLI-special-type provider collections
+must remain empty for this nominal carrier. All 29 focused ownership/profile cases
+pass. Retain the 33 completed baseline batches (2,932 passing executions) and resume
+the unchanged baseline filters/project loop from failed batch 34; only the affected
+test fixture changed. The resumed run passes batches 34–90, giving 8,769 passing
+executions across completed batches, then batch 91 passes 136 and fails
+PersistenceFileWatcherTests.WatcherTracksFileChanges. Its two-second creation
+observation also fails alone. Temporary assertion diagnostics show no document,
+and standalone System.IO.FileSystemWatcher controls receive no events on either
+net10.0 or net11.0 for temporary, canonical temporary and repository paths after
+writes and a five-second observation window. This reproduces outside Raven; the
+host/platform cause remains unresolved and no watcher behavior or timeout is
+changed to hide it. Retain the failed check and logs; continue the original
+remaining filters/project loop from batch 92. This is not a passing full baseline.
+All 132 compiler batches have now executed, with 12,159 passing test
+executions and the one unresolved watcher failure. The original remaining-project
+loop reaches full Raven parity after C# parity passes all 4,327 cases again.
+Stop that build deliberately to resolve an independently confirmed missing
+ClosedHierarchyAttribute dependency: the previous immutable full parity run
+reported CS0246 in PEClosedHierarchyContractTests, and the counterpart remains
+absent from current Raven sources. Add the direct primary-constructor translation,
+preserving params metadata, array identity, a read-only property and public sealed
+CLR class shape (ordinary Raven class syntax). All 15 focused C# hierarchy cases
+and both shared attribute-contract cases against the emitted Raven component pass.
+The contract includes class and interface hierarchies for neoCLR; CLI metadata
+shape validation is not a claim of native .NET closed-interface support or neoCLR
+execution. Full C# parity now passes 4,329 cases. Restart the original remaining
+project loop from Raven parity with this counterpart included; its results remain
+pending.
+
+Full Raven parity was interrupted to investigate excessive compilation time.
+Focused profiling corrections are being validated separately; the full gate
+remains pending and the unresolved watcher failure is retained.
+No RavenDoc site generation ran. .NET remains the default. The .NET-hosted
+component tests do not establish native execution for the whole compiler.
+
+After reconciliation, resume dependency-ordered porting and semantic parity while
+fixing encountered neoCLR extended-metadata gaps and keeping target behavior
+consistent. The final integration is a merge of the port branch back into main
+after porting, parity work and stabilization are complete and validated.
 
 ## Runtime-unit projection and metadata stabilization
 

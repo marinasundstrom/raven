@@ -18,6 +18,23 @@ using AssemblyDefinition = NeoCLR.Metadata.Experimental.Model.AssemblyDefinition
 
 if (args is ["--managed-resources"]) { ManagedResourceChecks.Run(); return; }
 
+if (args is ["--generic-final-call-import", var genericFinalProject]) { NativeMethodFinalityChecks.RunGeneric(genericFinalProject); return; }
+
+if (args is ["--method-finality-import", var finalityProject, var finalityCore]) { NativeMethodFinalityChecks.Run(finalityProject, finalityCore); return; }
+
+if (args is ["--out-import-driver", var outDriver, var outRoot, var outOutput]) { await OutImportDriverChecks.Run(outDriver, outRoot, outOutput); return; }
+
+if (args is ["--extended-array-imports", var importArrayCore, var importArrayLibrary, var importArraySource, var importArrayOutput]) { ExtendedArrayImportChecks.Run(importArrayCore, importArrayLibrary, importArraySource, importArrayOutput); return; }
+
+if (args is ["--extended-project", var projectCore, var projectOutput]) { ExtendedProjectChecks.Run(projectCore, projectOutput); return; }
+
+if (args is ["--grapheme-boxing-driver", var boxingDriver, var boxingRoot, var boxingOutput]) { await GraphemeBoxingDriverChecks.Run(boxingDriver, boxingRoot, boxingOutput); return; }
+if (args is ["--grapheme-driver", var graphemeDriver, var graphemeRoot, var graphemeOutput]) { await GraphemeDriverChecks.Run(graphemeDriver, graphemeRoot, graphemeOutput); return; }
+if (args is ["--extended-cli", var extendedCore, var extendedLibrary, var extendedSource, var extendedOutput]) { ExtendedCliChecks.Run(extendedCore, extendedLibrary, extendedSource, extendedOutput); return; }
+
+if (args is ["--type-attributes", var typeCore, var typeData, var typeConsumer]) { TypeAttributeChecks.Run(typeCore, typeData, typeConsumer); return; }
+if (args is ["--generic-base", var baseCore, var baseOutput]) { GenericBaseChecks.Run(baseCore, baseOutput); return; }
+
 if (args is ["--static-interface-helpers", var helperCore, var helperOutput]) { StaticInterfaceHelperChecks.Run(helperCore, helperOutput); return; }
 
 if (args is ["--inlining", var inlineCore]) { NativeInliningChecks.Run(inlineCore); return; }

@@ -39,6 +39,17 @@ internal partial class NeoClrCliRuntimeContract {
                 return (normalizedType, normalizedDefinition)
             }
         }
+        // A source Character provider uses canonical grapheme storage in signatures,
+        // just as scalar providers use their bootstrap primitive identities.
+        if Options.MetadataImportOptions?.SourcePrimitiveTypes.Contains(SpecialType.System_Char) == true && normalizedType is NamedTypeSymbol { Arity: 0, ContainingType: null } sourceCharacter && SymbolEqualityComparer.Default.Equals(sourceCharacter.ContainingAssembly, compilation.Assembly) && sourceCharacter.ToFullyQualifiedMetadataName() == "System.Character" {
+            let selectedType = compilation.GetSpecialType(SpecialType.System_Char)
+            normalizedType = selectedType
+            normalizedDefinition = selectedType
+            if normalizedType.TypeKind == TypeKind.Error {
+                return (normalizedType, normalizedDefinition)
+            }
+        }
+
         // Keep the nominal definition while projecting the selected unit's value
         // type, including bootstrap declarations found through merged namespaces.
         if Options.RuntimeUnitContract is { } unitContract && unitContract.AssemblyName != Options.TargetCoreAssemblyName && compilation.ResolveRuntimeUnitType() is { } selectedUnit && (SymbolEqualityComparer.Default.Equals(normalizedType, selectedUnit) || unitContract.TypeName == "System.Void" && normalizedType is NamedTypeSymbol { Arity: 0, ContainingType: null, IsValueType: true } bootstrapUnit && bootstrapUnit.ToFullyQualifiedMetadataName() == unitContract.TypeName && bootstrapUnit.ContainingAssembly?.Name == Options.MetadataImportOptions?.CoreAssemblyName) {

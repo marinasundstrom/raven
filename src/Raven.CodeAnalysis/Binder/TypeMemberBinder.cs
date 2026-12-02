@@ -2169,6 +2169,12 @@ internal partial class TypeMemberBinder : Binder
 
     private static string GetInterfaceMetadataName(NamedTypeSymbol interfaceType)
     {
+        // Explicit members of different constructions need distinct CLR member names.
+        if (interfaceType.Arity > 0)
+            return interfaceType.ToDisplayString(new SymbolDisplayFormat()
+                .WithTypeQualificationStyle(SymbolDisplayTypeQualificationStyle.NameAndContainingTypesAndNamespaces)
+                .WithGenericsOptions(SymbolDisplayGenericsOptions.IncludeTypeParameters));
+
         var metadataName = interfaceType.ToFullyQualifiedMetadataName();
         if (!string.IsNullOrEmpty(metadataName) && metadataName[0] == '.')
             return metadataName[1..];

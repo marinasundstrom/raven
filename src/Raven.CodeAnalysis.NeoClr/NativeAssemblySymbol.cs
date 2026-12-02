@@ -35,6 +35,8 @@ internal sealed class NativeAssemblySymbol : SymbolBase, ImportedAssemblySymbol
 
 internal sealed class NativeModuleSymbol : SymbolBase, ModuleSymbol
 {
+    private readonly Lazy<ImmutableArray<AttributeData>> attributes;
+    public override ImmutableArray<AttributeData> GetAttributes() => attributes.Value;
     private readonly Compilation compilation;
     private readonly NativeAssemblySymbol assembly;
     private readonly Dictionary<uint, NativeNamedTypeSymbol> typeSymbols;
@@ -45,6 +47,7 @@ internal sealed class NativeModuleSymbol : SymbolBase, ModuleSymbol
         this.compilation = compilation; this.assembly = assembly;
         var metadata = NativeMetadataContext.For(compilation);
         var assemblyView = metadata.Resolve(assembly.Reference.Definition.Identity);
+        attributes = new(() => MapAttributes(assemblyView.GetPhysicalModuleCustomAttributes()));
         var root = new NativeNamespaceSymbol("", this, null);
         GlobalNamespace = root;
         typeSymbols = [];
@@ -350,7 +353,7 @@ internal sealed class NativeMethodSymbol : SymbolBase, MethodSymbol
     public bool IsGenericMethod => !TypeParameters.IsEmpty;
     public bool IsOverride => view.IsVirtual && !view.IsNewSlot;
     public bool IsReadOnly => false;
-    public bool IsFinal => false;
+    public bool IsFinal => view.IsFinal;
     public bool IsVirtual { get; }
     public bool IsIterator => false;
     public IteratorMethodKind IteratorKind => IteratorMethodKind.None;

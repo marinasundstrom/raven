@@ -1,18 +1,21 @@
 namespace Raven.CodeAnalysis.Tests;
 
+[Trait("Target", "NeoCLR")]
 public sealed class ErasedValueOwnershipTests
 {
     [Theory]
-    [InlineData("Library", true)]
-    [InlineData("Other", false)]
-    public void CarrierOwnerMustBeDeclaredAndIsNotACliSpecialType(string owner, bool valid)
+    [InlineData("System.Runtime.Value", "Library", true)]
+    [InlineData("System.Runtime.Value", "Other", false)]
+    [InlineData("System.Value", "Library", false)]
+    [InlineData("Application.Value", "Library", false)]
+    public void CarrierOwnerMustBeDeclaredAndIsNotACliSpecialType(string typeName, string owner, bool valid)
     {
         var path = Path.GetTempFileName();
         try
         {
             File.WriteAllText(path, $$$"""
-                {"version":1,"libraries":[{"assemblyName":"Library","sources":["Value.rvn"],"types":["System.Value"]}],
-                 "nativePrimitives":{"System.Value":"{{{owner}}}"}}
+                {"version":1,"libraries":[{"assemblyName":"Library","sources":["Value.rvn"],"types":["{{{typeName}}}"]}],
+                 "nativePrimitives":{"{{{typeName}}}":"{{{owner}}}"}}
                 """);
             if (!valid)
             {
@@ -24,6 +27,7 @@ public sealed class ErasedValueOwnershipTests
             {
                 var options = manifest.Apply(CompilationOptions.NeoCLR, output, "Core");
                 Assert.Empty(options.MetadataImportOptions!.PrimitiveAssemblies);
+                Assert.Empty(options.MetadataImportOptions.SourcePrimitiveTypes);
             }
             Assert.Throws<InvalidDataException>(() => manifest.Apply(new CompilationOptions(OutputKind.DynamicallyLinkedLibrary), "Library", "Core"));
         }

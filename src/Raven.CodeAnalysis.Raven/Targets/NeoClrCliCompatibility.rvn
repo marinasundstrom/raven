@@ -1,6 +1,7 @@
 namespace Raven.CodeAnalysis.Targets
 
 import System.*
+import System.Collections.Generic.*
 import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Metadata.*
@@ -12,7 +13,13 @@ internal  static partial class NeoClrCliCompatibility {
 
     internal static func UsesLegacyContract(options: CompilationOptions) -> bool => options.TargetCoreAssemblyName == CoreAssemblyName
 
-    internal static func GetSpecialTypeMetadataName(assemblyName: string?, isValueType: bool, fullName: string?) -> string? {
+    internal static func GetSpecialTypeMetadataName(options: CompilationOptions, assemblyName: string?, isValueType: bool, fullName: string?) -> string? {
+        if options.TargetPlatform == TargetPlatform.NeoCLR && isValueType && fullName == "System.Character" &&
+            assemblyName == (options.MetadataImportOptions?.PrimitiveAssemblies.GetValueOrDefault(SpecialType.System_Char)
+                ?? options.MetadataImportOptions?.CoreAssemblyName ?? options.TargetCoreAssemblyName) {
+            return "System.Char"
+        }
+
         if assemblyName == CoreAssemblyName && isValueType && fullName?.StartsWith("System.Tuple`", StringComparison.Ordinal) == true {
             return fullName!.Replace("System.Tuple`", "System.ValueTuple`", StringComparison.Ordinal)
         }

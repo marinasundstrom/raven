@@ -64,10 +64,65 @@ public sealed class RuntimeTargetContractTests
         Assert.False(contract.SupportsIntersectionTypes);
         Assert.False(contract.UsesStructuralFunctions);
         Assert.False(contract.HasNativeSelfContract);
-        Assert.Equal("System.ValueTuple`2", NeoClrCliCompatibility.GetSpecialTypeMetadataName("NeoCLR.CoreProbe", true, "System.Tuple`2"));
-        Assert.Equal("System.Tuple`2", NeoClrCliCompatibility.GetSpecialTypeMetadataName("Other", true, "System.Tuple`2"));
-        Assert.Equal("System.Tuple`2", NeoClrCliCompatibility.GetSpecialTypeMetadataName("NeoCLR.CoreProbe", false, "System.Tuple`2"));
-        Assert.Null(NeoClrCliCompatibility.GetSpecialTypeMetadataName("NeoCLR.CoreProbe", true, null));
+        Assert.Equal("System.ValueTuple`2", NeoClrCliCompatibility.GetSpecialTypeMetadataName(options, "NeoCLR.CoreProbe", true, "System.Tuple`2"));
+        Assert.Equal("System.Tuple`2", NeoClrCliCompatibility.GetSpecialTypeMetadataName(options, "Other", true, "System.Tuple`2"));
+        Assert.Equal("System.Tuple`2", NeoClrCliCompatibility.GetSpecialTypeMetadataName(options, "NeoCLR.CoreProbe", false, "System.Tuple`2"));
+        Assert.Null(NeoClrCliCompatibility.GetSpecialTypeMetadataName(options, "NeoCLR.CoreProbe", true, null));
+    }
+
+    [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData("Characters", true, "System.Character", "System.Char")]
+    [InlineData("Other", true, "System.Character", "System.Character")]
+    [InlineData("Core", true, "System.Character", "System.Character")]
+    [InlineData("Characters", false, "System.Character", "System.Character")]
+    [InlineData("Characters", true, "Other.Character", "Other.Character")]
+    [InlineData("Characters", true, null, null)]
+    public void NeoClrCharacterMappingRequiresSelectedValueProvider(string assembly, bool isValueType, string? name, string? expected)
+    {
+        var imports = new MetadataImportOptions("Core", new Dictionary<SpecialType, string> { [SpecialType.System_Char] = "Characters" });
+        var options = CompilationOptions.NeoCLR.WithMetadataImportOptions(imports);
+        Assert.Equal(expected, NeoClrCliCompatibility.GetSpecialTypeMetadataName(options, assembly, isValueType, name));
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNetDoesNotAdoptNeoClrCharacterMapping()
+    {
+        var options = CompilationOptions.DotNet.WithTargetCoreAssemblyName("Core");
+        Assert.Equal("System.Character", NeoClrCliCompatibility.GetSpecialTypeMetadataName(options, "Core", true, "System.Character"));
+    }
+
+    [Fact]
+    [Trait("Target", "NeoCLR")]
+    public void NeoClrCharacterMappingFallsBackToSelectedCore()
+    {
+        var options = CompilationOptions.NeoCLR.WithMetadataImportOptions(null).WithTargetCoreAssemblyName("TargetCore");
+        Assert.Equal("System.Char", NeoClrCliCompatibility.GetSpecialTypeMetadataName(options, "TargetCore", true, "System.Character"));
+        options = options.WithMetadataImportOptions(new MetadataImportOptions("ImportCore"));
+        Assert.Equal("System.Char", NeoClrCliCompatibility.GetSpecialTypeMetadataName(options, "ImportCore", true, "System.Character"));
+        Assert.Equal("System.Character", NeoClrCliCompatibility.GetSpecialTypeMetadataName(options, "TargetCore", true, "System.Character"));
+    }
+
+    [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData(true, true, "System.Character", true)]
+    [InlineData(false, true, "System.Character", false)]
+    [InlineData(true, false, "System.Character", false)]
+    [InlineData(true, true, "Other.Character", false)]
+    public void NeoClrSourceCharacterNormalizationRequiresSelectionAndOwnership(bool enabled, bool owned, string name, bool expected)
+    {
+        var sourceAssembly = Make<AssemblySymbol>(SymbolKind.Assembly, "Source");
+        var services = new Services { SourceAssembly = sourceAssembly };
+        var declaration = Type(name, kind: TypeKind.Struct);
+        Set(declaration, "get_ContainingAssembly", owned ? sourceAssembly : Make<AssemblySymbol>(SymbolKind.Assembly, "Other"));
+        var canonical = Type("System.Char", SpecialType.System_Char, TypeKind.Struct);
+        services.SpecialTypes.Add(SpecialType.System_Char, canonical);
+        var imports = new MetadataImportOptions("Core", null, enabled ? [SpecialType.System_Char] : []);
+        var options = CompilationOptions.NeoCLR.WithMetadataImportOptions(imports);
+        var result = new NeoClrCliRuntimeContract(options).NormalizeResolvedType(services, declaration, declaration);
+        Assert.Same(expected ? canonical : declaration, result.Type);
+        Assert.Same(expected ? canonical : declaration, result.Definition);
     }
 
     [Theory]
@@ -354,7 +409,8 @@ public sealed class RuntimeTargetContractTests
         public NamedTypeSymbol? SelectedUnit { get; set; }
         public bool RejectAccess { get; init; }
         public string AssemblyName => throw new InvalidOperationException("Unexpected assembly lookup");
-        public AssemblySymbol Assembly => throw new InvalidOperationException("Unexpected assembly lookup");
+        public AssemblySymbol? SourceAssembly { get; init; }
+        public AssemblySymbol Assembly => SourceAssembly ?? throw new InvalidOperationException("Unexpected assembly lookup");
         public NamespaceSymbol GlobalNamespace => throw new InvalidOperationException("Unexpected namespace lookup");
         public IEnumerable<AssemblySymbol> ReferencedAssemblySymbols => throw new InvalidOperationException("Unexpected reference lookup");
         public RuntimeUnitContract? RuntimeUnitContract => null;

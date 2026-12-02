@@ -176,9 +176,13 @@ public sealed class IncrementalCompilationReuseTests
         servicesField.ShouldNotBeNull();
         var services = servicesField!.GetValue(target);
         services.ShouldNotBeNull();
-        var field = services!.GetType().GetField("_metadataSession", BindingFlags.Instance | BindingFlags.NonPublic);
+        var metadataField = services!.GetType().GetField("_metadata", BindingFlags.Instance | BindingFlags.NonPublic);
+        metadataField.ShouldNotBeNull();
+        var metadata = metadataField!.GetValue(services);
+        metadata.ShouldNotBeNull();
+        var field = metadata!.GetType().GetField("_metadataSession", BindingFlags.Instance | BindingFlags.NonPublic);
         field.ShouldNotBeNull();
-        var session = field!.GetValue(services);
+        var session = field!.GetValue(metadata);
         session.ShouldNotBeNull();
         var contextField = session!.GetType().GetField("_context", BindingFlags.Instance | BindingFlags.NonPublic);
         contextField.ShouldNotBeNull();

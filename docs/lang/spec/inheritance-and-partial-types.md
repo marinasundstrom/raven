@@ -91,6 +91,12 @@ class Add : Expr {}
 Sealed interfaces follow the same closure rules, but their direct subtypes are any classes, records, structs, or interfaces
 that list the sealed interface directly in their base list.
 
+**neoCLR metadata contract:** `ClosedHierarchyAttribute` represents the permitted
+direct subtypes for both sealed class and sealed interface hierarchies. Keep both
+forms in the contract; .NET's lack of native closed-interface support does not
+restrict neoCLR's hierarchy model. Native import/emission validation is distinct
+from testing this attribute's CLI metadata shape on .NET.
+
 **.NET interoperability:** closed interfaces are an intentional Raven extension.
 C# 15 / .NET 11 RC 1 supports closed classes and record classes, but not closed
 interfaces. Raven therefore keeps its own permitted-type metadata for sealed

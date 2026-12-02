@@ -1,8 +1,7 @@
 namespace System.Runtime.CompilerServices;
 
 /// <summary>
-/// Carries the permitted direct subtypes of a closed hierarchy until the
-/// runtime provides the well-known metadata contract.
+/// Carries the permitted direct subtypes of a closed class or interface hierarchy.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Interface, Inherited = false)]
 public sealed class ClosedHierarchyAttribute(params Type[] permittedTypes) : Attribute

@@ -6189,3 +6189,30 @@ default. The legacy CLI profile and explicit neoCLR policy remain identifiable i
 separate classes, including the distinction between runtime representation and
 language availability. RuntimeRangeSliceMembers remains an immutable value record
 of selected methods/fields; moving it to its own file does not change its meaning.
+
+## neoCLR persistence selection (2026-11-14)
+
+`NeoClrEmitOptions.OutputFormat` / direct `rvnc neoclr --extended-cli` selects the
+bounded extended metadata writer. This is independent of Runtime Contract binding:
+existing core identities, symbols, source semantics and default .NET/native output
+remain unchanged. See [the API, format boundary and validation](neoclr-extended-cli.md).
+There is no new project property in this slice; no porting-branch integration.
+
+Jagged callable imports (2026-11-14): neoCLR's symbol-only emitter check now applies
+its existing vector/element checks recursively. This requires no new Runtime Contract
+setting and does not change .NET defaults. Rank/fixed-length exclusions remain;
+see [qualification](neoclr-extended-cli.md#jagged-callable-imports-2026-11-14-follow-up).
+
+### neoCLR persistence migration setting (2026-11-21)
+
+`RavenNeoClrOutputFormat` is a temporary project-level persistence selector:
+`Native` (the current default) or `ExtendedCli`. It does not change Runtime Contract
+configuration or language semantics. `NeoClrProjectConfiguration.OutputFormat`
+records the selection; `CreateEmissionBackend` forwards it to `NeoClrEmitOptions`.
+Unknown values fail before project publication. Extended CLI retains its bounded
+writer diagnostics and does not silently fall back. See the
+[bridge qualification](neoclr-cli-bridge.md#project-persistence-migration--2026-11-21).
+
+The intended end state is extended CLI by default for the neoCLR target, with
+redundant format options removed after full class-library/consumer qualification.
+This setting is not a permanent additional target axis.

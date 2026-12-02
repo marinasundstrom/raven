@@ -2798,7 +2798,8 @@ internal class TypeGenerator
 
             var implementedDefinition = implemented.OriginalDefinition ?? implemented;
             var interfaceDefinition = interfaceMethod.OriginalDefinition ?? interfaceMethod;
-            if (SymbolEqualityComparer.Default.Equals(implementedDefinition, interfaceDefinition))
+            if (SymbolEqualityComparer.Default.Equals(implementedDefinition, interfaceDefinition) &&
+                SymbolEqualityComparer.Default.Equals(implemented.ContainingType, interfaceMethod.ContainingType))
                 return true;
         }
 

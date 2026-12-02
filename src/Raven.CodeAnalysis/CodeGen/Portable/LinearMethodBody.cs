@@ -9,7 +9,7 @@ using OperatorKind = Raven.CodeAnalysis.BinaryOperatorKind;
 namespace Raven.CodeAnalysis.CodeGen.Portable;
 
 // Logical instructions carry compiler symbols, never Reflection.Emit or native metadata handles.
-internal enum LinearInstructionKind { DirectInstanceCall, BaseConstructorCall, ConstrainedCall, EnumFromInt32, EnumToInt32, Constant, Argument, Add, Subtract, Multiply, Call, ConsoleWrite, String, Return, LoadLocal, StoreLocal, Boolean, Not, Equal, Less, Greater, Label, Branch, BranchTrue, BranchFalse, Pop, Constant64, Convert64, Convert32, Negate, Complement, Divide, Remainder, BitwiseAnd, BitwiseOr, BitwiseXor, ShiftLeft, ShiftRight, Receiver, LoadField, StoreField, InstanceCall, InterfaceCall, NewObject, NewArray, LoadElement, StoreElement, ArrayLength, Duplicate, DefaultValue, LocalAddress, LoadIndirect, StoreIndirect, ValueInstanceCall, CompilerFailure, FunctionBind, FunctionInvoke, ReferenceConvert, ConvertByte, BoxToObject, FieldAddress, ReferenceIsNull, TypeTest, UnboxAny, LoadCapture, ArgumentAddress, ConstantSingle, ConstantDouble, ConvertSingle, ConvertDouble, LessOrUnordered, GreaterOrUnordered, ConvertSByte, ConvertInt16, ConvertUInt16, ConvertUInt32, ConvertUInt64, UnsignedDivide, UnsignedRemainder, UnsignedShiftRight, UnsignedLess, UnsignedGreater, UnsignedConvertDouble, LoadTypeToken, NewTuple, LoadTupleElement, StoreTupleElement, ElementAddress, CheckedAdd, UnsignedCheckedAdd, CheckedSubtract, UnsignedCheckedSubtract, CheckedMultiply, UnsignedCheckedMultiply, CheckedConvert, ConvertNativeInt, ConvertNativeUInt, PointerCast }
+internal enum LinearInstructionKind { ValueUnpack, DirectInstanceCall, BaseConstructorCall, ConstrainedCall, EnumFromInt32, EnumToInt32, Constant, Argument, Add, Subtract, Multiply, Call, ConsoleWrite, String, Return, LoadLocal, StoreLocal, Boolean, Not, Equal, Less, Greater, Label, Branch, BranchTrue, BranchFalse, Pop, Constant64, Convert64, Convert32, Negate, Complement, Divide, Remainder, BitwiseAnd, BitwiseOr, BitwiseXor, ShiftLeft, ShiftRight, Receiver, LoadField, StoreField, InstanceCall, InterfaceCall, NewObject, NewArray, LoadElement, StoreElement, ArrayLength, Duplicate, DefaultValue, LocalAddress, LoadIndirect, StoreIndirect, ValueInstanceCall, CompilerFailure, FunctionBind, FunctionInvoke, ReferenceConvert, ConvertByte, BoxToObject, FieldAddress, ReferenceIsNull, TypeTest, UnboxAny, LoadCapture, ArgumentAddress, ConstantSingle, ConstantDouble, ConvertSingle, ConvertDouble, LessOrUnordered, GreaterOrUnordered, ConvertSByte, ConvertInt16, ConvertUInt16, ConvertUInt32, ConvertUInt64, UnsignedDivide, UnsignedRemainder, UnsignedShiftRight, UnsignedLess, UnsignedGreater, UnsignedConvertDouble, LoadTypeToken, NewTuple, LoadTupleElement, StoreTupleElement, ElementAddress, CheckedAdd, UnsignedCheckedAdd, CheckedSubtract, UnsignedCheckedSubtract, CheckedMultiply, UnsignedCheckedMultiply, CheckedConvert, ConvertNativeInt, ConvertNativeUInt, PointerCast }
 
 internal readonly record struct LinearInstruction(
     LinearInstructionKind Kind, SyntaxNode Syntax, int Integer = 0, MethodSymbol? Method = null, string? Text = null, long Long = 0, FieldSymbol? Field = null, TypeSymbol? Type = null);
@@ -520,7 +520,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                 return PatternDesignator(referencePattern.Designator, referencePattern.DeclaredType, syntax);
             }
             if (pattern is BoundDeclarationPattern { Designator: BoundSingleVariableDesignator } valuePattern &&
-                UsesReferenceStorage(input) && valuePattern.DeclaredType.IsValueType &&
+                UsesReferenceStorage(input) && (valuePattern.DeclaredType.IsValueType || valuePattern.DeclaredType is TypeParameterSymbol) &&
                 capabilities?.Allows(LinearInstructionKind.TypeTest) == true && capabilities.Allows(LinearInstructionKind.UnboxAny) &&
                 TryType(input, false, out var boxedInputType) && capabilities.Allows(boxedInputType) &&
                 TryType(valuePattern.DeclaredType, false, out var unboxedPatternType) && capabilities.Allows(unboxedPatternType))
@@ -871,7 +871,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                         else if (variable.Local.Type.GetNonNullableType() is NamedTypeSymbol { TypeKind: TypeKind.Interface } &&
                             TryType(variable.Local.Type, false, out var contractType) && capabilities?.Allows(contractType) == true)
                             localType = contractType;
-                        else if (variable.Local.Type is (ArrayTypeSymbol or TypeParameterSymbol or PointerTypeSymbol or AddressTypeSymbol) && TryType(variable.Local.Type, false, out var arrayType) && capabilities?.Allows(arrayType) == true)
+                        else if ((variable.Local.Type.GetNonNullableType() is ArrayTypeSymbol || variable.Local.Type is (TypeParameterSymbol or PointerTypeSymbol or AddressTypeSymbol or FunctionReturnTypeSymbol)) && TryType(variable.Local.Type, false, out var arrayType) && capabilities?.Allows(arrayType) == true)
                             localType = arrayType;
                         else return Reject("target does not support local type " + variable.Local.Type.Name, Syntax(variable));
                         if (variable.Initializer is not null && !LowerValue(variable.Initializer, variable.Local.Type, atStatementBoundary)) return false;
@@ -894,7 +894,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                     // A discard consumes no earlier operand. Preserve the enclosing
                     // statement boundary so a lowered await may suspend here, while
                     // discards nested inside a value expression retain its restrictions.
-                    if (!LowerValue(discard.Right, atStatementBoundary: atStatementBoundary)) return false;
+                    if (!LowerValue(discard.Right, atStatementBoundary: atStatementBoundary, materializeUnit: false)) return false;
                     if (discard.Right is BoundInvocationExpression discardedCall)
                     {
                         if (ReturnsValue(discardedCall.Method)) Add(LinearInstructionKind.Pop, Syntax(statement));
@@ -1069,7 +1069,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                         Add(LinearInstructionKind.ConsoleWrite, Syntax(call), method: call.Method);
                         continue;
                     }
-                    if (!LowerValue(call, atStatementBoundary: atStatementBoundary)) return false;
+                    if (!LowerValue(call, atStatementBoundary: atStatementBoundary, materializeUnit: false)) return false;
                     if (ReturnsValue(call.Method)) Add(LinearInstructionKind.Pop, Syntax(statement));
                     // CLI void signatures cannot express a terminal call. Preserve the
                     // call and guard its impossible return only at an empty-stack boundary.
@@ -1096,7 +1096,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                     return Reject("unsupported lowered statement " + statement.GetType().Name +
                         (statement is BoundExpressionStatement unsupported ? " (" + unsupported.Expression.GetType().Name +
                             (unsupported.Expression is BoundRequiredResultExpression required ? "/" + required.Operand.GetType().Name : unsupported.Expression is BoundConversionExpression converted ? "/" + converted.Expression.GetType().Name + " " + converted.Expression.Type.ToDisplayString() + " -> " + converted.Type.ToDisplayString() : "") + ") in " + source.Name : statement is BoundAssignmentStatement assigned ? " (" + assigned.Expression.GetType().Name + (assigned.Expression is BoundPatternAssignmentExpression pattern ? "/" + pattern.Pattern.GetType().Name + " " + pattern.Right.Type.ToDisplayString() + " -> " + pattern.Pattern.Type.ToDisplayString() : "") + ")" : ""), Syntax(statement));
-                if (!LowerValue(value, source.ReturnType, atStatementBoundary)) return false;
+                if (!LowerValue(value, source.ReturnType, atStatementBoundary, materializeUnit: ReturnsValue(source))) return false;
                 Add(LinearInstructionKind.Return, Syntax(statement));
             }
             return true;
@@ -1138,7 +1138,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
             ? LinearInstructionKind.ValueInstanceCall : method.ContainingType?.TypeKind == TypeKind.Interface
                 ? LinearInstructionKind.InterfaceCall : LinearInstructionKind.InstanceCall;
         bool SupportedValueInstanceCall(MethodSymbol method) => capabilities?.AllowsExternalValueInstanceCalls == true &&
-            capabilities.AllowsManagedReferences && !method.IsStatic && !method.IsGenericMethod && !method.IsAbstract &&
+            capabilities.AllowsManagedReferences && !method.IsStatic && (!method.IsGenericMethod || capabilities.AllowsGenericInstanceMethods) && !method.IsAbstract &&
             (method.DeclaredAccessibility == Accessibility.Public || capabilities?.AllowsInternalExternalSymbols == true && method.DeclaredAccessibility == Accessibility.Internal) &&
             method.ContainingType is { } owner && CallableSignature.IsExternalValue(owner, capabilities?.AllowsNestedExternalTypes == true, capabilities?.AllowsInternalExternalSymbols == true) &&
             TrySignature(method, out var signature) && SupportedTypeArguments(method) && capabilities.Allows(signature);
@@ -1695,11 +1695,21 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
             return Reject("structural tuple assignment requires a local-rooted element path", Syntax(assignment));
         }
 
-        bool LowerValue(BoundExpression expression, TypeSymbol? nullTarget = null, bool atStatementBoundary = false)
+        bool CompleteCallValue(BoundInvocationExpression call, bool materializeUnit)
+        {
+            // Callable ABI and expression type are separate: an ordinary unit method
+            // returns no stack value, but a consumed unit expression needs its selected
+            // nominal default. Statement/discard contexts retain the no-result ABI.
+            if (materializeUnit && !ReturnsValue(call.Method) && call.Type is UnitTypeSymbol)
+                return LowerValue(new BoundUnitExpression(call.Type));
+            return true;
+        }
+
+        bool LowerValue(BoundExpression expression, TypeSymbol? nullTarget = null, bool atStatementBoundary = false, bool materializeUnit = true)
         {
             if (capabilities?.AllowsDecimalValueContracts == true &&
                 DecimalValueContracts.Rewrite(model.Compilation, expression) is { } rewrittenDecimal)
-                return LowerValue(rewrittenDecimal, nullTarget, atStatementBoundary);
+                return LowerValue(rewrittenDecimal, nullTarget, atStatementBoundary, materializeUnit);
             if (nullTarget is not null && IsNullLiteral(expression)) return LowerTypedNull(nullTarget, Syntax(expression));
             if (capabilities is not null && EmissionPrimitiveTypes.TryGetValueType(expression.Type, out var valueType) && !capabilities.Allows(valueType))
                 return Reject("target does not support value type " + valueType, Syntax(expression));
@@ -2111,6 +2121,13 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                     if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
                     Add(LinearInstructionKind.Call, Syntax(expression), method: conversionMethod);
                     return true;
+                case BoundConversionExpression conversion when !conversion.IsUserDefined && conversion.Conversion.IsUnboxing &&
+                    conversion.Expression.Type.ToFullyQualifiedMetadataName() == "System.Runtime.Value" &&
+                    capabilities?.Allows(LinearInstructionKind.ValueUnpack) == true &&
+                    TryType(conversion.Type, false, out var erasedTarget) && capabilities.Allows(erasedTarget):
+                    if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
+                    instructions.Add(new(LinearInstructionKind.ValueUnpack, Syntax(expression), Type: conversion.Type));
+                    return true;
                 case BoundConversionExpression conversion when !conversion.IsUserDefined && conversion.Conversion.Exists && IsNullLiteral(conversion.Expression):
                     return LowerTypedNull(conversion.Type, Syntax(expression));
                 case BoundConversionExpression conversion when !conversion.IsUserDefined && conversion.Conversion.Exists &&
@@ -2127,7 +2144,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                     return true;
                 case BoundConversionExpression conversion when !conversion.IsUserDefined && conversion.Conversion.Exists &&
                     conversion.Type.GetNonNullableType().SpecialType == SpecialType.System_Object &&
-                    (conversion.IsBoxing || conversion.Expression.Type is TypeParameterSymbol) &&
+                    (conversion.IsBoxing || conversion.Expression.Type is TypeParameterSymbol or FunctionReturnTypeSymbol) &&
                     capabilities?.Allows(LinearInstructionKind.BoxToObject) == true &&
                     TryType(conversion.Expression.Type, false, out var boxedType) && capabilities.Allows(boxedType):
                     if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
@@ -2136,7 +2153,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                 case BoundConversionExpression conversion when !conversion.IsUserDefined && conversion.Conversion.Exists &&
                     (conversion.Expression.Type.IsReferenceType ||
                      conversion.Expression.Type is StructuralUnionTypeSymbol && capabilities?.AllowsImportedCompositionCalls == true) &&
-                    (conversion.Type is TypeParameterSymbol || conversion.Conversion.IsUnboxing) &&
+                    (conversion.Type is TypeParameterSymbol or FunctionReturnTypeSymbol || conversion.Conversion.IsUnboxing) &&
                     capabilities?.Allows(LinearInstructionKind.UnboxAny) == true &&
                     TryType(conversion.Type, false, out var unboxedType) && capabilities.Allows(unboxedType):
                     if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
@@ -2244,6 +2261,15 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                     if (!LowerValue(reference)) return false;
                     Add(LinearInstructionKind.ReferenceIsNull, Syntax(expression));
                     if (comparison.Operator.OperatorKind == OperatorKind.Inequality) Add(LinearInstructionKind.Not, Syntax(expression));
+                    return true;
+                case BoundBinaryExpression arrayComparison when capabilities?.AllowsArrayReferenceEquality == true &&
+                    arrayComparison.Operator.MethodSymbol is null && arrayComparison.Left.Type is ArrayTypeSymbol && arrayComparison.Right.Type is ArrayTypeSymbol &&
+                    arrayComparison.Operator.OperatorKind is OperatorKind.Equality or OperatorKind.Inequality &&
+                    TryType(arrayComparison.Left.Type, false, out var leftArray) && capabilities.Allows(leftArray) &&
+                    TryType(arrayComparison.Right.Type, false, out var rightArray) && capabilities.Allows(rightArray):
+                    if (!LowerValue(arrayComparison.Left) || !LowerValue(arrayComparison.Right)) return false;
+                    Add(LinearInstructionKind.Equal, Syntax(expression));
+                    if (arrayComparison.Operator.OperatorKind == OperatorKind.Inequality) Add(LinearInstructionKind.Not, Syntax(expression));
                     return true;
                 case BoundBinaryExpression pointerComparison when pointerComparison.Operator.MethodSymbol is null &&
                     pointerComparison.Left.Type is PointerTypeSymbol && pointerComparison.Right.Type is PointerTypeSymbol &&
@@ -2368,7 +2394,8 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                 case BoundDelegateCreationExpression creation when capabilities?.AllowsFunctionValues == true &&
                     creation.Method is { } target &&
                     (!target.IsGenericMethod || capabilities.AllowsGenericMethods) &&
-                    (target.IsStatic || target is { IsVirtual: false, IsOverride: false, IsAbstract: false, ContainingType.IsReferenceType: true } && SupportedInstanceCall(target)
+                    (target.IsStatic || target.ContainingType is { IsReferenceType: true } && SupportedInstanceCall(target) &&
+                        (creation.Receiver is not BoundBaseExpression || !target.IsVirtual && !target.IsOverride)
                         || target.ContainingType?.TypeKind == TypeKind.Interface && capabilities.AllowsInterfaceDispatch) &&
                     (target.ContainingType?.Arity is not > 0 || capabilities.AllowsGenericClassOwners) &&
                     (!target.OriginalDefinition.DeclaringSyntaxReferences.IsEmpty ||
@@ -2385,7 +2412,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                     if (call.Arguments.Count() != shape.ParameterCount || !LowerValue(call.Receiver)) return false;
                     foreach (var argument in call.Arguments) if (!LowerValue(argument)) return false;
                     instructions.Add(new(LinearInstructionKind.FunctionInvoke, Syntax(expression), Type: function));
-                    return true;
+                    return CompleteCallValue(call, materializeUnit);
                 case BoundInvocationExpression call when capabilities?.Allows(LinearInstructionKind.ConstrainedCall) == true &&
                     call.Method is { IsStatic: false, IsAbstract: true, IsGenericMethod: false, ContainingType.TypeKind: TypeKind.Interface } &&
                     call.Receiver?.Type is TypeParameterSymbol receiverParameter:
@@ -2398,7 +2425,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                     for (int i = 0; i < constrainedArguments.Length; i++)
                         if (!LowerValue(constrainedArguments[i], call.Method.Parameters[i].Type)) return false;
                     instructions.Add(new(LinearInstructionKind.ConstrainedCall, Syntax(expression), Method: call.Method is NativeSelfMethodSymbol projectedCall ? projectedCall.AdapterMethod : call.Method, Type: receiverParameter));
-                    return true;
+                    return CompleteCallValue(call, materializeUnit);
                 case BoundInvocationExpression call when call.ExtensionReceiver is null &&
                     (call.Method.IsStatic && call.Receiver is null or BoundTypeExpression ||
                      call.Method.MethodKind is (MethodKind.Ordinary or MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly or MethodKind.UserDefinedOperator) && SupportedInstanceCall(call.Method)):
@@ -2433,7 +2460,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                         }
                     }
                     Add(call.Method.IsStatic ? LinearInstructionKind.Call : InstanceCallKind(call.Method, call.Receiver), Syntax(expression), method: call.Method);
-                    return true;
+                    return CompleteCallValue(call, materializeUnit);
                 case BoundInvocationExpression rejectedCall:
                     return Reject("invocation " + rejectedCall.Method.ToDisplayString(), Syntax(expression));
                 case BoundConversionExpression conversion:

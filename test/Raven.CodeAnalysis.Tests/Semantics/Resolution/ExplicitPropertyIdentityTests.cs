@@ -1,11 +1,13 @@
+using System.Reflection;
+
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Semantics.Tests;
 
-[Trait("Target", "Shared")]
 public sealed class ExplicitPropertyIdentityTests : CompilationTestBase
 {
     [Theory]
+    [Trait("Target", "Shared")]
     [InlineData(false)]
     [InlineData(true)]
     public void OrdinaryAndExplicitPropertiesWithSameNameRemainDistinct(bool explicitFirst)
@@ -35,6 +37,7 @@ public sealed class ExplicitPropertyIdentityTests : CompilationTestBase
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
     public void ExplicitPropertyAloneIsNotAnUnqualifiedClassMember()
     {
         var tree = SyntaxTree.ParseText("""
@@ -49,6 +52,7 @@ public sealed class ExplicitPropertyIdentityTests : CompilationTestBase
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
     public void DistinctExplicitInterfacePropertiesDoNotCollide()
     {
         var tree = SyntaxTree.ParseText("""
@@ -65,6 +69,7 @@ public sealed class ExplicitPropertyIdentityTests : CompilationTestBase
     }
 
     [Theory]
+    [Trait("Target", "Shared")]
     [InlineData("Value")]
     [InlineData("IValue.Value")]
     public void RepeatedPropertyIdentityStillReportsDuplicate(string name)
@@ -78,5 +83,33 @@ public sealed class ExplicitPropertyIdentityTests : CompilationTestBase
             """);
         var compilation = CreateCompilation([tree], options: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         Assert.Contains(compilation.GetDiagnostics(), d => d.Id == "RAV0111");
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void ConstructedExplicitPropertiesHaveDistinctNamesAndDispatchOnClr()
+    {
+        var tree = SyntaxTree.ParseText("""
+            public interface Counter<T> { val Count: int }
+            public class Both : Counter<int>, Counter<bool> {
+                val Counter<int>.Count: int => 17
+                val Counter<bool>.Count: int => 25
+            }
+            public static class Entry {
+                public static func Run() -> int {
+                    let both = Both()
+                    let first: Counter<int> = both
+                    let second: Counter<bool> = both
+                    return first.Count + second.Count
+                }
+            }
+            """);
+        var compilation = CreateCompilation([tree], options: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Equal(2, compilation.GetTypeByMetadataName("Both")!.GetMembers("Count").OfType<PropertySymbol>().Select(p => p.MetadataName).Distinct().Count());
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+        Assert.Equal(42, Assembly.Load(image.ToArray()).GetType("Entry")!.GetMethod("Run")!.Invoke(null, null));
     }
 }

@@ -2,7 +2,9 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
+
 using NeoCLR.Metadata.Experimental.Model;
+
 using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.NeoClr;
 using Raven.CodeAnalysis.Syntax;
@@ -23,7 +25,7 @@ internal static class ReservedStorageChecks
         {
             var source = """
                 func Reserve<T>(length: int) -> T[] {
-                    return System.Runtime.CompilerServices.CheckedStorage.Reserve<T>(length)
+                    return System.Array<T>.Create(length)
                 }
                 func Main() -> int {
                     let values = Reserve<int>(2)
@@ -50,10 +52,15 @@ internal static class ReservedStorageChecks
                 {
                     var start = new ProcessStartInfo(runtime) { RedirectStandardOutput = true, RedirectStandardError = true };
                     start.ArgumentList.Add(command); start.ArgumentList.Add(path);
+                    if (command == "run")
+                    {
+                        start.ArgumentList.Add("--execution");
+                        start.ArgumentList.Add("interpreter");
+                    }
                     using var process = Process.Start(start)!;
                     var stdout = process.StandardOutput.ReadToEndAsync(); var stderr = process.StandardError.ReadToEndAsync();
                     await process.WaitForExitAsync(); var text = await stdout + await stderr;
-                    if (command == "run" && unread ? process.ExitCode == 0 || !text.Contains("uninitialized", StringComparison.OrdinalIgnoreCase) : process.ExitCode != (command == "verify" ? 0 : 42)) throw new Exception(text);
+                    if (process.ExitCode != (command == "verify" || unread ? 0 : 42)) throw new Exception(text);
                     reports.Add(new { unread, command, exitCode = process.ExitCode, text });
                 }
             }
@@ -61,11 +68,14 @@ internal static class ReservedStorageChecks
             var invalid = NeoClrCompilationEmitter.EmitMetadataAssembly(compilation, rejected, new(new("ReservedStorage", new Version(1, 0, 0, 0)), core, [], bootstrapReference: MetadataReference.CreateFromFile(seed)));
             if (invalid.Success || rejected.Length != 0 || !invalid.Diagnostics.Any(d => d.Id == "NEOMETA002")) throw new Exception("unregistered seed admitted");
         }
-        File.WriteAllText(Path.Combine(output, "validation.json"), JsonSerializer.Serialize(new {
+        File.WriteAllText(Path.Combine(output, "validation.json"), JsonSerializer.Serialize(new
+        {
             seedSha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(seed))),
             runtimeSha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(runtime))),
-            bootstrapOptInRequired = true, unregisteredSeedRejected = true, cases = reports
+            bootstrapOptInRequired = true,
+            unregisteredSeedRejected = true,
+            cases = reports
         }, new JsonSerializerOptions { WriteIndented = true }) + "\n");
-        Console.WriteLine("PASS Raven reservation: generic helper returns 42; unread slot faults; explicit registered seed required");
+        Console.WriteLine("PASS Raven initialized allocation: written slot returns 42; untouched slot returns zero; explicit registered seed required");
     }
 }

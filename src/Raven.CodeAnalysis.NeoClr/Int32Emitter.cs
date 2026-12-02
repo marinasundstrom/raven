@@ -371,7 +371,7 @@ internal static class Int32Emitter
         var primitiveFields = new Dictionary<FieldSymbol, PrimitiveType>(SymbolEqualityComparer.Default);
         foreach (var primitive in options.PrimitiveImplementations)
         {
-            var symbol = declaredTypes.Keys.SingleOrDefault(t => t.ToFullyQualifiedMetadataName() == "System." + primitive)
+            var symbol = declaredTypes.Keys.SingleOrDefault(t => t.ToFullyQualifiedMetadataName() == (primitive == PrimitiveType.Value ? "System.Runtime.Value" : "System." + primitive))
                 ?? throw Unsupported("selected primitive implementation is missing: " + primitive);
             var fieldsForType = storageFields.Where(f => SymbolEqualityComparer.Default.Equals(f.ContainingType, symbol)).ToArray();
             if (primitive is PrimitiveType.RuntimeTypeHandle or PrimitiveType.Value)
@@ -621,6 +621,18 @@ internal static class Int32Emitter
             if (compilation.IsSourceObjectRoot(type)) return nativeTypes[type];
             if (type.SpecialType == SpecialType.System_Char && graphemeOwner is not null)
                 return nativeTypes[graphemeOwner];
+            // Qualified bootstrap signatures can retain the bootstrap declaration.
+            // Only the explicitly selected bootstrap may redirect to a native provider.
+            if (options.BootstrapReference is { } signatureBootstrap &&
+                SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.GetAssemblyOrModuleSymbol(signatureBootstrap)) &&
+                compilation.Options.MetadataImportOptions is { } signatureImports)
+            {
+                foreach (var special in signatureImports.PrimitiveAssemblies.Keys)
+                    if (compilation.GetSpecialType(special) is NamedTypeSymbol selectedProvider &&
+                        type.ToFullyQualifiedMetadataName() == selectedProvider.ToFullyQualifiedMetadataName() &&
+                        !SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, selectedProvider.ContainingAssembly))
+                        return ImportExternalType(selectedProvider);
+            }
             var original = (NamedTypeSymbol)type.OriginalDefinition;
             if (!importedTypes.TryGetValue(original, out var imported))
             {
@@ -721,7 +733,14 @@ internal static class Int32Emitter
                 }
             }
             return imported.GenericArity == 0 ? imported : imported.MakeGenericInstance(type.TypeArguments
-                .Select(t => NeoClrTypeMapper.Map(t, owned => nativeTypes[owned], ImportExternalType)).ToArray());
+                .Select(t => NeoClrTypeMapper.Map(t, owned =>
+                {
+                    // Imported generic bases can mention source types whose declaration
+                    // has not been visited yet (for example Converter<Payload>).
+                    if (!nativeTypes.ContainsKey(owned) && declaredTypes.TryGetValue(owned, out var plan))
+                        DefineClass(plan);
+                    return nativeTypes[owned];
+                }, ImportExternalType)).ToArray());
         }
         if (compilation.Options.MetadataImportOptions?.ObjectAssemblyName is not null)
         {
@@ -736,7 +755,7 @@ internal static class Int32Emitter
                 if (slots.Length != 1) throw Unsupported("selected Object root requires one concrete virtual slot: " + name);
                 _ = Import(slots[0]);
             }
-            if (root.ContainingAssembly.GetTypeByMetadataName("System.Value") is NamedTypeSymbol value && IsRuntimeErasedValue(value))
+            if (root.ContainingAssembly.GetTypeByMetadataName("System.Runtime.Value") is NamedTypeSymbol value && IsRuntimeErasedValue(value))
                 _ = ImportExternalType(value);
         }
         void AdmitExternalConstraint(NamedTypeSymbol type)
@@ -1002,14 +1021,14 @@ internal static class Int32Emitter
             {
                 var il = definition.GetILGenerator();
                 il.LoadArgument(0);
-                il.Emit(plan.Symbol.Name == "IsValue" ? OpCode.ValueIs : OpCode.ValueUnpack, SignatureType.MethodParameter(0));
+                il.Emit(plan.Symbol.Name == "PackValue" ? OpCode.ValuePack : plan.Symbol.Name == "IsValue" ? OpCode.ValueIs : OpCode.ValueUnpack, SignatureType.MethodParameter(0));
                 il.Return();
             }
             if (storageHelpers.Contains(plan.Symbol))
             {
                 var il = definition.GetILGenerator();
                 il.LoadArgument(0);
-                il.ReserveArray(SignatureType.MethodParameter(0));
+                il.NewArray(SignatureType.MethodParameter(0));
                 il.Return();
             }
             if (runtimeServices.Contains(plan.Symbol)) definition.SetInternalCall();
@@ -1378,8 +1397,8 @@ internal static class Int32Emitter
                 }
                 else if (instruction.Kind == LinearInstructionKind.Call && IsTypeHandleIntrinsic(instruction.Method!))
                     output.LoadTypeToken(NeoClrTypeMapper.Map(instruction.Method!.TypeArguments[0], type => nativeTypes[type], named => ScopedExternal(named, emissionScope), p => ScopedParameter(p, emissionScope)));
-                else if (instruction.Kind == LinearInstructionKind.Call && IsCheckedReservation(instruction.Method!))
-                    output.ReserveArray(NeoClrTypeMapper.Map(instruction.Method!.TypeArguments[0], type => nativeTypes[type], named => ScopedExternal(named, emissionScope), p => ScopedParameter(p, emissionScope)));
+                else if (instruction.Kind == LinearInstructionKind.Call && IsInitializedArrayAllocation(instruction.Method!))
+                    output.NewArray(NeoClrTypeMapper.Map(instruction.Method!.ContainingType!.TypeArguments[0], type => nativeTypes[type], named => ScopedExternal(named, emissionScope), p => ScopedParameter(p, emissionScope)));
                 else references.Resolve(instruction.Method!).EmitCall(output);
             }, field =>
             {
@@ -1425,6 +1444,7 @@ internal static class Int32Emitter
                 if (attribute.ApplicationSyntaxReference?.GetSyntax() is AttributeSyntax syntax)
                     emittedAttributes.Add((syntax.SyntaxTree, syntax.Span));
         EmitAttributes(compilation.Assembly, assembly.Definition.CustomAttributes);
+        EmitAttributes(compilation.Module, assembly.Definition.MainModule.CustomAttributes);
         foreach (var (symbol, definition) in nativeTypes)
         {
             EmitAttributes(symbol, definition.Definition.CustomAttributes);
@@ -1450,6 +1470,8 @@ internal static class Int32Emitter
             foreach (var attribute in tree.GetRoot().DescendantNodes().OfType<AttributeSyntax>())
                 if (!emittedAttributes.Contains((tree, attribute.Span)))
                     throw new UnsupportedInputException("native attribute target is not yet supported", attribute.GetLocation());
+        if (options.OutputFormat == NeoClrOutputFormat.ExtendedCli)
+            return assembly.WriteExtendedCliAssembly();
         if (metadataAssembly)
             return NeoCLR.Metadata.Experimental.NativeModuleContainer.WriteLibraryBinary(assembly);
         return assembly.WriteNativeAssembly();
@@ -1514,6 +1536,11 @@ internal static class Int32Emitter
 
         CustomAttributeArgument Constant(TypedConstant constant)
         {
+            if (constant.Kind == TypedConstantKind.Type && constant.Type is { } descriptor && constant.Value is TypeSymbol represented)
+            {
+                SignatureType MapAttributeType(TypeSymbol symbol) => NeoClrTypeMapper.Map(symbol, owned => nativeTypes[owned], ImportExternalType);
+                return new CustomAttributeArgument(MapAttributeType(descriptor), new CustomAttributeTypeValue(MapAttributeType(represented)));
+            }
             if (constant.Type is not { } type || constant.Kind is not
                 (TypedConstantKind.Primitive or TypedConstantKind.Null or TypedConstantKind.Enum))
                 throw Unsupported("native custom attributes support String, Int32, Boolean and Int32-backed enum constants");
@@ -1553,20 +1580,22 @@ internal static class Int32Emitter
             return true;
         }
 
-        bool IsCheckedReservation(MethodSymbol method)
+        bool IsInitializedArrayAllocation(MethodSymbol method)
         {
             if (options.BootstrapReference is null ||
                 !SymbolEqualityComparer.Default.Equals(method.ContainingAssembly, compilation.GetAssemblyOrModuleSymbol(options.BootstrapReference)) ||
-                method.ContainingType?.ToFullyQualifiedMetadataName() != "System.Runtime.CompilerServices.CheckedStorage" || method.Name != "Reserve")
+                method.ContainingType?.OriginalDefinition.ToFullyQualifiedMetadataName() != "System.Array`1" || method.Name != "Create")
                 return false;
             var definition = method.OriginalDefinition ?? method;
-            if (definition.ContainingType?.IsStatic != true || !definition.IsStatic || definition.IsVirtual || definition.DeclaredAccessibility != Accessibility.Public ||
-                definition.TypeParameters.Length != 1 || method.TypeArguments.Length != 1 ||
-                definition.TypeParameters[0].ConstraintKind != TypeParameterConstraintKind.None || !definition.TypeParameters[0].ConstraintTypes.IsEmpty ||
+            var owner = definition.ContainingType!;
+            if (!definition.IsStatic || definition.IsVirtual || definition.DeclaredAccessibility != Accessibility.Public ||
+                owner.IsValueType || owner.TypeKind == TypeKind.Interface || owner.Arity != 1 ||
+                method.ContainingType.TypeArguments.Length != 1 || definition.TypeParameters.Length != 0 ||
+                owner.TypeParameters[0].ConstraintKind != TypeParameterConstraintKind.None || !owner.TypeParameters[0].ConstraintTypes.IsEmpty ||
                 definition.Parameters.Length != 1 || definition.Parameters[0].RefKind != RefKind.None || definition.Parameters[0].Type.SpecialType != SpecialType.System_Int32 ||
                 definition.ReturnType is not ArrayTypeSymbol { Rank: 1, IsFixedArray: false } array ||
-                !SymbolEqualityComparer.Default.Equals(array.ElementType, definition.TypeParameters[0]))
-                throw Unsupported("invalid checked-storage reservation contract");
+                !SymbolEqualityComparer.Default.Equals(array.ElementType, owner.TypeParameters[0]))
+                throw Unsupported("invalid initialized-array factory contract");
             return true;
         }
 
@@ -1662,7 +1691,7 @@ internal static class Int32Emitter
                 CallableSignature.TryCreate(symbol, out var callable, bodyCapabilities) &&
                 symbol.TypeParameters.All(p => (p.ConstraintKind & ~TypeParameterConstraintKind.TypeConstraint) == 0 &&
                     p.ConstraintTypes.All(t => t is NamedTypeSymbol { TypeKind: TypeKind.Interface, Arity: 0 } bound && IsSymbolOnlyOwnerDefinition(bound))) &&
-                IsSymbolOnlyType(symbol.ReturnType, true) && symbol.Parameters.All(p => p.RefKind == RefKind.None && IsSymbolOnlyType(p.Type, false)))
+                IsSymbolOnlyType(symbol.ReturnType, true) && symbol.Parameters.All(p => p.RefKind is RefKind.None or RefKind.Ref or RefKind.Out && IsSymbolOnlyType(p.Type, false)))
             {
                 if (artifact.Sha256 != binding.NativeArtifactSha256)
                     throw Unsupported("native dependency snapshot differs from semantic reference");
@@ -1670,7 +1699,8 @@ internal static class Int32Emitter
                 var contract = symbol.DeclaredFunctionType is { } dependentFunction
                     ? MethodSignature.FromFunctionType(MapSymbolOnlyType(dependentFunction))
                     : new MethodSignature(MapSymbolOnlyType(symbol.ReturnType, result: true),
-                    symbol.Parameters.Select(p => MapSymbolOnlyType(p.Type)), callable.GenericParameterNames);
+                    symbol.Parameters.Select(p => p.RefKind == RefKind.None ? MapSymbolOnlyType(p.Type) : SignatureType.ByReference(MapSymbolOnlyType(p.Type))),
+                    callable.GenericParameterNames, callable.OutParameters.IsDefault ? [] : callable.OutParameters);
                 return assembly.CreateFunctionReference(identity, binding.CoreLibrary, artifact.Sha256,
                     symbol.ContainingNamespace?.ToMetadataName() ?? "", symbol.MetadataName, contract,
                     interfaceBounds: symbol.TypeParameters.SelectMany(p => p.ConstraintTypes.Select(bound =>
@@ -1678,7 +1708,7 @@ internal static class Int32Emitter
                     isInternalCall: symbol.OriginalDefinition is NativeMethodSymbol { IsRuntimeInternalCall: true });
             }
             if (symbol.ContainingType is { } owner && IsSymbolOnlyOwnerDefinition((NamedTypeSymbol)owner.OriginalDefinition) &&
-                (owner.TypeKind == TypeKind.Interface ? symbol.IsAbstract && symbol.IsVirtual || symbol.IsStatic && !symbol.IsAbstract : (!symbol.IsAbstract && (!symbol.IsVirtual || owner.IsValueType || symbol.IsOverride || owner.SpecialType == SpecialType.System_Object) || SourceTypePlan.IsSupportedExternalBase(owner, bodyCapabilities.AllowsGenericClassVirtualSlots))) &&
+                (owner.TypeKind == TypeKind.Interface ? symbol.IsAbstract && symbol.IsVirtual || symbol.IsStatic && !symbol.IsAbstract : (!symbol.IsAbstract && (!symbol.IsVirtual || symbol.IsFinal || owner.IsValueType || symbol.IsOverride || owner.SpecialType == SpecialType.System_Object) || SourceTypePlan.IsSupportedExternalBase(owner, bodyCapabilities.AllowsGenericClassVirtualSlots))) &&
                 (CanImportVisibility(symbol) || symbol.MethodKind == MethodKind.Constructor && symbol.DeclaredAccessibility == Accessibility.ProtectedAndProtected && SourceTypePlan.IsSupportedExternalBase(owner, bodyCapabilities.AllowsGenericExternalClassInheritance)) && (symbol.IsStatic || symbol.Arity == 0 || bodyCapabilities.AllowsGenericInstanceMethods) &&
                 CallableSignature.TryCreate(symbol, out var memberSignature, bodyCapabilities) &&
                 symbol.TypeParameters.All(p => (p.ConstraintKind & ~(TypeParameterConstraintKind.TypeConstraint | TypeParameterConstraintKind.FunctionType)) == 0 &&
@@ -1699,6 +1729,7 @@ internal static class Int32Emitter
                     ? NeoClrTypeMapper.Instance.Map(Enum.Parse<EmissionPrimitiveType>(owner.SpecialType.ToString()[7..])) : null, visibility: symbol.DeclaredAccessibility == Accessibility.ProtectedAndProtected ? MethodVisibility.Protected : MethodVisibility.Public,
                     isVirtual: owner.TypeKind == TypeKind.Class && (owner.Arity == 0 || bodyCapabilities.AllowsGenericClassVirtualSlots && (!symbol.IsAbstract || bodyCapabilities.AllowsAbstractGenericClasses)) && (symbol.IsVirtual || symbol.IsOverride || symbol.IsAbstract),
                     isAbstract: owner.TypeKind == TypeKind.Class && symbol.IsAbstract,
+                    isFinal: owner.TypeKind == TypeKind.Class && symbol.IsFinal && !symbol.IsOverride,
                     interfaceBounds: symbol.TypeParameters.SelectMany(p => p.ConstraintTypes.Select(bound =>
                         new GenericMethodTypeConstraint(p.Ordinal, ImportExternalType((NamedTypeSymbol)bound)))).ToArray(),
                     functionParameters: symbol.TypeParameters.Where(p => p.ConstraintKind.HasFlag(TypeParameterConstraintKind.FunctionType)).Select(p => p.Ordinal).ToArray(),
@@ -1758,6 +1789,7 @@ internal static class Int32Emitter
                 (original is UnionCaseTypeSymbol unionCase ? unionCase.MetadataContainingType : original.ContainingType) is { Arity: 0 } parent && IsSymbolOnlyOwnerDefinition(parent)) && CanImportVisibility(original) &&
             original.Interfaces.All(contract => IsSymbolOnlyReferenceDefinition((NamedTypeSymbol)contract.OriginalDefinition, depth + 1)) &&
             (original.BaseType is null || original.BaseType.SpecialType == (original.TypeKind == TypeKind.Enum ? SpecialType.System_Enum : original.IsValueType ? SpecialType.System_ValueType : SpecialType.System_Object) ||
+                original.IsValueType && NeoClrBindingContract.IsSelectedValueTypeFoundation(compilation, original.BaseType) ||
                 original.TypeKind == TypeKind.Class && original.BaseType is { ContainingType: null } parentClass &&
                 IsSymbolOnlyReferenceDefinition((NamedTypeSymbol)parentClass.OriginalDefinition, depth + 1)) &&
             original.TypeParameters.All(p => (p.ConstraintKind == TypeParameterConstraintKind.None || original.TypeKind is TypeKind.Class or TypeKind.Struct && original.ContainingType is null &&
@@ -1771,7 +1803,7 @@ internal static class Int32Emitter
         // Same-named declarations from other assemblies remain ordinary nominal types.
         bool IsRuntimeErasedValue(TypeSymbol type) =>
             type is NamedTypeSymbol { Name: "Value", TypeKind: TypeKind.Struct, Arity: 0, ContainingType: null } named &&
-            named.ContainingNamespace?.ToMetadataName() == "System" &&
+            named.ContainingNamespace?.ToMetadataName() == "System.Runtime" &&
             SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, compilation.GetSpecialType(SpecialType.System_Object).ContainingAssembly);
 
         bool IsSymbolOnlyType(TypeSymbol type, bool result) =>
@@ -1784,7 +1816,7 @@ internal static class Int32Emitter
             type is TupleTypeSymbol tuple && tuple.TupleElements.All(e => IsSymbolOnlyType(e.Type, false)) ||
             type is FunctionReturnTypeSymbol ||
             type is TypeParameterSymbol ||
-            type is ArrayTypeSymbol { Rank: 1, FixedLength: null, ElementType: not ArrayTypeSymbol } vector && IsSymbolOnlyType(vector.ElementType, false) ||
+            type is ArrayTypeSymbol { Rank: 1, FixedLength: null } vector && IsSymbolOnlyType(vector.ElementType, false) ||
             type.SpecialType is SpecialType.System_Object or SpecialType.System_RuntimeTypeHandle or SpecialType.System_SByte or SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_IntPtr or SpecialType.System_UIntPtr or SpecialType.System_Byte or SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Single or SpecialType.System_Double or SpecialType.System_Boolean or SpecialType.System_String or SpecialType.System_Char ||
             result && type.SpecialType is SpecialType.System_Unit or SpecialType.System_Void ||
             type is NamedTypeSymbol named && IsSymbolOnlyReferenceDefinition((NamedTypeSymbol)named.OriginalDefinition) &&
@@ -1837,16 +1869,16 @@ internal static class Int32Emitter
         SourceCallablePlan GetPlan(MethodSymbol method)
         {
             // Explicit method mappings are native metadata, independent of class virtual slots.
-            // Keep admission bounded to ordinary instance methods on nongeneric classes.
+            // Keep admission bounded to ordinary instance methods; the owner may be generic.
             if (!method.ExplicitInterfaceImplementations.IsDefaultOrEmpty &&
                 method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is MethodDeclarationSyntax { ExplicitInterfaceSpecifier: not null })
             {
                 if (method.IsStatic || method.IsAbstract || method.Arity != 0 ||
                     method.DeclaredAccessibility != Accessibility.Private ||
-                    method.ContainingType is not { TypeKind: TypeKind.Class, Arity: 0 } ||
+                    method.ContainingType is not { TypeKind: TypeKind.Class } ||
                     method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not MethodDeclarationSyntax declaration ||
                     !CallableSignature.TryCreate(method, out var explicitSignature, bodyCapabilities))
-                    throw Unsupported("explicit instance interface method on a nongeneric class");
+                    throw Unsupported("explicit instance interface method on a class");
                 var explicitBody = (SyntaxNode?)declaration.Body ?? declaration.ExpressionBody;
                 if (explicitBody is null) throw Unsupported("explicit interface method body");
                 var explicitPlan = new SourceCallablePlan(method, declaration, explicitBody, method.ContainingType,
