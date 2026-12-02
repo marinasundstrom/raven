@@ -23028,3 +23028,14 @@ class-declaration admission; host metadata tests for that category are not sourc
 qualification. Compiler source, Runtime Contracts, defaults and runtime semantics remain
 unchanged. Evidence: neoCLR commit `ef4a8ed89`, `docs/validation/cli-nested-function-imports-20261127/README.md`.
 Full-library/default-format gates remain open.
+
+## Nominal value field signature admission (2026-12-02)
+
+neoCLR's `CreateFieldReference` now admits top-level nominal value types, including
+`Holder<T>.Item: Payload<T>`. The previous importing-consumer failure came from the
+metadata facade's reference-only whitelist; local runtime storage already worked.
+Existing VALUETYPE/GENERICINST/MemberRef encoding, owner substitution, scope and ownership
+checks remain. No compiler source, Runtime Contract, output-default or runtime-semantic
+change is introduced. Ordinary struct local/importing execution is qualified separately
+from broader value-type categories. Evidence: neoCLR commit `96e2dc6a7`,
+`docs/validation/cli-value-field-signatures-20261202/README.md`. Full-platform gates remain open.
