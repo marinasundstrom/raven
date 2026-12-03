@@ -11907,35 +11907,47 @@ public partial class SemanticModel
     }
 
     private bool TryResolveShallowPropertySymbol(
-        PropertyDeclarationSyntax propertyDeclaration,
+        BasePropertyDeclarationSyntax propertyDeclaration,
         out PropertySymbol? propertySymbol)
     {
         propertySymbol = null;
 
-        if (propertyDeclaration.Parent is not TypeDeclarationSyntax containingTypeSyntax ||
-            !TryGetClassSymbol(containingTypeSyntax, out var containingType))
+        if (propertyDeclaration.Parent is not { } containingDeclaration ||
+            !Compilation.TryGetDeclaredTypeSymbol(containingDeclaration, out var containingType))
         {
             return false;
         }
 
-        var identifierToken = propertyDeclaration.ExplicitInterfaceSpecifier is null
-            ? propertyDeclaration.Identifier
-            : propertyDeclaration.ExplicitInterfaceSpecifier.Identifier;
+        var memberName = propertyDeclaration switch
+        {
+            PropertyDeclarationSyntax property => property.ExplicitInterfaceSpecifier is null
+                ? property.Identifier.ValueText
+                : property.ExplicitInterfaceSpecifier.Identifier.ValueText,
+            IndexerDeclarationSyntax => "Item",
+            _ => null
+        };
+        if (memberName is null)
+            return false;
 
         var targetTree = propertyDeclaration.SyntaxTree;
         var targetSpan = propertyDeclaration.Span;
 
         propertySymbol = containingType
-            .GetMembers(identifierToken.ValueText)
+            .GetMembers(memberName)
             .OfType<PropertySymbol>()
             .FirstOrDefault(property =>
                 property.DeclaringSyntaxReferences.Any(reference =>
                     reference.SyntaxTree == targetTree &&
-                    reference.Span == targetSpan))
-            ?? containingType
-                .GetMembers(identifierToken.ValueText)
+                    reference.Span == targetSpan));
+
+        // Indexers may have overloads with the same metadata name. Recover only
+        // the accessor belonging to this declaration, never an arbitrary overload.
+        if (propertySymbol is null && propertyDeclaration is PropertyDeclarationSyntax)
+        {
+            propertySymbol = containingType.GetMembers(memberName)
                 .OfType<PropertySymbol>()
                 .FirstOrDefault();
+        }
 
         return propertySymbol is not null;
     }
@@ -11980,13 +11992,14 @@ public partial class SemanticModel
     {
         accessorSymbol = null;
 
-        if (accessorDeclaration.Ancestors().OfType<PropertyDeclarationSyntax>().FirstOrDefault() is { } propertyDeclaration &&
+        if (accessorDeclaration.Ancestors().OfType<BasePropertyDeclarationSyntax>()
+                .FirstOrDefault(property => property is PropertyDeclarationSyntax or IndexerDeclarationSyntax) is { } propertyDeclaration &&
             TryResolveShallowPropertySymbol(propertyDeclaration, out var propertySymbol))
         {
             accessorSymbol = accessorDeclaration.Keyword.Kind switch
             {
                 SyntaxKind.GetKeyword => propertySymbol.GetMethod,
-                SyntaxKind.SetKeyword => propertySymbol.SetMethod,
+                SyntaxKind.SetKeyword or SyntaxKind.InitKeyword => propertySymbol.SetMethod,
                 _ => null
             };
 

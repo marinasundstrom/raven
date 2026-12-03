@@ -230,6 +230,28 @@ Host swap use was about 34 GB during validation, so treat probe timings as
 host-dependent; allocated-byte counts provide the direct local cost comparison.
 Full Raven integration remains unqualified after the deliberately stopped retry.
 
+The subsequent full-port attempt was stopped after profiling showed property
+arrow bodies binding during member-signature declaration. Register property,
+accessor and indexer body binders without executing those bodies; retain initializer
+and signature inference. Deferred accessor recovery now includes indexers and
+`init`, using the declared containing-type registry for ordinary types, unions and
+extensions, with exact declaration identity for overloaded indexers. These recovery gaps
+were hidden by eager binding. Binder and SemanticModel have not yet been translated;
+carry this corrected shared behavior into their Raven implementation rather than
+copying the old defect. This changes neither target policy nor language syntax.
+
+Validation: the original six property regressions failed against eager binding while
+64 adjacent cases passed; three additional indexer regressions also reproduced the
+problem. After the fix, all 94 focused semantic cases and 32 separately run property,
+indexer, accessor-identity and explicit-forwarding runtime/metadata cases pass on
+modern .NET. All 4,340 C# parity cases also pass. Both compiler frameworks
+(net10.0/net11.0) build, and exact-file whitespace formatting completes.
+Regression development exposed
+missing indexer, init, union and
+extension owner recovery; each remains covered. A union fixture initially used the
+reserved name `Value` and was corrected to `Computed`. Full Raven parity remains
+pending; these focused results do not qualify the full compiler port.
+
 No RavenDoc site generation ran. .NET remains the default. The .NET-hosted
 component tests do not establish native execution for the whole compiler.
 

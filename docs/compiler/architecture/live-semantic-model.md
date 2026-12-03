@@ -226,6 +226,17 @@ semaphore acquisition while still honoring cancellation. In particular, the
 single-threaded WebAssembly compiler worker cannot call synchronous semaphore
 waits, even when the semaphore is available.
 
+Property and indexer signature declaration registers the accessor and arrow-body
+binders without binding those executable bodies. Body queries, diagnostic traversal
+and emission use those binders afterward, with the completed member signatures in
+scope. Arrow-bodied indexers retain their body binder under the arrow syntax node,
+just as properties do. Stored-property type inference still evaluates an initializer
+when it is needed to determine the declared type. Apply this boundary consistently
+to ordinary, record, union and extension members in the shared compiler.
+Deferred accessor recovery must preserve declaration identity for overloaded indexers
+and recognize `init` as setter ownership. Document diagnostics must bind deferred
+accessors just as full-compilation diagnostics do.
+
 Global import directives and their ordinal name set are syntax-only facts owned
 by one compilation snapshot. Build and publish them together without consulting
 the semantic declaration index, which can require binders while it is being built.

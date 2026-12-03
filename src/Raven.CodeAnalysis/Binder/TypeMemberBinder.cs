@@ -3591,7 +3591,7 @@ internal partial class TypeMemberBinder : Binder
         return eventDecl.AccessorList?.Accessors.Any(accessor => accessor.Body is not null || accessor.ExpressionBody is not null) == true;
     }
 
-    public Dictionary<AccessorDeclarationSyntax, Binder> BindIndexerDeclaration(IndexerDeclarationSyntax indexerDecl)
+    public Dictionary<SyntaxNode, Binder> BindIndexerDeclaration(IndexerDeclarationSyntax indexerDecl)
     {
         ReportPartialModifierNotSupported(indexerDecl.Modifiers, "indexer", "Item");
         var propertyType = ResolveTypeSyntaxForSignature(this, indexerDecl.Type.Type, RefKind.None);
@@ -3833,7 +3833,7 @@ internal partial class TypeMemberBinder : Binder
         if (explicitInterfaceProperty is not null && propertySymbol is SourcePropertySymbol sourceIndexer)
             sourceIndexer.SetExplicitInterfaceImplementations(ImmutableArray.Create(explicitInterfaceProperty));
 
-        var binders = new Dictionary<AccessorDeclarationSyntax, Binder>();
+        var binders = new Dictionary<SyntaxNode, Binder>();
 
         var hasGetter = indexerDecl.AccessorList?.Accessors.Any(a => a.Kind == SyntaxKind.GetAccessorDeclaration)
             ?? indexerDecl.ExpressionBody is not null;
@@ -4137,12 +4137,6 @@ internal partial class TypeMemberBinder : Binder
                 var binder = new MethodBinder(methodSymbol, this);
                 var bodyBinder = new MethodBodyBinder(methodSymbol, binder);
                 binders[accessor] = bodyBinder;
-                if (accessor.ExpressionBody is not null)
-                {
-                    _ = bodyBinder.GetOrBind(accessor.ExpressionBody);
-                    foreach (var diagnostic in bodyBinder.Diagnostics.AsEnumerable())
-                        _diagnostics.Report(diagnostic);
-                }
 
                 if (isGet)
                     getMethod = methodSymbol;
@@ -4265,9 +4259,9 @@ internal partial class TypeMemberBinder : Binder
 
             binder ??= new MethodBinder(methodSymbol, this);
             var bodyBinder = new MethodBodyBinder(methodSymbol, binder);
-            _ = bodyBinder.GetOrBind(indexerDecl.ExpressionBody);
-            foreach (var diagnostic in bodyBinder.Diagnostics.AsEnumerable())
-                _diagnostics.Report(diagnostic);
+            // Keep the arrow body binder available without binding executable code
+            // during signature declaration, just as for property accessors.
+            binders[indexerDecl.ExpressionBody] = bodyBinder;
 
             getMethod = methodSymbol;
         }

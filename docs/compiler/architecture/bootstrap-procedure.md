@@ -376,7 +376,10 @@ keep larger structural changes separate and easy to review across both sources.
 ### Review local lookup costs while porting
 
 Review each translated class or function for correctness and repeated expensive
-work, including reflection reads and symbol lookups. Apply safe local improvements
+work, including reflection reads and symbol lookups. Do not copy a known defect
+or avoidable cost into Raven to preserve a literal translation. Correct both
+implementations when both exist; otherwise fix the C# source and record the contract
+that its later Raven translation must retain. Apply safe local improvements
 in both implementations, preserve lazy resolution and cache ownership, and test
 observable behavior. Include frequently executed small computations in this
 review, and record unproven opportunities with their validation needs in the
