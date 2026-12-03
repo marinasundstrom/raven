@@ -87,11 +87,36 @@ internal partial class SourceNamespaceSymbol : SourceSymbol, NamespaceSymbol, Sy
     }
 
     internal func LookupTypeDeclared(name: string) -> TypeSymbol? {
-        var candidates: ImmutableArray<TypeSymbol> = default
+        var first: NamedTypeSymbol? = null
+        var multiple: List<TypeSymbol>? = null
         lock _membersGate {
-            candidates = _members.OfType<TypeSymbol>().Where(func(t) => t.Name == name).ToImmutableArray()
+            for member in _members {
+                let candidate: NamedTypeSymbol = member else {
+                    continue
+                }
+                if candidate.Name != name {
+                    continue
+                }
+                if let previous: NamedTypeSymbol = first {
+                    let candidates = if let existing: List<TypeSymbol> = multiple {
+                        existing
+                    } else {
+                        let created = List<TypeSymbol>()
+                        created.Add(previous)
+                        multiple = created
+                        created
+                    }
+                    candidates.Add(candidate)
+                } else {
+                    first = candidate
+                }
+            }
         }
-        return TypeLookupUtilities.SelectBestTypeByName(candidates)
+        return if let candidates: List<TypeSymbol> = multiple {
+            TypeLookupUtilities.SelectBestTypeByName(candidates)
+        } else {
+            first
+        }
     }
 
     override func ToString() -> string => if IsGlobalNamespace {

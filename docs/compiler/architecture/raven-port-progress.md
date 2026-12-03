@@ -18,6 +18,19 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 ## Main reconciliation (2026-12-02; validation in progress)
 
+SourceNamespaceSymbol.LookupTypeDeclared now scans under its existing member lock
+and only allocates a candidate list after the second named match, in both sources.
+Multiple matches retain TypeLookupUtilities selection and no lookup cache is added.
+The isolated .NET 11 C# build passes all 4,352 shared parity cases. A Raven method
+extracted unchanged from the port passes seven selection cases over bootstrap
+symbols; this is member-body validation, not full Raven library parity. Warmed
+10,000-query probes using real symbols allocate zero bytes for unique and missing
+lookups in both implementations, versus 10,560,000 and 4,800,000 bytes respectively
+in the original C# path. Mixed-arity lookups retain the existing selection path;
+no whole-build speedup is claimed. The already-running full Raven reconciliation
+build uses the earlier d95abf83c compiler/source snapshot, not this optimization.
+
+
 Namespace lookup preparation adds four shared source/merged namespace contract
 cases for non-named member filtering, duplicate registrations, late registrations
 and arity-selection changes. The declared-only lookup must not trigger declaration

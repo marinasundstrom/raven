@@ -83,11 +83,28 @@ internal sealed partial class SourceNamespaceSymbol : SourceSymbol, NamespaceSym
 
     internal TypeSymbol? LookupTypeDeclared(string name)
     {
-        ImmutableArray<TypeSymbol> candidates = default;
+        NamedTypeSymbol? first = null;
+        List<TypeSymbol>? multiple = null;
         lock (_membersGate)
-            candidates = _members.OfType<TypeSymbol>().Where(t => t.Name == name).ToImmutableArray();
+        {
+            foreach (var member in _members)
+            {
+                if (member is not NamedTypeSymbol candidate || candidate.Name != name)
+                    continue;
 
-        return TypeLookupUtilities.SelectBestTypeByName(candidates);
+                if (first is { } previous)
+                {
+                    var candidates = multiple ??= [previous];
+                    candidates.Add(candidate);
+                }
+                else
+                {
+                    first = candidate;
+                }
+            }
+        }
+
+        return multiple is null ? first : TypeLookupUtilities.SelectBestTypeByName(multiple);
     }
 
     public override string ToString() => IsGlobalNamespace ? "<global>" : ToMetadataName();
