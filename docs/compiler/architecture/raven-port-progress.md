@@ -16,6 +16,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Foundation integration with updated bootstrap seed (2026-12-03)
+
+The full Raven library at compiler-source commit `2a47cf975` builds with the
+updated C# bootstrap seed: 3,146 warnings, zero errors, 1h42m33s. The rebuilt Raven
+parity harness passes all 4,521 tests, with no failures or skips. This integrates
+the guard correction, cancellation helper, boundary-token fix and emission value
+models described below. The corresponding C# parity result is 4,457; the harnesses
+include additional Raven-specific contracts and therefore have different totals.
+
+The produced library and the copy used by the parity harness both have SHA-256
+`d1cd205e4c2684e5e8a6aff0763078b284adfbd1de335e8174ebdc18508194fe`.
+The bootstrap seed remained unchanged, with SHA-256
+`163cc4f4cd52c07795432c659c92706fd44e3368ba0adfedae57a7f0c54d34bb`.
+Build, harness build and test commands all exited successfully; output freshness
+and matching hashes were verified. Evidence is preserved under
+`artifacts/compiler-port/foundation-integration-20261203`; logs are
+`/tmp/raven-foundation-integration-{build,parity-build,raven-parity}.log`.
+
+The build remains too slow for routine porting feedback. Its elapsed time alone
+does not isolate the effect of the guard-query optimization. Further emission
+ports and primary-constructor fixes remain separate, unintegrated work. This run
+validates the ported library on modern .NET, not self-hosting or native neoCLR
+execution. No RavenDoc generation was performed.
+
 ## Emission value models (2026-12-03)
 
 Ported EmitInfo/EmitValueKind and EmitContext/EmitResultKind. EmitContext remains a
@@ -38,7 +62,8 @@ Evidence: `/tmp/raven-emission-values-production-*.log` and
 the boundary-token correction await a full Raven library batch with the updated
 seed. That run should execute 4,521 Raven parity cases: 4,475 from the preceding
 integration plus 19 cancellation, nine boundary-token and 18 emission-value cases.
-The preceding integration does not validate these newly added sources.
+The preceding integration does not validate these newly added sources. The
+completed foundation integration above now validates all 4,521 cases.
 
 ## Boundary-token navigation correction (2026-12-03)
 
@@ -56,7 +81,8 @@ library documentation regression. Nine shared API contracts previously reproduce
 four failures in both original compiler implementations. Production compiler/test
 DLL hashes match; whitespace and diff checks pass. No RavenDoc generation.
 
-The Raven correction is present but has not yet been compiled or run. Its nine
+At the time of this slice, the Raven correction had not yet been compiled or run.
+The completed foundation integration above now validates it. Its nine
 shared contracts are linked for the next full-library batch, alongside the
 cancellation helper. This is not a claim that the earlier 4,475-case integrated
 Raven snapshot contains the fix. Evidence: `/tmp/raven-boundary-production-*.log`
@@ -82,8 +108,8 @@ This is modern .NET validation of shared symbol contracts, not native execution.
 No grammar, highlighting or RavenDoc changes were required. Logs and replay
 projects are under `/tmp/raven-cancellation-protocol-*` and
 `artifacts/compiler-port/cancellation-protocol`. The new helper and linked tests
-await the next full-library batch; the previous 4,475-case Raven integration does
-not include this slice.
+were subsequently validated by the completed foundation integration above; the
+previous 4,475-case Raven integration does not include this slice.
 
 ## Guard scope and semantic-query stabilization (2026-12-03)
 
@@ -104,7 +130,8 @@ and `artifacts/compiler-port/analyzer-query-investigation`.
 
 The completed 4,475-case full Raven integration immediately below predates this
 correction. It is not evidence that the full Raven library has been rebuilt with
-the updated seed; that remains part of the next batch integration.
+the updated seed; the completed foundation integration above now provides that
+validation.
 
 ## Code-generation foundation integration (2026-12-03)
 
