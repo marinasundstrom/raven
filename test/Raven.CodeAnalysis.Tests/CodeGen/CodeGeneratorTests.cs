@@ -634,11 +634,14 @@ class Greeter {
     }
 
     [Fact]
-    public void Emit_ForwardedFrameworkType_UsesTargetRuntimeImplementationIdentity()
+    [Trait("Target", "DotNet")]
+    public void Emit_ForwardedFrameworkType_UsesSelectedReferenceAssemblyScope()
     {
         var syntaxTree = SyntaxTree.ParseText("""
-func Create() -> System.Xml.Linq.XElement {
-    return System.Xml.Linq.XElement.Parse("<root />")
+class XmlProbe {
+    static func Create() -> System.Xml.Linq.XElement {
+        return System.Xml.Linq.XElement.Parse("<root />")
+    }
 }
 """);
         var version = TargetFrameworkResolver.ResolveVersion("net10.0");
@@ -654,26 +657,38 @@ func Create() -> System.Xml.Linq.XElement {
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
 
         peStream.Position = 0;
-        using var peReader = new PEReader(peStream, PEStreamOptions.PrefetchEntireImage);
+        using var peReader = new PEReader(peStream, PEStreamOptions.PrefetchEntireImage | PEStreamOptions.LeaveOpen);
         var metadataReader = peReader.GetMetadataReader();
-        var xmlImplementationReference = metadataReader.AssemblyReferences
-            .Select(metadataReader.GetAssemblyReference)
-            .Single(reference => metadataReader.GetString(reference.Name) == "System.Private.Xml.Linq");
+        var xmlTypeReference = metadataReader.TypeReferences
+            .Select(metadataReader.GetTypeReference)
+            .Single(reference => metadataReader.GetString(reference.Name) == "XElement");
+        var scope = metadataReader.GetAssemblyReference((AssemblyReferenceHandle)xmlTypeReference.ResolutionScope);
+        Assert.Equal("System.Xml.XDocument", metadataReader.GetString(scope.Name));
+        Assert.Equal(new Version(10, 0, 0, 0), scope.Version);
 
-        Assert.Equal(new Version(10, 0, 0, 0), xmlImplementationReference.Version);
+        using var loaded = TestAssemblyLoader.LoadFromStream(peStream, references);
+        var element = Assert.IsType<System.Xml.Linq.XElement>(loaded.Assembly.GetType("XmlProbe")!
+            .GetMethod("Create")!.Invoke(null, null));
+        Assert.Equal("root", element.Name.LocalName);
     }
 
     [Fact]
-    public void Emit_FrameworkCollectionType_UsesTargetRuntimeImplementationIdentity()
+    [Trait("Target", "DotNet")]
+    public void Emit_FrameworkCollectionType_UsesSelectedReferenceAssemblyScope()
     {
         var syntaxTree = SyntaxTree.ParseText("""
 import System.Collections.Generic.List<>
 
-let values = List<int>()
-values.Add(1)
-
-for value in values {
-    System.Console.WriteLine(value)
+class CollectionProbe {
+    static func Run() -> int {
+        let values = List<int>()
+        values.Add(1)
+        var sum = 0
+        for value in values {
+            sum += value
+        }
+        return sum
+    }
 }
 """);
         var version = TargetFrameworkResolver.ResolveVersion("net10.0");
@@ -692,7 +707,7 @@ for value in values {
         var workspace = RavenWorkspace.Create(targetFramework: "net10.0");
         var projectId = workspace.AddProject(
             "test",
-            compilationOptions: new CompilationOptions(OutputKind.ConsoleApplication)
+            compilationOptions: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary)
                 .WithFrameworkProjectionMode(FrameworkProjectionMode.None),
             targetFramework: "net10.0");
         var project = workspace.CurrentSolution.GetProject(projectId)!;
@@ -713,15 +728,18 @@ for value in values {
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
 
         peStream.Position = 0;
-        using var peReader = new PEReader(peStream, PEStreamOptions.PrefetchEntireImage);
+        using var peReader = new PEReader(peStream, PEStreamOptions.PrefetchEntireImage | PEStreamOptions.LeaveOpen);
         var metadataReader = peReader.GetMetadataReader();
         var listTypeReference = metadataReader.TypeReferences
             .Select(metadataReader.GetTypeReference)
             .Single(reference => metadataReader.GetString(reference.Name) == "List`1");
         var scope = metadataReader.GetAssemblyReference((AssemblyReferenceHandle)listTypeReference.ResolutionScope);
 
-        Assert.Equal("System.Private.CoreLib", metadataReader.GetString(scope.Name));
+        Assert.Equal("System.Collections", metadataReader.GetString(scope.Name));
         Assert.Equal(new Version(10, 0, 0, 0), scope.Version);
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(peStream, references);
+        Assert.Equal(1, loaded.Assembly.GetType("CollectionProbe")!.GetMethod("Run")!.Invoke(null, null));
     }
 
     [Fact]

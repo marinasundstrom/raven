@@ -18,6 +18,20 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 ## Main reconciliation (2026-12-02; validation in progress)
 
+The two pre-existing framework-scope assertions were rechecked with the test
+assembly at the expected repository-relative output depth. Both then failed on
+private-runtime scope expectations, rather than a missing file. The current
+runtime contract intentionally emits selected .NET reference-assembly scopes.
+The tests now assert `System.Xml.XDocument` for `XElement` and `System.Collections`
+for `List<T>`, retaining the selected .NET 10 assembly versions. They also execute
+XML parsing and collection iteration, and are explicitly marked `Target=DotNet`.
+This is test cleanup, not a compiler behavior change; execution uses the .NET 11
+test host with .NET 10 target references, not native neoCLR or older runtimes.
+All 40 focused emit/facade/normalizer cases pass after the cleanup; exact-file
+whitespace formatting and `git diff --check` pass. The initial runtime assertions
+needed `PEStreamOptions.LeaveOpen` so metadata inspection did not close the image
+before execution. No production source changed in this slice.
+
 One-shot driver diagnostics now reuse the emitting project/compilation snapshot
 through an internal workspace entry point, preserving the existing analyzer
 pipeline and option mapping. Public workspace diagnostics retain their separate
