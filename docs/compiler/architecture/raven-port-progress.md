@@ -16,6 +16,37 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Callable declaration admission (2026-12-03)
+
+Ported SourceCallablePlan's declaration/admission portion, EmissionOverrideKind and
+ICallableDefinitionBuilder. Preserve source/physical ownership, namespace snapshots,
+capability-specific visibility, record cloning, accessor bodies, constructor
+initialization checks and bounded Object override classification. C# TryLowerBody
+is extracted unchanged into SourceCallablePlan.Lowering.cs; that adapter remains
+unported with Compilation/SemanticModel and LinearMethodBody. No body-lowering stub
+or reduced target admission is introduced into Raven.
+
+Both sources use a mutable namespace local and explicit initializer/union-anchor
+captures. Raven additionally uses explicit nullable captures and assertions for
+proven successful outputs, following its documented conditional-flow boundary.
+The original clone-policy regression is consolidated into the new shared suite.
+
+Nine contracts pass against original C#, the extracted C# candidate and emitted
+Raven. They cover custom clone services, namespace/record snapshots, builder
+identity and physical names, visibility rejection, authored methods/functions,
+accessor bodies, invalid declarations, override depth limits, and constructor
+initialization admission. Production validation builds .NET 10/.NET 11, passes
+4,528 C# parity cases and 58 focused/adjacent .NET 11 tests. All nine contracts pass
+against the promoted Raven declarations compiled with current source-container
+services and the actual Raven assembly-symbol implementation. Compiler DLL hashes
+match both test copies; formatting and diff checks pass. No native execution,
+grammar/highlighting change or RavenDoc generation is involved.
+
+Evidence: `artifacts/compiler-port/callable-declaration-plan` and
+`/tmp/raven-callable-plan-production-*.log`. Full Raven library integration of this
+batch remains pending; isolated component execution is not self-hosting.
+
+
 ## Callable-plan record policy boundary (2026-12-03)
 
 Reviewing SourceCallablePlan identified a concrete Compilation dependency for the

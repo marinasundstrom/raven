@@ -1,5 +1,21 @@
 # Runtime Contracts
 
+## Callable declaration plan port (2026-12-03)
+
+SourceCallablePlan declaration admission, override classification and backend
+builder contracts now have matching Raven implementations. Logical type ownership,
+source bodies, visibility, metadata names and target capability checks retain their
+C# behavior. The C# TryLowerBody adapter is extracted unchanged to a separate partial
+file; it remains unported with Compilation/SemanticModel and LinearMethodBody.
+The Raven declaration plan does not substitute a stub for that execution path.
+
+The port uses explicit captures for nullable namespace/override/initializer values
+and the already matched union anchor. Successful signature outputs retain explicit
+assertions where Raven deliberately does not consume C# conditional null-flow
+metadata. These are translation adaptations, not changes to target admission,
+record-clone defaults, Runtime Contract configuration or native execution support.
+
+
 ## Record clone policy in source services (2026-12-03)
 
 SourceContainerServices exposes the configured record-clone method name in both

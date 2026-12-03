@@ -1,0 +1,305 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Metadata.*
+
+// A source declaration, not a backend definition. In particular, an assembly function
+// has no logical type owner even when the CLI symbol model supplies a carrier type.
+internal partial record SourceCallablePlan(
+    val Symbol: MethodSymbol,
+    val Syntax: SyntaxNode,
+    val Body: SyntaxNode?,
+    val TypeOwner: NamedTypeSymbol?,
+    val MetadataName: string,
+    val Signature: CallableSignature,
+    val IsSynthesizedStatic: bool = false,
+    val PreparedBody: BoundBlockStatement? = null) {
+    internal val Namespace: string { get; } = GetNamespace(Symbol.ContainingNamespace)
+
+    private static func GetNamespace(scope: NamespaceSymbol?) -> string {
+        let initial: NamespaceSymbol = scope else {
+            return ""
+        }
+        if initial.IsGlobalNamespace {
+            return ""
+        }
+        let names = Stack<string>()
+        var current: NamespaceSymbol? = initial
+        while current is { IsGlobalNamespace: false } present {
+            names.Push(present.Name)
+            current = present.ContainingNamespace
+        }
+        return string.Join(".", names)
+    }
+
+    internal val Override: EmissionOverrideKind { get; } = ClassifyOverride(Symbol)
+
+    // Reference nullability does not change this physical slot; binding still owns
+    // Raven's override compatibility rules and supplies the resolved target.
+    internal static func ClassifyOverride(method: MethodSymbol) -> EmissionOverrideKind {
+        if method.OriginalDefinition is not SourceMethodSymbol { IsOverride: true, IsStatic: false, IsAbstract: false, MethodKind: MethodKind.Ordinary, DeclaredAccessibility: Accessibility.Public, TypeParameters.Length: 0 } source {
+            return EmissionOverrideKind.None
+        }
+        var slot: MethodSymbol? = source.OverriddenMethod
+        var depth: int = 0
+        while depth < 16 && slot is SourceMethodSymbol { IsOverride: true } inherited {
+            slot = inherited.OverriddenMethod
+            depth += 1
+        }
+        if slot is not { IsStatic: false, IsVirtual: true, IsAbstract: false, TypeParameters.Length: 0, ContainingType.SpecialType: SpecialType.System_Object } resolvedSlot || resolvedSlot.Name != source.Name || resolvedSlot.Parameters.Length != source.Parameters.Length {
+            return EmissionOverrideKind.None
+        }
+
+        func Result(type: SpecialType) -> bool => source.ReturnType.GetNonNullableType().SpecialType == type && resolvedSlot.ReturnType.GetNonNullableType().SpecialType == type
+        return source.Name match {
+            "ToString" when source.Parameters.IsEmpty && Result(SpecialType.System_String) => EmissionOverrideKind.ObjectToString
+            "GetHashCode" when source.Parameters.IsEmpty && Result(SpecialType.System_Int32) => EmissionOverrideKind.ObjectHashCode
+            "Equals" when source.Parameters is [ { RefKind: RefKind.None, Type: var value } ] && value.GetNonNullableType().SpecialType == SpecialType.System_Object && resolvedSlot.Parameters[0].Type.GetNonNullableType().SpecialType == SpecialType.System_Object && Result(SpecialType.System_Boolean) => EmissionOverrideKind.ObjectEquals
+            _ => EmissionOverrideKind.None
+        }
+    }
+
+    internal static func IsClassVirtualSlot(method: MethodSymbol, capabilities: EmissionCapabilities?) -> bool => capabilities is { AllowsClassVirtualSlots: true } slotCapabilities && method is { IsStatic: false, MethodKind: MethodKind.Ordinary, Arity: 0, DeclaredAccessibility: Accessibility.Public, ContainingType: { IsReferenceType: true, ContainingType: null } owner } && (owner.Arity == 0 || slotCapabilities.AllowsGenericClassVirtualSlots && (!method.IsAbstract || slotCapabilities.AllowsAbstractGenericClasses) && ClassifyOverride(method) == EmissionOverrideKind.None) && (owner.OriginalDefinition is SourceNamedTypeSymbol || slotCapabilities.AllowsExternalClassInheritance && owner.TypeKind == TypeKind.Class && CallableSignature.IsExternalReference(owner, allowInternal: slotCapabilities.AllowsInternalExternalSymbols)) && (method.IsAbstract || method.IsVirtual || method.IsOverride)
+
+    internal val IsObjectRootSlot: bool => IsRootSlot(Symbol)
+
+    private static func IsRootSlot(method: MethodSymbol) -> bool => method.ContainingType is { } owner && SourceTypePlan.IsSourceObjectRoot(owner) && method is { IsVirtual: true, IsOverride: false, IsAbstract: false, IsStatic: false, Arity: 0, DeclaredAccessibility: Accessibility.Public } && (method.Name == "ToString" && method.Parameters.IsEmpty && method.ReturnType.SpecialType == SpecialType.System_String || method.Name == "GetHashCode" && method.Parameters.IsEmpty && method.ReturnType.SpecialType == SpecialType.System_Int32 || method.Name == "Equals" && method.ReturnType.SpecialType == SpecialType.System_Boolean && method.Parameters is [ { RefKind: RefKind.None, Type: var argument } ] && SymbolEqualityComparer.Default.Equals(argument.GetNonNullableType(), owner))
+
+    internal val DeclarationKind: EmissionDeclarationKind => (if IsObjectRootSlot {
+        EmissionDeclarationKind.ObjectRootSlot
+    } else {
+        (if Override != EmissionOverrideKind.None {
+            (if Symbol.ContainingType!.IsValueType {
+                EmissionDeclarationKind.ValueObjectOverride
+            } else {
+                EmissionDeclarationKind.ReferenceObjectOverride
+            })
+        } else {
+            (if IsAssemblyFunction {
+                (if Namespace.Length == 0 {
+                    EmissionDeclarationKind.AssemblyFunction
+                } else {
+                    EmissionDeclarationKind.NamespacedAssemblyFunction
+                })
+            } else {
+                (if Symbol.MethodKind == MethodKind.Constructor {
+                    EmissionDeclarationKind.Constructor
+                } else {
+                    (if Symbol.MethodKind == MethodKind.InitOnly {
+                        EmissionDeclarationKind.InitAccessor
+                    } else {
+                        (if Symbol.MethodKind is MethodKind.PropertyGet or MethodKind.PropertySet {
+                            (if Symbol.ContainingSymbol is PropertySymbol { IsIndexer: true } {
+                                EmissionDeclarationKind.IndexerAccessor
+                            } else {
+                                EmissionDeclarationKind.PropertyAccessor
+                            })
+                        } else {
+                            (if Symbol.IsStatic {
+                                EmissionDeclarationKind.StaticMethod
+                            } else {
+                                EmissionDeclarationKind.InstanceMethod
+                            })
+                        })
+                    })
+                })
+            })
+        })
+    })
+
+    internal val Visibility: Accessibility => (if IsSynthesizedStatic {
+        Accessibility.Internal
+    } else {
+        Symbol.DeclaredAccessibility
+    })
+
+    internal func IsSupportedBy(capabilities: EmissionCapabilities) -> bool => capabilities.Allows(DeclarationKind) && capabilities.Allows(Signature) && ((if IsAssemblyFunction {
+        capabilities.AllowsFunctionVisibility(Visibility)
+    } else {
+        (if Visibility == Accessibility.ProtectedAndProtected {
+            Symbol.MethodKind == MethodKind.Constructor && capabilities.AllowsProtectedConstructors
+        } else {
+            capabilities.AllowsMethodVisibility(Visibility)
+        })
+    }))
+
+    internal val IsAssemblyFunction: bool => TypeOwner is null
+
+    internal static func TryCreate(symbol: MethodSymbol, out plan: SourceCallablePlan?, capabilities: EmissionCapabilities? = null, synthesizedAnchor: SyntaxNode? = null) -> bool {
+        plan = null
+        if symbol.IsExtern || symbol.IsOverride && symbol.ContainingType is { IsReferenceType: true, Arity: > 0 } && !IsClassVirtualSlot(symbol, capabilities) || !CallableSignature.TryCreate(symbol, out let signature, capabilities) {
+            return false
+        }
+        if !symbol.IsStatic && (symbol.MethodKind is not (MethodKind.Ordinary or MethodKind.Constructor or MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly or MethodKind.UserDefinedOperator) || symbol.IsAbstract && !IsClassVirtualSlot(symbol, capabilities) || (symbol.IsVirtual || symbol.IsOverride) && !IsClassVirtualSlot(symbol, capabilities) && (!(IsRootSlot(symbol) && capabilities?.Allows(EmissionDeclarationKind.ObjectRootSlot) == true) && (ClassifyOverride(symbol) == EmissionOverrideKind.None || capabilities?.Allows((if symbol.ContainingType?.IsValueType == true {
+            EmissionDeclarationKind.ValueObjectOverride
+        } else {
+            EmissionDeclarationKind.ReferenceObjectOverride
+        })) != true)) || symbol.ContainingType is not { } receiver || !SourceTypePlan.TryCreate(receiver, out _, capabilities)) {
+            return false
+        }
+        if symbol.ContainingSymbol is SourcePropertySymbol { IsAutoProperty: true, IsStatic: false, BackingField: { } } property && (symbol.DeclaringSyntaxReferences.IsEmpty || symbol.DeclaringSyntaxReferences is [ { } accessorReference ] && accessorReference.GetSyntax() is AccessorDeclarationSyntax { Body: null, ExpressionBody: null } || capabilities?.Allows((if symbol.ContainingType?.IsValueType == true {
+            EmissionDeclarationKind.PositionalRecordStorage
+        } else {
+            EmissionDeclarationKind.PositionalReferenceRecordStorage
+        })) == true && symbol.DeclaringSyntaxReferences is [ { } parameterReference ] && parameterReference.GetSyntax() is ParameterSyntax && symbol.ContainingType is SourceNamedTypeSymbol { IsRecord: true }) && property.DeclaringSyntaxReferences.Length == 1 {
+            let propertySyntax = property.DeclaringSyntaxReferences[0].GetSyntax()
+            plan = SourceCallablePlan(symbol, propertySyntax, propertySyntax, symbol.ContainingType, symbol.MetadataName, signature!)
+            if capabilities is null || plan!.IsSupportedBy(capabilities!) {
+                return true
+            }
+            plan = null
+            return false
+        }
+        if symbol is { MethodKind: MethodKind.Constructor, IsStatic: false, Parameters.Length: 0 } && symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is TypeDeclarationSyntax ownerSyntax && ownerSyntax is ClassDeclarationSyntax or StructDeclarationSyntax {
+            plan = SourceCallablePlan(symbol, ownerSyntax, ownerSyntax, symbol.ContainingType, symbol.MetadataName, signature!)
+            if capabilities is null || plan!.IsSupportedBy(capabilities!) {
+                return true
+            }
+            plan = null
+            return false
+        }
+        if symbol is SourceMethodSymbol && synthesizedAnchor is UnionDeclarationSyntax unionAnchor && HasSynthesizedUnionBody(symbol, unionAnchor) {
+            // The anchor supplies diagnostics and the semantic model. The body still
+            // comes from Compilation.TryGetSynthesizedMethodBody during lowering.
+            plan = SourceCallablePlan(symbol, unionAnchor, unionAnchor, symbol.ContainingType, symbol.MetadataName, signature!)
+            if capabilities is null || plan!.IsSupportedBy(capabilities!) {
+                return true
+            }
+            plan = null
+            return false
+        }
+        if synthesizedAnchor is RecordDeclarationSyntax recordAnchor && (symbol.MethodKind == MethodKind.Constructor || symbol.Name == "Deconstruct" || symbol.ContainingAssembly is SourceAssemblySymbol assembly && symbol.Name == assembly.Services.RecordCloneMethodName) && symbol.ContainingType is SourceNamedTypeSymbol { IsRecord: true } recordOwner && capabilities?.Allows((if recordOwner.IsValueType {
+            EmissionDeclarationKind.PositionalRecordStorage
+        } else {
+            EmissionDeclarationKind.PositionalReferenceRecordStorage
+        })) == true && recordOwner.DeclaringSyntaxReferences.Any(func(reference) => reference.SyntaxTree == recordAnchor.SyntaxTree && reference.Span == recordAnchor.Span) && (symbol.DeclaringSyntaxReferences.IsEmpty || symbol.MethodKind == MethodKind.Constructor && symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is RecordDeclarationSyntax) {
+            plan = SourceCallablePlan(symbol, recordAnchor, recordAnchor, symbol.ContainingType, symbol.MetadataName, signature!)
+            if plan!.IsSupportedBy(capabilities!) {
+                return true
+            }
+            plan = null
+            return false
+        }
+        if symbol.DeclaringSyntaxReferences.Length != 1 {
+            return false
+        }
+        let syntax = symbol.DeclaringSyntaxReferences[0].GetSyntax()
+        syntax match {
+            IndexerDeclarationSyntax indexerDeclaration when symbol.MethodKind == MethodKind.PropertyGet && indexerDeclaration.ExpressionBody is { } indexerBody => {
+                plan = SourceCallablePlan(symbol, syntax, indexerBody, symbol.ContainingType, symbol.MetadataName, signature!)
+                if capabilities is null || plan!.IsSupportedBy(capabilities!) {
+                    return true
+                }
+                plan = null
+                return false
+            }
+            PropertyDeclarationSyntax propertyDeclaration when symbol.MethodKind == MethodKind.PropertyGet && propertyDeclaration.ExpressionBody is { } expressionBody => {
+                plan = SourceCallablePlan(symbol, syntax, expressionBody, symbol.ContainingType, symbol.MetadataName, signature!)
+                if capabilities is null || plan!.IsSupportedBy(capabilities!) {
+                    return true
+                }
+                plan = null
+                return false
+            }
+            AccessorDeclarationSyntax accessor when symbol.MethodKind is MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly => {
+                plan = SourceCallablePlan(symbol, syntax, (SyntaxNode?) accessor.Body ?? accessor.ExpressionBody, symbol.ContainingType, symbol.MetadataName, signature!)
+                if plan!.Body is not null && (capabilities is null || plan!.IsSupportedBy(capabilities!)) {
+                    return true
+                }
+                plan = null
+                return false
+            }
+            ConstructorDeclarationSyntax constructor when (HasRootInitialization(symbol, constructor) || capabilities?.AllowsLocalClassInheritance == true && symbol is SourceMethodSymbol { ConstructorInitializer: { } initializer } && SymbolEqualityComparer.Default.Equals(initializer.Constructor.ContainingType, symbol.ContainingType?.BaseType)) && symbol.ContainingType is { } constructorOwner => {
+                plan = SourceCallablePlan(symbol, syntax, (SyntaxNode?) constructor.Body ?? constructor.ExpressionBody, constructorOwner, symbol.MetadataName, signature!)
+                if capabilities is null || plan!.IsSupportedBy(capabilities!) {
+                    return true
+                }
+                plan = null
+                return false
+            }
+            ConversionOperatorDeclarationSyntax conversion when symbol.IsStatic && symbol.MethodKind == MethodKind.Conversion => {
+                plan = SourceCallablePlan(symbol, syntax, (SyntaxNode?) conversion.Body ?? conversion.ExpressionBody, symbol.ContainingType, symbol.MetadataName, signature!)
+                if plan!.Body is not null && (capabilities is null || plan!.IsSupportedBy(capabilities!)) {
+                    return true
+                }
+                plan = null
+                return false
+            }
+            OperatorDeclarationSyntax op when symbol.MethodKind == MethodKind.UserDefinedOperator && (symbol.IsStatic || OperatorFacts.GetCompoundAssignmentMetadataName(op.OperatorToken.Kind) is not null || OperatorFacts.GetInstanceIncrementMetadataName(op.OperatorToken.Kind) is not null) => {
+                plan = SourceCallablePlan(symbol, syntax, (SyntaxNode?) op.Body ?? op.ExpressionBody, symbol.ContainingType, symbol.MetadataName, signature!)
+                if plan!.Body is not null && (capabilities is null || plan!.IsSupportedBy(capabilities!)) {
+                    return true
+                }
+                plan = null
+                return false
+            }
+            MethodDeclarationSyntax method when symbol.ContainingType is { } owner => {
+                plan = SourceCallablePlan(symbol, syntax, (SyntaxNode?) method.Body ?? method.ExpressionBody, owner, symbol.MetadataName, signature!)
+                if capabilities is null || plan!.IsSupportedBy(capabilities!) {
+                    return true
+                }
+                plan = null
+                return false
+            }
+            FunctionStatementSyntax function when symbol.IsStatic && function.Parent is GlobalStatementSyntax { Parent: CompilationUnitSyntax or BaseNamespaceDeclarationSyntax } => {
+                plan = SourceCallablePlan(symbol, syntax, (SyntaxNode?) function.Body ?? function.ExpressionBody, null, symbol.Name, signature!)
+                if capabilities is null || plan!.IsSupportedBy(capabilities!) {
+                    return true
+                }
+                plan = null
+                return false
+            }
+            _ => {
+                return false
+            }
+        }
+    }
+
+    private static func HasSynthesizedUnionBody(method: MethodSymbol, anchor: UnionDeclarationSyntax) -> bool {
+        let @union = method.ContainingType match {
+            SourceUnionSymbol owner => owner
+            SourceUnionCaseTypeSymbol @case => @case.Union as SourceUnionSymbol
+            _ => null
+        }
+        if @union is null || !@union!.DeclaringSyntaxReferences.Any(func(reference) => reference.SyntaxTree == anchor.SyntaxTree && reference.Span == anchor.Span) {
+            return false
+        }
+        if method.DeclaringSyntaxReferences.IsEmpty {
+            return true
+        }
+        if method.ContainingType is not SourceUnionCaseTypeSymbol || method.DeclaringSyntaxReferences.Length != 1 {
+            return false
+        }
+        // Case constructors and payload getters are generated, but retain case/parameter
+        // source locations. They have no user-authored callable body to bind.
+        return (method.MethodKind, method.DeclaringSyntaxReferences[0].GetSyntax()) match {
+            (MethodKind.Constructor, CaseDeclarationSyntax) => true
+            (MethodKind.PropertyGet, ParameterSyntax) => true
+            _ => false
+        }
+    }
+
+    // Root construction is backend policy: CLI calls Object::.ctor; native roots have no base.
+    // An explicit base() can use that policy only after binding proves the same contract.
+    private static func HasRootInitialization(symbol: MethodSymbol, syntax: ConstructorDeclarationSyntax) -> bool {
+        let sourceInitializer: ConstructorInitializerSyntax = syntax.Initializer else {
+            return true
+        }
+        return symbol is SourceMethodSymbol { DelegatesToSameTypeConstructor: true } ||
+            sourceInitializer.Keyword.IsKind(SyntaxKind.BaseKeyword) &&
+            sourceInitializer.ArgumentList.Arguments.Count == 0 &&
+            symbol is SourceMethodSymbol { ConstructorInitializer: { } initializer } &&
+            initializer.Constructor is { MethodKind: MethodKind.Constructor, IsStatic: false, Parameters.Length: 0 } target &&
+            target.ContainingType?.SpecialType == SpecialType.System_Object && !initializer.Arguments.Any()
+    }
+
+    // The CLI adapter can supply a carrier/lifted name; native emission uses the source
+    // metadata name. Concrete owner selection and physical visibility encoding remain backend policies.
+    internal func Define<TMethod>(builder: ICallableDefinitionBuilder<TMethod>, emittedName: string? = null) -> TMethod => builder.DefineMethod(emittedName ?? MetadataName, self)
+}

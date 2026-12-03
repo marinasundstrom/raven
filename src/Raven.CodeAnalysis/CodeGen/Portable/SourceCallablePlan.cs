@@ -7,7 +7,7 @@ internal enum EmissionOverrideKind { None, ObjectToString, ObjectHashCode, Objec
 
 // A source declaration, not a backend definition. In particular, an assembly function
 // has no logical type owner even when the CLI symbol model supplies a carrier type.
-internal sealed record SourceCallablePlan(
+internal sealed partial record SourceCallablePlan(
     MethodSymbol Symbol, SyntaxNode Syntax, SyntaxNode? Body,
     NamedTypeSymbol? TypeOwner, string MetadataName, CallableSignature Signature, bool IsSynthesizedStatic = false, BoundBlockStatement? PreparedBody = null)
 {
@@ -16,8 +16,8 @@ internal sealed record SourceCallablePlan(
     {
         if (scope is null || scope.IsGlobalNamespace) return "";
         var names = new Stack<string>();
-        for (; scope is { IsGlobalNamespace: false }; scope = scope.ContainingNamespace)
-            names.Push(scope.Name);
+        for (var current = scope; current is { IsGlobalNamespace: false }; current = current.ContainingNamespace)
+            names.Push(current.Name);
         return string.Join(".", names);
     }
     internal EmissionOverrideKind Override { get; } = ClassifyOverride(Symbol);
@@ -115,7 +115,7 @@ internal sealed record SourceCallablePlan(
         {
             // The anchor supplies diagnostics and the semantic model. The body still
             // comes from Compilation.TryGetSynthesizedMethodBody during lowering.
-            plan = new(symbol, synthesizedAnchor, synthesizedAnchor, symbol.ContainingType, symbol.MetadataName, signature);
+            plan = new(symbol, unionAnchor, unionAnchor, symbol.ContainingType, symbol.MetadataName, signature);
             if (capabilities is null || plan.IsSupportedBy(capabilities)) return true;
             plan = null; return false;
         }
@@ -205,35 +205,20 @@ internal sealed record SourceCallablePlan(
     // Root construction is backend policy: CLI calls Object::.ctor; native roots have no base.
     // An explicit base() can use that policy only after binding proves the same contract.
     private static bool HasRootInitialization(MethodSymbol symbol, ConstructorDeclarationSyntax syntax)
-        => syntax.Initializer is null ||
-           symbol is SourceMethodSymbol { DelegatesToSameTypeConstructor: true } ||
-           syntax.Initializer.Keyword.IsKind(SyntaxKind.BaseKeyword) &&
-           syntax.Initializer.ArgumentList.Arguments.Count == 0 &&
-           symbol is SourceMethodSymbol { ConstructorInitializer: { } initializer } &&
-           initializer.Constructor is { MethodKind: MethodKind.Constructor, IsStatic: false, Parameters.Length: 0 } target &&
-           target.ContainingType?.SpecialType == SpecialType.System_Object && !initializer.Arguments.Any();
+    {
+        if (syntax.Initializer is not { } sourceInitializer)
+            return true;
+        return symbol is SourceMethodSymbol { DelegatesToSameTypeConstructor: true } ||
+            sourceInitializer.Keyword.IsKind(SyntaxKind.BaseKeyword) &&
+            sourceInitializer.ArgumentList.Arguments.Count == 0 &&
+            symbol is SourceMethodSymbol { ConstructorInitializer: { } initializer } &&
+            initializer.Constructor is { MethodKind: MethodKind.Constructor, IsStatic: false, Parameters.Length: 0 } target &&
+            target.ContainingType?.SpecialType == SpecialType.System_Object && !initializer.Arguments.Any();
+    }
 
     // The CLI adapter can supply a carrier/lifted name; native emission uses the source
     // metadata name. Concrete owner selection and physical visibility encoding remain backend policies.
     internal TMethod Define<TMethod>(ICallableDefinitionBuilder<TMethod> builder, string? emittedName = null)
         => builder.DefineMethod(emittedName ?? MetadataName, this);
 
-    internal bool TryLowerBody(Compilation compilation, Func<BoundInvocationExpression, bool> permitsConsoleWrite,
-        out LinearMethodBody? body, out LinearBodyFailure? failure, EmissionCapabilities capabilities)
-    {
-        if (!IsSupportedBy(capabilities))
-        {
-            body = null;
-            failure = new("target does not support declaration " + DeclarationKind + " or its signature", Syntax);
-            return false;
-        }
-        if (Body is null)
-        {
-            body = null;
-            failure = new("source callable body unavailable", Syntax);
-            return false;
-        }
-        return LinearMethodBody.TryLower(Symbol, compilation.GetSemanticModel(Body.SyntaxTree), Body,
-            permitsConsoleWrite, out body, out failure, capabilities, preparedBody: PreparedBody);
-    }
 }
