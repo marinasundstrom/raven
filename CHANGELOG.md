@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Preserve contextually bound lambda bodies during capture queries. Treat empty capture sets as valid, preventing capture inspection and unused-local analysis from corrupting sibling getters before emission.
+
 - 2026-12-03: Run one-shot compiler diagnostics and analyzers against the emitting compilation, avoiding duplicate generator execution and full diagnostic binding while preserving workspace analysis isolation and emission validation.
 
 - 2026-12-03: Clear inactive semantic-query and declaration-access depth entries from the execution context, preventing per-query allocation growth as more documents and compilations are visited. Preserve nested scopes and async gate ownership.

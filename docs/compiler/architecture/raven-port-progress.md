@@ -18,6 +18,30 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 ## Main reconciliation (2026-12-02; validation in progress)
 
+Capture-query stabilization (2026-12-03): a reduced reproduction identifies why
+unused-local analysis corrupted the merged-namespace getters. `IsCapturedVariable`
+visits lambdas, and capture lookup treated an empty capture list as grounds for
+clearing and rebinding the enclosing owner. Capture lookup now reuses a valid
+contextual lambda binding and no longer invalidates owners merely because they
+capture nothing. Six new .NET runtime cases failed before the change and pass
+after it, covering repeated direct capture queries and unused-local analysis over
+`Any`, `All`, and `Select` getter bodies. The focused capture/analyzer/diagnostic
+suite passes 66 cases after the fix; the pre-change existing baseline passed 56.
+Another 142 adjacent inference/function/closure cases and all 4,363 C# parity cases
+pass. The .NET 11 compiler and test harness builds, exact-file whitespace
+formatting, and `git diff --check` pass.
+The original merged-namespace sources also compile and execute correctly after
+all built-in analyzers in both naming variants. This fixes shared C# compiler
+logic not yet translated into the Raven semantic model; preserve the contract
+when porting it. No language rule or target-specific representation changed.
+
+The reduced original collector/walker source still loses its override during
+emission after `UnsafeUnwrapAnalyzer` alone; the other built-in analyzers pass
+individually. That remains a separate investigation.
+The full Raven library has not yet been rebuilt with the capture fix, and the
+previous full parity failures remain the authoritative integration result.
+
+
 The full Raven library built successfully with the diagnostic-reuse driver from
 `11a581472` in 41m56s (3,138 warnings, zero errors). Its SHA-256 is
 `c39c285e261dfc7cef316b410a97845ec8199d9826afc8e107347f121725f3f6`.

@@ -44,6 +44,13 @@ text that no longer exists.
 
 ## Semantic Queries
 
+Capture queries reuse a valid contextually bound lambda before attempting owner
+binding. An empty capture set is a completed result, not a reason to clear the
+owner's semantic state. Analyzer calls such as `IsCapturedVariable` must preserve
+previously validated bodies, including unrelated getters in the same type. This
+contract belongs to the shared compiler API for both targets; port it with the
+semantic model when that component is translated to Raven.
+
 Public semantic APIs should stay Roslyn-shaped:
 
 - `SemanticModel.GetDeclaredSymbol`

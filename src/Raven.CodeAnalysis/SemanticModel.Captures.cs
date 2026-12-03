@@ -139,6 +139,12 @@ public partial class SemanticModel
         FunctionExpressionSyntax functionExpression,
         out BoundFunctionExpression boundFunction)
     {
+        // A contextually bound lambda already owns its capture information. An
+        // empty capture set is a valid result, not evidence that its owner needs
+        // to be invalidated and rebound during a read-only semantic query.
+        if (TryGetContextualBoundFunctionExpression(functionExpression, out boundFunction))
+            return true;
+
         var ownerRoot = GetInterestBindingRoot(functionExpression, includeExtendedExecutableRoots: true);
         if (ownerRoot is not null && !ReferenceEquals(ownerRoot, functionExpression))
         {
@@ -146,17 +152,6 @@ public partial class SemanticModel
             if (TryFindBoundNodeBySyntax(boundOwner, functionExpression, out var ownerFunctionNode) &&
                 ownerFunctionNode is BoundFunctionExpression ownerFunction)
             {
-                if (!ownerFunction.CapturedVariables.Any())
-                {
-                    ClearCachedSemanticState(ownerRoot);
-                    boundOwner = BindContextualRootForSemanticQuery(ownerRoot);
-                    if (TryFindBoundNodeBySyntax(boundOwner, functionExpression, out var reboundOwnerFunctionNode) &&
-                        reboundOwnerFunctionNode is BoundFunctionExpression reboundOwnerFunction)
-                    {
-                        ownerFunction = reboundOwnerFunction;
-                    }
-                }
-
                 CacheBoundNode(functionExpression, ownerFunction, GetBinderForIncrementalSemanticQuery(functionExpression));
                 boundFunction = ownerFunction;
                 return true;
@@ -175,9 +170,6 @@ public partial class SemanticModel
                 return true;
             }
         }
-
-        if (TryGetContextualBoundFunctionExpression(functionExpression, out boundFunction))
-            return true;
 
         if (GetBoundNode(functionExpression) is BoundFunctionExpression directFunction)
         {
