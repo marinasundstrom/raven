@@ -29,6 +29,25 @@ scope. Record the behavior, mutation, concurrency or invalidation checks that ma
 the change safe. Prefer local reuse before extending cache lifetime; keep equivalent
 C# and Raven implementations aligned while both are maintained.
 
+- `SourceNamespaceSymbol.GetMembers(string)` in both sources: a managed stack
+  from the 2026-12-03 full port rebuild with `373bb8ed5` caught declaration binding
+  in `ListWhereIterator.ToArray` through this method and merged-namespace lookup.
+  The current name predicate captures a closure, and each call materializes its
+  result. Evaluate direct traversal with lazy result storage, especially for
+  missing names; preserve ordinal name matching, duplicate order, immutable
+  result snapshots, locking, and visibility of later `AddMember` calls. Keep
+  declaration completion behavior unchanged. This single stack establishes that
+  the path executes during the build, not its frequency or share of allocations;
+  measure hits and misses before claiming a performance gain or adding an index.
+  A separate .NET 11 allocation probe with 129 namespace members and 10,000
+  warmed queries measured 152 bytes per miss, 184 per single match and 192 per
+  two-match result. A direct scan with a lazy immutable-array builder measured
+  0, 152 and 160 bytes respectively, preserving result sequence in these cases.
+  These are thread-local allocation measurements, not build-time speedups; the
+  probe is under `artifacts/compiler-port/main-reconciliation-20261202/` as
+  `source-namespace-allocation-probe`. Extend shared source-container contracts
+  before changing either implementation.
+
 - `RuntimeUnitProjection.Apply`: profile repeated unit-literal validation and
   target-name/module lookups in Map before introducing local memoization. Any reuse
   stays within one projection call and must account for the mutable Cecil graph,
