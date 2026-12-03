@@ -65,6 +65,12 @@ available, retain contextual binding so method-group overload selection remains
 authoritative. This ordering belongs in the shared semantic API, not in analyzer
 or language-server workarounds.
 
+Invocation queries should reuse an existing invocation result within the current
+semantic snapshot before reconstructing available candidates. Preserve pipeline
+context and provisional callback recovery, and retain the existing cache rules
+for diagnostic collection and invalidated snapshots. This reuse belongs inside
+the semantic API so analyzers and language services receive the same answers.
+
 Ordinary type-name formatting must not probe union classification just to decide
 whether to append union alternatives. Check the requested display options and the
 union-symbol contract first: source union classification can bind attributes.

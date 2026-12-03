@@ -657,4 +657,37 @@ class C {
         queryDelta.BoundNodeBindFallbacks.ShouldBe(0);
     }
 
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void GetSymbolInfo_RepeatedInvocationQueriesPreserveOverloadAcrossDiagnostics(bool diagnosticsFirst)
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Probe {
+                static func Pick(value: int) -> int { return value }
+                static func Pick(value: string) -> string { return value }
+                static func Run() -> int { return Pick(42) }
+            }
+            """);
+        var compilation = Compilation.Create("invocation-query-order", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var invocation = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        if (diagnosticsFirst)
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+
+        for (var pass = 0; pass < 3; pass++)
+        {
+            foreach (var node in new SyntaxNode[] { invocation, invocation.Expression })
+            {
+                var method = Assert.IsAssignableFrom<MethodSymbol>(model.GetSymbolInfo(node).Symbol);
+                Assert.Equal("Pick", method.Name);
+                Assert.Equal(SpecialType.System_Int32, Assert.Single(method.Parameters).Type.SpecialType);
+            }
+
+            Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        }
+    }
+
 }

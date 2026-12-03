@@ -3325,16 +3325,19 @@ public partial class SemanticModel
             return true;
         }
 
+        // Reuse this snapshot's resolved invocation before rebuilding available
+        // candidates. Pipeline context is handled above; provisional callback
+        // failures are still reconsidered by the caller.
+        if (TryGetCachedSymbolInfo(invocation, out info) &&
+            HasInvocationTargetSymbolInfo(info))
+        {
+            return true;
+        }
+
         if (TryGetAvailableInvocationSymbolInfo(invocation, out info) &&
             HasInvocationTargetSymbolInfo(info))
         {
             CacheInvocationTargetSymbolInfo(invocation, info);
-            return true;
-        }
-
-        if (TryGetCachedSymbolInfo(invocation, out info) &&
-            HasInvocationTargetSymbolInfo(info))
-        {
             return true;
         }
 

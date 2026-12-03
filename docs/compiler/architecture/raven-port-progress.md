@@ -18,6 +18,23 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 ## Main reconciliation (2026-12-02; validation in progress)
 
+Invocation symbol queries now consult the existing invocation cache before
+reconstructing available candidates. Pipeline handling remains first, and
+provisional callback recovery and diagnostic/snapshot cache rules remain intact.
+No new cache or analyzer-side workaround is introduced. SemanticModel is not yet
+Raven-ported; preserve this ordering and its regression coverage when translating
+it. The shared semantic service has no new target-specific branch; .NET remains
+the default, and native neoCLR execution is not claimed.
+
+A warmed probe of 100 queries returned the same method while allocations fell
+from 351,760 to 131,928 bytes for invocation syntax and from 324,000 to 104,000
+bytes for its identifier. These are isolated query measurements, not full-build
+speedups. Both .NET 10/11 core builds, 4,359 C# parity cases and 580 focused/adjacent
+semantic, incremental, overload and pipeline cases passed. The pre-change
+adjacent baseline passed 261 cases. Exact-file whitespace formatting completed.
+The long-running full Raven build uses its earlier isolated host, so it does not
+validate this optimization.
+
 Identifier binding now preserves local/parameter precedence over imported enum
 constants before asking for the expected enum type. A reduced emitted example
 returned the enum constant instead of both the local and parameter value; symbol

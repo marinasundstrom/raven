@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Reuse cached invocation symbols before reconstructing available candidates in semantic queries, retaining pipeline handling and provisional callback recovery.
+
 - 2026-12-03: Preserve local and parameter precedence over imported enum constants in target-typed expressions. Keep bound operations and emitted values consistent with lexical symbol lookup for .NET and neoCLR shared binding.
 
 - 2026-12-03: Index syntax type declarations once per compilation snapshot for available-symbol lookup, avoiding repeated whole-tree scans for distinct names while preserving lazy binding, declaration order, arity and snapshot isolation.
