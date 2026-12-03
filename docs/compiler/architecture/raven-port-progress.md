@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async cancellation protocol helper (2026-12-03)
+
+Ported AsyncCancellationProtocol directly onto the existing Raven symbol API.
+Both sources retain unique eligible-member lookup and explicit opt-in ownership;
+.NET propagation still defaults to disabled. The private uniqueness helper now
+uses a disposed enumerator and stops after two candidates instead of allocating a
+temporary array. Static predicates make the absence of captured state explicit.
+
+Validation: four existing policy baseline tests; both C# frameworks build; 23
+focused production cases; all 4,430 C# parity cases; nineteen shared contracts
+pass against the actual Raven source compiled in isolation with the updated seed.
+The original C# implementation also passes those nineteen contracts. Coverage
+includes Boolean instance getters, nongeneric parameterless void/unit setters,
+accessibility, staticness, index/ordinary parameters, missing/ambiguous matches,
+irrelevant candidates and symbol identity. Whitespace/diff checks pass.
+
+This is modern .NET validation of shared symbol contracts, not native execution.
+No grammar, highlighting or RavenDoc changes were required. Logs and replay
+projects are under `/tmp/raven-cancellation-protocol-*` and
+`artifacts/compiler-port/cancellation-protocol`. The new helper and linked tests
+await the next full-library batch; the previous 4,475-case Raven integration does
+not include this slice.
+
 ## Guard scope and semantic-query stabilization (2026-12-03)
 
 Promoted the reduced guard correction after the full code-generation integration.

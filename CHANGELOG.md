@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Port the opt-in async cancellation protocol helper to Raven, preserving unique eligible-member lookup and removing its temporary candidate array in both implementations. .NET cancellation-propagation defaults are unchanged.
+
 - 2026-12-03: Keep `let ... else` captures out of the failed-match branch while preserving enclosing field lookup; reuse cached local/parameter symbols before contextual argument lookup, retaining declaration identity across query orderings.
 
 - 2026-12-03: Port IL-builder contracts and the reflection emission adapter to Raven. Reject labels/locals owned by another builder and make remaining-label finalization idempotent in both compiler sources.

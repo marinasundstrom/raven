@@ -1874,7 +1874,28 @@ portable .NET recommendation. Two focused project tests cover explicit selection
 and unchanged defaults, in addition to the existing async execution coverage.
 
 
-### Provisional cancellation propagation (neoclr, 2026-09-23)
+### Cancellation protocol helper parity (2026-12-03)
+
+The shared compiler contains this explicitly selected protocol; .NET still defaults
+to disabled propagation. The helper is now implemented in both C# and Raven. It
+requires a unique eligible instance `IsCancelled` property with no index parameters,
+Boolean type and a public instance getter. `SetCancelled` must be a unique public,
+instance, nongeneric, parameterless method returning void or unit. Ineligible
+members do not create ambiguity; two eligible members do. Names or payload types
+alone never opt an awaiter into this policy.
+
+Both implementations stop after two eligible members using a disposed enumerator,
+without allocating the former temporary array. Shared C# contracts cover member
+shapes, missing/ambiguous matches and canonical symbol identity. These contracts
+execute on modern .NET; they do not establish native cancellation execution.
+
+The historical branch restriction and unconditional `for`-loop rejection described
+below no longer describe the integrated compiler. Current regression coverage checks
+that awaiting in a `for` loop reaches the ordinary cancellation-protocol diagnostics
+without RAV2712. That test does not by itself establish every native suspension or
+cleanup capability. No language syntax, grammar or highlighting changes are needed.
+
+### Historical provisional cancellation propagation (neoclr, 2026-09-23)
 
 WithAsyncCancellationPropagation(true), or RavenPropagateAsyncCancellation=true in
 an rvnproj, selects the target-only await protocol. Defaults remain false for .NET.

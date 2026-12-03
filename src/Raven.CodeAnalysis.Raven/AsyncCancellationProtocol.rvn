@@ -1,0 +1,30 @@
+namespace Raven.CodeAnalysis
+
+import System.Linq.*
+import System.Collections.Generic.*
+
+// Opt-in target protocol; never inferred from Task names or payload types.
+internal static class AsyncCancellationProtocol {
+    static func FindIsCancelled(type: TypeSymbol) -> PropertySymbol? => Unique(type.GetMembers("IsCancelled")
+        .OfType<PropertySymbol>().Where(static func(p) => !p.IsStatic && p.Parameters.Length == 0
+            && p.Type.SpecialType == SpecialType.System_Boolean
+            && p.GetMethod is { DeclaredAccessibility: Accessibility.Public, IsStatic: false }))
+
+    static func FindSetCancelled(type: TypeSymbol) -> MethodSymbol? => Unique(type.GetMembers("SetCancelled")
+        .OfType<MethodSymbol>().Where(static func(m) => !m.IsStatic && !m.IsGenericMethod
+            && m.Parameters.Length == 0 && m.ReturnType.SpecialType is SpecialType.System_Void or SpecialType.System_Unit
+            && m.DeclaredAccessibility == Accessibility.Public))
+
+    private static func Unique<T>(members: IEnumerable<T>) -> T? where T: class {
+        use iterator = members.GetEnumerator()
+        if !iterator.MoveNext() {
+            return null
+        }
+        let candidate = iterator.Current
+        return if iterator.MoveNext() {
+            null
+        } else {
+            candidate
+        }
+    }
+}
