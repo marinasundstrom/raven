@@ -35,11 +35,13 @@ Independent reconciliation checks after the metadata-container cache change pass
 on .NET 10. The C# generator tests use the latest isolated compiler build; the
 Core tests use the existing Raven.Core assembly and the rebuilt C# compiler, so
 this does not claim a fresh standard-library emission. The editor dependency
-build also succeeds. Raven generator compilation uses an isolated updated host
-and remains pending, as does full compiler-library parity. No RavenDoc ran and
-these checks do not establish native neoCLR execution. Logs are
+build also succeeds. Raven generator compilation with an isolated updated host
+now succeeds, followed by 78 passing Raven generator parity cases on .NET 11.
+The generator build used the metadata-container-cache host; its tests used the
+later assembly-lookup host. Full compiler-library parity remains pending.
+No RavenDoc ran and these checks do not establish native neoCLR execution. Logs are
 /tmp/raven-generator-csharp-parity.log, /tmp/raven-reconciliation-core-tests.log
-and /tmp/raven-reconciliation-editor.log.
+/tmp/raven-reconciliation-editor.log and /tmp/raven-generator-raven-parity.log.
 
 PE namespace-container classification now caches each marker independently in both
 compiler sources. Complete-negative and positive results are retained; incomplete
