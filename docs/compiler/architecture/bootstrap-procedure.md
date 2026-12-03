@@ -384,6 +384,16 @@ in both implementations, preserve lazy resolution and cache ownership, and test
 observable behavior. Include frequently executed small computations in this
 review, and record unproven opportunities with their validation needs in the
 [follow-up list](post-port-raven-idioms.md#performance-candidates-to-profile).
+
+Fix confirmed issues before translating the affected component, rather than
+copying them into the port and scheduling a second repair. Add a regression test
+against the corrected C# implementation, then reuse it against Raven when that
+component is available. If the component is already ported, correct both sources
+in the same slice where applicable. Parity alone is insufficient when both
+implementations reproduce the same bug; the test must establish the intended
+behavior. This ordering also applies to proven unnecessary allocations, while
+speculative performance changes remain separate follow-up work.
+
 Review allocations explicitly as part of each porting slice. Eliminate unnecessary
 boxing, temporary collections, repeated collection copies, closure allocations and
 reconstructed strings in both implementations where applicable. Prefer typed value
