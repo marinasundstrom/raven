@@ -18,6 +18,22 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 ## Main reconciliation (2026-12-02; validation in progress)
 
+Generic-owner extraction preparation now covers parameter-name-independent slot
+value equality and hashing, owner kind/ordinal/identity distinctions, original
+parameter normalization, wrapped type/method owners and dictionary key use. All
+five new contracts and 11 adjacent generic invocation runtime cases pass on .NET 11.
+Production key identity and normalization are unchanged; this is preparation for
+AssemblyReferenceNormalizer dependencies, not a completed extraction or port.
+
+The full-library run using the earlier span-fix snapshot was deliberately stopped
+after 1h34m23s. Two fresh managed stacks showed available declaration queries
+repeating full syntax-tree walks during unused-import analysis; the validated
+snapshot index supersedes that path. The run did not finish and supplies no full
+Raven parity result. Its terminal exit follows explicit termination, not a reported
+compiler diagnostic or an observation timeout. The next run uses current paired
+sources and the compiler with all subsequent reconciliation fixes, including the
+snapshot index. Preserve /tmp/raven-port-after-span-fix.log and stack samples 8/9.
+
 Available type-declaration lookup now indexes syntax once per compilation snapshot,
 instead of traversing every tree for each distinct queried name/arity. It retains
 first-declaration traversal order, nested declarations, ordinal names and arities;
