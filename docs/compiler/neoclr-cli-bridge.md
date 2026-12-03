@@ -24784,3 +24784,13 @@ Controlled source-provider binding checks validate interface exposure only; the
 ordinary .NET path validates mutable List/Dictionary construction and mutation.
 No new CLI metadata encoding is introduced. Native providers and native collection
 construction lowering replace these bounded construction assumptions.
+
+## Single-array spread storage (2026-12-03)
+
+A spread copies elements; it must not alias mutable source storage. The shared CLI
+emitter now applies its allocation/copy path even to a lone array spread, rather
+than returning the source. Array/enumerable runtime tests on modern .NET verify
+independent storage and single evaluation. This also applies when that emitter
+serves a CLI bridge. Portable lowering currently rejects ordinary array spreads;
+native array allocation/copy lowering must preserve the same semantics when added.
+No native execution or additional native collection support is claimed.

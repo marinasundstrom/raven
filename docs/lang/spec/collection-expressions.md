@@ -119,6 +119,11 @@ directly or through a generic interface such as `IEnumerable<T>`. Its elements
 must be convertible to the destination element type. A source that is not
 enumerable reports `RAV2022`.
 
+Spreading an array copies its elements into the destination collection. A lone
+array spread does not alias the source array, including when the expected type
+is `IEnumerable<T>`. The source expression is evaluated once. Copying is shallow:
+reference-valued elements retain their identity.
+
 A bare range element expands in the same way:
 
 ```raven

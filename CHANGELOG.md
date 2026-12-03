@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Copy lone array spreads instead of reusing their source storage for array and enumerable collection targets; preserve single evaluation and independent subsequent mutations.
+
 - 2026-12-03: **Breaking:** remove the special `![...]` collection syntax and its `CollectionExpressionSyntax.ExclamationToken`, `IsMutableByDefault` and `IsImmutableByDefault` API. Untargeted .NET literals now infer mutable `List<T>`/`Dictionary<K,V>`; explicit collection targets retain contextual behavior. neoCLR defaults are owned by its List/Map target contracts, with native construction gaps documented.
 
 - 2026-12-03: Bind array property patterns through ordinary member lookup, including inferred nullable-array receivers. Preserve null/type checks and successful captures; portable array-length patterns require the target array-length capability.

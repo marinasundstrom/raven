@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Single-array spread storage (2026-12-03)
+
+The metadata-normalizer port exposed an invalid emission shortcut: a lone array
+spread reused the source array instead of copying its elements. Removed that
+shortcut from the shared CLI emitter; the existing allocation/copy path evaluates
+the source once and preserves independent destination storage. The emitter has no
+Raven counterpart yet. Portable lowering rejects ordinary spreads and contains no
+corresponding aliasing shortcut; native implementation remains outstanding.
+
+Replaced two legacy emitted-call assertions with four runtime cases covering array
+and enumerable targets, empty/nonempty inputs, single evaluation and mutation
+isolation. All four failed on the original emitter and pass after the correction.
+The 48-case pre-change baseline and 108-case post-change collection/adjacent suite
+pass. Both compiler frameworks build; whitespace and diff checks pass. Modern .NET
+execution only. Evidence: `/tmp/raven-array-copy-*.log`. Resume normalizer integration
+with the corrected compiler; no full Raven rebuild is needed for this emitter-only fix.
+
 ## Collection default migration (2026-12-03)
 
 The author selected mutable .NET List/Dictionary defaults and readonly neoCLR

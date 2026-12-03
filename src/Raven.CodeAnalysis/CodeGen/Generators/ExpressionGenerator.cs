@@ -3776,15 +3776,8 @@ internal partial class ExpressionGenerator : Generator
         TypeSymbol targetElementType,
         BoundCollectionExpression collectionExpression)
     {
-        if (collectionExpression.Elements.Count() == 1 &&
-            collectionExpression.Elements.First() is BoundSpreadElement singleSpread &&
-            singleSpread.Expression.Type is ArrayTypeSymbol { Rank: 1 } singleSourceArrayType &&
-            SymbolEqualityComparer.Default.Equals(singleSourceArrayType.ElementType, targetElementType))
-        {
-            EmitExpression(singleSpread.Expression);
-            return true;
-        }
-
+        // A spread copies elements into the destination; even a lone array
+        // source must not become the destination's mutable backing storage.
         var spreads = new List<(BoundSpreadElement Spread, ArrayTypeSymbol SourceType)>();
         foreach (var element in collectionExpression.Elements)
         {

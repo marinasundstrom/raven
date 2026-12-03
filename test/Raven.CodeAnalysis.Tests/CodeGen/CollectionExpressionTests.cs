@@ -937,81 +937,52 @@ class Foo {
         Assert.Equal(4, (int)method!.Invoke(instance, null)!);
     }
 
-    [Fact]
-    public void ArrayCollectionExpressions_SingleArraySpread_ReusesSourceArray()
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("int[]", 0)]
+    [InlineData("int[]", 3)]
+    [InlineData("System.Collections.Generic.IEnumerable<int>", 0)]
+    [InlineData("System.Collections.Generic.IEnumerable<int>", 3)]
+    public void SingleArraySpread_CopiesStorageAndEvaluatesSourceOnce(string targetType, int length)
     {
-        var code = """
+        var code = $$"""
 class Foo {
-    static func GetCount() -> int {
-        let source: int[] = [1, 2, 3]
-        let values: int[] = [...source]
-        return values.Length
+    static func Copy(source: () -> int[]) -> {{targetType}} {
+        return [...source()]
     }
 }
 """;
-
-        var syntaxTree = SyntaxTree.ParseText(code);
         var references = TestMetadataReferences.Default;
-
         var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .AddSyntaxTrees(syntaxTree)
+            .AddSyntaxTrees(SyntaxTree.ParseText(code))
             .AddReferences(references);
-
         using var peStream = new MemoryStream();
-        var result = compilation.Emit(peStream);
-        CollectionExpressionTestHelpers.AssertSuccess(result);
-
+        CollectionExpressionTestHelpers.AssertSuccess(compilation.Emit(peStream));
         using var loaded = TestAssemblyLoader.LoadFromStream(peStream, references);
-        var type = loaded.Assembly.GetType("Foo", true);
-        var method = type!.GetMethod("GetCount");
-        var calledMembers = ILReader.GetCalledMembers(method!);
-        var instance = Activator.CreateInstance(type!);
-
-        Assert.DoesNotContain(calledMembers, static member => member == "System.Array::Copy");
-        Assert.DoesNotContain(
-            calledMembers,
-            static member => member.Contains("System.Collections.Generic.List`1::Add", StringComparison.Ordinal));
-        Assert.Equal(3, (int)method!.Invoke(instance, null)!);
-    }
-
-    [Fact]
-    public void EnumerableCollectionExpressions_SingleArraySpread_ReusesSourceArray()
-    {
-        var code = """
-import System.Collections.Generic.*
-import System.Linq.*
-
-class Foo {
-    static func GetCount() -> int {
-        let source: int[] = [1, 2, 3]
-        let values: IEnumerable<int> = [...source]
-        return values.Count()
-    }
-}
-""";
-
-        var syntaxTree = SyntaxTree.ParseText(code);
-        var references = TestMetadataReferences.Default;
-
-        var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
-            .AddSyntaxTrees(syntaxTree)
-            .AddReferences(references);
-
-        using var peStream = new MemoryStream();
-        var result = compilation.Emit(peStream);
-        CollectionExpressionTestHelpers.AssertSuccess(result);
-
-        using var loaded = TestAssemblyLoader.LoadFromStream(peStream, references);
-        var type = loaded.Assembly.GetType("Foo", true);
-        var method = type!.GetMethod("GetCount");
-        var calledMembers = ILReader.GetCalledMembers(method!);
-        var instance = Activator.CreateInstance(type!);
-
-        Assert.DoesNotContain(calledMembers, static member => member == "System.Array::Copy");
-        Assert.DoesNotContain(
-            calledMembers,
-            static member => member.Contains("System.Collections.Generic.List`1::Add", StringComparison.Ordinal));
-        Assert.Equal(3, (int)method!.Invoke(instance, null)!);
+        var method = loaded.Assembly.GetType("Foo", true)!.GetMethod("Copy")!;
+        var source = new int[length];
+        var calls = 0;
+        Func<int[]> getSource = () =>
+        {
+            calls++;
+            return source;
+        };
+        var result = Assert.IsAssignableFrom<IEnumerable<int>>(method.Invoke(null, [getSource]));
+        Assert.Equal(1, calls);
+        Assert.NotSame(source, result);
+        Assert.Equal(source, result);
+        if (length > 0)
+        {
+            source[0] = 7;
+            Assert.Equal(0, result.First());
+            if (targetType == "int[]")
+            {
+                var array = Assert.IsType<int[]>(result);
+                array[0] = 9;
+                Assert.Equal(7, source[0]);
+            }
+        }
+        Assert.Equal(1, calls);
     }
 
     [Fact]
