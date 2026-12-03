@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Dispose ordinary .NET synchronous `for` enumerators on completion, loop exits and exceptions. Preserve acquisition failure behavior, avoid boxing value-type enumerators, and check runtime disposability for unsealed reference enumerators. Keep selected no-exception runtime cleanup under its existing target policy.
+
 - 2026-12-03: Avoid candidate collection allocations for missing and unique source-namespace type lookups in both compiler implementations. Preserve locking, later member registrations, duplicate handling, source preference and generic arity selection.
 
 - 2026-12-03: Keep syntax-node spans and exterior trivia consistent with missing boundary tokens in both compiler implementations. Prevent spans from extending beyond full spans, retain trivia on missing tokens, and compute spans from green-tree widths without allocating red children.

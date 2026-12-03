@@ -977,10 +977,41 @@ internal class StatementGenerator : Generator
             scope.AddLocal(loopLocal, elementLocal);
         }
 
+        // Acquisition is outside the protected region: a failed acquisition
+        // must not attempt to dispose an uninitialized enumerator.
+        MethodSymbol? disposeMethod = null;
+        var runtimeDisposalCheck = false;
+        if (Compilation.Options.RuntimeDisposalContract is not { UseExceptionHandling: false })
+        {
+            UseDisposalUtilities.TryResolveUseDisposeMethod(Compilation, enumeratorType,
+                preferAsync: false, out disposeMethod, out _);
+            if (disposeMethod is null && Compilation.Options.RuntimeDisposalContract is null &&
+                !enumeratorType.IsValueType && enumeratorType is not NamedTypeSymbol { IsClosed: true } &&
+                Compilation.GetTypeByMetadataName("System.IDisposable") is { } disposableType)
+            {
+                runtimeDisposalCheck = UseDisposalUtilities.TryResolveUseDisposeMethod(Compilation,
+                    disposableType, preferAsync: false, out disposeMethod, out _);
+            }
+        }
+
+        var loopScope = scope;
+        var exhaustedLabel = endLabel;
+        if (disposeMethod is not null)
+        {
+            ILGenerator.BeginExceptionBlock();
+            loopScope = new Scope(scope);
+            loopScope.SetExceptionExitLabel(MethodBodyGenerator.GetOrCreateReturnLabel());
+            loopScope.MarkAsInsideExceptionHandler();
+            exhaustedLabel = ILGenerator.DefineLabel();
+            loopScope.SetLoopTargets(exhaustedLabel, continueLabel);
+            foreach (var label in _activeLoopLabels)
+                loopScope.SetLoopTargets(label, exhaustedLabel, continueLabel);
+        }
+
         ILGenerator.MarkLabel(beginLabel);
 
         EmitEnumeratorCall(enumeratorLocal, enumeratorType, moveNextMethod);
-        ILGenerator.Emit(OpCodes.Brfalse, endLabel);
+        ILGenerator.Emit(OpCodes.Brfalse, exhaustedLabel);
 
         EmitEnumeratorCall(enumeratorLocal, enumeratorType, currentGetter);
 
@@ -997,10 +1028,41 @@ internal class StatementGenerator : Generator
         else
             ILGenerator.Emit(OpCodes.Pop);
 
-        new StatementGenerator(scope, forStatement.Body).Emit();
+        new StatementGenerator(loopScope, forStatement.Body).Emit();
 
         ILGenerator.MarkLabel(continueLabel);
         ILGenerator.Emit(OpCodes.Br, beginLabel);
+        if (disposeMethod is not null)
+        {
+            ILGenerator.MarkLabel(exhaustedLabel);
+            ILGenerator.BeginFinallyBlock();
+            var method = GetMethodInfo(disposeMethod);
+            if (enumeratorType.IsValueType)
+            {
+                ILGenerator.Emit(OpCodes.Ldloca, enumeratorLocal);
+                ILGenerator.Emit(OpCodes.Constrained, enumeratorClrType);
+                ILGenerator.Emit(OpCodes.Callvirt, method);
+            }
+            else
+            {
+                var disposableLocal = enumeratorLocal;
+                if (runtimeDisposalCheck)
+                {
+                    var disposableClrType = ResolveClrType(disposeMethod.ContainingType!);
+                    disposableLocal = ILGenerator.DeclareLocal(disposableClrType);
+                    ILGenerator.Emit(OpCodes.Ldloc, enumeratorLocal);
+                    ILGenerator.Emit(OpCodes.Isinst, disposableClrType);
+                    ILGenerator.Emit(OpCodes.Stloc, disposableLocal);
+                }
+                var skipDispose = ILGenerator.DefineLabel();
+                ILGenerator.Emit(OpCodes.Ldloc, disposableLocal);
+                ILGenerator.Emit(OpCodes.Brfalse, skipDispose);
+                ILGenerator.Emit(OpCodes.Ldloc, disposableLocal);
+                ILGenerator.Emit(OpCodes.Callvirt, method);
+                ILGenerator.MarkLabel(skipDispose);
+            }
+            ILGenerator.EndExceptionBlock();
+        }
         ILGenerator.MarkLabel(endLabel);
     }
 

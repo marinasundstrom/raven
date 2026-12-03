@@ -18,6 +18,25 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 ## Main reconciliation (2026-12-02; validation in progress)
 
+Ordinary synchronous enumerator emission now resolves disposal through the existing
+shared disposal service, creates a finally region only for exception-handling
+policies, and disposes class/struct enumerators on completion and exits. Runtime
+IDisposable checks apply to unsealed reference enumerators on the default .NET
+path. Method-root labels are registered before emission, matching nested blocks,
+so forward jumps out of cleanup regions emit a leave rather than an invalid branch.
+The 12 original disposal regressions failed before the fix. All 22 final cases,
+84 adjacent runtime/contract cases and 4,352 C# parity cases pass. Compiler builds
+pass for net10.0 and net11.0; runtime checks used net11.0. A combined runtime run
+lost decimal-range console output; that case passed alone and the original
+40-case iteration group passed separately. The broader async group was also run
+separately. This evidence does not establish a root cause for the combined failure.
+StatementGenerator and MethodBodyGenerator have no Raven counterparts yet: preserve
+this corrected lifetime behavior when porting them. UseDisposalUtilities already
+exists in both sources and is unchanged. No-exception native cleanup policy and
+its terminal-fault limitations are unchanged; no new native execution is claimed.
+The ongoing full Raven reconciliation build still uses its earlier source snapshot.
+
+
 SourceNamespaceSymbol.LookupTypeDeclared now scans under its existing member lock
 and only allocates a candidate list after the second named match, in both sources.
 Multiple matches retain TypeLookupUtilities selection and no lookup cache is added.

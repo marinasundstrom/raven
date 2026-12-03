@@ -24730,3 +24730,16 @@ also unresolved. Evidence: neoCLR
 
 Further integration fixes are deferred until Raven main and the compiler port
 worktree have been reconciled and validated, per the author's latest direction.
+
+
+### Ordinary enumerator cleanup correction during compiler porting (2026-12-03)
+
+The shared CLI emitter now disposes ordinary synchronous enumerators through
+try/finally when the selected disposal policy permits exception handling. Default
+.NET additionally checks runtime IDisposable for unsealed reference cursors and
+uses constrained dispatch for disposable structs. This introduces no new native
+metadata encoding. RuntimeDisposalContract.UseExceptionHandling=false remains
+owned by the existing scoped portable cleanup pass; no terminal-fault unwinding
+or new native cursor guarantee is implied. Validation covers 22 .NET loop-cleanup
+cases and 84 adjacent .NET runtime/contract cases; native execution was not rerun.
+The future Raven emitter port must preserve this correction and the policy boundary.

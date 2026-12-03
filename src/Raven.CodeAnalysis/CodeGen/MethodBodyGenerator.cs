@@ -2749,6 +2749,14 @@ internal partial class MethodBodyGenerator
             // downstream emitters can load and store them.
             DeclareLocals(blockScope, block);
 
+            // Match nested block emission: forward jumps need the destination
+            // region before deciding whether to branch or leave a cleanup scope.
+            foreach (var statement in statements)
+            {
+                if (statement is BoundLabeledStatement labeled)
+                    RegisterLabelScope(labeled.Label, blockScope);
+            }
+
             var effectiveReturnType = GetEffectiveReturnTypeForEmission();
             var unitType = Compilation.GetSpecialType(SpecialType.System_Unit);
 

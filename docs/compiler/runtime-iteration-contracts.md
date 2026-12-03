@@ -33,20 +33,24 @@ emits their calls, so no target-specific opcode rewrite is needed. Semantic quer
 see the same inferred loop element type. Optional copies retain the contract, and changing
 it blocks transfer of previous semantic state. No syntax or TextMate grammar changed.
 
-## Known discrepancy: iterator disposal
+## Iterator disposal
 
-Inspection on 2026-09-12 found that `EmitEnumeratorForLoop` currently emits acquisition,
-MoveNext and Current but no automatic Dispose call, including on the default .NET path.
-This is a behavior gap, not the desired contract. The target option does not fix it or
-make a new guarantee about cleanup. Normal completion, break and return can execute
-without disposing the cursor; explicit iterator use can still call Dispose itself.
+Ordinary synchronous .NET `for` emission disposes an acquired disposable enumerator
+on exhaustion, `break`, `return`, outward jumps and exceptions from advancement,
+current-value access or the body. `continue` retains the enumerator for the next
+iteration. Acquisition occurs before the cleanup region, so failed acquisition
+never disposes an uninitialized cursor. Value-type enumerators use constrained
+interface dispatch without boxing; reference enumerators are null-checked. On the
+default .NET path, an unsealed reference enumerator whose declared type is not
+IDisposable is checked for that interface at runtime.
 
-Plan a separate correction covering normal exhaustion, break, return, nesting and
-fault/exception exits. Keep .NET's disposal/unwinding expectations on the default target;
-neoCLR needs a defined terminal-fault cleanup policy. Do not silently omit cleanup when
-a target lacks a disposal member or exception-handling import support. The author asked
-that this discrepancy be recorded and considered for a fix; no cleanup implementation
-is claimed by this slice.
+This corrects the ordinary emitter gap recorded on 2026-09-12. Iterator/generator
+state machines retain their own lifetime lowering and require separate validation.
+A selected RuntimeDisposalContract supplies the nominal disposal method instead of
+.NET IDisposable. Contracts with UseExceptionHandling=false continue through their
+existing scoped portable cleanup path; this correction does not introduce CLI
+exception regions or promise terminal-fault unwinding for those targets. Protocol
+selection alone still does not establish a native cleanup guarantee.
 
 The subsequent author discussion proposed `defer` as a possible language construct for
 neoCLR, which has no recoverable guest exception flow. Record this for now; no defer
@@ -78,9 +82,8 @@ retained and diagnosed when binding an affected loop, rather than silently falli
 These properties select compiler contracts; they do not install a target runtime or
 configure an executable importer.
 
-Future deterministic resource cleanup for neoCLR must be target-specific and opt-in.
-It must not change existing .NET/CLR behavior as a side effect. Any correction to the
-existing .NET disposal gap is a separate work item. Scope cleanup, object destruction,
+Deterministic resource cleanup for neoCLR remains target-specific and opt-in.
+The ordinary .NET disposal correction is separate from native terminal-fault policy. Scope cleanup, object destruction,
 and deconstruction are distinct; Disposable/Closable are candidate hooks, not a newly
 implemented lifetime rule. Aliases alone do not establish cleanup ownership.
 

@@ -118,5 +118,7 @@ on the continued line is whitespace and does not change its meaning.
 
 Compiler hosts can select a nominal synchronous iterable/cursor protocol through
 `CompilationOptions.RuntimeIterationContract`; see [runtime iteration contracts](../../compiler/runtime-iteration-contracts.md).
-The source syntax is unchanged. This option does not add automatic iterator disposal;
-the linked document records that existing behavior gap and the planned correction.
+The source syntax is unchanged. This option selects iteration members; cleanup is
+owned by the disposal contract and the target's lifetime implementation. Ordinary
+.NET loops dispose acquired disposable enumerators on completion and exits; native
+cleanup guarantees require separate target validation.
