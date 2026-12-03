@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Code-generation foundation integration (2026-12-03)
+
+The full Raven library at compiler-source commit `9a04def4e` builds successfully
+with the C# bootstrap seed: 3,155 warnings, zero errors, 1h55m19s. The rebuilt Raven
+parity harness passes all 4,475 cases, including the 33 new normalizer, projected
+delegate, field-plan and IL-builder contracts. This closes the batched integration
+gate described in those slice notes below. The corresponding C# parity result is
+4,411; Raven-specific contracts account for the difference between harness totals.
+
+The produced library and the DLL loaded by the parity harness both have SHA-256
+`753c60badd6f8aaeff85568dd1350bc1f4b98ff66a5fffe85bb2fe04e3191f5b`.
+The frozen bootstrap seed remained unchanged throughout compilation and validation.
+Evidence is preserved under `artifacts/compiler-port/codegen-integration-20261203`;
+build and parity logs are `/tmp/raven-codegen-integration-build.log` and
+`/tmp/raven-codegen-integration-raven-parity.log`.
+
+The long build progressed through diagnostic binding, analyzer execution and
+emission. Reduced guard-query experiments identified a separately validated
+semantic-query optimization and failed-match scope correction; these are not part
+of this integrated snapshot. Boundary-token corrections and the next emission-value
+port also remain separate prepared work. No self-hosting or native neoCLR execution
+is established by this .NET integration run. No RavenDoc generation was performed.
+
 ## IL builder contracts and reflection emission adapter (2026-12-03)
 
 Extracted ReflectionEmitILBuilder from the MethodGenerator-dependent factory and
