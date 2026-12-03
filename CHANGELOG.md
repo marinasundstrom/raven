@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Port portable emission capabilities, callable signatures and source type/interface admission plans to Raven. Preserve target-owned admission and explicitly annotate nullable signature failure outputs in both compiler sources.
+
 - 2026-12-03: Admit explicit unchecked conversions between pointers and integer types, including native integers. Preserve implicit rejection and portable target capability checks; checked pointer lowering remains unsupported.
 
 - 2026-12-03: Support all six pointer-to-pointer comparisons in shared C#/Raven operator binding. Compare unsigned native addresses in .NET emission and retain explicit portable-target capability checks, including for different pointer element types.

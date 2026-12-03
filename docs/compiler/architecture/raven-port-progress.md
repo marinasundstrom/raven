@@ -16,6 +16,38 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable admission and source plans (2026-12-03)
+
+Ported EmissionCapabilities, EmissionDeclarationKind, CallableSignature,
+SourceTypePlan, ITypeDefinitionBuilder, SourceInterfacePlan and its method/property
+records. Logical admission remains separate from backend-owned physical metadata
+and executable operations. Capability snapshots and defaults, generic/variance
+constraints, interface ownership, managed-reference/out parameters and function
+transport restrictions retain their C# behavior. All 64 Boolean capability
+properties and all 31 declaration enum members match; enum order is unchanged.
+
+Both sources now annotate failed callable-signature outputs as nullable with
+NotNullWhen(true), and cache a repeated declaring-owner lookup. Raven uses an
+explicit assertion after successful TryFunction because conditional flow metadata
+deliberately does not refine Raven storage. This follows the documented language
+boundary, not a new compiler workaround or a changed nullability rule. The porting
+procedure records the distinction. Redundant translated loop blocks and punctuation
+spacing were removed; primary constructors and local declarations are formatted.
+
+The original 17 shared contracts pass on the prior compiler. Production builds
+pass for .NET 10 and .NET 11. All 4,510 C# parity cases, 67 focused/adjacent admission
+tests and 29 nullability tests pass on .NET 11. All 18 contracts pass against the
+actual Raven declarations compiled in isolation, including the added nullable
+metadata contract. Production and parity test compiler hashes match; formatting
+and diff checks pass. No native neoCLR execution, new grammar/highlighting token,
+Runtime Contract configuration or RavenDoc generation is involved.
+
+Evidence: `artifacts/compiler-port/portable-admission` and
+`/tmp/raven-portable-admission-production-*.log`, plus the nullability test log.
+The next full Raven library batch must incorporate these declarations; this
+isolated result does not replace the previous full integration checkpoint.
+
+
 ## Explicit integer/pointer conversion stabilization (2026-12-03)
 
 Shared classification now admits explicit conversions between pointers and the ten

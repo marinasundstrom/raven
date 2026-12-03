@@ -131,8 +131,11 @@ internal sealed class EmissionCapabilities(
         if (type.Array is { } array)
             return AllowsArrays && CallableSignature.TryType(array.ElementType, false, out var element, this) && Allows(element);
         if (type.OwnerParameter is { } parameter)
-            return parameter.DeclaringTypeParameterOwner!.TypeKind == TypeKind.Interface ? AllowsGenericInterfaceDeclarations
-                : parameter.DeclaringTypeParameterOwner.IsStatic ? AllowsGenericStaticOwners : AllowsGenericClassOwners;
+        {
+            var parameterOwner = parameter.DeclaringTypeParameterOwner!;
+            return parameterOwner.TypeKind == TypeKind.Interface ? AllowsGenericInterfaceDeclarations
+                : parameterOwner.IsStatic ? AllowsGenericStaticOwners : AllowsGenericClassOwners;
+        }
         if (type.MethodParameter is not null) return AllowsGenericMethods;
         if (type.Nominal is { TypeKind: TypeKind.Interface } contract)
             return AllowsInterfaceSignatures && SourceInterfacePlan.HasSupportedIdentity(contract, this) &&

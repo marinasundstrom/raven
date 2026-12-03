@@ -21,7 +21,7 @@ internal sealed record SourceInterfacePlan(NamedTypeSymbol Symbol, string Namesp
         ((NamedTypeSymbol)type.OriginalDefinition).TypeParameters.All(p => (p.Variance == VarianceKind.None || capabilities?.AllowsInterfaceVariance == true) &&
             p.ConstraintKind == TypeParameterConstraintKind.None && p.ConstraintTypes.IsEmpty);
 
-    internal static bool HasSupportedRelationship(NamedTypeSymbol target, AssemblySymbol owner, EmissionCapabilities? capabilities)
+    internal static bool HasSupportedRelationship(NamedTypeSymbol target, AssemblySymbol? owner, EmissionCapabilities? capabilities)
     {
         if (SymbolEqualityComparer.Default.Equals(target.ContainingAssembly, owner)) return HasSupportedIdentity(target, capabilities);
         return capabilities?.AllowsExternalInterfaceDeclarations == true && target.TypeKind == TypeKind.Interface &&
@@ -114,7 +114,8 @@ internal sealed record SourceInterfacePlan(NamedTypeSymbol Symbol, string Namesp
             else return false;
         }
         var fullName = type.ToFullyQualifiedMetadataName();
-        plan = new(type, type.ContainingNamespace.IsGlobalNamespace ? "" : fullName[..^(type.MetadataName.Length + 1)], type.MetadataName,
+        var containingNamespace = type.ContainingNamespace!;
+        plan = new(type, containingNamespace.IsGlobalNamespace ? "" : fullName[..^(type.MetadataName.Length + 1)], type.MetadataName,
             methods.ToImmutable(), properties.ToImmutable(), type.Interfaces);
         return true;
     }

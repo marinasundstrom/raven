@@ -302,6 +302,15 @@ include temporary RavenDoc site-generation tests alongside ordinary semantic tes
 
 ### Intentional nullability is a porting directive
 
+Preserve conditional flow attributes such as `NotNullWhen(true)` in both sources,
+but do not assume they narrow Raven storage: [Raven deliberately does not adopt
+C# contextual null-state flow](../../lang/nullability.md#net-metadata-boundaries).
+Declare a possibly absent output as nullable. When a verified successful-return
+contract proves it present, a localized `!` at the use site preserves that contract;
+do not make the output falsely non-nullable or change failure behavior to avoid
+the annotation. Keep metadata and successful/failing behavior covered by shared
+tests.
+
 Author direction, 2026-11-07: annotate intentional nulls in both C# and Raven.
 Review parameters, return values, fields, properties, locals, collection elements
 and generic arguments as each component is translated. Use nullable annotations

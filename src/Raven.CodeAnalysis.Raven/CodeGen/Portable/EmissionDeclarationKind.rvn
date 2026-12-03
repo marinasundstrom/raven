@@ -1,0 +1,45 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Metadata.*
+
+// Logical source ownership/categories. Physical CLI carrier types are adapter policy.
+internal enum EmissionDeclarationKind {
+    AsyncMethod
+    AsyncStateMachine
+    ObjectRoot
+    ObjectRootSlot
+    StaticInterfaceMethodBody
+    StaticInterfaceMethod
+    Enum
+    AssemblyFunction
+    NamespacedAssemblyFunction
+    StaticMethod
+    StaticType
+    RootClass
+    ValueType
+    ValueTypeAncestry
+    PositionalRecordStorage
+    PositionalReferenceRecordStorage
+    NestedType
+    InstanceMethod
+    Constructor
+    InitAccessor
+    PropertyAccessor
+    IndexerAccessor
+    Interface
+    InterfaceMethod
+    InterfaceProperty
+    InterfaceIndexer
+    InterfaceInheritance
+    InterfaceImplementation
+    ValueInterfaceImplementation
+    ValueObjectOverride
+    ReferenceObjectOverride
+}

@@ -1,5 +1,22 @@
 # Runtime Contracts
 
+## Portable admission port (2026-12-03)
+
+EmissionCapabilities, callable signatures, source type/interface plans and their
+logical declaration contracts now have matching Raven implementations. These
+contracts describe admission to the bounded shared emission plan; they do not
+claim that a target implements every language feature. Each backend still selects
+its capabilities and owns physical metadata handles and executable operations.
+.NET remains the default target.
+
+The port preserves input collection snapshots, explicit capability rejection,
+generic/variance constraints, interface member identity, managed-reference/out
+parameter shape and function transport restrictions. TryFunction/TryCreate failure
+outputs are explicitly nullable with NotNullWhen(true) in both sources. The C#
+implementation caches a repeated declaring-owner lookup to match the Raven port.
+No runtime configuration, CLI encoding or native neoCLR execution support changes.
+
+
 ## Explicit integer/pointer conversion admission (2026-12-03)
 
 Shared conversion classification admits explicit pointer conversions to/from the

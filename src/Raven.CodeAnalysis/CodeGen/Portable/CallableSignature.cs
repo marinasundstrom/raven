@@ -1,6 +1,7 @@
 using Raven.CodeAnalysis.Symbols;
 
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Raven.CodeAnalysis.CodeGen.Portable;
 
@@ -12,27 +13,28 @@ internal sealed record CallableSignature(EmissionType ReturnType, ImmutableArray
 
     internal static bool TryType(TypeSymbol type, bool result, out EmissionType value, EmissionCapabilities? capabilities = null, int depth = 0)
     {
+        var mappedType = type;
         value = default;
         if (depth >= 16) return false;
-        if (capabilities?.AllowsFunctionReturnProjection == true && type is FunctionReturnTypeSymbol projection)
+        if (capabilities?.AllowsFunctionReturnProjection == true && mappedType is FunctionReturnTypeSymbol projection)
         { value = new(FunctionReturn: projection); return true; }
-        if (type is TupleTypeSymbol tuple)
+        if (mappedType is TupleTypeSymbol tuple)
         {
             if (capabilities?.Allows(LinearInstructionKind.NewTuple) != true || tuple.TupleElements.Length is 0 or > 256 || tuple.TupleElements.Any(e =>
                 !TryType(e.Type, false, out _, capabilities, depth + 1))) return false;
             value = new(Nominal: (NamedTypeSymbol)tuple);
             return true;
         }
-        if (capabilities?.AllowsImportedCompositionCalls == true && type is StructuralUnionTypeSymbol or IntersectionTypeSymbol)
+        if (capabilities?.AllowsImportedCompositionCalls == true && mappedType is StructuralUnionTypeSymbol or IntersectionTypeSymbol)
         {
-            value = new(Composition: type);
+            value = new(Composition: mappedType);
             return true;
         }
-        if (type.GetNullableAbiProjection() == NullableAbiProjection.AnnotatedUnderlyingType)
-            type = type.GetNonNullableType();
-        if ((result ? EmissionPrimitiveTypes.TryGetReturnType(type, out var primitive) : EmissionPrimitiveTypes.TryGetValueType(type, out primitive)))
+        if (mappedType.GetNullableAbiProjection() == NullableAbiProjection.AnnotatedUnderlyingType)
+            mappedType = mappedType.GetNonNullableType();
+        if ((result ? EmissionPrimitiveTypes.TryGetReturnType(mappedType, out var primitive) : EmissionPrimitiveTypes.TryGetValueType(mappedType, out primitive)))
         { value = new(Primitive: primitive); return true; }
-        if (type is PointerTypeSymbol pointer)
+        if (mappedType is PointerTypeSymbol pointer)
         {
             if (capabilities?.AllowsUnmanagedPointers != true || !IsSupportedPointer(pointer, allowGenericTargets: capabilities.AllowsGenericPointerTargets, allowValueTargets: capabilities.AllowsValuePointerTargets)) return false;
             value = new(Pointer: pointer);
@@ -40,27 +42,27 @@ internal sealed record CallableSignature(EmissionType ReturnType, ImmutableArray
         }
         // Callable unit results remain no-result above. In value positions the
         // explicit runtime contract supplies an inhabited nominal representation.
-        if (!result && type is UnitTypeSymbol { RuntimeRepresentation: { } representation })
+        if (!result && mappedType is UnitTypeSymbol { RuntimeRepresentation: { } representation })
             return TryType(representation, false, out value, capabilities, depth + 1);
-        if (capabilities?.AllowsFunctionValues == true && type is NamedTypeSymbol { TypeKind: TypeKind.Delegate } function && TryFunction(function, out _, capabilities, depth + 1))
+        if (capabilities?.AllowsFunctionValues == true && mappedType is NamedTypeSymbol { TypeKind: TypeKind.Delegate } function && TryFunction(function, out _, capabilities, depth + 1))
         { value = new(Nominal: function); return true; }
-        if (type is TypeParameterSymbol { DeclaringMethodParameterOwner: not null } parameter)
+        if (mappedType is TypeParameterSymbol { DeclaringMethodParameterOwner: not null } parameter)
         { value = new(MethodParameter: parameter); return true; }
-        if (type is TypeParameterSymbol { DeclaringTypeParameterOwner: not null } ownerParameter)
+        if (mappedType is TypeParameterSymbol { DeclaringTypeParameterOwner: not null } ownerParameter)
         { value = new(OwnerParameter: ownerParameter); return true; }
-        if (capabilities?.Allows(EmissionDeclarationKind.Enum) == true && type is NamedTypeSymbol { TypeKind: TypeKind.Enum, EnumUnderlyingType.SpecialType: SpecialType.System_Int32 } enumType)
+        if (capabilities?.Allows(EmissionDeclarationKind.Enum) == true && mappedType is NamedTypeSymbol { TypeKind: TypeKind.Enum, EnumUnderlyingType.SpecialType: SpecialType.System_Int32 } enumType)
         { value = new(Nominal: enumType); return true; }
-        if (capabilities?.AllowsExternalValueSignatures == true && type is NamedTypeSymbol externalValue && IsExternalValue(externalValue, capabilities?.AllowsNestedExternalTypes == true, capabilities?.AllowsInternalExternalSymbols == true) &&
+        if (capabilities?.AllowsExternalValueSignatures == true && mappedType is NamedTypeSymbol externalValue && IsExternalValue(externalValue, capabilities?.AllowsNestedExternalTypes == true, capabilities?.AllowsInternalExternalSymbols == true) &&
             externalValue.TypeArguments.All(t => t is not PointerTypeSymbol && TryType(t, false, out _, capabilities, depth + 1)))
         { value = new(Nominal: externalValue); return true; }
-        if (capabilities?.AllowsExternalReferenceSignatures == true && type is NamedTypeSymbol external && IsExternalReference(external, capabilities?.AllowsNestedExternalTypes == true, capabilities?.AllowsInternalExternalSymbols == true) &&
+        if (capabilities?.AllowsExternalReferenceSignatures == true && mappedType is NamedTypeSymbol external && IsExternalReference(external, capabilities?.AllowsNestedExternalTypes == true, capabilities?.AllowsInternalExternalSymbols == true) &&
             external.TypeArguments.All(t => t is not PointerTypeSymbol && TryType(t, false, out _, capabilities, depth + 1)))
         { value = new(Nominal: external); return true; }
-        if (type is NamedTypeSymbol { TypeKind: TypeKind.Interface } contract && SourceInterfacePlan.HasSupportedIdentity(contract, capabilities))
+        if (mappedType is NamedTypeSymbol { TypeKind: TypeKind.Interface } contract && SourceInterfacePlan.HasSupportedIdentity(contract, capabilities))
         { value = new(Nominal: contract); return true; }
-        if (type is NamedTypeSymbol named && SourceTypePlan.TryCreate(named, out var plan, capabilities) && !plan!.IsStatic)
+        if (mappedType is NamedTypeSymbol named && SourceTypePlan.TryCreate(named, out var plan, capabilities) && !plan!.IsStatic)
         { value = new(Nominal: named); return true; }
-        if (type is ArrayTypeSymbol { Rank: 1, FixedLength: null } array && array.ElementType is not (PointerTypeSymbol or TupleTypeSymbol) && TryType(array.ElementType, false, out _, capabilities, depth + 1))
+        if (mappedType is ArrayTypeSymbol { Rank: 1, FixedLength: null } array && array.ElementType is not (PointerTypeSymbol or TupleTypeSymbol) && TryType(array.ElementType, false, out _, capabilities, depth + 1))
         { value = new(Array: array); return true; }
         return false;
     }
@@ -70,9 +72,9 @@ internal sealed record CallableSignature(EmissionType ReturnType, ImmutableArray
             : allowValueTargets && pointer.PointedAtType is NamedTypeSymbol { IsValueType: true, IsRefLikeType: false } ||
               allowGenericTargets && pointer.PointedAtType is TypeParameterSymbol || EmissionPrimitiveTypes.TryGetReturnType(pointer.PointedAtType, out var primitive) && primitive != EmissionPrimitiveType.String);
 
-    internal static bool TryFunction(NamedTypeSymbol type, out CallableSignature signature, EmissionCapabilities capabilities, int depth = 0)
+    internal static bool TryFunction(NamedTypeSymbol type, [NotNullWhen(true)] out CallableSignature? signature, EmissionCapabilities capabilities, int depth = 0)
     {
-        signature = null!;
+        signature = null;
         if (depth >= 16) return false;
         // Native signatures are distinct symbols. Core Func/Action remain an explicit
         // legacy transport contract; that transport does not grant structural identity.
@@ -116,9 +118,9 @@ internal sealed record CallableSignature(EmissionType ReturnType, ImmutableArray
         parameter.Type is ArrayTypeSymbol { Rank: 1, FixedLength: null } &&
         SymbolEqualityComparer.Default.Equals(parameter, method.Parameters.LastOrDefault());
 
-    internal static bool TryCreate(MethodSymbol method, out CallableSignature signature, EmissionCapabilities? capabilities = null)
+    internal static bool TryCreate(MethodSymbol method, [NotNullWhen(true)] out CallableSignature? signature, EmissionCapabilities? capabilities = null)
     {
-        signature = null!;
+        signature = null;
         bool ClosedCompositionBound(TypeSymbol type) => type is ArrayTypeSymbol array
             ? ClosedCompositionBound(array.ElementType)
             : type is NamedTypeSymbol { IsUnboundGenericType: false } named &&

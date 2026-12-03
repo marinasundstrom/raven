@@ -1,0 +1,212 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Metadata.*
+
+// A bounded source type shape shared by target adapters. Symbol identity is
+// retained for member ownership; names describe metadata, never reference equality.
+internal record SourceTypePlan(val Symbol: NamedTypeSymbol, val Namespace: string, val Name: string) {
+    internal val MetadataOwner: NamedTypeSymbol? => GetMetadataOwner(Symbol)
+
+    private static func GetMetadataOwner(type: NamedTypeSymbol) -> NamedTypeSymbol? {
+        if let machine: SynthesizedAsyncStateMachineTypeSymbol = type.OriginalDefinition {
+            // Assembly functions have no physical carrier. Class machines retain
+            // their declaring owner so private receiver access follows CLI nesting.
+            return (if machine.AsyncMethod.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is MethodDeclarationSyntax {
+                machine.AsyncMethod.ContainingType
+            } else {
+                null
+            })
+        }
+        return (if type.OriginalDefinition is SourceUnionCaseTypeSymbol unionCase {
+            unionCase.MetadataContainingType
+        } else {
+            type.ContainingType
+        })
+    }
+
+    internal val IsExtensionContainer: bool => Symbol.OriginalDefinition is SourceNamedTypeSymbol { IsExtensionDeclaration: true }
+
+    internal val IsStatic: bool => IsStaticContainer(Symbol)
+
+    internal static func IsStaticContainer(type: NamedTypeSymbol) -> bool => type.IsStatic || type.OriginalDefinition is SourceNamedTypeSymbol { IsExtensionDeclaration: true }
+
+    internal val IsClosedHierarchy: bool => Symbol.IsSealedHierarchy
+
+    internal val IsObjectRoot: bool => IsSourceObjectRoot(Symbol)
+
+    internal static func IsSourceObjectRoot(type: NamedTypeSymbol) -> bool => type.SpecialType == SpecialType.System_Object && type.OriginalDefinition is SourceNamedTypeSymbol && type.BaseType is null
+
+    internal val IsEnum: bool => Symbol.TypeKind == TypeKind.Enum
+
+    internal val IsValueType: bool => Symbol.TypeKind is TypeKind.Struct or TypeKind.Enum
+
+    internal val DeclarationKind: EmissionDeclarationKind => (if IsObjectRoot {
+        EmissionDeclarationKind.ObjectRoot
+    } else {
+        (if IsEnum {
+            EmissionDeclarationKind.Enum
+        } else {
+            (if IsValueType {
+                EmissionDeclarationKind.ValueType
+            } else {
+                (if IsStatic {
+                    EmissionDeclarationKind.StaticType
+                } else {
+                    EmissionDeclarationKind.RootClass
+                })
+            })
+        })
+    })
+
+    internal val ClassBase: NamedTypeSymbol? => (if !IsStatic && !IsValueType && Symbol.BaseType is { } parent && (parent.SpecialType != SpecialType.System_Object || IsSourceObjectRoot(parent)) {
+        parent
+    } else {
+        null
+    })
+
+    internal val HasImportedObjectBase: bool => !IsValueType && !IsStatic && MetadataOwner is null && Symbol.BaseType is { SpecialType: SpecialType.System_Object, ContainingAssembly: ImportedAssemblySymbol { ResolvedArtifact: not null } }
+
+    internal val Visibility: Accessibility => (if Symbol.OriginalDefinition is SynthesizedAsyncStateMachineTypeSymbol {
+        Accessibility.Internal
+    } else {
+        Symbol.DeclaredAccessibility
+    })
+
+    internal val FullName: string => (if Namespace.Length == 0 {
+        Name
+    } else {
+        Namespace + "." + Name
+    })
+
+    internal static func TryCreate(type: NamedTypeSymbol, out plan: SourceTypePlan?, capabilities: EmissionCapabilities? = null) -> bool {
+        plan = null
+        if let machine: SynthesizedAsyncStateMachineTypeSymbol = type.OriginalDefinition {
+            if capabilities?.Allows(EmissionDeclarationKind.AsyncStateMachine) != true || !machine.IsReferenceType || machine.Arity != 0 && !(capabilities?.AllowsGenericClassOwners == true) || machine.BaseType?.SpecialType != SpecialType.System_Object || machine.Interfaces.Any(func(i) => !SourceInterfacePlan.HasSupportedRelationship(i, machine.ContainingAssembly, capabilities)) {
+                return false
+            }
+            plan = SourceTypePlan(type, machine.ContainingNamespace?.ToMetadataName() ?? "", machine.Name)
+            return true
+        }
+        if IsSourceObjectRoot(type) {
+            if capabilities?.Allows(EmissionDeclarationKind.ObjectRoot) != true || !type.IsAbstract || type.Arity != 0 || type.ContainingType is not null || type.DeclaredAccessibility != Accessibility.Public {
+                return false
+            }
+            plan = SourceTypePlan(type, "System", "Object")
+            return true
+        }
+        // Generic classes require an explicit target capability for a source-defined Object base.
+        if type.Arity > 0 && type.IsReferenceType && type.BaseType is { } localRoot && IsSourceObjectRoot(localRoot) && capabilities?.AllowsGenericObjectRootBase != true {
+            return false
+        }
+        if type.TypeKind == TypeKind.Enum {
+            if capabilities?.Allows(EmissionDeclarationKind.Enum) != true || type.EnumUnderlyingType?.SpecialType != SpecialType.System_Int32 || type.ContainingType is not null || type.Arity != 0 || !(capabilities?.AllowsTypeVisibility(type.DeclaredAccessibility) == true) {
+                return false
+            }
+            plan = SourceTypePlan(type, type.ContainingNamespace?.ToMetadataName() ?? "", type.MetadataName)
+            return true
+        }
+        let isStatic = IsStaticContainer(type)
+        if !type.IsStatic && isStatic && capabilities?.AllowsLoweredExtensionCalls != true {
+            return false
+        }
+        let isValue = type.TypeKind == TypeKind.Struct
+        let closedFamily = type.IsSealedHierarchy && type.IsAbstract && !isValue && type.Arity == 0 && type.ContainingType is null && type.BaseType?.SpecialType == SpecialType.System_Object && capabilities?.AllowsClosedClassFamilies == true
+        let kind = (if isValue {
+            EmissionDeclarationKind.ValueType
+        } else {
+            (if isStatic {
+                EmissionDeclarationKind.StaticType
+            } else {
+                EmissionDeclarationKind.RootClass
+            })
+        })
+        if capabilities is not null && (!(capabilities?.Allows(kind) == true) || !(capabilities?.AllowsTypeVisibility(type.DeclaredAccessibility) == true)) {
+            return false
+        }
+        if type.Arity > 0 && (capabilities is not null && !((if isStatic {
+            (capabilities?.AllowsGenericStaticOwners == true)
+        } else {
+            (capabilities?.AllowsGenericClassOwners == true)
+        })) || ((NamedTypeSymbol) type.OriginalDefinition).TypeParameters.Any(func(p) => (p.ConstraintKind & ~(TypeParameterConstraintKind.TypeConstraint | TypeParameterConstraintKind.ReferenceType | TypeParameterConstraintKind.ValueType | TypeParameterConstraintKind.Constructor | TypeParameterConstraintKind.FunctionType)) != 0 || p.ConstraintKind.HasFlag(TypeParameterConstraintKind.FunctionType) && capabilities?.AllowsFunctionTypeConstraints != true || (p.ConstraintKind & (TypeParameterConstraintKind.ReferenceType | TypeParameterConstraintKind.ValueType | TypeParameterConstraintKind.Constructor)) != 0 && capabilities is not null && !(capabilities?.AllowsSpecialTypeConstraints == true) || !p.ConstraintTypes.IsEmpty && (capabilities is not null && !(capabilities?.AllowsNominalTypeBounds == true) || p.ConstraintTypes.Length != 1 || p.ConstraintTypes[0] is not NamedTypeSymbol { Arity: 0, IsStatic: false } bound || !((if bound.TypeKind == TypeKind.Interface {
+            SourceInterfacePlan.HasSupportedRelationship(bound, type.ContainingAssembly, capabilities)
+        } else {
+            TryCreate(bound, out _)
+        }))))) {
+            return false
+        }
+        if isValue && (capabilities?.Allows(EmissionDeclarationKind.ValueType) != true || !type.Interfaces.IsEmpty && capabilities?.Allows(EmissionDeclarationKind.ValueInterfaceImplementation) != true || type.OriginalDefinition is SourceNamedTypeSymbol { IsRefLikeType: true } && capabilities?.AllowsRefLikeType(type) != true) {
+            return false
+        }
+        if type.TypeKind is not (TypeKind.Class or TypeKind.Struct) || type.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal) || GetMetadataOwner(type) is { } parent && (capabilities?.Allows(EmissionDeclarationKind.NestedType) != true || parent.Arity != 0 || isStatic || !isValue && type.Arity != 0 || !TryCreate(parent, out _, capabilities)) || !isStatic && (type.IsAbstract && !closedFamily && !(capabilities?.AllowsClassVirtualSlots == true && !isValue && (type.Arity == 0 || (capabilities?.AllowsAbstractGenericClasses == true)) && type.ContainingType is null) || type.IsSealedHierarchy && !closedFamily || (type.OriginalDefinition is not SourceNamedTypeSymbol sourceType || sourceType.IsRecord && !(capabilities?.Allows((if isValue {
+            EmissionDeclarationKind.PositionalRecordStorage
+        } else {
+            EmissionDeclarationKind.PositionalReferenceRecordStorage
+        })) == true)) || type.BaseType?.SpecialType != ((if isValue {
+            SpecialType.System_ValueType
+        } else {
+            SpecialType.System_Object
+        })) && !(capabilities?.AllowsLocalClassInheritance == true && !isValue && (type.Arity == 0 || ((if SymbolEqualityComparer.Default.Equals(type.BaseType?.ContainingAssembly, type.ContainingAssembly) {
+            (capabilities?.AllowsGenericLocalClassInheritance == true)
+        } else {
+            (capabilities?.AllowsGenericExternalClassInheritance == true)
+        }))) && (type.ContainingType is not { } containingType || containingType.IsSealedHierarchy && SymbolEqualityComparer.Default.Equals(containingType, type.BaseType)) && type.BaseType is { ContainingType: null } baseType && (baseType.Arity == 0 || (capabilities?.AllowsConstructedClassBases == true)) && ((if SymbolEqualityComparer.Default.Equals(baseType.ContainingAssembly, type.ContainingAssembly) {
+            TryCreate(baseType, out _, capabilities)
+        } else {
+            ((capabilities?.AllowsExternalClassInheritance == true) && IsSupportedExternalBase(baseType, (capabilities?.AllowsGenericExternalClassInheritance == true)) || (capabilities?.AllowsExternalFieldlessClassInheritance == true) && IsFieldlessExternalBase(baseType))
+        })))) {
+            return false
+        }
+        // Check relationship identity here. Arguments are mapped by the adapter; recursively
+        // admitting their source owners would loop for shapes such as C<T> : I<C<T>>.
+        if !type.Interfaces.IsEmpty && (type.Arity != 0 && capabilities is not null && !(capabilities?.AllowsConstructedInterfaceImplementations == true) || capabilities is not null && !(capabilities?.Allows(EmissionDeclarationKind.InterfaceImplementation) == true) || type.Interfaces.Any(func(i) => !SourceInterfacePlan.HasSupportedRelationship(i, type.ContainingAssembly, capabilities) || i.Arity != 0 && capabilities is not null && !(capabilities?.AllowsConstructedInterfaceImplementations == true))) {
+            return false
+        }
+        if GetMetadataOwner(type) is not null {
+            plan = SourceTypePlan(type, "", type.MetadataName)
+            return true
+        }
+        let fullName = type.ToFullyQualifiedMetadataName()
+        // MetadataName may already be qualified on synthesized owners. Split the
+        // normalized full name instead of subtracting a potentially qualified name.
+        let separator = fullName.LastIndexOf('.')
+        plan = SourceTypePlan(type, (if separator < 0 {
+            ""
+        } else {
+            fullName[..separator]
+        }), fullName[(separator + 1)..])
+        return true
+    }
+
+    internal static func IsSupportedExternalBase(type: NamedTypeSymbol, allowsGeneric: bool = false) -> bool {
+        let visited = HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default)
+        var current = type
+        while current.SpecialType != SpecialType.System_Object {
+            if !visited.Add(current) || visited.Count > 64 || current.TypeKind != TypeKind.Class || current.IsClosed || current.IsSealedHierarchy || current.IsStatic || current.Arity != 0 && !allowsGeneric || current.ContainingType is not null || current.DeclaredAccessibility != Accessibility.Public || current.BaseType is null {
+                return false
+            }
+            current = current.BaseType!
+        }
+        return true
+    }
+
+    internal static func IsFieldlessExternalBase(type: NamedTypeSymbol) -> bool {
+        let visited = HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default)
+        var current = type
+        while current.SpecialType != SpecialType.System_Object {
+            if !visited.Add(current) || visited.Count > 64 || current.TypeKind != TypeKind.Class || current.IsClosed || current.IsSealedHierarchy || current.IsStatic || current.Arity != 0 || current.ContainingType is not null || current.DeclaredAccessibility != Accessibility.Public || current.BaseType is null || !current.Interfaces.IsEmpty || current.GetMembers().OfType<FieldSymbol>().Any(func(f) => !f.IsStatic) || current.GetMembers().OfType<MethodSymbol>().Any(func(m) => !m.IsStatic && (m.IsVirtual || m.IsAbstract || m.IsOverride)) {
+                return false
+            }
+            current = current.BaseType!
+        }
+        return true
+    }
+
+    internal func Define<TType>(builder: ITypeDefinitionBuilder<TType>) -> TType => builder.DefineType(self)
+}

@@ -1,0 +1,118 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Metadata.*
+
+internal record SourceInterfacePlan(
+    val Symbol: NamedTypeSymbol,
+    val Namespace: string,
+    val Name: string,
+    val Methods: ImmutableArray<SourceInterfaceMethod>,
+    val Properties: ImmutableArray<SourceInterfaceProperty>,
+    val BaseInterfaces: ImmutableArray<NamedTypeSymbol>) {
+    // Identity admission must not recursively inspect members: interface signatures
+    // can refer back to their own definition or to another interface.
+    internal static func HasSupportedIdentity(type: NamedTypeSymbol, capabilities: EmissionCapabilities? = null) -> bool => type.TypeKind == TypeKind.Interface && type.ContainingType is null && type.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal && type.DeclaringSyntaxReferences.Length == 1 && type.DeclaringSyntaxReferences[0].GetSyntax() is InterfaceDeclarationSyntax && ((NamedTypeSymbol) type.OriginalDefinition).TypeParameters.All(func(p) => (p.Variance == VarianceKind.None || capabilities?.AllowsInterfaceVariance == true) && p.ConstraintKind == TypeParameterConstraintKind.None && p.ConstraintTypes.IsEmpty)
+
+    internal static func HasSupportedRelationship(target: NamedTypeSymbol, owner: AssemblySymbol?, capabilities: EmissionCapabilities?) -> bool {
+        if SymbolEqualityComparer.Default.Equals(target.ContainingAssembly, owner) {
+            return HasSupportedIdentity(target, capabilities)
+        }
+        return capabilities?.AllowsExternalInterfaceDeclarations == true && target.TypeKind == TypeKind.Interface && target.ContainingType is null && target.DeclaredAccessibility == Accessibility.Public && ((NamedTypeSymbol) target.OriginalDefinition).TypeParameters.All(func(p) => (p.Variance == VarianceKind.None || capabilities?.AllowsInterfaceVariance == true) && p.ConstraintKind == TypeParameterConstraintKind.None && p.ConstraintTypes.IsEmpty)
+    }
+
+    internal static func TryCreate(type: NamedTypeSymbol, capabilities: EmissionCapabilities, out plan: SourceInterfacePlan?) -> bool {
+        plan = null
+        if type.TypeKind != TypeKind.Interface || type.ContainingType is not null || !capabilities.Allows(EmissionDeclarationKind.Interface) || !capabilities.Allows(EmissionDeclarationKind.InterfaceMethod) || !capabilities.AllowsTypeVisibility(type.DeclaredAccessibility) || !capabilities.AllowsMethodVisibility(Accessibility.Public) || type.Arity > 0 && !capabilities.AllowsGenericInterfaceDeclarations || type.TypeParameters.Any(func(p) => p.Variance != VarianceKind.None && !capabilities.AllowsInterfaceVariance || p.ConstraintKind != TypeParameterConstraintKind.None || !p.ConstraintTypes.IsEmpty) || type.DeclaringSyntaxReferences.Length != 1 || type.DeclaringSyntaxReferences[0].GetSyntax() is not InterfaceDeclarationSyntax syntax || (!capabilities.AllowsCustomAttributes && syntax.AttributeLists.Count != 0) || syntax.Modifiers.Any(func(m) => m.Kind is not (SyntaxKind.PublicKeyword or SyntaxKind.InternalKeyword) && !(m.Kind == SyntaxKind.SealedKeyword && capabilities.AllowsClosedInterfaceFamilies && type.Arity == 0)) {
+            return false
+        }
+        if !type.Interfaces.IsEmpty && (!capabilities.Allows(EmissionDeclarationKind.InterfaceInheritance) || type.Interfaces.Any(func(b) => !HasSupportedRelationship(b, type.ContainingAssembly, capabilities) || b.Arity != 0 && (!capabilities.AllowsConstructedInterfaceInheritance || !CallableSignature.TryType(b, false, out let inherited, capabilities) || !capabilities.Allows(inherited)))) {
+            return false
+        }
+
+        func AllowsModifier(modifier: SyntaxToken) -> bool => modifier.Kind is SyntaxKind.PublicKeyword or SyntaxKind.AbstractKeyword || modifier.Kind == SyntaxKind.StaticKeyword && capabilities.Allows(EmissionDeclarationKind.StaticInterfaceMethod)
+
+        func AllowsStaticBody(modifiers: SyntaxTokenList) -> bool => type.Arity == 0 && capabilities.Allows(EmissionDeclarationKind.StaticInterfaceMethodBody) && modifiers.Any(func(m) => m.Kind == SyntaxKind.StaticKeyword) && modifiers.All(func(m) => m.Kind is SyntaxKind.PublicKeyword or SyntaxKind.StaticKeyword)
+        for member in syntax.Members {
+            if member is MethodDeclarationSyntax helper && (helper.Body is not null || helper.ExpressionBody is not null) && AllowsStaticBody(helper.Modifiers) && helper.ExplicitInterfaceSpecifier is null && (capabilities.AllowsCustomAttributes || helper.AttributeLists.Count == 0) {
+                continue
+            }
+            if member is PropertyDeclarationSyntax factory && factory.Initializer is null && AllowsStaticBody(factory.Modifiers) && factory.ExplicitInterfaceSpecifier is null && (capabilities.AllowsCustomAttributes || factory.AttributeLists.Count == 0) && (factory.ExpressionBody is not null || factory.AccessorList is { } bodies && bodies.Accessors.All(func(a) => a.Kind is SyntaxKind.GetAccessorDeclaration or SyntaxKind.SetAccessorDeclaration && (a.Body is not null || a.ExpressionBody is not null) && a.Modifiers.Count == 0 && (capabilities.AllowsCustomAttributes || a.AttributeLists.Count == 0))) {
+                continue
+            }
+            if member is MethodDeclarationSyntax { Body: null, ExpressionBody: null } method && (capabilities.AllowsCustomAttributes || method.AttributeLists.Count == 0) && method.ExplicitInterfaceSpecifier is null && method.Modifiers.All(AllowsModifier) {
+                continue
+            }
+            if member is PropertyDeclarationSyntax { ExpressionBody: null, Initializer: null, AccessorList: { } accessors } property && (capabilities.AllowsCustomAttributes || property.AttributeLists.Count == 0) && property.ExplicitInterfaceSpecifier is null && property.Modifiers.All(AllowsModifier) && accessors.Accessors.All(func(a) => a.Kind is SyntaxKind.GetAccessorDeclaration or SyntaxKind.SetAccessorDeclaration && a.Body is null && a.ExpressionBody is null && (capabilities.AllowsCustomAttributes || a.AttributeLists.Count == 0) && a.Modifiers.Count == 0) {
+                continue
+            }
+            if member is IndexerDeclarationSyntax { ExpressionBody: null, AccessorList: { } indexAccessors } indexer && capabilities.Allows(EmissionDeclarationKind.InterfaceIndexer) && (capabilities.AllowsCustomAttributes || indexer.AttributeLists.Count == 0) && indexer.ExplicitInterfaceSpecifier is null && indexer.Modifiers.All(func(m) => m.Kind is SyntaxKind.PublicKeyword or SyntaxKind.AbstractKeyword) && indexAccessors.Accessors.All(func(a) => a.Kind is SyntaxKind.GetAccessorDeclaration or SyntaxKind.SetAccessorDeclaration && a.Body is null && a.ExpressionBody is null && (capabilities.AllowsCustomAttributes || a.AttributeLists.Count == 0) && a.Modifiers.Count == 0) {
+                continue
+            }
+            if member is OperatorDeclarationSyntax { Body: null, ExpressionBody: null } op && capabilities.Allows(EmissionDeclarationKind.StaticInterfaceMethod) && (capabilities.AllowsCustomAttributes || op.AttributeLists.Count == 0) && op.Modifiers.All(AllowsModifier) {
+                continue
+            }
+            return false
+        }
+        let methods = ImmutableArray.CreateBuilder<SourceInterfaceMethod>()
+        let properties = ImmutableArray.CreateBuilder<SourceInterfaceProperty>()
+        let seen = HashSet<MethodSymbol>(SymbolEqualityComparer.Default)
+
+        func AddMethod(method: MethodSymbol) -> bool {
+            if !seen.Add(method) {
+                return true
+            }
+            if method.IsStatic && !capabilities.Allows(EmissionDeclarationKind.StaticInterfaceMethod) || method.IsGenericMethod && (!capabilities.AllowsGenericInterfaceMethods || method.IsStatic || method.TypeParameters.Any(func(p) => p.ConstraintKind != TypeParameterConstraintKind.None || !p.ConstraintTypes.IsEmpty)) || !method.IsAbstract && !(method.IsStatic && type.Arity == 0 && capabilities.Allows(EmissionDeclarationKind.StaticInterfaceMethodBody)) || method.MethodKind is not (MethodKind.Ordinary or MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.UserDefinedOperator) || method.DeclaredAccessibility != Accessibility.Public || !CallableSignature.TryType(method.ReturnType, true, out let result, capabilities) {
+                return false
+            }
+            let parameters = ImmutableArray.CreateBuilder<EmissionType>()
+            for parameter in method.Parameters {
+                if parameter.RefKind != RefKind.None && (!capabilities.AllowsManagedReferences || parameter.RefKind is not (RefKind.Ref or RefKind.Out)) || parameter.HasExplicitDefaultValue && (!capabilities.AllowsParameterDefaults || !CallableSignature.SupportsParameterDefault(parameter)) || !CallableSignature.AllowsParameterArray(method, parameter, capabilities) || !CallableSignature.TryType(parameter.Type, false, out let value, capabilities) || !capabilities.Allows(value) {
+                    return false
+                }
+                parameters.Add(value with {
+                    IsByReference = parameter.RefKind != RefKind.None
+                })
+            }
+            if !capabilities.Allows(result) {
+                return false
+            }
+            methods.Add(SourceInterfaceMethod(method, CallableSignature(result, parameters.ToImmutable(), GenericParameterNames: method.TypeParameters.Select(func(p) => p.Name).ToImmutableArray(), IsInstance: !method.IsStatic, DeclaringTypeArity: type.Arity, OutParameters: method.Parameters.Select(func(p, i) => (p, i)).Where(func(x) => x.p.RefKind == RefKind.Out).Select(func(x) => x.i).ToImmutableArray())))
+            return true
+        }
+        for member in type.GetMembers() {
+            if let method: MethodSymbol = member {
+                if !AddMethod(method) {
+                    return false
+                }
+            } else {
+                if member is PropertySymbol property && (!property.IsStatic || capabilities.Allows(EmissionDeclarationKind.StaticInterfaceMethod)) && capabilities.Allows((if property.IsIndexer {
+                    EmissionDeclarationKind.InterfaceIndexer
+                } else {
+                    EmissionDeclarationKind.InterfaceProperty
+                })) && property.DeclaredAccessibility == Accessibility.Public && CallableSignature.TryType(property.Type, false, out let value, capabilities) && capabilities.Allows(value) {
+                    if property.GetMethod is { } get && !AddMethod(get) || property.SetMethod is { } set && !AddMethod(set) {
+                        return false
+                    }
+                    properties.Add(SourceInterfaceProperty(property, value))
+                } else {
+                    return false
+                }
+            }
+        }
+        let fullName = type.ToFullyQualifiedMetadataName()
+        let containingNamespace = type.ContainingNamespace!
+        plan = SourceInterfacePlan(type, (if containingNamespace.IsGlobalNamespace {
+            ""
+        } else {
+            fullName[..^(type.MetadataName.Length + 1)]
+        }), type.MetadataName, methods.ToImmutable(), properties.ToImmutable(), type.Interfaces)
+        return true
+    }
+}
