@@ -24823,3 +24823,13 @@ same-type delegation policy are preserved, including default value-type zeroing.
 The planner no longer depends on the unported Compilation host. This introduces no
 new CLI encoding or native capability. Shared contracts run against both source
 implementations on .NET; portable lowering validation is not native execution.
+
+## Reflection IL builder port and ownership (2026-12-03)
+
+The shared CLI reflection emission adapter now has a Raven implementation with
+builder-owned labels and locals and idempotent remaining-label finalization. This
+corrects host adapter invariants without adding CLI encodings or native backend
+capabilities. Native body writers retain their own label/local representation and
+must enforce their equivalent method ownership. Ten shared runtime contracts run
+on .NET; native execution is not claimed. The MethodGenerator-dependent factory
+remains a C# bootstrap adapter until that consumer is ported.

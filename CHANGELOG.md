@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Port IL-builder contracts and the reflection emission adapter to Raven. Reject labels/locals owned by another builder and make remaining-label finalization idempotent in both compiler sources.
+
 - 2026-12-03: Port field-initialization planning to Raven and pass the target-owned unit symbol explicitly from .NET, portable and neoCLR callers; preserve initializer order, storage/parameter filtering and constructor delegation through shared contracts.
 
 - 2026-12-03: Port the projected delegate reflection adapter to Raven, preserving definition identity, reflection metadata and non-invocable emission wrappers; share constructor/invoke projection contracts with the C# bootstrap.

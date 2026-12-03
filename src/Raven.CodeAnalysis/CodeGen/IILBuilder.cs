@@ -46,3 +46,8 @@ internal interface IILocal
 internal interface ILLabel
 {
 }
+
+internal interface ILabelTrackingILBuilder
+{
+    void MarkAllLabels();
+}

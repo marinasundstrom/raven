@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## IL builder contracts and reflection emission adapter (2026-12-03)
+
+Extracted ReflectionEmitILBuilder from the MethodGenerator-dependent factory and
+ported it with IILBuilder, IILocal, ILLabel and ILabelTrackingILBuilder. The factory
+remains a thin C# bootstrap adapter. Wrappers keep class identity and now use
+primary constructors; labels and locals retain their owning builder explicitly.
+
+New runtime contracts reproduced two C# defects before correction: repeated
+MarkAllLabels threw for already finalized labels, and a foreign label could be
+accepted by matching its numeric slot. Both sources now record finalized labels
+and reject foreign labels/locals before touching the target IL stream. The ten
+shared tests also execute branches, locals, scalar/string/field/constructor/method
+operands and catch/filter/finally bodies; no opcode-sequence assertions were added.
+
+Validation: 32 baseline cases; both compiler frameworks build; 4,411 C# parity
+cases; 73 adjacent runtime/constructor/function/exception cases; all ten contracts
+pass against the isolated Raven builder plus its projected-delegate dependency.
+Two contracts failed on the pre-fix C# implementation; all pass after the correction.
+Formatting/diff checks pass. Modern .NET only, no native execution or RavenDoc.
+Evidence: `/tmp/raven-il-builder-*.log`; replay projects and source/output hashes are
+under `artifacts/compiler-port/il-builder`.
+
+The normalizer, delegate adapter, field planner and IL-builder additions now need
+a batched full-library integration before moving further into emitter consumers.
+This isolated validation does not replace that integration gate.
+
 ## Field initialization planning (2026-12-03)
 
 Ported FieldInitializationPlan and removed its Compilation dependency: .NET,

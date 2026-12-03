@@ -6288,3 +6288,18 @@ Raven record classes are sealed by default; spelling an explicit closed-hierarch
 modifier would change that contract. Shared C# contracts cover equality, normalized
 owners, dictionary use, readonly metadata and copying across both implementations.
 These are CLI encoding helpers, not a native neoCLR metadata policy.
+
+## Reflection IL builder ownership (2026-12-03)
+
+IILBuilder, IILocal, ILLabel and ILabelTrackingILBuilder are maintained in C# and
+Raven, together with ReflectionEmitILBuilder. The C# MethodGenerator factory stays
+as a thin bootstrap adapter while its consumer is unported. The reflection builder
+retains local/label identity rather than assigning value equality to wrappers.
+Each wrapper records its owning builder; using one through another builder fails
+before changing the target IL stream. MarkAllLabels records labels it finalizes,
+so repeated finalization leaves previously marked branch destinations intact.
+
+Shared C# contracts execute generated methods through both implementations and
+cover branches/locals, constant and member operands, catch/filter/finally execution,
+ownership rejection and repeated finalization. They assert behavior rather than
+emitted instruction sequences. Validation is on modern .NET only.

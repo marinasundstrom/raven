@@ -1,0 +1,119 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Collections.Generic.*
+import System.Diagnostics.SymbolStore.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+
+internal class ReflectionEmitILBuilder : IILBuilder, ILabelTrackingILBuilder {
+    private readonly field _inner: ILGenerator
+
+    private readonly field _emitScopes: bool
+
+    private readonly field _definedLabels: List<LabelAdapter> = List<LabelAdapter>()
+
+    private readonly field _markedLabels: HashSet<LabelAdapter> = HashSet<LabelAdapter>()
+
+    init(inner: ILGenerator, methodBase: MethodBase) {
+        _inner = inner
+        let scopesRequested = string.Equals(Environment.GetEnvironmentVariable("RAVEN_EMIT_IL_SCOPES"), "1", StringComparison.Ordinal)
+        let isGenericMethod = methodBase is MethodInfo methodInfo && methodInfo.IsGenericMethodDefinition
+        _emitScopes = scopesRequested && !isGenericMethod
+    }
+
+    func DefineLabel() -> ILLabel {
+        let adapter = LabelAdapter(self, _inner.DefineLabel())
+        _definedLabels.Add(adapter)
+        return adapter
+    }
+
+    func MarkLabel(label: ILLabel) {
+        let adapter = Unwrap(label)
+        _markedLabels.Add(adapter)
+        _inner.MarkLabel(adapter.Label)
+    }
+
+    func DeclareLocal(type: Type, pinned: bool = false) -> IILocal => LocalAdapter(self, _inner.DeclareLocal(type, pinned))
+
+    func Emit(opcode: OpCode) => _inner.Emit(opcode)
+
+    func Emit(opcode: OpCode, label: ILLabel) => _inner.Emit(opcode, Unwrap(label).Label)
+
+    func Emit(opcode: OpCode, local: IILocal) => _inner.Emit(opcode, Unwrap(local))
+
+    func Emit(opcode: OpCode, value: int) => _inner.Emit(opcode, value)
+
+    func Emit(opcode: OpCode, value: long) => _inner.Emit(opcode, value)
+
+    func Emit(opcode: OpCode, value: float) => _inner.Emit(opcode, value)
+
+    func Emit(opcode: OpCode, value: double) => _inner.Emit(opcode, value)
+
+    func Emit(opcode: OpCode, value: string) => _inner.Emit(opcode, value)
+
+    func Emit(opcode: OpCode, fieldInfo: FieldInfo) => _inner.Emit(opcode, fieldInfo)
+
+    func Emit(opcode: OpCode, fieldBuilder: FieldBuilder) => _inner.Emit(opcode, fieldBuilder)
+
+    func Emit(opcode: OpCode, methodInfo: MethodInfo) => _inner.Emit(opcode, ProjectedDelegateConstructorInfo.NormalizeInvoke(methodInfo))
+
+    func Emit(opcode: OpCode, constructorInfo: ConstructorInfo) => _inner.Emit(opcode, constructorInfo)
+
+    func Emit(opcode: OpCode, type: Type) => _inner.Emit(opcode, type)
+
+    func BeginExceptionBlock() {
+        _inner.BeginExceptionBlock()
+    }
+
+    func BeginExceptFilterBlock() => _inner.BeginExceptFilterBlock()
+
+    func BeginCatchBlock(exceptionType: Type?) => _inner.BeginCatchBlock(exceptionType)
+
+    func BeginFinallyBlock() => _inner.BeginFinallyBlock()
+
+    func EndExceptionBlock() => _inner.EndExceptionBlock()
+
+    func MarkSequencePoint(document: ISymbolDocumentWriter, startLine: int, startColumn: int, endLine: int, endColumn: int) => _inner.MarkSequencePoint(document, startLine, startColumn, endLine, endColumn)
+
+    func BeginScope() {
+        if _emitScopes {
+            _inner.BeginScope()
+        }
+    }
+
+    func EndScope() {
+        if _emitScopes {
+            _inner.EndScope()
+        }
+    }
+
+    func MarkAllLabels() {
+        for label in _definedLabels {
+            if !_markedLabels.Add(label) {
+                continue
+            }
+            _inner.MarkLabel(label.Label)
+        }
+    }
+
+    private func Unwrap(label: ILLabel) -> LabelAdapter {
+        if label is LabelAdapter adapter && ReferenceEquals(adapter.Owner, self) {
+            return adapter
+        }
+        throw InvalidOperationException("Label was not created by this IL builder.")
+    }
+
+    private func Unwrap(local: IILocal) -> LocalBuilder {
+        if local is LocalAdapter adapter && ReferenceEquals(adapter.Owner, self) {
+            return adapter.Builder
+        }
+        throw InvalidOperationException("Local was not created by this IL builder.")
+    }
+
+    private class LabelAdapter(val Owner: ReflectionEmitILBuilder, val Label: Label) : ILLabel { }
+
+    private class LocalAdapter(val Owner: ReflectionEmitILBuilder, val Builder: LocalBuilder) : IILocal {
+        func SetLocalSymInfo(name: string) => Builder.SetLocalSymInfo(name)
+    }
+}

@@ -1,0 +1,67 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.Diagnostics.SymbolStore.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+
+internal interface IILBuilder {
+    func DefineLabel() -> ILLabel
+
+    func MarkLabel(label: ILLabel)
+
+    func DeclareLocal(type: Type, pinned: bool = false) -> IILocal
+
+    func Emit(opcode: OpCode)
+
+    func Emit(opcode: OpCode, label: ILLabel)
+
+    func Emit(opcode: OpCode, local: IILocal)
+
+    func Emit(opcode: OpCode, value: int)
+
+    func Emit(opcode: OpCode, value: long)
+
+    func Emit(opcode: OpCode, value: float)
+
+    func Emit(opcode: OpCode, value: double)
+
+    func Emit(opcode: OpCode, value: string)
+
+    func Emit(opcode: OpCode, fieldInfo: FieldInfo)
+
+    func Emit(opcode: OpCode, fieldBuilder: FieldBuilder)
+
+    func Emit(opcode: OpCode, methodInfo: MethodInfo)
+
+    func Emit(opcode: OpCode, constructorInfo: ConstructorInfo)
+
+    func Emit(opcode: OpCode, type: Type)
+
+    func MarkSequencePoint(document: ISymbolDocumentWriter, startLine: int, startColumn: int, endLine: int, endColumn: int)
+
+    func BeginScope()
+
+    func EndScope()
+
+    func BeginExceptionBlock()
+
+    func BeginExceptFilterBlock()
+
+    func BeginCatchBlock(exceptionType: Type?)
+
+    func BeginFinallyBlock()
+
+    func EndExceptionBlock()
+}
+
+internal interface IILocal {
+    func SetLocalSymInfo(name: string)
+}
+
+internal interface ILLabel {
+}
+
+internal interface ILabelTrackingILBuilder {
+    func MarkAllLabels()
+}
