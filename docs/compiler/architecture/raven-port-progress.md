@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Complete union declaration discovery (2026-12-03)
+
+Ported SourceUnionDeclarationPlan and SourceUnionTypeDeclaration as records.
+Discovery retains the entire owned graph before target admission: uncalled methods
+and accessors, deduplicated methods/cases, nested ordinary types and immutable
+member snapshots. Generic case companions precede their cases; parenthesized
+alternatives do not invent companions. Metadata ownership remains distinct from
+semantic carrier ownership. A nullable accessor uses an early-return capture in
+both sources, preserving Raven's explicit nullability rules without suppression.
+
+The current baseline passes all nine shared contracts and five existing
+SourceUnionDeclarationPlan tests. Production validation passes both C# framework
+builds (.NET 10/.NET 11), all 4,519 C# parity cases and 42 focused/adjacent .NET 11
+tests. All nine shared contracts pass against the actual Raven source compiled in
+isolation. Compiler DLL hashes match the production and parity test copies;
+whitespace formatting and diff checks pass. No grammar, highlighting, Runtime
+Contract configuration, native execution or RavenDoc changes are involved.
+Evidence: `artifacts/compiler-port/union-declaration-plan` and
+`/tmp/raven-union-plan-production-*.log`. Full Raven library integration remains
+pending for this batch; these component results do not establish self-hosting.
+
+
 ## Portable admission and source plans (2026-12-03)
 
 Ported EmissionCapabilities, EmissionDeclarationKind, CallableSignature,

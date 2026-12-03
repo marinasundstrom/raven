@@ -51,7 +51,10 @@ internal sealed record SourceUnionDeclarationPlan(
             }
             void AddMethod(MethodSymbol? method)
             {
-                if (method is not null && seenMethods.Add(method)) methods.Add(method);
+                if (method is not { } present)
+                    return;
+                if (seenMethods.Add(present))
+                    methods.Add(present);
             }
         }
     }

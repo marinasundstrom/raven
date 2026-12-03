@@ -1,0 +1,79 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+// Discover the entire bound graph, including uncalled synthesized members.
+internal record SourceUnionDeclarationPlan(
+    val Union: SourceUnionSymbol,
+    val Types: ImmutableArray<SourceUnionTypeDeclaration>) {
+    internal static func Create(@union: SourceUnionSymbol) -> SourceUnionDeclarationPlan {
+        let types = ImmutableArray.CreateBuilder<SourceUnionTypeDeclaration>()
+        let seen = HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default)
+        Add(@union)
+        // Parenthesized unions do not invent non-generic companions.
+        if !@union.DeclaredCaseTypes.IsEmpty {
+            let caseOwner = @union.GetMetadataCaseContainer()
+            if !SymbolEqualityComparer.Default.Equals(caseOwner, @union) {
+                Add(caseOwner)
+            }
+        }
+        for @case in @union.DeclaredCaseTypes {
+            Add(@case)
+        }
+        return SourceUnionDeclarationPlan(@union, types.ToImmutable())
+
+        func Add(type: NamedTypeSymbol) -> unit {
+            if !seen.Add(type) {
+                return
+            }
+            let methods = ImmutableArray.CreateBuilder<MethodSymbol>()
+            let seenMethods = HashSet<MethodSymbol>(SymbolEqualityComparer.Default)
+            let members = type.GetMembers()
+                .Where(func(m) => SymbolEqualityComparer.Default.Equals(m.ContainingType, type))
+                .ToImmutableArray()
+            for member in members {
+                if let method: MethodSymbol = member {
+                    AddMethod(method)
+                }
+                if let property: PropertySymbol = member {
+                    AddMethod(property.GetMethod)
+                    AddMethod(property.SetMethod)
+                }
+            }
+            let owner = if let caseType: SourceUnionCaseTypeSymbol = type {
+                caseType.MetadataContainingType
+            } else {
+                type.ContainingType
+            }
+            types.Add(SourceUnionTypeDeclaration(type, owner, members, methods.ToImmutable()))
+            for nested in members.OfType<NamedTypeSymbol>() {
+                // Cases follow their physical companion, not their semantic carrier.
+                if nested is not UnionCaseTypeSymbol {
+                    Add(nested)
+                }
+            }
+
+            func AddMethod(method: MethodSymbol?) -> unit {
+                let present: MethodSymbol = method else {
+                    return
+                }
+                if seenMethods.Add(present) {
+                    methods.Add(present)
+                }
+            }
+        }
+    }
+}
+
+internal record SourceUnionTypeDeclaration(
+    val Symbol: NamedTypeSymbol,
+    val MetadataOwner: NamedTypeSymbol?,
+    val Members: ImmutableArray<Symbol>,
+    val Methods: ImmutableArray<MethodSymbol>) {
+    internal val Fields: IEnumerable<FieldSymbol> => Members.OfType<FieldSymbol>()
+
+    internal val Properties: IEnumerable<PropertySymbol> => Members.OfType<PropertySymbol>()
+}

@@ -1,5 +1,20 @@
 # Runtime Contracts
 
+## Union declaration discovery port (2026-12-03)
+
+SourceUnionDeclarationPlan and SourceUnionTypeDeclaration now have matching Raven
+record implementations. Discovery enumerates the complete owned declaration graph
+before target admission: uncalled methods and property accessors remain present,
+accessors are deduplicated, foreign-owned members are excluded, and nested ordinary
+types are visited. Generated cases follow their physical companion; parenthesized
+alternatives do not invent a companion. Plans retain immutable member snapshots.
+
+This discovery step is not reachability analysis or target capability admission.
+It preserves shared union semantics while leaving runtime representation and
+physical emission with the existing target adapters. There is no new runtime
+configuration, metadata format or native execution claim.
+
+
 ## Portable admission port (2026-12-03)
 
 EmissionCapabilities, callable signatures, source type/interface plans and their
