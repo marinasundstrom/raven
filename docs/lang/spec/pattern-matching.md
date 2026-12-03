@@ -211,7 +211,9 @@ let [first, second] pair = values else {
 
 The `else` branch must leave the current control-flow region with `return`,
 `throw`, `break`, or `continue`. This guarantees that the pattern bindings are
-initialized in the surrounding scope after the declaration.
+initialized in the surrounding scope after the declaration. The captures are not
+in scope in the `else` branch: matching failed there. Names in that branch resolve
+against the existing enclosing scope, including fields with the same name.
 
 ## Exhaustiveness and closed types
 

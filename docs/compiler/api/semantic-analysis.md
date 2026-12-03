@@ -702,6 +702,22 @@ The correction is shared by both target configurations;
 modern .NET runtime tests establish execution only for that target. No syntax or
 public semantic-query API is added.
 
+### Guard captures and cached value queries
+
+A guarded declaration introduces its pattern locals after the failure branch.
+Binding the failed-match branch restores the enclosing lookup state; it must not
+expose the uninitialized captures. Existing fields remain available there.
+Diagnostics-first and cold symbol queries preserve this distinction regardless
+of which branch is queried first.
+
+For value identifiers, `GetSymbolInfo` reuses cached local/parameter symbol
+mappings or valid bound values before contextual method-group discovery. This
+avoids repeating imported method lookup for guard captures. The optimization
+retains canonical declaration identity and adds no public cache API. This is
+shared target-independent binding behavior; target-configured tests do not imply
+native neoCLR execution. The binder and semantic model are not yet translated
+into Raven, so the port uses this corrected C# implementation.
+
 ### Symbol result value contract
 
 `SymbolInfo` is a readonly record struct. Typed equality, object equality and the

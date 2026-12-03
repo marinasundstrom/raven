@@ -3866,7 +3866,17 @@ partial class BlockBinder
 
     private BoundStatement BindLetElseStatement(PatternDeclarationAssignmentStatementSyntax syntax)
     {
+        var shadows = new Dictionary<string, (LocalSymbol Symbol, int Depth)?>(StringComparer.Ordinal);
+        CapturePatternLocalShadows(syntax.Left, shadows);
         var condition = BindPatternStatementCondition(syntax.BindingKeyword, syntax.Left, syntax.Right);
+        // A failed match does not establish its captures in the failure branch.
+        foreach (var (name, shadowed) in shadows)
+        {
+            if (shadowed is { } existing)
+                _locals[name] = existing;
+            else
+                _locals.Remove(name);
+        }
         var elseStatement = syntax.ElseClause!.Statement;
         var elseBound = BindStatement(elseStatement);
 

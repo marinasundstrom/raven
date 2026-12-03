@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Guard scope and semantic-query stabilization (2026-12-03)
+
+Promoted the reduced guard correction after the full code-generation integration.
+Failed-match branches no longer see their own uninitialized captures; enclosing
+field lookup remains available. Repeated local/parameter symbol queries use cached
+canonical symbols before contextual import/method-group discovery. The binder and
+semantic model remain C# foundations shared by the port, so there is no duplicate
+Raven implementation to change yet.
+
+Production validation: both C# compiler frameworks build; the rebuilt .NET 11 test
+assembly passes 207 cases (20 new contracts plus 187 adjacent semantic-model,
+guard and analyzer cases). All 20 new contracts fail against the original seed.
+Tests explicitly exercise .NET and neoCLR binding configurations; native execution
+is not claimed. Source and copied test compiler DLL hashes match. Whitespace and
+diff checks pass; no RavenDoc generation. Evidence: `/tmp/raven-guard-fix-*.log`
+and `artifacts/compiler-port/analyzer-query-investigation`.
+
+The completed 4,475-case full Raven integration immediately below predates this
+correction. It is not evidence that the full Raven library has been rebuilt with
+the updated seed; that remains part of the next batch integration.
+
 ## Code-generation foundation integration (2026-12-03)
 
 The full Raven library at compiler-source commit `9a04def4e` builds successfully

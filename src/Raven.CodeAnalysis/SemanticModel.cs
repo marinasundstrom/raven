@@ -4265,7 +4265,25 @@ public partial class SemanticModel
         if (!IsValueIdentifierLookupContext(identifier))
             return false;
 
-        if (TryLookupVisibleValueSymbol(identifier) is not { } visibleSymbol)
+        if (TryGetSymbolMapping(identifier, out var cachedSymbolInfo) &&
+            cachedSymbolInfo.Symbol is LocalSymbol or ParameterSymbol)
+        {
+            info = cachedSymbolInfo;
+            Compilation.PerformanceInstrumentation.SemanticQuery.RecordSymbolInfoCacheHit();
+            return true;
+        }
+
+        Symbol? visibleSymbol = null;
+        if (TryGetCachedBoundNode(identifier) is BoundExpression cachedValue &&
+            !IsLikelyStaleFunctionBodyNode(cachedValue) &&
+            cachedValue.GetSymbolInfo() is { Symbol: LocalSymbol or ParameterSymbol } cachedInfo)
+        {
+            visibleSymbol = cachedInfo.Symbol;
+            Compilation.PerformanceInstrumentation.SemanticQuery.RecordSymbolInfoBoundCacheHit();
+        }
+
+        visibleSymbol ??= TryLookupVisibleValueSymbol(identifier);
+        if (visibleSymbol is null)
             return false;
 
         info = new SymbolInfo(visibleSymbol);

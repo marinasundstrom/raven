@@ -1,5 +1,28 @@
 # Syntactic and semantic stabilization
 
+## Guard capture scope and semantic-query reuse (2026-12-03)
+
+Full-library analyzer profiling led to a reduced `let count: int = value else`
+case. Its successful continuation was repeatedly rediscovered through contextual
+method-group/import lookup, while the failed-match branch incorrectly saw the
+uninitialized capture. The binder now restores the enclosing local lookup state
+before binding that branch, then registers captures for the continuation.
+`GetSymbolInfo` reuses existing local/parameter mappings and valid bound values
+before contextual method-group discovery, preserving canonical symbol identity.
+
+Twenty focused cases cover diagnostics-first/cold queries, both query orders,
+existing fields with the same name, and .NET/neoCLR target selections. All twenty
+fail on the unchanged seed and pass on the isolated correction; 187 adjacent
+semantic/query/guard/analyzer cases also pass. The guard microprobe improved from
+hundreds of milliseconds to about 0.5–1.2ms per 100 repeated queries under concurrent
+build load. This is not a measured whole-build improvement. Production validation builds both compiler frameworks and passes all 207 focused
+and adjacent cases against the rebuilt .NET 11 test assembly.
+
+Binder and SemanticModel are not yet translated, so the Raven port consumes the
+corrected C# foundation. No new syntax, grammar production, TextMate scope or public
+cache API is introduced; language services continue using ordinary semantic APIs.
+Target-configured binding tests do not establish native neoCLR execution.
+
 ## Pinned locals and event signatures during unit projection (2026-11-14)
 
 Porting RuntimeUnitProjection exposed a shared CLI metadata bug: Cecil pinned
