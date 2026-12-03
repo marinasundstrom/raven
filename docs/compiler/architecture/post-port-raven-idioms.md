@@ -51,6 +51,23 @@ C# and Raven implementations aligned while both are maintained.
   C# and the preserved Raven library (the existing 13-case baseline passed in
   each); no production lookup optimization has landed yet.
 
+- `PEModuleSymbol.ResolveMetadataMember` / `ResolveTypeFromAssembly`: a 15-second
+  sampled-thread-time profile of the 2026-12-03 `373bb8ed5` host while binding the
+  full port attributes about 55% of that interval inclusively to metadata-member
+  resolution, with about 37% at reflection assembly-qualified type-name loading.
+  The source-namespace named lookup above accounts for about 1% in this interval.
+  Positive type results are cached; misses still reach `Assembly.GetType`.
+  Investigate repeated misses and forwarded-type resolution before introducing
+  negative caching. A missing result must not hide a later dynamic type,
+  recoverable metadata load, provider update, or newly resolvable forwarder.
+  The existing metadata type index can contain only the loadable subset after
+  `ReflectionTypeLoadException`, so absence there is not authoritative. Preserve
+  module order/replacement, type identity and namespace fallback in both sources.
+  Evidence: `binder-fixed-binding.nettrace`, its Speedscope conversion, and
+  `binder-fixed-binding-costs.txt` under the reconciliation artifact directory.
+  Percentages overlap for inclusive frames and describe this sampled interval,
+  not whole-build CPU shares or a measured speedup. No cache change has landed.
+
 - `RuntimeUnitProjection.Apply`: profile repeated unit-literal validation and
   target-name/module lookups in Map before introducing local memoization. Any reuse
   stays within one projection call and must account for the mutable Cecil graph,
