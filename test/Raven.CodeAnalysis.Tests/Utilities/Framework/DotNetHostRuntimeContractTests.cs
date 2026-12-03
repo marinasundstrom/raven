@@ -60,6 +60,7 @@ public sealed class DotNetHostRuntimeContractTests
         Assert.Same(typeof(string), host.ResolveRuntimeType(metadataType));
         Assert.NotSame(typeof(string), metadataType);
     }
+
     [Fact]
     public void EmitCoreResolutionAndMetadataHostAdapterPreserveRuntimeOwnership()
     {
@@ -79,12 +80,9 @@ public sealed class DotNetHostRuntimeContractTests
     [Fact]
     public void ImportedNamedTypeResolvesThroughItsOwningAssembly()
     {
-        var paths = TargetFrameworkResolver.GetReferenceAssemblies(TargetFrameworkResolver.ResolveVersion("net11.0"));
-        var compilation = Compilation.Create("HostSymbolContract", syntaxTrees: [],
-            references: paths.Select(path => MetadataReference.CreateFromFile(path)).ToArray(),
-            options: CompilationOptions.DotNet);
+        var loader = Symbols.ReflectionLoaderContractTests.CreateLoader();
         var symbol = Assert.IsAssignableFrom<Raven.CodeAnalysis.Symbols.PENamedTypeSymbol>(
-            compilation.GetSpecialType(SpecialType.System_String));
+            loader.ResolveType(typeof(string)));
         var host = new DotNetHostRuntime();
         Assert.Same(typeof(string), host.ResolveRuntimeType(symbol));
     }

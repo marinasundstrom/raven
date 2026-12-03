@@ -18,6 +18,25 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 ## Main reconciliation (2026-12-02; validation in progress)
 
+The full Raven library built successfully with the diagnostic-reuse driver from
+`11a581472` in 41m56s (3,138 warnings, zero errors). Its SHA-256 is
+`c39c285e261dfc7cef316b410a97845ec8199d9826afc8e107347f121725f3f6`.
+The parity harness needed explicit seed reference-pack discovery and imported-type
+fixture setup independent of the unported Compilation API. These are test setup
+boundaries: the host-runtime, metadata and symbol implementations under test remain
+owned by the selected C# or Raven assembly. C# passes 4,359 cases. Raven executes
+4,423 cases, with 4,414 passing and nine failing; the counts differ because Raven
+also runs ownership checks. Reconciliation is not accepted yet.
+
+The nine Raven failures cover module replacement/merged namespace flags (three),
+structural intersection display (two), union-case readonly state (one), and return
+collection (three). The flag getters throw for reaching the end of a non-void member;
+structural display returns empty/null text; return collection yields null. Several
+failed getters contain lambdas in expression bodies, which is an investigation
+lead rather than a proven common cause. Preserve these shared assertions while
+reducing and fixing the compiler/port defects. Native neoCLR execution is not
+claimed by structural-symbol tests on the .NET host.
+
 The two pre-existing framework-scope assertions were rechecked with the test
 assembly at the expected repository-relative output depth. Both then failed on
 private-runtime scope expectations, rather than a missing file. The current
