@@ -1,0 +1,40 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+// Preserve canonical field order and the original bound initializer expressions.
+internal static class FieldInitializationPlan {
+    internal static func RunsBeforeBaseConstructor(method: MethodSymbol) -> bool =>
+        !method.IsStatic && method.MethodKind == MethodKind.Constructor &&
+        method.ContainingType is { IsReferenceType: true }
+
+    internal static func Create(method: MethodSymbol, unitType: TypeSymbol) -> IEnumerable<BoundAssignmentStatement> {
+        if method is SourceMethodSymbol { DelegatesToSameTypeConstructor: true } source &&
+            source.ConstructorInitializer!.Constructor.OriginalDefinition?.UnderlyingSymbol is not SynthesizedDefaultValueTypeConstructorSymbol {
+            return
+        }
+
+        let owner = method.ContainingType!
+        for @field in owner.GetMembers().OfType<SourceFieldSymbol>() {
+            if @field.IsStatic != method.IsStatic {
+                continue
+            }
+            let initializer: BoundExpression = @field.Initializer else {
+                continue
+            }
+            if initializer is BoundParameterAccess parameter &&
+                method.Parameters.All(func(p) => !SymbolEqualityComparer.Default.Equals(p, parameter.Parameter)) {
+                continue
+            }
+            yield BoundAssignmentStatement(BoundFieldAssignmentExpression(
+                if method.IsStatic {
+                    null
+                } else {
+                    BoundSelfExpression(owner)
+                },
+                @field, initializer, unitType))
+        }
+    }
+}

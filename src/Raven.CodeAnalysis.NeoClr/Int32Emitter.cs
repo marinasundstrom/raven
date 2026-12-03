@@ -1891,7 +1891,7 @@ internal static class Int32Emitter
                 if (!CallableSignature.TryCreate(method, out var signature, bodyCapabilities))
                     throw Unsupported("type initializer signature");
                 var syntax = method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() ?? throw Unsupported("type initializer declaration");
-                var statements = FieldInitializationPlan.Create(compilation, method).Cast<BoundStatement>().ToList();
+                var statements = FieldInitializationPlan.Create(method, compilation.GetSpecialType(SpecialType.System_Unit)).Cast<BoundStatement>().ToList();
                 if (syntax is ConstructorDeclarationSyntax constructor)
                 {
                     var bodySyntax = (SyntaxNode?)constructor.Body ?? constructor.ExpressionBody;

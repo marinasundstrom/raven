@@ -16,6 +16,35 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Field initialization planning (2026-12-03)
+
+Ported FieldInitializationPlan and removed its Compilation dependency: .NET,
+portable and neoCLR callers supply their compilation-owned unit symbol explicitly.
+Both sources capture the containing type and each bound initializer once, preserving
+lazy enumeration, canonical field order, static/instance selection, parameter
+ownership and same-type delegation/default-value-constructor rules. The unit
+symbol is resolved once at the caller rather than once per yielded assignment;
+no measured performance improvement is claimed. Raven uses bare return to end the
+iterator and explicit non-null owner capture under its stricter nullable rules.
+
+Validation: 35 baseline cases; both C# frameworks and Raven.CodeAnalysis.NeoClr
+build; 4,401 C# parity cases; 59 constructor/runtime/portable adjacent cases;
+eleven shared contracts pass against the isolated Raven planner. Tests cover order,
+initializer and unit-symbol identity, class-before-base policy, primary-parameter
+filtering, self delegation, default value construction and late initializer changes.
+Whitespace/diff checks pass. No native neoCLR execution or RavenDoc generation.
+
+Isolated tests use a scratch copy of the validated collection-slice Raven library
+with an added friend-assembly attribute for the C# contract harness. Production
+visibility is unchanged; reference hashes and the test-only Cecil patcher are
+recorded under artifacts/compiler-port/field-plan and isolated-access. The standard
+parity projects also include these contracts for the next full-library run. The
+normalizer, delegate adapter and planner still await that batched integration.
+Evidence: `/tmp/raven-field-plan-*.log`. The native project uses the existing
+NeoCLR.Metadata.Experimental project explicitly, without changing its sources.
+Next: IL-builder contracts and reflection emission adapters, before MethodGenerator
+and the larger constructor/body drivers.
+
 ## Projected delegate reflection adapters (2026-12-03)
 
 Ported ProjectedDelegateConstructorInfo and its private invoke/declaring-type/

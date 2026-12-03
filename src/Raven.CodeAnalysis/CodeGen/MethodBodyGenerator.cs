@@ -2239,7 +2239,7 @@ internal partial class MethodBodyGenerator
 
     private void EmitFieldInitializers(bool isStatic)
     {
-        var initializers = new BoundBlockStatement(FieldInitializationPlan.Create(Compilation, MethodSymbol).ToArray());
+        var initializers = new BoundBlockStatement(FieldInitializationPlan.Create(MethodSymbol, Compilation.GetSpecialType(SpecialType.System_Unit)).ToArray());
         var lowered = Lowerer.LowerBlock(MethodSymbol, initializers);
         new StatementGenerator(baseGenerator, lowered).Emit();
     }

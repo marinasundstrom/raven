@@ -24812,3 +24812,14 @@ This preserves existing CLI definition-identity recovery for builder element sha
 it introduces no native function encoding or native pointer-generic support. Native
 function/member metadata lookup replaces this host reflection workaround. Shared
 reflection contracts execute on .NET only and do not establish native execution.
+
+## Field initialization planner source parity (2026-12-03)
+
+The shared FieldInitializationPlan now has a Raven translation. .NET, portable and
+neoCLR constructor callers pass their own compilation's unit symbol to the plan;
+target-specific identity selection remains with Compilation. Canonical field order,
+static/instance filtering, initializer identity, primary-parameter ownership and
+same-type delegation policy are preserved, including default value-type zeroing.
+The planner no longer depends on the unported Compilation host. This introduces no
+new CLI encoding or native capability. Shared contracts run against both source
+implementations on .NET; portable lowering validation is not native execution.

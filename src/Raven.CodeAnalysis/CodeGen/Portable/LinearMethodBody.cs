@@ -155,7 +155,7 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
         BoundBlockStatement? beforeBaseInitialization = null;
         if (body is not null && source.MethodKind == MethodKind.Constructor)
         {
-            var initializers = FieldInitializationPlan.Create(model.Compilation, source);
+            var initializers = FieldInitializationPlan.Create(source, model.Compilation.GetSpecialType(SpecialType.System_Unit));
             // A synthesized struct default constructor zero-initializes storage. Keep this
             // semantic initialization in the shared body plan, before declared initializers.
             if (bodySyntax is StructDeclarationSyntax || bodySyntax is RecordDeclarationSyntax && source.Parameters.IsEmpty)

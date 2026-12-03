@@ -10,20 +10,21 @@ internal static class FieldInitializationPlan
         !method.IsStatic && method.MethodKind == MethodKind.Constructor &&
         method.ContainingType is { IsReferenceType: true };
 
-    internal static IEnumerable<BoundAssignmentStatement> Create(Compilation compilation, MethodSymbol method)
+    internal static IEnumerable<BoundAssignmentStatement> Create(MethodSymbol method, TypeSymbol unitType)
     {
         if (method is SourceMethodSymbol { DelegatesToSameTypeConstructor: true } source &&
             source.ConstructorInitializer!.Constructor.OriginalDefinition?.UnderlyingSymbol is not SynthesizedDefaultValueTypeConstructorSymbol)
             yield break;
 
-        foreach (var field in method.ContainingType!.GetMembers().OfType<SourceFieldSymbol>())
+        var owner = method.ContainingType!;
+        foreach (var field in owner.GetMembers().OfType<SourceFieldSymbol>())
         {
-            if (field.IsStatic != method.IsStatic || field.Initializer is null) continue;
-            if (field.Initializer is BoundParameterAccess parameter &&
+            if (field.IsStatic != method.IsStatic || field.Initializer is not { } initializer) continue;
+            if (initializer is BoundParameterAccess parameter &&
                 method.Parameters.All(p => !SymbolEqualityComparer.Default.Equals(p, parameter.Parameter))) continue;
             yield return new BoundAssignmentStatement(new BoundFieldAssignmentExpression(
-                method.IsStatic ? null : new BoundSelfExpression(method.ContainingType), field,
-                field.Initializer, compilation.GetSpecialType(SpecialType.System_Unit)));
+                method.IsStatic ? null : new BoundSelfExpression(owner), field,
+                initializer, unitType));
         }
     }
 }

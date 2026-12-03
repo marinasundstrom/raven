@@ -416,8 +416,11 @@ class fields and stored-property initializers run before the base constructor;
 lifecycle blocks remain after it. Same-type delegation skips repeated initializers,
 and implicit struct zeroing remains before declared initializers. This fixes base
 constructor virtual dispatch observing uninitialized derived fields. The emitter
-and portable driver are still C# bootstrap components; there is no separate Raven
-implementation to update yet. Host runtime tests and portable-plan admission are
+and portable driver are still C# bootstrap components. The shared planner is now
+maintained in C# and Raven (2026-12-03); its callers supply their compilation-owned
+unit symbol explicitly. Planning preserves source field order, initializer identity,
+static/instance filtering and constructor-parameter ownership without depending on
+Compilation. Host runtime tests and portable-plan admission are
 validation of these layers, not evidence of native neoCLR execution.
 
 ## Entry-point services (2026-11-14)
