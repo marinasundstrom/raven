@@ -137,7 +137,10 @@ import System.AttributeTargets.Delegate
 ```
 
 Explicit enum-member imports are deliberate and use the same precedence as other
-specific imports. Qualified and target-typed enum access remain supported.
+specific imports. A local variable or parameter with the same name shadows an
+imported enum member, even when the expected type is that enum. Target typing
+must not replace the lexical value with the enum constant. Use a qualified member
+or `.Member` target-typed access to select the enum constant explicitly.
 
 An enum member may optionally declare an explicit value using `=` followed by a
 constant expression that is convertible to the enum’s underlying type:

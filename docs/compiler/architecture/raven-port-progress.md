@@ -18,6 +18,23 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 ## Main reconciliation (2026-12-02; validation in progress)
 
+Identifier binding now preserves local/parameter precedence over imported enum
+constants before asking for the expected enum type. A reduced emitted example
+returned the enum constant instead of both the local and parameter value; symbol
+lookup reported the lexical symbol while operations exposed a field reference.
+All ten initial regression cases failed on the old compiler. The final twelve
+cases cover query/diagnostic ordering and operations on .NET and the explicit
+neoCLR CLI core profile, plus emitted values with wildcard and specific imports
+on .NET. All 89 focused/adjacent cases and 4,359 C# parity cases pass; net10.0 and
+net11.0 compiler builds and exact-file whitespace formatting pass. The original
+29-case enum baseline passed before the fix. Target core fixture configuration was
+corrected before establishing the ten failing regressions. No native execution,
+new syntax, grammar change or RavenDoc generation is claimed. Specs, compiler API
+contracts and bridge notes record shared lexical precedence. BlockBinder is not
+yet ported; its Raven translation must preserve this fix rather than the old enum
+reselection. The ongoing indexed full-library run predates this isolated host fix
+and has not been restarted. Evidence: /tmp/raven-enum-shadowing-*.log.
+
 Generic-owner extraction preparation now covers parameter-name-independent slot
 value equality and hashing, owner kind/ordinal/identity distinctions, original
 parameter normalization, wrapped type/method owners and dictionary key use. All

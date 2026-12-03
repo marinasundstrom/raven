@@ -693,3 +693,12 @@ bind declarations or populate declared-symbol state. Concurrent callers see only
 the complete index; new snapshots build their own index. Missing names do not add
 cache entries or trigger another syntax-tree walk. This remains an internal detail
 of semantic queries, not a public cache API or target-specific policy.
+
+
+### Lexical values and imported enum constants
+
+Expected enum types do not override a resolved local or parameter with a same-named
+imported enum field. GetSymbolInfo, local/parameter reference operations and emitted
+value access must agree, whether diagnostics bind the body before or after a query.
+This precedence belongs to shared identifier binding; explicit enum member access
+and enum disambiguation among imported members retain their existing behavior.

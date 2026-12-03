@@ -24743,3 +24743,15 @@ owned by the existing scoped portable cleanup pass; no terminal-fault unwinding
 or new native cursor guarantee is implied. Validation covers 22 .NET loop-cleanup
 cases and 84 adjacent .NET runtime/contract cases; native execution was not rerun.
 The future Raven emitter port must preserve this correction and the policy boundary.
+
+
+## Lexical shadowing of imported enum members (2026-12-03)
+
+Locals and parameters shadow same-named imported enum constants even when an enum
+is the expected type. BlockBinder owns this shared lexical rule before target
+representation or emission; the CLI bridge does not replace a lexical value with
+an enum field. Explicit qualified and target-typed member access remain available.
+The regression checks symbol/operation agreement under .NET and neoCLR CLI core
+profiles, and observable emitted values on .NET. It does not execute native neoCLR.
+There is no new bridge encoding, loss or restriction; a native backend consumes
+the correctly bound local/parameter access without a replacement metadata feature.

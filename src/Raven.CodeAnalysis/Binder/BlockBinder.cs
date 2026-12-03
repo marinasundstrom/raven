@@ -9127,10 +9127,7 @@ partial class BlockBinder : Binder
             symbol = upgradedLocal;
         }
 
-        if (TryGetTargetTypedEnumField(name, syntax, out var targetTypedEnumField))
-            symbol = targetTypedEnumField;
-
-        // Locals/parameters must win over implicit instance members.
+        // Locals/parameters must win over imported enum constants and implicit instance members.
         // Otherwise record ctor parameters like `Left`/`Right` get captured by `self.Left`/`self.Right`
         // and we emit `base(this.Left, this.Right)` instead of `base(Left, Right)`.
         if (symbol is LocalSymbol localEarly)
@@ -9154,6 +9151,9 @@ partial class BlockBinder : Binder
             var p = new BoundParameterAccess(paramEarly);
             return applyFlowNarrowing ? ApplyIsNotNullNarrowing(p, paramEarly) : p;
         }
+
+        if (TryGetTargetTypedEnumField(name, syntax, out var targetTypedEnumField))
+            symbol = targetTypedEnumField;
 
         if (TryBindImplicitInstanceMember(name, syntax, allowEventAccess, out var memberExpr))
             return memberExpr;
