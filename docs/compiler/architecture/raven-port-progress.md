@@ -18,6 +18,17 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 ## Main reconciliation (2026-12-02; validation in progress)
 
+AssemblyReferenceNormalizer port preparation now protects nested generic calls
+between same-name, same-arity, same-parameter-count overloads. The behavior test
+uses List<T> in both bodies, crosses int/string method instantiations and checks a
+direct value-type call. All 11 GenericInvocationCodeGenTests pass on .NET 11.
+An inspection probe finds equal RuntimeTypeParameterKey values for these overloads,
+but their scoped aliases execute correctly in this case. Do not treat the equal
+keys alone as proof of an emission defect or freeze their representation in tests.
+Keep this behavior guard when extracting the normalizer's nested helper types.
+No extraction or new Raven port slice is claimed while reconciliation is pending.
+
+
 Ordinary synchronous enumerator emission now resolves disposal through the existing
 shared disposal service, creates a finally region only for exception-handling
 policies, and disposes class/struct enumerators on completion and exits. Runtime

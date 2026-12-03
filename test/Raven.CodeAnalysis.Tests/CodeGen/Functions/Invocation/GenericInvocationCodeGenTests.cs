@@ -10,6 +10,44 @@ namespace Raven.CodeAnalysis.Tests;
 public class GenericInvocationCodeGenTests
 {
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void SameArityOverloadsKeepGenericOwnersDuringNestedCalls()
+    {
+        const string code = """
+            import System.Collections.Generic.*
+
+            public class GenericOwnerProbe {
+                static func Echo<T>(value: T, marker: int) -> T {
+                    let values = List<T>()
+                    values.Add(value)
+                    return values[0]
+                }
+
+                static func Echo<T>(value: T, marker: string) -> string {
+                    let values = List<T>()
+                    values.Add(value)
+                    return Echo<string>("ok", 1)
+                }
+
+                static func RunNested() -> string => Echo<int>(42, "route")
+
+                static func RunValue() -> int => Echo<int>(42, 1)
+            }
+            """;
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("generic_overload_owners", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(code))
+            .AddReferences(references);
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
+        var type = loaded.Assembly.GetType("GenericOwnerProbe", true)!;
+        Assert.Equal("ok", type.GetMethod("RunNested")!.Invoke(null, null));
+        Assert.Equal(42, type.GetMethod("RunValue")!.Invoke(null, null));
+    }
+
+    [Fact]
     public void NullableAnnotatedUnconstrainedTypeParameter_ConstructedWithValueType_ExecutesWithoutInvalidProgram()
     {
         const string code = """
