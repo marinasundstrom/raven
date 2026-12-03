@@ -616,6 +616,16 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                 Add(LinearInstructionKind.StoreLocal, syntax, receiverSlot);
                 foreach (var propertyMember in propertyPattern.Properties)
                 {
+                    if (propertyPattern.ReceiverType is ArrayTypeSymbol &&
+                        propertyMember.Member is PropertySymbol { ContainingType.SpecialType: SpecialType.System_Array, Name: "Length" })
+                    {
+                        if (!capabilities.Allows(LinearInstructionKind.ArrayLength))
+                            return Reject("target does not support array length patterns", syntax);
+                        Add(LinearInstructionKind.LoadLocal, syntax, receiverSlot);
+                        Add(LinearInstructionKind.ArrayLength, syntax);
+                        if (!PatternPayload(propertyMember.Type, propertyMember.Pattern, fail, syntax)) return false;
+                        continue;
+                    }
                     if (propertyMember.Member is not PropertySymbol { GetMethod: { IsStatic: false } accessor } || !SupportedInstanceCall(accessor))
                         return Reject("unsupported property pattern member", syntax);
                     instructions.Add(new(propertyPattern.ReceiverType.IsValueType ? LinearInstructionKind.LocalAddress : LinearInstructionKind.LoadLocal, syntax, receiverSlot, Type: propertyPattern.ReceiverType));

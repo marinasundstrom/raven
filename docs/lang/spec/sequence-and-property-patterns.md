@@ -123,7 +123,8 @@ Rules:
 
   * Each `member: pattern` targets an accessible instance field or readable
     instance property. Member lookup includes inherited members, as for ordinary
-    member access.
+    member access. Arrays also support property patterns, including `Length`;
+    an inferred pattern uses the non-null array type of the scrutinee.
   * A dotted member path such as `Item.Size: 2` is shorthand for nested
     property patterns such as `Item: { Size: 2 }`. Every intermediate member
     must also be an accessible instance field or readable instance property,

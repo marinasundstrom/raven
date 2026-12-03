@@ -1756,8 +1756,17 @@ internal partial class ExpressionGenerator
             {
                 case PropertySymbol prop:
                     {
+                        if (propertyPattern.ReceiverType is ArrayTypeSymbol &&
+                            prop.ContainingType?.SpecialType == SpecialType.System_Array && prop.Name == "Length")
+                        {
+                            ILGenerator.Emit(OpCodes.Ldlen);
+                            ILGenerator.Emit(OpCodes.Conv_I4);
+                            break;
+                        }
+
                         if (prop.GetMethod is null)
                         {
+                            ILGenerator.Emit(OpCodes.Pop);
                             ILGenerator.Emit(OpCodes.Br, labelFail);
                             break;
                         }
@@ -1775,6 +1784,7 @@ internal partial class ExpressionGenerator
                     }
 
                 default:
+                    ILGenerator.Emit(OpCodes.Pop);
                     ILGenerator.Emit(OpCodes.Br, labelFail);
                     break;
             }

@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Array property patterns (2026-12-03)
+
+The metadata-normalizer port exposed array receivers being excluded from property
+pattern inference and member lookup. Shared binding now resolves array members
+through ordinary lookup and strips nullable wrappers for inferred receivers.
+Successful captures preserve the non-null array type. CLI emission uses array
+length only for an array receiver; a `System.Array` receiver retains property
+access. Recovery branches discard a loaded receiver before failing a pattern.
+
+Portable lowering represents array `Length` with its existing `ArrayLength`
+operation and requires that capability. This applies to both target policies;
+there is no new native metadata encoding. The binder and emission implementations
+are not yet translated, so the Raven port will inherit these corrected bodies.
+No syntax or highlighting change is required.
+
+Validation: five new cases pass (three .NET runtime receiver forms and separate
+.NET/neoCLR portable capability checks), along with the 91-case adjacent
+property-pattern/portable-array suite, which includes those cases. Both compiler
+framework builds succeed; touched C# files pass whitespace formatting. Execution
+is .NET 11 only. Evidence: `/tmp/raven-array-pattern-focused-3.log`,
+`/tmp/raven-array-pattern-adjacent.log`, `/tmp/raven-array-pattern-build-2.log`.
+
 ## Constant conversions in collection elements (2026-12-03)
 
 The normalizer's public-key byte literal exposed type-only conversion checks in

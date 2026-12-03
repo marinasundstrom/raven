@@ -24755,3 +24755,13 @@ The regression checks symbol/operation agreement under .NET and neoCLR CLI core
 profiles, and observable emitted values on .NET. It does not execute native neoCLR.
 There is no new bridge encoding, loss or restriction; a native backend consumes
 the correctly bound local/parameter access without a replacement metadata feature.
+
+### Array-length property patterns (2026-12-03)
+
+Array property patterns share non-null receiver inference and member lookup with
+.NET. The portable lowerer uses the existing capability-gated `ArrayLength`
+operation rather than importing a CLI getter for this intrinsic. CLI execution
+uses ordinary array length and retains null/type tests and captures. There is no
+new metadata bridge encoding or permanent language restriction: an adapter lacking
+array-length support rejects lowering until it implements that operation. Native
+validation here is binding/lowering with host references, not native execution.

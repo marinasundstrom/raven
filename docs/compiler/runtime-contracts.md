@@ -1,5 +1,21 @@
 # Runtime Contracts
 
+## Array property patterns (2026-12-03)
+
+The metadata-normalizer port exposed array receivers being excluded from property
+pattern inference and member lookup. Shared binding now resolves array members
+through ordinary lookup and strips nullable wrappers for inferred receivers.
+Successful captures preserve the non-null array type. CLI emission uses array
+length only for an array receiver; a `System.Array` receiver retains property
+access. Recovery branches discard a loaded receiver before failing a pattern.
+
+Portable lowering represents array `Length` with its existing `ArrayLength`
+operation and requires that capability. This applies to both target policies;
+there is no new native metadata encoding. The binder and emission implementations
+are not yet translated, so the Raven port will inherit these corrected bodies.
+No syntax or highlighting change is required.
+
+
 ## PE symbol host and documentation boundaries (2026-11-14)
 
 PESymbol and the PE documentation adapter are now maintained in C# and Raven.

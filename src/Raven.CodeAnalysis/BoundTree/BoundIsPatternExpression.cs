@@ -3053,6 +3053,10 @@ internal partial class BlockBinder
         // Property matching excludes null for reference and value inputs alike.
         inputType = inputType.GetNonNullableType();
 
+        // Arrays expose members just like concrete named types.
+        if (inputType is ArrayTypeSymbol)
+            return inputType;
+
         // If the input is a concrete named type (and not object), use it directly
         if (inputType is NamedTypeSymbol named &&
             named.TypeKind != TypeKind.Error &&
@@ -3127,7 +3131,7 @@ internal partial class BlockBinder
 
     private Symbol? LookupPatternMember(TypeSymbol receiverType, string name, Location location)
     {
-        if (receiverType is not NamedTypeSymbol)
+        if (receiverType is not (NamedTypeSymbol or ArrayTypeSymbol))
             return null;
 
         receiverType = EnsureSourceMemberSignatureDeclaredForExactLookup(receiverType, name);
