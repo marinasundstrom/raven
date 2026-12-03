@@ -1313,6 +1313,16 @@ to ordinary CLI contracts and does not select target-specific collection semanti
 The regression compiles and executes a function using a separately compiled C#
 `Box<T>` parameter/return with ordinary and explicit-core .NET emission.
 
+Runtime signature matching uses `Type.IsGenericMethodParameter` to distinguish
+method slots from type slots. Persisted generic parameter builders can report a
+method slot before `DeclaringMethod` is available. Treating that state as a type
+slot rejects valid imported generic methods and can lose the constructed owner
+when falling back to a definition. Ordinary .NET emission must retain that owner,
+including calls that swap caller generic positions. Runtime and metadata-shape
+coverage checks these calls and a non-generic method on an open generic owner
+under ordinary and explicit System.Runtime metadata emission. This does not
+change target policy; preserve the rule when translating the codegen resolver.
+
 Imported member proxies are rewritten per use in the emitting method context.
 Source method/type parameters in constructed owners or method arguments retain
 their CLI generic parameter positions, while imported definition signatures retain

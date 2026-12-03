@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Match persisted method generic parameters by their slot kind even before `DeclaringMethod` is available, preserving constructed imported owners and preventing invalid generic call references in ordinary .NET emission.
+
 - 2026-12-03: Retain value-producing expression-block statements in their original binding context, preserving local symbol identity and emitted behavior after operation queries and analyzer traversal.
 
 - 2026-12-03: Complete source constants on their canonical field symbols after forward references resolve, preserving literal metadata, inferred types and runtime values across declaration and analyzer query ordering.

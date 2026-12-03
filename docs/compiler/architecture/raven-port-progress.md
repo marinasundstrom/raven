@@ -18,6 +18,37 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 ## Main reconciliation (2026-12-02; validation in progress)
 
+Generic slot-kind stabilization (2026-12-03): preparation for the metadata-helper
+port exposed a return-signature mismatch. Persisted method generic parameters
+reported `IsGenericMethodParameter = true` while `DeclaringMethod` was not yet
+available. The resolver incorrectly classified them as type slots, rejected the
+correct constructed imported method and fell back to its unconstructed owner.
+Runtime signature matching now uses the slot-kind property. A separately built
+`Box<T>.Select<U>` fixture checks swapped caller slots, imported definition
+signatures and runtime values; it also exercises a non-generic method on an open
+owner. Ordinary .NET emission failed before the fix; explicit System.Runtime
+metadata emission already passed. Both cases now pass, together with 969 adjacent
+generic/metadata/lambda cases and all 4,364 C# parity cases. The original focused
+baseline passed 28 cases. .NET 10/11 compiler builds and touched-file whitespace
+formatting pass; runtime validation used .NET 11. The resolver is not Raven-ported
+yet: preserve the corrected contract when translating it. No language rule or
+native neoCLR policy changed. Logs: `/tmp/raven-generic-slot-kind-*.log`.
+
+The full Raven rebuild using the constant and value-block fixes exited with code
+1 at 09:44 CET on 2026-12-03, after approximately 27 minutes. Both compiler and
+build processes are terminal; the captured log contains no failure diagnostic,
+and the output assembly remains the previous SHA-256
+`39eaea80aa67b0606b2d0752a2012479ea1690522d8a83da31ba7aae641659e4`.
+System logs confirm exit but do not establish its cause. A stack attachment at
+exit returned an end-of-stream error; no new crash report was found. This run
+supplies no new integration/parity result. Preserve the failing build and system
+logs, and enable a binary build log on the retry. The next host should include
+the generic slot-kind correction as well. The reconciliation gate remains open.
+Logs: `/tmp/raven-port-value-block-fixed-build.log` and
+`/tmp/raven-value-block-build-system-exit.log`; manifest and preserved prior
+library are under the reconciliation artifact directory.
+
+
 Value-block operation stabilization (2026-12-03): operation traversal of the
 original nine Raven `SymbolExtensions` source files rebound an uncached trailing
 expression statement after its lexical scope had exited. The `display` local

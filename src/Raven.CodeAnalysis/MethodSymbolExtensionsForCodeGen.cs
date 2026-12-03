@@ -1523,11 +1523,10 @@ internal static class MethodSymbolCodeGenResolver
         if (!runtimeType.IsGenericParameter)
             return false;
 
+        // Persisted generic parameter builders expose their slot kind before
+        // DeclaringMethod is available. Use that kind when matching signatures.
         bool isMethodParameter = typeParameter.OwnerKind == TypeParameterOwnerKind.Method;
-        if (isMethodParameter && runtimeType.DeclaringMethod is null)
-            return false;
-
-        if (!isMethodParameter && runtimeType.DeclaringMethod is not null)
+        if (isMethodParameter != runtimeType.IsGenericMethodParameter)
             return false;
 
         if (runtimeType.GenericParameterPosition != typeParameter.Ordinal)
