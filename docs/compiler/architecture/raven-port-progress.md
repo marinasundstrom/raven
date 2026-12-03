@@ -18,6 +18,26 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 ## Main reconciliation (2026-12-02; validation in progress)
 
+Semantic access, query-binding and source-declaration depth scopes now clear
+inactive `AsyncLocal` entries instead of retaining boxed zeros. A stack sample
+from the full Raven build exposed execution-context map copying at query exit.
+A probe of 1,000 access scopes grew from 520,000 to 59,208,000 allocated bytes after
+visiting 500 models; with the fix it stays at 352,000 bytes before and after.
+This is a scoped allocation measurement, not a whole-build timing claim.
+Nullable depths retain nested/async ownership and idempotent disposal without
+introducing mutable state shared across execution contexts. These SemanticModel
+and Compilation components are not yet Raven-ported; preserve the absent-depth
+contract when translating them. The logic is shared across compiler targets;
+validation here uses .NET, with no native neoCLR execution claim.
+
+The 45-case concurrency/analyzer baseline passed. Both new document/compilation
+allocation-scaling regressions failed against the old host and passed with the
+fix, alongside 174 adjacent tests (176 total). Both .NET 10/11 core builds and
+4,359 C# parity cases passed; touched C# files were whitespace-formatted. The
+full Raven build's earlier host lacks this fix and must be superseded before
+claiming validation of the corrected host.
+
+
 Invocation symbol queries now consult the existing invocation cache before
 reconstructing available candidates. Pipeline handling remains first, and
 provisional callback recovery and diagnostic/snapshot cache rules remain intact.

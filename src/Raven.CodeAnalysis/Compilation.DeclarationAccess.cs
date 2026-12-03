@@ -8,7 +8,8 @@ namespace Raven.CodeAnalysis;
 public partial class Compilation
 {
     private readonly SemaphoreSlim _sourceDeclarationAccessGate = new(1, 1);
-    private readonly AsyncLocal<int> _sourceDeclarationAccessDepth = new();
+    // Remove the ambient entry when the outermost scope exits.
+    private readonly AsyncLocal<int?> _sourceDeclarationAccessDepth = new();
     private SourceDeclarationAccessLease? _activeSourceDeclarationAccessLease;
 
     // Before shared declarations are complete, binding one tree can expand macros
@@ -43,7 +44,7 @@ public partial class Compilation
             _sourceDeclarationAccessGate.Release();
             return SourceDeclarationAccessLease.Empty;
         }
-        _sourceDeclarationAccessDepth.Value++;
+        _sourceDeclarationAccessDepth.Value = (_sourceDeclarationAccessDepth.Value ?? 0) + 1;
         var lease = new SourceDeclarationAccessLease(this, releaseDepth: true, releaseGate: true);
         _activeSourceDeclarationAccessLease = lease;
         return lease;
@@ -84,7 +85,7 @@ public partial class Compilation
 
     internal IDisposable EnterAmbientSourceDeclarationAccess()
     {
-        _sourceDeclarationAccessDepth.Value++;
+        _sourceDeclarationAccessDepth.Value = (_sourceDeclarationAccessDepth.Value ?? 0) + 1;
         return new SourceDeclarationAccessLease(this, releaseDepth: true, releaseGate: false);
     }
 
@@ -114,7 +115,9 @@ public partial class Compilation
             if (owner is null)
                 return;
             if (releaseDepth)
-                owner._sourceDeclarationAccessDepth.Value--;
+                owner._sourceDeclarationAccessDepth.Value = owner._sourceDeclarationAccessDepth.Value is > 1
+                    ? owner._sourceDeclarationAccessDepth.Value - 1
+                    : null;
             ReleaseGate(owner);
         }
     }

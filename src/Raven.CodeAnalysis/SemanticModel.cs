@@ -37,11 +37,13 @@ public partial class SemanticModel
     private readonly object _bindingSetupGate = new();
     private readonly object _expandedRootGate = new();
     private readonly SemaphoreSlim _semanticAccessGate = new(1, 1);
-    private readonly AsyncLocal<int> _semanticAccessDepth = new();
+    // Null removes inactive entries from the execution context; zero would retain
+    // one key per visited model and amplify the cost of every later update.
+    private readonly AsyncLocal<int?> _semanticAccessDepth = new();
     // Public semantic APIs are allowed to run while diagnostics are being collected,
     // but they must keep using non-reporting binding. Diagnostic traversal is the
     // only path that should add binder diagnostics during a diagnostics pass.
-    private readonly AsyncLocal<int> _semanticQueryBindingDepth = new();
+    private readonly AsyncLocal<int?> _semanticQueryBindingDepth = new();
     private readonly AsyncLocal<AvailableLocalBindingQuery?> _availableLocalBindingQuery = new();
     private bool _isCollectingDiagnostics;
     private int _diagnosticCollectionThreadId;
@@ -196,7 +198,7 @@ public partial class SemanticModel
         if (!RequiresSemanticAccessGate)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            _semanticAccessDepth.Value++;
+            _semanticAccessDepth.Value = (_semanticAccessDepth.Value ?? 0) + 1;
             return new SemanticAccessLease(this, releaseDepth: true, releaseGate: false);
         }
 
@@ -210,7 +212,7 @@ public partial class SemanticModel
             declarationAccess?.Dispose();
             throw;
         }
-        _semanticAccessDepth.Value++;
+        _semanticAccessDepth.Value = (_semanticAccessDepth.Value ?? 0) + 1;
         return new SemanticAccessLease(this, releaseDepth: true, releaseGate: true, declarationAccess);
     }
 
@@ -250,7 +252,7 @@ public partial class SemanticModel
         if (!RequiresSemanticAccessGate)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            _semanticAccessDepth.Value++;
+            _semanticAccessDepth.Value = (_semanticAccessDepth.Value ?? 0) + 1;
             return new SemanticAccessLease(this, releaseDepth: true, releaseGate: false);
         }
 
@@ -261,7 +263,7 @@ public partial class SemanticModel
         {
             if (_semanticAccessGate.Wait(0, cancellationToken))
             {
-                _semanticAccessDepth.Value++;
+                _semanticAccessDepth.Value = (_semanticAccessDepth.Value ?? 0) + 1;
                 return new SemanticAccessLease(this, releaseDepth: true, releaseGate: true, declarationAccess);
             }
         }
@@ -276,7 +278,7 @@ public partial class SemanticModel
 
     internal IDisposable EnterAmbientSemanticAccess()
     {
-        _semanticAccessDepth.Value++;
+        _semanticAccessDepth.Value = (_semanticAccessDepth.Value ?? 0) + 1;
         return new SemanticAccessLease(this, releaseDepth: true, releaseGate: false,
             Compilation.EnterAmbientSourceDeclarationAccess());
     }
@@ -338,7 +340,9 @@ public partial class SemanticModel
                 return;
 
             if (_releaseDepth)
-                semanticModel._semanticAccessDepth.Value--;
+                semanticModel._semanticAccessDepth.Value = semanticModel._semanticAccessDepth.Value is > 1
+                    ? semanticModel._semanticAccessDepth.Value - 1
+                    : null;
 
             if (_releaseGate)
                 semanticModel._semanticAccessGate.Release();
@@ -362,7 +366,7 @@ public partial class SemanticModel
 
     private SemanticQueryBindingLease EnterSemanticQueryBinding()
     {
-        _semanticQueryBindingDepth.Value++;
+        _semanticQueryBindingDepth.Value = (_semanticQueryBindingDepth.Value ?? 0) + 1;
         return new SemanticQueryBindingLease(this);
     }
 
@@ -381,7 +385,9 @@ public partial class SemanticModel
             if (semanticModel is null)
                 return;
 
-            semanticModel._semanticQueryBindingDepth.Value--;
+            semanticModel._semanticQueryBindingDepth.Value = semanticModel._semanticQueryBindingDepth.Value is > 1
+                    ? semanticModel._semanticQueryBindingDepth.Value - 1
+                    : null;
         }
     }
 

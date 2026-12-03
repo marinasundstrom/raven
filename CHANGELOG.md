@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Clear inactive semantic-query and declaration-access depth entries from the execution context, preventing per-query allocation growth as more documents and compilations are visited. Preserve nested scopes and async gate ownership.
+
 - 2026-12-03: Reuse cached invocation symbols before reconstructing available candidates in semantic queries, retaining pipeline handling and provisional callback recovery.
 
 - 2026-12-03: Preserve local and parameter precedence over imported enum constants in target-typed expressions. Keep bound operations and emitted values consistent with lexical symbol lookup for .NET and neoCLR shared binding.
