@@ -10,7 +10,8 @@ public partial class Compilation
 {
     private readonly ConcurrentDictionary<DeclaredSyntaxKey, SourceNamedTypeSymbol> _declaredTypeSymbols = new();
     private readonly ConcurrentDictionary<DeclaredTypeLookupKey, ConcurrentDictionary<DeclaredSyntaxKey, SourceNamedTypeSymbol>> _declaredTypeSymbolsByName = new();
-    private readonly ConcurrentDictionary<DeclaredTypeLookupKey, ImmutableArray<SyntaxNode>> _declaredTypeDeclarationsByName = new();
+    private Dictionary<DeclaredTypeLookupKey, SyntaxNode>? _declaredTypeDeclarationsByName;
+    private readonly object _declaredTypeDeclarationsGate = new();
     private readonly ConcurrentDictionary<DeclaredSyntaxKey, SourceNamedTypeSymbol> _classSymbols = new();
     private readonly ConcurrentDictionary<DeclaredSyntaxKey, SourceUnionSymbol> _unionSymbols = new();
     private readonly ConcurrentDictionary<DeclaredSyntaxKey, SourceUnionCaseTypeSymbol> _unionCaseSymbols = new();
@@ -40,15 +41,7 @@ public partial class Compilation
         if (string.IsNullOrEmpty(name))
             return false;
 
-        var candidates = _declaredTypeDeclarationsByName.GetOrAdd(
-            new DeclaredTypeLookupKey(name, arity),
-            static (key, compilation) => compilation.FindDeclaredTypeDeclarations(key),
-            this);
-        if (candidates.IsDefaultOrEmpty)
-            return false;
-
-        declaration = candidates[0];
-        return true;
+        return GetDeclaredTypeDeclarations().TryGetValue(new DeclaredTypeLookupKey(name, arity), out declaration!);
     }
 
     internal bool TryGetDeclaredTypeSymbol(string name, int arity, out SourceNamedTypeSymbol symbol)
@@ -156,29 +149,31 @@ public partial class Compilation
     private static DeclaredSyntaxKey CreateDeclaredSyntaxKey(SyntaxNode node)
         => new(node.SyntaxTree, node.Span, node.Kind);
 
-    private ImmutableArray<SyntaxNode> FindDeclaredTypeDeclarations(DeclaredTypeLookupKey lookupKey)
+    private Dictionary<DeclaredTypeLookupKey, SyntaxNode> GetDeclaredTypeDeclarations()
     {
-        var builder = ImmutableArray.CreateBuilder<SyntaxNode>();
+        if (Volatile.Read(ref _declaredTypeDeclarationsByName) is { } declarations)
+            return declarations;
 
-        foreach (var syntaxTree in _syntaxTrees)
+        lock (_declaredTypeDeclarationsGate)
         {
-            if (syntaxTree.GetRoot() is not CompilationUnitSyntax root)
-                continue;
+            if (_declaredTypeDeclarationsByName is { } initialized)
+                return initialized;
 
-            foreach (var declaration in root.DescendantNodes().OfType<SyntaxNode>())
+            declarations = new Dictionary<DeclaredTypeLookupKey, SyntaxNode>();
+            foreach (var syntaxTree in _syntaxTrees)
             {
-                if (!TryGetDeclaredTypeNameAndArity(declaration, out var name, out var arity) ||
-                    arity != lookupKey.Arity ||
-                    !string.Equals(name, lookupKey.Name, StringComparison.Ordinal))
+                foreach (var declaration in syntaxTree.GetRoot().DescendantNodes())
                 {
-                    continue;
+                    if (TryGetDeclaredTypeNameAndArity(declaration, out var name, out var arity))
+                        declarations.TryAdd(new DeclaredTypeLookupKey(name, arity), declaration);
                 }
-
-                builder.Add(declaration);
             }
-        }
 
-        return builder.ToImmutable();
+            // Publish only the complete index. Syntax trees belong to this compilation
+            // snapshot; this table never binds declarations or changes after publication.
+            Volatile.Write(ref _declaredTypeDeclarationsByName, declarations);
+            return declarations;
+        }
     }
 
     private static DeclaredTypeLookupKey CreateDeclaredTypeLookupKey(SyntaxNode node, SourceNamedTypeSymbol symbol)

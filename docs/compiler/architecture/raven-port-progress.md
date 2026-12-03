@@ -18,6 +18,24 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 ## Main reconciliation (2026-12-02; validation in progress)
 
+Available type-declaration lookup now indexes syntax once per compilation snapshot,
+instead of traversing every tree for each distinct queried name/arity. It retains
+first-declaration traversal order, nested declarations, ordinal names and arities;
+publication is synchronized and the table never binds declarations or records
+misses. Three new contracts cover ordering/arity/nonbinding, new-snapshot misses
+and concurrent cold queries. All three pass, along with the 120-case analyzer and
+incremental baseline before and after the change. An initial test incorrectly
+required red-node reference identity across traversals; it now verifies tree/span
+and kind instead. Compiler builds pass on net10.0/net11.0 and whitespace formatting
+passes. The 500-declaration probe with 100 distinct misses after an initial lookup
+allocates 67,311,000 bytes before and 40 bytes after (including probe overhead).
+This is a focused allocation result, not a whole-build timing claim.
+Compilation.DeclaredSymbolState is not yet ported: retain this snapshot-owned index
+and these tests in its later Raven translation. No target policy changes or native
+execution are claimed. The live earlier full-library build has reached unused-import
+analysis; its sampled per-name scans motivated this fix, but it does not contain it.
+Evidence: /tmp/raven-declaration-index-{baseline,tests,tests-final,probe-before,probe-after}.log.
+
 PE assembly metadata-name lookup now uses a direct first-match loop in both
 sources instead of a capturing LINQ pipeline. Module order, replacement, empty
 module sets and namespace/missing results are covered by the shared contract.

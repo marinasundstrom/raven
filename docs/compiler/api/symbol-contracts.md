@@ -682,3 +682,14 @@ empty module set returns null without requesting a global namespace. Replacing
 modules takes effect on the next query. Both implementations use a direct loop,
 avoiding a capturing iterator pipeline without adding a result cache or changing
 metadata forwarding, recovery or symbol identity.
+
+
+### Available declaration lookup
+
+The compilation-owned syntax declaration index is built lazily once per immutable
+compilation snapshot. It records the first declaration for each ordinal name and
+arity in syntax-tree/traversal order, including nested declarations. It does not
+bind declarations or populate declared-symbol state. Concurrent callers see only
+the complete index; new snapshots build their own index. Missing names do not add
+cache entries or trigger another syntax-tree walk. This remains an internal detail
+of semantic queries, not a public cache API or target-specific policy.

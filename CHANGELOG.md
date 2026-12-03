@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Index syntax type declarations once per compilation snapshot for available-symbol lookup, avoiding repeated whole-tree scans for distinct names while preserving lazy binding, declaration order, arity and snapshot isolation.
+
 - 2026-12-03: Avoid closure and iterator allocations in PE assembly metadata-name lookup in both compiler sources, preserving module order, replacement and first-type selection.
 
 - 2026-12-03: Cache complete PE namespace-container classifications in both compiler sources. Preserve independent language/runtime marker rules, positive short-circuiting and retries for incomplete attribute metadata while avoiding repeated reflection reads and allocations.
