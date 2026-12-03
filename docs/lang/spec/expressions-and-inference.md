@@ -114,6 +114,14 @@ Numeric literals choose an underlying primitive type according to their form
 and optional suffix. The default rules are designed to be predictable while
 still allowing safe narrowing through implicit *constant* conversions.
 
+When a collection expression has an element target type, its ordinary elements
+use these same expression-level constant conversions. For example,
+`let bytes: byte[] = [0, 0xb0, 255]` is valid. Out-of-range constants and
+nonconstant `int` elements still require an explicit conversion. Spreading an
+`int` collection does not turn its elements into constants or permit implicit
+narrowing. The rule also applies to span, enumerable, `Add`-based and
+collection-builder targets.
+
 ### Integer literals
 
 * **Unsuffixed integer literals** default to `int`.

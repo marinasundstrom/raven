@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Constant conversions in collection elements (2026-12-03)
+
+The normalizer's public-key byte literal exposed type-only conversion checks in
+collection binding. Scalar `byte` initialization accepted the in-range integer,
+but collection elements lost their constant information. Arrays, spans,
+Add-based collections, enumerable targets, inferred element conversion and
+collection-builder arguments now use the existing expression-aware conversion
+classifier. Spread checks remain type-based, so an int collection cannot narrow
+implicitly to byte elements. The binder is not yet ported; its eventual Raven
+translation must retain the corrected shared behavior. No target-specific rule
+changed.
+
+Six new runtime cases fail on the original compiler. Final validation passes all
+13 new tests, 120 adjacent collection/constant/builder tests and 4,373 C# parity
+cases. Tests cover decimal/hex literals, constant identifiers, readonly static
+fields, arrays, spans, List, IEnumerable and ImmutableArray, and reject negative,
+overflowing, nonconstant and spread integer inputs. Span readback uses ToArray;
+Raven's documented spread contract still requires IEnumerable. Both compiler
+framework builds and touched-file whitespace checks pass. Execution uses .NET 11;
+native neoCLR execution is not claimed. Evidence: `/tmp/raven-collection-constant-*.log`.
+
+With nullable captures and syntax adaptations completed, the full isolated Raven
+normalizer draft now emits successfully using the original byte constants.
+Its metadata parity, final formatting and production integration remain pending.
+Evidence: `/tmp/raven-normalizer-port-emit-4.log`.
+
 ## Assembly-reference normalizer preparation (2026-12-03)
 
 The first isolated translation exposed a generic pre-inference crash on malformed

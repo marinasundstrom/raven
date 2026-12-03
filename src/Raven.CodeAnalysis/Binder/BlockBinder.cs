@@ -14766,7 +14766,7 @@ partial class BlockBinder : Binder
                 if (elementType.TypeKind != TypeKind.Error &&
                     ShouldAttemptConversion(element))
                 {
-                    if (!IsAssignable(elementType, element.Type!, out var conversion))
+                    if (!IsAssignable(elementType, element, out var conversion))
                     {
                         ReportCannotConvertFromTypeToType(
                             element.Type!.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
@@ -14813,7 +14813,7 @@ partial class BlockBinder : Binder
                 if (spanElementType.TypeKind != TypeKind.Error &&
                     ShouldAttemptConversion(element))
                 {
-                    if (!IsAssignable(spanElementType, element.Type!, out var conversion))
+                    if (!IsAssignable(spanElementType, element, out var conversion))
                     {
                         ReportCannotConvertFromTypeToType(
                             element.Type!.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
@@ -14876,7 +14876,7 @@ partial class BlockBinder : Binder
                     if (elementType.TypeKind != TypeKind.Error &&
                         ShouldAttemptConversion(element))
                     {
-                        if (!IsAssignable(elementType, element.Type!, out var conversion))
+                        if (!IsAssignable(elementType, element, out var conversion))
                         {
                             ReportCannotConvertFromTypeToType(
                                 element.Type!.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
@@ -14928,7 +14928,7 @@ partial class BlockBinder : Binder
             if (inferredElementType.TypeKind != TypeKind.Error &&
                 ShouldAttemptConversion(element))
             {
-                if (IsAssignable(inferredElementType, element.Type!, out var conversion))
+                if (IsAssignable(inferredElementType, element, out var conversion))
                 {
                     convertedFallback.Add(ApplyConversion(element, inferredElementType, conversion, elementSyntax));
                     continue;
@@ -15607,7 +15607,7 @@ partial class BlockBinder : Binder
                 element.Type is not null &&
                 targetElementType.TypeKind != TypeKind.Error &&
                 ShouldAttemptConversion(element) &&
-                IsAssignable(targetElementType, element.Type, out var conversion))
+                IsAssignable(targetElementType, element, out var conversion))
             {
                 element = ApplyConversion(element, targetElementType, conversion, elementSyntax);
             }
@@ -15956,7 +15956,7 @@ partial class BlockBinder : Binder
             if (enumerableElementType.TypeKind != TypeKind.Error &&
                 ShouldAttemptConversion(element))
             {
-                if (!IsAssignable(enumerableElementType, element.Type!, out var elementConversion))
+                if (!IsAssignable(enumerableElementType, element, out var elementConversion))
                 {
                     ReportCannotConvertFromTypeToType(
                         element.Type!.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
