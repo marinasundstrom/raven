@@ -2264,14 +2264,20 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                     return true;
                 case BoundBinaryExpression pointerComparison when pointerComparison.Operator.MethodSymbol is null &&
                     pointerComparison.Left.Type is PointerTypeSymbol && pointerComparison.Right.Type is PointerTypeSymbol &&
-                    pointerComparison.Operator.OperatorKind is OperatorKind.Equality or OperatorKind.Inequality &&
+                    pointerComparison.Operator.OperatorKind is OperatorKind.Equality or OperatorKind.Inequality or
+                        OperatorKind.LessThan or OperatorKind.GreaterThan or OperatorKind.LessThanOrEqual or OperatorKind.GreaterThanOrEqual &&
                     TryType(pointerComparison.Left.Type, false, out var leftPointer) &&
                     TryType(pointerComparison.Right.Type, false, out var rightPointer) &&
-                    capabilities?.Allows(leftPointer) == true && capabilities.Allows(rightPointer) &&
-                    capabilities.Allows(LinearInstructionKind.Equal):
+                    capabilities?.Allows(leftPointer) == true && capabilities.Allows(rightPointer):
                     if (!LowerValue(pointerComparison.Left) || !LowerValue(pointerComparison.Right)) return false;
-                    Add(LinearInstructionKind.Equal, Syntax(expression));
-                    if (pointerComparison.Operator.OperatorKind == OperatorKind.Inequality)
+                    var pointerComparisonKind = pointerComparison.Operator.OperatorKind;
+                    Add(pointerComparisonKind switch
+                    {
+                        OperatorKind.LessThan or OperatorKind.GreaterThanOrEqual => LinearInstructionKind.UnsignedLess,
+                        OperatorKind.GreaterThan or OperatorKind.LessThanOrEqual => LinearInstructionKind.UnsignedGreater,
+                        _ => LinearInstructionKind.Equal
+                    }, Syntax(expression));
+                    if (pointerComparisonKind is OperatorKind.Inequality or OperatorKind.LessThanOrEqual or OperatorKind.GreaterThanOrEqual)
                         Add(LinearInstructionKind.Not, Syntax(expression));
                     return true;
                 case BoundBinaryExpression enumBits when capabilities?.Allows(EmissionDeclarationKind.Enum) == true &&

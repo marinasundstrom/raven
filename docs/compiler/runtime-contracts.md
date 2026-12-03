@@ -1,5 +1,20 @@
 # Runtime Contracts
 
+## Pointer comparison admission (2026-12-03)
+
+Shared operator binding recognizes all six pointer comparisons, preserves the
+operand symbols and returns the selected target's Boolean type. Both C# and Raven
+implementations carry this rule. General .NET emission compares unsigned native
+addresses. The portable plan uses its existing equality and unsigned comparison
+operations, with inversion for inequality and inclusive comparisons. Final
+capability validation still rejects a body if the target lacks any required
+operation; pointer support alone does not grant comparison support.
+
+No new runtime configuration or physical metadata representation is introduced.
+Tests cover .NET execution and binding/lowering with both target configurations;
+they do not establish native neoCLR execution or older .NET target support.
+
+
 ## Collection default providers (2026-12-03)
 
 The target runtime contract supplies exposed and construction metadata names for

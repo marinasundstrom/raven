@@ -50,6 +50,11 @@ Pointer operations are also gated by unsafe mode. In unsafe mode:
 * `ptr - n` rewinds a pointer by `n` elements.
 * `ptr1 - ptr2` returns the element-distance as `nint` when both pointers share the same element type.
   Arithmetic offsets are scaled by `sizeof(element-type)`.
+* `==`, `!=`, `<`, `>`, `<=`, and `>=` compare two pointers by their unsigned
+  native addresses. The element types may differ, including native void pointers.
+  Comparisons return `bool` and do not read the pointed-to memory. This rule covers
+  two pointer operands; pointer/null and integer/pointer conversions are separate
+  contracts.
 
 ```raven
 var value = 41

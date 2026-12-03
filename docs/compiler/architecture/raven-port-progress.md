@@ -16,6 +16,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Pointer comparison stabilization (2026-12-03)
+
+The linear-emission baseline exposed missing shared pointer comparison binding.
+C# and Raven operator lookup now preserve both pointer operands and select the
+target Boolean result for all six comparisons. General .NET emission uses
+unsigned native-address semantics; portable lowering requests its existing
+unsigned comparison/equality operations and retains the final capability check.
+ExpressionGenerator and LinearMethodBody remain unported C# owners.
+
+Six direct operator contracts pass against isolated Raven source. The prepared
+candidate previously passed 24 target/binding/runtime/capability regressions, all
+of which failed on the original seed. Production validation additionally covers
+void-pointer versus typed-pointer comparisons. Runtime checks use zero, one,
+all-bits-set and high-bit addresses without dereferencing memory. neoCLR cases
+exercise controlled binding and portable lowering, not configured native output
+or execution. Production validation builds both C# frameworks, passes all 242
+focused/adjacent .NET 11 tests (including the two prior failures), and passes all
+4,492 C# parity cases. Compiler DLL hashes match the production and parity test
+copies; whitespace and diff checks pass.
+
+The language spec, runtime-contract and CLI-bridge notes record ownership and
+validation limits. No new syntax or grammar token is involved. Integer/pointer
+conversions and pointer/null comparisons remain separate stabilization work.
+Evidence: `artifacts/compiler-port/pointer-comparisons` and
+`/tmp/raven-pointer-comparison-production-*.log`. The full Raven library will
+incorporate the operator correction in the next batch; no RavenDoc generation.
+
 ## Linear emission value contracts (2026-12-03)
 
 Extracted LinearInstructionKind, LinearInstruction, ILinearMethodBuilder,

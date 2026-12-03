@@ -59,6 +59,25 @@ internal partial class BoundBinaryOperator
         var nintType = compilation.GetSpecialType(SpecialType.System_IntPtr);
         var boolType = compilation.GetSpecialType(SpecialType.System_Boolean);
 
+        if (left is PointerTypeSymbol && right is PointerTypeSymbol)
+        {
+            var comparison = kind switch
+            {
+                SyntaxKind.EqualsEqualsToken => BinaryOperatorKind.Equality,
+                SyntaxKind.NotEqualsToken => BinaryOperatorKind.Inequality,
+                SyntaxKind.LessThanToken => BinaryOperatorKind.LessThan,
+                SyntaxKind.GreaterThanToken => BinaryOperatorKind.GreaterThan,
+                SyntaxKind.LessThanOrEqualsToken => BinaryOperatorKind.LessThanOrEqual,
+                SyntaxKind.GreaterThanOrEqualsToken => BinaryOperatorKind.GreaterThanOrEqual,
+                _ => BinaryOperatorKind.None
+            };
+            if (comparison != BinaryOperatorKind.None)
+            {
+                op = new BoundBinaryOperator(comparison, left, right, boolType);
+                return true;
+            }
+        }
+
         if (TryCreatePointerArithmetic(kind, left, right, nintType, out op))
             return true;
 

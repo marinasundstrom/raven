@@ -7,6 +7,23 @@
 
 # neoCLR CLI bridge and native metadata replacement
 
+## Pointer address comparisons (2026-12-03)
+
+Native semantic intent is unsigned native-address comparison for all six operators
+on two pointer operands, independent of their element types. Shared operator
+binding owns the Boolean result and operand identity. The temporary CLI path uses
+unsigned address comparisons; the shared portable plan requests equality/unsigned
+comparison and inversion operations through explicit target capabilities. Missing
+operations reject the body rather than changing comparison semantics.
+
+There is no additional semantic loss for an admitted comparison. This does not
+establish pointer/null or integer/pointer conversion support. Native body emission
+with equivalent unsigned-address operations replaces the CLI transport. Validation
+covers controlled neoCLR binding/lowering and modern .NET runtime boundary values,
+not execution on native neoCLR. No metadata format or permanent target restriction
+was added.
+
+
 ## Emitter validation ownership during porting (2026-11-14)
 
 The shared CLI bridge still uses DotNetCompilationEmitter. Its C#/Raven policy now

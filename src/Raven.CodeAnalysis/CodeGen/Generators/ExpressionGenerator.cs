@@ -6549,7 +6549,7 @@ internal partial class ExpressionGenerator : Generator
         // Compare the converted operand category. Floating inclusive comparisons
         // invert an unordered comparison so NaN remains false, as required by CLI.
         var operandSpecialType = (op.LeftType as NamedTypeSymbol)?.EnumUnderlyingType?.SpecialType ?? op.LeftType.SpecialType;
-        var unsignedOperand = operandSpecialType is SpecialType.System_Byte
+        var unsignedOperand = op.LeftType is PointerTypeSymbol || operandSpecialType is SpecialType.System_Byte
             or SpecialType.System_UInt16 or SpecialType.System_Char
             or SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_UIntPtr;
         var unorderedComparison = unsignedOperand || op.LeftType.SpecialType is
