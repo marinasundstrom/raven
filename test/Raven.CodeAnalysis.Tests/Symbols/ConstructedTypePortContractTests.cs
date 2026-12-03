@@ -116,6 +116,48 @@ public sealed class ConstructedTypePortContractTests
         Assert.Throws<ArgumentException>(() => new ConstructedMethodSymbol(method, []));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void InstanceConstructorQueriesExcludeStaticConstructorsAndOrdinaryMethods(bool includeConstructor)
+    {
+        var constructed = WithConstructorMembers(includeConstructor, includeStaticConstructor: true);
+
+        if (!includeConstructor)
+        {
+            Assert.Empty(constructed.Constructors);
+            Assert.Empty(constructed.InstanceConstructors);
+            return;
+        }
+
+        var constructor = Assert.Single(constructed.Constructors);
+        Assert.Equal(MethodKind.Constructor, constructor.MethodKind);
+        Assert.False(constructor.IsStatic);
+        Assert.Same(constructed, constructor.ContainingType);
+        Assert.Same(constructor, Assert.Single(constructed.InstanceConstructors));
+        Assert.Same(constructor, Assert.Single(constructed.GetMembers(".ctor")));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StaticConstructorQueryReturnsProjectedMemberOrNull(bool includeStaticConstructor)
+    {
+        var constructed = WithConstructorMembers(includeConstructor: true, includeStaticConstructor);
+
+        if (!includeStaticConstructor)
+        {
+            Assert.Null(constructed.StaticConstructor);
+            return;
+        }
+
+        var constructor = Assert.IsAssignableFrom<MethodSymbol>(constructed.StaticConstructor);
+        Assert.Equal(MethodKind.StaticConstructor, constructor.MethodKind);
+        Assert.True(constructor.IsStatic);
+        Assert.Same(constructed, constructor.ContainingType);
+        Assert.Same(constructor, Assert.Single(constructed.GetMembers(".cctor")));
+    }
+
     [Fact]
     public void NestedTypeMembersInheritTheConstructedOuterSubstitution()
     {
@@ -148,6 +190,36 @@ public sealed class ConstructedTypePortContractTests
         var reference = new RefTypeSymbol(parameter);
         var projectedReference = Assert.IsType<RefTypeSymbol>(constructed.Substitute(reference));
         Assert.Same(argument, projectedReference.ElementType);
+    }
+
+    private static ConstructedNamedTypeSymbol WithConstructorMembers(bool includeConstructor, bool includeStaticConstructor)
+    {
+        var (definition, parameter, argument) = Generic();
+        var members = ImmutableArray.CreateBuilder<Symbol>();
+        AddMethod("InstanceMethod", MethodKind.Ordinary, isStatic: false);
+        AddMethod("StaticMethod", MethodKind.Ordinary, isStatic: true);
+        if (includeConstructor)
+            AddMethod(".ctor", MethodKind.Constructor, isStatic: false);
+        if (includeStaticConstructor)
+            AddMethod(".cctor", MethodKind.StaticConstructor, isStatic: true);
+        Members(definition, members.ToImmutable());
+        return new ConstructedNamedTypeSymbol(definition, [argument]);
+
+        void AddMethod(string name, MethodKind kind, bool isStatic)
+        {
+            var method = Make<MethodSymbol>(SymbolKind.Method, name);
+            Set(method, "get_ContainingSymbol", definition);
+            Set(method, "get_ContainingType", definition);
+            Set(method, "get_ContainingNamespace", null);
+            Set(method, "get_ReturnType", parameter);
+            Set(method, "get_TypeParameters", ImmutableArray<TypeParameterSymbol>.Empty);
+            Set(method, "get_Parameters", ImmutableArray<ParameterSymbol>.Empty);
+            Set(method, "get_DeclaredFunctionType", null);
+            Set(method, "get_MethodKind", kind);
+            Set(method, "get_IsStatic", isStatic);
+            Set(method, "get_IsConstructor", kind is MethodKind.Constructor or MethodKind.StaticConstructor);
+            members.Add(method);
+        }
     }
 
     private static (NamedTypeSymbol definition, TypeParameterSymbol parameter, TypeSymbol argument) Generic()

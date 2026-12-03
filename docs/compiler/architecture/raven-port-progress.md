@@ -51,6 +51,29 @@ expression bodies. Do not rewrite valid Raven bodies or relax parity assertions 
 conceal these failures. No compiler fix or new parity acceptance is claimed by
 these reductions.
 
+Further parity triage found the same missing-body failure in
+`ConstructedNamedTypeSymbol.Constructors` and `StaticConstructor`. Shared C# tests
+now exercise present and absent constructors, exclude ordinary/static methods
+from instance-constructor results, and check constructed ownership and cached
+member identity. The focused class passed seven cases in each implementation
+before adding coverage. It now passes all 11 C# cases; Raven passes the original
+seven and fails the four new cases with the existing fallthrough exception. These
+are deliberately retained failing regressions, not an accepted port slice or a
+compiler fix. Exact-file whitespace formatting and `git diff --check` pass.
+
+Full-source probes over 1,816 trees retain all four collector override flags both
+when queried and when read directly after declaration completion, including a
+probe using the exact evaluated MSBuild source order. With framework
+projections disabled as in the port build, diagnostics for the four originally
+affected files have no errors. Querying operations for their 11,090 syntax nodes
+also retains the watched return-visitor override. A separate exact reduced
+structural-display function produces both expected grouped strings. These probes
+narrow the reproduction context; they do not prove the full build is correct.
+Temporary inspection of that build shows its intersection-display branch returns
+null directly, and five getters have only the non-void fallthrough failure body.
+The earlier body probe accidentally enabled framework projections and produced
+unrelated `TryGetValue`/`TryParse` overload errors; those are not full-build findings.
+
 The two pre-existing framework-scope assertions were rechecked with the test
 assembly at the expected repository-relative output depth. Both then failed on
 private-runtime scope expectations, rather than a missing file. The current
