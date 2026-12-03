@@ -542,3 +542,15 @@ support in C# and Raven. Binding still belongs to the C# bootstrap compiler unti
 that component is ported. Modern .NET regression tests check literal metadata and
 runtime behavior for explicit and inferred types, both declaration orders, and
 queries from built-in analyzers. They do not establish native neoCLR execution.
+
+
+### Generic invocation recovery
+
+Generic pre-inference must tolerate the same recovered syntax as ordinary argument
+binding. Missing argument nodes or expressions have no natural type to infer;
+skip them during candidate pre-inference and let ordinary argument binding and
+parser diagnostics report the error. Callback discovery must also tolerate missing
+arguments. GetDiagnostics and Emit must return errors for malformed callback
+syntax instead of throwing, including an incomplete block lambda in an imported
+LINQ invocation or a source generic method invocation. This rule belongs to the
+shared binder and must be retained when that binder is ported to Raven.

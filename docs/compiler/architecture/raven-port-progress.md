@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Assembly-reference normalizer preparation (2026-12-03)
+
+The first isolated translation exposed a generic pre-inference crash on malformed
+block lambdas missing `=>`. Two reduced source/imported generic invocation cases
+throw before the correction; both and an existing missing-argument form now
+produce diagnostics. Pre-inference skips missing argument nodes/expressions and
+callback discovery tolerates them, matching ordinary argument binding. Three new
+regressions exercise both GetDiagnostics and Emit. All 124 focused recovery and
+inference cases pass; .NET 10/11 compiler builds and touched-file whitespace checks
+pass. The preceding 952-case generic/metadata run includes the pre-change recovery
+baseline. No syntax rule or target policy changed. The binder is not yet ported;
+retain this recovery contract in its eventual Raven translation.
+
+The normalizer translation remains in isolated preparation: its block-lambda
+syntax is corrected and it now reports ordinary translation diagnostics, including
+nullable-capture adjustments. No normalizer Raven source is integrated yet.
+Evidence: `/tmp/raven-normalizer-recovery-{before,after}.log`,
+`/tmp/raven-generic-recovery-*.log`, and `/tmp/raven-normalizer-port-emit-2.log`.
+Next: complete the normalizer translation and validate CLI metadata output against
+the C# implementation, then integrate the slice with shared C# coverage.
+
 ## Metadata identity and proxy helpers (2026-12-03)
 
 Extracted RuntimeTypeParameterKey, GenericSlot and MetadataMethodProxy from the C#

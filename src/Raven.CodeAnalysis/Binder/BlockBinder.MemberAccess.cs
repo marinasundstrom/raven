@@ -1362,7 +1362,7 @@ partial class BlockBinder
         }
 
         if (methods.IsDefaultOrEmpty ||
-            (methods.Length > 1 && !arguments.Any(argument => argument.Expression is FunctionExpressionSyntax)))
+            (methods.Length > 1 && !arguments.Any(argument => argument?.Expression is FunctionExpressionSyntax)))
         {
             return substitutions;
         }
@@ -1395,6 +1395,10 @@ partial class BlockBinder
             for (int i = 0; i < arguments.Count; i++)
             {
                 var arg = arguments[i];
+                // Parser recovery can leave a missing argument. The ordinary
+                // argument binder reports it; pre-inference has no type to use.
+                if (arg is null || arg.Expression is null)
+                    continue;
 
                 // Lambdas consume inferred types; output declarations and discards
                 // have no input type and must not be bound as reads here.
