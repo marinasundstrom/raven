@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Callable-plan record policy boundary (2026-12-03)
+
+Reviewing SourceCallablePlan identified a concrete Compilation dependency for the
+record-clone name as well as its unported body-lowering method. SourceContainerServices
+now declares RecordCloneMethodName in both C# and Raven. Compilation delegates to
+the target Runtime Contract, and declaration admission reads the source assembly's
+services directly. Existing target defaults and all admission predicates remain.
+The callable plan itself is not yet translated; its lowering dependency remains
+explicit rather than being replaced by a stub or a reduced admission subset.
+
+The 24-case targeted baseline passes. Production validation builds both C#
+frameworks, passes 25 focused .NET 11 cases and all 4,519 C# parity cases. The new
+regression supplies custom source services without a Compilation, verifies admission
+under its configured clone name, then verifies rejection after that name changes.
+The shared source-container test implementation supplies the new contract member.
+Raven's interface declaration is updated; no new full Raven library validation is
+claimed. Formatting/diff checks pass; no native execution or RavenDoc generation.
+Logs: `/tmp/raven-callable-plan-boundary-*.log`.
+
+
 ## Complete union declaration discovery (2026-12-03)
 
 Ported SourceUnionDeclarationPlan and SourceUnionTypeDeclaration as records.

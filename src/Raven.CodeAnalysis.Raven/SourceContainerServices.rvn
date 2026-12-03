@@ -2,6 +2,8 @@ namespace Raven.CodeAnalysis
 
 // Compilation-owned policy and declaration completion for source containers.
 internal interface SourceContainerServices : SourceDeclarationServices, BoundTreeOptimizationProvider {
+    val RecordCloneMethodName: string { get; }
+
     val NamespacesRepresentModules: bool { get; }
 
     func EnsureSourceDeclarations(respectNamespaceLookupSuppression: bool)

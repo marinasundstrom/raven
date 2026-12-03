@@ -240,6 +240,7 @@ public sealed class SourceContainerContractTests
     }
     private sealed class Services : SourceContainerServices
     {
+        public string RecordCloneMethodName => "<Clone>$";
         public bool NamespacesRepresentModules { get; init; }
         public bool IsReleaseOptimizationEnabled => true;
         public OperatorTypeProvider OperatorTypes => throw new NotSupportedException();

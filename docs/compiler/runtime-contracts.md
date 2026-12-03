@@ -1,5 +1,19 @@
 # Runtime Contracts
 
+## Record clone policy in source services (2026-12-03)
+
+SourceContainerServices exposes the configured record-clone method name in both
+compiler sources. The C# Compilation adapter delegates to the existing target
+Runtime Contract; callable declaration admission obtains the name through those
+services instead of casting a source assembly's services back to Compilation.
+This preserves target ownership and permits the same admission path with a
+non-Compilation service implementation during bootstrap.
+
+The default clone name and .NET/neoCLR policies are unchanged. Callable body
+lowering remains a separate unported dependency; this service addition does not
+establish full callable-plan translation or native execution.
+
+
 ## Union declaration discovery port (2026-12-03)
 
 SourceUnionDeclarationPlan and SourceUnionTypeDeclaration now have matching Raven

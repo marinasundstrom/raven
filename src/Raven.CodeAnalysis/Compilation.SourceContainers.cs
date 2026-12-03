@@ -4,6 +4,8 @@ namespace Raven.CodeAnalysis;
 
 public partial class Compilation : SourceContainerServices
 {
+    string SourceContainerServices.RecordCloneMethodName => RuntimeRecordCloneMethodName;
+
     bool SourceContainerServices.NamespacesRepresentModules => Options.TargetPlatform == TargetPlatform.NeoCLR;
 
     bool BoundTreeOptimizationProvider.IsReleaseOptimizationEnabled => Options.OptimizationLevel == OptimizationLevel.Release;
