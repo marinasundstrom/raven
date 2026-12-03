@@ -130,6 +130,15 @@ writes and a five-second observation window. This reproduces outside Raven; the
 host/platform cause remains unresolved and no watcher behavior or timeout is
 changed to hide it. Retain the failed check and logs; continue the original
 remaining filters/project loop from batch 92. This is not a passing full baseline.
+A longer standalone .NET 11 observation on 2026-12-03 receives the first batch
+of callbacks at 34.51 seconds after startup, following a first verified write at
+1.29 seconds. Eight callbacks arrive during 61 seconds of observation. Therefore
+the shorter controls do not establish permanent event loss. A native FSEvents
+control sees no callbacks in a 20-second run and four in a separate 60-second run;
+its log does not establish exact native latency. The unchanged repository test
+still fails its first two-second assertion afterward. Record delayed delivery as
+an observed host condition, without claiming the underlying cause or changing
+the test timeout, production implementation, service state or baseline gate.
 All 132 compiler batches have now executed, with 12,159 passing test
 executions and the one unresolved watcher failure. The original remaining-project
 loop reaches full Raven parity after C# parity passes all 4,327 cases again.
