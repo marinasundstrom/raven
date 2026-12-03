@@ -44,6 +44,13 @@ text that no longer exists.
 
 ## Semantic Queries
 
+Expression-block binding retains the final value-producing statement as well as
+its expression. `GetOperation` and analyzer traversal must reuse that binding,
+including its target type and lexical scope, rather than rebinding the statement
+as a discarded expression after the block scope has exited. Queries preserve the
+identity of referenced locals and must not change subsequent emitted behavior.
+This is shared binding behavior; retain it when porting the binder to Raven.
+
 Capture queries reuse a valid contextually bound lambda before attempting owner
 binding. An empty capture set is a completed result, not a reason to clear the
 owner's semantic state. Analyzer calls such as `IsCapturedVariable` must preserve

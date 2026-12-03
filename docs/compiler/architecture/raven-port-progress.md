@@ -18,6 +18,28 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 ## Main reconciliation (2026-12-02; validation in progress)
 
+Value-block operation stabilization (2026-12-03): operation traversal of the
+original nine Raven `SymbolExtensions` source files rebound an uncached trailing
+expression statement after its lexical scope had exited. The `display` local
+became an error expression; subsequent interpolation queries invalidated the
+outer `string.Join` return, producing `A | ()` and null instead of grouped
+intersection displays. `BlockBinder` now retains the value-bearing statement
+when binding its expression block. The C# binder is not yet translated; preserve
+this contract when porting it rather than copying the defect into Raven.
+Two new .NET runtime/symbol regressions cover direct operation traversal and
+`UnsafeUnwrapAnalyzer`, preserving local identity and output. Both fail before
+the fix and pass afterward. The existing pre-change baseline passes 104 cases;
+the expanded focused suite passes 268, and C# parity passes all 4,364. The
+original Raven sources compile and execute both grouping cases correctly with
+and without all built-in analyzers. Compiler/test builds and touched-file
+whitespace formatting pass. This is shared binding behavior; no target policy
+or language rule changed, and native neoCLR execution is not claimed.
+The full Raven library has not been rebuilt with this or the constant fix. Its
+last 13-failure integration result below remains authoritative until that gate
+is rerun. Logs: `/tmp/raven-value-block-{before,adjacent,csharp-parity,final-focused}.log`
+and `/tmp/raven-value-statement-original-probe.log`.
+
+
 Copied-constant stabilization (2026-12-03): a two-file reproduction shadowing
 bootstrap metadata exposed an unresolved field created during signature binding.
 Later binding evaluated the constant but created another symbol, leaving emission
@@ -32,8 +54,8 @@ passes string and null completion. The full Raven library has not yet been rebui
 with this fix: the 13-failure integration result below remains authoritative.
 Final validation after the direct-scan adjustment passes 27 focused binding/runtime
 cases and all 4,364 C# parity cases. Targeted compiler/test builds, exact-file
-whitespace formatting and `git diff --check` pass. Resolve intersection display
-before the next full rebuild.
+whitespace formatting and `git diff --check` pass. The value-block correction
+above addresses intersection display in the reduced source build.
 
 
 Full rebuild after capture and nested-binder fixes (2026-12-03): the Raven library

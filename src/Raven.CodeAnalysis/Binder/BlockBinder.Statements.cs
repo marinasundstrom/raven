@@ -761,6 +761,9 @@ partial class BlockBinder
                          stmt is ExpressionStatementSyntax valueStatement)
                 {
                     bound = BindExpressionStatement(valueStatement, targetType, preserveValue: true);
+                    // Preserve the value-bearing statement alongside its expression. Operation
+                    // queries must not rebind it as a discarded statement outside this scope.
+                    CacheBoundNode(valueStatement, bound);
                 }
                 else
                 {
