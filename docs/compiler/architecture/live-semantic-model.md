@@ -150,6 +150,16 @@ The language server publishes diagnostics through lanes:
 - project compiler diagnostics are broad compiler work;
 - document/project analyzer diagnostics are broad analyzer work.
 
+One-shot `rvnc` analysis uses the same project/compilation snapshot that emission
+will consume. The internal workspace diagnostics entry point accepts that pair
+and retains the ordinary analyzer traversal, option mapping, failure recovery and
+compilation-keyed cache. Public workspace diagnostics continue to use an isolated
+analysis compilation for interactive callers. Do not remove `Compilation.Emit`'s
+own validation: supplied diagnostics can still come from a different compilation;
+when the same compilation was analyzed, its completed diagnostic state is reused.
+Generators run when that compilation is created, not again to create a second
+analysis compilation for the driver.
+
 Diagnostic results must be tied to a document/project snapshot and editor
 document version. Stale results are dropped. Skipped, canceled, or failed
 background semantic/analyzer work must not publish an empty diagnostic set that

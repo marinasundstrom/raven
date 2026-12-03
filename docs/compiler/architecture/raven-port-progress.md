@@ -18,6 +18,33 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 ## Main reconciliation (2026-12-02; validation in progress)
 
+One-shot driver diagnostics now reuse the emitting project/compilation snapshot
+through an internal workspace entry point, preserving the existing analyzer
+pipeline and option mapping. Public workspace diagnostics retain their separate
+analysis lane; `Compilation.Emit` still validates its own compilation. A generated
+source regression proves one generator execution and no repeated full diagnostic
+passes at emit with reuse, versus two generator executions and a second pass for
+each tree through the prior driver flow. Generated code returns the expected value,
+analyzer diagnostics retain their generated-tree locations, and compiler/generator
+errors prevent emission. Failure/cancellation recovery and cache retry are covered.
+Workspace and driver sources are not yet Raven-ported; retain this ownership
+contract when translating them. This is target-independent orchestration, validated
+on .NET only, with no native neoCLR execution claim or whole-build speedup claim.
+
+The 43-case analyzer baseline passed. A broader pre-change generator/emit run had
+31 passes and two failures: an isolated-output-relative Raven.Core path resolved
+outside the worktree, and a forwarded-framework-type assertion found no matching
+reference. These are not treated as passing or attributed to this change.
+The focused post-change suite passes 70 cases, all 4,359 C# parity cases pass,
+.NET 10/11 core builds pass, and the .NET 11 driver compiles a smoke fixture
+successfully. Exact-file whitespace formatting completed. No RavenDoc was generated.
+
+The full Raven build using the preceding semantic-depth host (session 53378)
+terminated with exit status 1 after roughly 90 minutes, without a compiler error
+in its log. No new crash report or emitted assembly was found; Raven parity did
+not run. The cause of termination is unproven. This is a failed/incomplete gate,
+not a successful build or proof of a compiler hang.
+
 Semantic access, query-binding and source-declaration depth scopes now clear
 inactive `AsyncLocal` entries instead of retaining boxed zeros. A stack sample
 from the full Raven build exposed execution-context map copying at query exit.

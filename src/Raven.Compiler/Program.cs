@@ -1462,7 +1462,7 @@ var projectDocumentationOptions = project.DocumentationOptions;
 var automaticDocumentationOutputs = new List<(DocumentationFormat Format, string OutputPath)>();
 var requiresWorkspaceDiagnostics = noEmit || project.AnalyzerReferences.Any() || project.GeneratorReferences.Any();
 ImmutableArray<Diagnostic> diagnostics = requiresWorkspaceDiagnostics
-    ? workspace.GetDiagnostics(projectId)
+    ? workspace.GetDiagnostics(project, compilation)
     : ImmutableArray<Diagnostic>.Empty;
 
 EmitResult? result = null;

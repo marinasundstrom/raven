@@ -478,7 +478,18 @@ public class Workspace
             ?? throw new ArgumentException("Project not found", nameof(projectId));
 
         var compilation = CreateAnalysisCompilation(project, new HashSet<ProjectId>());
-        var cacheKey = new ProjectDiagnosticsCacheKey(projectId, project.Version, compilation);
+        return GetDiagnostics(project, compilation, analyzerOptions, cancellationToken);
+    }
+
+    // One-shot callers already own the compilation they will emit. Reuse that
+    // snapshot for analysis without changing the workspace's isolated analysis lane.
+    internal ImmutableArray<Diagnostic> GetDiagnostics(
+        Project project,
+        Compilation compilation,
+        CompilationWithAnalyzersOptions? analyzerOptions = null,
+        CancellationToken cancellationToken = default)
+    {
+        var cacheKey = new ProjectDiagnosticsCacheKey(project.Id, project.Version, compilation);
         if (analyzerOptions is null &&
             _projectDiagnosticsCache.TryGetValue(cacheKey, out var cachedDiagnostics))
         {
