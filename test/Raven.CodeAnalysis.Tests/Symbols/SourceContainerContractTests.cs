@@ -140,6 +140,60 @@ public sealed class SourceContainerContractTests
         Assert.Null(module.ResolveMetadataMember(module.GlobalNamespace, "Missing"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TypeLookupIgnoresNonNamedMembersAndSeesLaterRegistrations(bool merged)
+    {
+        var assembly = new SourceAssemblySymbol(new Services(), "Test", []);
+        var module = new SourceModuleSymbol("Main", assembly, [], [], []);
+        var source = (SourceNamespaceSymbol)module.GlobalNamespace;
+        NamespaceSymbol lookup = merged ? new MergedNamespaceSymbol([source], null) : source;
+        source.AddMember(Make<TypeParameterSymbol>(SymbolKind.TypeParameter, "Item"));
+        source.AddMember(Make<Symbol>(SymbolKind.Method, "Item"));
+
+        Assert.Null(lookup.LookupType("Item"));
+        Assert.Null(source.LookupTypeDeclared("Item"));
+
+        var item = Type("Item", 0);
+        source.AddMember(item);
+        Assert.Same(item, lookup.LookupType("Item"));
+        Assert.Same(item, source.LookupTypeDeclared("Item"));
+
+        source.AddMember(item);
+        Assert.Same(item, lookup.LookupType("Item"));
+        Assert.Same(item, source.LookupTypeDeclared("Item"));
+        Assert.Null(lookup.LookupType("Missing"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TypeLookupReevaluatesAritySelectionAfterRegistration(bool merged)
+    {
+        var services = new Services();
+        var assembly = new SourceAssemblySymbol(services, "Test", []);
+        var module = new SourceModuleSymbol("Main", assembly, [], [], []);
+        var source = (SourceNamespaceSymbol)module.GlobalNamespace;
+        NamespaceSymbol lookup = merged ? new MergedNamespaceSymbol([source], null) : source;
+        var one = Type("Item", 1);
+        var two = Type("Item", 2);
+        var zero = Type("Item", 0);
+
+        source.AddMember(one);
+        Assert.Same(one, source.LookupTypeDeclared("Item"));
+        Assert.Empty(services.CompletionRequests);
+        Assert.Same(one, lookup.LookupType("Item"));
+
+        source.AddMember(two);
+        Assert.Null(lookup.LookupType("Item"));
+        Assert.Null(source.LookupTypeDeclared("Item"));
+
+        source.AddMember(zero);
+        Assert.Same(zero, lookup.LookupType("Item"));
+        Assert.Same(zero, source.LookupTypeDeclared("Item"));
+    }
+
     private static NamedTypeSymbol Type(string name, int arity, ImmutableArray<Symbol> members = default)
     {
         var type = Make<NamedTypeSymbol>(SymbolKind.Type, name);

@@ -18,6 +18,15 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 ## Main reconciliation (2026-12-02; validation in progress)
 
+Namespace lookup preparation adds four shared source/merged namespace contract
+cases for non-named member filtering, duplicate registrations, late registrations
+and arity-selection changes. The declared-only lookup must not trigger declaration
+completion. All 25 focused C# namespace/container contract cases pass; these tests
+are linked into both parity projects, but execution against the full Raven library
+remains pending its reconciliation build. No lookup implementation or cache policy
+changes are included in this coverage slice.
+
+
 Reconcile main `9b3dabcfb` into port `56632bd18`, preserving both histories and
 retaining the renamed symbol API, target-service boundaries and receiver-aware
 portable lowering. Main's extended metadata, native finality, constructed explicit
