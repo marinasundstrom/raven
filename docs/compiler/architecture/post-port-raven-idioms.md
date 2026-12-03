@@ -95,6 +95,18 @@ C# and Raven implementations aligned while both are maintained.
   behavior when given a partial or inconsistent chain. Keep this separate from
   reflection cache identity corrections; avoid caching caller-owned chain data.
 
+- `CompilationSymbolLookup` internal reference loops: `Compilation.ReferencedAssemblySymbols`
+  exposes the module's immutable array as `IEnumerable`, boxing the collection and
+  its enumerator. A .NET 11 probe over an initialized one-reference compilation
+  measured 5,600,000 bytes for 100,000 warmed enumerations through that property,
+  versus zero through `Compilation.Module.ReferencedAssemblySymbols`; both yielded
+  the same count. Consider the typed module array in internal loops while retaining
+  the public API. Validate reference order, initialization, selected target modules,
+  forwarding and lookup misses before applying the change, and measure real lookup
+  frequency before claiming a compilation speedup. Do not combine this local change
+  with source/import lookup caching: declaration registration and fallback ordering
+  require separate correctness evidence. Probe: `/tmp/raven-reference-enumeration-probe.log`.
+
 - `PEModuleSymbol.GetType` / `ResolveFromAssemblySymbols`: profile repeated assembly
   identity and metadata-name construction on uncached cross-assembly lookups.
   Consider one per-call identity snapshot before another cache. Preserve full
