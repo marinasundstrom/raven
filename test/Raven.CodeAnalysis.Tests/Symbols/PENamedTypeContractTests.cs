@@ -123,6 +123,92 @@ public sealed class PENamedTypeContractTests
     }
 
     [Theory]
+    [InlineData("Unrelated.Marker", false, false)]
+    [InlineData("Example.TopLevelAttribute", true, false)]
+    [InlineData("System.Runtime.CompilerServices.TopLevelAttribute", true, true)]
+    public void ContainerClassificationCachesCompleteResultsIndependently(string name, bool language, bool runtime)
+    {
+        var metadata = new ContainerAttributeType { Attributes = [new NamedAttribute(name)] };
+        var symbol = Create(metadata);
+        var languageContainer = (INamespaceMemberContainer)symbol;
+        var runtimeContainer = (ICliRuntimeNamespaceContainer)symbol;
+        Assert.Equal(language, languageContainer.IsNamespaceMemberContainer);
+        Assert.Equal(runtime, runtimeContainer.IsRuntimeNamespaceContainer);
+        var reads = metadata.Reads;
+        Assert.Equal(language, languageContainer.IsNamespaceMemberContainer);
+        Assert.Equal(runtime, runtimeContainer.IsRuntimeNamespaceContainer);
+        Assert.Equal(reads, metadata.Reads);
+    }
+
+    [Fact]
+    public void ContainerClassificationRetriesRecoveredAttributeEnumeration()
+    {
+        var metadata = new ContainerAttributeType { Failure = new ArgumentException("incomplete") };
+        var symbol = (INamespaceMemberContainer)Create(metadata);
+        Assert.False(symbol.IsNamespaceMemberContainer);
+        metadata.Failure = null;
+        metadata.Attributes = [new NamedAttribute("Example.TopLevelAttribute")];
+        Assert.True(symbol.IsNamespaceMemberContainer);
+        Assert.Equal(2, metadata.Reads);
+        Assert.True(symbol.IsNamespaceMemberContainer);
+        Assert.Equal(2, metadata.Reads);
+    }
+
+    [Fact]
+    public void ContainerClassificationRetriesUnresolvedAttributeNames()
+    {
+        var attribute = new NamedAttribute("Example.TopLevelAttribute") { Failure = new TypeLoadException("unresolved") };
+        var metadata = new ContainerAttributeType { Attributes = [attribute] };
+        var symbol = (INamespaceMemberContainer)Create(metadata);
+        Assert.False(symbol.IsNamespaceMemberContainer);
+        attribute.Failure = null;
+        Assert.True(symbol.IsNamespaceMemberContainer);
+        Assert.Equal(2, metadata.Reads);
+    }
+
+    [Fact]
+    public void PositiveContainerClassificationDoesNotInspectLaterAttributes()
+    {
+        var failure = new InvalidOperationException("must retain short circuit");
+        var metadata = new ContainerAttributeType
+        {
+            Attributes = [new NamedAttribute("Example.TopLevelAttribute"), new NamedAttribute("Other") { Failure = failure }]
+        };
+        var symbol = Create(metadata);
+        Assert.True(((INamespaceMemberContainer)symbol).IsNamespaceMemberContainer);
+        Assert.True(((INamespaceMemberContainer)symbol).IsNamespaceMemberContainer);
+        Assert.Equal(1, metadata.Reads);
+        Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => ((ICliRuntimeNamespaceContainer)symbol).IsRuntimeNamespaceContainer));
+    }
+
+    private sealed class ContainerAttributeType() : TypeDelegator(typeof(AttributeFixture))
+    {
+        public int Reads { get; private set; }
+        public Exception? Failure { get; set; }
+        public IList<CustomAttributeData> Attributes { get; set; } = [];
+
+        public override IList<CustomAttributeData> GetCustomAttributesData()
+        {
+            Reads++;
+            if (Failure is not null)
+                throw Failure;
+            return Attributes;
+        }
+    }
+
+    private sealed class NamedAttribute(string name) : CustomAttributeData
+    {
+        private readonly Type _type = new AttributeNameType(name);
+        public Exception? Failure { get; set; }
+        public override Type AttributeType => Failure is null ? _type : throw Failure;
+    }
+
+    private sealed class AttributeNameType(string name) : TypeDelegator(typeof(Attribute))
+    {
+        public override string? FullName => name;
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]

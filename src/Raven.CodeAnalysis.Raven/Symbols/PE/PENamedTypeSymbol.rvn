@@ -213,9 +213,56 @@ internal partial open class PENamedTypeSymbol : PESymbol, NamedTypeSymbol, ICliR
         }
     }
 
-    val ICliRuntimeNamespaceContainer.IsRuntimeNamespaceContainer: bool => HasCustomAttribute(func(name) => name == "System.Runtime.CompilerServices.TopLevelAttribute")
+    // 0 is unknown/incomplete, 1 is a complete negative, 2 is a positive match.
+    private field _runtimeNamespaceContainerClassification: int = 0
 
-    val INamespaceMemberContainer.IsNamespaceMemberContainer: bool => HasCustomAttribute(func(name) => string.Equals(name, "TopLevel", StringComparison.Ordinal) || string.Equals(name, "TopLevelAttribute", StringComparison.Ordinal) || name.EndsWith(".TopLevel", StringComparison.Ordinal) || name.EndsWith(".TopLevelAttribute", StringComparison.Ordinal))
+    private field _namespaceMemberContainerClassification: int = 0
+
+    val ICliRuntimeNamespaceContainer.IsRuntimeNamespaceContainer: bool => HasCachedNamespaceContainerAttribute(ref _runtimeNamespaceContainerClassification, runtimeOnly: true)
+
+    val INamespaceMemberContainer.IsNamespaceMemberContainer: bool => HasCachedNamespaceContainerAttribute(ref _namespaceMemberContainerClassification, runtimeOnly: false)
+
+    private func HasCachedNamespaceContainerAttribute(ref classification: int, runtimeOnly: bool) -> bool {
+        let cached = Volatile.Read(ref classification)
+        if cached != 0 {
+            return cached == 2
+        }
+        let attributes: IList<CustomAttributeData> = GetContainerAttributesOrNull() else {
+            return false
+        }
+        var complete = true
+        for attribute in attributes {
+            let name: string = GetAttributeTypeName(attribute) else {
+                complete = false
+                continue
+            }
+            let matches = if runtimeOnly {
+                name == "System.Runtime.CompilerServices.TopLevelAttribute"
+            } else {
+                string.Equals(name, "TopLevel", StringComparison.Ordinal) ||
+                string.Equals(name, "TopLevelAttribute", StringComparison.Ordinal) ||
+                name.EndsWith(".TopLevel", StringComparison.Ordinal) ||
+                name.EndsWith(".TopLevelAttribute", StringComparison.Ordinal)
+            }
+            if matches {
+                Interlocked.CompareExchange(ref classification, 2, 0)
+                return true
+            }
+        }
+        if complete {
+            Interlocked.CompareExchange(ref classification, 1, 0)
+        }
+        return false
+    }
+
+    private func GetContainerAttributesOrNull() -> IList<CustomAttributeData>? {
+        try {
+            return _typeInfo.GetCustomAttributesData()
+        } catch (ArgumentException) {
+            // Null distinguishes recovery from a complete, empty attribute list.
+            return null
+        }
+    }
 
     internal func HasCustomAttribute(predicate: (string) -> bool) -> bool {
         for attribute in GetCustomAttributesSafe(_typeInfo) {

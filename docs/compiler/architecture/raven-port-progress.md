@@ -18,6 +18,21 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 ## Main reconciliation (2026-12-02; validation in progress)
 
+PE namespace-container classification now caches each marker independently in both
+compiler sources. Complete-negative and positive results are retained; incomplete
+attribute enumeration and unresolved type names remain retryable. Early positives
+still avoid later bad attributes. A nullable-returning helper distinguishes
+recovery from a complete empty list and keeps both translations close without an
+uninitialized immutable Raven local. Five added checks fail on the old compiler;
+all 4,358 C# parity cases and 65 adjacent namespace/metadata cases now pass. Six
+exact extracted Raven member cases pass over bootstrap services, not the full
+ported library. Warmed 10,000-query probes drop from 10,000 attribute reads and
+15,604,832 allocated bytes to zero reads/bytes in both implementations. Compiler
+builds pass for net10.0 and net11.0; runtime checks used net11.0. No native runtime
+execution or whole-build speedup is claimed. The existing reconciliation build
+continues with its original compiler and does not cover this later optimization.
+
+
 AssemblyReferenceNormalizer port preparation now protects nested generic calls
 between same-name, same-arity, same-parameter-count overloads. The behavior test
 uses List<T> in both bodies, crosses int/string method instantiations and checks a

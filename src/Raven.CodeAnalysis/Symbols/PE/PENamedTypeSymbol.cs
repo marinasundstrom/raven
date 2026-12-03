@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Net.NetworkInformation;
 using System.Reflection;
+using System.Threading;
 
 using Raven.CodeAnalysis;
 using Raven.CodeAnalysis.Metadata;
@@ -256,14 +257,65 @@ internal partial class PENamedTypeSymbol : PESymbol, NamedTypeSymbol, ICliRuntim
         }
     }
 
-    bool ICliRuntimeNamespaceContainer.IsRuntimeNamespaceContainer => HasCustomAttribute(static name =>
-        name == "System.Runtime.CompilerServices.TopLevelAttribute");
+    // 0 is unknown/incomplete, 1 is a complete negative, 2 is a positive match.
+    private int _runtimeNamespaceContainerClassification;
+    private int _namespaceMemberContainerClassification;
 
-    bool INamespaceMemberContainer.IsNamespaceMemberContainer => HasCustomAttribute(static name =>
-        string.Equals(name, "TopLevel", StringComparison.Ordinal) ||
-        string.Equals(name, "TopLevelAttribute", StringComparison.Ordinal) ||
-        name.EndsWith(".TopLevel", StringComparison.Ordinal) ||
-        name.EndsWith(".TopLevelAttribute", StringComparison.Ordinal));
+    bool ICliRuntimeNamespaceContainer.IsRuntimeNamespaceContainer =>
+        HasCachedNamespaceContainerAttribute(ref _runtimeNamespaceContainerClassification, runtimeOnly: true);
+
+    bool INamespaceMemberContainer.IsNamespaceMemberContainer =>
+        HasCachedNamespaceContainerAttribute(ref _namespaceMemberContainerClassification, runtimeOnly: false);
+
+    private bool HasCachedNamespaceContainerAttribute(ref int classification, bool runtimeOnly)
+    {
+        var cached = Volatile.Read(ref classification);
+        if (cached != 0)
+            return cached == 2;
+
+        if (GetContainerAttributesOrNull() is not { } attributes)
+            return false;
+
+        var complete = true;
+        foreach (var attribute in attributes)
+        {
+            var name = GetAttributeTypeName(attribute);
+            if (name is null)
+            {
+                complete = false;
+                continue;
+            }
+
+            var matches = runtimeOnly
+                ? name == "System.Runtime.CompilerServices.TopLevelAttribute"
+                : string.Equals(name, "TopLevel", StringComparison.Ordinal) ||
+                  string.Equals(name, "TopLevelAttribute", StringComparison.Ordinal) ||
+                  name.EndsWith(".TopLevel", StringComparison.Ordinal) ||
+                  name.EndsWith(".TopLevelAttribute", StringComparison.Ordinal);
+            if (matches)
+            {
+                Interlocked.CompareExchange(ref classification, 2, 0);
+                return true;
+            }
+        }
+
+        if (complete)
+            Interlocked.CompareExchange(ref classification, 1, 0);
+        return false;
+    }
+
+    private IList<CustomAttributeData>? GetContainerAttributesOrNull()
+    {
+        try
+        {
+            return _typeInfo.GetCustomAttributesData();
+        }
+        catch (ArgumentException)
+        {
+            // Null distinguishes recovery from a complete, empty attribute list.
+            return null;
+        }
+    }
 
     internal bool HasCustomAttribute(Func<string, bool> predicate)
     {

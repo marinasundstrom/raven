@@ -659,3 +659,16 @@ its implemented-interface metadata, following C#. This does not make that interf
 accessible by name to external source code. Base classes and inherited interfaces
 of an interface retain their visibility requirements. This rule is owned by shared
 declaration binding and does not depend on the selected runtime representation.
+
+
+### PE namespace-container classification
+
+PENamedTypeSymbol retains independent classification state for the broad language
+namespace-member marker and the exact CLI runtime marker. Positive matches and
+complete negative scans are cached per symbol. Recovery from ArgumentException
+while obtaining attributes, or an unresolved attribute type name, remains
+retryable; recovery must not be cached as absence. Each classification preserves
+its own early positive return, so querying one marker does not inspect later
+attributes merely to populate the other cache. General custom-attribute queries
+and deferred safe enumeration retain their existing behavior. This internal
+optimization does not change target policy or introduce a public cache API.
