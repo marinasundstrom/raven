@@ -324,6 +324,16 @@ public partial class Compilation
             return true;
         }
 
+        static bool IsPointerInteger(TypeSymbol type)
+            => type.SpecialType is SpecialType.System_SByte or SpecialType.System_Byte or
+                SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Int32 or
+                SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64 or
+                SpecialType.System_IntPtr or SpecialType.System_UIntPtr;
+
+        if (source is PointerTypeSymbol && IsPointerInteger(destination) ||
+            destination is PointerTypeSymbol && IsPointerInteger(source))
+            return Finalize(new Conversion(isImplicit: false, isPointer: true));
+
         // A native address may be reinterpreted explicitly without changing its bits.
         // Erasing the pointee to void is the one implicit non-identity pointer conversion.
         if (source is PointerTypeSymbol && destination is PointerTypeSymbol pointerTarget)

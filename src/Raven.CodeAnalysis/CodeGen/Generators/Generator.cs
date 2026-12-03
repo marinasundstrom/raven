@@ -477,7 +477,12 @@ internal abstract class Generator
 
         if (conversion.IsPointer)
         {
-            ILGenerator.Emit(OpCodes.Conv_U);
+            if (from is PointerTypeSymbol && to is not PointerTypeSymbol)
+                EmitNumericConversion(Compilation.GetSpecialType(SpecialType.System_UIntPtr), to, isChecked);
+            else if (from is not PointerTypeSymbol && to is PointerTypeSymbol && from.SpecialType != SpecialType.None)
+                EmitNumericConversion(from, Compilation.GetSpecialType(SpecialType.System_UIntPtr), isChecked);
+            else
+                ILGenerator.Emit(OpCodes.Conv_U);
             return;
         }
 

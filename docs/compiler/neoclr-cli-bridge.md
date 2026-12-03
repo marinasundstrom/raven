@@ -7,6 +7,24 @@
 
 # neoCLR CLI bridge and native metadata replacement
 
+## Explicit integer/pointer conversion bridge (2026-12-03)
+
+Native intent is explicit conversion between integer values and native addresses,
+without dereferencing memory. Shared classification owns the accepted integral
+types and implicit rejection. Generator owns temporary CLI numeric encoding;
+LinearMethodBody requests native-unsigned numeric conversions and pointer casts
+through target capabilities. Missing type or operation support rejects the body.
+
+Native address conversion operations with equivalent width/sign behavior must
+replace this CLI transport. Native pointer tracking and integer/address interchange
+remain runtime admission concerns; compiler classification does not establish that
+neoCLR can execute the body. Checked pointer lowering remains a compiler gap, not
+a permanent neoCLR language restriction. Current evidence compares unchecked .NET
+runtime results against C# on a 64-bit host and exercises controlled neoCLR
+classification plus portable admission; no native execution or metadata format
+change is claimed.
+
+
 ## Pointer address comparisons (2026-12-03)
 
 Native semantic intent is unsigned native-address comparison for all six operators

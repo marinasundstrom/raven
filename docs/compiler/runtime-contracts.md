@@ -1,5 +1,21 @@
 # Runtime Contracts
 
+## Explicit integer/pointer conversion admission (2026-12-03)
+
+Shared conversion classification admits explicit pointer conversions to/from the
+ten integral special types, including native integers. General .NET emission
+reuses numeric conversion emission with an unsigned native-address intermediate.
+Portable lowering uses numeric conversions and pointer casts, checks both type
+capabilities, and retains final instruction admission. Managed-reference/address
+conversions retain their existing paths. No Runtime Contract configuration changes.
+
+Compilation.Conversions, Generator and LinearMethodBody remain unported C# owners;
+the Raven Conversion value contract already preserves IsPointer. Future owner
+translations must retain these rules. Checked pointer conversion lowering remains
+unsupported. Runtime oracle coverage is on modern 64-bit .NET, not 32-bit or native
+neoCLR execution.
+
+
 ## Pointer comparison admission (2026-12-03)
 
 Shared operator binding recognizes all six pointer comparisons, preserves the

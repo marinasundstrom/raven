@@ -259,5 +259,18 @@ if !TryParse(arg, out total) {
 
 Metadata-only method references preserve pointer signatures when rewritten for a
 target framework, including native void-pointer parameters and return values.
-This is an emission guarantee; it does not add otherwise unsupported native-sized
-numeric or pointer conversions to the language.
+This emission guarantee is separate from the language conversion rules below.
+
+### Explicit integer/pointer conversions
+
+In an unsafe context, explicit casts convert a pointer to or from `sbyte`, `byte`,
+`short`, `ushort`, `int`, `uint`, `long`, `ulong`, `nint` or `nuint`. These conversions
+are never implicit. Boolean, character, floating-point and decimal types do not
+participate. Ordinary unchecked .NET conversions use native unsigned addresses,
+with the destination integer width controlling truncation or extension. No memory
+is dereferenced by a cast. Integer/pointer mappings are platform-dependent.
+
+Checked pointer conversion lowering remains an implementation gap (RAV0373), as
+recorded in the checked-expression specification. Portable targets must admit both
+types and every required operation; shared classification alone does not establish
+native neoCLR execution support.

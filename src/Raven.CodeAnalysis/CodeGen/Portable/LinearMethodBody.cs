@@ -2178,6 +2178,23 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                     conversion.Type.SpecialType == SpecialType.System_Int32 && conversion.Expression.Type is NamedTypeSymbol { TypeKind: TypeKind.Enum, EnumUnderlyingType.SpecialType: SpecialType.System_Int32 }:
                     if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
                     instructions.Add(new(LinearInstructionKind.EnumToInt32, Syntax(expression), Type: conversion.Expression.Type)); return true;
+                case BoundConversionExpression conversion when conversion.Conversion.IsPointer &&
+                    (conversion.Expression.Type is PointerTypeSymbol && IsNumeric(conversion.Type.SpecialType) ||
+                     conversion.Type is PointerTypeSymbol && IsNumeric(conversion.Expression.Type.SpecialType)) &&
+                    TryType(conversion.Expression.Type, false, out var addressSource) &&
+                    TryType(conversion.Type, false, out var addressTarget) &&
+                    capabilities?.Allows(addressSource) == true && capabilities.Allows(addressTarget):
+                    if (!LowerValue(conversion.Expression, atStatementBoundary: atStatementBoundary)) return false;
+                    if (conversion.Type is PointerTypeSymbol)
+                    {
+                        ConvertNumeric(conversion.Expression.Type.SpecialType, SpecialType.System_UIntPtr, Syntax(expression), conversion.IsChecked);
+                        instructions.Add(new(LinearInstructionKind.PointerCast, Syntax(expression), Type: conversion.Type));
+                    }
+                    else
+                    {
+                        ConvertNumeric(SpecialType.System_UIntPtr, conversion.Type.SpecialType, Syntax(expression), conversion.IsChecked);
+                    }
+                    return true;
                 case BoundConversionExpression conversion when !conversion.IsIdentity && !conversion.IsUserDefined && conversion.Conversion.Exists &&
                     conversion.Expression.Type is PointerTypeSymbol && conversion.Type is PointerTypeSymbol &&
                     TryType(conversion.Expression.Type, false, out var sourcePointer) &&

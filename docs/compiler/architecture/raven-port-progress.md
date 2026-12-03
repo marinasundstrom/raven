@@ -16,6 +16,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Explicit integer/pointer conversion stabilization (2026-12-03)
+
+Shared classification now admits explicit conversions between pointers and the ten
+integer types, retaining implicit rejection and exclusion of Boolean, character,
+floating-point and decimal types. General emission uses native-unsigned numeric
+conversion semantics. Portable lowering retains type and instruction capability
+checks and leaves managed-reference/address conversions on their existing paths.
+The three implementation owners remain C# foundations awaiting translation; the
+ported Conversion contract already carries IsPointer.
+
+The production baseline passed 15 of 27 contracts: all ten runtime cases and both
+target classification cases failed. Production validation now builds the compiler
+for .NET 10 and .NET 11, passes 173 focused/adjacent .NET 11 tests (including 28 new
+conversion contracts), and passes all 4,492 C# parity cases. Runtime cases compare
+boundary values against compiled C# methods on this 64-bit host without memory
+dereferences. Controlled neoCLR classification and portable capability denial are
+covered; native execution and 32-bit behavior are not established. Compiler DLL
+hashes match both test copies. Whitespace formatting and diff checks pass.
+
+The checked-context audit confirms the existing RAV0373 lowering limitation;
+checked support and pointer/null comparison remain separate stabilization work.
+No new syntax, grammar token, runtime configuration or RavenDoc generation.
+Evidence: `artifacts/compiler-port/pointer-conversions` and
+`/tmp/raven-pointer-conversions-production-*.log`. The full Raven integration
+checkpoint remains unchanged by this C# owner correction.
+
+
 ## Pointer comparison stabilization (2026-12-03)
 
 The linear-emission baseline exposed missing shared pointer comparison binding.

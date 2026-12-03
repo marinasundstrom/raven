@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Admit explicit unchecked conversions between pointers and integer types, including native integers. Preserve implicit rejection and portable target capability checks; checked pointer lowering remains unsupported.
+
 - 2026-12-03: Support all six pointer-to-pointer comparisons in shared C#/Raven operator binding. Compare unsigned native addresses in .NET emission and retain explicit portable-target capability checks, including for different pointer element types.
 
 - 2026-12-03: Port the logical linear-emission value contracts to Raven, preserving record equality, readonly metadata, source locations and compiler-symbol identity while keeping physical backend handles separate.
