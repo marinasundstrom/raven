@@ -15,6 +15,52 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class AssemblyReferenceNormalizerTests
 {
     [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NormalizeCoreLibReference_PersistsResolvedTypeScopesWithoutCoreLib(bool resolveScope)
+    {
+        using var fixture = AssemblyDefinition.CreateAssembly(
+            new AssemblyNameDefinition("ScopeFixture", new Version(1, 0)), "ScopeFixture", ModuleKind.Dll);
+        var module = fixture.MainModule;
+        var owner = new TypeDefinition("Fixture", "Holder", Mono.Cecil.TypeAttributes.Public, module.TypeSystem.Object);
+        module.Types.Add(owner);
+        var source = new AssemblyNameReference("System.Private.Xml", new Version(10, 0, 0, 0));
+        module.AssemblyReferences.Add(source);
+        owner.Fields.Add(new FieldDefinition("Document", Mono.Cecil.FieldAttributes.Public,
+            new TypeReference("System.Xml", "XmlDocument", module, source)));
+        using var input = new MemoryStream();
+        fixture.Write(input);
+        using var output = new MemoryStream();
+        var target = new AssemblyNameReference("System.Xml.ReaderWriter", new Version(10, 0, 0, 0));
+        var resolverCalled = false;
+
+        AssemblyReferenceNormalizer.NormalizeCoreLibReference(input, output, resolveTargetTypeScope: name =>
+        {
+            if (name != "System.Xml.XmlDocument")
+                return null;
+            resolverCalled = true;
+            return resolveScope ? target : null;
+        });
+
+        Assert.True(resolverCalled);
+        output.Position = 0;
+        using var result = AssemblyDefinition.ReadAssembly(output);
+        var field = Assert.Single(Assert.Single(result.MainModule.Types, type => type.Name == "Holder").Fields);
+        var scope = Assert.IsType<AssemblyNameReference>(field.FieldType.Scope);
+        Assert.Equal(resolveScope ? target.FullName : source.FullName, scope.FullName);
+        if (resolveScope)
+        {
+            Assert.Contains(result.MainModule.AssemblyReferences, reference => reference.FullName == target.FullName);
+            Assert.DoesNotContain(result.MainModule.AssemblyReferences, reference => reference.FullName == source.FullName);
+        }
+        else
+        {
+            Assert.Equal(input.ToArray(), output.ToArray());
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void Emit_MetadataOnlyNativeMethods_PreserveVoidPointerSignatures(bool retarget)

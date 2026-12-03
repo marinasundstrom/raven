@@ -59,14 +59,14 @@ internal static class AssemblyReferenceNormalizer
         RewriteMetadataMethodProxies(module, metadataMethodProxies, targetReferences);
         RewriteMetadataFieldProxies(module, metadataFieldProxies, targetReferences);
         RetargetKeptCoreLibraryTypeScopes(module, targetReferences);
-        RetargetRuntimeTypesToDeclaredScopes(module, resolveTargetTypeScope);
+        var retargetedRuntimeTypes = RetargetRuntimeTypesToDeclaredScopes(module, resolveTargetTypeScope);
         var coreLibRefs = module.AssemblyReferences
             .Where(reference => string.Equals(reference.Name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase))
             .ToArray();
 
         if (coreLibRefs.Length == 0)
         {
-            if (repairedEnumFields || rewroteMetadataMethods || unitContract is not null || targetReferences is { Count: > 0 })
+            if (repairedEnumFields || rewroteMetadataMethods || retargetedRuntimeTypes || unitContract is not null || targetReferences is { Count: > 0 })
             {
                 RetargetAssemblyIdentities(module, targetReferences);
                 assembly.Write(peOutput, CreateWriterParameters(pdbOutput));
@@ -572,12 +572,12 @@ internal static class AssemblyReferenceNormalizer
         }
     }
 
-    private static void RetargetRuntimeTypesToDeclaredScopes(
+    private static bool RetargetRuntimeTypesToDeclaredScopes(
         ModuleDefinition module,
         Func<string, AssemblyNameReference?>? resolveTargetTypeScope)
     {
         if (resolveTargetTypeScope is null)
-            return;
+            return false;
 
         var replacedScopes = new HashSet<AssemblyNameReference>();
         foreach (var type in EnumerateTypeReferences(module))
@@ -608,6 +608,8 @@ internal static class AssemblyReferenceNormalizer
         foreach (var scope in replacedScopes)
             if (!ModuleStillUsesReference(module, scope))
                 module.AssemblyReferences.Remove(scope);
+
+        return replacedScopes.Count > 0;
     }
 
     private static void RetargetKeptCoreLibraryTypeScopes(

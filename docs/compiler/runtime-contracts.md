@@ -5613,7 +5613,12 @@ normalization resolves these types through the compilation's selected framework
 declarations, just as it already does for core-library facade types. Public
 `XmlWriter`, `XmlReader` and `XDocument` signatures must be consumable with .NET
 reference assemblies without adding private runtime assemblies to the consumer.
-Types with no selected declaration retain their existing scope. This correction
+Scope changes must be persisted even when the image has no
+`System.Private.CoreLib` reference and no separate assembly-identity mapping.
+Normalization tracks actual scope replacements before choosing the unchanged-image
+copy path; a resolver that makes no replacement preserves the input bytes.
+Focused Cecil metadata fixtures validate both paths without loading the target
+runtime. Types with no selected declaration retain their existing scope. This correction
 belongs to .NET CLI emission; it does not add XML APIs or change native neoCLR
 metadata semantics.
 

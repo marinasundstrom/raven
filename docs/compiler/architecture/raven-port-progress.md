@@ -18,6 +18,21 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 ## Main reconciliation (2026-12-02; validation in progress)
 
+Metadata-normalizer preparation (2026-12-03): a reduced fixture exposed dropped
+scope replacements when no System.Private.CoreLib reference or separate identity
+mapping was present. The resolver ran, but the unchanged-image fast path copied
+the original bytes. Normalization now reports actual scope replacements before
+choosing that path. Two focused C# regression cases prove persistence and preserve
+byte-for-byte copying when the resolver finds no replacement. The replacement
+case fails on the previous compiler and both pass in the isolated C# assertion
+harness with the fix. All 40 adjacent metadata/runtime-contract tests pass against
+the isolated .NET 11 compiler build; the initial ten-test normalizer baseline and
+touched-file whitespace formatting also pass. The
+normalizer has not yet been ported; carry this corrected contract into its Raven
+translation. This is CLI persistence behavior, not a native neoCLR language rule.
+The ongoing full Raven rebuild uses its previously frozen host and does not
+include this subsequent fix. Evidence: `/tmp/raven-normalizer-scope-*.log`.
+
 Generic slot-kind stabilization (2026-12-03): preparation for the metadata-helper
 port exposed a return-signature mismatch. Persisted method generic parameters
 reported `IsGenericMethodParameter = true` while `DeclaringMethod` was not yet
