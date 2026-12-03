@@ -756,7 +756,7 @@ func Test(value: object) -> int {
         const string source = """
 import System.Collections.Generic.*
 
-let value: Dictionary<string, int> = !["Ada": 42, "Grace": 43]
+let value: Dictionary<string, int> = ["Ada": 42, "Grace": 43]
 let result = match value {
     ["Ada": let age, "Grace": _] => 1
     _ => 0
@@ -1242,7 +1242,7 @@ let result = [for n in numbers if n % 2 == 0 => n * n]
         const string source = """
 import System.Collections.Generic.*
 
-let other: Dictionary<string, int> = !["b": 2]
+let other: Dictionary<string, int> = ["b": 2]
 let xs = [1, 2, 3]
 let map = [
     "a": 1,

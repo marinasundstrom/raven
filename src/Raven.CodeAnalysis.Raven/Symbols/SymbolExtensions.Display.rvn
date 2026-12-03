@@ -13,7 +13,7 @@ import System.Text.*
 import Raven.CodeAnalysis.Macros.*
 
 public static partial class SymbolExtensions {
-    private static readonly field s_specialTypeNames: Dictionary<string, string> = ![
+    private static readonly field s_specialTypeNames: Dictionary<string, string> = [
         "System.Object": "object",
         "System.String": "string",
         "System.Boolean": "bool",

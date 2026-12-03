@@ -2,6 +2,12 @@ namespace Raven.CodeAnalysis;
 
 public partial class Compilation
 {
+    internal (string Exposed, string Implementation) DefaultItemCollectionTypes
+        => _target.RuntimeContract.DefaultItemCollectionTypes;
+
+    internal (string Exposed, string Implementation) DefaultKeyedCollectionTypes
+        => _target.RuntimeContract.DefaultKeyedCollectionTypes;
+
     internal bool SupportsCovariantMethodReturns => _target.RuntimeContract.SupportsCovariantMethodReturns(this);
 
     internal bool SupportsFunctionTypeMethods => _target.RuntimeContract.SupportsFunctionTypeMethods;

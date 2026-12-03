@@ -807,7 +807,7 @@ class Container {
 
         var collectionLambda = Assert.IsType<BoundFunctionExpression>(model.GetBoundNode(lambdas[1]));
         var collectionReturn = Assert.IsAssignableFrom<NamedTypeSymbol>(collectionLambda.ReturnType);
-        Assert.Equal("ImmutableList", collectionReturn.Name);
+        Assert.Equal("List", collectionReturn.Name);
         Assert.Equal(SpecialType.System_Int32, Assert.Single(collectionReturn.TypeArguments).SpecialType);
 
         var locals = root.DescendantNodes()
@@ -817,7 +817,7 @@ class Container {
                 declarator => Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(declarator)));
 
         Assert.Equal("IEnumerable<string>", locals["words"].Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
-        Assert.Equal("IEnumerable<ImmutableList<int>>", locals["tails"].Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
+        Assert.Equal("IEnumerable<List<int>>", locals["tails"].Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
     }
 
     [Fact]

@@ -11,7 +11,7 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public class CollectionExpressionInferenceSemanticTests : DiagnosticTestBase
 {
     [Fact]
-    public void SpreadInference_WithoutTargetType_UsesImmutableListDefault()
+    public void SpreadInference_WithoutTargetType_UsesListDefault()
     {
         const string source = """
 import System.Collections.Immutable.*
@@ -35,11 +35,11 @@ let newList = [7, ...list, 5]
             .Single(static expression => expression.Elements.Any(element => element is SpreadElementSyntax) && expression.Elements.Count > 1);
 
         var bound = Assert.IsType<BoundCollectionExpression>(model.GetBoundNode(collection));
-        Assert.Equal("ImmutableList<int>", bound.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat));
+        Assert.Equal("List<int>", bound.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat));
     }
 
     [Fact]
-    public void SpreadInference_WithoutTargetType_MultipleSpreadsSameConcreteType_UsesImmutableListDefault()
+    public void SpreadInference_WithoutTargetType_MultipleSpreadsSameConcreteType_UsesListDefault()
     {
         const string source = """
 import System.Collections.Immutable.*
@@ -64,11 +64,11 @@ let merged = [...a, ...b]
             .Single(static expression => expression.Elements.Count == 2 && expression.Elements.All(element => element is SpreadElementSyntax));
 
         var bound = Assert.IsType<BoundCollectionExpression>(model.GetBoundNode(collection));
-        Assert.Equal("ImmutableList<int>", bound.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat));
+        Assert.Equal("List<int>", bound.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat));
     }
 
     [Fact]
-    public void SpreadInference_WithoutTargetType_MultipleConcreteSpreadTypes_UsesImmutableListDefault()
+    public void SpreadInference_WithoutTargetType_MultipleConcreteSpreadTypes_UsesListDefault()
     {
         const string source = """
 import System.Collections.Immutable.*
@@ -94,7 +94,7 @@ let merged = [...a, ...b]
             .Single(static expression => expression.Elements.Count == 2 && expression.Elements.All(element => element is SpreadElementSyntax));
 
         var bound = Assert.IsType<BoundCollectionExpression>(model.GetBoundNode(collection));
-        Assert.Equal("ImmutableList<int>", bound.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat));
+        Assert.Equal("List<int>", bound.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat));
     }
 
     [Fact]
@@ -150,12 +150,12 @@ let inferred = [1, 2.0]
 
         var bound = Assert.IsType<BoundCollectionExpression>(model.GetBoundNode(collection));
         var immutableListType = Assert.IsAssignableFrom<NamedTypeSymbol>(bound.Type);
-        Assert.Equal("ImmutableList`1", immutableListType.MetadataName);
+        Assert.Equal("List`1", immutableListType.MetadataName);
         Assert.Equal(SpecialType.System_Double, immutableListType.TypeArguments.Single().SpecialType);
     }
 
     [Fact]
-    public void NoTargetType_PlainCollectionLiteral_InfersImmutableList()
+    public void NoTargetType_PlainCollectionLiteral_InfersList()
     {
         const string source = """
 let inferred = [1, 2, 3]
@@ -173,39 +173,15 @@ let inferred = [1, 2, 3]
 
         var bound = Assert.IsType<BoundCollectionExpression>(model.GetBoundNode(collection));
         var immutableListType = Assert.IsAssignableFrom<NamedTypeSymbol>(bound.Type);
-        Assert.Equal("ImmutableList`1", immutableListType.MetadataName);
+        Assert.Equal("List`1", immutableListType.MetadataName);
         Assert.Equal("Int32", immutableListType.TypeArguments.Single().MetadataName);
     }
 
     [Fact]
-    public void NoTargetType_DictionaryLiteral_InfersImmutableDictionary()
+    public void NoTargetType_DictionaryLiteral_InfersDictionary()
     {
         const string source = """
 let inferred = ["a": 1, "b": 2]
-""";
-
-        var verifier = CreateVerifier(source);
-        var run = verifier.GetResult();
-
-        Assert.Empty(run.UnexpectedDiagnostics);
-        Assert.Empty(run.MissingDiagnostics);
-
-        var tree = run.Compilation.SyntaxTrees.Single();
-        var model = run.Compilation.GetSemanticModel(tree);
-        var collection = tree.GetRoot().DescendantNodes().OfType<CollectionExpressionSyntax>().Single();
-
-        var bound = Assert.IsType<BoundDictionaryExpression>(model.GetBoundNode(collection));
-        var dictionaryType = Assert.IsAssignableFrom<NamedTypeSymbol>(bound.Type);
-        Assert.Equal("ImmutableDictionary`2", dictionaryType.MetadataName);
-        Assert.Equal(SpecialType.System_String, dictionaryType.TypeArguments[0].SpecialType);
-        Assert.Equal(SpecialType.System_Int32, dictionaryType.TypeArguments[1].SpecialType);
-    }
-
-    [Fact]
-    public void NoTargetType_MutableDictionaryLiteral_InfersDictionary()
-    {
-        const string source = """
-let inferred = !["a": 1, "b": 2]
 """;
 
         var verifier = CreateVerifier(source);
@@ -226,12 +202,36 @@ let inferred = !["a": 1, "b": 2]
     }
 
     [Fact]
-    public void NoTargetType_DictionarySpreadLiteral_InfersImmutableDictionary()
+    public void NoTargetType_MutableDictionaryLiteral_InfersDictionary()
+    {
+        const string source = """
+let inferred = ["a": 1, "b": 2]
+""";
+
+        var verifier = CreateVerifier(source);
+        var run = verifier.GetResult();
+
+        Assert.Empty(run.UnexpectedDiagnostics);
+        Assert.Empty(run.MissingDiagnostics);
+
+        var tree = run.Compilation.SyntaxTrees.Single();
+        var model = run.Compilation.GetSemanticModel(tree);
+        var collection = tree.GetRoot().DescendantNodes().OfType<CollectionExpressionSyntax>().Single();
+
+        var bound = Assert.IsType<BoundDictionaryExpression>(model.GetBoundNode(collection));
+        var dictionaryType = Assert.IsAssignableFrom<NamedTypeSymbol>(bound.Type);
+        Assert.Equal("Dictionary`2", dictionaryType.MetadataName);
+        Assert.Equal(SpecialType.System_String, dictionaryType.TypeArguments[0].SpecialType);
+        Assert.Equal(SpecialType.System_Int32, dictionaryType.TypeArguments[1].SpecialType);
+    }
+
+    [Fact]
+    public void NoTargetType_DictionarySpreadLiteral_InfersDictionary()
     {
         const string source = """
 import System.Collections.Generic.*
 
-let other: Dictionary<string, int> = !["b": 2]
+let other: Dictionary<string, int> = ["b": 2]
 let inferred = [..."a": 1, ...other, "c": 3]
 """;
 
@@ -250,13 +250,13 @@ let inferred = [..."a": 1, ...other, "c": 3]
 
         var bound = Assert.IsType<BoundDictionaryExpression>(model.GetBoundNode(collection));
         var dictionaryType = Assert.IsAssignableFrom<NamedTypeSymbol>(bound.Type);
-        Assert.Equal("ImmutableDictionary`2", dictionaryType.MetadataName);
+        Assert.Equal("Dictionary`2", dictionaryType.MetadataName);
         Assert.Equal(SpecialType.System_String, dictionaryType.TypeArguments[0].SpecialType);
         Assert.Equal(SpecialType.System_Int32, dictionaryType.TypeArguments[1].SpecialType);
     }
 
     [Fact]
-    public void NoTargetType_DictionaryComprehension_InfersImmutableDictionary()
+    public void NoTargetType_DictionaryComprehension_InfersDictionary()
     {
         const string source = """
 let inferred = [for key in [|"a", "bb"|] => key: key.Length]
@@ -274,7 +274,7 @@ let inferred = [for key in [|"a", "bb"|] => key: key.Length]
 
         var bound = Assert.IsType<BoundDictionaryExpression>(model.GetBoundNode(collection));
         var dictionaryType = Assert.IsAssignableFrom<NamedTypeSymbol>(bound.Type);
-        Assert.Equal("ImmutableDictionary`2", dictionaryType.MetadataName);
+        Assert.Equal("Dictionary`2", dictionaryType.MetadataName);
         Assert.Equal(SpecialType.System_String, dictionaryType.TypeArguments[0].SpecialType);
         Assert.Equal(SpecialType.System_Int32, dictionaryType.TypeArguments[1].SpecialType);
     }
@@ -283,7 +283,7 @@ let inferred = [for key in [|"a", "bb"|] => key: key.Length]
     public void NoTargetType_MutableCollectionLiteral_InfersMutableList()
     {
         const string source = """
-let inferred = ![1, 2, 3]
+let inferred = [1, 2, 3]
 """;
 
         var verifier = CreateVerifier(source);
@@ -476,7 +476,7 @@ let values: List<int> = [1, 2, 3]
     }
 
     [Fact]
-    public void NoTargetType_CollectionLiteralWithSpread_InfersImmutableList()
+    public void NoTargetType_CollectionLiteralWithSpread_InfersList()
     {
         const string source = """
 let values: int[] = [1, 2]
@@ -498,12 +498,12 @@ let inferred = [...values, 3]
 
         var bound = Assert.IsType<BoundCollectionExpression>(model.GetBoundNode(collection));
         var listType = Assert.IsAssignableFrom<NamedTypeSymbol>(bound.Type);
-        Assert.Equal("ImmutableList`1", listType.MetadataName);
+        Assert.Equal("List`1", listType.MetadataName);
         Assert.Equal("Int32", listType.TypeArguments.Single().MetadataName);
     }
 
     [Fact]
-    public void NoTargetType_CollectionLiteralWithFixedSpread_InfersImmutableList()
+    public void NoTargetType_CollectionLiteralWithFixedSpread_InfersList()
     {
         const string source = """
 let values: int[2] = [1, 2]
@@ -525,12 +525,12 @@ let inferred = [...values, 3]
 
         var bound = Assert.IsType<BoundCollectionExpression>(model.GetBoundNode(collection));
         var listType = Assert.IsAssignableFrom<NamedTypeSymbol>(bound.Type);
-        Assert.Equal("ImmutableList`1", listType.MetadataName);
+        Assert.Equal("List`1", listType.MetadataName);
         Assert.Equal("Int32", listType.TypeArguments.Single().MetadataName);
     }
 
     [Fact]
-    public void NoTargetType_CollectionLiteralWithConstantRangeElement_InfersImmutableList()
+    public void NoTargetType_CollectionLiteralWithConstantRangeElement_InfersList()
     {
         const string source = """
 let inferred = [1..=3]
@@ -548,12 +548,12 @@ let inferred = [1..=3]
 
         var bound = Assert.IsType<BoundCollectionExpression>(model.GetBoundNode(collection));
         var listType = Assert.IsAssignableFrom<NamedTypeSymbol>(bound.Type);
-        Assert.Equal("ImmutableList`1", listType.MetadataName);
+        Assert.Equal("List`1", listType.MetadataName);
         Assert.Equal("Int32", listType.TypeArguments.Single().MetadataName);
     }
 
     [Fact]
-    public void NoTargetType_CollectionLiteralWithExclusiveConstantRangeElement_InfersImmutableList()
+    public void NoTargetType_CollectionLiteralWithExclusiveConstantRangeElement_InfersList()
     {
         const string source = """
 let inferred = [1..4]
@@ -571,12 +571,12 @@ let inferred = [1..4]
 
         var bound = Assert.IsType<BoundCollectionExpression>(model.GetBoundNode(collection));
         var listType = Assert.IsAssignableFrom<NamedTypeSymbol>(bound.Type);
-        Assert.Equal("ImmutableList`1", listType.MetadataName);
+        Assert.Equal("List`1", listType.MetadataName);
         Assert.Equal("Int32", listType.TypeArguments.Single().MetadataName);
     }
 
     [Fact]
-    public void NoTargetType_CollectionLiteralWithMixedConstantRangeElement_InfersImmutableList()
+    public void NoTargetType_CollectionLiteralWithMixedConstantRangeElement_InfersList()
     {
         const string source = """
 let inferred = [1, 3..=4, 9]
@@ -594,12 +594,12 @@ let inferred = [1, 3..=4, 9]
 
         var bound = Assert.IsType<BoundCollectionExpression>(model.GetBoundNode(collection));
         var listType = Assert.IsAssignableFrom<NamedTypeSymbol>(bound.Type);
-        Assert.Equal("ImmutableList`1", listType.MetadataName);
+        Assert.Equal("List`1", listType.MetadataName);
         Assert.Equal("Int32", listType.TypeArguments.Single().MetadataName);
     }
 
     [Fact]
-    public void NoTargetType_CollectionLiteralWithConstRangeEndpoint_InfersImmutableList()
+    public void NoTargetType_CollectionLiteralWithConstRangeEndpoint_InfersList()
     {
         const string source = """
 const MAX_VALUE = 10
@@ -618,7 +618,7 @@ let inferred = [3..=MAX_VALUE]
 
         var bound = Assert.IsType<BoundCollectionExpression>(model.GetBoundNode(collection));
         var listType = Assert.IsAssignableFrom<NamedTypeSymbol>(bound.Type);
-        Assert.Equal("ImmutableList`1", listType.MetadataName);
+        Assert.Equal("List`1", listType.MetadataName);
         Assert.Equal("Int32", listType.TypeArguments.Single().MetadataName);
     }
 

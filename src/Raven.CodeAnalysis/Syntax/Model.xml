@@ -526,7 +526,6 @@
     <Slot Name="RankSpecifiers" Type="List" ElementType="ArrayRankSpecifier" />
   </Node>
   <Node Name="CollectionExpression" Inherits="Expression">
-    <Slot Name="ExclamationToken" Type="Token" IsOptionalToken="true" />
     <Slot Name="OpenBracketToken" Type="Token" DefaultToken="OpenBracketToken" />
     <Slot Name="Elements" Type="SeparatedList" ElementType="CollectionElement" />
     <Slot Name="CloseBracketToken" Type="Token" DefaultToken="CloseBracketToken" />

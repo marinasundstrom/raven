@@ -811,7 +811,7 @@ let result = Runner.Choose(handler)
         record Person(val Name: string)
 
         func Test() -> ImmutableList<Person> {
-            let people = [Person("Alice")]
+            let people: ImmutableList<Person> = [Person("Alice")]
             return people.Add(Person("Test"))
         }
         """;
@@ -842,7 +842,7 @@ let result = Runner.Choose(handler)
         record Person(val Name: string)
 
         func Test() -> ImmutableList<Person> {
-            let people = [Person("Alice")]
+            let people: ImmutableList<Person> = [Person("Alice")]
             return people.Add([Person("Test")])
         }
         """;
@@ -859,7 +859,7 @@ let result = Runner.Choose(handler)
 
         var diagnostics = compilation.GetDiagnostics();
         Assert.Contains(diagnostics, diagnostic => diagnostic.Descriptor == CompilerDiagnostics.CannotConvertFromTypeToType);
-        Assert.Contains(diagnostics, diagnostic => diagnostic.ToString().Contains("Cannot convert from 'ImmutableList<Person>' to 'Person'", StringComparison.Ordinal));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.ToString().Contains("Cannot convert from 'List<Person>' to 'Person'", StringComparison.Ordinal));
         Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.ToString().Contains("Cannot convert from 'collection expression' to 'Person'", StringComparison.Ordinal));
     }
 
@@ -873,7 +873,7 @@ let result = Runner.Choose(handler)
         record Person(val Name: string)
 
         func Test() -> int {
-            let people = [Person("Alice")]
+            let people: ImmutableList<Person> = [Person("Alice")]
             let values: IList = people
             return values.Add(Person("Test"))
         }

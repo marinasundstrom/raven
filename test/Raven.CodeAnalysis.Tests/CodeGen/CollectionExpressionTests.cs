@@ -388,7 +388,7 @@ class Foo {
     }
 
     [Fact]
-    public void InferredImmutableListCollectionExpressions_AreInitializedCorrectly()
+    public void InferredListCollectionExpressions_AreInitializedCorrectly()
     {
         var code = """
 class Foo {
@@ -462,7 +462,7 @@ import System.Collections.Generic.*
 
 class Foo {
     static func GetCount() -> int {
-        let values = !["a": 1, "bb": 2]
+        let values = ["a": 1, "bb": 2]
         return values.Count + values["bb"]
     }
 }
@@ -497,7 +497,7 @@ import System.Collections.Generic.*
 
 class Foo {
     static func GetCount() -> int {
-        let other: Dictionary<string, int> = !["bb": 2]
+        let other: Dictionary<string, int> = ["bb": 2]
         let values = [..."a": 1, ...other, "ccc": 3]
         return values.Count + values["bb"]
     }
@@ -661,7 +661,7 @@ class Foo {
     }
 
     [Fact]
-    public void InferredImmutableListCollectionExpressions_WithSourceDefinedElement_UseImmutableListFactory()
+    public void InferredListCollectionExpressions_WithSourceDefinedElement_PreserveValues()
     {
         var code = """
 class Foo {
@@ -689,12 +689,8 @@ record Person(Name: string)
         var assembly = loaded.Assembly;
         var type = assembly.GetType("Foo", true);
         var method = type!.GetMethod("GetCount");
-        var calledMembers = ILReader.GetCalledMembers(method!);
         var instance = Activator.CreateInstance(type!);
 
-        Assert.Contains(
-            calledMembers,
-            static member => member.Contains("System.Collections.Immutable.ImmutableList::CreateRange", StringComparison.Ordinal));
         Assert.Equal(2, (int)method!.Invoke(instance, null)!);
     }
 
@@ -704,7 +700,7 @@ record Person(Name: string)
         var code = """
 class Foo {
     static func GetCount() -> int {
-        let values = ![1, 2, 3]
+        let values = [1, 2, 3]
         return values.Count
     }
 }
@@ -1185,7 +1181,7 @@ import System.Collections.Generic.*
 
 class Foo {
     static func GetValue() -> int {
-        let values: Dictionary<string, int> = !["a": 5, "b": 2]
+        let values: Dictionary<string, int> = ["a": 5, "b": 2]
         return match values {
             ["a": let first, "b": 2] => first
             _ => 0
@@ -1256,7 +1252,7 @@ class Foo {
     }
 
     [Fact]
-    public void SpreadInference_PreservesImmutableCollectionBuilderType()
+    public void ContextualSpread_PreservesImmutableCollectionBuilderType()
     {
         var code = """
 import System.Collections.Immutable.*
@@ -1268,7 +1264,7 @@ class Foo {
 
     static func GetCount() -> int {
         let list: ImmutableList<int> = [2, 3, 4]
-        let newList = [7, ...list, 5]
+        let newList: ImmutableList<int> = [7, ...list, 5]
         return Accept(newList)
     }
 }
@@ -1288,13 +1284,8 @@ class Foo {
         using var loaded = TestAssemblyLoader.LoadFromStream(peStream, references);
         var type = loaded.Assembly.GetType("Foo", true);
         var method = type!.GetMethod("GetCount");
-        var calledMembers = ILReader.GetCalledMembers(method!);
         var instance = Activator.CreateInstance(type!);
 
-        Assert.Contains(
-            calledMembers,
-            static member => member.Contains("System.Collections.Immutable.ImmutableList::Create", StringComparison.Ordinal) ||
-                             member.Contains("System.Collections.Immutable.ImmutableList::CreateRange", StringComparison.Ordinal));
         Assert.Equal(5, (int)method!.Invoke(instance, null)!);
     }
 

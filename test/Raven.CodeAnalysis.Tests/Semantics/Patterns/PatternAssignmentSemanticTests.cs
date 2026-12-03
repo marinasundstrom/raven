@@ -1084,7 +1084,7 @@ head + middle[0] + last + first.ToString().Length + chunk.Length + final.ToStrin
         Assert.Equal("head", headDesignator.Local.Name);
         Assert.Equal(SpecialType.System_Int32, headDesignator.Local.Type.SpecialType);
         Assert.Equal("middle", middleDesignator.Local.Name);
-        Assert.Equal("System.Collections.Immutable.ImmutableList`1", ((NamedTypeSymbol)middleDesignator.Local.Type).OriginalDefinition.ToFullyQualifiedMetadataName());
+        Assert.Equal("System.Collections.Generic.List`1", ((NamedTypeSymbol)middleDesignator.Local.Type).OriginalDefinition.ToFullyQualifiedMetadataName());
         Assert.Equal("last", lastDesignator.Local.Name);
         Assert.Equal(SpecialType.System_Int32, lastDesignator.Local.Type.SpecialType);
         Assert.Equal("first", firstDesignator.Local.Name);

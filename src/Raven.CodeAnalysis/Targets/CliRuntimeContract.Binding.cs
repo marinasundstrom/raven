@@ -2,6 +2,12 @@ namespace Raven.CodeAnalysis.Targets;
 
 internal abstract partial class CliRuntimeContract
 {
+    internal virtual (string Exposed, string Implementation) DefaultItemCollectionTypes
+        => ("System.Collections.Generic.List`1", "System.Collections.Generic.List`1");
+
+    internal virtual (string Exposed, string Implementation) DefaultKeyedCollectionTypes
+        => ("System.Collections.Generic.Dictionary`2", "System.Collections.Generic.Dictionary`2");
+
     // Language availability is separate from runtime representation. Defaults
     // preserve .NET; concrete targets opt into exclusive language capabilities.
     internal virtual bool SupportsCovariantMethodReturns(RuntimeContractServices compilation)

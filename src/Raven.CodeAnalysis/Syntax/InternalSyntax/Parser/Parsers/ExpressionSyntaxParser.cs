@@ -276,12 +276,6 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
 
     private ExpressionSyntax ParseLogicalNotExpression()
     {
-        if (PeekToken().IsKind(SyntaxKind.ExclamationToken) &&
-            PeekToken(1).IsKind(SyntaxKind.OpenBracketToken))
-        {
-            return ParseCollectionExpression();
-        }
-
         if (ConsumeToken(SyntaxKind.ExclamationToken, out var token))
         {
             ExpressionSyntax ret = PrefixOperatorExpression(SyntaxKind.LogicalNotExpression, token, ParseLogicalNotExpression());
@@ -2693,12 +2687,11 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
 
     private ExpressionSyntax ParseCollectionExpression()
     {
-        ConsumeTokenOrNone(SyntaxKind.ExclamationToken, out var exclamationToken);
         var openBracketToken = ReadToken();
         var elementList = ParseCollectionElements(SyntaxKind.CloseBracketToken);
         var closeBracketToken = ConsumeRequiredExpressionToken(SyntaxKind.CloseBracketToken);
 
-        return CollectionExpression(exclamationToken, openBracketToken, List(elementList), closeBracketToken);
+        return CollectionExpression(openBracketToken, List(elementList), closeBracketToken);
     }
 
     private ExpressionSyntax ParseArrayExpression()

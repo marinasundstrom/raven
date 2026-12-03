@@ -49,31 +49,43 @@ intended element value. A constant count retains fixed-size type information (`i
 `int[10]`); a runtime count produces `T[]`. Both use the same array storage.
 Array literals and comprehensions remain available for initialized contents.
 
-## Immutable, mutable, and array forms
+## Contextual types and defaults
 
-When no surrounding type determines the collection kind, Raven uses the
-literal's opening syntax to choose a default:
-
-| Form | Default type |
-| --- | --- |
-| `[a, b]` | `ImmutableList<T>` |
-| `![a, b]` | `List<T>` |
-| `[|a, b|]` | CLR array `T[N]` or `T[]` |
+An expected collection type determines the representation of `[...]`. Without
+one, the .NET target infers `List<T>` for item literals and `Dictionary<K, V>` for
+key/value literals. These inferred types expose mutation operations. A `let`
+binding prevents reassignment of the variable, not mutation of the collection.
 
 ```raven
-let immutable = [1, 2, 3]       // ImmutableList<int>
-let mutable = ![1, 2, 3]        // List<int>
-let array = [|1, 2, 3|]         // int[3]
+let values = [1, 2, 3]         // List<int>
+values.Add(4)
+let byName = ["Ada": 10]       // Dictionary<string, int>
+let array: int[] = [1, 2, 3]
+let immutable: ImmutableList<int> = [1, 2, 3]
+let explicitArray = [|1, 2, 3|] // int[3]
 ```
 
-The same defaults apply when elements use newline or semicolon separators. The
-`!` marker makes mutable collection creation intentional; an explicit target
-type can choose a different mutable or immutable collection without it:
+The same rules apply to spreads, ranges, comprehensions and separators. Empty
+`[]` still requires an expected type because it supplies no element type.
 
-```raven
-let queue: Queue<int> = [1, 2, 3]
-let list: List<int> = [1, 2, 3]
-```
+There is no special `![...]` collection form. `!` is ordinary logical negation,
+so applying it to a list or dictionary reports the unsupported-operator diagnostic.
+Named macro forms such as `name![...]` remain a separate syntax concern.
+
+### neoCLR defaults and current runtime gaps
+
+The neoCLR target selects the readonly `System.Collections.List<T>` and
+`System.Collections.Map<K,V>` interface contracts, with `ArrayList<T>` and
+`HashMap<K,V>` construction providers. Readonly access does not imply immutable
+backing storage; existing mutable implementations may provide storage.
+
+This policy is not yet a claim of complete native literal support. The current
+runtime's `List<T>` still exposes mutation and needs reconciliation. Its
+`HashMap` requires a comparer and lacks the default construction/insertion
+contract used here. Missing providers are diagnosed rather than silently using
+.NET collections. Native comparer selection, duplicate-key handling and runtime
+execution remain integration work. Explicit supported collection types continue
+to follow their existing construction contracts.
 
 ## Collection-builder factories
 
@@ -152,12 +164,12 @@ Write `key: value` to create a dictionary entry:
 
 ```raven
 let byName = ["Ada": 10, "Lin": 12]
-let mutableByName = !["Ada": 10, "Lin": 12]
 ```
 
-Without a target type, the bare form produces
-`ImmutableDictionary<TKey, TValue>` and the `!` form produces
-`Dictionary<TKey, TValue>`.
+Without an expected type, the .NET target produces `Dictionary<TKey, TValue>`.
+Duplicate keys fail during construction with `ArgumentException`; insertion does
+not silently replace an earlier entry. Explicit immutable target types remain
+available.
 
 Dictionary expressions support spreads and comprehensions:
 
@@ -225,7 +237,7 @@ ranges contribute their element types. Numeric conversions can produce a common
 type:
 
 ```raven
-let values = [1, 2.0] // ImmutableList<double>
+let values = [1, 2.0] // List<double>
 ```
 
 Inference does not fall back to `object`, `System.ValueType`, or an interface

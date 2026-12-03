@@ -16,6 +16,45 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Collection default migration (2026-12-03)
+
+The author selected mutable .NET List/Dictionary defaults and readonly neoCLR
+List/Map contracts, retaining contextual collection typing and removing the
+special bang marker. Both parser sources and both generated syntax APIs now
+remove the marker slot and authored mutability helpers. Target contracts own
+exposed/construction metadata names; the shared binder retains element inference
+and conversions. The binder itself is not yet ported.
+
+The pre-change full baseline stopped on the existing
+MacroReferenceTests.MacroLibrary_EmitsReusableCompilerPluginFromSingleSourceTree
+missing-description assertion. It reproduced separately before candidate binaries
+were installed. Evidence: /tmp/raven-collection-syntax-baseline.log and
+/tmp/raven-collection-baseline-macro-recheck.log. This is not a passing full baseline.
+
+The production collection and adjacent regression set passes 634 cases; all
+4,373 existing C# parity cases pass. The updated LINQ sample passes analysis with
+one existing unused-local warning. Both compiler frameworks and the required
+build script pass with RavenDoc generation disabled. An isolated candidate also
+passed 69 adapted syntax/semantic tests and five .NET runtime checks.
+
+The full Raven library builds successfully (49m11s, 3,138 warnings, zero errors).
+All 4,442 C#-authored parity cases pass against that fresh Raven library, including
+the five new collection syntax contracts. Those five also pass against C#, in
+addition to the 4,373 existing C# cases. The harness and library SHA-256 match:
+`e6a108e51080001461ba72d4384d618d88701ec2fd710dafaed04545d6199f62`.
+Build duration remains a performance concern; a process sample records allocation
+and GC activity without establishing a specific root cause.
+Native integration gaps are recorded in the CLI bridge notes; controlled provider
+tests are not native execution evidence. Production evidence is in
+`/tmp/raven-collection-production-final-suites.log`,
+`/tmp/raven-collection-csharp-parity.log`, and
+`/tmp/raven-collection-sample-check.log`,
+`/tmp/raven-collection-port-build.log`, and
+`/tmp/raven-collection-raven-parity.log`. The frozen host, manifest and preserved
+output are under `artifacts/compiler-port/collection-defaults`.
+Next: complete the assembly-reference normalizer port after correcting the
+separately reproduced single-array-spread aliasing defect.
+
 ## Array property patterns (2026-12-03)
 
 The metadata-normalizer port exposed array receivers being excluded from property

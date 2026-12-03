@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: **Breaking:** remove the special `![...]` collection syntax and its `CollectionExpressionSyntax.ExclamationToken`, `IsMutableByDefault` and `IsImmutableByDefault` API. Untargeted .NET literals now infer mutable `List<T>`/`Dictionary<K,V>`; explicit collection targets retain contextual behavior. neoCLR defaults are owned by its List/Map target contracts, with native construction gaps documented.
+
 - 2026-12-03: Bind array property patterns through ordinary member lookup, including inferred nullable-array receivers. Preserve null/type checks and successful captures; portable array-length patterns require the target array-length capability.
 
 - 2026-12-03: Apply implicit constant conversions to targeted collection elements, accepting in-range integer constants for byte arrays and other collection targets while retaining range checks and rejecting nonconstant or spread-element narrowing.

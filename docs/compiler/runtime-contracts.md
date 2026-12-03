@@ -1,5 +1,21 @@
 # Runtime Contracts
 
+## Collection default providers (2026-12-03)
+
+The target runtime contract supplies exposed and construction metadata names for
+untargeted item and keyed literals. .NET selects List/Dictionary; neoCLR selects
+List/Map interfaces and ArrayList/HashMap implementations. Shared binding owns
+element inference, conversion and diagnostics. Missing providers do not trigger
+array, immutable-collection or cross-target fallbacks. Explicit target typing
+retains its existing construction paths. The old collection bang token and syntax
+mutability properties have been removed from both maintained syntax APIs.
+
+Native interface mutability, comparer selection and construction/insertion gaps
+remain documented in [the CLI bridge](neoclr-cli-bridge.md). Readonly interfaces
+do not promise immutable storage. No new public runtime configuration or native
+metadata encoding is introduced. Modern .NET execution does not establish support
+on older .NET targets or native neoCLR.
+
 ## Array property patterns (2026-12-03)
 
 The metadata-normalizer port exposed array receivers being excluded from property

@@ -1,9 +1,8 @@
 # Collection literal defaults
 
-Status: accepted direction, 2026-12-03; implementation and migration pending.
-This document records the replacement for the existing mutable-literal marker.
-The current language reference describes shipped behavior until implementation
-and validation are complete.
+Status: implemented and validated on .NET, 2026-12-03; native neoCLR construction
+gaps remain documented below. This document records the replacement for the
+mutable-literal marker. The language reference describes the implemented behavior.
 
 ## Decision
 

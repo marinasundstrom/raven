@@ -167,7 +167,7 @@ public sealed class MacroFragmentSemanticInfoTests
 
         var source = Assert.IsAssignableFrom<LocalSymbol>(sourceInfo?.SymbolInfo.Symbol);
         Assert.Equal("customers", source.Name);
-        Assert.Equal("ImmutableList<Customer>", source.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
+        Assert.Equal("List<Customer>", source.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
 
         var local = Assert.IsAssignableFrom<LocalSymbol>(localInfo?.SymbolInfo.Symbol);
         Assert.Equal("customer", local.Name);

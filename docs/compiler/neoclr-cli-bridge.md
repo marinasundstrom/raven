@@ -24765,3 +24765,22 @@ uses ordinary array length and retains null/type tests and captures. There is no
 new metadata bridge encoding or permanent language restriction: an adapter lacking
 array-length support rejects lowering until it implements that operation. Native
 validation here is binding/lowering with host references, not native execution.
+
+### Collection literal default contracts (2026-12-03)
+
+Ordinary bracket literals use contextual types; with no expected collection type,
+neoCLR selects System.Collections.List<T>/Map<K,V> and ArrayList<T>/HashMap<K,V>
+construction providers through the target runtime contract. The intended exposed
+interfaces are readonly views, without an immutable-storage promise. No fallback
+to .NET List/Dictionary or immutable collections is allowed for missing providers.
+
+Native runtime gaps remain: the current List interface exposes mutation; HashMap
+requires a comparer and lacks the parameterless-constructor/Add surface used by
+the current construction path. Set overwrites duplicates and cannot simply
+replace Add when duplicate rejection is required. Native comparer selection,
+construction/insertion lowering and runtime execution need explicit integration.
+These are temporary implementation gaps, not permanent native language rules.
+Controlled source-provider binding checks validate interface exposure only; the
+ordinary .NET path validates mutable List/Dictionary construction and mutation.
+No new CLI metadata encoding is introduced. Native providers and native collection
+construction lowering replace these bounded construction assumptions.

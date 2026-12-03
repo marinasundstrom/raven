@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -14588,8 +14589,7 @@ partial class BlockBinder : Binder
         return BindCollectionExpressionCore(
             syntax,
             syntax.Elements,
-            inferArrayByDefault: false,
-            isMutableByDefault: syntax.IsMutableByDefault);
+            inferArrayByDefault: false);
     }
 
     private BoundExpression BindArrayExpression(ArrayExpressionSyntax syntax)
@@ -14597,15 +14597,13 @@ partial class BlockBinder : Binder
         return BindCollectionExpressionCore(
             syntax,
             syntax.Elements,
-            inferArrayByDefault: true,
-            isMutableByDefault: false);
+            inferArrayByDefault: true);
     }
 
     private BoundExpression BindCollectionExpressionCore(
         SyntaxNode syntax,
         SeparatedSyntaxList<CollectionElementSyntax> syntaxElements,
         bool inferArrayByDefault,
-        bool isMutableByDefault,
         TypeSymbol? targetTypeOverride = null)
     {
         var targetType = targetTypeOverride ?? GetTargetType(syntax);
@@ -14632,7 +14630,6 @@ partial class BlockBinder : Binder
                 syntax,
                 syntaxElements,
                 inferArrayByDefault,
-                isMutableByDefault,
                 unionMemberTarget);
 
             if (expression.Type is not null &&
@@ -14670,7 +14667,7 @@ partial class BlockBinder : Binder
         var elementNodes = new List<SyntaxNode>(syntaxElements.Count);
 
         if (hasDictionaryElements)
-            return BindDictionaryExpressionCore(syntax, syntaxElements, targetType, inferArrayByDefault, isMutableByDefault);
+            return BindDictionaryExpressionCore(syntax, syntaxElements, targetType, inferArrayByDefault);
 
         var collectionElementTargetType = GetCollectionElementTargetType(targetType);
 
@@ -14947,25 +14944,55 @@ partial class BlockBinder : Binder
             return new BoundCollectionExpression(inferredArrayType, convertedFallback.ToImmutable());
         }
 
-        if (isMutableByDefault &&
-            Compilation.GetTypeByMetadataName("System.Collections.Generic.List`1") is NamedTypeSymbol mutableListTypeDefinition)
-        {
-            var inferredMutableListType = (NamedTypeSymbol)mutableListTypeDefinition.Construct(inferredElementType);
-            var addMethod = inferredMutableListType.GetMembers("Add")
-                .OfType<MethodSymbol>()
-                .FirstOrDefault(method => !method.IsStatic && method.Parameters.Length == 1);
+        var defaultTypes = Compilation.DefaultItemCollectionTypes;
+        if (!TryResolveDefaultCollectionTypes(defaultTypes, [inferredElementType], syntax,
+                out var exposedType, out var implementationType))
+            return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
 
-            return new BoundCollectionExpression(inferredMutableListType, convertedFallback.ToImmutable(), addMethod);
+        var inferredAddMethod = new SymbolQuery("Add", implementationType, IsStatic: false)
+            .Lookup(this).OfType<MethodSymbol>()
+            .FirstOrDefault(method => method.Parameters.Length == 1);
+        if (inferredAddMethod is null || !implementationType.Constructors.Any(ctor => !ctor.IsStatic && ctor.Parameters.IsEmpty))
+        {
+            ReportCannotConvertFromTypeToType("collection literal", implementationType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation());
+            return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
         }
 
-        if (Compilation.GetTypeByMetadataName("System.Collections.Immutable.ImmutableList`1") is NamedTypeSymbol immutableListTypeDefinition)
+        var collection = new BoundCollectionExpression(implementationType, convertedFallback.ToImmutable(), inferredAddMethod);
+        return ConvertDefaultCollection(collection, exposedType, syntax);
+    }
+
+    private bool TryResolveDefaultCollectionTypes(
+        (string Exposed, string Implementation) names,
+        TypeSymbol[] arguments,
+        SyntaxNode syntax,
+        [NotNullWhen(true)] out NamedTypeSymbol? exposedType,
+        [NotNullWhen(true)] out NamedTypeSymbol? implementationType)
+    {
+        exposedType = null;
+        implementationType = null;
+        var exposedDefinition = Compilation.GetTypeByMetadataName(names.Exposed);
+        var implementationDefinition = names.Exposed == names.Implementation
+            ? exposedDefinition
+            : Compilation.GetTypeByMetadataName(names.Implementation);
+        if (exposedDefinition is null || implementationDefinition is null)
         {
-            var inferredImmutableListType = (NamedTypeSymbol)immutableListTypeDefinition.Construct(inferredElementType);
-            return new BoundCollectionExpression(inferredImmutableListType, convertedFallback.ToImmutable());
+            ReportCannotConvertFromTypeToType("collection literal", exposedDefinition is null ? names.Exposed : names.Implementation, syntax.GetLocation());
+            return false;
         }
 
-        var fallbackArray = Compilation.CreateArrayTypeSymbol(inferredElementType);
-        return new BoundCollectionExpression(fallbackArray, convertedFallback.ToImmutable());
+        exposedType = (NamedTypeSymbol)exposedDefinition.Construct(arguments);
+        implementationType = ReferenceEquals(exposedDefinition, implementationDefinition)
+            ? exposedType : (NamedTypeSymbol)implementationDefinition.Construct(arguments);
+        return true;
+    }
+
+    private BoundExpression ConvertDefaultCollection(BoundExpression collection, NamedTypeSymbol exposedType, SyntaxNode syntax)
+    {
+        if (IsAssignable(exposedType, collection, out var conversion))
+            return ApplyConversion(collection, exposedType, conversion, syntax);
+        ReportCannotConvertFromTypeToType(collection.Type!.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), exposedType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation());
+        return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
     }
 
     private TypeSymbol? GetCollectionElementTargetType(TypeSymbol? targetType)
@@ -15060,8 +15087,7 @@ partial class BlockBinder : Binder
         SyntaxNode syntax,
         SeparatedSyntaxList<CollectionElementSyntax> syntaxElements,
         TypeSymbol? targetType,
-        bool inferArrayByDefault,
-        bool isMutableByDefault)
+        bool inferArrayByDefault)
     {
         if (inferArrayByDefault)
         {
@@ -15095,18 +15121,14 @@ partial class BlockBinder : Binder
         if (!TryInferDictionaryElementTypes(syntaxElements, out var inferredKeyType, out var inferredValueType))
             return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
 
-        var inferredDictionaryMetadataName = isMutableByDefault
-            ? "System.Collections.Generic.Dictionary`2"
-            : "System.Collections.Immutable.ImmutableDictionary`2";
-
-        if (Compilation.GetTypeByMetadataName(inferredDictionaryMetadataName) is not NamedTypeSymbol inferredDictionaryDefinition)
-        {
-            ReportCannotConvertFromTypeToType("dictionary entry", "Dictionary<TKey, TValue>", syntax.GetLocation());
+        if (!TryResolveDefaultCollectionTypes(Compilation.DefaultKeyedCollectionTypes,
+                [inferredKeyType, inferredValueType], syntax, out var exposedType, out var implementationType))
             return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-        }
 
-        var inferredDictionaryType = (NamedTypeSymbol)inferredDictionaryDefinition.Construct(inferredKeyType, inferredValueType);
-        return BindDictionaryExpressionToNamedTarget(syntax, syntaxElements, inferredDictionaryType);
+        var dictionary = BindDictionaryExpressionToNamedTarget(syntax, syntaxElements, implementationType);
+        if (dictionary.Type?.TypeKind == TypeKind.Error)
+            return dictionary;
+        return ConvertDefaultCollection(dictionary, exposedType, syntax);
     }
 
     private BoundExpression BindDictionaryExpressionToNamedTarget(

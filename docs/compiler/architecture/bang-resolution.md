@@ -6,7 +6,7 @@ This avoids ambiguity as more macro carrier styles are introduced.
 
 | Form | Meaning |
 | --- | --- |
-| `!value` | Ordinary prefix operator. |
+| `!value` | Ordinary prefix operator, including `![...]`; there is no special mutable collection marker. |
 | Bare `value!` | Postfix nullable suppression or carrier unwrap. |
 | `foo!(args)` | Macro invocation syntax, not suppression followed by invocation. |
 | `foo![items]` | Reserved macro sequence syntax, not suppression followed by indexing. The macro sequence carrier is not implemented yet. |

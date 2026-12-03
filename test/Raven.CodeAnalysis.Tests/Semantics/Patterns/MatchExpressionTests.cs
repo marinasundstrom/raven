@@ -161,7 +161,7 @@ let result = match value {
         const string code = """
 import System.Collections.Generic.*
 
-let values: Dictionary<string, int> = !["a": 1, "b": 2]
+let values: Dictionary<string, int> = ["a": 1, "b": 2]
 
 let result = match values {
     ["a": let first, "b": 2] => first
@@ -220,7 +220,7 @@ let result = match value {
         const string code = """
 import System.Collections.Generic.*
 
-let values: Dictionary<string, int> = !["a": 1]
+let values: Dictionary<string, int> = ["a": 1]
 
 let result = match values {
     ["a": let first, "a": 1] => first

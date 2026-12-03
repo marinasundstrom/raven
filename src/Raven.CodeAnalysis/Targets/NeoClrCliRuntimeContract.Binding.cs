@@ -2,6 +2,12 @@ namespace Raven.CodeAnalysis.Targets;
 
 internal sealed partial class NeoClrCliRuntimeContract
 {
+    internal override (string Exposed, string Implementation) DefaultItemCollectionTypes
+        => ("System.Collections.List`1", "System.Collections.ArrayList`1");
+
+    internal override (string Exposed, string Implementation) DefaultKeyedCollectionTypes
+        => ("System.Collections.Map`2", "System.Collections.HashMap`2");
+
     internal override bool SupportsFunctionTypeMethods => true;
     internal override bool SupportsFunctionReturnTypeProjection => true;
     internal override bool SupportsIntersectionTypes => true;

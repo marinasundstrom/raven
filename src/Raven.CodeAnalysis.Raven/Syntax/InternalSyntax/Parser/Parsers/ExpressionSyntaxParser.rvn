@@ -241,10 +241,6 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
     }
 
     private func ParseLogicalNotExpression() -> ExpressionSyntax {
-        if (PeekToken().IsKind(SyntaxKind.ExclamationToken) &&
-            PeekToken(1).IsKind(SyntaxKind.OpenBracketToken)) {
-            return ParseCollectionExpression()
-        }
         if (ConsumeToken(SyntaxKind.ExclamationToken, out let token)) {
             let ret: ExpressionSyntax = PrefixOperatorExpression(SyntaxKind.LogicalNotExpression, token, ParseLogicalNotExpression())
             return ret
@@ -2134,11 +2130,10 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
     }
 
     private func ParseCollectionExpression() -> ExpressionSyntax {
-        ConsumeTokenOrNone(SyntaxKind.ExclamationToken, out let exclamationToken)
         let openBracketToken = ReadToken()
         let elementList = ParseCollectionElements(SyntaxKind.CloseBracketToken)
         let closeBracketToken = ConsumeRequiredExpressionToken(SyntaxKind.CloseBracketToken)
-        return CollectionExpression(exclamationToken, openBracketToken, List(elementList), closeBracketToken)
+        return CollectionExpression(openBracketToken, List(elementList), closeBracketToken)
     }
 
     private func ParseArrayExpression() -> ExpressionSyntax {

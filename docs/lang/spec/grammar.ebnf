@@ -828,7 +828,7 @@ Interpolation            ::= '${' Expression '}' ;
 (* Collection elements may also be separated by an implicit newline boundary.
    In the syntax tree that boundary is represented by `SyntaxKind.None`,
    not a concrete newline token. *)
-CollectionExpression     ::= ['!'] '[' [CollectionElement {CollectionSeparator CollectionElement} [CollectionSeparator]] ']' ;
+CollectionExpression     ::= '[' [CollectionElement {CollectionSeparator CollectionElement} [CollectionSeparator]] ']' ;
 ArrayExpression          ::= '[|' [CollectionElement {CollectionSeparator CollectionElement} [CollectionSeparator]] '|]' ;
 CollectionSeparator      ::= ',' ;
 CollectionElement        ::= Expression
