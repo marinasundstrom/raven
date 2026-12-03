@@ -330,3 +330,13 @@ APIs, and consider `Optional`/`Result` at host-service boundaries. This is a
 behavior-preserving host migration, not a change to compiled programs' nullable
 or exception semantics. Validate absence, failure, cancellation, cleanup and
 success paths before replacing an existing contract.
+
+## Metadata normalization traversal
+
+AssemblyReferenceNormalizer retains the C# pass ordering and matching Raven
+translation. Review repeated `ModuleStillUsesReference` traversals when profiling
+large emitted images. Any index must be rebuilt or updated after proxy replacement
+and scope retargeting; caching a pre-rewrite result would remove live scopes or
+retain obsolete ones. Preserve exact PE/PDB copying for unchanged images, recursive
+signature wrappers and per-call ownership. Measure allocation and traversal cost
+before introducing a shared index in both maintained implementations.

@@ -1769,3 +1769,18 @@ and assembly-symbol maps remain owned by the new compilation. Changed inputs sti
 pass through normal core validation before reuse. Target selection and native-only
 semantic-loading policy remain in CompilationTarget; this split introduces no new
 CLI encoding or native runtime rule.
+
+## Assembly-reference normalizer source parity (2026-12-03)
+
+AssemblyReferenceNormalizer is maintained in C# and Raven. The Raven translation
+preserves ordered proxy replacement, runtime/core scope retargeting, generic
+signature reconstruction, primitive/unit projection and portable PDB handling.
+Unchanged images retain exact PE/PDB copying. Assembly identity bytes are copied,
+not aliased. Both sources document that Cecil accepts null key/token assignments
+to clear identity state despite its legacy non-nullable metadata surface.
+
+Shared C# contracts verify unchanged bytes, resolved/unresolved scope callbacks,
+required core-library exceptions, version/culture/token identity, nested signature
+wrappers, method-proxy replacement and sequence points. Tests run on modern .NET;
+this port does not implement native neoCLR metadata persistence. Native persistence
+must supply equivalent semantic identities through its own target contracts.

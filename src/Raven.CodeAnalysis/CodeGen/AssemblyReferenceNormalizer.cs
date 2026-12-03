@@ -728,6 +728,8 @@ internal static class AssemblyReferenceNormalizer
             reference.IsRetargetable = targetReference.IsRetargetable;
             reference.IsWindowsRuntime = targetReference.IsWindowsRuntime;
             reference.HasPublicKey = targetReference.HasPublicKey;
+            // Cecil uses null to clear a key/token; its legacy metadata does not
+            // express nullable setters. These assignments intentionally clear state.
             if (targetReference.HasPublicKey)
             {
                 reference.PublicKey = [.. targetReference.PublicKey];
@@ -736,8 +738,8 @@ internal static class AssemblyReferenceNormalizer
             else
             {
                 reference.PublicKey = null;
-                reference.PublicKeyToken = targetReference.PublicKeyToken is { Length: > 0 }
-                    ? [.. targetReference.PublicKeyToken]
+                reference.PublicKeyToken = targetReference.PublicKeyToken is { Length: > 0 } token
+                    ? [.. token]
                     : null;
             }
         }

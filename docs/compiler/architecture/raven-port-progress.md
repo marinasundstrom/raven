@@ -16,6 +16,38 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Assembly-reference normalizer (2026-12-03)
+
+Ported the complete AssemblyReferenceNormalizer with shared C# metadata contracts.
+The Raven source preserves pass ordering, method/field proxy replacement, generic
+signature reconstruction, core/runtime scope policies, identity bytes and portable
+symbols. It uses explicit nullable captures and function types; ProxyContext keeps
+its reference-record representation and primary constructor. Both sources document
+intentional null key/token assignments at the Cecil boundary and capture a token
+once before copying. The separately committed array-spread correction preserves
+independent copied metadata buffers.
+
+Validation: 20 baseline cases; both C# compiler frameworks; 4,386 C# parity cases;
+43 adjacent normalization/generic-proxy/unit/key cases; all eight shared metadata
+contracts against the emitted Raven source group. Final Raven source also compiles
+against the current full-library output from the collection slice. Runtime contracts
+use the established isolated normalizer/helper source group against the previous
+reconciled library because its consumer assembly needs helper internals access;
+the attempted current-library consumer was rejected by C# accessibility checks.
+No product accessibility was widened. The eight contracts are linked into both
+standard parity projects for the next batched full-library build. That full build
+has not yet included this normalizer. Modern .NET only; no native execution or
+RavenDoc generation. Whitespace/diff checks pass.
+
+Evidence: `/tmp/raven-normalizer-port-baseline.log`,
+`/tmp/raven-normalizer-csharp-parity.log`, `/tmp/raven-normalizer-adjacent-tests.log`,
+`/tmp/raven-normalizer-raven-final-source-contracts.log`, and
+`/tmp/raven-normalizer-final-current-library-emit.log`.
+Artifacts and source/output hashes: `artifacts/compiler-port/assembly-reference-normalizer`.
+Next: dependency-order the remaining codegen resolver/runtime-type helpers before
+porting their larger emitter consumers. Repeated scope scans are recorded for a
+later measured optimization; the port does not introduce speculative caching.
+
 ## Single-array spread storage (2026-12-03)
 
 The metadata-normalizer port exposed an invalid emission shortcut: a lone array

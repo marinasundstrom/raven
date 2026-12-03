@@ -24794,3 +24794,13 @@ independent storage and single evaluation. This also applies when that emitter
 serves a CLI bridge. Portable lowering currently rejects ordinary array spreads;
 native array allocation/copy lowering must preserve the same semantics when added.
 No native execution or additional native collection support is claimed.
+
+## Assembly-reference normalizer port (2026-12-03)
+
+The CLI normalizer now has a matching Raven implementation. It retains temporary
+host-to-target assembly scope mappings, method/field proxy replacement, unit
+projection, generic CLI signature reconstruction and portable symbols. This is a
+source port, not a new bridge encoding or a change to native semantics. Native
+metadata/codegen must replace host CLI scope and proxy transport while preserving
+resolved target identities. Eight shared C# metadata contracts execute against the
+isolated Raven implementation on .NET; native runtime execution is not claimed.

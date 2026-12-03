@@ -1,0 +1,932 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import System.IO.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Mono.Cecil.*
+import Mono.Cecil.Cil.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class AssemblyReferenceNormalizer {
+    private static readonly field SystemRuntimePublicKeyToken: byte[] = [0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a]
+
+    private static readonly field KeepCoreLibNamespacePrefixes: string[] = ["System.Collections"]
+
+    private static readonly field KeepCoreLibTypeNames: HashSet<string> = ["System.Threading.Monitor"]
+
+    internal static func NormalizeCoreLibReference(
+        peInput: Stream,
+        peOutput: Stream,
+        assemblyResolver: IAssemblyResolver? = null,
+        targetReferences: IReadOnlyDictionary<string, AssemblyNameReference>? = null,
+        metadataMethodProxies: IReadOnlyDictionary<string, MetadataMethodProxy>? = null,
+        pdbInput: Stream? = null,
+        pdbOutput: Stream? = null,
+        metadataFieldProxies: IReadOnlyDictionary<string, FieldSymbol>? = null,
+        unitContract: RuntimeUnitContract? = null,
+        resolveTargetTypeScope: ((string) -> AssemblyNameReference?)? = null
+    ) {
+        if peInput is null {
+            throw ArgumentNullException(nameof(peInput))
+        }
+        if peOutput is null {
+            throw ArgumentNullException(nameof(peOutput))
+        }
+        peInput.Position = 0
+        let readerParameters = ReaderParameters() {
+            InMemory = true
+            ReadingMode = ReadingMode.Deferred
+        }
+        ConfigureSymbols(readerParameters, pdbInput, pdbOutput)
+        if let resolver: IAssemblyResolver = assemblyResolver {
+            readerParameters.AssemblyResolver = resolver
+        }
+        let assembly = AssemblyDefinition.ReadAssembly(peInput, readerParameters)
+        let module = assembly.MainModule
+        if unitContract is RuntimeUnitContract { MapClrVoidToUnit: true } unit {
+            let references: IReadOnlyDictionary<string, AssemblyNameReference> = targetReferences else {
+                throw InvalidOperationException("The configured unit assembly identity is missing.")
+            }
+            if !references.TryGetValue(unit.AssemblyName, out let unitScope) {
+                throw InvalidOperationException("The configured unit assembly identity is missing.")
+            }
+            RuntimeUnitProjection.Apply(module, unit, unitScope)
+        }
+        let repairedEnumFields = RestoreEnumBackingFieldFlags(module)
+        let rewroteMetadataMethods = metadataMethodProxies is { Count: > 0 } || metadataFieldProxies is { Count: > 0 }
+        RewriteMetadataMethodProxies(module, metadataMethodProxies, targetReferences)
+        RewriteMetadataFieldProxies(module, metadataFieldProxies, targetReferences)
+        RetargetKeptCoreLibraryTypeScopes(module, targetReferences)
+        let retargetedRuntimeTypes = RetargetRuntimeTypesToDeclaredScopes(module, resolveTargetTypeScope)
+        let coreLibRefs = module.AssemblyReferences.Where(func(reference) => string.Equals(reference.Name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase)).ToArray()
+        if coreLibRefs.Length == 0 {
+            if repairedEnumFields || rewroteMetadataMethods || retargetedRuntimeTypes || unitContract is not null || targetReferences is { Count: > 0 } {
+                RetargetAssemblyIdentities(module, targetReferences)
+                assembly.Write(peOutput, CreateWriterParameters(pdbOutput))
+                return
+            }
+            peInput.Position = 0
+            peInput.CopyTo(peOutput)
+            CopySymbols(pdbInput, pdbOutput)
+            return
+        }
+        let runtimeRef = module.AssemblyReferences.FirstOrDefault(func(reference) => string.Equals(reference.Name, "System.Runtime", StringComparison.OrdinalIgnoreCase)) ?? CreateSystemRuntimeReference(coreLibRefs[0])
+        for coreLibRef in coreLibRefs {
+            RewriteReferenceScope(module, coreLibRef, runtimeRef)
+            if !ModuleStillUsesReference(module, coreLibRef) {
+                module.AssemblyReferences.Remove(coreLibRef)
+            }
+        }
+        if !module.AssemblyReferences.Contains(runtimeRef) {
+            module.AssemblyReferences.Add(runtimeRef)
+        }
+        RetargetAssemblyIdentities(module, targetReferences)
+        assembly.Write(peOutput, CreateWriterParameters(pdbOutput))
+    }
+
+    internal static func RetargetAssemblyReferences(
+        peInput: Stream,
+        peOutput: Stream,
+        targetReferences: IReadOnlyDictionary<string, AssemblyNameReference>,
+        assemblyResolver: IAssemblyResolver? = null,
+        pdbInput: Stream? = null,
+        pdbOutput: Stream? = null
+    ) {
+        ArgumentNullException.ThrowIfNull(peInput)
+        ArgumentNullException.ThrowIfNull(peOutput)
+        ArgumentNullException.ThrowIfNull(targetReferences)
+        peInput.Position = 0
+        let readerParameters = ReaderParameters() {
+            InMemory = true
+            ReadingMode = ReadingMode.Deferred
+        }
+        ConfigureSymbols(readerParameters, pdbInput, pdbOutput)
+        if let resolver: IAssemblyResolver = assemblyResolver {
+            readerParameters.AssemblyResolver = resolver
+        }
+        let assembly = AssemblyDefinition.ReadAssembly(peInput, readerParameters)
+        RetargetAssemblyIdentities(assembly.MainModule, targetReferences)
+        assembly.Write(peOutput, CreateWriterParameters(pdbOutput))
+    }
+
+    internal static func RetargetCoreLibraryReference(
+        peInput: Stream,
+        peOutput: Stream,
+        targetCoreLibrary: AssemblyNameReference,
+        assemblyResolver: IAssemblyResolver? = null,
+        targetReferences: IReadOnlyDictionary<string, AssemblyNameReference>? = null,
+        metadataMethodProxies: IReadOnlyDictionary<string, MetadataMethodProxy>? = null,
+        pdbInput: Stream? = null,
+        pdbOutput: Stream? = null,
+        metadataFieldProxies: IReadOnlyDictionary<string, FieldSymbol>? = null,
+        unitContract: RuntimeUnitContract? = null
+    ) {
+        ArgumentNullException.ThrowIfNull(peInput)
+        ArgumentNullException.ThrowIfNull(peOutput)
+        ArgumentNullException.ThrowIfNull(targetCoreLibrary)
+        peInput.Position = 0
+        let readerParameters = ReaderParameters() {
+            InMemory = true
+            ReadingMode = ReadingMode.Deferred
+        }
+        ConfigureSymbols(readerParameters, pdbInput, pdbOutput)
+        if let resolver: IAssemblyResolver = assemblyResolver {
+            readerParameters.AssemblyResolver = resolver
+        }
+        let assembly = AssemblyDefinition.ReadAssembly(peInput, readerParameters)
+        let module = assembly.MainModule
+        RestoreEnumBackingFieldFlags(module)
+        RewriteMetadataMethodProxies(module, metadataMethodProxies, targetReferences)
+        RewriteMetadataFieldProxies(module, metadataFieldProxies, targetReferences)
+        RuntimeUnitProjection.Apply(module, unitContract, targetCoreLibrary)
+        RetargetAssemblyIdentities(module, targetReferences)
+        let targetReference = module.AssemblyReferences.FirstOrDefault(func(reference) => string.Equals(reference.FullName, targetCoreLibrary.FullName, StringComparison.OrdinalIgnoreCase)) ?? CloneAssemblyReference(targetCoreLibrary)
+        let sourceReferences = module.AssemblyReferences.Where(func(reference) => ! ReferenceEquals(reference, targetReference) && ( string.Equals(reference.Name, "System.Private.CoreLib", StringComparison.OrdinalIgnoreCase) || string.Equals(reference.Name, "System.Runtime", StringComparison.OrdinalIgnoreCase) )).ToArray()
+        for sourceReference in sourceReferences {
+            RewriteReferenceScope(module, sourceReference, targetReference, rewriteAll: true)
+            if !ModuleStillUsesReference(module, sourceReference) {
+                module.AssemblyReferences.Remove(sourceReference)
+            }
+        }
+        if sourceReferences.Length > 0 && ! module.AssemblyReferences.Contains(targetReference) {
+            module.AssemblyReferences.Add(targetReference)
+        }
+        assembly.Write(peOutput, CreateWriterParameters(pdbOutput))
+    }
+
+    private static func RewriteMetadataFieldProxies(
+        module: ModuleDefinition,
+        proxies: IReadOnlyDictionary<string, FieldSymbol>?,
+        targetReferences: IReadOnlyDictionary<string, AssemblyNameReference>?
+    ) {
+        let available: IReadOnlyDictionary<string, FieldSymbol> = proxies else {
+            return
+        }
+        if available.Count == 0 {
+            return
+        }
+        let proxyType = module.Types.Single(func(type) => type.Name == "<RavenMetadataFieldReferences>")
+        let replacements = available.ToDictionary(func(pair) => pair.Key, func(pair) => {
+            var original = pair.Value
+            while original is SubstitutedFieldSymbol substituted {
+                original = substituted.OriginalField
+            }
+            let @field = module.ImportReference(( ( PEFieldSymbol ) original ).GetFieldInfo())
+            @field.DeclaringType = CreateTypeReference(module, pair.Value.ContainingType!, targetReferences)
+            return @field
+        }, StringComparer.Ordinal)
+        RetargetHostTypeScopesFromMetadataMethods(module, replacements.Values.Select(func(@field) => MethodReference("", @field.FieldType, @field.DeclaringType)))
+        for type in EnumerateTypes(module.Types) {
+            for method in type.Methods.Where(func(method) => method.HasBody) {
+                for instruction in method.Body.Instructions {
+                    if instruction.Operand is FieldReference @field && @field.DeclaringType.Name == proxyType.Name && replacements.TryGetValue(@field.Name, out let replacement) {
+                        instruction.Operand = replacement
+                    }
+                }
+            }
+        }
+        module.Types.Remove(proxyType)
+    }
+
+    private static func RewriteMetadataMethodProxies(
+        module: ModuleDefinition,
+        proxies: IReadOnlyDictionary<string, MetadataMethodProxy>?,
+        targetReferences: IReadOnlyDictionary<string, AssemblyNameReference>?
+    ) {
+        let available: IReadOnlyDictionary<string, MetadataMethodProxy> = proxies else {
+            return
+        }
+        if available.Count == 0 {
+            return
+        }
+        let proxyType = module.Types.FirstOrDefault(func(type) => type.Name == "<RavenMetadataMethodReferences>")
+        let constructorProxyTypes = module.Types.Where(func(type) => type.Name.StartsWith("<RavenMetadataConstructorReference", StringComparison.Ordinal) && available.ContainsKey(type.Name)).ToArray()
+        if proxyType is null && constructorProxyTypes.Length == 0 {
+            throw InvalidOperationException("Metadata proxy types were not emitted.")
+        }
+        let replacements = List<MethodReference>()
+        func Replacement(key: string, context: MethodDefinition) -> MethodReference {
+            let proxy = available[key]
+            let reference = CreateMethodReference(module, proxy.Method, targetReferences, ProxyContext(context, proxy))
+            replacements.Add(reference)
+            return reference
+        }
+        for type in EnumerateTypes(module.Types) {
+            for method in type.Methods {
+                for index in 0..method.Overrides.Count {
+                    let declaration = method.Overrides[index]
+                    if declaration.DeclaringType.Name == proxyType?.Name && available.ContainsKey(declaration.Name) {
+                        method.Overrides[index] = Replacement(declaration.Name, method)
+                    }
+                }
+                if !method.HasBody {
+                    continue
+                }
+                for instruction in method.Body.Instructions {
+                    if instruction.Operand is MethodReference operand && ( operand.DeclaringType.Name == proxyType?.Name || constructorProxyTypes.Any(func(type) => type.Name == operand.DeclaringType.Name) ) && available.ContainsKey((if operand.DeclaringType.Name == proxyType?.Name {
+                        operand.Name
+                    } else {
+                        operand.DeclaringType.Name
+                    })) {
+                        instruction.Operand = Replacement((if operand.DeclaringType.Name == proxyType?.Name {
+                            operand.Name
+                        } else {
+                            operand.DeclaringType.Name
+                        }), method)
+                    }
+                }
+            }
+        }
+        if let emittedProxy: TypeDefinition = proxyType {
+            module.Types.Remove(emittedProxy)
+        }
+        for constructorProxy in constructorProxyTypes {
+            module.Types.Remove(constructorProxy)
+        }
+        // Replacement operands must be present before deciding which scopes are unused.
+        RetargetHostTypeScopesFromMetadataMethods(module, replacements)
+    }
+
+    private record class ProxyContext(val Definition: MethodDefinition, val Proxy: MetadataMethodProxy)
+
+    private static func CreateMethodReference(
+        module: ModuleDefinition,
+        method: MethodSymbol,
+        targetReferences: IReadOnlyDictionary<string, AssemblyNameReference>?,
+        context: ProxyContext? = null
+    ) -> MethodReference {
+        if method is not PEMethodSymbol && method.OriginalDefinition is PEMethodSymbol definition {
+            // A MemberRef on a constructed owner still uses the definition's !n
+            // signature; substituting concrete arguments changes the member identity.
+            let metadataDefinition = definition.GetMethodBase()
+            let imported = module.ImportReference(metadataDefinition)
+            // Modified metadata reflection types can import as named value types
+            // instead of CLI primitive elements. Preserve wrappers and !n signatures.
+            imported.ReturnType = (if metadataDefinition is System.Reflection.MethodInfo info && info.ReturnType.FullName == "System.Void" {
+                ReplacePrimitiveSignatureElement(imported.ReturnType, module.TypeSystem.Void)
+            } else {
+                NormalizeImportedSignature(module, imported.ReturnType, definition.ReturnType)
+            })
+            for index in 0..definition.Parameters.Length {
+                imported.Parameters[index].ParameterType = NormalizeImportedSignature(module, imported.Parameters[index].ParameterType, definition.Parameters[index].Type)
+            }
+            imported.DeclaringType = CreateTypeReference(module, method.ContainingType!, targetReferences, context)
+            if method.IsGenericMethod {
+                let constructed = GenericInstanceMethod(imported)
+                for argument in method.TypeArguments {
+                    constructed.GenericArguments.Add(CreateTypeReference(module, argument, targetReferences, context, asGenericArgument: true))
+                }
+                return constructed
+            }
+            return imported
+        }
+        let reference = MethodReference(method.MetadataName, (if method.ReturnType.SpecialType == SpecialType.System_Unit {
+            module.TypeSystem.Void
+        } else {
+            CreateTypeReference(module, method.ReturnType, targetReferences, context)
+        }), CreateTypeReference(module, method.ContainingType!, targetReferences, context)) {
+            HasThis = ! method.IsStatic
+            ExplicitThis = false
+        }
+        for parameter in method.Parameters {
+            var parameterType = CreateTypeReference(module, parameter.Type, targetReferences, context)
+            if parameter.RefKind is RefKind.Ref or RefKind.Out or RefKind.In {
+                parameterType = ByReferenceType(parameterType)
+            }
+            reference.Parameters.Add(ParameterDefinition(parameterType))
+        }
+        return reference
+    }
+
+    private static func NormalizeImportedSignature(
+        module: ModuleDefinition,
+        signature: TypeReference,
+        type: TypeSymbol
+    ) -> TypeReference {
+        var currentType = type
+        if signature is GenericParameter {
+            return signature
+        }
+        if currentType is TupleTypeSymbol { UnderlyingTupleType: { } physical } {
+            currentType = physical
+        }
+        if currentType is NullableTypeSymbol annotation && annotation.GetNullableAbiProjection() != NullableAbiProjection.NullableValueType {
+            currentType = annotation.UnderlyingType
+        }
+        signature match {
+            ArrayType array when currentType is ArrayTypeSymbol arraySymbol => {
+                let element = NormalizeImportedSignature(module, array.ElementType, arraySymbol.ElementType)
+                if ReferenceEquals(element, array.ElementType) {
+                    return array
+                }
+                let result = ArrayType(element, array.Rank)
+                for i in 0..array.Dimensions.Count {
+                    result.Dimensions[i] = array.Dimensions[i]
+                }
+                return result
+            }
+            ByReferenceType byRef => {
+                return ByReferenceType(NormalizeImportedSignature(module, byRef.ElementType, (if let reference: RefTypeSymbol = currentType {
+                    reference.ElementType
+                } else {
+                    currentType
+                })))
+            }
+            PointerType pointer when currentType is PointerTypeSymbol pointerSymbol => {
+                return PointerType(NormalizeImportedSignature(module, pointer.ElementType, pointerSymbol.PointedAtType))
+            }
+            RequiredModifierType required => {
+                return RequiredModifierType(required.ModifierType, NormalizeImportedSignature(module, required.ElementType, currentType))
+            }
+            OptionalModifierType optional => {
+                return OptionalModifierType(optional.ModifierType, NormalizeImportedSignature(module, optional.ElementType, currentType))
+            }
+            PinnedType pinned => {
+                return PinnedType(NormalizeImportedSignature(module, pinned.ElementType, currentType))
+            }
+            SentinelType sentinel => {
+                return SentinelType(NormalizeImportedSignature(module, sentinel.ElementType, currentType))
+            }
+            _ => { }
+        }
+        if let generic: GenericInstanceType = signature {
+            if currentType is NullableTypeSymbol nullable && nullable.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType {
+                generic.GenericArguments[0] = NormalizeImportedSignature(module, generic.GenericArguments[0], nullable.UnderlyingType)
+            } else {
+                if currentType is NamedTypeSymbol named && named.TypeArguments.Length == generic.GenericArguments.Count {
+                    for i in 0..named.TypeArguments.Length {
+                        generic.GenericArguments[i] = NormalizeImportedSignature(module, generic.GenericArguments[i], named.TypeArguments[i])
+                    }
+                }
+            }
+            return generic
+        }
+        return (if let primitive: TypeReference = GetPrimitiveTypeReference(module, currentType.SpecialType) {
+            ReplacePrimitiveSignatureElement(signature, primitive)
+        } else {
+            signature
+        })
+    }
+
+    private static func ReplacePrimitiveSignatureElement(
+        signature: TypeReference,
+        primitive: TypeReference
+    ) -> TypeReference => signature match {
+        ByReferenceType byRef => ByReferenceType(ReplacePrimitiveSignatureElement(byRef.ElementType, primitive))
+        RequiredModifierType required => RequiredModifierType(required.ModifierType, ReplacePrimitiveSignatureElement(required.ElementType, primitive))
+        OptionalModifierType optional => OptionalModifierType(optional.ModifierType, ReplacePrimitiveSignatureElement(optional.ElementType, primitive))
+        PinnedType pinned => PinnedType(ReplacePrimitiveSignatureElement(pinned.ElementType, primitive))
+        SentinelType sentinel => SentinelType(ReplacePrimitiveSignatureElement(sentinel.ElementType, primitive))
+        _ => primitive
+    }
+
+    private static func GetPrimitiveTypeReference(module: ModuleDefinition, specialType: SpecialType) -> TypeReference? {
+        return specialType match {
+            SpecialType.System_Void => module.TypeSystem.Void
+            SpecialType.System_Boolean => module.TypeSystem.Boolean
+            SpecialType.System_Char => module.TypeSystem.Char
+            SpecialType.System_SByte => module.TypeSystem.SByte
+            SpecialType.System_Byte => module.TypeSystem.Byte
+            SpecialType.System_Int16 => module.TypeSystem.Int16
+            SpecialType.System_UInt16 => module.TypeSystem.UInt16
+            SpecialType.System_Int32 => module.TypeSystem.Int32
+            SpecialType.System_UInt32 => module.TypeSystem.UInt32
+            SpecialType.System_Int64 => module.TypeSystem.Int64
+            SpecialType.System_UInt64 => module.TypeSystem.UInt64
+            SpecialType.System_Single => module.TypeSystem.Single
+            SpecialType.System_Double => module.TypeSystem.Double
+            SpecialType.System_IntPtr => module.TypeSystem.IntPtr
+            SpecialType.System_UIntPtr => module.TypeSystem.UIntPtr
+            SpecialType.System_String => module.TypeSystem.String
+            SpecialType.System_Object => module.TypeSystem.Object
+            _ => null
+        }
+    }
+
+    private static func CreateTypeReference(
+        module: ModuleDefinition,
+        symbol: TypeSymbol,
+        targetReferences: IReadOnlyDictionary<string, AssemblyNameReference>?,
+        context: ProxyContext? = null,
+        asGenericArgument: bool = false
+    ) -> TypeReference {
+        if symbol is TupleTypeSymbol { UnderlyingTupleType: { } tuple } {
+            return CreateTypeReference(module, tuple, targetReferences, context, asGenericArgument)
+        }
+        if let parameter: TypeParameterSymbol = symbol {
+            var methodSlot = parameter.OwnerKind == TypeParameterOwnerKind.Method
+            var ordinal = parameter.Ordinal
+            if context?.Proxy.Aliases.TryGetValue(RuntimeTypeParameterKey.Create(parameter), out let alias) == true {
+                methodSlot = alias.IsMethod
+                ordinal = alias.Ordinal
+            }
+            let parameters = (if methodSlot {
+                context?.Definition.GenericParameters
+            } else {
+                context?.Definition.DeclaringType.GenericParameters
+            })
+            let slots: Mono.Collections.Generic.Collection<GenericParameter> = parameters else {
+                throw NotSupportedException("No emitting generic context for '${parameter}' in ${context?.Definition.FullName}.")
+            }
+            if ordinal < 0 || ordinal >= slots.Count {
+                throw NotSupportedException("No emitting generic context for '${parameter}' in ${context?.Definition.FullName}.")
+            }
+            return slots[ordinal]
+        }
+        if symbol.SpecialType == SpecialType.System_Unit {
+            return module.GetType("System.Unit") ?? module.GetTypeReferences().FirstOrDefault(func(type) => type.FullName == "System.Unit") ?? throw InvalidOperationException("The emitted unit value type is missing.")
+        }
+        if symbol.SpecialType == SpecialType.System_Void && ! asGenericArgument {
+            return module.TypeSystem.Void
+        }
+        if let nullable: NullableTypeSymbol = symbol {
+            let underlying = CreateTypeReference(module, nullable.UnderlyingType, targetReferences, context)
+            if nullable.GetNullableAbiProjection() != NullableAbiProjection.NullableValueType {
+                return underlying
+            }
+            let nullableDefinition = TypeReference("System", "Nullable`1", module, module.TypeSystem.CoreLibrary) {
+                IsValueType = true
+            }
+            let constructedNullable = GenericInstanceType(nullableDefinition)
+            constructedNullable.GenericArguments.Add(underlying)
+            return constructedNullable
+        }
+        // A nominal Void generic argument is not the CLI no-result signature marker.
+        let primitive = (if asGenericArgument && symbol.SpecialType == SpecialType.System_Void {
+            null
+        } else {
+            GetPrimitiveTypeReference(module, symbol.SpecialType)
+        })
+        if let resolved: TypeReference = primitive {
+            return resolved
+        }
+        if let pointer: PointerTypeSymbol = symbol {
+            return PointerType((if pointer.PointedAtType.SpecialType == SpecialType.System_Unit {
+                module.TypeSystem.Void
+            } else {
+                CreateTypeReference(module, pointer.PointedAtType, targetReferences, context)
+            }))
+        }
+        if let array: ArrayTypeSymbol = symbol {
+            return ArrayType(CreateTypeReference(module, array.ElementType, targetReferences, context), array.Rank)
+        }
+        if symbol is ConstructedNamedTypeSymbol constructed && constructed.ConstructedFrom is NamedTypeSymbol definition && ! SymbolEqualityComparer.Default.Equals(constructed, definition) {
+            let generic = GenericInstanceType(CreateTypeReference(module, definition, targetReferences, context))
+            // A CLI nested type carries its enclosing generic arguments before its own.
+            for argument in constructed.GetAllTypeArguments() {
+                generic.GenericArguments.Add(CreateTypeReference(module, argument, targetReferences, context, asGenericArgument: true))
+            }
+            return generic
+        }
+        let named: NamedTypeSymbol = symbol else {
+            throw NotSupportedException("Metadata emission does not yet support type '${symbol}'.")
+        }
+        var scope: IMetadataScope = module
+        if named.ContainingAssembly is { } assembly && ! ( assembly is SourceAssemblySymbol && assembly.Name == module.Assembly.Name.Name ) {
+            if targetReferences is null || ! targetReferences!.TryGetValue(assembly.Name, out var targetReference) {
+                targetReference = AssemblyNameReference(assembly.Name, Version(0, 0, 0, 0))
+            }
+            var existing = module.AssemblyReferences.FirstOrDefault(func(candidate) => string.Equals(candidate.Name, targetReference.Name, StringComparison.OrdinalIgnoreCase))
+            if existing is null {
+                let created = CloneAssemblyReference(targetReference)
+                module.AssemblyReferences.Add(created)
+                existing = created
+            }
+            scope = existing!
+        }
+        let metadataContainingType = (if named is UnionCaseTypeSymbol { IsUnionCase: true } unionCase {
+            unionCase.MetadataContainingType
+        } else {
+            named.ContainingType
+        })
+        if let containingType: NamedTypeSymbol = metadataContainingType {
+            return TypeReference(string.Empty, named.MetadataName, module, scope) {
+                DeclaringType = CreateTypeReference(module, containingType, targetReferences, context)
+                IsValueType = named.IsValueType
+            }
+        }
+        let fullMetadataName = named.ToFullyQualifiedMetadataName()
+        let namespaceSeparator = fullMetadataName.LastIndexOf('.')
+        let namespaceName = (if namespaceSeparator >= 0 {
+            fullMetadataName[.. namespaceSeparator]
+        } else {
+            string.Empty
+        })
+        let typeName = (if namespaceSeparator >= 0 {
+            fullMetadataName[( namespaceSeparator + 1 ) ..]
+        } else {
+            fullMetadataName
+        })
+        return TypeReference(namespaceName, typeName, module, scope) {
+            IsValueType = named.IsValueType
+        }
+    }
+
+    private static func RetargetHostTypeScopesFromMetadataMethods(
+        module: ModuleDefinition,
+        methods: IEnumerable<MethodReference>
+    ) {
+        let targetScopes = Dictionary<string, AssemblyNameReference>(StringComparer.Ordinal)
+        for method in methods {
+            if let generic: GenericInstanceMethod = method {
+                for argument in generic.GenericArguments {
+                    AddTargetTypeScope(argument, targetScopes)
+                }
+            }
+            AddTargetTypeScope(method.DeclaringType, targetScopes)
+            AddTargetTypeScope(method.ReturnType, targetScopes)
+            for parameter in method.Parameters {
+                AddTargetTypeScope(parameter.ParameterType, targetScopes)
+            }
+        }
+        if targetScopes.Count == 0 {
+            return
+        }
+        let replacedScopes = HashSet<AssemblyNameReference>()
+        for typeReference in EnumerateTypeReferences(module) {
+            let innermost = GetInnermostTypeReference(typeReference)
+            if !targetScopes.TryGetValue(innermost.FullName, out let targetScope) || innermost.Scope is not AssemblyNameReference currentScope || ReferenceEquals(currentScope, targetScope) {
+                continue
+            }
+            innermost.Scope = targetScope
+            replacedScopes.Add(currentScope)
+        }
+        for replacedScope in replacedScopes {
+            if !ModuleStillUsesReference(module, replacedScope) {
+                module.AssemblyReferences.Remove(replacedScope)
+            }
+        }
+    }
+
+    private static func RetargetRuntimeTypesToDeclaredScopes(
+        module: ModuleDefinition,
+        resolveTargetTypeScope: ((string) -> AssemblyNameReference?)?
+    ) -> bool {
+        let resolve: (string) -> AssemblyNameReference? = resolveTargetTypeScope else {
+            return false
+        }
+        let replacedScopes = HashSet<AssemblyNameReference>()
+        for type in EnumerateTypeReferences(module) {
+            let definition = GetInnermostTypeReference(type)
+            if definition.Scope is not AssemblyNameReference currentScope || ( currentScope.Name != "System.Runtime" && ! currentScope.Name.StartsWith("System.Private.", StringComparison.Ordinal) ) {
+                continue
+            }
+            // Host implementation types can live behind target reference facades,
+            // including XML as well as core-library types. Use the selected semantic
+            // declaration rather than leaking a private runtime assembly into metadata.
+            let target: AssemblyNameReference = resolve(definition.FullName.Replace('/', '+')) else {
+                continue
+            }
+            if target.FullName == currentScope.FullName {
+                continue
+            }
+            let scope = module.AssemblyReferences.FirstOrDefault(func(reference) => reference.FullName == target.FullName) ?? CloneAssemblyReference(target)
+            if !module.AssemblyReferences.Contains(scope) {
+                module.AssemblyReferences.Add(scope)
+            }
+            definition.Scope = scope
+            replacedScopes.Add(currentScope)
+        }
+        for scope in replacedScopes {
+            if !ModuleStillUsesReference(module, scope) {
+                module.AssemblyReferences.Remove(scope)
+            }
+        }
+        return replacedScopes.Count > 0
+    }
+
+    private static func RetargetKeptCoreLibraryTypeScopes(
+        module: ModuleDefinition,
+        targetReferences: IReadOnlyDictionary<string, AssemblyNameReference>?
+    ) {
+        let references: IReadOnlyDictionary<string, AssemblyNameReference> = targetReferences else {
+            return
+        }
+        if !references.TryGetValue("System.Private.CoreLib", out let targetCoreLibrary) {
+            return
+        }
+        let runtimeReferences = module.AssemblyReferences.Where(func(reference) => string.Equals(reference.Name, "System.Runtime", StringComparison.OrdinalIgnoreCase)).ToArray()
+        if runtimeReferences.Length == 0 {
+            return
+        }
+        let coreLibraryReference = module.AssemblyReferences.FirstOrDefault(func(reference) => string.Equals(reference.Name, targetCoreLibrary.Name, StringComparison.OrdinalIgnoreCase)) ?? CloneAssemblyReference(targetCoreLibrary)
+        if !module.AssemblyReferences.Contains(coreLibraryReference) {
+            module.AssemblyReferences.Add(coreLibraryReference)
+        }
+        for runtimeReference in runtimeReferences {
+            for typeReference in EnumerateTypeReferences(module) {
+                RetargetKeptCoreLibraryTypeScope(typeReference, runtimeReference, coreLibraryReference)
+            }
+            for memberReference in EnumerateMemberReferences(module) {
+                if let declaringType: TypeReference = memberReference.DeclaringType {
+                    RetargetKeptCoreLibraryTypeScope(declaringType, runtimeReference, coreLibraryReference)
+                }
+            }
+        }
+    }
+
+    private static func RetargetKeptCoreLibraryTypeScope(
+        typeReference: TypeReference,
+        runtimeReference: AssemblyNameReference,
+        coreLibraryReference: AssemblyNameReference
+    ) {
+        let innermost = GetInnermostTypeReference(typeReference)
+        if ReferenceEquals(innermost.Scope, runtimeReference) && ShouldKeepCoreLibScope(innermost.FullName, innermost.Namespace ?? string.Empty) {
+            innermost.Scope = coreLibraryReference
+        }
+    }
+
+    private static func AddTargetTypeScope(
+        typeReference: TypeReference,
+        targetScopes: IDictionary<string, AssemblyNameReference>
+    ) {
+        let innermost = GetInnermostTypeReference(typeReference)
+        if let scope: AssemblyNameReference = innermost.Scope {
+            targetScopes.TryAdd(innermost.FullName, scope)
+        }
+        if let generic: GenericInstanceType = typeReference {
+            for argument in generic.GenericArguments {
+                AddTargetTypeScope(argument, targetScopes)
+            }
+        } else {
+            if typeReference is TypeSpecification specification && ! ReferenceEquals(specification.ElementType, typeReference) {
+                AddTargetTypeScope(specification.ElementType, targetScopes)
+            }
+        }
+    }
+
+    private static func RestoreEnumBackingFieldFlags(module: ModuleDefinition) -> bool {
+        // PersistedAssemblyBuilder masks reserved field flags, including the
+        // RTSpecialName bit required by ECMA-335 II.14.3 for enum value__ fields.
+        var changed = false
+        for type in module.GetTypes().Where(func(type) => type.IsEnum) {
+            for @field in type.Fields.Where(func(@field) => ! @field.IsStatic && @field.Name == "value__") {
+                let required = FieldAttributes.SpecialName | FieldAttributes.RTSpecialName
+                if ( @field.Attributes & required ) == required {
+                    continue
+                }
+                @field.Attributes |= required
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    private static func EnumerateTypes(types: IEnumerable<TypeDefinition>) -> IEnumerable<TypeDefinition> {
+        for type in types {
+            yield type
+            for nested in EnumerateTypes(type.NestedTypes) {
+                yield nested
+            }
+        }
+    }
+
+    private static func RetargetAssemblyIdentities(
+        module: ModuleDefinition,
+        targetReferences: IReadOnlyDictionary<string, AssemblyNameReference>?
+    ) {
+        let references: IReadOnlyDictionary<string, AssemblyNameReference> = targetReferences else {
+            return
+        }
+        if references.Count == 0 {
+            return
+        }
+        for reference in module.AssemblyReferences {
+            if !references.TryGetValue(reference.Name, out let targetReference) {
+                continue
+            }
+            reference.Version = targetReference.Version
+            reference.Culture = targetReference.Culture
+            reference.IsRetargetable = targetReference.IsRetargetable
+            reference.IsWindowsRuntime = targetReference.IsWindowsRuntime
+            reference.HasPublicKey = targetReference.HasPublicKey
+            // Cecil uses null to clear a key/token; its legacy metadata does not
+            // express nullable setters. Suppress only at this interop boundary.
+            if targetReference.HasPublicKey {
+                reference.PublicKey = [...targetReference.PublicKey]
+                reference.PublicKeyToken = null!
+            } else {
+                reference.PublicKey = null!
+                reference.PublicKeyToken = (if targetReference.PublicKeyToken is byte[] { Length: > 0 } token {
+                    [...token]
+                } else {
+                    null!
+                })
+            }
+        }
+    }
+
+    private static func ConfigureSymbols(readerParameters: ReaderParameters, pdbInput: Stream?, pdbOutput: Stream?) {
+        let input: Stream = pdbInput else {
+            return
+        }
+        let output: Stream = pdbOutput else {
+            return
+        }
+        input.Position = 0
+        readerParameters.ReadSymbols = true
+        readerParameters.SymbolReaderProvider = PortablePdbReaderProvider()
+        readerParameters.SymbolStream = input
+    }
+
+    private static func CreateWriterParameters(pdbOutput: Stream?) -> WriterParameters => (if pdbOutput is null {
+        WriterParameters()
+    } else {
+        WriterParameters() {
+            WriteSymbols = true
+            SymbolWriterProvider = PortablePdbWriterProvider()
+            SymbolStream = pdbOutput!
+        }
+    })
+
+    private static func CopySymbols(pdbInput: Stream?, pdbOutput: Stream?) {
+        let input: Stream = pdbInput else {
+            return
+        }
+        let output: Stream = pdbOutput else {
+            return
+        }
+        input.Position = 0
+        input.CopyTo(output)
+    }
+
+    private static func CloneAssemblyReference(source: AssemblyNameReference) -> AssemblyNameReference {
+        let clone = AssemblyNameReference(source.Name, source.Version) {
+            Culture = source.Culture
+            HasPublicKey = source.HasPublicKey
+            IsRetargetable = source.IsRetargetable
+            IsWindowsRuntime = source.IsWindowsRuntime
+        }
+        if source.HasPublicKey {
+            clone.PublicKey = [...source.PublicKey]
+        } else {
+            clone.PublicKeyToken = [...source.PublicKeyToken]
+        }
+        return clone
+    }
+
+    private static func CreateSystemRuntimeReference(sourceReference: AssemblyNameReference) -> AssemblyNameReference {
+        let runtimeReference = AssemblyNameReference("System.Runtime", sourceReference.Version) {
+            Culture = sourceReference.Culture
+            HasPublicKey = false
+        }
+        runtimeReference.PublicKeyToken = [...SystemRuntimePublicKeyToken]
+        return runtimeReference
+    }
+
+    private static func RewriteReferenceScope(
+        module: ModuleDefinition,
+        oldReference: AssemblyNameReference,
+        newReference: AssemblyNameReference,
+        rewriteAll: bool = false
+    ) {
+        for typeReference in EnumerateTypeReferences(module) {
+            RewriteTypeReferenceScope(typeReference, oldReference, newReference, rewriteAll)
+        }
+    }
+
+    private static func RewriteTypeReferenceScope(
+        typeReference: TypeReference,
+        oldReference: AssemblyNameReference,
+        newReference: AssemblyNameReference,
+        rewriteAll: bool
+    ) {
+        let innermost = GetInnermostTypeReference(typeReference)
+        if ReferenceEquals(innermost.Scope, oldReference) && ( rewriteAll || ShouldRewriteToSystemRuntime(typeReference) ) {
+            innermost.Scope = newReference
+        }
+    }
+
+    private static func ShouldRewriteToSystemRuntime(typeReference: TypeReference) -> bool {
+        let innermost = GetInnermostTypeReference(typeReference)
+        return ! ShouldKeepCoreLibScope(innermost.FullName, innermost.Namespace ?? string.Empty)
+    }
+
+    private static func ShouldKeepCoreLibScope(fullName: string, namespaceName: string) -> bool {
+        if KeepCoreLibTypeNames.Contains(fullName) {
+            return true
+        }
+        for prefix in KeepCoreLibNamespacePrefixes {
+            if namespaceName.StartsWith(prefix, StringComparison.Ordinal) || fullName.StartsWith(prefix + ".", StringComparison.Ordinal) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func GetInnermostTypeReference(typeReference: TypeReference) -> TypeReference {
+        var current = typeReference
+        while current is TypeSpecification specification {
+            current = specification.ElementType
+        }
+        return current
+    }
+
+    private static func EnumerateMemberReferences(module: ModuleDefinition) -> IEnumerable<MemberReference> {
+        for member in module.GetMemberReferences() {
+            yield member
+        }
+        // Rewritten references are not necessarily in Cecil's original metadata table.
+        for method in module.GetTypes().SelectMany(func(type) => type.Methods) {
+            for declaration in method.Overrides {
+                yield declaration
+            }
+            if !method.HasBody {
+                continue
+            }
+            for instruction in method.Body.Instructions {
+                if let member: MemberReference = instruction.Operand {
+                    yield member
+                }
+            }
+        }
+    }
+
+    private static func EnumerateTypeReferences(module: ModuleDefinition) -> IEnumerable<TypeReference> {
+        for type in module.GetTypeReferences() {
+            for nested in EnumerateSignatureTypes(type) {
+                yield nested
+            }
+        }
+        // Proxy replacements are new references, absent from the original metadata tables.
+        for member in EnumerateMemberReferences(module) {
+            if let owner: TypeReference = member.DeclaringType {
+                for type in EnumerateSignatureTypes(owner) {
+                    yield type
+                }
+            }
+            if let method: MethodReference = member {
+                for type in EnumerateSignatureTypes(method.ReturnType) {
+                    yield type
+                }
+                for parameter in method.Parameters {
+                    for type in EnumerateSignatureTypes(parameter.ParameterType) {
+                        yield type
+                    }
+                }
+                if let generic: GenericInstanceMethod = method {
+                    for argument in generic.GenericArguments {
+                        for type in EnumerateSignatureTypes(argument) {
+                            yield type
+                        }
+                    }
+                }
+            } else {
+                if let @field: FieldReference = member {
+                    for type in EnumerateSignatureTypes(@field.FieldType) {
+                        yield type
+                    }
+                }
+            }
+        }
+    }
+
+    private static func EnumerateSignatureTypes(type: TypeReference) -> IEnumerable<TypeReference> {
+        // Cecil derives a generic parameter’s scope from its declaring type or method.
+        if type is GenericParameter {
+            return
+        }
+        if let pointer: FunctionPointerType = type {
+            for nested in EnumerateSignatureTypes(pointer.ReturnType) {
+                yield nested
+            }
+            for parameter in pointer.Parameters {
+                for nested in EnumerateSignatureTypes(parameter.ParameterType) {
+                    yield nested
+                }
+            }
+            return
+        }
+        if let generic: GenericInstanceType = type {
+            for argument in generic.GenericArguments {
+                for nested in EnumerateSignatureTypes(argument) {
+                    yield nested
+                }
+            }
+        }
+        if let modifier: IModifierType = type {
+            for nested in EnumerateSignatureTypes(modifier.ModifierType) {
+                yield nested
+            }
+        }
+        if let specification: TypeSpecification = type {
+            for nested in EnumerateSignatureTypes(specification.ElementType) {
+                yield nested
+            }
+        } else {
+            yield type
+        }
+    }
+
+    private static func ModuleStillUsesReference(module: ModuleDefinition, reference: AssemblyNameReference) -> bool {
+        for typeReference in EnumerateTypeReferences(module) {
+            if ReferenceEquals(GetInnermostTypeReference(typeReference).Scope, reference) {
+                return true
+            }
+        }
+        return false
+    }
+}
