@@ -257,6 +257,30 @@ Evidence: `artifacts/compiler-port/main-reconciliation-20261202/` contains the
 `compiler-after-root-traversal` trace and `root-traversal-allocation-paths.txt`.
 Sampled thread time is not a controlled whole-build or CPU-time comparison.
 
+### Metadata lookup during emitter-port integration
+
+A ten-second SampleProfiler trace of the .NET bootstrap compiler building Raven
+at `9a04def4e` (2026-12-03) captured active diagnostic binding. Type loading appears
+through `PENamespaceSymbol.LookupType`, `PEAssemblySymbol.GetTypeByMetadataName`,
+and `PEModuleSymbol.ResolveMetadataMember` / `ResolveTypeFromAssembly`, reached
+from imported-scope lookup. The namespace lookup falls back to reflection when its
+loaded member set has no selected matching type. Investigate repeated misses and
+forwarded types before changing this path; preserve declaration selection, generic
+metadata names, forwarding, dynamic providers and retry after incomplete resolution.
+A miss cache needs its own lifetime/invalidation contract and tests in both source
+implementations. The observation does not justify making a miss permanent.
+
+A separate managed stack captured boxing in `Compilation.ReferencedAssemblySymbols`
+from `CompilationSymbolLookup.GetMetadataNamespacesFor`. This reinforces the typed
+module-array candidate above; the public enumerable contract need not change.
+These are follow-ups, not applied optimizations. Neither the short trace nor its
+thread wait samples establish whole-build CPU shares or a measured speedup.
+
+Evidence: `/tmp/raven-codegen-integration-symbolized.nettrace`; the report, selected
+call paths and managed stack are preserved under
+`artifacts/compiler-port/codegen-integration-20261203/`. The integration build was
+still running when sampled; this evidence does not establish a successful build.
+
 ## Open candidates
 
 | Source | Change to evaluate after parity | What the change must preserve |
