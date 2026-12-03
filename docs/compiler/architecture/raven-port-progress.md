@@ -18,6 +18,17 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 ## Main reconciliation (2026-12-02; validation in progress)
 
+Independent reconciliation checks after the metadata-container cache change pass:
+79 C# generator parity cases on .NET 11, 87 Raven.Core cases and four editor cases
+on .NET 10. The C# generator tests use the latest isolated compiler build; the
+Core tests use the existing Raven.Core assembly and the rebuilt C# compiler, so
+this does not claim a fresh standard-library emission. The editor dependency
+build also succeeds. Raven generator compilation uses an isolated updated host
+and remains pending, as does full compiler-library parity. No RavenDoc ran and
+these checks do not establish native neoCLR execution. Logs are
+/tmp/raven-generator-csharp-parity.log, /tmp/raven-reconciliation-core-tests.log
+and /tmp/raven-reconciliation-editor.log.
+
 PE namespace-container classification now caches each marker independently in both
 compiler sources. Complete-negative and positive results are retained; incomplete
 attribute enumeration and unresolved type names remain retryable. Early positives
