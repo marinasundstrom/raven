@@ -37,6 +37,20 @@ lead rather than a proven common cause. Preserve these shared assertions while
 reducing and fixing the compiler/port defects. Native neoCLR execution is not
 claimed by structural-symbol tests on the .NET host.
 
+Reduced compilation probes narrow the remaining failures but do not yet reproduce
+them. The original merged-namespace source and generated partial execute the flag
+getters correctly against either C# or Raven metadata dependencies. The original
+return collector also works against C# dependencies, including when all Raven
+`BoundTreeWalker` partials are compiled alongside it in either source-tree order.
+However, the failing full-port assembly contains a nonvirtual
+`Collector.VisitReturnStatement` despite its source `override` declaration. Its
+base walker method is virtual. This explains the missing visitor dispatch in that
+assembly; the cause of the lost modifier remains under investigation. Temporary
+metadata inspection also confirms that the failing flag getters lack their source
+expression bodies. Do not rewrite valid Raven bodies or relax parity assertions to
+conceal these failures. No compiler fix or new parity acceptance is claimed by
+these reductions.
+
 The two pre-existing framework-scope assertions were rechecked with the test
 assembly at the expected repository-relative output depth. Both then failed on
 private-runtime scope expectations, rather than a missing file. The current
