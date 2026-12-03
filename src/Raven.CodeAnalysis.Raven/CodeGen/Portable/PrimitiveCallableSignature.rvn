@@ -1,0 +1,29 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+
+// Physical handles and signature encoding remain backend-owned.
+internal record PrimitiveCallableSignature(val ReturnType: EmissionPrimitiveType, val ParameterTypes: ImmutableArray<EmissionPrimitiveType>) {
+    internal val ParameterCount: int => ParameterTypes.Length
+
+    internal val ReturnsValue: bool => ReturnType != EmissionPrimitiveType.NoResult
+
+    internal static func TryCreate(method: MethodSymbol, [NotNullWhen(true)] out signature: PrimitiveCallableSignature?) -> bool {
+        signature = null
+        if method.IsGenericMethod || method.IsExtensionMethod || method.IsAsync ||
+            !EmissionPrimitiveTypes.TryGetReturnType(method.ReturnType, out let result) {
+            return false
+        }
+        let parameters = ImmutableArray.CreateBuilder<EmissionPrimitiveType>(method.Parameters.Length)
+        for parameter in method.Parameters {
+            if !EmissionPrimitiveTypes.TryGetValueType(parameter.Type, out let type) || parameter.RefKind != RefKind.None ||
+                parameter.HasExplicitDefaultValue || parameter.IsVarParams {
+                return false
+            }
+            parameters.Add(type)
+        }
+        signature = PrimitiveCallableSignature(result, parameters.MoveToImmutable())
+        return true
+    }
+}

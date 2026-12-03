@@ -16,6 +16,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable primitive signature foundations (2026-12-03)
+
+Ported EmissionPrimitiveType/EmissionPrimitiveTypes/IEmissionTypeMapper,
+PrimitiveCallableSignature and CallableReferenceTable. Logical compiler symbols
+remain distinct from backend-owned physical handles. The Raven importer uses a
+function type and explicit private dictionary. Both implementations retain the
+canonical symbol comparer, forward-definition lookup and retry after failed
+imports. C# uses a separate imported local to match Raven's immutable-local flow.
+
+TryCreate now explicitly declares its nullable failure output with
+NotNullWhen(true) in both sources. The C# ICallableDefinitionBuilder interface was
+extracted without changing its SourceCallablePlan contract; that interface remains
+with the later source-plan port rather than introducing a stub dependency.
+
+The 24-case targeted baseline passes. Eighteen contracts pass against the actual
+Raven sources compiled in isolation, covering primitive mappings, value/result
+distinctions, callable admission, record equality/copy/deconstruction, nullable
+metadata, handle identity, equivalent symbols, distinct owners, duplicate
+definitions and failed-import retries. Production validation passes both C#
+framework builds (.NET 10 and .NET 11), 42 focused/adjacent .NET 11 tests and all
+4,476 C# parity cases. Compiler DLL hashes match the production and parity test
+copies; whitespace and diff checks pass.
+Evidence: `artifacts/compiler-port/portable-signatures` and
+`/tmp/raven-portable-signatures-production-*.log`. The full Raven library has not
+yet incorporated this slice; no self-hosting or native execution is claimed.
+No grammar, highlighting or RavenDoc changes were needed.
+
 ## Primary-constructor member precedence (2026-12-03)
 
 Porting EmissionCapabilities exposed a parameter/member collision: a constructor

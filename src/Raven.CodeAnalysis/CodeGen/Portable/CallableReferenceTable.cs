@@ -15,8 +15,8 @@ internal sealed class CallableReferenceTable<THandle>(Func<MethodSymbol, THandle
     {
         if (_handles.TryGetValue(symbol, out var handle)) return handle;
         // Failed resolution must not poison a later attempt or hide its source diagnostic.
-        handle = import(symbol);
-        _handles.Add(symbol, handle);
-        return handle;
+        var imported = import(symbol);
+        _handles.Add(symbol, imported);
+        return imported;
     }
 }
