@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Avoid closure and iterator allocations in PE assembly metadata-name lookup in both compiler sources, preserving module order, replacement and first-type selection.
+
 - 2026-12-03: Cache complete PE namespace-container classifications in both compiler sources. Preserve independent language/runtime marker rules, positive short-circuiting and retries for incomplete attribute metadata while avoiding repeated reflection reads and allocations.
 
 - 2026-12-03: Dispose ordinary .NET synchronous `for` enumerators on completion, loop exits and exceptions. Preserve acquisition failure behavior, avoid boxing value-type enumerators, and check runtime disposability for unsealed reference enumerators. Keep selected no-exception runtime cleanup under its existing target policy.

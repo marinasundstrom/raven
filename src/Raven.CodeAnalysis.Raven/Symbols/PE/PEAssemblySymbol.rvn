@@ -95,7 +95,12 @@ internal partial open class PEAssemblySymbol : PESymbol, ImportedAssemblySymbol,
     )
 
     func GetTypeByMetadataName(fullyQualifiedPEName: string) -> NamedTypeSymbol? {
-        return _modules.Select(func(m) => m.ResolveMetadataMember(GlobalNamespace, fullyQualifiedPEName)).OfType<NamedTypeSymbol>().FirstOrDefault()
+        for module in _modules {
+            if let type: NamedTypeSymbol = module.ResolveMetadataMember(GlobalNamespace, fullyQualifiedPEName) {
+                return type
+            }
+        }
+        return null
     }
 
     func GetType(type: Type) -> TypeSymbol? {

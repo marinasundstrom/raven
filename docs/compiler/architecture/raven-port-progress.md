@@ -18,6 +18,18 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 ## Main reconciliation (2026-12-02; validation in progress)
 
+PE assembly metadata-name lookup now uses a direct first-match loop in both
+sources instead of a capturing LINQ pipeline. Module order, replacement, empty
+module sets and namespace/missing results are covered by the shared contract.
+The 37-case pre-change metadata baseline passes; all 4,359 C# parity cases pass
+after the change. Compiler builds pass for net10.0 and net11.0, and touched C#
+files pass whitespace formatting. The exact extracted Raven member passes the same probe scenarios
+over bootstrap module symbols. Across 10,000 warmed successful lookups, allocation
+falls from 1,840,000 bytes in the old C# method to zero in both updated methods.
+No result cache, forwarding policy or native target representation changes. This
+is not full Raven-library parity or a whole-build speedup claim; the two ongoing
+Raven compilation processes use their earlier source/host snapshots.
+
 Independent reconciliation checks after the metadata-container cache change pass:
 79 C# generator parity cases on .NET 11, 87 Raven.Core cases and four editor cases
 on .NET 10. The C# generator tests use the latest isolated compiler build; the

@@ -672,3 +672,13 @@ its own early positive return, so querying one marker does not inspect later
 attributes merely to populate the other cache. General custom-attribute queries
 and deferred safe enumeration retain their existing behavior. This internal
 optimization does not change target policy or introduce a public cache API.
+
+
+### PE assembly metadata lookup
+
+PEAssemblySymbol searches modules in their current order and returns the first
+NamedTypeSymbol. Namespace results and misses do not terminate the search; an
+empty module set returns null without requesting a global namespace. Replacing
+modules takes effect on the next query. Both implementations use a direct loop,
+avoiding a capturing iterator pipeline without adding a result cache or changing
+metadata forwarding, recovery or symbol identity.

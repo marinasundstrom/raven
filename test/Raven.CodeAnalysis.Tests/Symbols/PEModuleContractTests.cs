@@ -33,6 +33,27 @@ public sealed class PEModuleContractTests
         Assert.Same(type, module.ResolveMetadataMember(module.GetOrCreateNamespaceSymbol("System"), "String"));
     }
 
+    [Fact]
+    public void MetadataLookupPreservesModuleOrderAndReplacement()
+    {
+        var assembly = new PEAssemblySymbol(typeof(string).Assembly, []);
+        Assert.Null(assembly.GetTypeByMetadataName("System.String"));
+        var first = new PEModuleSymbol(Provider(), assembly, typeof(string).Module, [], []);
+        var second = new PEModuleSymbol(Provider(), assembly, typeof(string).Module, [], []);
+        assembly.AddModules(first, second);
+        var firstType = first.GetType(typeof(string));
+        var secondType = second.GetType(typeof(string));
+        Assert.NotSame(firstType, secondType);
+        Assert.Same(firstType, assembly.GetTypeByMetadataName("System.String"));
+        Assert.Null(assembly.GetTypeByMetadataName("System"));
+        Assert.Null(assembly.GetTypeByMetadataName("Missing.Type"));
+
+        assembly.AddModules(second, first);
+        Assert.Same(secondType, assembly.GetTypeByMetadataName("System.String"));
+        assembly.AddModules();
+        Assert.Null(assembly.GetTypeByMetadataName("System.String"));
+    }
+
     [Theory]
     [InlineData("System.List<int>")]
     [InlineData("System.Tuple<int,string>")]

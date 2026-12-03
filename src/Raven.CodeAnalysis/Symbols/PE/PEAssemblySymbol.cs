@@ -86,10 +86,13 @@ internal partial class PEAssemblySymbol : PESymbol, ImportedAssemblySymbol, Refl
 
     public NamedTypeSymbol? GetTypeByMetadataName(string fullyQualifiedPEName)
     {
-        return _modules
-            .Select(m => m.ResolveMetadataMember(GlobalNamespace, fullyQualifiedPEName))
-            .OfType<NamedTypeSymbol>()
-            .FirstOrDefault();
+        foreach (var module in _modules)
+        {
+            if (module.ResolveMetadataMember(GlobalNamespace, fullyQualifiedPEName) is NamedTypeSymbol type)
+                return type;
+        }
+
+        return null;
     }
 
     public TypeSymbol? GetType(Type type)
