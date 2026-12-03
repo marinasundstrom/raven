@@ -18,6 +18,23 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 ## Main reconciliation (2026-12-02; validation in progress)
 
+Full rebuild after capture and nested-binder fixes (2026-12-03): the Raven library
+build passes in 40m36s with 3,138 warnings and no errors. Its SHA-256 is
+`39eaea80aa67b0606b2d0752a2012479ea1690522d8a83da31ba7aae641659e4`.
+The rebuilt Raven parity harness passes 4,415 cases and fails 13 of 4,428; C#
+parity passes all 4,364. The former merged-namespace, union-readonly,
+constructed-constructor and return-inference failures now pass. The two
+intersection-display failures remain. Eleven newly failing cases cover ten
+runtime-target contracts and one terminal-fault contract. Diagnostic assembly
+inspection shows `NeoClrCliCompatibility.CoreAssemblyName`, initialized from
+`NeoClrCliProfile.CoreAssemblyName`, now emits as an uninitialized readonly field
+rather than a constant; the profile's own literal remains correct. Investigate
+constant initialization/recovery independently of target policy. The reconciliation
+gate remains open; this build is not permission to resume ordinary port slices.
+Logs: `/tmp/raven-port-binder-fixed-{build,parity-build,raven-parity,csharp-parity}.log`.
+The prior failing library is preserved separately; no full build remains running.
+
+
 Capture-query stabilization (2026-12-03): a reduced reproduction identifies why
 unused-local analysis corrupted the merged-namespace getters. `IsCapturedVariable`
 visits lambdas, and capture lookup treated an empty capture list as grounds for
@@ -50,9 +67,9 @@ and inference after all built-in analyzers in both naming variants. Core and
 test builds and exact-file whitespace formatting pass. This is shared compiler
 logic not yet translated into the Raven semantic model; carry the ownership
 contract into that port. Validation here targets modern .NET, not native neoCLR.
-The full Raven library has not yet been rebuilt with the capture and ownership
-fixes, and the previous full parity failures remain the authoritative integration
-result.
+The full Raven library has since been rebuilt with these fixes; see the new
+integration result above. Remaining and newly exposed failures still block the
+reconciliation gate.
 
 
 The full Raven library built successfully with the diagnostic-reuse driver from
