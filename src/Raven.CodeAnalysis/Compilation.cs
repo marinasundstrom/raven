@@ -1463,17 +1463,23 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
         // Namespace functions/constants must see the same merged namespace as imports.
         if (namespaceSymbol is SourceNamespaceSymbol)
             namespaceSymbol = GetNamespaceSymbolCached(GetNamespaceMetadataName(namespaceSymbol)) ?? namespaceSymbol;
-        var seen = new HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default);
+        HashSet<NamedTypeSymbol>? seen = null;
 
-        if (GetNamespaceMembersContainer(namespaceSymbol) is { } synthesizedContainer &&
-            seen.Add(synthesizedContainer))
+        if (GetNamespaceMembersContainer(namespaceSymbol) is { } synthesizedContainer)
         {
+            seen = new HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default) { synthesizedContainer };
             yield return synthesizedContainer;
         }
 
         foreach (var type in namespaceSymbol.GetMembers().OfType<NamedTypeSymbol>())
         {
-            if (seen.Add(type) && IsNamespaceMemberContainer(type))
+            // Ordinary types cannot contribute namespace members. Do not compute
+            // their recursive symbol hashes or retain them in the duplicate set.
+            if (!IsNamespaceMemberContainer(type))
+                continue;
+
+            seen ??= new HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default);
+            if (seen.Add(type))
                 yield return type;
         }
     }

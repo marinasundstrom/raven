@@ -252,6 +252,25 @@ extension owner recovery; each remains covered. A union fixture initially used t
 reserved name `Value` and was corrected to `Computed`. Full Raven parity remains
 pending; these focused results do not qualify the full compiler port.
 
+The full-port retry with deferred property bodies reached declaration binding,
+but a later stack and five-second trace still showed namespace-member discovery
+hashing ordinary types before rejecting them as containers. Stop this retry after
+2m15s and classify first. Allocate the query-owned duplicate set only when a
+container exists, retain synthesized-container precedence, and keep source
+attribute classification lazy. Compilation has not yet been translated; its Raven
+port must preserve this correction.
+
+The 48-case namespace semantic/metadata/completion baseline passes. A warmed
+probe of 1,000 actual member queries over 1,000 ordinary source types drops from
+641,680,040 to 200,528,040 allocated bytes, and from 1,597.519 to 454.803 ms.
+These are local probe results, not full-build timings. Strengthen the existing
+marked-container regression with an unmarked type whose static members have the
+same names, ensuring ordinary type members remain excluded. All 48 focused cases,
+21 separately run namespace runtime/code-generation cases and 4,340 C# parity
+cases pass. Both compiler frameworks (net10.0/net11.0) build. Exact-file whitespace
+formatting completes. Full Raven parity remains
+pending; these .NET results do not establish native neoCLR execution.
+
 No RavenDoc site generation ran. .NET remains the default. The .NET-hosted
 component tests do not establish native execution for the whole compiler.
 

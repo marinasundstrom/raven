@@ -237,6 +237,11 @@ Deferred accessor recovery must preserve declaration identity for overloaded ind
 and recognize `init` as setter ownership. Document diagnostics must bind deferred
 accessors just as full-compilation diagnostics do.
 
+Namespace member discovery classifies types before hashing them for duplicate
+suppression. Only actual containers enter the query-owned duplicate set; synthesized
+containers retain precedence. Classification must keep source attributes lazy and
+observe the current declaration state rather than caching a negative result.
+
 Global import directives and their ordinal name set are syntax-only facts owned
 by one compilation snapshot. Build and publish them together without consulting
 the semantic declaration index, which can require binders while it is being built.

@@ -467,6 +467,12 @@ namespace Utilities {
     public class TopLevelAttribute : Attribute {
     }
 
+    public static class OrdinaryHelpers {
+        public static const DefaultCount: int = 99
+
+        public static func Twice(value: int) -> int => -1
+    }
+
     [TopLevel]
     public static class Helpers {
         public static const DefaultCount: int = 3

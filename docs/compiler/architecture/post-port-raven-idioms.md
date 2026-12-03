@@ -185,11 +185,11 @@ sampled time in declaration binding and extension-member discovery. Its trace
 shows the following candidates; none is a completed optimization or proof that
 full Raven parity passes:
 
-- `Compilation.GetNamespaceMemberContainers`: ordinary namespace types are hashed
-  with `SymbolEqualityComparer` before checking whether they are containers.
-  Evaluate classifying first so rejected types need no recursive identity hash.
-  Preserve duplicate-container suppression, synthesized-container precedence,
-  lazy declaration behavior and merged source/imported namespaces.
+- `Compilation.GetNamespaceMemberContainers`: resolved on 2026-12-03 by
+  classifying before duplicate suppression and lazily allocating the container
+  set. Ordinary types no longer incur recursive identity hashing. Preserve this
+  behavior when Compilation is translated; the remaining candidates below are
+  still open.
 - `PENamedTypeSymbol` namespace-container classification repeatedly calls
   `GetCustomAttributesData`. Evaluate per-symbol reuse in both C# and Raven, but
   preserve retry behavior when attribute types or metadata are temporarily
