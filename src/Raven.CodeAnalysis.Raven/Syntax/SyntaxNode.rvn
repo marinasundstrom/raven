@@ -31,7 +31,8 @@ public abstract partial class SyntaxNode : IEquatable<SyntaxNode> {
 
     internal val FullWidth: int => Green.FullWidth
 
-    val Span: TextSpan => TextSpan(Position + GetLeadingTrivia().Width, Width)
+    // Green widths include missing boundary tokens and avoid creating red children.
+    val Span: TextSpan => TextSpan(Position + Green.GetLeadingTriviaWidth(), Width)
 
     val FullSpan: TextSpan => TextSpan(Position, FullWidth)
 
@@ -48,12 +49,12 @@ public abstract partial class SyntaxNode : IEquatable<SyntaxNode> {
     val HasTrailingTrivia: bool => Green.GetTrailingTrivia().Count > 0
 
     func GetLeadingTrivia() -> SyntaxTriviaList {
-        let token = GetFirstToken()
+        let token = GetFirstToken(includeZeroWidth: true)
         return if token == default(SyntaxToken) { SyntaxTriviaList.Empty } else { token.LeadingTrivia }
     }
 
     func GetTrailingTrivia() -> SyntaxTriviaList {
-        let token = GetLastToken()
+        let token = GetLastToken(includeZeroWidth: true)
         return if token == default(SyntaxToken) { SyntaxTriviaList.Empty } else { token.TrailingTrivia }
     }
 

@@ -271,6 +271,33 @@ cases pass. Both compiler frameworks (net10.0/net11.0) build. Exact-file whitesp
 formatting completes. Full Raven parity remains
 pending; these .NET results do not establish native neoCLR execution.
 
+The next full build reached method-body diagnostics but was deliberately stopped
+at 11m44s (9m46s CPU) while investigating a measured syntax-span allocation path.
+A standalone Roslyn comparison exposed a correctness defect: a parenthesized node
+with a missing opening token and text `  value)` reported Raven Span `[2..10]`
+outside FullSpan `[0..8]`; Roslyn reports `[0..8)`. Do not preserve this defect in
+the originally proposed zero-width fallback. Both C# and Raven now obtain Span
+from green-tree trivia widths and include missing boundary tokens when retrieving
+exterior trivia. Explicit first/last-token navigation keeps its existing options.
+
+The 35-case existing syntax baseline passes. Four of eight new shared contracts
+fail before the correction; all 4,348 C# parity cases pass afterward. Tests cover
+both missing boundaries, interior trivia, trivia attached to missing tokens,
+ordinary tokens, empty roots and trivia-only roots. The original smoke probe
+agreed on 40 parsed nodes yet missed the malformed factory case, so it was not
+sufficient parity evidence. All 75 focused/adjacent syntax and recovery cases pass.
+Both core frameworks and the driver build, and exact-file whitespace formatting
+completes. A warmed production probe reads Span 10,000 times on a 100-member
+class with only the 40-byte Stopwatch allocation (0.688 ms on this host), down
+from about 129.7 MB before the fix. Capture allocation counts before formatting
+probe output; the initial figures included first-use formatting costs. This is
+local query evidence, not a full-build speed claim. A targeted probe extracts the
+three changed members unchanged from SyntaxNode.rvn, emits them as Raven code,
+and passes all eight boundary/trivia cases. Its surrounding node/token services
+are the C# bootstrap; this validates the changed Raven member bodies, not the full
+ported syntax hierarchy. The full Raven build and parity run remain pending and
+are still required for reconciliation.
+
 No RavenDoc site generation ran. .NET remains the default. The .NET-hosted
 component tests do not establish native execution for the whole compiler.
 

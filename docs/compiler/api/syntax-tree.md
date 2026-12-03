@@ -28,6 +28,20 @@ Each tree retains a `SourceText` snapshot. Parsing keeps the supplied text;
 `Create` reconstructs the text once from the red root. `GetText` and `TryGetText`
 return that snapshot.
 
+## Spans and boundary trivia
+
+`FullSpan` covers a node including its exterior trivia. `Span` excludes that
+exterior trivia and remains within `FullSpan`, including for incomplete syntax.
+Missing tokens still establish the node's boundaries: whitespace on a later token
+is interior trivia when the first boundary token is missing. For example, a
+parenthesized expression with a missing opening parenthesis and text `  value)`
+has both spans `[0..8)`, not a span starting at the identifier's leading trivia.
+
+`GetLeadingTrivia` and `GetTrailingTrivia` use those same boundary tokens, including
+missing tokens. Explicit token navigation retains its `includeZeroWidth` option;
+its default filtering must not change a node's span or exterior trivia. Span
+queries use green-tree widths without constructing red children.
+
 ## Syntax annotations
 
 Adding annotations to a syntax node preserves its diagnostics, children and

@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Keep syntax-node spans and exterior trivia consistent with missing boundary tokens in both compiler implementations. Prevent spans from extending beyond full spans, retain trivia on missing tokens, and compute spans from green-tree widths without allocating red children.
+
 - 2026-12-03: Classify namespace member containers before duplicate suppression, avoiding recursive symbol hashing for ordinary types and allocating the duplicate set only when needed. Preserve synthesized-container precedence and promoted-member lookup.
 
 - 2026-12-03: Defer property and indexer arrow bodies during member-signature declaration. Retain their executable binders for later semantic queries, diagnostics and emission, avoiding premature body binding and declaration re-entry. Recover deferred accessor owners for classes, records, unions and extensions, including `init` and overloaded indexers, through the shared binder.
