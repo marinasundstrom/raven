@@ -16,7 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
-## Main reconciliation (2026-12-02; validation in progress)
+## Main reconciliation (2026-12-02; validated 2026-12-03)
+
+The full Raven library rebuild with the canonical-constant, value-block and
+generic-slot corrections succeeds in 36m25s (3,138 warnings, no errors). All
+4,428 Raven parity tests and all 4,364 C# parity tests pass. The previous 13
+integration failures are resolved. The Raven parity harness references the exact
+new library, verified by matching SHA-256:
+`a6e31cd98d2416378929db86fc9856f75979aab74f6a413187cbd5544bb2d529`.
+The frozen compiler host and bootstrap reference use core SHA-256
+`a5db119e1b8dd9d6e4698c4fe114b1778737564a2b010a44b84f76300b7b93d7`
+from commit `2ee2a1ff0`. The later metadata-normalizer fix `33ed030f7` has its
+separate focused evidence below and was not part of this frozen build.
+
+This completes the main reconciliation gate and permits dependency-ordered
+porting to resume. It does not complete the compiler port or demonstrate native
+neoCLR execution. Tests ran on .NET 11; neoCLR contract cases validate policy and
+metadata behavior on that host. Preserve the reconciled library under
+`artifacts/compiler-port/main-reconciliation-20261202/reconciled-library`.
+Logs: `/tmp/raven-port-generic-slot-fixed-{build,parity-build,raven-parity,csharp-parity}.log`.
+The completed build also has `/tmp/raven-port-generic-slot-fixed-build.binlog`.
+The following entries retain the investigation history; earlier failing runs are
+superseded by this verified result.
 
 Metadata-normalizer preparation (2026-12-03): a reduced fixture exposed dropped
 scope replacements when no System.Private.CoreLib reference or separate identity
@@ -30,7 +51,7 @@ the isolated .NET 11 compiler build; the initial ten-test normalizer baseline an
 touched-file whitespace formatting also pass. The
 normalizer has not yet been ported; carry this corrected contract into its Raven
 translation. This is CLI persistence behavior, not a native neoCLR language rule.
-The ongoing full Raven rebuild uses its previously frozen host and does not
+The completed full Raven rebuild used its previously frozen host and does not
 include this subsequent fix. Evidence: `/tmp/raven-normalizer-scope-*.log`.
 
 Generic slot-kind stabilization (2026-12-03): preparation for the metadata-helper
@@ -58,7 +79,7 @@ System logs confirm exit but do not establish its cause. A stack attachment at
 exit returned an end-of-stream error; no new crash report was found. This run
 supplies no new integration/parity result. Preserve the failing build and system
 logs, and enable a binary build log on the retry. The next host should include
-the generic slot-kind correction as well. The reconciliation gate remains open.
+the generic slot-kind correction as well. The reconciliation gate remained open at that point.
 Logs: `/tmp/raven-port-value-block-fixed-build.log` and
 `/tmp/raven-value-block-build-system-exit.log`; manifest and preserved prior
 library are under the reconciliation artifact directory.
@@ -80,9 +101,8 @@ original Raven sources compile and execute both grouping cases correctly with
 and without all built-in analyzers. Compiler/test builds and touched-file
 whitespace formatting pass. This is shared binding behavior; no target policy
 or language rule changed, and native neoCLR execution is not claimed.
-The full Raven library has not been rebuilt with this or the constant fix. Its
-last 13-failure integration result below remains authoritative until that gate
-is rerun. Logs: `/tmp/raven-value-block-{before,adjacent,csharp-parity,final-focused}.log`
+The successful full rebuild recorded above now validates this correction and
+the constant fix together. Logs: `/tmp/raven-value-block-{before,adjacent,csharp-parity,final-focused}.log`
 and `/tmp/raven-value-statement-original-probe.log`.
 
 
@@ -96,8 +116,8 @@ Three of eight new ordering/analyzer/inference cases failed before the fix; all
 eight and 783 adjacent cases pass afterward. C# parity passes 4,364 cases. The
 original three-file profile/compatibility source passes all four ordering/analyzer
 combinations. An isolated build and runtime probe of the Raven symbol source also
-passes string and null completion. The full Raven library has not yet been rebuilt
-with this fix: the 13-failure integration result below remains authoritative.
+passes string and null completion. The successful full Raven rebuild recorded above now validates
+this correction in the integrated library.
 Final validation after the direct-scan adjustment passes 27 focused binding/runtime
 cases and all 4,364 C# parity cases. Targeted compiler/test builds, exact-file
 whitespace formatting and `git diff --check` pass. The value-block correction
@@ -115,8 +135,9 @@ runtime-target contracts and one terminal-fault contract. Diagnostic assembly
 inspection shows `NeoClrCliCompatibility.CoreAssemblyName`, initialized from
 `NeoClrCliProfile.CoreAssemblyName`, now emits as an uninitialized readonly field
 rather than a constant; the profile's own literal remains correct. Investigate
-constant initialization/recovery independently of target policy. The reconciliation
-gate remains open; this build is not permission to resume ordinary port slices.
+constant initialization/recovery independently of target policy. At this stage the reconciliation
+gate remained open; ordinary port slices were deferred until the successful
+full rebuild recorded above.
 Logs: `/tmp/raven-port-binder-fixed-{build,parity-build,raven-parity,csharp-parity}.log`.
 The prior failing library is preserved separately; no full build remains running.
 
