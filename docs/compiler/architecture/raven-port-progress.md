@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Linear emission value contracts (2026-12-03)
+
+Extracted LinearInstructionKind, LinearInstruction, ILinearMethodBuilder,
+LinearBodyFailure and EmissionType from the C# lowering implementation and ported
+the declarations to Raven. The remaining LinearMethodBody implementation is
+byte-for-byte unchanged after whitespace formatting. Enum names and ordinal order
+match. Backend metadata handles and lowering policy remain outside these shared
+value contracts; this does not claim that LinearMethodBody itself is ported.
+
+Ten shared contracts pass against isolated Raven declarations: defaults,
+record copying/equality/deconstruction, source-node and symbol identity,
+readonly/init-only metadata, sealed record metadata and builder API shape.
+The current adjacent baseline passes 111 of 113 tests. The two existing
+PortablePointerSignatureTests equality/inequality failures still report RAV0024;
+they remain an explicit stabilization follow-up, not accepted target semantics.
+Production validation builds both C# frameworks, passes all 4,486 C# parity cases,
+and passes 121 of 123 focused/adjacent .NET 11 cases with only those same two
+baseline pointer failures. All ten new contracts pass. Compiler DLL hashes match
+the test copies; whitespace/diff checks pass. Evidence: `artifacts/compiler-port/linear-contracts`
+and `/tmp/raven-linear-contracts-production-*.log`. The next full-library batch
+will incorporate this slice; no native execution or RavenDoc generation occurred.
+
 ## Portable primitive signature foundations (2026-12-03)
 
 Ported EmissionPrimitiveType/EmissionPrimitiveTypes/IEmissionTypeMapper,

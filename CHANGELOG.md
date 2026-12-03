@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Port the logical linear-emission value contracts to Raven, preserving record equality, readonly metadata, source locations and compiler-symbol identity while keeping physical backend handles separate.
+
 - 2026-12-03: Port primitive emission signatures and compiler-symbol handle lookup to Raven, retaining backend-owned physical handles. Explicitly annotate failed signature creation as nullable in both implementations.
 
 - 2026-12-03: Correct primary-constructor parameter/member precedence: instance initializers see parameters, explicit members win in member bodies, and constants or macro-generated members no longer acquire competing capture storage. Preserve cold partial-file semantic-query behavior and invalidate primary-constructor syntax caches in both compiler sources when declarations are added.
