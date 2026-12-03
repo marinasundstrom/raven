@@ -6,13 +6,23 @@ import System.Linq.*
 import Raven.CodeAnalysis.Text.*
 
 public partial class SyntaxNode {
-    func GetFirstToken(includeZeroWidth: bool = false) -> SyntaxToken => DescendantTokens().FirstOrDefault(t => includeZeroWidth || t.FullWidth > 0)
-
-    func GetLastToken(includeZeroWidth: bool = false) -> SyntaxToken {
-        for token in DescendantTokens(descendIntoTrivia: false).Reverse() {
-            if includeZeroWidth || token.Width > 0 { return token }
+    func GetFirstToken(includeZeroWidth: bool = false) -> SyntaxToken {
+        for token in DescendantTokens() {
+            if token.Kind != SyntaxKind.None && (includeZeroWidth || token.Width > 0) {
+                return token
+            }
         }
         return default
+    }
+
+    func GetLastToken(includeZeroWidth: bool = false) -> SyntaxToken {
+        var last: SyntaxToken = default
+        for token in DescendantTokens(descendIntoTrivia: false) {
+            if token.Kind != SyntaxKind.None && (includeZeroWidth || token.Width > 0) {
+                last = token
+            }
+        }
+        return last
     }
 
     func FindNode(span: TextSpan, findInsideTrivia: bool = false, getInnermostNodeForTie: bool = false) -> SyntaxNode {

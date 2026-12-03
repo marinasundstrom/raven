@@ -42,6 +42,18 @@ missing tokens. Explicit token navigation retains its `includeZeroWidth` option;
 its default filtering must not change a node's span or exterior trivia. Span
 queries use green-tree widths without constructing red children.
 
+`GetFirstToken` and `GetLastToken` always skip absent optional token slots
+(`SyntaxKind.None`). With `includeZeroWidth: false`, they also skip tokens whose
+`Width` is zero, even when those tokens carry trivia. With `includeZeroWidth: true`,
+actual missing tokens participate in navigation; absent slots still do not.
+If no eligible token exists, navigation returns the default token.
+
+Exterior-trivia access and replacement include actual missing boundary tokens
+while ignoring absent optional slots. In particular, the absent hash in ordinary
+`[Attribute]` syntax must not hide documentation on the opening bracket, and an
+absent optional terminator must not hide trivia on the preceding token. Rewriting
+that trivia preserves the original immutable node.
+
 ## Syntax annotations
 
 Adding annotations to a syntax node preserves its diagnostics, children and

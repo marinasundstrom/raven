@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Boundary-token navigation correction (2026-12-03)
+
+Corrected GetFirstToken/GetLastToken in both sources to skip absent optional slots
+and filter zero-width tokens by Width, not FullWidth. Actual missing tokens still
+participate when requested, preserving exterior trivia and recovery semantics.
+GetLastToken retains the last eligible token during forward traversal, avoiding
+Reverse's buffer. Ordinary bracket attributes no longer hide macro documentation;
+absent trailing terminators no longer hide trailing trivia.
+
+Validation: 49 pre-change focused baseline cases; both C# frameworks build; all
+4,439 C# parity cases and 103 focused/adjacent syntax, trivia, span, documentation
+and macro cases pass. The latter includes the previously failing reusable macro
+library documentation regression. Nine shared API contracts previously reproduced
+four failures in both original compiler implementations. Production compiler/test
+DLL hashes match; whitespace and diff checks pass. No RavenDoc generation.
+
+The Raven correction is present but has not yet been compiled or run. Its nine
+shared contracts are linked for the next full-library batch, alongside the
+cancellation helper. This is not a claim that the earlier 4,475-case integrated
+Raven snapshot contains the fix. Evidence: `/tmp/raven-boundary-production-*.log`
+and `artifacts/compiler-port/macro-doc-investigation`.
+
 ## Async cancellation protocol helper (2026-12-03)
 
 Ported AsyncCancellationProtocol directly onto the existing Raven symbol API.

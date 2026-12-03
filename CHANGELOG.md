@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Correct syntax boundary-token navigation in both compiler sources: skip absent optional tokens, use token width for zero-width filtering, and preserve leading/trailing trivia access and replacement. This restores macro documentation on declarations using ordinary bracket attributes.
+
 - 2026-12-03: Port the opt-in async cancellation protocol helper to Raven, preserving unique eligible-member lookup and removing its temporary candidate array in both implementations. .NET cancellation-propagation defaults are unchanged.
 
 - 2026-12-03: Keep `let ... else` captures out of the failed-match branch while preserving enclosing field lookup; reuse cached local/parameter symbols before contextual argument lookup, retaining declaration identity across query orderings.

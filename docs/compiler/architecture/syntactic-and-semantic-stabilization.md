@@ -1,5 +1,23 @@
 # Syntactic and semantic stabilization
 
+## Absent boundary tokens and macro documentation (2026-12-03)
+
+The macro-library regression exposed red-tree navigation returning the absent
+`HashToken` before an ordinary bracket attribute. Documentation was still on the
+real opening bracket, but `GetLeadingTrivia` observed the absent slot, and emitted
+macro metadata lost its documentation. The same issue affected optional trailing
+tokens. Both implementations must skip `SyntaxKind.None` in boundary navigation.
+First-token filtering must use Width rather than FullWidth, so missing tokens with
+trivia are excluded unless includeZeroWidth is requested. Actual missing tokens
+still define exterior trivia and spans; this does not change parser recovery.
+
+The same nine public syntax API contracts reproduce four failures in the original
+C# and Raven implementations. The prepared C# candidate passed all nine plus 360
+adjacent syntax/documentation/macro cases. Production validation is recorded in
+the port progress log. The corrected Raven source awaits the next full-library
+batch; the prior integration snapshot still has the reproduced defect. No syntax,
+grammar, TextMate or language-service API changes are required.
+
 ## Guard capture scope and semantic-query reuse (2026-12-03)
 
 Full-library analyzer profiling led to a reduced `let count: int = value else`
