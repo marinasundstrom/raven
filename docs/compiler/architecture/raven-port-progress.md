@@ -16,6 +16,30 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Emission value models (2026-12-03)
+
+Ported EmitInfo/EmitValueKind and EmitContext/EmitResultKind. EmitContext remains a
+readonly record with its copy/deconstruction contracts and original static-field
+metadata, including mutable RequiredValue. EmitInfo remains an ordinary readonly
+struct: explicit IEquatable, object equality, hash and operators preserve the
+original object-based payload comparison. A record draft had changed symbol
+comparison to typed equality and was rejected by the preservation tests. Optional
+payloads and the private constructor remain explicit in both languages.
+
+Validation: the prior 30-case emitter baseline and fourteen original-C# preservation
+contracts; both C# frameworks build; all 4,457 C# parity cases and 52 focused/adjacent
+emitter cases pass. Eighteen contracts pass against the actual Raven sources
+compiled in isolation, including typed/boxed/operator/hash-set equality, copy and
+deconstruction behavior, payload identity, independent flags, and preset field
+metadata. Whitespace/diff checks pass; no RavenDoc generation or native execution.
+
+Evidence: `/tmp/raven-emission-values-production-*.log` and
+`artifacts/compiler-port/emission-values`. This slice, the cancellation helper and
+the boundary-token correction await a full Raven library batch with the updated
+seed. That run should execute 4,521 Raven parity cases: 4,475 from the preceding
+integration plus 19 cancellation, nine boundary-token and 18 emission-value cases.
+The preceding integration does not validate these newly added sources.
+
 ## Boundary-token navigation correction (2026-12-03)
 
 Corrected GetFirstToken/GetLastToken in both sources to skip absent optional slots

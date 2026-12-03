@@ -1,0 +1,19 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+internal enum EmitResultKind {
+    None,
+    Value,
+    Address
+}
+
+internal readonly record struct EmitContext(val ResultKind: EmitResultKind, val ForceValue: bool) {
+    static readonly field None: EmitContext = EmitContext(EmitResultKind.None, false)
+
+    static readonly field Value: EmitContext = EmitContext(EmitResultKind.Value, false)
+
+    static readonly field Address: EmitContext = EmitContext(EmitResultKind.Address, false)
+
+    func WithResultKind(kind: EmitResultKind) -> EmitContext => self with { ResultKind = kind }
+
+    static field RequiredValue: EmitContext = EmitContext(EmitResultKind.Value, true)
+}

@@ -1,0 +1,53 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+
+internal enum EmitValueKind {
+    None,
+    Value,
+    Address
+}
+
+internal readonly struct EmitInfo : IEquatable<EmitInfo> {
+    val Kind: EmitValueKind { get; }
+
+    val Symbol: Symbol? { get; }
+
+    val Local: IILocal? { get; }
+
+    val WasCaptured: bool { get; }
+
+    val WasSpilledToLocal: bool { get; }
+
+    val HasValueOnStack: bool => Kind != EmitValueKind.None
+
+    val IsAddress: bool => Kind == EmitValueKind.Address
+
+    private init(kind: EmitValueKind, symbol: Symbol?, local: IILocal?, wasCaptured: bool, wasSpilledToLocal: bool) {
+        Kind = kind
+        Symbol = symbol
+        Local = local
+        WasCaptured = wasCaptured
+        WasSpilledToLocal = wasSpilledToLocal
+    }
+
+    static val None: EmitInfo => EmitInfo(EmitValueKind.None, symbol: null, local: null, wasCaptured: false, wasSpilledToLocal: false)
+
+    static func ForValue(symbol: Symbol? = null, local: IILocal? = null, wasCaptured: bool = false) -> EmitInfo =>
+        EmitInfo(EmitValueKind.Value, symbol, local, wasCaptured, wasSpilledToLocal: false)
+
+    static func ForAddress(symbol: Symbol? = null, local: IILocal? = null, wasCaptured: bool = false, wasSpilledToLocal: bool = false) -> EmitInfo =>
+        EmitInfo(EmitValueKind.Address, symbol, local, wasCaptured, wasSpilledToLocal)
+
+    func Equals(other: EmitInfo) -> bool => Kind == other.Kind &&
+        object.Equals(Symbol, other.Symbol) && object.Equals(Local, other.Local) &&
+        WasCaptured == other.WasCaptured && WasSpilledToLocal == other.WasSpilledToLocal
+
+    override func Equals(obj: object?) -> bool => obj is EmitInfo other && Equals(other)
+
+    override func GetHashCode() -> int => HashCode.Combine(Kind, (object?)Symbol, (object?)Local, WasCaptured, WasSpilledToLocal)
+
+    static func ==(left: EmitInfo, right: EmitInfo) -> bool => left.Equals(right)
+
+    static func !=(left: EmitInfo, right: EmitInfo) -> bool => !left.Equals(right)
+}

@@ -1,3 +1,5 @@
+using System;
+
 namespace Raven.CodeAnalysis.CodeGen;
 
 enum EmitValueKind
@@ -7,7 +9,7 @@ enum EmitValueKind
     Address
 }
 
-readonly struct EmitInfo
+readonly struct EmitInfo : IEquatable<EmitInfo>
 {
     public EmitValueKind Kind { get; }
     public Symbol? Symbol { get; }
@@ -38,4 +40,16 @@ readonly struct EmitInfo
         bool wasCaptured = false,
         bool wasSpilledToLocal = false)
         => new(EmitValueKind.Address, symbol, local, wasCaptured, wasSpilledToLocal);
+
+    public bool Equals(EmitInfo other) => Kind == other.Kind &&
+        object.Equals(Symbol, other.Symbol) && object.Equals(Local, other.Local) &&
+        WasCaptured == other.WasCaptured && WasSpilledToLocal == other.WasSpilledToLocal;
+
+    public override bool Equals(object? obj) => obj is EmitInfo other && Equals(other);
+
+    public override int GetHashCode() => HashCode.Combine(Kind, (object?)Symbol, (object?)Local, WasCaptured, WasSpilledToLocal);
+
+    public static bool operator ==(EmitInfo left, EmitInfo right) => left.Equals(right);
+
+    public static bool operator !=(EmitInfo left, EmitInfo right) => !left.Equals(right);
 }

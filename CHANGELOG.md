@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Port emission value/context models to Raven. Give EmitInfo explicit typed equality and operators in both sources while preserving its existing field comparison; retain EmitContext record-copy behavior and static field metadata.
+
 - 2026-12-03: Correct syntax boundary-token navigation in both compiler sources: skip absent optional tokens, use token width for zero-width filtering, and preserve leading/trailing trivia access and replacement. This restores macro documentation on declarations using ordinary bracket attributes.
 
 - 2026-12-03: Port the opt-in async cancellation protocol helper to Raven, preserving unique eligible-member lookup and removing its temporary candidate array in both implementations. .NET cancellation-propagation defaults are unchanged.
