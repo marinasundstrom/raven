@@ -1784,3 +1784,16 @@ required core-library exceptions, version/culture/token identity, nested signatu
 wrappers, method-proxy replacement and sequence points. Tests run on modern .NET;
 this port does not implement native neoCLR metadata persistence. Native persistence
 must supply equivalent semantic identities through its own target contracts.
+
+## Projected delegate reflection adapters (2026-12-03)
+
+The C# and Raven ProjectedDelegateConstructorInfo implementations retain the generic
+definition explicitly when Reflection.Emit wrappers contain element-shaped builder
+arguments. Constructor and selected Invoke wrappers expose the constructed owner
+while definition lookup preserves the original member identity. They forward
+reflection metadata and deliberately reject direct invocation. Ordinary runtime
+methods and ineligible builder shapes retain object identity. These adapters remain
+identity-bearing classes with private helper types and primary constructors, not
+value records. Shared tests cover constructor forwarding, emitted vector/pointer
+metadata shapes, definition lookup and negative normalization cases on modern .NET.
+The pointer case validates reflection metadata only, not executable generic pointers.

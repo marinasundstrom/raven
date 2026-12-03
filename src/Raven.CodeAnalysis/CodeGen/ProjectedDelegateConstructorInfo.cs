@@ -36,8 +36,8 @@ internal sealed class ProjectedDelegateConstructorInfo(Type declaringType, Const
             owner.GetGenericTypeDefinition().BaseType?.FullName != "System.MulticastDelegate")
             return method;
 
-        var definition = owner.GetGenericTypeDefinition().GetMethod("Invoke")!;
-        return new ProjectedInvokeMethodInfo(owner, definition);
+        var invokeDefinition = owner.GetGenericTypeDefinition().GetMethod("Invoke")!;
+        return new ProjectedInvokeMethodInfo(owner, invokeDefinition);
     }
 
     private sealed class ProjectedInvokeMethodInfo(Type owner, MethodInfo definition) : MethodInfo

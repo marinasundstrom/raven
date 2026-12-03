@@ -24804,3 +24804,11 @@ source port, not a new bridge encoding or a change to native semantics. Native
 metadata/codegen must replace host CLI scope and proxy transport while preserving
 resolved target identities. Eight shared C# metadata contracts execute against the
 isolated Raven implementation on .NET; native runtime execution is not claimed.
+
+## Projected delegate reflection adapter port (2026-12-03)
+
+The Reflection.Emit delegate adapter is now maintained in both compiler sources.
+This preserves existing CLI definition-identity recovery for builder element shapes;
+it introduces no native function encoding or native pointer-generic support. Native
+function/member metadata lookup replaces this host reflection workaround. Shared
+reflection contracts execute on .NET only and do not establish native execution.

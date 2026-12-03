@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Port the projected delegate reflection adapter to Raven, preserving definition identity, reflection metadata and non-invocable emission wrappers; share constructor/invoke projection contracts with the C# bootstrap.
+
 - 2026-12-03: Port assembly-reference normalization to Raven with shared C# metadata contracts for scope retargeting, identity/token preservation, proxy replacement, signature wrappers and portable symbols. Preserve the C# bootstrap implementation and annotate intentional Cecil null assignments in both sources.
 
 - 2026-12-03: Copy lone array spreads instead of reusing their source storage for array and enumerable collection targets; preserve single evaluation and independent subsequent mutations.

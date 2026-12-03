@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Projected delegate reflection adapters (2026-12-03)
+
+Ported ProjectedDelegateConstructorInfo and its private invoke/declaring-type/
+definition adapters. Primary constructors, class identity and private helper
+visibility are preserved. Reflection members forward to the retained definition;
+projected owner types keep actual generic arguments. Eligible builder element-type
+Invoke methods normalize, while ordinary/ineligible methods preserve identity.
+Both sources rename the local invoke definition to avoid primary-parameter shadowing.
+No runtime behavior change or public API expansion is intended.
+
+Validation: 35 delegate/function/params baseline cases; both C# frameworks build;
+4,390 C# parity cases pass; four shared contracts pass against the isolated Raven
+adapter. The latter covers constructor forwarding, emitted vector/pointer metadata
+shapes, generic definition/member identity and non-invocable wrappers. Pointer
+coverage is metadata-only, not execution of generic pointers. Formatting/diff checks
+pass. Evidence: `/tmp/raven-delegate-*.log`; source/output hashes and replay projects
+are under `artifacts/compiler-port/delegate-projection`.
+
+Modern .NET only; no native execution or RavenDoc generation. This adapter and the
+normalizer await the next batched full-library build; isolated success is not a
+claim that this larger integration has already run. Next inspect FieldInitializationPlan
+and IL-builder contracts before their unported emitter/factory consumers.
+
 ## Assembly-reference normalizer (2026-12-03)
 
 Ported the complete AssemblyReferenceNormalizer with shared C# metadata contracts.
