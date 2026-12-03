@@ -16,6 +16,40 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Primary-constructor member precedence (2026-12-03)
+
+Porting EmissionCapabilities exposed a parameter/member collision: a constructor
+parameter of IEnumerable type hid an explicitly declared ImmutableHashSet field
+in ordinary member bodies. Initializers now receive primary parameter scope,
+while explicit members suppress competing implicit capture storage. The member
+scan includes constants and expanded macro members. Explicit fields/properties
+initialized directly from a parameter retain their own semantic-model identity.
+
+Cold partial-file queries first discover all type declarations and declare the
+primary constructor through its owning part. Both C# and Raven source-type symbols
+invalidate the cached primary-constructor syntax flag when declarations are added.
+The binder/semantic-model owners are still C# foundations; the source-type symbol
+has a matching Raven implementation. Shared rules remain target-independent and
+.NET stays the default.
+
+Isolated evidence: all 16 focused constructor regressions pass; the original
+compiler fails the new cache-invalidation contract, while the candidate passes.
+All six source-type contracts pass against the actual Raven sources compiled in
+isolation. Adjacent candidate validation passes 192 of 193 tests; the remaining
+macro line-break regression also fails on the original production baseline.
+Evidence is under `artifacts/compiler-port/primary-member-precedence` and
+`/tmp/raven-primary-member-*.log`. Production validation passes both C# compiler
+framework builds (.NET 10 and .NET 11), 195 focused/adjacent .NET 11 tests and all
+4,458 C# parity cases. Compiler DLL hashes match the production and parity test
+copies. Whitespace/diff checks pass. The matching Raven cache fix is validated
+in isolation; the full Raven library will incorporate it in the next batch.
+
+Follow-up stabilization: `MacroExpandedDocumentTests.GetExpandedRoot_PreservesLineBreakAfterFreestandingMacro`
+loses the newline between a generated initializer and the next statement. This
+is a separately reproduced existing failure, not a reason to weaken its test.
+The prior full-library integration predates this constructor/cache correction.
+No native neoCLR execution or RavenDoc generation is claimed.
+
 ## Foundation integration with updated bootstrap seed (2026-12-03)
 
 The full Raven library at compiler-source commit `2a47cf975` builds with the

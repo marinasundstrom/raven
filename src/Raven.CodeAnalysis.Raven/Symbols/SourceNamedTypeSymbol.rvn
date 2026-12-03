@@ -394,7 +394,10 @@ internal open partial class SourceNamedTypeSymbol : SourceSymbol, NamedTypeSymbo
         _allInterfaces = null
     }
 
-    internal func AddDeclaration(location: Location, reference: SyntaxReference) => base.AddDeclaration(location, reference)
+    internal func AddDeclaration(location: Location, reference: SyntaxReference) {
+        base.AddDeclaration(location, reference)
+        _lazyHasPrimaryConstructorSyntax = null
+    }
 
     internal func UpdateDeclarationModifiers(isSealed: bool, isAbstract: bool, isStatic: bool) {
         if isStatic {

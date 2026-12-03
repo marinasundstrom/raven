@@ -51,6 +51,27 @@ class Counter(name: string) {
 
 Delegate types are documented in [Delegate declarations](delegate-declarations.md).
 
+## Primary parameters and explicit members
+
+A primary-constructor parameter is available in instance field and property
+initializers. In ordinary member bodies, an explicitly declared member with the
+same name takes precedence over that parameter. Such a member does not acquire a
+second implicit capture field under the same name. This also applies to constants
+and members introduced by macro expansion.
+
+```raven
+class Label(value: int) {
+    private readonly field value: string = value.ToString()
+
+    func Get() -> string => value
+}
+```
+
+Here the initializer reads the integer parameter, while `Get` reads the string
+field. Partial declarations share the same primary parameter scope, regardless
+of which file is queried first. Semantic queries report the parameter in the
+initializer and the explicit member in the member body.
+
 ## Static classes
 
 Classes marked `static` are utility containers. They are implicitly `abstract`

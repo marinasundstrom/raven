@@ -5600,10 +5600,32 @@ public partial class SemanticModel
 
     private void RegisterClassMembers(TypeDeclarationSyntax classDecl, ClassDeclarationBinder classBinder)
     {
+        // A partial type's parameter scope can be declared in another tree.
+        // Populate type shells before deciding whether a constructor exists.
+        if (classBinder.ContainingSymbol is SourceNamedTypeSymbol { HasPartialModifier: true })
+            Compilation.EnsureSourceTypeDeclarationsDeclared();
+
         if (classDecl is ClassDeclarationSyntax { ParameterList: not null }
             or RecordDeclarationSyntax { ParameterList: not null }
             or StructDeclarationSyntax { ParameterList: not null })
             RegisterPrimaryConstructor(classDecl, classBinder);
+        else if (classBinder.ContainingSymbol is SourceNamedTypeSymbol partialType &&
+            partialType.HasPrimaryConstructorSyntax &&
+            !partialType.GetDeclaredMembersWithoutEnsuring(".ctor")
+                .OfType<SourceMethodSymbol>().Any(static method => method.IsPrimaryConstructorSymbol))
+        {
+            // A cold query may complete the part containing initializers first.
+            // Declare parameter scope from its owning part before binding them.
+            foreach (var reference in partialType.DeclaringSyntaxReferences)
+            {
+                if (reference.GetSyntax() is not TypeDeclarationSyntax { ParameterList: not null } primaryDeclaration)
+                    continue;
+                var primaryModel = Compilation.GetSemanticModel(primaryDeclaration.SyntaxTree);
+                if (primaryModel.GetBinderForIncrementalSemanticQuery(primaryDeclaration) is ClassDeclarationBinder primaryBinder)
+                    primaryModel.RegisterPrimaryConstructor(primaryDeclaration, primaryBinder);
+                break;
+            }
+        }
 
         var nestedClassBinders = new List<(TypeDeclarationSyntax Syntax, ClassDeclarationBinder Binder)>();
         var nestedInterfaceBinders = new List<(InterfaceDeclarationSyntax Syntax, InterfaceDeclarationBinder Binder)>();
@@ -6580,6 +6602,43 @@ public partial class SemanticModel
             methodKind: MethodKind.Constructor,
             declaredAccessibility: constructorAccessibility);
 
+        // An explicitly declared member hides a primary parameter in ordinary
+        // member bodies. Do not synthesize competing capture storage under its name.
+        var declaredMemberNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var declaration in classSymbol.DeclaringSyntaxReferences
+                     .Select(static reference => reference.GetSyntax()).OfType<TypeDeclarationSyntax>())
+        {
+            var declaringModel = Compilation.GetSemanticModel(declaration.SyntaxTree);
+            foreach (var effectiveMember in declaringModel.GetEffectiveTypeMembers(declaration))
+            {
+                var member = effectiveMember.EffectiveSyntax;
+                var storageDeclaration = member switch
+                {
+                    FieldDeclarationSyntax field => field.Declaration,
+                    ConstDeclarationSyntax constant => constant.Declaration,
+                    _ => null
+                };
+                if (storageDeclaration is not null)
+                {
+                    foreach (var variable in storageDeclaration.Declarators)
+                        declaredMemberNames.Add(variable.Identifier.ValueText);
+                    continue;
+                }
+
+                var name = member switch
+                {
+                    PropertyDeclarationSyntax property => property.Identifier.ValueText,
+                    EventDeclarationSyntax @event => @event.Identifier.ValueText,
+                    MethodDeclarationSyntax method => method.Identifier.ValueText,
+                    BaseTypeDeclarationSyntax type => type.Identifier.ValueText,
+                    DelegateDeclarationSyntax @delegate => @delegate.Identifier.ValueText,
+                    _ => null
+                };
+                if (name is not null)
+                    declaredMemberNames.Add(name);
+            }
+        }
+
         var parameters = new List<SourceParameterSymbol>();
         var recordProperties = isRecord
             ? ImmutableArray.CreateBuilder<SourcePropertySymbol>()
@@ -6717,7 +6776,7 @@ public partial class SemanticModel
                         deconstructProperties.Add(propertySymbol);
                     }
                 }
-                else
+                else if (!declaredMemberNames.Contains(parameterSyntax.Identifier.ValueText))
                 {
                     // For class/struct primary constructors, non-promoted parameters are still
                     // captured in private instance storage so members can reference them.

@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Correct primary-constructor parameter/member precedence: instance initializers see parameters, explicit members win in member bodies, and constants or macro-generated members no longer acquire competing capture storage. Preserve cold partial-file semantic-query behavior and invalidate primary-constructor syntax caches in both compiler sources when declarations are added.
+
 - 2026-12-03: Port emission value/context models to Raven. Give EmitInfo explicit typed equality and operators in both sources while preserving its existing field comparison; retain EmitContext record-copy behavior and static field metadata.
 
 - 2026-12-03: Correct syntax boundary-token navigation in both compiler sources: skip absent optional tokens, use token width for zero-width filtering, and preserve leading/trailing trivia access and replacement. This restores macro documentation on declarations using ordinary bracket attributes.

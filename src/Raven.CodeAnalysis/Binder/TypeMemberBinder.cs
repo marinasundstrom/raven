@@ -469,6 +469,19 @@ internal partial class TypeMemberBinder : Binder
                                  e.DeclaringSyntaxReferences.Any(r => r.GetSyntax() == @event));
     }
 
+    private BlockBinder CreateMemberInitializerBinder(SyntaxNode initializer, bool isStatic)
+    {
+        var primary = !isStatic && _containingType is SourceNamedTypeSymbol source
+            ? source.GetMembers(".ctor").OfType<SourceMethodSymbol>()
+                .FirstOrDefault(static method => method.IsPrimaryConstructorSymbol)
+            : null;
+        var binder = primary is null
+            ? new BlockBinder(_containingType, this)
+            : new BlockBinder(primary, new MethodBinder(primary, this));
+        SemanticModel?.CacheBinderForNode(initializer, binder);
+        return binder;
+    }
+
     public void BindFieldDeclaration(FieldDeclarationSyntax fieldDecl)
     {
         BindFieldLikeDeclaration(
@@ -545,7 +558,7 @@ internal partial class TypeMemberBinder : Binder
 
             if (decl.Initializer is not null)
             {
-                var exprBinder = new BlockBinder(_containingType, this);
+                var exprBinder = CreateMemberInitializerBinder(decl.Initializer.Value, isStatic);
                 initializer = fieldType is null
                     ? exprBinder.BindExpression(decl.Initializer.Value)
                     : exprBinder.BindExpressionWithTargetTypeForSemanticQuery(decl.Initializer.Value, fieldType);

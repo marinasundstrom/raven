@@ -435,7 +435,10 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, NamedTypeSymbol, So
     }
 
     internal void AddDeclaration(Location location, SyntaxReference reference)
-        => base.AddDeclaration(location, reference);
+    {
+        base.AddDeclaration(location, reference);
+        _lazyHasPrimaryConstructorSyntax = null;
+    }
 
     internal void UpdateDeclarationModifiers(bool isSealed, bool isAbstract, bool isStatic)
     {

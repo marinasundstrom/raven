@@ -27,7 +27,7 @@ internal partial class TypeMemberBinder : Binder
 
         if (canInferTypeFromInitializer)
         {
-            var inferenceBinder = new BlockBinder(_containingType, this);
+            var inferenceBinder = CreateMemberInitializerBinder(propertyDecl.Initializer!.Value, propertyDecl.Modifiers.Any(static modifier => modifier.IsKind(SyntaxKind.StaticKeyword)));
             initializer = inferenceBinder.BindExpression(propertyDecl.Initializer!.Value);
 
             foreach (var diag in inferenceBinder.Diagnostics.AsEnumerable())
@@ -312,7 +312,7 @@ internal partial class TypeMemberBinder : Binder
         {
             if (initializer is null)
             {
-                var exprBinder = new BlockBinder(_containingType, this);
+                var exprBinder = CreateMemberInitializerBinder(propertyDecl.Initializer.Value, isStatic);
                 initializer = exprBinder.BindExpressionWithTargetTypeForSemanticQuery(
                     propertyDecl.Initializer.Value,
                     propertyType);

@@ -9637,10 +9637,12 @@ public partial class SemanticModel
         {
             switch (symbol)
             {
-                case SourceFieldSymbol sourceField when sourceField.Initializer is BoundParameterAccess parameterAccess:
+                case SourceFieldSymbol sourceField when sourceField.Initializer is BoundParameterAccess parameterAccess &&
+                    sourceField.DeclaringSyntaxReferences.Any(static reference => reference.GetSyntax() is ParameterSyntax):
                     parameter = parameterAccess.Parameter;
                     return true;
-                case SourcePropertySymbol sourceProperty when sourceProperty.BackingField?.Initializer is BoundParameterAccess parameterAccess:
+                case SourcePropertySymbol sourceProperty when sourceProperty.BackingField?.Initializer is BoundParameterAccess parameterAccess &&
+                    sourceProperty.DeclaringSyntaxReferences.Any(static reference => reference.GetSyntax() is ParameterSyntax):
                     parameter = parameterAccess.Parameter;
                     return true;
             }

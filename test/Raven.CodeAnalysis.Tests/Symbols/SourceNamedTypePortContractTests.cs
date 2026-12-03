@@ -11,6 +11,21 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 public sealed class SourceNamedTypePortContractTests
 {
     [Fact]
+    public void AddingPartialDeclarationInvalidatesPrimaryConstructorSyntaxCache()
+    {
+        var type = Create();
+        var first = SyntaxTree.ParseText("partial class C {}").GetRoot()
+            .DescendantNodes().OfType<ClassDeclarationSyntax>().Single();
+        type.AddDeclaration(first.GetLocation(), first.GetReference());
+        Assert.False(type.HasPrimaryConstructorSyntax);
+
+        var second = SyntaxTree.ParseText("partial class C(value: int) {}").GetRoot()
+            .DescendantNodes().OfType<ClassDeclarationSyntax>().Single();
+        type.AddDeclaration(second.GetLocation(), second.GetReference());
+        Assert.True(type.HasPrimaryConstructorSyntax);
+    }
+
+    [Fact]
     public void GenericConstructionRetainsDefinitionAndValidatesArity()
     {
         var type = Create();
