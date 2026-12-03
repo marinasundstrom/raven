@@ -1,0 +1,8 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.Collections.Immutable.*
+
+internal record class MetadataMethodProxy(
+    val Method: MethodSymbol,
+    val Aliases: ImmutableDictionary<RuntimeTypeParameterKey, GenericSlot>
+)

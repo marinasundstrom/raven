@@ -1,0 +1,103 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal readonly struct RuntimeTypeParameterKey : IEquatable<RuntimeTypeParameterKey> {
+    private init(ownerKind: TypeParameterOwnerKind, ordinal: int, methodOwnerIdentity: string?, typeOwnerIdentity: string?) {
+        OwnerKind = ownerKind
+        Ordinal = ordinal
+        MethodOwnerIdentity = methodOwnerIdentity
+        TypeOwnerIdentity = typeOwnerIdentity
+    }
+
+    val OwnerKind: TypeParameterOwnerKind { get; }
+
+    val Ordinal: int { get; }
+
+    val MethodOwnerIdentity: string? { get; }
+
+    val TypeOwnerIdentity: string? { get; }
+
+    static func Create(parameter: TypeParameterSymbol) -> RuntimeTypeParameterKey {
+        let normalized = (TypeParameterSymbol)(parameter.OriginalDefinition ?? parameter)
+        return normalized.OwnerKind match {
+            TypeParameterOwnerKind.Method => RuntimeTypeParameterKey(
+                normalized.OwnerKind,
+                normalized.Ordinal,
+                GetMethodOwnerIdentity(NormalizeMethodOwner(normalized.DeclaringMethodParameterOwner)),
+                null)
+            TypeParameterOwnerKind.Type => RuntimeTypeParameterKey(
+                normalized.OwnerKind,
+                normalized.Ordinal,
+                null,
+                GetTypeOwnerIdentity(NormalizeTypeOwner(normalized.DeclaringTypeParameterOwner)))
+            _ => RuntimeTypeParameterKey(normalized.OwnerKind, normalized.Ordinal, null, null)
+        }
+    }
+
+    func Equals(other: RuntimeTypeParameterKey) -> bool {
+        return OwnerKind == other.OwnerKind &&
+            Ordinal == other.Ordinal &&
+            string.Equals(MethodOwnerIdentity, other.MethodOwnerIdentity, StringComparison.Ordinal) &&
+            string.Equals(TypeOwnerIdentity, other.TypeOwnerIdentity, StringComparison.Ordinal)
+    }
+
+    override func Equals(obj: object?) -> bool => obj is RuntimeTypeParameterKey other && Equals(other)
+
+    static func ==(left: RuntimeTypeParameterKey, right: RuntimeTypeParameterKey) -> bool => left.Equals(right)
+
+    static func !=(left: RuntimeTypeParameterKey, right: RuntimeTypeParameterKey) -> bool => !left.Equals(right)
+
+    override func GetHashCode() -> int => HashCode.Combine(
+        (int)OwnerKind,
+        Ordinal,
+        if let methodIdentity: string = MethodOwnerIdentity {
+            StringComparer.Ordinal.GetHashCode(methodIdentity)
+        } else {
+            0
+        },
+        if let typeIdentity: string = TypeOwnerIdentity {
+            StringComparer.Ordinal.GetHashCode(typeIdentity)
+        } else {
+            0
+        })
+
+    internal static func NormalizeMethodOwner(method: MethodSymbol?) -> MethodSymbol? {
+        let initial: MethodSymbol = method else {
+            return null
+        }
+        var current = initial
+        while current.UnderlyingSymbol is MethodSymbol underlying && !ReferenceEquals(underlying, current) {
+            current = underlying
+        }
+        if let constructed: ConstructedMethodSymbol = current {
+            current = constructed.Definition
+        }
+        return (MethodSymbol?)(current.OriginalDefinition ?? current)
+    }
+
+    internal static func GetMethodOwnerIdentity(method: MethodSymbol?) -> string? {
+        let current: MethodSymbol = method else {
+            return null
+        }
+        let containingType = current.ContainingType?.ToFullyQualifiedMetadataName() ?? "<global>"
+        return "${containingType}::${current.MetadataName}/${current.Arity}/${current.Parameters.Length}"
+    }
+
+    internal static func NormalizeTypeOwner(type: NamedTypeSymbol?) -> NamedTypeSymbol? {
+        let initial: NamedTypeSymbol = type else {
+            return null
+        }
+        var current = initial
+        while current.UnderlyingSymbol is NamedTypeSymbol underlying && !ReferenceEquals(underlying, current) {
+            current = underlying
+        }
+        if let constructed: IConstructedTypeSubstitutionInfo = current {
+            return constructed.DefinitionForSubstitution
+        }
+        return (NamedTypeSymbol?)(current.OriginalDefinition ?? current)
+    }
+
+    internal static func GetTypeOwnerIdentity(type: NamedTypeSymbol?) -> string? => type?.ToFullyQualifiedMetadataName()
+}

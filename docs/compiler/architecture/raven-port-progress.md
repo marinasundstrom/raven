@@ -16,6 +16,35 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Metadata identity and proxy helpers (2026-12-03)
+
+Extracted RuntimeTypeParameterKey, GenericSlot and MetadataMethodProxy from the C#
+emitter and added corresponding Raven sources. The normalizer now consumes the
+independent helper contracts. Private key construction, original owner
+normalization/encoding, hash behavior and immutable alias snapshots are preserved.
+Both key implementations expose matching value operators and read nullable owner
+identities once while hashing. Existing records retain their class/struct category;
+Raven's default-sealed record class matches the C# sealed proxy.
+
+The 17-case pre-change baseline passes. Both C# compiler framework builds pass;
+all 4,373 C# parity cases and 952 adjacent generic/metadata tests pass. Touched-file
+whitespace formatting and diff checks pass. The nine shared C# helper contracts pass against an
+isolated compilation of the exact Raven source files referencing the reconciled
+Raven symbol library. Tests cover owner normalization, slot identity, dictionary
+use, operators, private construction, readonly metadata, unknown enum values and
+C# with-expressions preserving the original alias snapshot. SharedTests.props now
+links these contracts for subsequent full-library runs. The full Raven library
+result below predates this slice; isolated source validation does not replace
+that next integration run. Runtime checks use .NET 11, not native neoCLR.
+
+The Raven compiler reports RAV2103 on the enum catch-all under the documented
+closed declared-member exhaustiveness rule, including imported enums. The
+unknown-owner regression verifies that explicit recovery still executes for an
+unnamed CLR value, as permitted by the enum specification. Preserve this fallback
+during translation; do not remove it solely because of the warning.
+Evidence: `/tmp/raven-metadata-helper-port-*.log`. Next dependency: the CLI assembly
+reference normalizer, using its corrected scope-persistence behavior.
+
 ## Main reconciliation (2026-12-02; validated 2026-12-03)
 
 The full Raven library rebuild with the canonical-constant, value-block and

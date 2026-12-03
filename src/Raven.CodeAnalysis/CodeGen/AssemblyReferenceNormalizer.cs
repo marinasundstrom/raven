@@ -22,7 +22,7 @@ internal static class AssemblyReferenceNormalizer
         Stream peOutput,
         IAssemblyResolver? assemblyResolver = null,
         IReadOnlyDictionary<string, AssemblyNameReference>? targetReferences = null,
-        IReadOnlyDictionary<string, CodeGenerator.MetadataMethodProxy>? metadataMethodProxies = null,
+        IReadOnlyDictionary<string, MetadataMethodProxy>? metadataMethodProxies = null,
         Stream? pdbInput = null,
         Stream? pdbOutput = null,
         IReadOnlyDictionary<string, FieldSymbol>? metadataFieldProxies = null,
@@ -131,7 +131,7 @@ internal static class AssemblyReferenceNormalizer
         AssemblyNameReference targetCoreLibrary,
         IAssemblyResolver? assemblyResolver = null,
         IReadOnlyDictionary<string, AssemblyNameReference>? targetReferences = null,
-        IReadOnlyDictionary<string, CodeGenerator.MetadataMethodProxy>? metadataMethodProxies = null,
+        IReadOnlyDictionary<string, MetadataMethodProxy>? metadataMethodProxies = null,
         Stream? pdbInput = null,
         Stream? pdbOutput = null,
         IReadOnlyDictionary<string, FieldSymbol>? metadataFieldProxies = null,
@@ -214,7 +214,7 @@ internal static class AssemblyReferenceNormalizer
 
     private static void RewriteMetadataMethodProxies(
         ModuleDefinition module,
-        IReadOnlyDictionary<string, CodeGenerator.MetadataMethodProxy>? proxies,
+        IReadOnlyDictionary<string, MetadataMethodProxy>? proxies,
         IReadOnlyDictionary<string, AssemblyNameReference>? targetReferences)
     {
         if (proxies is null || proxies.Count == 0)
@@ -274,7 +274,7 @@ internal static class AssemblyReferenceNormalizer
         RetargetHostTypeScopesFromMetadataMethods(module, replacements);
     }
 
-    private sealed record ProxyContext(MethodDefinition Definition, CodeGenerator.MetadataMethodProxy Proxy);
+    private sealed record ProxyContext(MethodDefinition Definition, MetadataMethodProxy Proxy);
 
     private static MethodReference CreateMethodReference(
         ModuleDefinition module,
@@ -426,7 +426,7 @@ internal static class AssemblyReferenceNormalizer
         {
             var methodSlot = parameter.OwnerKind == TypeParameterOwnerKind.Method;
             var ordinal = parameter.Ordinal;
-            if (context?.Proxy.Aliases.TryGetValue(CodeGenerator.RuntimeTypeParameterKey.Create(parameter), out var alias) == true)
+            if (context?.Proxy.Aliases.TryGetValue(RuntimeTypeParameterKey.Create(parameter), out var alias) == true)
             {
                 methodSlot = alias.IsMethod;
                 ordinal = alias.Ordinal;

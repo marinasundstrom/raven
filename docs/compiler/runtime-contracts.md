@@ -6231,3 +6231,25 @@ writer diagnostics and does not silently fall back. See the
 The intended end state is extended CLI by default for the neoCLR target, with
 redundant format options removed after full class-library/consumer qualification.
 This setting is not a permanent additional target axis.
+
+
+## Metadata proxy identity helpers
+
+`RuntimeTypeParameterKey`, `GenericSlot` and `MetadataMethodProxy` are internal
+CodeGen types shared by the emitter and CLI metadata normalizer, with maintained
+C# and Raven implementations. Their ownership does not depend on nesting inside
+`CodeGenerator`. A key normalizes a parameter and its owner before capturing its
+owner kind, ordinal and optional owner identity. It retains private construction,
+ordinal string comparison, its existing hash algorithm and matching value
+operators. Unknown owner kinds retain their ordinal without inventing identities.
+Method owner identities retain the containing metadata name, method metadata name,
+generic arity and parameter count; this extraction does not establish a globally
+collision-free identity scheme.
+
+`GenericSlot` remains a readonly record struct. `MetadataMethodProxy` remains a
+sealed record class retaining the original method symbol and an immutable alias
+snapshot. Copying a proxy can replace the snapshot without mutating the original.
+Raven record classes are sealed by default; spelling an explicit closed-hierarchy
+modifier would change that contract. Shared C# contracts cover equality, normalized
+owners, dictionary use, readonly metadata and copying across both implementations.
+These are CLI encoding helpers, not a native neoCLR metadata policy.

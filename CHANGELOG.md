@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Port metadata parameter identity, generic-slot and method-proxy helpers to Raven; extract their C# counterparts from the emitter and share value/metadata contracts across implementations.
+
 - 2026-12-03: Preserve resolved runtime type scopes during CLI metadata normalization even when the input has no `System.Private.CoreLib` reference. Unchanged images retain the byte-copy fast path.
 
 - 2026-12-03: Match persisted method generic parameters by their slot kind even before `DeclaringMethod` is available, preserving constructed imported owners and preventing invalid generic call references in ordinary .NET emission.

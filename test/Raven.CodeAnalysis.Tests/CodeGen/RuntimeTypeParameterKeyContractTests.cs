@@ -13,12 +13,12 @@ public sealed class RuntimeTypeParameterKeyContractTests
     [InlineData(TypeParameterOwnerKind.Method)]
     public void ParameterNamesDoNotChangeSlotValueEquality(TypeParameterOwnerKind kind)
     {
-        var first = CodeGenerator.RuntimeTypeParameterKey.Create(Parameter("T", kind, 0));
-        var renamed = CodeGenerator.RuntimeTypeParameterKey.Create(Parameter("Renamed", kind, 0));
+        var first = RuntimeTypeParameterKey.Create(Parameter("T", kind, 0));
+        var renamed = RuntimeTypeParameterKey.Create(Parameter("Renamed", kind, 0));
         Assert.Equal(first, renamed);
         Assert.True(first.Equals((object)renamed));
         Assert.Equal(first.GetHashCode(), renamed.GetHashCode());
-        var slots = new Dictionary<CodeGenerator.RuntimeTypeParameterKey, string> { [first] = "slot" };
+        var slots = new Dictionary<RuntimeTypeParameterKey, string> { [first] = "slot" };
         Assert.Equal("slot", slots[renamed]);
         Assert.Null(first.MethodOwnerIdentity);
         Assert.Null(first.TypeOwnerIdentity);
@@ -29,11 +29,11 @@ public sealed class RuntimeTypeParameterKeyContractTests
     {
         var type = Owner("Example.First");
         var parameter = Parameter("T", TypeParameterOwnerKind.Type, 0, type);
-        var key = CodeGenerator.RuntimeTypeParameterKey.Create(parameter);
-        Assert.NotEqual(key, CodeGenerator.RuntimeTypeParameterKey.Create(Parameter("T", TypeParameterOwnerKind.Type, 1, type)));
-        Assert.NotEqual(key, CodeGenerator.RuntimeTypeParameterKey.Create(Parameter("T", TypeParameterOwnerKind.Method, 0)));
-        Assert.NotEqual(key, CodeGenerator.RuntimeTypeParameterKey.Create(Parameter("T", TypeParameterOwnerKind.Type, 0, Owner("Example.Second"))));
-        Assert.NotEqual(key, CodeGenerator.RuntimeTypeParameterKey.Create(Parameter("T", TypeParameterOwnerKind.Type, 0)));
+        var key = RuntimeTypeParameterKey.Create(parameter);
+        Assert.NotEqual(key, RuntimeTypeParameterKey.Create(Parameter("T", TypeParameterOwnerKind.Type, 1, type)));
+        Assert.NotEqual(key, RuntimeTypeParameterKey.Create(Parameter("T", TypeParameterOwnerKind.Method, 0)));
+        Assert.NotEqual(key, RuntimeTypeParameterKey.Create(Parameter("T", TypeParameterOwnerKind.Type, 0, Owner("Example.Second"))));
+        Assert.NotEqual(key, RuntimeTypeParameterKey.Create(Parameter("T", TypeParameterOwnerKind.Type, 0)));
     }
 
     [Fact]
@@ -45,9 +45,9 @@ public sealed class RuntimeTypeParameterKeyContractTests
         var original = Parameter("T", TypeParameterOwnerKind.Type, 0, owner);
         var substituted = Parameter("Substituted", TypeParameterOwnerKind.Method, 3);
         MetadataSymbolFixture.Set(substituted, "get_OriginalDefinition", original);
-        var expected = CodeGenerator.RuntimeTypeParameterKey.Create(original);
-        Assert.Equal(expected, CodeGenerator.RuntimeTypeParameterKey.Create(substituted));
-        Assert.Equal(expected, CodeGenerator.RuntimeTypeParameterKey.Create(Parameter("T", TypeParameterOwnerKind.Type, 0, wrapper)));
+        var expected = RuntimeTypeParameterKey.Create(original);
+        Assert.Equal(expected, RuntimeTypeParameterKey.Create(substituted));
+        Assert.Equal(expected, RuntimeTypeParameterKey.Create(Parameter("T", TypeParameterOwnerKind.Type, 0, wrapper)));
     }
 
     [Fact]
@@ -60,9 +60,67 @@ public sealed class RuntimeTypeParameterKeyContractTests
         var second = Parameter("T", TypeParameterOwnerKind.Method, 0);
         MetadataSymbolFixture.Set(first, "get_DeclaringMethodParameterOwner", method);
         MetadataSymbolFixture.Set(second, "get_DeclaringMethodParameterOwner", wrapper);
-        Assert.Equal(CodeGenerator.RuntimeTypeParameterKey.Create(first), CodeGenerator.RuntimeTypeParameterKey.Create(second));
+        Assert.Equal(RuntimeTypeParameterKey.Create(first), RuntimeTypeParameterKey.Create(second));
         MetadataSymbolFixture.Set(second, "get_DeclaringMethodParameterOwner", Method("Other"));
-        Assert.NotEqual(CodeGenerator.RuntimeTypeParameterKey.Create(first), CodeGenerator.RuntimeTypeParameterKey.Create(second));
+        Assert.NotEqual(RuntimeTypeParameterKey.Create(first), RuntimeTypeParameterKey.Create(second));
+    }
+
+    [Fact]
+    public void ValueOperatorsAndPrivateConstructionPreserveKeySemantics()
+    {
+        var first = RuntimeTypeParameterKey.Create(Parameter("T", TypeParameterOwnerKind.Type, 0));
+        var renamed = RuntimeTypeParameterKey.Create(Parameter("Renamed", TypeParameterOwnerKind.Type, 0));
+        var different = RuntimeTypeParameterKey.Create(Parameter("T", TypeParameterOwnerKind.Type, 1));
+        Assert.True(first == renamed);
+        Assert.False(first != renamed);
+        Assert.True(first != different);
+        Assert.Empty(typeof(RuntimeTypeParameterKey).GetConstructors());
+        Assert.Contains(typeof(RuntimeTypeParameterKey).CustomAttributes,
+            attribute => attribute.AttributeType == typeof(System.Runtime.CompilerServices.IsReadOnlyAttribute));
+    }
+
+    [Fact]
+    public void UnknownOwnerKindRetainsOrdinalWithoutInventingAnOwner()
+    {
+        var key = RuntimeTypeParameterKey.Create(Parameter("T", (TypeParameterOwnerKind)123, 2));
+        Assert.Equal((TypeParameterOwnerKind)123, key.OwnerKind);
+        Assert.Equal(2, key.Ordinal);
+        Assert.Null(key.MethodOwnerIdentity);
+        Assert.Null(key.TypeOwnerIdentity);
+    }
+
+    [Fact]
+    public void GenericSlotsHaveReadonlyValueSemantics()
+    {
+        var first = new GenericSlot(true, 1);
+        var equal = new GenericSlot(true, 1);
+        Assert.Equal(first, equal);
+        Assert.True(first == equal);
+        Assert.True(first != new GenericSlot(false, 1));
+        Assert.True(first != new GenericSlot(true, 2));
+        Assert.Equal(first.GetHashCode(), equal.GetHashCode());
+        Assert.True(typeof(GenericSlot).IsValueType);
+        Assert.Contains(typeof(GenericSlot).CustomAttributes,
+            attribute => attribute.AttributeType == typeof(System.Runtime.CompilerServices.IsReadOnlyAttribute));
+    }
+
+    [Fact]
+    public void ProxyCopyRetainsMethodAndOriginalAliasSnapshot()
+    {
+        var method = Method("Map");
+        var key = RuntimeTypeParameterKey.Create(Parameter("T", TypeParameterOwnerKind.Method, 0));
+        var aliases = ImmutableDictionary<RuntimeTypeParameterKey, GenericSlot>.Empty;
+        var original = new MetadataMethodProxy(method, aliases);
+        var slot = new GenericSlot(true, 1);
+        var copy = original with { Aliases = aliases.SetItem(key, slot) };
+        Assert.Same(method, copy.Method);
+        Assert.Same(aliases, original.Aliases);
+        Assert.Empty(original.Aliases);
+        Assert.Equal(slot, copy.Aliases[key]);
+        Assert.NotEqual(original, copy);
+        Assert.False(typeof(MetadataMethodProxy).IsValueType);
+        Assert.True(typeof(MetadataMethodProxy).IsSealed);
+        Assert.False(typeof(MetadataMethodProxy).IsAbstract);
     }
 
     private static TypeParameterSymbol Parameter(string name, TypeParameterOwnerKind kind, int ordinal, NamedTypeSymbol? owner = null)
