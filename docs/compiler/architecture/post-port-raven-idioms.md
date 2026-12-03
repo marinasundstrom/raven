@@ -45,8 +45,11 @@ C# and Raven implementations aligned while both are maintained.
   0, 152 and 160 bytes respectively, preserving result sequence in these cases.
   These are thread-local allocation measurements, not build-time speedups; the
   probe is under `artifacts/compiler-port/main-reconciliation-20261202/` as
-  `source-namespace-allocation-probe`. Extend shared source-container contracts
-  before changing either implementation.
+  `source-namespace-allocation-probe`. Shared source-container contracts now cover
+  named-query snapshot ownership, ordinal matching, duplicate order and later
+  registration without triggering declaration completion. All 14 cases pass in
+  C# and the preserved Raven library (the existing 13-case baseline passed in
+  each); no production lookup optimization has landed yet.
 
 - `RuntimeUnitProjection.Apply`: profile repeated unit-literal validation and
   target-name/module lookups in Map before introducing local memoization. Any reuse

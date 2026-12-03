@@ -194,6 +194,39 @@ public sealed class SourceContainerContractTests
         Assert.Same(zero, source.LookupTypeDeclared("Item"));
     }
 
+    [Fact]
+    public void NamedMemberQueriesPreserveSnapshotsOrderAndLaterRegistrations()
+    {
+        var services = new Services();
+        var assembly = new SourceAssemblySymbol(services, "Test", []);
+        var module = new SourceModuleSymbol("Main", assembly, [], [], []);
+        var source = (SourceNamespaceSymbol)module.GlobalNamespace;
+        var missing = source.GetMembers("Item");
+        Assert.False(missing.IsDefault);
+        Assert.Empty(missing);
+
+        var first = Type("Item", 0);
+        var differentlyCased = Type("item", 0);
+        var second = Make<Symbol>(SymbolKind.Method, "Item");
+        source.AddMember(first);
+        source.AddMember(differentlyCased);
+        var before = source.GetMembers("Item");
+        Assert.Same(first, Assert.Single(before));
+        Assert.Same(differentlyCased, Assert.Single(source.GetMembers("item")));
+
+        source.AddMember(second);
+        source.AddMember(first);
+        var after = source.GetMembers("Item");
+        Assert.Collection(after,
+            item => Assert.Same(first, item),
+            item => Assert.Same(second, item),
+            item => Assert.Same(first, item));
+        Assert.Empty(missing);
+        Assert.Same(first, Assert.Single(before));
+        Assert.Empty(source.GetMembers("ITEM"));
+        Assert.Empty(services.CompletionRequests);
+    }
+
     private static NamedTypeSymbol Type(string name, int arity, ImmutableArray<Symbol> members = default)
     {
         var type = Make<NamedTypeSymbol>(SymbolKind.Type, name);
