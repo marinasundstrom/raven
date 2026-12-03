@@ -519,3 +519,19 @@ parameter defaults and collection arguments must resolve the same source constan
 before and after diagnostics, including when bootstrap metadata contains an enum
 with the same fully qualified name. This is shared semantic-model behavior; the
 regression uses .NET metadata and does not establish native neoCLR execution.
+
+### Source constant completion
+
+A constant initializer can be unresolved while declaration signatures are being
+collected, especially when source types shadow bootstrap metadata. Later binding
+must complete the same source field symbol with its resolved type and constant
+value. Creating a replacement leaves earlier bound references and emission using
+stale nonconstant state. A successful completion clears the provisional initializer;
+a later unresolved query must not reset a completed constant. A computed null is
+a valid constant value, not evidence that completion failed.
+
+This is shared language behavior, with matching `SourceFieldSymbol` completion
+support in C# and Raven. Binding still belongs to the C# bootstrap compiler until
+that component is ported. Modern .NET regression tests check literal metadata and
+runtime behavior for explicit and inferred types, both declaration orders, and
+queries from built-in analyzers. They do not establish native neoCLR execution.

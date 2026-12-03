@@ -7,7 +7,7 @@ namespace Raven.CodeAnalysis.Symbols;
 
 internal partial class SourceFieldSymbol : SourceSymbol, FieldSymbol
 {
-    private readonly object? _constantValue;
+    private object? _constantValue;
     private readonly bool _isMutable;
     private readonly bool _isStatic;
     private bool _isRequired;
@@ -26,13 +26,13 @@ internal partial class SourceFieldSymbol : SourceSymbol, FieldSymbol
         Initializer = initializer;
     }
 
-    public TypeSymbol Type { get; }
+    public TypeSymbol Type { get; private set; }
 
     public override string MetadataName => Name;
 
     public RefKind RefKind => Type is RefTypeSymbol ? RefKind.Ref : RefKind.None;
 
-    public bool IsConst { get; }
+    public bool IsConst { get; private set; }
 
     public bool IsReadOnly => !_isMutable;
 
@@ -41,6 +41,15 @@ internal partial class SourceFieldSymbol : SourceSymbol, FieldSymbol
     public BoundExpression? Initializer { get; private set; }
 
     internal void SetInitializer(BoundExpression? initializer) => Initializer = initializer;
+
+    internal void CompleteConstant(TypeSymbol type, object? value)
+    {
+        Type = type;
+        _constantValue = value;
+        IsConst = true;
+        Initializer = null;
+    }
+
 
     internal bool IsAutoPropertyBackingField => _associatedProperty is not null || _associatedEvent is not null;
 

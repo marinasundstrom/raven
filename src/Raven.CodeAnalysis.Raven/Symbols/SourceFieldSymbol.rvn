@@ -5,7 +5,7 @@ import System.Collections.Immutable.*
 import System.Linq.*
 
 internal open partial class SourceFieldSymbol : SourceSymbol, FieldSymbol {
-    private readonly field _constantValue: object?
+    private field _constantValue: object?
 
     private readonly field _isMutable: bool
 
@@ -32,13 +32,13 @@ internal open partial class SourceFieldSymbol : SourceSymbol, FieldSymbol {
         Initializer = initializer
     }
 
-    val Type: TypeSymbol { get; }
+    val Type: TypeSymbol { get; private set; }
 
     override val MetadataName: string => Name
 
     val RefKind: RefKind => if Type is RefTypeSymbol { RefKind.Ref } else { RefKind.None }
 
-    val IsConst: bool { get; }
+    val IsConst: bool { get; private set; }
 
     val IsReadOnly: bool => !_isMutable
 
@@ -48,6 +48,13 @@ internal open partial class SourceFieldSymbol : SourceSymbol, FieldSymbol {
 
     internal func SetInitializer(initializer: BoundExpression?) {
         Initializer = initializer
+    }
+
+    internal func CompleteConstant(type: TypeSymbol, value: object?) {
+        Type = type
+        _constantValue = value
+        IsConst = true
+        Initializer = null
     }
 
     internal val IsAutoPropertyBackingField: bool => _associatedProperty is not null || _associatedEvent is not null

@@ -686,14 +686,30 @@ internal partial class TypeMemberBinder : Binder
             // Full binding may revisit a field after later member signatures become
             // available. Keep its canonical symbol and complete its initializer;
             // constructing a duplicate would leave earlier bound references stale.
-            var existingField = !isConstDeclaration
-                ? _containingType.GetMembers(decl.Identifier.ValueText).OfType<SourceFieldSymbol>()
-                    .FirstOrDefault(field => SymbolDeclarationUtilities.HasDeclaringSpan(field, decl) &&
-                        SymbolEqualityComparer.Default.Equals(field.Type, fieldType))
-                : null;
+            SourceFieldSymbol? existingField = null;
+            foreach (var member in _containingType.GetMembers(decl.Identifier.ValueText))
+            {
+                if (member is SourceFieldSymbol field &&
+                    SymbolDeclarationUtilities.HasDeclaringSpan(field, decl) &&
+                    (isConstDeclaration || SymbolEqualityComparer.Default.Equals(field.Type, fieldType)))
+                {
+                    existingField = field;
+                    break;
+                }
+            }
             if (existingField is not null)
             {
-                existingField.SetInitializer(initializerForSymbol);
+                if (isConstDeclaration)
+                {
+                    // A forward constant reference may have been unresolved during signature binding.
+                    // Complete the canonical field instead of leaving earlier references on a stale symbol.
+                    if (constantValueComputed)
+                        existingField.CompleteConstant(fieldType, constantValue);
+                }
+                else
+                {
+                    existingField.SetInitializer(initializerForSymbol);
+                }
                 return;
             }
 

@@ -18,6 +18,24 @@ Record deferred proposals in the [post-port Raven idiom list](post-port-raven-id
 
 ## Main reconciliation (2026-12-02; validation in progress)
 
+Copied-constant stabilization (2026-12-03): a two-file reproduction shadowing
+bootstrap metadata exposed an unresolved field created during signature binding.
+Later binding evaluated the constant but created another symbol, leaving emission
+on the original nonconstant field. Binding now completes the canonical field;
+C# and Raven `SourceFieldSymbol` retain the resolved type, value and constant flag,
+including intentional null values. Existing-field lookup uses a direct scan.
+Three of eight new ordering/analyzer/inference cases failed before the fix; all
+eight and 783 adjacent cases pass afterward. C# parity passes 4,364 cases. The
+original three-file profile/compatibility source passes all four ordering/analyzer
+combinations. An isolated build and runtime probe of the Raven symbol source also
+passes string and null completion. The full Raven library has not yet been rebuilt
+with this fix: the 13-failure integration result below remains authoritative.
+Final validation after the direct-scan adjustment passes 27 focused binding/runtime
+cases and all 4,364 C# parity cases. Targeted compiler/test builds, exact-file
+whitespace formatting and `git diff --check` pass. Resolve intersection display
+before the next full rebuild.
+
+
 Full rebuild after capture and nested-binder fixes (2026-12-03): the Raven library
 build passes in 40m36s with 3,138 warnings and no errors. Its SHA-256 is
 `39eaea80aa67b0606b2d0752a2012479ea1690522d8a83da31ba7aae641659e4`.
