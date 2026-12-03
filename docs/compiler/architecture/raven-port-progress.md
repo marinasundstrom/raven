@@ -35,11 +35,24 @@ all built-in analyzers in both naming variants. This fixes shared C# compiler
 logic not yet translated into the Raven semantic model; preserve the contract
 when porting it. No language rule or target-specific representation changed.
 
-The reduced original collector/walker source still loses its override during
-emission after `UnsafeUnwrapAnalyzer` alone; the other built-in analyzers pass
-individually. That remains a separate investigation.
-The full Raven library has not yet been rebuilt with the capture fix, and the
-previous full parity failures remain the authoritative integration result.
+Nested-type binder stabilization (2026-12-03): operation queries cached the
+nested collector scope with source declaration completion suppressed. Later
+recovery reused the outer class binder, so method rebinding lost the override.
+Recovery now checks the canonical declared type before reusing a parent type
+binder. The original collector/walker reproduction preserves override metadata
+and returns the expected inferred type after operation queries and emission.
+A focused runtime regression covers single and repeated nested-scope recovery,
+checking declaration identity and virtual dispatch. Both new cases fail against
+the preserved pre-fix compiler: the recovered owner is `Probe` instead of its
+nested `Collector`. All 153 focused/adjacent
+cases and 4,363 C# parity cases pass. The original source also passes emission
+and inference after all built-in analyzers in both naming variants. Core and
+test builds and exact-file whitespace formatting pass. This is shared compiler
+logic not yet translated into the Raven semantic model; carry the ownership
+contract into that port. Validation here targets modern .NET, not native neoCLR.
+The full Raven library has not yet been rebuilt with the capture and ownership
+fixes, and the previous full parity failures remain the authoritative integration
+result.
 
 
 The full Raven library built successfully with the diagnostic-reuse driver from

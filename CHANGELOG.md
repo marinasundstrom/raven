@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Recover nested type binders using their own declaration symbols, preserving method overrides and runtime dispatch after incremental operation queries.
+
 - 2026-12-03: Preserve contextually bound lambda bodies during capture queries. Treat empty capture sets as valid, preventing capture inspection and unused-local analysis from corrupting sibling getters before emission.
 
 - 2026-12-03: Run one-shot compiler diagnostics and analyzers against the emitting compilation, avoiding duplicate generator execution and full diagnostic binding while preserving workspace analysis isolation and emission validation.

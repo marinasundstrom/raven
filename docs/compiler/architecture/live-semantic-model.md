@@ -191,6 +191,13 @@ declaration state rather than falling back to the parent binder's containing
 symbol. False diagnostics from an invalid cached owner are worse than delayed
 diagnostics because they make the editor disagree with a one-shot compilation.
 
+Nested type recovery must also distinguish the declared type from its enclosing
+type. A parent type binder is reusable only when its containing symbol is the
+canonical symbol for that declaration. Reusing an outer type binder for a nested
+class can rebind its methods against the wrong base type and erase override
+metadata during emission after operation queries. This ownership contract is
+shared across targets and must be retained when porting the semantic model.
+
 This mirrors the user experience expected from C# tooling: analyzer diagnostics
 may arrive later than syntax/compiler diagnostics, but the Problems list should
 not flicker or permanently lose diagnostics because a background pass was

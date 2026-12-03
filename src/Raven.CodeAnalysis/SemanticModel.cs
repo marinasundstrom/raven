@@ -15604,7 +15604,8 @@ public partial class SemanticModel
         Binder? newBinder;
 
         if (node is TypeDeclarationSyntax typeDeclaration &&
-            actualParentBinder is not TypeDeclarationBinder)
+            (actualParentBinder is not TypeDeclarationBinder ||
+             !ReferenceEquals(actualParentBinder.ContainingSymbol, GetDeclaredTypeSymbol(typeDeclaration))))
         {
             var typeParentBinder = actualParentBinder ??
                 (node.Parent is not null ? GetBinderCore(node.Parent, null, ensureSourceDeclarations) : Compilation.GlobalBinder);
