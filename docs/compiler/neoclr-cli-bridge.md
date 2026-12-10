@@ -20309,3 +20309,16 @@ their roles. Generic bounds, nested owners and interface-owner expansion remain
 outside this correction. Native metadata/codegen remains the replacement for
 temporary projections. [Independent evidence](https://github.com/marinasundstrom/neoCLR/blob/main/docs/validation/imported-value-bounds-20261210/README.md).
 Neo.Web consumers and task adaptation are qualified separately.
+
+
+## Erased task completion (2026-12-10)
+
+neoCLR Task<T> now implements TaskCompletion for infrastructure adapters:
+completion notification, cancellation observation and boxed completed-result access.
+It extends the existing TaskAwaiter interface without adding members to custom
+awaiters. The implementation uses normal generic interface emission and dispatch;
+there is no new Runtime Contract setting, CLI/native encoding or compiler source
+change. Stable Raven main 544e0ed8a builds the matching source core and independent
+native consumer. Native metadata/codegen remains responsible for ordinary interface
+calls. The public infrastructure surface and boxing costs are explicit tradeoffs.
+[Independent neoCLR qualification](https://github.com/marinasundstrom/neoCLR/blob/main/docs/validation/task-completion-20261210/README.md).

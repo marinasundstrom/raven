@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-10: Document neoCLR TaskCompletion as ordinary managed interface dispatch;
+  generated await behavior, custom awaiters and Runtime Contract settings are unchanged.
+
 - 2026-12-10: Document neoCLR's corrected nominal-bound import for generic value
   owners, qualified independently with CLR and native metadata controls. No Raven
   compiler source, Runtime Contract configuration or default-target change.
