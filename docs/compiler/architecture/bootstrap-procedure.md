@@ -59,6 +59,21 @@ differences must be explicit; unimplemented behavior is a gap, not an implicit
 language divergence. This supersedes treating completion of all metadata work as
 a separate prerequisite for every subsequent porting slice.
 
+Author clarification, 2026-12-10: the immediate bootstrap goal is the Raven
+compiler targeting .NET. During each slice, check whether shared semantics or
+metadata contracts also affect neoCLR, especially the reader/writer APIs revised
+for metadata-image alignment. Carry applicable corrections across both source
+implementations and targets, without turning every .NET-only utility change into
+a native runtime workstream. Report .NET parity, neoCLR metadata round trips and
+native execution as separate evidence.
+
+Both repositories maintain stable-main and bootstrap development tracks; these
+are not target-specific compiler forks. Keep neoCLR bootstrap changes in its
+`codex/raven-bootstrap` branch and dedicated worktree, based on current neoCLR main.
+Sync stable-main improvements deliberately, and require compatibility with the
+stable Raven-main compiler before integrating neoCLR bootstrap changes into main.
+The existing dirty default-argument worktrees are not the current dependency.
+
 This procedure implements [ADR-0004](decisions/0004-port-first-bootstrap.md).
 It supersedes the earlier mandatory sequence of a frozen C# foundation,
 Raven.Core API adoption inside C#, and only then a Raven source port. API adoption
