@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-10: Preserve null-valued block results across cleanup without widening their CLI stack type to object, keeping string/interface returns verifiable and resource effects ordered.
+
 - 2026-12-10: Preserve the declared interface result type when emitting reference null-coalescing expressions, keeping single evaluation, lazy fallback and verifiable CLI stack joins.
 
 - 2026-12-10: Port the .NET Reflection.Emit type/callable adapters and capability profile to Raven, preserving shared emission contracts and target-owned backend handles.

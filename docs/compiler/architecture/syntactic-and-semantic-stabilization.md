@@ -1,5 +1,17 @@
 # Syntactic and semantic stabilization
 
+## Null-valued block results across cleanup (2026-12-10)
+
+A statically null trailing block value was stored in an object-typed temporary,
+widening the verifier stack type before a string/interface conditional return.
+The .NET emitter now evaluates the expression once, discards its known-null value,
+performs cleanup and materializes null when the enclosing context needs a result.
+It also avoids reusing object-typed locals for statically null results. Resource
+creation, body effects, disposal and captured-function behavior remain unchanged;
+no cast, heap allocation or language semantic change is needed. The emitter
+remains an unported C# owner. Runtime-plus-ILVerify tests cover ordinary/captured
+functions and string/interface results.
+
 ## Interface coalescing CLI stack joins (2026-12-10)
 
 Multiple common operand interfaces can make the CLI verifier choose a stack-merge

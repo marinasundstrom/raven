@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Null-valued block emission stabilization (2026-12-10)
+
+Reconciled the queued null-block correction after abrupt-flow stabilization.
+Statically null results no longer widen through object-typed temporaries before a
+narrower reference return: evaluate once, discard the known-null value, perform
+cleanup, then materialize null when requested. Existing typed/captured locals
+retain their rules. This avoids a temporary and introduces no heap allocation.
+The .NET expression emitter is still unported; native scoped value-block disposal
+remains a separate admission gap, not a language restriction. No Reader/Writer or
+image-format changes are involved.
+
+Production baseline: four runtime-plus-verification regressions fail ILVerify,
+while 13 adjacent tests pass. After the fix, all 23 focused/adjacent checks pass,
+including abrupt blocks and interface coalescing; all 4,626 C# parity cases pass.
+Both core frameworks build and formatting/diff checks pass. Evidence:
+`artifacts/compiler-port/null-block-production-20261210`. Modern .NET only; the
+next decimal helper component will exercise this correction in translated Raven.
+Full Raven integration and native execution remain separate gates.
+
 ## Interface coalescing emission (2026-12-10)
 
 The translated callable adapter exposed a CLI stack join selecting a different

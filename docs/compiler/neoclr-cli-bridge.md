@@ -24946,3 +24946,14 @@ behavior. The modern .NET fixture and translated Reflection.Emit adapter establi
 only the .NET correction. Any future CLI encoding of native interface joins must
 preserve the bound result contract rather than treating a CLI merge artifact as a
 native language restriction.
+
+
+## Null-valued block cleanup in .NET emission (2026-12-10)
+
+The .NET expression emitter preserves CLI null stack typing across block cleanup
+instead of spilling a statically null result through an object-typed local. Shared
+null semantics and Metadata Reader/Writer APIs are unchanged. The portable/native
+value-block path does not use this emitter and still explicitly rejects scoped
+value-block disposal; that admission gap is not a permanent neoCLR language rule.
+Validation covers modern .NET ordinary/captured functions, reference returns,
+effect/disposal order and IL verification, not native execution or native cleanup.

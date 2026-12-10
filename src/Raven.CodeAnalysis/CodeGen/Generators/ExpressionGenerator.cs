@@ -9128,10 +9128,12 @@ internal partial class ExpressionGenerator : Generator
 
             IILocal? resultTemp = null;
             IILocal? resultLocal = null;
+            var resultIsNull = false;
             if (resultExpression is not null)
             {
                 // Captured locals live in closure fields; their local slots are not authoritative.
                 if (resultExpression is BoundLocalAccess localAccess &&
+                    resultExpression.Type?.TypeKind != TypeKind.Null &&
                     !MethodBodyGenerator.TryGetCapturedField(localAccess.Local, out _) &&
                     !block.LocalsToDispose.Any(local => SymbolEqualityComparer.Default.Equals(local, localAccess.Local)) &&
                     scope.GetLocal(localAccess.Local) is { } existingLocal)
@@ -9145,7 +9147,14 @@ internal partial class ExpressionGenerator : Generator
                         return;
 
                     var resultType = resultExpression.Type;
-                    if (resultType is not null)
+                    if (resultType?.TypeKind == TypeKind.Null)
+                    {
+                        // Preserve the verifier's null stack type across cleanup instead
+                        // of widening it through an object-typed temporary.
+                        ILGenerator.Emit(OpCodes.Pop);
+                        resultIsNull = true;
+                    }
+                    else if (resultType is not null)
                     {
                         var clrType = ResolveClrType(resultType);
                         resultTemp = ILGenerator.DeclareLocal(clrType);
@@ -9162,6 +9171,8 @@ internal partial class ExpressionGenerator : Generator
                     ILGenerator.Emit(OpCodes.Ldloc, resultTemp);
                 else if (resultLocal is not null)
                     ILGenerator.Emit(OpCodes.Ldloc, resultLocal);
+                else if (resultIsNull)
+                    ILGenerator.Emit(OpCodes.Ldnull);
                 else if (block.Type.SpecialType == SpecialType.System_Unit)
                     EmitUnitValue();
             }
