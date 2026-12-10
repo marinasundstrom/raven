@@ -10905,6 +10905,32 @@ partial class BlockBinder : Binder
             if (boundMember is BoundMethodGroupExpression methodGroup)
             {
                 var invocation = BindInvocationOnMethodGroup(methodGroup, syntax);
+                if (methodGroup.Receiver is BoundTypeExpression typeReceiver &&
+                    invocation is BoundInvocationExpression selectedCall)
+                {
+                    if (selectedCall.Method.IsStatic)
+                    {
+                        CacheBoundNode(memberAccess.Expression, typeReceiver);
+                    }
+                    else if (memberAccess.Expression is IdentifierNameSyntax sameNamedReceiver &&
+                             TryGetSameNamedValueType(memberAccess, out _))
+                    {
+                        if (LookupSymbol(sameNamedReceiver.Identifier.ValueText) is (FieldSymbol or PropertySymbol) and { IsStatic: false } &&
+                            BindImplicitMethodGroupReceiver([selectedCall.Method]) is BoundErrorExpression)
+                        {
+                            _diagnostics.ReportSelfNotAvailableInStaticContext(sameNamedReceiver.GetLocation());
+                            return ErrorExpression(reason: BoundExpressionReason.NotFound);
+                        }
+                        var valueReceiver = BindIdentifierName(sameNamedReceiver);
+                        CacheBoundNode(sameNamedReceiver, valueReceiver);
+                        if (IsErrorExpression(valueReceiver))
+                            return valueReceiver;
+                        ReportNullableValueMemberAccess(valueReceiver, sameNamedReceiver);
+                        invocation = new BoundInvocationExpression(selectedCall.Method, selectedCall.Arguments,
+                            valueReceiver, selectedCall.ExtensionReceiver, selectedCall.RequiresReceiverAddress,
+                            selectedCall.IsConditionallyOmitted);
+                    }
+                }
                 if (methodGroup.Receiver?.Type is { IsNullable: true } nullableType &&
                     !(invocation is BoundInvocationExpression call && AcceptsNullableExtensionReceiver(call.Method)) &&
                     Compilation.GetNullableValueMemberLookupType(nullableType, memberAccess.Name.Identifier.ValueText) is null)

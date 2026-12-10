@@ -1,5 +1,25 @@
 # Syntactic and semantic stabilization
 
+## Same-name value/type method invocations (2026-12-10)
+
+The framework-moniker translation exposed `Version.TryParse(...)` choosing a
+same-named Version property too early. Extend the existing static-data identity
+check to keep static and instance method candidates together for member calls.
+Overload resolution selects a method before binding a value receiver. Static calls
+do not evaluate getters; instance calls retain receiver evaluation, accessibility,
+static-context and nullable checks. Nullable-reference normalization uses the
+existing target ABI contract; nullable value wrappers remain distinct.
+
+The shared C# binder owns this correction and is not yet ported. Regressions cover
+cold/warm semantic queries, operation receivers, explicit/inferred generics,
+property getter counts, fields/parameters/locals, mutable structs and invalid
+receiver contexts. neoCLR-configured tests use host references for shared binding,
+not native execution. Validation counts are recorded in the port progress log.
+Constructor shorthand and method-group-to-function-value conversion remain
+separate paths to audit; this invocation fix does not qualify those paths. The
+language-reference source also feeds the website; no grammar/highlighting change
+or RavenDoc generation is needed.
+
 ## Predefined-type expressions after match arrows (2026-12-10)
 
 Match-arm recovery's expression-start predicate omitted predefined type keywords,

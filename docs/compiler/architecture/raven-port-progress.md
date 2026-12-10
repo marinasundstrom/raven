@@ -16,6 +16,33 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Same-name method invocation stabilization (2026-12-10)
+
+Framework-moniker translation exposed `Version.TryParse` when a Version property
+is also in scope. Shared binding now retains static and instance candidates until
+overload selection, then materializes a value receiver only for an instance call.
+This preserves static getter non-evaluation, instance getter evaluation exactly
+once, mutable struct storage, generics, accessibility and nullable/static-context
+diagnostics. The target ABI contract governs nullable-reference normalization.
+Binder remains an unported C# dependency; there is no duplicate Raven binder to
+patch or target policy change.
+
+Six of the initial ten regressions fail on the current baseline; all thirty
+adjacent cases pass. The final suite passes all 42 focused/adjacent cases, including
+two additional checks for struct mutation and neoCLR-configured semantic binding
+with host references. Both C# framework builds pass (.NET 10/.NET 11), and all
+4,607 C# parity cases pass. Runtime execution is .NET 11; the neoCLR case queries
+semantic-model diagnostics and does not qualify native emission or execution.
+Its initial compilation-wide diagnostic query correctly rejected missing native
+core configuration; that failed harness check is retained in the evidence.
+
+The language-reference source used by the website documents receiver identity and
+selection, separately from constructor shorthand and function-value conversions.
+Those paths remain to audit; this slice does not silently define their limitations
+as language rules. Formatting/diff checks pass; no syntax/grammar/highlighting or
+RavenDoc generation change. The next complete Raven library batch will consume this
+corrected C# foundation. Evidence: `artifacts/compiler-port/same-name-production-20261210`.
+
 ## Predefined types in match-arm expressions (2026-12-10)
 
 The framework-moniker port exposed match-arm recovery treating predefined type

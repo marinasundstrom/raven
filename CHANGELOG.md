@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-10: Resolve method calls through a simple receiver sharing its type name using both static and instance candidates. Evaluate a value receiver only when an instance overload is selected, preserving nullable, accessibility and static-context diagnostics.
+
 - 2026-12-10: Parse predefined-type member expressions after match-arm arrows in both compiler implementations. Preserve following-arm recovery and the same behavior in keyword-first and postfix match forms.
 
 - 2026-12-10: Document neoCLR main's integrated managed-reference-local metadata

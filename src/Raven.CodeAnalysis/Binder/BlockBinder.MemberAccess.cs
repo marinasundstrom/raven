@@ -3983,12 +3983,10 @@ partial class BlockBinder
 
         // A simple value name may also name its own type (for example,
         // a Format property of type Format). Static data members use the type meaning;
-        // do not evaluate an instance receiver or require a property getter.
-        if (TryBindSameNamedStaticDataReceiver(memberAccess, out var staticReceiver))
-        {
-            CacheBoundNode(memberAccess.Expression, staticReceiver);
-            return BindMemberAccessOnReceiver(staticReceiver, memberAccess.Name, preferMethods, allowEventAccess, suppressNullWarning: true, receiverTypeForLookup: null, forceExtensionReceiver: false);
-        }
+        // method invocations retain both meanings until overload selection.
+        // Do not evaluate an instance receiver or require a getter for static access.
+        if (TryBindSameNamedMemberAccess(memberAccess, preferMethods, allowEventAccess, out var sameNamedMember))
+            return sameNamedMember;
 
         // Regular expression receiver binding.
         // IMPORTANT: Many name nodes (IdentifierName/GenericName/QualifiedName) also implement TypeSyntax.
@@ -4062,11 +4060,45 @@ partial class BlockBinder
     private static bool AcceptsNullableExtensionReceiver(MethodSymbol method)
         => method.IsExtensionMethod && method.Parameters.FirstOrDefault()?.Type.IsNullable == true;
 
-    private bool TryBindSameNamedStaticDataReceiver(
+    private bool TryBindSameNamedMemberAccess(
         MemberAccessExpressionSyntax syntax,
-        out BoundTypeExpression receiver)
+        bool preferMethods,
+        bool allowEventAccess,
+        out BoundExpression result)
     {
-        receiver = null!;
+        result = null!;
+        if (!TryGetSameNamedValueType(syntax, out var namedType))
+            return false;
+
+        var lookupType = EnsureSourceMemberSignatureDeclaredForExactLookup(namedType, syntax.Name.Identifier.ValueText);
+        if (preferMethods)
+        {
+            var staticMethods = LookupStaticMethodCandidates(syntax.Name.Identifier.ValueText, lookupType, syntax.Name.GetLocation());
+            if (!staticMethods.IsDefaultOrEmpty)
+            {
+                // Keep both meanings until overload selection. Invocation binding
+                // materializes the value receiver only when an instance method wins.
+                var methods = staticMethods.AddRange(LookupInstanceMethodCandidates(syntax.Name.Identifier.ValueText, lookupType, syntax.Name.GetLocation()));
+                result = BindMethodGroup(new BoundTypeExpression(namedType), methods, syntax.Name.GetLocation());
+                return true;
+            }
+        }
+        if (!new SymbolQuery(syntax.Name.Identifier.ValueText, lookupType, IsStatic: true)
+            .Lookup(this).Any(static member => member is FieldSymbol or PropertySymbol))
+        {
+            return false;
+        }
+
+        var receiver = new BoundTypeExpression(namedType);
+        CacheBoundNode(syntax.Expression, receiver);
+        result = BindMemberAccessOnReceiver(receiver, syntax.Name, preferMethods, allowEventAccess,
+            suppressNullWarning: true, receiverTypeForLookup: null, forceExtensionReceiver: false);
+        return true;
+    }
+
+    private bool TryGetSameNamedValueType(MemberAccessExpressionSyntax syntax, out NamedTypeSymbol namedType)
+    {
+        namedType = null!;
         if (syntax.Expression is not IdentifierNameSyntax identifier ||
             TryGetLaterLocalDeclaration(identifier, identifier.Identifier.ValueText, out _))
         {
@@ -4082,21 +4114,18 @@ partial class BlockBinder
             PropertySymbol property => property.Type,
             _ => null
         };
+        // Nullable reference annotations do not create a different static type.
+        // Nullable value types remain distinct and cannot use this interpretation.
+        if (valueType?.GetNullableAbiProjection() == NullableAbiProjection.AnnotatedUnderlyingType)
+            valueType = valueType.GetNonNullableType();
         if (valueType is null ||
-            LookupType(name) is not NamedTypeSymbol namedType ||
-            !SymbolEqualityComparer.Default.Equals(valueType, namedType))
+            LookupType(name) is not NamedTypeSymbol candidateType ||
+            !SymbolEqualityComparer.Default.Equals(valueType, candidateType))
         {
             return false;
         }
 
-        var lookupType = EnsureSourceMemberSignatureDeclaredForExactLookup(namedType, syntax.Name.Identifier.ValueText);
-        if (!new SymbolQuery(syntax.Name.Identifier.ValueText, lookupType, IsStatic: true)
-            .Lookup(this).Any(static member => member is FieldSymbol or PropertySymbol))
-        {
-            return false;
-        }
-
-        receiver = new BoundTypeExpression(namedType);
+        namedType = candidateType;
         return true;
     }
 

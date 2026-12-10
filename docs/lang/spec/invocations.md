@@ -13,6 +13,35 @@ The expression before `()` is the call target. It may be a named function, a
 method, a function-valued expression, a type being constructed, or a value whose
 type defines an invocation operator.
 
+## Receiver names shared with their types
+
+For an invocation such as `Color.Pick(...)`, a simple receiver name may refer to
+both a value and its own type. When a property, field, parameter or local named
+`Color` has type `Color`, static and instance method candidates participate in
+overload resolution. A selected static call uses the type meaning without reading
+the value or evaluating its getter. A selected instance call evaluates the value
+receiver once and retains ordinary accessibility, static-context and nullable
+receiver checks. Unrelated value types do not receive this interpretation.
+
+```raven
+class Color {
+    static func Pick(value: int) -> int => 1
+    func Pick(value: string) -> int => 2
+}
+
+class Probe {
+    static func Choose(Color: Color) -> int => Color.Pick(1)
+    static func Read(Color: Color) -> int => Color.Pick("x")
+}
+```
+
+This follows the [C# identical-simple-name/type-name rule](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/expressions#12872-identical-simple-names-and-type-names)
+for member invocations. Nullable reference annotations do not introduce a new
+underlying type; nullable value wrappers remain distinct. The rule concerns member
+access such as `Color.Pick(...)`, not unqualified constructor shorthand `Color(...)`.
+Method-group-to-function-value conversion is a separate binding path and is not
+covered by this invocation correction.
+
 ## Generic overload specificity
 
 When generic overloads have equivalent constructed parameter types, ignoring
