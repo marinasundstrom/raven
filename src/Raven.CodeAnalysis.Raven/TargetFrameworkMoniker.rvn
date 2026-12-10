@@ -1,0 +1,235 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import System.Globalization.*
+import System.Text.RegularExpressions.*
+
+public record TargetFrameworkMoniker(val Framework: FrameworkId, val Version: Version, val TargetPlatform: string? = null, val TargetPlatformVersion: Version? = null, val Raw: string? = null) {
+    // --- Parsing ---
+    // Recognizes: net8.0, net6.0-android34, net7.0-windows10.0.19041, netstandard2.1, netcoreapp3.1, netnano1.0, net48
+    private static readonly field TfmRegex: Regex = Regex("\\A(?:(?:(netstandard)(?<stdver>\\d+(\\.\\d+)*))|(?:(netcoreapp)(?<corever>\\d+(\\.\\d+)*))|(?:(netnano)(?<nanover>\\d+(\\.\\d+)*))|(?:(net)(?<netver>\\d+(\\.\\d+)*))(?<plat>(?:-(?<platname>[a-zA-Z]+)(?<platver>\\d+(?:\\.\\d+)*)?)?))\\z", RegexOptions.Compiled | RegexOptions.CultureInvariant)
+
+    // Recognizes: .NETCoreApp,Version=v8.0  / .NETStandard,Version=v2.1  / .NETFramework,Version=v4.8
+    private const NetCorePrefix: string = ".NETCoreApp,Version=v"
+
+    private const NetStandardPrefix: string = ".NETStandard,Version=v"
+
+    private const NetFrameworkPrefix: string = ".NETFramework,Version=v"
+
+    private const NetNanoFrameworkPrefix: string = ".NETnanoFramework,Version=v"
+
+    static func Parse(tfmOrFull: string) -> TargetFrameworkMoniker => (if TryParse(tfmOrFull, out let tfm) {
+        tfm!
+    } else {
+        throw FormatException("Invalid target framework: '${tfmOrFull}'.")
+    })
+
+    static func TryParse(tfmOrFull: string?, out result: TargetFrameworkMoniker?) -> bool {
+        result = null
+        if string.IsNullOrWhiteSpace(tfmOrFull) {
+            return false
+        }
+        let s = tfmOrFull!.Trim()
+        // Full framework-name form?
+        if s.StartsWith(NetCorePrefix, StringComparison.Ordinal) || s.StartsWith(NetStandardPrefix, StringComparison.Ordinal) || s.StartsWith(NetFrameworkPrefix, StringComparison.Ordinal) || s.StartsWith(NetNanoFrameworkPrefix, StringComparison.Ordinal) {
+            return TryParseFullFrameworkName(s, out result)
+        }
+        // TFM form
+        let m = TfmRegex.Match(s)
+        if !m.Success {
+            return false
+        }
+        // netstandardX.Y
+        if m.Groups[1].Success {
+            if !Version.TryParse(m.Groups["stdver"].Value, out let v) {
+                return false
+            }
+            result = TargetFrameworkMoniker(FrameworkId.NetStandard, Normalize(v!), null, null, s)
+            return true
+        }
+        // netcoreappX.Y
+        if m.Groups[3].Success {
+            if !Version.TryParse(m.Groups["corever"].Value, out let v) {
+                return false
+            }
+            result = TargetFrameworkMoniker(FrameworkId.NetCoreApp, Normalize(v!), null, null, s)
+            return true
+        }
+        // netnanoX.Y
+        if m.Groups[5].Success {
+            if !Version.TryParse(m.Groups["nanover"].Value, out let v) {
+                return false
+            }
+            result = TargetFrameworkMoniker(FrameworkId.NetNanoFramework, Normalize(v!), null, null, s)
+            return true
+        }
+        // netX[.Y][.Z][-platformN[.M]]
+        if m.Groups[7].Success {
+            // Compact two-/three-digit versions identify .NET Framework (net48, net481).
+            // Dotted versions identify modern .NET.
+            let originalVer = m.Groups["netver"].Value
+            var fid: FrameworkId = default
+            var v: Version? = null
+            if originalVer.Length is 2 or 3 && originalVer.All(char.IsAsciiDigit) {
+                fid = FrameworkId.NetFramework
+                v = (if originalVer.Length == 2 {
+                    System.Version(originalVer[0] - '0', originalVer[1] - '0')
+                } else {
+                    System.Version(originalVer[0] - '0', originalVer[1] - '0', originalVer[2] - '0')
+                })
+            } else {
+                fid = FrameworkId.NetCoreApp
+                if !Version.TryParse(originalVer, out let parsedVersion) {
+                    return false
+                }
+                v = Normalize(parsedVersion!)
+            }
+            var platName: string? = null
+            var platVer: Version? = null
+            if m.Groups["plat"].Success && m.Groups["platname"].Success {
+                platName = m.Groups["platname"].Value.ToLowerInvariant()
+                if m.Groups["platver"].Success {
+                    // platform versions can be like "10.0.19041" or "34"
+                    if !Version.TryParse(m.Groups["platver"].Value, out var pv) {
+                        // Try to coerce "34" → "34.0"
+                        if int.TryParse(m.Groups["platver"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out let major) {
+                            pv = System.Version(major, 0)
+                        } else {
+                            return false
+                        }
+                    }
+                    platVer = pv
+                }
+            }
+            result = TargetFrameworkMoniker(fid, v!, platName, platVer, s)
+            return true
+        }
+        return false
+
+        static func Normalize(v: Version) -> Version => (if v.Build < 0 {
+            System.Version(v.Major, v.Minor)
+        } else {
+            v
+        })
+    }
+
+    private static func TryParseFullFrameworkName(s: string, out result: TargetFrameworkMoniker?) -> bool {
+        result = null
+        if s.StartsWith(NetCorePrefix, StringComparison.Ordinal) {
+            if !Version.TryParse(s.AsSpan(NetCorePrefix.Length), out let v) {
+                return false
+            }
+            result = TargetFrameworkMoniker(FrameworkId.NetCoreApp, v!, null, null, s)
+            return true
+        }
+        if s.StartsWith(NetStandardPrefix, StringComparison.Ordinal) {
+            if !Version.TryParse(s.AsSpan(NetStandardPrefix.Length), out let v) {
+                return false
+            }
+            result = TargetFrameworkMoniker(FrameworkId.NetStandard, v!, null, null, s)
+            return true
+        }
+        if s.StartsWith(NetFrameworkPrefix, StringComparison.Ordinal) {
+            if !Version.TryParse(s.AsSpan(NetFrameworkPrefix.Length), out let v) {
+                return false
+            }
+            result = TargetFrameworkMoniker(FrameworkId.NetFramework, v!, null, null, s)
+            return true
+        }
+        if s.StartsWith(NetNanoFrameworkPrefix, StringComparison.Ordinal) {
+            if !Version.TryParse(s.AsSpan(NetNanoFrameworkPrefix.Length), out let v) {
+                return false
+            }
+            result = TargetFrameworkMoniker(FrameworkId.NetNanoFramework, v!, null, null, s)
+            return true
+        }
+        return false
+    }
+
+    // --- Formatting ---
+    func ToTfm() -> string {
+        return Framework match {
+            FrameworkId.NetStandard => "netstandard${TrimVersion(Version)}"
+            FrameworkId.NetFramework => "net${Version.Major}${Version.Minor}" + (if Version.Build > 0 {
+                Version.Build.ToString(CultureInfo.InvariantCulture)
+            } else {
+                ""
+            })
+            FrameworkId.NetCoreApp => ComposeNetCoreAppTfm()
+            FrameworkId.NetNanoFramework => "netnano${TrimVersion(Version)}"
+            _ => GetFallbackName()
+        }
+
+        func ComposeNetCoreAppTfm() -> string {
+            var baseTfm = (if Version.Major < 5 {
+                "netcoreapp"
+            } else {
+                "net"
+            }) + TrimVersion(Version)
+            if !string.IsNullOrEmpty(TargetPlatform) {
+                baseTfm += "-" + TargetPlatform
+                if let platformVersion: Version = TargetPlatformVersion {
+                    baseTfm += TrimVersion(platformVersion)
+                }
+            }
+            return baseTfm
+        }
+
+        static func TrimVersion(v: Version) -> string {
+            if v.Revision > 0 {
+                return v.ToString()
+            }
+            if v.Build <= 0 && v.Revision <= 0 {
+                return (if v.Minor == 0 {
+                    "${v.Major}.0"
+                } else {
+                    "${v.Major}.${v.Minor}"
+                })
+            }
+            return "${v.Major}.${v.Minor}.${v.Build}"
+        }
+    }
+
+    func ToFrameworkString() -> string {
+        return Framework match {
+            FrameworkId.NetStandard => "${NetStandardPrefix}${Version}"
+            FrameworkId.NetFramework => "${NetFrameworkPrefix}${Version}"
+            FrameworkId.NetCoreApp => "${NetCorePrefix}${Version}"
+            FrameworkId.NetNanoFramework => "${NetNanoFrameworkPrefix}${Version}"
+            _ => GetFallbackName()
+        }
+    }
+
+    func GetDisplayName() -> string {
+        return Framework match {
+            FrameworkId.NetStandard => ".NET Standard ${Version}"
+            FrameworkId.NetFramework => ".NET Framework ${Version}"
+            FrameworkId.NetCoreApp => DisplayForNetCoreApp()
+            FrameworkId.NetNanoFramework => ".NET nanoFramework ${Version}"
+            _ => GetFallbackName()
+        }
+
+        func DisplayForNetCoreApp() -> string {
+            var baseName = ".NET ${Version}"
+            if !string.IsNullOrEmpty(TargetPlatform) {
+                baseName += " (${Cap(TargetPlatform!)}" + (if TargetPlatformVersion is null {
+                    ""
+                } else {
+                    " ${TargetPlatformVersion}"
+                }) + ")"
+            }
+            return baseName
+
+            static func Cap(s: string) -> string => s.Length match {
+                0 => s,
+                1 => char.ToUpperInvariant(s[0]).ToString(),
+                _ => char.ToUpperInvariant(s[0]) + s[1 ..]
+            }
+        }
+    }
+
+    private func GetFallbackName() -> string => Raw ?? "${Framework},Version=v${Version}"
+
+    override func ToString() -> string => ToTfm()
+}

@@ -1,5 +1,17 @@
 # Syntactic and semantic stabilization
 
+## Framework moniker parsing and formatting (2026-12-10)
+
+The direct framework-record port uncovered existing C# utility bugs. Both sources
+now anchor the complete input, parse compact Framework versions before Version
+parsing, preserve platform/revision components and legacy netcoreapp prefixes,
+and format unknown framework identities without recursive ToString fallback.
+Record representation and equality remain unchanged. The shared C# tests also run
+against the emitted Raven records. These are framework-identity API fixes, not
+changes to language grammar, neoCLR metadata-image APIs or runtime availability.
+Undefined-enum tests retain the fallback despite the separate RAV2103 diagnostic
+gap; warning precision must not remove behavior needed at .NET boundaries.
+
 ## Same-name value/type method invocations (2026-12-10)
 
 The framework-moniker translation exposed `Version.TryParse(...)` choosing a

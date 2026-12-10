@@ -16,6 +16,39 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Framework moniker and version records (2026-12-10)
+
+Ported FrameworkId, TargetFrameworkMoniker and TargetFrameworkVersion with explicit
+public type visibility, record value equality and static helper declarations.
+The paired C# and Raven implementations fix compact .NET Framework versions,
+whole-input regex anchoring, platform names without versions, netcoreapp prefixes
+below .NET 5, revision/build preservation, and recursive fallback formatting for
+unknown framework identities. Constructors remain qualified System.Version calls;
+TryParse calls exercise the preceding same-name invocation correction.
+
+The baseline passes eight cases and fails four; the known recursive no-Raw case
+was excluded from baseline execution to avoid crashing the host, then enabled for
+post-fix tests. All 13 focused/adjacent tests and 4,616 C# parity cases pass. Both
+C# framework builds pass (.NET 10/.NET 11). All nine shared contracts pass against
+the actual emitted Raven component using only framework references, including
+public/sealed API shape, equality/hash/copy behavior, formatting and undefined enum
+values. The final Raven source preserves Normalize/TrimVersion/Cap as static local
+helpers; its emission and contracts were rerun. Runtime execution is .NET 11,
+not .NET Framework, nanoFramework or native neoCLR execution. Full Raven library
+integration of these new source files awaits the next batch.
+
+This .NET framework-identity slice does not select neoCLR image persistence or
+change metadata reader/writer APIs. Inspection found no direct use of these types
+in the native metadata adapter; framework reference resolution remains separate
+from target-owned metadata loading/emission. The compiler target guide records
+that boundary. .NET remains the default. No RavenDoc generation was performed.
+
+Raven still issues RAV2103 for the catch-all after all named enum members, although
+the runtime contracts prove it handles undefined numeric values. Keep those arms;
+diagnostic precision needs a separate stabilization fix. Evidence, compiler and
+component hashes: `artifacts/compiler-port/framework-moniker-production-20261210`.
+Formatting and diff checks pass.
+
 ## Same-name method invocation stabilization (2026-12-10)
 
 Framework-moniker translation exposed `Version.TryParse` when a Version property

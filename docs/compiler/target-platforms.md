@@ -11,6 +11,24 @@ metadata and code. Each target selects its runtime contracts, reference librarie
 and artifact pipeline. Shared language features retain shared semantics, while
 explicit target-specific facilities and representations may differ.
 
+## .NET framework names
+
+`TargetFrameworkMoniker` parses and formats framework names used by .NET reference
+selection: modern `net11.0`, `netstandard2.1`, `netcoreapp3.1`, compact .NET Framework
+forms such as `net48`/`net481`/`net403`, and the experimental `netnano1.0` identity.
+The .NET forms follow the [SDK target-framework conventions](https://learn.microsoft.com/en-us/dotnet/standard/frameworks/).
+Full names such as `.NETFramework,Version=v4.8.1` retain the complete version.
+Platform suffixes may omit a version (`net11.0-windows`); explicit version
+components are preserved, including nonzero revisions. Parsing validates the
+whole trimmed input, rather than accepting a matching substring.
+
+This API represents framework identity; parsing a moniker does not install its
+reference pack or establish runtime support. `TargetFrameworkVersion` delegates
+formatting to that value record. Unknown numeric framework identities use their
+raw name when available, otherwise a deterministic identity/version string.
+Neither API selects a neoCLR persistence format or changes its metadata reader,
+writer, runtime contracts or explicit target selection.
+
 ## Reading target availability
 
 Shared language features are unmarked. **.NET only** and **neoCLR only** identify
