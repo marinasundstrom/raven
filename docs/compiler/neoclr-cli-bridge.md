@@ -20292,3 +20292,20 @@ The native backend and memory provider own this behavior; native metadata/codege
 remain the replacement for temporary CLI projections. See
 [neoCLR's focused controls and source consumer](https://github.com/marinasundstrom/neoCLR/blob/main/docs/validation/native-value-arrays-20261210/README.md).
 This prerequisite does not claim complete Neo.Web qualification.
+
+
+## Imported generic value-owner bounds (2026-12-10)
+
+neoCLR's host metadata library now imports nominal class/interface bounds on
+unconstructed top-level generic value owners as well as reference classes.
+This matches local declarations and CLR constrained structs. CLR and native import
+controls accept conforming reference/value arguments, retain bounds and reject
+unrelated arguments; constructor facts and ownership restrictions are unchanged.
+
+Raven-main source 544e0ed8a requires no compiler source or default change; use the
+matching neoCLR metadata dependency. No new Runtime Contract option or temporary
+CLI encoding is introduced. Native TypeBound and CLI GenericParamConstraint retain
+their roles. Generic bounds, nested owners and interface-owner expansion remain
+outside this correction. Native metadata/codegen remains the replacement for
+temporary projections. [Independent evidence](https://github.com/marinasundstrom/neoCLR/blob/main/docs/validation/imported-value-bounds-20261210/README.md).
+Neo.Web consumers and task adaptation are qualified separately.
