@@ -20322,3 +20322,20 @@ change. Stable Raven main 544e0ed8a builds the matching source core and independ
 native consumer. Native metadata/codegen remains responsible for ordinary interface
 calls. The public infrastructure surface and boxing costs are explicit tradeoffs.
 [Independent neoCLR qualification](https://github.com/marinasundstrom/neoCLR/blob/main/docs/validation/task-completion-20261210/README.md).
+
+## Native generic value boxing (2026-12-10)
+
+neoCLR main `9425364b2` preserves verified interface conformance until generic
+specialization resolves `box T`. Its final reachability pass still removes views
+without executable box sites. This corrects native type tests, checked casts and
+interface dispatch for boxed generic values; the independent fixture matches the
+interpreter under native GC and undefined-behavior/bounds sanitizers. Existing
+reference-boxing and direct-value controls pass. A broader unit build remains
+blocked by an unrelated stale GC-layout test constructor, recorded explicitly.
+
+The native backend owns this change. Raven stable-main source `544e0ed8a`,
+Runtime Contract configuration, semantic binding, emitted metadata and temporary
+CLI encoding remain unchanged; no new bridge representation needs replacement.
+See neoCLR `docs/validation/native-generic-boxing-20261210/README.md`. The related
+macOS native-host linker correction (`943795f7c`) strips unreachable archive sections;
+it changes no compiler contract. Both are qualified separately from Neo.Web.

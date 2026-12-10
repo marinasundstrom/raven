@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-10: Document neoCLR's native generic-boxing conformance fix: retain
+  interface views through specialization, then prune unboxed values by reachability.
+  Stable compiler source and Runtime Contract settings remain unchanged.
+
 - 2026-12-10: Document neoCLR TaskCompletion as ordinary managed interface dispatch;
   generated await behavior, custom awaiters and Runtime Contract settings are unchanged.
 
