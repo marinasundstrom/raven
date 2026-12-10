@@ -29,6 +29,8 @@ class BinderFactory
             ConstructorInitializerSyntax when parentBinder is MethodBinder methodBinder &&
                 methodBinder.GetMethodSymbol() is SourceMethodSymbol constructor
                 => new ConstructorInitializerBinder(constructor, parentBinder),
+            EqualsValueClauseSyntax { Parent: ParameterSyntax }
+                => new ParameterDefaultValueBinder(parentBinder!),
             TypeSyntax when parentBinder is FunctionBinder functionBinder &&
                 node.Ancestors().Any(ancestor => ancestor is TypeConstraintSyntax)
                 => functionBinder.GetMethodBodyBinder(),

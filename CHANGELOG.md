@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-03: Preserve optional-parameter defaults across diagnostic and semantic queries. Give default expressions their own binder and declared target type, preventing valid constructor defaults from becoming cached errors and losing optional metadata during later signature completion. Cover class/record constructors and union cases; target admission policies are unchanged.
+
 - 2026-12-03: Port callable declaration admission, override classification and backend builder contracts to Raven, preserving target capability checks. Keep the unchanged C# body-lowering adapter separate pending its port.
 
 - 2026-12-03: Route record-clone declaration admission through source-container services in preparation for the callable-plan port, preserving the target Runtime Contract and removing a concrete Compilation dependency.

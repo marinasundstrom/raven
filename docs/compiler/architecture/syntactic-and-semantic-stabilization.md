@@ -1,5 +1,35 @@
 # Syntactic and semantic stabilization
 
+## Parameter-default binding and optional metadata (2026-12-03)
+
+Full-library integration exposed missing optional flags and constants on six
+ported constructor APIs. The reduced repro runs document diagnostics before
+emission: declaration binders cannot bind default-value expressions, so traversal
+cached valid literals as `BoundErrorExpression`. A later signature-completion pass
+reused those errors and rejected or dropped the defaults. Type-default syntax
+bypassed constant-expression binding, explaining why `= default` survived while
+literal defaults disappeared.
+
+`ParameterDefaultValueBinder` now owns parameter-default expressions on diagnostic
+and semantic-query paths. It supplies the parameter's declared target type for
+`default` and other contextual expressions. Signature binding retains ownership
+of constant/default validation; no emitter-side metadata repair or target-policy
+change is introduced. Ordinary semantic APIs continue to select the owning binder.
+
+The six class/record query-order regressions failed on the original compiler.
+The correction passes 60 focused and adjacent tests, including a direct
+diagnostics-to-emission path without intervening type queries, emitted optional
+flags/constants, reflective omitted-argument calls, union-case defaults and a
+neoCLR-configured semantic query using host references. Both C# compiler framework
+builds (.NET 10/.NET 11) pass; runtime tests execute on .NET 11. Native neoCLR
+execution and native optional-value encoding are not established by these checks.
+
+Binder and SemanticModel are not yet translated; the Raven library consumes the
+corrected C# foundation. Six shared C# parity cases additionally inspect the actual
+C# and Raven constructor metadata. Full-library parity results are recorded in the
+[port progress log](raven-port-progress.md). There is no new syntax, grammar,
+highlighting rule or website language rule, and RavenDoc generation is unnecessary.
+
 ## Absent boundary tokens and macro documentation (2026-12-03)
 
 The macro-library regression exposed red-tree navigation returning the absent

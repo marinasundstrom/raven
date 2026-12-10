@@ -16,6 +16,39 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Optional-parameter metadata stabilization (2026-12-10)
+
+Full-library integration exposed missing optional flags/default constants on six
+ported constructor APIs. Document diagnostics could bind their default expressions
+through declaration binders and cache error expressions before signature completion.
+The shared C# foundation now gives parameter defaults an expression binder with
+the declared parameter type as context. Binder and SemanticModel are not yet
+ported; no Raven-source workaround or emitted-metadata patch is introduced.
+
+The original compiler failed all six initial class/record query-order regressions.
+Current validation passes 60 focused and adjacent tests, including diagnostics
+followed directly by emission, optional metadata, reflective omitted-argument calls,
+union-case defaults and neoCLR-configured semantic queries with host references.
+The shared C# parity suite passes 4,534 cases, including six new constructor metadata
+contracts. Test copies match the fixed compiler hash. These runtime checks execute
+on .NET 11; they do not establish native neoCLR execution or metadata encoding.
+
+The December 3 full Raven integration run was interrupted before producing a new
+library. Its replacement builds the complete current Raven library in 1:14:55
+with 3,193 warnings and no errors. The C# consumer harness now builds without the
+previous missing-argument errors, and all 4,598 Raven parity tests pass with no
+failures or skips. This validates the current ported library, including the pending
+callable declaration batch; unported compiler services remain C# dependencies,
+so it does not establish self-hosting or a bootstrap-stage transition.
+
+The produced Raven DLL has SHA-256
+`701ad20b2e5f38dc04f4ca27020a6b2397963657688799120ca4fba3225ee4e5`;
+the fixed C# seed has SHA-256
+`29d6f275be68f79b24b199a2d1639be8a83c81921c1f85f08a7fffd25910f834`.
+Both match their parity-harness copies. Logs, preserved assemblies and the reviewed
+manifest are retained in `artifacts/compiler-port/optional-metadata-20261210`.
+Formatting and diff checks pass. No RavenDoc generation is involved.
+
 ## Callable declaration admission (2026-12-03)
 
 Ported SourceCallablePlan's declaration/admission portion, EmissionOverrideKind and

@@ -528,6 +528,12 @@ reuse was impractical. A test is not obsolete merely because the initial port
 cannot satisfy it. Keep temporary exclusions explicit, with an owner and closure
 condition; do not silently weaken coverage to claim parity.
 
+For optional parameters, check emitted `IsOptional`, `HasDefaultValue` and default
+constants alongside omitted-argument behavior. Exercise diagnostic and semantic
+queries before emission, including document diagnostics followed by full
+compilation. Keep C# consumer compilation in the parity gate so missing metadata
+on translated APIs is detected even when Raven call binding already succeeds.
+
 Separate implementation coverage from runtime-target coverage. Identify .NET-only
 and neoCLR-only tests with target traits and explicit names. `Target=Shared`
 means target-independent assertions, not proof of execution on both runtimes.
