@@ -277,6 +277,11 @@ recognized; the leading `let` / `val` / `var` binding keyword is required.
 
 ### Multiline match-arm expressions
 
+An arm expression may begin with a predefined type, for example
+`0 => char.ToUpperInvariant(text[0])`. This applies to both `match value { ... }`
+and `value match { ... }`, including an expression starting on the line after
+`=>`. The type keyword does not start a new pattern in this position.
+
 An arm expression may continue with member access on the following line, such as
 `value` followed by `.Trim()`. A dot-prefixed pattern followed by `=>` or a `when`
 guard begins a new arm instead. Lambdas inside a continued invocation do not mark

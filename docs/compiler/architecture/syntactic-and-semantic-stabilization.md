@@ -1,5 +1,17 @@
 # Syntactic and semantic stabilization
 
+## Predefined-type expressions after match arrows (2026-12-10)
+
+Match-arm recovery's expression-start predicate omitted predefined type keywords,
+although primary-expression parsing accepted them. Expressions such as
+`0 => char.ToUpperInvariant(text[0])` could become malformed extra arms. Both
+parser implementations now admit all eighteen predefined type starters in that
+predicate, which also participates in composite-cast lookahead. Existing recovery
+of a missing expression before a discard arm is preserved. The 73 new shared
+contracts cover both match forms and line layouts; adjacent expression/match
+coverage and actual Raven component execution are recorded in the port log.
+This repairs existing syntax without introducing a target distinction.
+
 ## Parameter-default binding and optional metadata (2026-12-03)
 
 Full-library integration exposed missing optional flags and constants on six

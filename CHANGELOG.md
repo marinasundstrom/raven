@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-10: Parse predefined-type member expressions after match-arm arrows in both compiler implementations. Preserve following-arm recovery and the same behavior in keyword-first and postfix match forms.
+
 - 2026-12-10: Document neoCLR main's integrated managed-reference-local metadata
   dependency, including current extended CLI persistence/loading. Paired main and
   bootstrap compiler consumers pass interpretation in both formats; main's

@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Predefined types in match-arm expressions (2026-12-10)
+
+The framework-moniker port exposed match-arm recovery treating predefined type
+keywords as a following pattern instead of an expression after `=>`. Both C# and
+Raven expression parsers now recognize the same eighteen predefined type starters
+already accepted by primary-expression parsing. Keyword-first/postfix forms,
+single/multiline arms and missing-expression recovery retain the same contract.
+
+The current baseline fails 68 of the 73 new shared parser cases; all 96 adjacent
+cases pass. After the correction, all 169 focused/adjacent tests and 4,607 C# parity
+tests pass. Both C# framework builds (.NET 10/.NET 11) pass. The actual translated
+ExpressionSyntaxParser emits with the current C# compiler, and all 73 contracts
+pass against that component on .NET 11. Its parser collaborators come from the
+previous complete Raven library. An isolated reference copy adds only test friend
+visibility for that harness; production assemblies are unchanged. This is component
+validation; the updated parser awaits the next full Raven library integration batch.
+
+The language reference clarifies existing expression syntax. No grammar production,
+TextMate scope, target policy or language-service API changes. Syntax tests are
+classified Shared; no native neoCLR execution is claimed. Formatting and diff checks
+pass; no RavenDoc generation. Evidence:
+`artifacts/compiler-port/match-predefined-production-20261210`.
+
 ## Optional-parameter metadata stabilization (2026-12-10)
 
 Full-library integration exposed missing optional flags/default constants on six

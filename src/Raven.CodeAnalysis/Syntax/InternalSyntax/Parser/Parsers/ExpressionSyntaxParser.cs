@@ -3276,6 +3276,24 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
 
         return token.Kind switch
         {
+            SyntaxKind.StringKeyword or
+            SyntaxKind.BoolKeyword or
+            SyntaxKind.CharKeyword or
+            SyntaxKind.SByteKeyword or
+            SyntaxKind.ShortKeyword or
+            SyntaxKind.UShortKeyword or
+            SyntaxKind.IntKeyword or
+            SyntaxKind.UIntKeyword or
+            SyntaxKind.LongKeyword or
+            SyntaxKind.ULongKeyword or
+            SyntaxKind.FloatKeyword or
+            SyntaxKind.DoubleKeyword or
+            SyntaxKind.DecimalKeyword or
+            SyntaxKind.ByteKeyword or
+            SyntaxKind.NIntKeyword or
+            SyntaxKind.NUIntKeyword or
+            SyntaxKind.ObjectKeyword or
+            SyntaxKind.UnitKeyword or
             SyntaxKind.StringLiteralToken or
             SyntaxKind.CharacterLiteralToken or
             SyntaxKind.NumericLiteralToken or
