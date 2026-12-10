@@ -20370,3 +20370,16 @@ Contract option, temporary CLI encoding or native metadata replacement is requir
 This is a neoCLR implementation bound, not a .NET type-system divergence. Larger
 images may cost more compilation time and metadata; no performance gain is claimed.
 Evidence: neoCLR docs/validation/native-mapping-capacity-20261210/README.md.
+
+## Bounded shared native descriptor groups (2026-12-10)
+
+NeoCLR codegen now splits shared reflection identity groups into at most 512
+tokens before partitioning generated query methods. This fixes a group with
+thousands of identical shapes exceeding the method bound without a legal split.
+A 2,200-shape regression reproduces the error and passes after the fix; seven
+focused open-query tests preserve helper dispatch, identities and failure paths.
+Raven stable-main source, Runtime Contract settings and CLI/native metadata are
+unchanged. No new temporary representation or native replacement is introduced.
+This is ordinary reflection semantics, not an HTTP-specific backend rule. Individual
+result bodies retain checked bounds; additional helpers/result bodies are the cost.
+Evidence: neoCLR docs/validation/native-descriptor-groups-20261210/README.md.

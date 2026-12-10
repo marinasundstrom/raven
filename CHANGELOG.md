@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-10: Document neoCLR bounded shared descriptor groups and the independent
+  2,200-shape regression; seven reflection-query controls pass without changes to
+  Raven compiler source or Runtime Contract settings.
+
 - 2026-12-10: Document neoCLR native result-mapping graph capacity: 4,096 closed
   types with matching collector validation and focused boundary tests. Raven
   compiler source and Runtime Contract settings remain unchanged.
