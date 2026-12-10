@@ -4,6 +4,13 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-10: Document neoCLR main's integrated managed-reference-local metadata
+  dependency, including current extended CLI persistence/loading. Paired main and
+  bootstrap compiler consumers pass interpretation in both formats; main's
+  existing control also passes JIT. Bootstrap reference locals remain a JIT gap;
+  broader record emission and native bootstrap qualification remain open. No
+  Raven compiler source/default change or modification to the active port worktree.
+
 - 2026-12-02: Record scoped generic ancestry qualification in neoCLR: 319 metadata/generic/variance/inheritance tests pass and the fixture matches CLR behavior. Production consumers now reach a cycle/depth rejection; integration remains incomplete pending reconciliation. No Raven compiler source or default change.
 
 - 2026-12-02: Make main-to-port reconciliation a prerequisite for further porting, semantic fixes and general stabilization. Preserve the existing port worktree and validate paired-source parity before continuing.

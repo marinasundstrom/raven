@@ -23332,3 +23332,38 @@ also unresolved. Evidence: neoCLR
 
 Further integration fixes are deferred until Raven main and the compiler port
 worktree have been reconciled and validated, per the author's latest direction.
+
+
+## neoCLR managed-reference local dependency on main (2026-12-10)
+
+The metadata-local fix previously isolated in neoCLR `ed3bcf4c2` is now integrated
+on neoCLR main at `8b634d192`, including the newer ExtendedCli writer/reader and
+Rust decoder.
+Raven's compiler-port branch owns the captured implicit-Index lowering; this
+integration does not move that compiler feature to Raven main or change its
+ordinary .NET behavior. Native intent matches .NET: alias the original mutable
+receiver storage and evaluate the receiver/offset once. Existing explicit
+`AllowsManagedReferences` capability admission remains unchanged, with no new
+Runtime Contract configuration.
+
+Ordinary and extended CLI use standard BYREF local signatures. Native metadata
+already represents ByRef; no new native instruction, format version or permanent
+CLI-only restriction is introduced. neoCLR owns signature validation/persistence;
+Raven owns capture/lowering. Nested references, reference generic/array elements
+and reference returns retain the current bounded metadata API restrictions.
+Native backend evolution must preserve alias identity and initialization rules.
+
+Validation uses isolated C# compiler implementations from Raven main `9b3dabcfb`
+and bootstrap `9d8411269` plus its existing optional-parameter working changes,
+with the rebuilt neoCLR dependency. Main's ordinary struct-indexer consumer runs
+in native/extended formats in both interpreter and JIT. The bootstrap captured
+receiver consumer returns 42 in both formats in the interpreter; rebuilt JIT still
+rejects reference locals. The broader bootstrap source-core probe fails separately
+on RecordDeclaration lowering. These results do not qualify AOT, full production
+libraries, a rebuilt Raven-language compiler, or native self-hosting.
+
+See neoCLR's [integration evidence](https://github.com/marinasundstrom/neoCLR/blob/8b634d192/docs/validation/managed-reference-locals-20261210/README.md) for exact
+hashes, source inputs, commands and restrictions. The active bootstrap source tree
+and its running .NET build were left unchanged. That task uses frozen compiler
+inputs and does not consume this integration while its build runs. A dedicated
+neoCLR bootstrap worktree after integration remains a coordinated proposal.
