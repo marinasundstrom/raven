@@ -105,7 +105,11 @@ internal sealed partial class Lowerer
         Compilation compilation)
     {
         BoundExpression cloneExpression;
-        if (node.CopyConstructor is not null)
+        if (receiverAccess.Type!.IsValueType)
+        {
+            cloneExpression = receiverAccess;
+        }
+        else if (node.CopyConstructor is not null)
         {
             cloneExpression = new BoundObjectCreationExpression(
                 node.CopyConstructor,

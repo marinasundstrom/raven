@@ -1848,9 +1848,10 @@ internal class CodeGenerator
 
     internal MethodInfo GetMethodInfoOrMetadataProxy(MethodSymbol methodSymbol)
     {
-        if (_emitOptions?.TargetCoreLibraryIdentity is not null &&
+        if ((_emitOptions?.TargetCoreLibraryIdentity is not null || methodSymbol.MethodKind == MethodKind.InitOnly) &&
             TryGetMetadataMethod(methodSymbol, out var targetMetadataMethod))
         {
+            // Preserve init-only return modifiers when emitting imported setters.
             // MetadataLoadContext cannot construct methods with Reflection.Emit's source
             // generic parameters. Allocate a temporary token and rewrite its MethodSpec
             // using the caller's metadata context, preserving type and method parameters.

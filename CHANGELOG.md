@@ -6,6 +6,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 - 2026-12-10: Stop emitting result bookkeeping after abrupt block expressions. Preserve return/throw cleanup and valid persisted stack bounds for subsequent calls.
 
+- 2026-12-10: Use value-copy semantics for struct `with` expressions, including imported Raven and C# record structs. Preserve the original value, evaluate the receiver once, skip user copy constructors, and require writable instance members. Reference-type copy conventions remain separate. Preserve imported init-only setter signature modifiers so cross-assembly updates resolve at runtime.
+
 - 2026-12-10: Avoid the redundant final lexical type lookup when collecting overloads for an already identified method group. Preserve ordinary symbol lookup and all method-candidate ordering.
 
 - 2026-12-10: Fix cold semantic queries selecting a same-named type's constructor instead of a containing or inherited method. Preserve lazy source-declaration behavior while deferring lexical overload resolution to contextual binding.

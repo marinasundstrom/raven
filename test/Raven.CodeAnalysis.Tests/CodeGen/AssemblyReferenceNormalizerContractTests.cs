@@ -181,6 +181,63 @@ public sealed class AssemblyReferenceNormalizerContractTests
         Assert.Equal("System.Int32", call.ReturnType.FullName);
     }
 
+    [Fact]
+    public void ImportedInitSetterPreservesRequiredReturnModifier()
+    {
+        var owner = MetadataSymbolFixture.Named(typeof(InitSetterFixture).Assembly.GetName().Name!, "InitSetterFixture");
+        MetadataSymbolFixture.Set(owner.ContainingNamespace!, "get_ContainingModule", MetadataSymbolFixture.Make<ModuleSymbol>(SymbolKind.Module, "Fixture"));
+        MetadataSymbolFixture.Set(owner, "get_ContainingAssembly", MetadataSymbolFixture.Make<AssemblySymbol>(SymbolKind.Assembly, typeof(InitSetterFixture).Assembly.GetName().Name!));
+        MetadataSymbolFixture.Set(owner, "get_IsValueType", true);
+        var setter = new Raven.CodeAnalysis.Symbols.PEMethodSymbol(new InitSetterTypes(),
+            typeof(InitSetterFixture).GetProperty(nameof(InitSetterFixture.Number))!.SetMethod!, owner, [], addAsMember: false);
+        Assert.Equal(MethodKind.InitOnly, setter.MethodKind);
+
+        using var fixture = Create(false, out var module, out var holder);
+        var proxyType = new TypeDefinition("", "<RavenMetadataMethodReferences>", TypeAttributes.Public, module.TypeSystem.Object);
+        module.Types.Add(proxyType);
+        var placeholder = new MethodDefinition("slot", MethodAttributes.Public | MethodAttributes.Static, module.TypeSystem.Void);
+        placeholder.Body.Instructions.Add(Instruction.Create(OpCodes.Ret));
+        proxyType.Methods.Add(placeholder);
+        holder.Methods.Single().Body.Instructions.Insert(0, Instruction.Create(OpCodes.Call, placeholder));
+        using var input = new MemoryStream();
+        fixture.Write(input);
+        using var output = new MemoryStream();
+        AssemblyReferenceNormalizer.NormalizeCoreLibReference(input, output,
+            metadataMethodProxies: new Dictionary<string, MetadataMethodProxy>
+            {
+                ["slot"] = new(setter, ImmutableDictionary<RuntimeTypeParameterKey, GenericSlot>.Empty)
+            });
+        output.Position = 0;
+        using var result = AssemblyDefinition.ReadAssembly(output);
+        var reference = Assert.Single(result.MainModule.GetMemberReferences().OfType<MethodReference>(), method => method.Name == "set_Number");
+        var modifier = Assert.IsType<RequiredModifierType>(reference.ReturnType);
+        Assert.Equal("System.Runtime.CompilerServices.IsExternalInit", modifier.ModifierType.FullName);
+        Assert.Equal(MetadataType.Void, modifier.ElementType.MetadataType);
+        Assert.Equal(MetadataType.Int32, Assert.Single(reference.Parameters).ParameterType.MetadataType);
+    }
+
+    public readonly record struct InitSetterFixture(int Number);
+
+    private sealed class InitSetterTypes : Raven.CodeAnalysis.Metadata.ReflectionMethodTypeProvider
+    {
+        public bool UsesStructuralFunctions => false;
+        public TypeSymbol ErrorTypeSymbol => throw new InvalidOperationException();
+        public void RegisterMethodSymbol(System.Reflection.MethodBase method, MethodSymbol symbol) { }
+        public TypeParameterSymbol ResolveMethodTypeParameter(Type type, MethodSymbol method) => throw new InvalidOperationException();
+        public MethodSymbol? ResolveMethodSymbol(System.Reflection.MethodInfo method) => null;
+        public NamedTypeSymbol? GetTypeByMetadataName(string name) => null;
+        public TypeSymbol? ResolveType(System.Reflection.ParameterInfo parameter) => ResolveType(parameter.ParameterType);
+        public TypeSymbol? ResolveType(Type type) => GetSpecialType(type == typeof(void) ? SpecialType.System_Unit : SpecialType.System_Int32);
+        public TypeSymbol GetSpecialType(SpecialType specialType)
+        {
+            var type = MetadataSymbolFixture.Named("System.Runtime", specialType == SpecialType.System_Unit ? "System.Unit" : "System.Int32");
+            MetadataSymbolFixture.Set(type, "get_SpecialType", specialType);
+            MetadataSymbolFixture.Set(type, "get_IsNullable", false);
+            return type;
+        }
+        public TypeSymbol CreateStructuralFunctionType(ImmutableArray<TypeSymbol> parameters, ImmutableArray<RefKind> refKinds, TypeSymbol result) => throw new InvalidOperationException();
+    }
+
     private static AssemblyDefinition Create(bool privateCore, out ModuleDefinition module, out TypeDefinition holder)
     {
         var fixture = AssemblyDefinition.CreateAssembly(new AssemblyNameDefinition("NormalizerFixture", new Version(1, 0)), "NormalizerFixture", ModuleKind.Dll);

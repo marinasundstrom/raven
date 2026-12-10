@@ -281,8 +281,9 @@ internal static class AssemblyReferenceNormalizer
         MethodSymbol method,
         IReadOnlyDictionary<string, AssemblyNameReference>? targetReferences, ProxyContext? context = null)
     {
-        if (method is not PEMethodSymbol && method.OriginalDefinition is PEMethodSymbol definition)
+        if (method.OriginalDefinition is PEMethodSymbol definition)
         {
+            // Preserve metadata signature modifiers, including init-only setters.
             // A MemberRef on a constructed owner still uses the definition's !n
             // signature; substituting concrete arguments changes the member identity.
             var metadataDefinition = definition.GetMethodBase();
@@ -296,7 +297,7 @@ internal static class AssemblyReferenceNormalizer
                 imported.Parameters[index].ParameterType = NormalizeImportedSignature(module,
                     imported.Parameters[index].ParameterType, definition.Parameters[index].Type);
             imported.DeclaringType = CreateTypeReference(module, method.ContainingType!, targetReferences, context);
-            if (method.IsGenericMethod)
+            if (method is not PEMethodSymbol && method.IsGenericMethod)
             {
                 var constructed = new GenericInstanceMethod(imported);
                 foreach (var argument in method.TypeArguments)

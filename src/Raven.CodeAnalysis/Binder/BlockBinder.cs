@@ -18158,6 +18158,22 @@ partial class BlockBinder : Binder
             return ReturnWithError(BoundExpressionReason.UnsupportedOperation);
         }
 
+        // Value types use an ordinary value copy, including imported record structs.
+        // Their copy does not require or invoke a user-defined copy constructor.
+        if (namedReceiver.IsValueType)
+        {
+            return new BoundWithExpression(
+                receiver,
+                [.. assignments.Select(x => x.BoundNode)],
+                BoundWithStrategyKind.Clone,
+                method: null,
+                memberMethods: ImmutableArray<MethodSymbol>.Empty,
+                parameterMembers: ImmutableArray<Symbol>.Empty,
+                cloneMethod: null,
+                copyConstructor: null,
+                type: receiverType);
+        }
+
         if (!namedReceiver.IsValueType &&
             namedReceiver.GetMembers(Compilation.RuntimeRecordCloneMethodName).OfType<MethodSymbol>()
                 .FirstOrDefault(method => !method.IsStatic && method.Parameters.IsEmpty &&
@@ -18585,7 +18601,7 @@ partial class BlockBinder : Binder
         var memberName = assignment.Name.Identifier.ValueText;
         var members = GetNearestTypeMembers(receiverType, memberName);
 
-        var property = members.OfType<PropertySymbol>().FirstOrDefault();
+        var property = members.OfType<PropertySymbol>().FirstOrDefault(candidate => !receiverType.IsValueType || !candidate.IsStatic);
         if (property is not null)
         {
             if (!EnsureMemberAccessible(property, assignment.Name.GetLocation(), "property"))
@@ -18596,9 +18612,17 @@ partial class BlockBinder : Binder
             // even if it has no setter.
             var inWithInitializer = _withInitializerDepth > 0;
 
-            // Still require the member to be readable so we can treat it as a stable assignment target
+            // Reference-type conventions require a readable member; value copies only require a setter.
             // (and so convention methods can map parameter names back to members).
-            if (property.GetMethod is null)
+            if (property.GetMethod is null && !receiverType.IsValueType)
+            {
+                _diagnostics.ReportPropertyOrIndexerCannotBeAssignedIsReadOnly(property.Name, assignment.Name.GetLocation());
+                _ = BindExpression(assignment.Expression, allowReturn: false);
+                return false;
+            }
+
+            if (receiverType.IsValueType &&
+                (property.SetMethod is not { } setter || !IsSymbolAccessible(setter)))
             {
                 _diagnostics.ReportPropertyOrIndexerCannotBeAssignedIsReadOnly(property.Name, assignment.Name.GetLocation());
                 _ = BindExpression(assignment.Expression, allowReturn: false);
@@ -18621,7 +18645,7 @@ partial class BlockBinder : Binder
             return true;
         }
 
-        var field = members.OfType<FieldSymbol>().FirstOrDefault();
+        var field = members.OfType<FieldSymbol>().FirstOrDefault(candidate => !receiverType.IsValueType || !candidate.IsStatic);
         if (field is not null)
         {
             if (!EnsureMemberAccessible(field, assignment.Name.GetLocation(), "field"))
@@ -18629,7 +18653,7 @@ partial class BlockBinder : Binder
 
             var inWithInitializer = _withInitializerDepth > 0;
 
-            if (field.IsConst || (!inWithInitializer && field.IsReadOnly))
+            if (field.IsConst || ((!inWithInitializer || receiverType.IsValueType) && field.IsReadOnly))
             {
                 _diagnostics.ReportReadOnlyFieldCannotBeAssignedTo(assignment.Name.GetLocation());
                 _ = BindExpression(assignment.Expression, allowReturn: false);

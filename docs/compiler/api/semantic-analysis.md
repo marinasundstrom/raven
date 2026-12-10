@@ -52,6 +52,14 @@ information when generating IL or determining the program entry point.【F:src/R
 
 ## Symbol and type queries
 
+Struct `with` expressions bind to value copying independently of source or
+metadata record classification. No clone-method or copy-constructor symbol is
+required; the result retains the input struct type. Updates require accessible
+instance setters (including init-only setters) or writable instance fields.
+The shared lowerer copies the evaluated receiver before applying updates, rather
+than using reference-type copy conventions. This needs no new metadata marker. Imported CLI init-only setters retain their
+required return modifiers during emission, including metadata-proxy rewriting.
+
 A method on the containing type, including an inherited method, takes precedence
 over constructor shorthand for a same-named type. Cold `GetSymbolInfo` queries on
 the invocation or invoked name, and `GetTypeInfo` on the invocation, must agree

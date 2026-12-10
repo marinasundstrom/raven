@@ -24903,3 +24903,28 @@ hashes, source inputs, commands and restrictions. The active bootstrap source tr
 and its running .NET build were left unchanged. That task uses frozen compiler
 inputs and does not consume this integration while its build runs. A dedicated
 neoCLR bootstrap worktree after integration remains a coordinated proposal.
+
+
+## Shared struct value-copy semantics (2026-12-10)
+
+Struct `with` expressions now use an ordinary value copy in shared binding and
+lowering, including imported Raven/C# record structs. The receiver is evaluated
+once and updates apply to the copy; user copy constructors and reference-type
+copy conventions are not invoked. Writable instance-member checks are shared.
+The resulting bound locals and member assignments need no new CLI or native
+metadata encoding and no Metadata Reader/Writer API change.
+
+Validation here is .NET producer/consumer execution and neoCLR-configured
+host-reference semantic queries. It is not evidence that native record/value-type
+declaration emission, storage or field updates are complete. Those remain owned
+by native declaration admission, value storage and code generation; the existing
+native record declaration gap must not become a permanent language restriction.
+
+Imported CLI init-only setters also retain the `IsExternalInit` required return
+modifier. The C# and Raven CLI normalizers import the full metadata signature for
+both direct and constructed PE methods; the .NET emitter routes imported init
+setters through that normalization path. This preserves existing CLI identity,
+not a new native metadata format. Native metadata must represent initialization
+restrictions according to its own method/property contracts; this correction
+does not add a CLI modifier requirement to native neoCLR images. No Reader/Writer
+API or native image schema changes are made by this slice.

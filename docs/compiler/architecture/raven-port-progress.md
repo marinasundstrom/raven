@@ -16,6 +16,34 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Imported struct copying and metadata signatures (2026-12-10)
+
+The Reflection.Emit adapter translation exposed a cross-assembly `with` gap.
+Nominal structs now use value copying independently of source-record identity,
+without invoking copy constructors. Writable instance-member checks reject
+readonly fields, inaccessible/getter-only setters and static members. The shared
+binder/lowerer remain unported C# owners; their eventual ports must carry this fix.
+
+Imported init-only setter calls additionally lost `IsExternalInit` return modifiers.
+The .NET emitter routes these setters through metadata normalization; both C# and
+Raven normalizers preserve imported signatures for direct and constructed PE
+methods. Reader/Writer APIs and native image layouts remain unchanged. The native
+CLI bridge document records the encoding and distinguishes native initialization
+contracts from CLI modifiers. neoCLR host-reference semantics pass without a
+claim of native record emission or execution.
+
+Validation: initial runtime regressions failed in all three init-setter cases;
+79 combined focused/adjacent checks now pass, including six Raven/C# producer and
+Raven-consumer struct cases, rejected members and neoCLR-configured semantics.
+Both core frameworks build; all 4,623 C# parity cases and nine translated Raven
+normalizer contracts pass. The latter exposed the independently committed abrupt
+block fix and now pass affected-method IL verification. Evidence:
+`artifacts/compiler-port/record-value-copy-20261210`. Complete Raven integration
+remains pending; no RavenDoc generation was run.
+
+Follow-up: audit missing-WithX diagnostics before successful reference-type clone
+fallbacks separately; that possible issue is not claimed fixed by struct copying.
+
 ## Abrupt block emission stabilization (2026-12-10)
 
 The metadata-normalizer parity run exercised a translated method whose persisted

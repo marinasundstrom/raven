@@ -183,7 +183,15 @@ Assignments must target writable instance fields or properties. An `init`
 accessor is allowed because a `with` body is an initialization context. Required
 members may likewise be assigned there.
 
-For records, Raven clones the record and applies the assignments. Synthesized
+For structs, including record structs imported from Raven or C#, Raven makes an
+ordinary value copy and applies the assignments to that copy. The receiver is
+evaluated once; the original value is unchanged. An empty `with { }` also returns
+a value copy. This does not call a copy constructor, `Clone`, or a custom `WithX`
+method. Updates require writable instance members: `init` setters are permitted,
+but readonly fields, getter-only properties, inaccessible setters and static
+members are not valid targets. Reference-valued fields are copied shallowly.
+
+For record classes, Raven clones the record and applies the assignments. Synthesized
 record copying follows the record's positional value shape, including inherited
 and non-public positional properties. A record-class copy preserves the receiver's runtime
 type even when the expression uses a base-record type; updates apply to a new
@@ -195,7 +203,7 @@ including base-typed references and generic records.
 
 ### Copy conventions for other types
 
-Non-record types can opt into `with` through several conventions. Raven uses the
+Non-record reference types can opt into `with` through several conventions. Raven uses the
 first applicable strategy:
 
 1. Call an instance `Update(...)` method whose parameter names correspond to

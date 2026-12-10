@@ -1,5 +1,21 @@
 # Syntactic and semantic stabilization
 
+## Imported struct copying and init-only setter identity (2026-12-10)
+
+The Reflection.Emit adapter port exposed `with` on a record struct imported from
+another assembly. Binding incorrectly required source-record classification or a
+copy convention. Nominal structs now copy their evaluated value and apply writable
+instance-member updates without invoking user copy constructors. Reference-type
+conventions remain separate. The shared binder/lowerer still reside in C#.
+
+Producer/consumer tests then exposed missing `IsExternalInit` return modifiers in
+imported setter calls. Route imported init setters through metadata normalization
+and preserve full reflected signatures for direct as well as constructed PE
+methods in both normalizer implementations. Metadata shape tests cover the modifier
+and CLI primitive signature elements; runtime tests verify the actual member binds.
+No syntax change, native image schema change or Reader/Writer API change is needed.
+Native record emission remains an independently documented gap.
+
 ## Cold lexical invocation queries (2026-12-10)
 
 Cold semantic queries could return a global type's constructor for `Consume(42)`
