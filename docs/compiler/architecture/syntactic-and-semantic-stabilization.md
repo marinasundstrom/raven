@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Interface coalescing CLI stack joins (2026-12-10)
+
+Multiple common operand interfaces can make the CLI verifier choose a stack-merge
+type different from the expression's bound interface type. Preserve the latter
+through a typed result local in .NET emission. Source and imported interface cases
+now execute and verify while preserving single evaluation and lazy/throwing
+fallbacks. See [emission details](interface-coalescing-emission.md). Shared language
+semantics, target metadata contracts and native image encodings are unchanged.
+
 ## Imported struct copying and init-only setter identity (2026-12-10)
 
 The Reflection.Emit adapter port exposed `with` on a record struct imported from

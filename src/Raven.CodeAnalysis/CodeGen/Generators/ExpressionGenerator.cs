@@ -9487,6 +9487,25 @@ internal partial class ExpressionGenerator : Generator
             return;
         }
 
+        // An interface result needs a typed join: distinct operand interfaces may
+        // share several bases, so the verifier's stack merge can choose another one.
+        var resultClrType = ResolveClrType(node.Type);
+        if (resultClrType.IsInterface)
+        {
+            var result = ILGenerator.DeclareLocal(resultClrType);
+            var end = ILGenerator.DefineLabel();
+            EmitExpression(node.Left);
+            ILGenerator.Emit(OpCodes.Stloc, result);
+            ILGenerator.Emit(OpCodes.Ldloc, result);
+            ILGenerator.Emit(OpCodes.Brtrue, end);
+            EmitExpression(node.Right);
+            if (!BoundNodeFacts.IsAbruptExpression(node.Right))
+                ILGenerator.Emit(OpCodes.Stloc, result);
+            ILGenerator.MarkLabel(end);
+            ILGenerator.Emit(OpCodes.Ldloc, result);
+            return;
+        }
+
         // Reference-type path (including nullable references):
         // stack: left
         EmitExpression(node.Left);

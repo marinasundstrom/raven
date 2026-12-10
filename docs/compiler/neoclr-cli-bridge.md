@@ -24928,3 +24928,21 @@ not a new native metadata format. Native metadata must represent initialization
 restrictions according to its own method/property contracts; this correction
 does not add a CLI modifier requirement to native neoCLR images. No Reader/Writer
 API or native image schema changes are made by this slice.
+
+
+## Interface coalescing result identity in .NET emission (2026-12-10)
+
+Shared binding continues to select the result interface for `??`; selection and
+short-circuit rules do not change. The Reflection.Emit expression emitter now uses
+a typed local for interface result joins, preventing the CLI verifier from choosing
+a different shared operand interface. This is a physical CLI emission correction,
+with no new Metadata Reader/Writer API, native image encoding or language marker.
+
+The neoCLR portable path owns its separate null-test/branch lowering in
+`LinearMethodBody`. It preserves single evaluation and lazy fallback; native type
+merging and admission remain native backend responsibilities. Host-reference
+neoCLR semantic tests cover result inference, not native execution or verifier
+behavior. The modern .NET fixture and translated Reflection.Emit adapter establish
+only the .NET correction. Any future CLI encoding of native interface joins must
+preserve the bound result contract rather than treating a CLI merge artifact as a
+native language restriction.

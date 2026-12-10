@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-10: Preserve the declared interface result type when emitting reference null-coalescing expressions, keeping single evaluation, lazy fallback and verifiable CLI stack joins.
+
 - 2026-12-10: Stop emitting result bookkeeping after abrupt block expressions. Preserve return/throw cleanup and valid persisted stack bounds for subsequent calls.
 
 - 2026-12-10: Use value-copy semantics for struct `with` expressions, including imported Raven and C# record structs. Preserve the original value, evaluate the receiver once, skip user copy constructors, and require writable instance members. Reference-type copy conventions remain separate. Preserve imported init-only setter signature modifiers so cross-assembly updates resolve at runtime.

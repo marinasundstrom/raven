@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Interface coalescing emission (2026-12-10)
+
+The translated callable adapter exposed a CLI stack join selecting a different
+shared interface from the bound result. The .NET emitter now stores each selected
+operand into a local of the declared interface type before loading the result.
+Single evaluation, lazy fallback and terminal fallback behavior remain intact.
+No heap allocation, shared binding rule or metadata Reader/Writer API changes.
+The emitter is an unported C# owner; native lowering remains independently owned.
+
+Validation: 21 baseline coalescing checks pass; both reduced interface cases fail
+IL verification before the fix. All 53 focused/adjacent checks now pass, including
+source-interface runtime/verification and neoCLR host-reference inference. The
+imported-interface adapter component passes full IL verification and three runtime
+contracts. C# parity passes 4,626 cases with the pending adapter tests linked.
+Core builds pass net10.0/net11.0. See [emission details](interface-coalescing-emission.md)
+and `artifacts/compiler-port/interface-coalesce-20261210`. Complete Raven integration
+and native execution are not claimed.
+
 ## Imported struct copying and metadata signatures (2026-12-10)
 
 The Reflection.Emit adapter translation exposed a cross-assembly `with` gap.
