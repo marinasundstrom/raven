@@ -1,7 +1,8 @@
 # Match exhaustiveness
 
-A `match` is exhaustive when its arms cover every possible value of the input.
-The compiler uses exhaustiveness to find missing cases and unreachable arms.
+A `match` is exhaustive when its arms cover the alternatives required by the
+language. Missing-case analysis uses declared enum members and union cases;
+proving that an arm is unreachable additionally requires runtime coverage.
 
 ```raven
 union Status {
@@ -19,8 +20,9 @@ func describe(status: Status) -> string {
 }
 ```
 
-Because all three cases are covered, a final `_` arm would be redundant and is
-reported as unreachable.
+All three declared cases are covered. A final `_` arm is reported as unreachable
+only when the preceding arms also cover every runtime state of the input; see
+the struct-union and enum qualifications below.
 
 Only `match` performs exhaustiveness analysis. An `is` pattern or
 deconstruction checks or extracts one shape and does not need to cover every
@@ -31,7 +33,7 @@ alternative.
 Raven can prove completeness without `_` for value spaces it knows are closed:
 
 * discriminated unions
-* enums
+* declared enum members
 * `bool`
 * `unit`
 * nullable types whose non-null domain is closed
@@ -45,6 +47,19 @@ An open-ended type such as `object` or an extensible base class normally needs
 
 Every declared union case or enum member must be covered by an unguarded arm, or
 by a broader unguarded pattern.
+
+Enums can also hold unnamed values of their underlying integral type, for example
+values received through a cast or a platform API. Covering all declared members
+satisfies missing-case analysis, but does not make a defensive `_` arm unreachable.
+This distinction also applies to nullable enums and enum elements or payloads
+inside tuples and unions.
+
+`RAV2103` requires coverage by **preceding** unguarded arms. For a direct enum
+input, this proof uses the underlying integral domain, including unnamed values;
+complementary patterns such as `.Red` and `not .Red` can cover that domain.
+For nested enum domains, runtime coverage is conservative like other integral
+payloads: enumerating declared fields alone cannot establish total coverage.
+The diagnostic does not use later arms to justify removing an earlier fallback.
 
 Union payloads are part of the coverage calculation. Several arms can
 collectively cover one case when its payload is itself finite:

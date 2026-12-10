@@ -16,7 +16,7 @@ internal partial class MatchExhaustivenessEvaluator {
         let finitePatterns = arms.Where(arm => BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard))
             .Where(arm => !options.IgnoreCatchAllPatterns || !IsCatchAllPattern(scrutineeType, arm.Pattern)).Select(arm => arm.Pattern)
         if NestedUnionPatternCoverage.TryAreFiniteValuesCovered(scrutineeType, finitePatterns,
-            (type, pattern) => IsTotalPattern(type, pattern), out let finiteValuesCovered) && finiteValuesCovered {
+            (type, pattern) => IsTotalPattern(type, pattern), out let finiteValuesCovered, _includeUnnamedEnumValues) && finiteValuesCovered {
             return ImmutableArray<string>.Empty
         }
         let remaining = HashSet<UnionCaseTypeSymbol>(unionSymbol.DeclaredCaseTypes, SymbolReferenceComparer<UnionCaseTypeSymbol>.Instance)
@@ -30,7 +30,7 @@ internal partial class MatchExhaustivenessEvaluator {
             }
             RemoveCoveredCases(remaining, arm.Pattern, unionSymbol)
             NestedUnionPatternCoverage.AccumulateAndRemoveCoveredCase(remaining, arm.Pattern, unionSymbol, casePatterns,
-                (type, pattern) => IsTotalPattern(type, pattern))
+                (type, pattern) => IsTotalPattern(type, pattern), _includeUnnamedEnumValues)
             if remaining.Count == 0 {
                 break
             }
@@ -232,6 +232,15 @@ internal partial class MatchExhaustivenessEvaluator {
 
     private func GetMissingEnumCases(scrutineeType: TypeSymbol, arms: ImmutableArray<BoundMatchArm>, enumType: NamedTypeSymbol,
         options: MatchExhaustivenessOptions) -> ImmutableArray<string> {
+        // Declared-member exhaustiveness does not prove runtime reachability.
+        if _includeUnnamedEnumValues {
+            if let underlyingType: TypeSymbol = enumType.EnumUnderlyingType {
+                if NumericInterval.TryGetDomain(underlyingType.SpecialType, out let domain) {
+                    return GetMissingNumericRangeCases(scrutineeType, arms, domain, options)
+                }
+            }
+            return ImmutableArray.Create("_")
+        }
         let remaining = HashSet<FieldSymbol>(GetEnumMembers(enumType), SymbolReferenceComparer<FieldSymbol>.Instance)
         if remaining.Count == 0 {
             return ImmutableArray<string>.Empty

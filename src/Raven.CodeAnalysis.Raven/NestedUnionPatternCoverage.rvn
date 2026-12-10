@@ -7,8 +7,8 @@ import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
 
 internal static partial class NestedUnionPatternCoverage {
-    static func TryAreFiniteValuesCovered(type: TypeSymbol, patterns: IEnumerable<BoundPattern>, isTotalPattern: Func<TypeSymbol, BoundPattern, bool>, out areCovered: bool) -> bool {
-        if !TryEnumerateFiniteValues(type, depth: 0, out let values) {
+    static func TryAreFiniteValuesCovered(type: TypeSymbol, patterns: IEnumerable<BoundPattern>, isTotalPattern: Func<TypeSymbol, BoundPattern, bool>, out areCovered: bool, includeUnnamedEnumValues: bool = false) -> bool {
+        if !TryEnumerateFiniteValues(type, depth: 0, out let values, includeUnnamedEnumValues) {
             areCovered = false
             return false
         }
@@ -18,7 +18,7 @@ internal static partial class NestedUnionPatternCoverage {
     }
 
     static func AccumulateAndRemoveCoveredCase(remaining: HashSet<UnionCaseTypeSymbol>, pattern: BoundPattern, unionSymbol: UnionSymbol,
-        patternsByCase: Dictionary<UnionCaseTypeSymbol, List<BoundCasePattern>>, isTotalPattern: Func<TypeSymbol, BoundPattern, bool>) -> unit {
+        patternsByCase: Dictionary<UnionCaseTypeSymbol, List<BoundCasePattern>>, isTotalPattern: Func<TypeSymbol, BoundPattern, bool>, includeUnnamedEnumValues: bool = false) -> unit {
         for casePattern in EnumerateCasePatterns(pattern) {
             let matchedCase: UnionCaseTypeSymbol = unionSymbol.DeclaredCaseTypes.FirstOrDefault(candidate => AreSameCase(candidate, casePattern.CaseSymbol)) else {
                 continue
@@ -31,13 +31,13 @@ internal static partial class NestedUnionPatternCoverage {
                 patternsByCase.Add(entry.Key, entry.Value)
             }
             entry.Value.Add(casePattern)
-            if CaseArgumentsAreCollectivelyCovered(matchedCase, entry.Value, isTotalPattern) {
+            if CaseArgumentsAreCollectivelyCovered(matchedCase, entry.Value, isTotalPattern, includeUnnamedEnumValues) {
                 remaining.RemoveWhere(candidate => AreSameCase(candidate, matchedCase))
             }
         }
     }
 
-    private static func CaseArgumentsAreCollectivelyCovered(caseSymbol: UnionCaseTypeSymbol, patterns: IReadOnlyList<BoundCasePattern>, isTotalPattern: Func<TypeSymbol, BoundPattern, bool>) -> bool {
+    private static func CaseArgumentsAreCollectivelyCovered(caseSymbol: UnionCaseTypeSymbol, patterns: IReadOnlyList<BoundCasePattern>, isTotalPattern: Func<TypeSymbol, BoundPattern, bool>, includeUnnamedEnumValues: bool) -> bool {
         let parameters = caseSymbol.ConstructorParameters
         if parameters.Length == 0 {
             return true
@@ -45,7 +45,7 @@ internal static partial class NestedUnionPatternCoverage {
         if patterns.Any(pattern => ArgumentsAreTotal(parameters, pattern.Arguments, isTotalPattern)) {
             return true
         }
-        if FiniteArgumentCombinationsAreCovered(parameters, patterns, isTotalPattern) {
+        if FiniteArgumentCombinationsAreCovered(parameters, patterns, isTotalPattern, includeUnnamedEnumValues) {
             return true
         }
         // Multiple non-finite payloads remain conservative.
@@ -54,14 +54,14 @@ internal static partial class NestedUnionPatternCoverage {
         }
         let arguments = patterns.Where(pattern => pattern.Arguments.Length == 1)
             .SelectMany(pattern => ExpandOrPatterns(pattern.Arguments[0])).ToImmutableArray()
-        return PatternsCoverType(parameters[0].Type, arguments, isTotalPattern)
+        return PatternsCoverType(parameters[0].Type, arguments, isTotalPattern, includeUnnamedEnumValues)
     }
 
-    private static func FiniteArgumentCombinationsAreCovered(parameters: ImmutableArray<ParameterSymbol>, patterns: IReadOnlyList<BoundCasePattern>, isTotalPattern: Func<TypeSymbol, BoundPattern, bool>) -> bool {
+    private static func FiniteArgumentCombinationsAreCovered(parameters: ImmutableArray<ParameterSymbol>, patterns: IReadOnlyList<BoundCasePattern>, isTotalPattern: Func<TypeSymbol, BoundPattern, bool>, includeUnnamedEnumValues: bool) -> bool {
         let domains = ImmutableArray<FiniteValue>[](parameters.Length)
         var combinationCount = 1
         for i in 0..parameters.Length {
-            if !TryEnumerateFiniteValues(parameters[i].Type, depth: 0, out domains[i]) {
+            if !TryEnumerateFiniteValues(parameters[i].Type, depth: 0, out domains[i], includeUnnamedEnumValues) {
                 return false
             }
             if domains[i].Length == 0 || combinationCount > 256 / domains[i].Length {
@@ -96,11 +96,11 @@ internal static partial class NestedUnionPatternCoverage {
         return true
     }
 
-    private static func PatternsCoverType(type: TypeSymbol, patterns: ImmutableArray<BoundPattern>, isTotalPattern: Func<TypeSymbol, BoundPattern, bool>) -> bool {
+    private static func PatternsCoverType(type: TypeSymbol, patterns: ImmutableArray<BoundPattern>, isTotalPattern: Func<TypeSymbol, BoundPattern, bool>, includeUnnamedEnumValues: bool) -> bool {
         if patterns.Any(pattern => isTotalPattern(type, pattern)) {
             return true
         }
-        if TryEnumerateFiniteValues(type, depth: 0, out let values) {
+        if TryEnumerateFiniteValues(type, depth: 0, out let values, includeUnnamedEnumValues) {
             return values.All(value => patterns.Any(pattern => PatternCoversFiniteValue(type, pattern, value, isTotalPattern)))
         }
         if UnwrapAlias(type).SpecialType == SpecialType.System_Boolean {
@@ -124,7 +124,7 @@ internal static partial class NestedUnionPatternCoverage {
         for nestedCase in unionSymbol.DeclaredCaseTypes {
             let matchingPatterns = patterns.OfType<BoundCasePattern>()
                 .Where(pattern => AreSameUnion(pattern.CaseSymbol.Union, unionSymbol) && AreSameCase(pattern.CaseSymbol, nestedCase)).ToArray()
-            if matchingPatterns.Length == 0 || !CaseArgumentsAreCollectivelyCovered(nestedCase, matchingPatterns, isTotalPattern) {
+            if matchingPatterns.Length == 0 || !CaseArgumentsAreCollectivelyCovered(nestedCase, matchingPatterns, isTotalPattern, includeUnnamedEnumValues) {
                 return false
             }
         }

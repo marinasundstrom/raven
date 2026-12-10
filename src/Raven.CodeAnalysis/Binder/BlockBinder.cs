@@ -6139,11 +6139,21 @@ partial class BlockBinder : Binder
         if (!result.HasCatchAll)
             return;
 
-        var withoutCatchAll = evaluator.Evaluate(
+        var catchAllIndex = GetCatchAllArmIndex(scrutineeType, arms);
+        if (catchAllIndex < 0)
+            return;
+
+        // Only preceding arms can make this arm unreachable. Unlike named-case
+        // completeness, this proof must include unnamed enum values.
+        var reachabilityEvaluator = new MatchExhaustivenessEvaluator(
+            Compilation,
+            node => TryGetCachedBoundNode(node),
+            includeUnnamedEnumValues: true);
+        var withoutCatchAll = reachabilityEvaluator.Evaluate(
             matchSyntax,
             scrutinee,
-            arms,
-            new MatchExhaustivenessOptions(ignoreCatchAllPatterns: true));
+            arms.Take(catchAllIndex).ToImmutableArray(),
+            new MatchExhaustivenessOptions(ignoreCatchAllPatterns: false));
 
         if (!withoutCatchAll.IsExhaustive)
             return;
@@ -6155,9 +6165,7 @@ partial class BlockBinder : Binder
             return;
         }
 
-        var catchAllIndex = GetCatchAllArmIndex(scrutineeType, arms);
-        if (catchAllIndex >= 0)
-            ReportRedundantCatchAll(armSyntaxes, catchAllIndex);
+        ReportRedundantCatchAll(armSyntaxes, catchAllIndex);
     }
 
     private void ReportPartialMatchCoverageDiagnostics(

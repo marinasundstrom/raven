@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-10: Preserve defensive match fallbacks for unnamed enum values, including nullable and nested enum domains. Redundant-fallback diagnostics now consider runtime coverage by preceding arms, while declared-member exhaustiveness remains unchanged. Apply the coverage distinction in both C# and Raven implementations.
+
 - 2026-12-10: Port framework identity/version records to Raven with shared C# contracts. Fix compact .NET Framework monikers, whole-input parsing, unversioned platform suffixes, legacy netcoreapp formatting, revision preservation and recursive fallback formatting in both implementations.
 
 - 2026-12-10: Resolve method calls through a simple receiver sharing its type name using both static and instance candidates. Evaluate a value receiver only when an instance overload is selected, preserving nullable, accessibility and static-context diagnostics.

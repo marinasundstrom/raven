@@ -1,5 +1,22 @@
 # Syntactic and semantic stabilization
 
+## Enum completeness and runtime reachability (2026-12-10)
+
+Covering declared enum members satisfies Raven's missing-case rules, but unnamed
+underlying values still exist at runtime. Separate that completeness query from
+the binder's RAV2103 reachability proof in both C# and Raven. Direct enum proofs
+use numeric intervals; nullable coverage propagates that distinction, and nested
+finite-domain proofs do not enumerate named fields as all possible enum values.
+Reachability uses only preceding arms. The public semantic query remains a
+language-completeness API, not permission to remove defensive fallbacks.
+
+Shared regressions cover enum/nullable/tuple/union shapes, complementary patterns,
+guards and arm order; .NET runtime coverage executes an unnamed value. neoCLR
+host-reference semantic tests confirm the shared path. This change consumes the
+existing enum-underlying-type symbol contract without changing native metadata
+image readers, writers or CLI bridge encodings. Native execution is not claimed.
+Validation and integration limits are recorded in the port progress log.
+
 ## Framework moniker parsing and formatting (2026-12-10)
 
 The direct framework-record port uncovered existing C# utility bugs. Both sources
@@ -9,8 +26,8 @@ and format unknown framework identities without recursive ToString fallback.
 Record representation and equality remain unchanged. The shared C# tests also run
 against the emitted Raven records. These are framework-identity API fixes, not
 changes to language grammar, neoCLR metadata-image APIs or runtime availability.
-Undefined-enum tests retain the fallback despite the separate RAV2103 diagnostic
-gap; warning precision must not remove behavior needed at .NET boundaries.
+Undefined-enum tests retain the fallback; the separate reachability fix above
+removes the false warning without removing behavior needed at .NET boundaries.
 
 ## Same-name value/type method invocations (2026-12-10)
 

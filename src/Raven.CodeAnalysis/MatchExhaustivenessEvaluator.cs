@@ -14,11 +14,13 @@ internal sealed class MatchExhaustivenessEvaluator
 {
     private readonly MatchExhaustivenessServices _services;
     private readonly Func<SyntaxNode, BoundNode?> _getBoundNode;
+    private readonly bool _includeUnnamedEnumValues;
 
-    public MatchExhaustivenessEvaluator(MatchExhaustivenessServices services, Func<SyntaxNode, BoundNode?> getBoundNode)
+    public MatchExhaustivenessEvaluator(MatchExhaustivenessServices services, Func<SyntaxNode, BoundNode?> getBoundNode, bool includeUnnamedEnumValues = false)
     {
         _services = services;
         _getBoundNode = getBoundNode;
+        _includeUnnamedEnumValues = includeUnnamedEnumValues;
     }
 
     public MatchExhaustivenessInfo Evaluate(
@@ -311,7 +313,8 @@ internal sealed class MatchExhaustivenessEvaluator
                 scrutineeType,
                 patterns,
                 (type, pattern) => IsTotalPattern(type, pattern),
-                out var areCovered))
+                out var areCovered,
+                _includeUnnamedEnumValues))
         {
             missingCases = default;
             return false;
@@ -340,7 +343,8 @@ internal sealed class MatchExhaustivenessEvaluator
                 scrutineeType,
                 finitePatterns,
                 (type, pattern) => IsTotalPattern(type, pattern),
-                out var finiteValuesCovered) &&
+                out var finiteValuesCovered,
+                _includeUnnamedEnumValues) &&
             finiteValuesCovered)
         {
             return ImmutableArray<string>.Empty;
@@ -362,7 +366,8 @@ internal sealed class MatchExhaustivenessEvaluator
                 arm.Pattern,
                 union,
                 casePatterns,
-                (type, pattern) => IsTotalPattern(type, pattern));
+                (type, pattern) => IsTotalPattern(type, pattern),
+                _includeUnnamedEnumValues);
             if (remaining.Count == 0)
                 break;
         }
@@ -649,6 +654,16 @@ internal sealed class MatchExhaustivenessEvaluator
         NamedTypeSymbol enumType,
         MatchExhaustivenessOptions options)
     {
+        // Declared-member exhaustiveness is not a proof of runtime reachability:
+        // enums can also carry unnamed values of their underlying integral type.
+        if (_includeUnnamedEnumValues)
+        {
+            return enumType.EnumUnderlyingType is { } underlyingType &&
+                NumericInterval.TryGetDomain(underlyingType.SpecialType, out var domain)
+                ? GetMissingNumericRangeCases(scrutineeType, arms, domain, options)
+                : ImmutableArray.Create("_");
+        }
+
         var remaining = new HashSet<FieldSymbol>(GetEnumMembers(enumType), SymbolReferenceComparer<FieldSymbol>.Instance);
 
         if (remaining.Count == 0)

@@ -16,6 +16,38 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Enum fallback reachability stabilization (2026-12-10)
+
+The framework-moniker port exposed RAV2103 incorrectly treating declared enum
+members as the complete runtime domain. Preserve declared-member exhaustiveness
+for missing-case queries, but use underlying integral coverage for direct enum
+reachability. Propagate the runtime-domain distinction through nullable inputs
+and nested union/tuple coverage in both C# and Raven. Nested enum domains remain
+conservative like other integral payloads. Only arms before a fallback can make
+it unreachable; later arms retain their own unreachable-arm errors.
+
+The shared C# binder selects the runtime coverage mode; it is not yet ported.
+The paired evaluator and nested coverage helper are ported and validated against
+shared C# tests. No syntax, target default, metadata image encoding or reader/writer
+API changes are needed. Both target configurations use the shared semantic fix;
+unknown underlying enum domains cannot justify a redundant-fallback warning.
+
+Validation: the pre-change pattern suite passes 377 tests; six of eight new
+semantic cases expose the defect. After the fix, 400 focused/adjacent checks,
+181 remaining pattern checks, 4,622 C# parity cases and all 33 contracts against
+the emitted Raven component pass. The C# library builds for net10.0 and net11.0.
+A separate .NET 11 runtime test proves both named values and an unnamed value
+reach their correct arms. The real Raven framework-moniker sources emit without
+RAV2103. Two neoCLR-configured semantic cases use host references; no native
+metadata persistence or neoCLR execution is claimed.
+
+Evidence and hashes: `artifacts/compiler-port/enum-fallback-20261210`. The component
+harness uses an isolated collaborator assembly with a test-only friend attribute;
+it does not modify the complete Raven production assembly. The last full Raven
+integration remains the optional-parameter batch; these evaluator changes join
+the parser and framework types in the next full integration batch. No RavenDoc
+site generation was run.
+
 ## Framework moniker and version records (2026-12-10)
 
 Ported FrameworkId, TargetFrameworkMoniker and TargetFrameworkVersion with explicit
@@ -43,10 +75,9 @@ in the native metadata adapter; framework reference resolution remains separate
 from target-owned metadata loading/emission. The compiler target guide records
 that boundary. .NET remains the default. No RavenDoc generation was performed.
 
-Raven still issues RAV2103 for the catch-all after all named enum members, although
-the runtime contracts prove it handles undefined numeric values. Keep those arms;
-diagnostic precision needs a separate stabilization fix. Evidence, compiler and
-component hashes: `artifacts/compiler-port/framework-moniker-production-20261210`.
+The runtime contracts exposed a false RAV2103 warning for defensive enum fallbacks.
+The separate enum-reachability slice above fixes it while preserving those arms.
+Evidence, compiler and component hashes: `artifacts/compiler-port/framework-moniker-production-20261210`.
 Formatting and diff checks pass.
 
 ## Same-name method invocation stabilization (2026-12-10)

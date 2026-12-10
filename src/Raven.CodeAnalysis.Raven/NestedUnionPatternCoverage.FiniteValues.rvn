@@ -7,7 +7,7 @@ import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
 
 internal static partial class NestedUnionPatternCoverage {
-    private static func TryEnumerateFiniteValues(type: TypeSymbol, depth: int, out values: ImmutableArray<FiniteValue>) -> bool {
+    private static func TryEnumerateFiniteValues(type: TypeSymbol, depth: int, out values: ImmutableArray<FiniteValue>, includeUnnamedEnumValues: bool) -> bool {
         if depth > 16 {
             values = default
             return false
@@ -19,6 +19,12 @@ internal static partial class NestedUnionPatternCoverage {
         }
         if let enumType: NamedTypeSymbol = resolved {
             if enumType.TypeKind == TypeKind.Enum {
+                // Named fields do not enumerate the runtime domain. Treat enum
+                // payloads like other integral payloads in reachability proofs.
+                if includeUnnamedEnumValues {
+                    values = default
+                    return false
+                }
                 values = enumType.GetMembers().OfType<FieldSymbol>()
                     .Where(enumField => enumField.IsConst && SymbolEqualityComparer.Default.Equals(UnwrapAlias(enumField.Type), enumType))
                     .Select<FieldSymbol, FiniteValue>(enumField => EnumFiniteValue(enumField)).ToImmutableArray()
@@ -30,7 +36,7 @@ internal static partial class NestedUnionPatternCoverage {
             let domains = ImmutableArray<FiniteValue>[](tupleElementTypes.Length)
             var combinationCount = 1
             for i in 0..tupleElementTypes.Length {
-                if !TryEnumerateFiniteValues(tupleElementTypes[i], depth + 1, out domains[i]) ||
+                if !TryEnumerateFiniteValues(tupleElementTypes[i], depth + 1, out domains[i], includeUnnamedEnumValues) ||
                     domains[i].Length == 0 || combinationCount > 256 / domains[i].Length {
                     values = default
                     return false
@@ -72,7 +78,7 @@ internal static partial class NestedUnionPatternCoverage {
             let domains = ImmutableArray<FiniteValue>[](parameters.Length)
             var caseCombinationCount = 1
             for i in 0..parameters.Length {
-                if !TryEnumerateFiniteValues(parameters[i].Type, depth + 1, out domains[i]) {
+                if !TryEnumerateFiniteValues(parameters[i].Type, depth + 1, out domains[i], includeUnnamedEnumValues) {
                     values = default
                     return false
                 }

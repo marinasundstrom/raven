@@ -146,6 +146,66 @@ public sealed class MatchExhaustivenessContractTests
         Assert.True(Evaluate(type, new BoundOrPattern(redPattern, new BoundNotPattern(redPattern))).IsExhaustive);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void RuntimeEnumCoverageIncludesUnnamedValues(bool nullable, bool complement)
+    {
+        var type = Named("Color", TypeKind.Enum);
+        Set(type, "get_EnumUnderlyingType", Plain(SpecialType.System_Int32));
+        var red = Make<FieldSymbol>(SymbolKind.Field, "Red");
+        Set(red, "get_Type", type);
+        Set(red, "get_IsConst", true);
+        Set(red, "GetConstantValue", 0);
+        Set(type, "GetMembers", ImmutableArray.Create<Symbol>(red));
+        var redPattern = new BoundConstantPattern(new BoundFieldAccess(red));
+        var patterns = new List<BoundPattern> { redPattern };
+        if (complement)
+            patterns.Add(new BoundNotPattern(redPattern));
+        TypeSymbol inputType = type;
+        if (nullable)
+        {
+            inputType = Annotated(type);
+            Set(inputType, "get_IsNullable", true);
+            Set(inputType, "get_UnderlyingSymbol", type);
+            patterns.Add(new BoundConstantPattern(new BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, _services.NullTypeSymbol)));
+        }
+
+        Assert.True(Evaluate(inputType, patterns.ToArray()).IsExhaustive);
+        var evaluator = new MatchExhaustivenessEvaluator(_services, _ => null, includeUnnamedEnumValues: true);
+        var info = evaluator.Evaluate(SyntaxFactory.IdentifierName("x"), Literal(inputType, 0),
+            patterns.Select(pattern => new BoundMatchArm(pattern, null, Literal(type, 0))).ToImmutableArray(), default);
+        Assert.Equal(complement, info.IsExhaustive);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RuntimeEnumDomainsAreNotEnumeratedAsOnlyNamedFields(bool nestedInTuple)
+    {
+        var type = Named("Color", TypeKind.Enum);
+        var red = Make<FieldSymbol>(SymbolKind.Field, "Red");
+        Set(red, "get_Type", type);
+        Set(red, "get_IsConst", true);
+        Set(type, "GetMembers", ImmutableArray.Create<Symbol>(red));
+        TypeSymbol inputType = type;
+        if (nestedInTuple)
+        {
+            var tuple = Named("Tuple", TypeKind.Struct);
+            Set(tuple, "get_IsTupleType", true);
+            var element = Make<FieldSymbol>(SymbolKind.Field, "Item1");
+            Set(element, "get_Type", type);
+            Set(tuple, "get_TupleElements", ImmutableArray.Create(element));
+            inputType = tuple;
+        }
+
+        Assert.True(NestedUnionPatternCoverage.TryAreFiniteValuesCovered(inputType, [], (_, _) => false, out var namedCovered));
+        Assert.False(namedCovered);
+        Assert.False(NestedUnionPatternCoverage.TryAreFiniteValuesCovered(inputType, [], (_, _) => false, out _, includeUnnamedEnumValues: true));
+    }
+
     [Fact]
     public void TupleCoverageRequiresEveryFiniteCombination()
     {

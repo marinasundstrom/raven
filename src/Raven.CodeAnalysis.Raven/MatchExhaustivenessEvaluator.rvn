@@ -12,9 +12,12 @@ internal partial class MatchExhaustivenessEvaluator {
 
     private readonly field _getBoundNode: Func<SyntaxNode, BoundNode?>
 
-    init(services: MatchExhaustivenessServices, getBoundNode: Func<SyntaxNode, BoundNode?>) {
+    private readonly field _includeUnnamedEnumValues: bool
+
+    init(services: MatchExhaustivenessServices, getBoundNode: Func<SyntaxNode, BoundNode?>, includeUnnamedEnumValues: bool = false) {
         _services = services
         _getBoundNode = getBoundNode
+        _includeUnnamedEnumValues = includeUnnamedEnumValues
     }
 
     func Evaluate(matchSyntax: SyntaxNode, matchExpression: BoundMatchExpression, options: MatchExhaustivenessOptions) -> MatchExhaustivenessInfo =>
@@ -159,7 +162,7 @@ internal partial class MatchExhaustivenessEvaluator {
         let patterns = arms.Where(arm => BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard))
             .Where(arm => !options.IgnoreCatchAllPatterns || !IsCatchAllPattern(scrutineeType, arm.Pattern)).Select(arm => arm.Pattern)
         if !NestedUnionPatternCoverage.TryAreFiniteValuesCovered(scrutineeType, patterns,
-            (type, pattern) => IsTotalPattern(type, pattern), out let areCovered) {
+            (type, pattern) => IsTotalPattern(type, pattern), out let areCovered, _includeUnnamedEnumValues) {
             missingCases = default
             return false
         }

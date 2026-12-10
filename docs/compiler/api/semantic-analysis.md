@@ -163,6 +163,13 @@ complement of that singleton within the scrutinee domain.
 Missing interval patterns use `..=` for a closed upper bound and `low..` for an
 open end. Character endpoints use Raven literal escaping.
 
+Match exhaustiveness queries retain the language's declared-member completeness
+rule for enums. Even with `IgnoreCatchAllPatterns`, an exhaustive result does not
+prove that removing a defensive enum fallback preserves behavior for unnamed
+integral values. The binder's redundant-fallback diagnostic separately checks
+runtime coverage by preceding arms. Code fixes must use that diagnostic rather
+than infer reachability from `IsExhaustive` alone.
+
 `MatchExhaustivenessInfo` and `MatchExhaustivenessOptions` are readonly record
 structs. Result equality compares both flags and the missing cases in order
 using ordinal string equality. A default missing-case array remains distinct
