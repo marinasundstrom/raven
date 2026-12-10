@@ -5351,6 +5351,18 @@ public partial class SemanticModel
             return methods.Length > 0;
         }
 
+        // A lexical method group takes precedence over constructor shorthand.
+        // Let authoritative binding resolve its overloads instead of guessing a type.
+        if (invocation.Expression is SimpleNameSyntax scopedName)
+        {
+            using var suppression = Compilation.SuppressSourceNamespaceLookupDeclarationCompletion();
+            if (GetBinderForIncrementalSemanticQuery(invocation).LookupSymbol(scopedName.Identifier.ValueText) is MethodSymbol)
+            {
+                methods = ImmutableArray<MethodSymbol>.Empty;
+                return false;
+            }
+        }
+
         if (invocation.Expression is SimpleNameSyntax constructorName &&
             TryLookupVisibleValueSymbol(constructorName) is null &&
             TryResolveAvailableTypeExpression(constructorName, out var constructorType) &&

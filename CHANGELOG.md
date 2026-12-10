@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-10: Fix cold semantic queries selecting a same-named type's constructor instead of a containing or inherited method. Preserve lazy source-declaration behavior while deferring lexical overload resolution to contextual binding.
+
 - 2026-12-10: Preserve defensive match fallbacks for unnamed enum values, including nullable and nested enum domains. Redundant-fallback diagnostics now consider runtime coverage by preceding arms, while declared-member exhaustiveness remains unchanged. Apply the coverage distinction in both C# and Raven implementations.
 
 - 2026-12-10: Port framework identity/version records to Raven with shared C# contracts. Fix compact .NET Framework monikers, whole-input parsing, unversioned platform suffixes, legacy netcoreapp formatting, revision preservation and recursive fallback formatting in both implementations.

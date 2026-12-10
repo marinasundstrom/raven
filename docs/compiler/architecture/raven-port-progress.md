@@ -16,6 +16,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Cold lexical invocation query stabilization (2026-12-10)
+
+Reconciled the queued v2 SemanticModel correction with the current port branch.
+Available invocation lookup now checks the lexical scope before constructor
+shorthand. A containing or inherited method group causes the shortcut to decline
+and leaves overload resolution to contextual binding. The scope probe retains
+source-namespace declaration-completion suppression. This fixes cold query answers
+without introducing a new semantic cache or changing target-specific policy.
+
+The 24-case pre-change matrix passes 18 and fails six cold collision cases.
+The 120 adjacent declaration-laziness, caching, node-interest and lexical-scope
+checks pass before the change. The production matrix additionally asserts the
+first invoked-name answer and has two neoCLR-configured host-reference checks.
+All 146 post-change focused/adjacent checks pass, including the strengthened
+first-query assertions, both neoCLR cases and the existing lazy-state contracts.
+Both C# library targets (net10.0/net11.0) build and all 4,622 C# parity cases pass.
+
+SemanticModel remains a shared unported C# owner, so no Raven counterpart is
+claimed or fabricated for this slice. Carry the correction into its eventual
+translation; the next full Raven batch uses this corrected C# seed. No grammar,
+metadata Reader/Writer API, persistence encoding or CLI bridge changes are needed.
+The neoCLR cases check shared semantics, not native execution. No RavenDoc site
+generation was run. Evidence: `artifacts/compiler-port/cold-invocation-production-20261210`.
+Keep the separate queued method-group allocation optimization in its own commit.
+
 ## Enum fallback reachability stabilization (2026-12-10)
 
 The framework-moniker port exposed RAV2103 incorrectly treating declared enum

@@ -52,6 +52,15 @@ information when generating IL or determining the program entry point.【F:src/R
 
 ## Symbol and type queries
 
+A method on the containing type, including an inherited method, takes precedence
+over constructor shorthand for a same-named type. Cold `GetSymbolInfo` queries on
+the invocation or invoked name, and `GetTypeInfo` on the invocation, must agree
+with diagnostics-first binding. Available-state lookup defers to contextual
+binding when it encounters a lexical method group rather than returning guessed
+constructor candidates. Scope probing preserves suppression of unrelated source
+namespace declaration completion. This is shared compiler behavior for both
+targets and introduces no public cache API or metadata encoding.
+
 Generic invocation queries infer a synchronous lambda's result from its body
 when the delegate result is a still-unfixed method type parameter. The binder
 preserves parameter hints without converting `match` arms prematurely to that

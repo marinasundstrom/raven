@@ -1,5 +1,21 @@
 # Syntactic and semantic stabilization
 
+## Cold lexical invocation queries (2026-12-10)
+
+Cold semantic queries could return a global type's constructor for `Consume(42)`
+inside a type that declares or inherits `Consume` overloads. Diagnostic binding
+already chose the lexical method. Available-state lookup now probes the lexical
+scope before constructor shorthand and declines its shortcut when it finds a
+method, allowing contextual overload resolution to supply the answer. Preserve
+source-namespace declaration-completion suppression around that probe.
+
+Regressions compare invoked-name, invocation-symbol and invocation-type queries,
+cold and diagnostics-first, with direct/inherited overloads and with/without a
+type collision. The shared unported C# SemanticModel owns this behavior; carry it
+into its eventual Raven translation. neoCLR host-reference semantic checks cover
+the same precedence without claiming native metadata or runtime validation.
+No grammar, metadata-reader/writer or CLI bridge changes are involved.
+
 ## Enum completeness and runtime reachability (2026-12-10)
 
 Covering declared enum members satisfies Raven's missing-case rules, but unnamed

@@ -79,6 +79,14 @@ available, retain contextual binding so method-group overload selection remains
 authoritative. This ordering belongs in the shared semantic API, not in analyzer
 or language-server workarounds.
 
+Before treating a simple invocation name as constructor shorthand, available-state
+lookup must respect containing and inherited methods with that name. If scoped
+lookup finds a method group, defer to authoritative overload binding. Keep source
+namespace declaration completion suppressed during the scope probe: correctness
+must not turn a cheap candidate query into completion of unrelated declarations.
+Invoked-name, invocation-symbol and invocation-type queries must agree cold and
+warm, without a language-server workaround.
+
 Invocation queries should reuse an existing invocation result within the current
 semantic snapshot before reconstructing available candidates. Preserve pipeline
 context and provisional callback recovery, and retain the existing cache rules
