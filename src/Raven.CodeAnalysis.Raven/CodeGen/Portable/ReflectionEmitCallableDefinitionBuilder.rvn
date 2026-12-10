@@ -1,0 +1,35 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.*
+import System.Reflection.*
+import System.Reflection.Emit.*
+import System.Linq.*
+
+internal class ReflectionEmitCallableDefinitionBuilder(
+    owner: TypeBuilder,
+    attributes: MethodAttributes,
+    resolveType: (SpecialType) -> Type,
+    resolveClass: (TypeSymbol) -> Type) : ICallableDefinitionBuilder<MethodBuilder> {
+    private readonly field types: IEmissionTypeMapper<Type> = ReflectionEmitTypeMapper(resolveType)
+
+    func DefineMethod(metadataName: string, plan: SourceCallablePlan) -> MethodBuilder {
+        func Map(type: EmissionType) -> Type {
+            if type.IsByReference {
+                return Map(type with { IsByReference = false }).MakeByRefType()
+            }
+            if let primitive: EmissionPrimitiveType = type.Primitive {
+                return types.Map(primitive)
+            }
+            if let array: ArrayTypeSymbol = type.Array {
+                CallableSignature.TryType(array.ElementType, false, out let element)
+                return Map(element).MakeArrayType()
+            }
+            return resolveClass((TypeSymbol?)type.OwnerParameter ?? type.Nominal!)
+        }
+
+        let result = Map(plan.Signature.ReturnType)
+        let parameters = plan.Signature.ParameterTypes.Select(Map).ToArray()
+        // Attributes already include source access and the CLI carrier/lifted-method policy.
+        return owner.DefineMethod(metadataName, attributes, CallingConventions.Standard, result, parameters)
+    }
+}

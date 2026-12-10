@@ -34,6 +34,34 @@ Core builds pass net10.0/net11.0. See [emission details](interface-coalescing-em
 and `artifacts/compiler-port/interface-coalesce-20261210`. Complete Raven integration
 and native execution are not claimed.
 
+## Reflection.Emit adapter port (2026-12-10)
+
+Translated ReflectionEmitTypeMapper, ReflectionEmitTypeDefinitionBuilder,
+ReflectionEmitCallableDefinitionBuilder and ReflectionEmitCapabilities. The Raven
+sources retain the C# object identities, primary constructors, caller-provided CLI
+flags and bounded capability profile. Callback signatures use Raven function
+types. Primitive, array, managed-reference, nominal and owner-parameter mapping
+remain behind the shared emission contracts; Reflection.Emit handles remain owned
+by the .NET adapter. Native neoCLR adapters continue to use their own handles and
+admission policies. No metadata Reader/Writer API or persistence format changes.
+
+The component is emitted against the last complete Raven library's collaborators,
+including its EmissionType record struct, rather than recompiling those plans in
+the test component. This exposed and led to the cross-assembly struct-copy fix.
+Three C# contracts are linked into both parity projects and execute against the
+translated adapters. They check all primitive mappings and failure behavior,
+physical type/method signatures and flags, plus the bounded admission profile.
+
+Evidence: `artifacts/compiler-port/reflection-emit-production-20261210`; the
+pre-port targeted baseline passed 65 checks and the expanded focused run passed
+68. The final C# parity passes 4,626 cases and all three emitted Raven contracts pass.
+Full component IL verification also passes after the separate interface-coalescing
+emitter correction (5b27f145e). Final component/parity evidence is in
+`artifacts/compiler-port/interface-coalesce-20261210`.
+This component validation is modern .NET only. Complete Raven library integration
+and self-hosting remain future gates; no native execution or RavenDoc generation
+is claimed.
+
 ## Imported struct copying and metadata signatures (2026-12-10)
 
 The Reflection.Emit adapter translation exposed a cross-assembly `with` gap.
