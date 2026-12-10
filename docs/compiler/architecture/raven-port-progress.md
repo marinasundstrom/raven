@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Abrupt block emission stabilization (2026-12-10)
+
+The metadata-normalizer parity run exercised a translated method whose persisted
+maximum stack was too small. Reconciled the queued abrupt-block correction:
+.NET result bookkeeping stops after expressions that unconditionally transfer
+control. Shared abrupt-flow facts already exist in C# and Raven; both emitter
+owners remain unported C#. Native portable statement normalization already
+handles these terminal blocks. No Reader/Writer API or image schema change.
+
+Four production-baseline return/throw/resource cases failed with invalid IL;
+the corrected emitter passes all four. Sixteen adjacent baseline checks passed.
+The affected translated normalizer method changes from ILVerify stack overflow
+to verification success, and all nine component contracts execute successfully.
+See [emission details](abrupt-block-emission.md) and evidence in
+`artifacts/compiler-port/record-value-copy-20261210`. This is modern .NET component
+validation, not full Raven integration, self-hosting or native neoCLR execution.
+
 ## Known method-group lookup optimization (2026-12-10)
 
 After the cold-query correctness fix, reconcile the local BlockBinder optimization:

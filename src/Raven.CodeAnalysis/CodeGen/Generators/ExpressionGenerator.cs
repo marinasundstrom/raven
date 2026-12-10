@@ -9141,6 +9141,8 @@ internal partial class ExpressionGenerator : Generator
                 else
                 {
                     new ExpressionGenerator(scope, resultExpression).Emit();
+                    if (BoundNodeFacts.IsAbruptExpression(resultExpression))
+                        return;
 
                     var resultType = resultExpression.Type;
                     if (resultType is not null)

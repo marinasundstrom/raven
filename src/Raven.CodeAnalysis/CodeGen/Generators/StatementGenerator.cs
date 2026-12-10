@@ -463,6 +463,12 @@ internal class StatementGenerator : Generator
             return;
         }
 
+        if (BoundNodeFacts.IsAbruptExpression(expression))
+        {
+            new ExpressionGenerator(this, expression, EmitContext.None).Emit2();
+            return;
+        }
+
         // We are discarding the value of the expression. Never materialize Unit.Value in this case.
         // (ExpressionGenerator will still emit side-effects.)
         if (expression.Type.SpecialType is SpecialType.System_Void or SpecialType.System_Unit)
