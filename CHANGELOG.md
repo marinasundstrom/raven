@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-10: Avoid the redundant final lexical type lookup when collecting overloads for an already identified method group. Preserve ordinary symbol lookup and all method-candidate ordering.
+
 - 2026-12-10: Fix cold semantic queries selecting a same-named type's constructor instead of a containing or inherited method. Preserve lazy source-declaration behavior while deferring lexical overload resolution to contextual binding.
 
 - 2026-12-10: Preserve defensive match fallbacks for unnamed enum values, including nullable and nested enum domains. Redundant-fallback diagnostics now consider runtime coverage by preceding arms, while declared-member exhaustiveness remains unchanged. Apply the coverage distinction in both C# and Raven implementations.

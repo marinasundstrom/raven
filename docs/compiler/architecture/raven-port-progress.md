@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Known method-group lookup optimization (2026-12-10)
+
+After the cold-query correctness fix, reconcile the local BlockBinder optimization:
+collecting an already identified method group skips the final lexical type lookup,
+whose result would be discarded by the method filter. The ordinary LookupSymbols
+entry point retains the search. All other lookup stages and deduplication order
+remain intact; method and type identity keys cannot suppress each other.
+
+The 199-check production baseline covers cold/query-order collisions, overloads,
+invocation operators, imports, lexical scope and semantic caching. All 199 checks
+also pass after the change, as do all 4,622 C# parity cases. The C# library builds
+for net10.0 and net11.0. Two repeated-call probe runs preserve diagnostics and
+method selection at 1, 25 and 100 calls. At 100 calls current-thread allocations
+fall from about 398.3 MB to 185.9 MB in both runs. These are local allocation
+measurements, not a whole-compiler benchmark; elapsed times are noisy and do not
+establish a throughput improvement. Evidence: `artifacts/compiler-port/method-group-production-20261210`.
+
+BlockBinder remains an unported shared C# owner. Carry this local optimization
+into its eventual Raven translation. No target mappings, metadata Reader/Writer
+contracts, image encodings or CLI bridges change. Existing target-configured
+semantic checks do not establish native neoCLR execution. Keep this commit separate
+from the preceding semantic correctness change and following adapter port.
+
 ## Cold lexical invocation query stabilization (2026-12-10)
 
 Reconciled the queued v2 SemanticModel correction with the current port branch.

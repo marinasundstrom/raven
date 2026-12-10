@@ -9234,7 +9234,8 @@ partial class BlockBinder : Binder
 
         if (symbol is MethodSymbol)
         {
-            var methods = FilterStaleSignatureSkeletonMethods(LookupSymbols(name)
+            // A known method group cannot use the final lexical type candidate.
+            var methods = FilterStaleSignatureSkeletonMethods(LookupSymbolsCore(name, includeLexicalType: false)
                 .OfType<MethodSymbol>()
                 .ToImmutableArray());
 
@@ -17504,6 +17505,9 @@ partial class BlockBinder : Binder
             !Compilation.IsFileScopeLocalFunction(globalStatement);
 
     public override IEnumerable<Symbol> LookupSymbols(string name)
+        => LookupSymbolsCore(name, includeLexicalType: true);
+
+    private IEnumerable<Symbol> LookupSymbolsCore(string name, bool includeLexicalType)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         Binder? current = this;
@@ -17683,7 +17687,7 @@ partial class BlockBinder : Binder
 
         // Expression lookup must use the same enclosing namespace/type scopes as
         // type annotations before accepting an unrelated global declaration.
-        if (LookupType(name) is { } lexicalType && seen.Add(GetLookupKey(lexicalType)))
+        if (includeLexicalType && LookupType(name) is { } lexicalType && seen.Add(GetLookupKey(lexicalType)))
             yield return lexicalType;
 
         foreach (var member in Compilation.SymbolLookup.GetGlobalMembersSourceFirst(name))

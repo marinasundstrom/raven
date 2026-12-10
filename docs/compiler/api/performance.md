@@ -12,6 +12,20 @@ state, workspace analyzer scheduling, and language-server request lanes.
 This is especially important for code that runs repeatedly while the user types,
 or for generators and analyzers that visit many nodes.
 
+## Known method-group lookup
+
+Once binding identifies a method group, collecting its overloads skips the final
+lexical type search: that result could only be a type and would be discarded.
+Ordinary symbol lookup still includes lexical types. Imports, local/static scope
+boundaries, inherited members, namespace/global members and overload filtering
+retain their existing order. Method/type lookup identity keys remain distinct.
+
+This is a local shared-binder optimization, not a new cache or a general method-only
+lookup implementation. It does not change target policy or metadata reader/writer
+contracts. Repeated-call allocation probes are evidence for this path only; they
+do not establish an end-to-end compiler speedup. The optimization must accompany
+the binder's eventual Raven translation.
+
 ## General rules
 
 - Start with syntax. Use `SyntaxKind`, node shape, names, modifiers, and trivia
