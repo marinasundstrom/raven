@@ -20275,3 +20275,20 @@ source remains Raven 8b49fc998 with refreshed metadata DLL; Runtime Contracts an
 source semantics are unchanged. AllowUnsafeBlocks enables existing unsafe syntax.
 Full-core now reaches RuntimeTypeHandle nominal admission; default switching stays
 blocked. Evidence: neoCLR docs/validation/cli-pointers-20261121/README.md.
+
+
+## Native initialized value arrays (2026-12-10)
+
+neoCLR's native backend now lowers standard newarr for nominal value records whose
+managed defaults have an all-zero representation. The existing native record-array
+storage is initialized before publication; reserved arrays remain separately checked.
+This fixes the independently reproduced source-core Optional<T> allocation gap.
+Grapheme, erased and raw structural-union defaults and element borrows remain
+bounded native gaps. No CLI encoding, Runtime Contract option, compiler source or
+ordinary .NET-target behavior changes. Stable Raven main 544e0ed8a is the source
+compiler used by the independent consumer; no bootstrap source is needed.
+
+The native backend and memory provider own this behavior; native metadata/codegen
+remain the replacement for temporary CLI projections. See
+[neoCLR's focused controls and source consumer](https://github.com/marinasundstrom/neoCLR/blob/main/docs/validation/native-value-arrays-20261210/README.md).
+This prerequisite does not claim complete Neo.Web qualification.

@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-10: Document neoCLR native initialized value-record arrays as an
+  independently qualified backend correction. Standard newarr and Runtime Contract
+  configuration are unchanged; stable Raven main needs no compiler source changes.
+
 - 2026-11-21: Qualify existing unsafe pointer-field and function-parameter emission
   through standard extended CLI PTR signatures in both neoCLR engines. Compiler source
   and Runtime Contracts are unchanged. General pointer operations remain unqualified;
