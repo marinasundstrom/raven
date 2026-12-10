@@ -16,6 +16,37 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Decimal value-contract port (2026-12-10)
+
+Translated DecimalValueContracts with the same literal, constant-local, unary,
+binary and conversion rewrite rules. Both implementations now use the existing
+BinaryOperatorServices interface instead of requiring the whole Compilation.
+The current caller already implements that service, so no adapter or allocation
+is introduced. Target-selected decimal types and metadata symbols still supply
+the constructor/operator contracts; native admission remains capability-owned.
+No Reader/Writer API or persistence format changes are needed.
+
+Eight shared C# contracts cover exact decimal bits (including negative zero,
+scale 28 and maximum value), eligible/missing constructors, all eleven binary
+operator mappings and checked variants, unary operations, constant locals,
+small-integer widening, operand identity and missing/ineligible/user-defined
+conversions. The actual Raven component uses compiled Raven symbols and bound
+nodes from the last complete library. Its validation includes full ILVerify, not
+only observable execution; earlier abrupt/null-block findings were fixed in
+separate compiler commits before this port.
+
+Production evidence is in `artifacts/compiler-port/decimal-production-20261210`.
+The pre-change service/signature baseline passes 23 checks; the expanded focused
+suite passes 31. C# parity passes 4,634 cases; all eight translated Raven contracts
+and full component IL verification pass. Both core frameworks build, and
+formatting/diff checks pass.
+Modern .NET component execution does not establish native decimal execution,
+complete Raven compiler integration or self-hosting.
+
+Follow-up: measure decimal metadata member enumeration during larger compilations.
+Any indexed lookup must preserve metadata-name matching and overload eligibility;
+replacing it with source-name lookup without proving equivalence is unsafe.
+
 ## Null-valued block emission stabilization (2026-12-10)
 
 Reconciled the queued null-block correction after abrupt-flow stabilization.

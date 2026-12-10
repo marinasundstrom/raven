@@ -1,0 +1,108 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Metadata.*
+
+// Decimal is a library value type. Built-in syntax calls its declared contracts,
+// just as CLI decimal operations call System.Decimal methods rather than opcodes.
+internal static class DecimalValueContracts {
+    internal static func Rewrite(services: BinaryOperatorServices, expression: BoundExpression) -> BoundExpression? {
+        let owner: NamedTypeSymbol = services.GetSpecialType(SpecialType.System_Decimal) else {
+            return null
+        }
+
+        func Method(name: string?, result: TypeSymbol, params arguments: TypeSymbol[]) -> MethodSymbol? => (if name is null {
+            null
+        } else {
+            owner.GetMembers().OfType<MethodSymbol>().SingleOrDefault(func(m) => m.IsStatic && m.DeclaredAccessibility == Accessibility.Public && m.MetadataName == name && m.Arity == 0 && m.Parameters.All(func(p) => p.RefKind == RefKind.None) && SymbolEqualityComparer.Default.Equals(m.ReturnType, result) && m.Parameters.Length == arguments.Length && m.Parameters.Select(func(p) => p.Type).SequenceEqual(arguments, SymbolEqualityComparer.Default))
+        })
+
+        func Constant(value: decimal) -> BoundExpression? {
+            let bits = decimal.GetBits(value)
+            let intType = services.GetSpecialType(SpecialType.System_Int32)
+            let boolType = services.GetSpecialType(SpecialType.System_Boolean)
+            let byteType = services.GetSpecialType(SpecialType.System_Byte)
+            let arguments: TypeSymbol[] = [intType, intType, intType, boolType, byteType]
+            let ctor = owner.Constructors.SingleOrDefault(func(m) => !m.IsStatic && m.DeclaredAccessibility == Accessibility.Public && m.Parameters.Select(func(p) => p.Type).SequenceEqual(arguments, SymbolEqualityComparer.Default))
+            return (if ctor is null {
+                null
+            } else {
+                BoundObjectCreationExpression(ctor!, [
+                    BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, bits[0], intType),
+                    BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, bits[1], intType),
+                    BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, bits[2], intType),
+                    BoundLiteralExpression((if bits[3] < 0 {
+                        BoundLiteralExpressionKind.TrueLiteral
+                    } else {
+                        BoundLiteralExpressionKind.FalseLiteral
+                    }), bits[3] < 0, boolType),
+                    BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, (byte)(bits[3] >> 16), byteType)
+                ])
+            })
+        }
+
+        expression match {
+            BoundLiteralExpression { Value: decimal value } => {
+                return Constant(value)
+            }
+            BoundLocalAccess { Local.IsConst: true } local when local.Local.ConstantValue is decimal value => {
+                return Constant(value)
+            }
+            BoundBinaryExpression { Operator.MethodSymbol: null } binary when binary.Left.Type!.SpecialType == SpecialType.System_Decimal && binary.Right.Type!.SpecialType == SpecialType.System_Decimal => {
+                let name = (binary.Operator.OperatorKind & ~BinaryOperatorKind.Checked) match {
+                    BinaryOperatorKind.Addition => "op_Addition"
+                    BinaryOperatorKind.Subtraction => "op_Subtraction"
+                    BinaryOperatorKind.Multiplication => "op_Multiply"
+                    BinaryOperatorKind.Division => "op_Division"
+                    BinaryOperatorKind.Modulo => "op_Modulus"
+                    BinaryOperatorKind.Equality => "op_Equality"
+                    BinaryOperatorKind.Inequality => "op_Inequality"
+                    BinaryOperatorKind.GreaterThan => "op_GreaterThan"
+                    BinaryOperatorKind.LessThan => "op_LessThan"
+                    BinaryOperatorKind.GreaterThanOrEqual => "op_GreaterThanOrEqual"
+                    BinaryOperatorKind.LessThanOrEqual => "op_LessThanOrEqual"
+                    _ => null
+                }
+                return (if let method: MethodSymbol = Method(name, binary.Type!, owner, owner) {
+                    BoundInvocationExpression(method, [binary.Left, binary.Right])
+                } else {
+                    null
+                })
+            }
+            BoundUnaryExpression unary when unary.Operand.Type!.SpecialType == SpecialType.System_Decimal => {
+                if unary.Operator.OperatorKind == BoundUnaryOperatorKind.UnaryPlus {
+                    return unary.Operand
+                }
+                return (if unary.Operator.OperatorKind is BoundUnaryOperatorKind.UnaryMinus or BoundUnaryOperatorKind.CheckedUnaryMinus && Method("op_UnaryNegation", owner, owner) is MethodSymbol negate {
+                    BoundInvocationExpression(negate, [unary.Operand])
+                } else {
+                    null
+                })
+            }
+            BoundConversionExpression conversion when !conversion.IsUserDefined && conversion.Conversion.IsNumeric && conversion.Type!.SpecialType == SpecialType.System_Decimal => {
+                let source = conversion.Expression.Type!.SpecialType
+                let parameter = services.GetSpecialType(source match {
+                    SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16 or SpecialType.System_UInt16 => SpecialType.System_Int32
+                    _ => source
+                })
+                let convert: MethodSymbol = Method("op_Implicit", owner, parameter) else {
+                    return null
+                }
+                let operand = (if SymbolEqualityComparer.Default.Equals(parameter, conversion.Expression.Type) {
+                    conversion.Expression
+                } else {
+                    BoundConversionExpression(conversion.Expression, parameter, services.ClassifyConversion(conversion.Expression.Type!, parameter, includeUserDefined: false))
+                })
+                return BoundInvocationExpression(convert, [operand])
+            }
+            _ => {
+                return null
+            }
+        }
+    }
+}
