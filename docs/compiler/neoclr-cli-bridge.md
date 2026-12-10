@@ -20383,3 +20383,11 @@ unchanged. No new temporary representation or native replacement is introduced.
 This is ordinary reflection semantics, not an HTTP-specific backend rule. Individual
 result bodies retain checked bounds; additional helpers/result bodies are the cost.
 Evidence: neoCLR docs/validation/native-descriptor-groups-20261210/README.md.
+
+The full mapping consumer also exposed an unsplittable open-descriptor prefix.
+NeoCLR now supplies complete-token boundaries for that prefix to the same helper
+partitioner, preserving selector checks and continuation into closed queries.
+A 700-definition/parameter regression and all eight focused controls pass. Existing
+unsupported open relationships still fault; no executable open types or new
+metadata encoding are admitted. Raven compiler source and Runtime Contract settings
+remain unchanged. See the extended neoCLR descriptor-group qualification.
