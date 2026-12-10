@@ -4,6 +4,13 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-10: Document neoCLR main's integrated managed-reference-local metadata
+  dependency, including current extended CLI persistence/loading. Paired main and
+  bootstrap compiler consumers pass interpretation in both formats; main's
+  existing control also passes JIT. Bootstrap reference locals remain a JIT gap;
+  broader record emission and native bootstrap qualification remain open. No
+  Raven compiler source/default change or modification to the active port worktree.
+
 - 2026-12-03: Preserve optional-parameter defaults across diagnostic and semantic queries. Give default expressions their own binder and declared target type, preventing valid constructor defaults from becoming cached errors and losing optional metadata during later signature completion. Cover class/record constructors and union cases; target admission policies are unchanged.
 
 - 2026-12-03: Port callable declaration admission, override classification and backend builder contracts to Raven, preserving target capability checks. Keep the unchanged C# body-lowering adapter separate pending its port.
