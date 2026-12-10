@@ -20356,3 +20356,17 @@ control also passes. See neoCLR
 `docs/validation/native-dynamic-result-boxing-20261210/README.md`.
 The native backend owns this change; stable Raven-main source, Runtime Contract
 configuration, metadata/CLI encoding and private box layout remain unchanged.
+
+## Native result-mapping graph capacity (2026-12-10)
+
+NeoCLR's built-in result-mapping middleware with DI selection, standard outcome
+adapters and JSON responses exceeds its previous 2,048 specialized-type bound.
+NeoCLR codegen and collector now share a 4,096-shape limit, with intermediate type
+inventory bounded at twice that count. Function/layout limits remain unchanged.
+Independent maximum/over-limit nongeneric and generic expansion tests and host
+agreement qualify this capacity slice; Web execution is a separate gate.
+Raven stable main 544e0ed8a remains source-compatible: no compiler change, Runtime
+Contract option, temporary CLI encoding or native metadata replacement is required.
+This is a neoCLR implementation bound, not a .NET type-system divergence. Larger
+images may cost more compilation time and metadata; no performance gain is claimed.
+Evidence: neoCLR docs/validation/native-mapping-capacity-20261210/README.md.

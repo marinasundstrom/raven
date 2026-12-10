@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-10: Document neoCLR native result-mapping graph capacity: 4,096 closed
+  types with matching collector validation and focused boundary tests. Raven
+  compiler source and Runtime Contract settings remain unchanged.
+
 - 2026-12-10: Document neoCLR's native dynamic-function result boxing correction
   and completed selection/GC-layout controls. No compiler or Runtime Contract change.
 
