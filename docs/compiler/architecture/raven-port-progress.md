@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Expression tree parameter recovery (2026-12-13)
+
+The initial port could throw ArgumentException when the same parameter
+symbol occurred twice in a bound lambda declaration. Both sources now
+decline that conversion before constructing the lambda and reuse one
+local access per valid parameter.
+
+On .NET 11 the bootstrap compiler passed 127 focused cases and all
+5,336 C# parity cases. The isolated Raven lowerer passed IL verification
+and all 13 shared cases, including the previously failing duplicate.
+
 ## Checked binary expression trees (2026-12-13)
 
 The existing operator flags now select the checked expression factories

@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-13: Decline malformed expression tree conversions with repeated parameter symbols and reuse immutable parameter accesses.
+
 - 2026-12-13: Preserve checked integer addition, subtraction and multiplication in .NET expression trees, including nested unchecked expressions.
 
 - 2026-12-13: Port expression tree lowering, share factory resolution and remove unused per-node tracking.

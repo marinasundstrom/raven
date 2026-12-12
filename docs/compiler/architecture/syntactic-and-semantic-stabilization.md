@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Expression tree parameter recovery (2026-12-13)
+
+A malformed bound lambda can present the same parameter symbol twice.
+The initial port used Dictionary.Add and threw ArgumentException on the
+second declaration. Both sources now decline the conversion before
+building a Lambda call. Distinct references to one valid parameter reuse
+its immutable local access. RepeatedParameterDeclarationDeclinesTheConversionWithoutThrowing
+covers the recovery path in both implementations.
+
 ## Checked binary arithmetic in expression trees (2026-12-13)
 
 The binder already records checked integer arithmetic in the operator

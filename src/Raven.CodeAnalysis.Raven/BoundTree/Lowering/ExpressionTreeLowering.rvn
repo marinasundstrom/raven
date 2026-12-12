@@ -16,14 +16,16 @@ internal class ExpressionTreeLowering(services: ExpressionTreeLoweringServices,
     expressionType: NamedTypeSymbol, parameterType: NamedTypeSymbol, systemType: TypeSymbol,
     stringType: TypeSymbol, unitType: TypeSymbol) {
     internal func Lower(lambda: BoundFunctionExpression, callback: NamedTypeSymbol, target: TypeSymbol) -> BoundExpression? {
-        let locals = Dictionary<ParameterSymbol, LocalSymbol>(SymbolEqualityComparer.Default)
+        let locals = Dictionary<ParameterSymbol, BoundLocalAccess>(SymbolEqualityComparer.Default)
         let statements = List<BoundStatement>()
         for parameter in lambda.Parameters {
             let initializer: BoundExpression = Factory("Parameter", [TypeOf(parameter.Type), Name(parameter.Name)], parameterType) else {
                 return null
             }
             let local = services.ParameterLocal("exprParam_${parameter.Name}", parameterType)
-            locals.Add(parameter, local)
+            if !locals.TryAdd(parameter, BoundLocalAccess(local)) {
+                return null
+            }
             statements.Add(BoundLocalDeclarationStatement([BoundVariableDeclarator(local, initializer)]))
         }
 
@@ -33,7 +35,7 @@ internal class ExpressionTreeLowering(services: ExpressionTreeLoweringServices,
         let parameters = BoundExpression[](locals.Count)
         var index = 0
         for local in locals.Values {
-            parameters[index] = BoundLocalAccess(local)
+            parameters[index] = local
             index += 1
         }
 
@@ -49,14 +51,14 @@ internal class ExpressionTreeLowering(services: ExpressionTreeLoweringServices,
 
     private func Name(name: string) -> BoundLiteralExpression => BoundLiteralExpression(BoundLiteralExpressionKind.StringLiteral, name, stringType)
 
-    private func Body(node: BoundExpression, locals: Dictionary<ParameterSymbol, LocalSymbol>) -> BoundExpression? {
+    private func Body(node: BoundExpression, locals: Dictionary<ParameterSymbol, BoundLocalAccess>) -> BoundExpression? {
         match node {
             BoundParenthesizedExpression group => {
                 return Body(group.Expression, locals)
             }
             BoundParameterAccess parameter => {
                 if locals.TryGetValue(parameter.Parameter, out let local) {
-                    return BoundLocalAccess(local)
+                    return local
                 }
                 return Constant(node)
             }
@@ -156,7 +158,7 @@ internal class ExpressionTreeLowering(services: ExpressionTreeLoweringServices,
         }
     }
 
-    private func StaticCall(call: BoundInvocationExpression, locals: Dictionary<ParameterSymbol, LocalSymbol>) -> BoundExpression? {
+    private func StaticCall(call: BoundInvocationExpression, locals: Dictionary<ParameterSymbol, BoundLocalAccess>) -> BoundExpression? {
         let method = call.Method
         let owner: NamedTypeSymbol = method.ContainingType else {
             return null

@@ -17,7 +17,7 @@ internal sealed class ExpressionTreeLowering(ExpressionTreeLoweringServices serv
 {
     internal BoundExpression? Lower(BoundFunctionExpression lambda, NamedTypeSymbol callback, TypeSymbol target)
     {
-        var locals = new Dictionary<ParameterSymbol, LocalSymbol>(SymbolEqualityComparer.Default);
+        var locals = new Dictionary<ParameterSymbol, BoundLocalAccess>(SymbolEqualityComparer.Default);
         var statements = new List<BoundStatement>();
         foreach (var parameter in lambda.Parameters)
         {
@@ -26,7 +26,8 @@ internal sealed class ExpressionTreeLowering(ExpressionTreeLoweringServices serv
                 return null;
 
             var local = services.ParameterLocal($"exprParam_{parameter.Name}", parameterType);
-            locals.Add(parameter, local);
+            if (!locals.TryAdd(parameter, new BoundLocalAccess(local)))
+                return null;
             statements.Add(new BoundLocalDeclarationStatement([new BoundVariableDeclarator(local, initializer)]));
         }
 
@@ -37,7 +38,7 @@ internal sealed class ExpressionTreeLowering(ExpressionTreeLoweringServices serv
         var parameters = new BoundExpression[locals.Count];
         var index = 0;
         foreach (var local in locals.Values)
-            parameters[index++] = new BoundLocalAccess(local);
+            parameters[index++] = local;
 
         var array = new BoundCollectionExpression(services.ArrayOf(parameterType), parameters);
         var result = Factory("Lambda", [body, array], target, callback);
@@ -52,14 +53,14 @@ internal sealed class ExpressionTreeLowering(ExpressionTreeLoweringServices serv
 
     private BoundLiteralExpression Name(string name) => new(BoundLiteralExpressionKind.StringLiteral, name, stringType);
 
-    private BoundExpression? Body(BoundExpression node, Dictionary<ParameterSymbol, LocalSymbol> locals)
+    private BoundExpression? Body(BoundExpression node, Dictionary<ParameterSymbol, BoundLocalAccess> locals)
     {
         switch (node)
         {
             case BoundParenthesizedExpression group:
                 return Body(group.Expression, locals);
             case BoundParameterAccess parameter when locals.TryGetValue(parameter.Parameter, out var local):
-                return new BoundLocalAccess(local);
+                return local;
             case BoundParameterAccess or BoundLocalAccess or BoundLiteralExpression or BoundSelfExpression:
                 // The Constant factory converts the value to object, including boxing.
                 return node.Type is { } type ? Factory("Constant", [node, TypeOf(type)], expressionType) : null;
@@ -125,7 +126,7 @@ internal sealed class ExpressionTreeLowering(ExpressionTreeLoweringServices serv
         };
     }
 
-    private BoundExpression? StaticCall(BoundInvocationExpression call, Dictionary<ParameterSymbol, LocalSymbol> locals)
+    private BoundExpression? StaticCall(BoundInvocationExpression call, Dictionary<ParameterSymbol, BoundLocalAccess> locals)
     {
         var method = call.Method;
         if (method.ContainingType is not { } owner)

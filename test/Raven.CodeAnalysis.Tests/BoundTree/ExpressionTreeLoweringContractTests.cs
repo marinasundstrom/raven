@@ -103,6 +103,15 @@ public sealed class ExpressionTreeLoweringContractTests
         return parameter;
     }
 
+    [Fact]
+    public void RepeatedParameterDeclarationDeclinesTheConversionWithoutThrowing()
+    {
+        var runtime = new Runtime();
+        var parameter = Argument("x", runtime.Number);
+        Assert.Null(runtime.Lower(new BoundParameterAccess(parameter), parameter, parameter));
+        Assert.DoesNotContain("Lambda", runtime.Lookups);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
