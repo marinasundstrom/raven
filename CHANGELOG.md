@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Fix missing union deconstruction assignments after by-reference inputs and keep record outputs aligned when a getter is absent. Port both body generators and automatic accessors to Raven.
+
 - 2026-12-12: Port synthesized member lookup and property access. Generated calls now check receiver kind, generic arity and parameter passing mode before selecting a runtime overload.
 
 - 2026-12-12: Port synthesized method body caching to Raven. Single-body queries now reject combined views and consistently lower the first published original.

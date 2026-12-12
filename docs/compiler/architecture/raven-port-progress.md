@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Record and union deconstruction and automatic accessors (2026-12-12)
+
+Both factories build the bound assignments directly in an immutable array
+builder and use the declared output parameter types. This removes temporary
+expression lists and duplicate union property name conversion. Conversion
+classification requires a typed operand and excludes user-defined operators.
+
+The same source-level union test found an empty assignment list against the
+previous compiler and passed with this change. On .NET 11, 4,848 C# parity
+cases, 155 isolated Raven cases, 75 adjacent cases and 25 code generation
+and runtime cases passed. IL verification passed for the isolated assembly.
+These are shared synthesis changes. No native neoCLR execution was performed.
+
 ## Runtime members for synthesized record and union bodies (2026-12-12)
 
 The shared factory scans members directly, avoiding a candidate array and

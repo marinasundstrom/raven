@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Deconstruction follows the generated outputs (2026-12-12)
+
+Union binding excludes by-reference constructor inputs when creating the
+output parameters of Deconstruct. Synthesis used the output count to truncate
+the unfiltered constructor list before skipping by-reference inputs. That
+could omit an assignment for a later payload. Both implementations now look
+up each output by its bound property name.
+
+Record synthesis matches each property to its original output index even
+when a getter is unavailable. Both paths build the assignment list directly
+and finish with an implicit unit return. They use the declared unit return
+type and classify conversions without user-defined operators.
+
 ## Runtime member selection in synthesized bodies (2026-12-12)
 
 Generated record equality and union formatting issue ordinary instance calls.

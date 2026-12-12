@@ -379,26 +379,6 @@ internal static partial class SynthesizedMethodBodyFactory
                 (parameterCount == 0 || SymbolEqualityComparer.Default.Equals(candidate.Parameters[0].Type.GetNonNullableType(), method.ContainingType!.BaseType)));
     }
 
-    private static BoundBlockStatement CreateNominalDeconstructBody(
-        Compilation compilation,
-        MethodSymbol method,
-        ImmutableArray<SourcePropertySymbol> deconstructProperties)
-    {
-        var parameterCount = Math.Min(deconstructProperties.Length, method.Parameters.Length);
-        var sourceValues = new List<BoundExpression>(parameterCount);
-
-        for (var index = 0; index < parameterCount; index++)
-        {
-            var property = ResolveNominalDeconstructProperty(method.ContainingType, deconstructProperties[index]);
-            if (property?.GetMethod is null)
-                continue;
-
-            sourceValues.Add(CreateSelfPropertyGetterAccess(method, property));
-        }
-
-        return CreateDeconstructBody(compilation, method, sourceValues);
-    }
-
     private static SourceNamedTypeSymbol? TryGetSourceNamedTypeDefinition(NamedTypeSymbol? typeSymbol)
     {
         return typeSymbol switch
@@ -407,18 +387,6 @@ internal static partial class SynthesizedMethodBodyFactory
             ConstructedNamedTypeSymbol { OriginalDefinition: SourceNamedTypeSymbol sourceType } => sourceType,
             _ => null
         };
-    }
-
-    private static PropertySymbol? ResolveNominalDeconstructProperty(NamedTypeSymbol? containingType, SourcePropertySymbol property)
-    {
-        if (containingType is null)
-            return property;
-
-        return containingType.GetMembers(property.Name)
-            .OfType<PropertySymbol>()
-            .FirstOrDefault(candidate =>
-                SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition ?? candidate, property))
-            ?? property;
     }
 
     private static ImmutableArray<SourcePropertySymbol> GetNominalDeconstructProperties(SourceNamedTypeSymbol typeSymbol)

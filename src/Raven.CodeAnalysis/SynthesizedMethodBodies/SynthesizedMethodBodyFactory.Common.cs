@@ -31,76 +31,6 @@ internal static partial class SynthesizedMethodBodyFactory
         }
     }
 
-    private static BoundBlockStatement CreateAutoPropertyAccessorBody(
-        Compilation compilation,
-        MethodSymbol method,
-        SourcePropertySymbol property)
-    {
-        if (property.BackingField is not SourceFieldSymbol backingField)
-            return CreateImplicitUnitReturnBody();
-
-        var receiver = property.IsStatic ? null : new BoundSelfExpression(method.ContainingType!);
-        if (method.MethodKind == MethodKind.PropertyGet)
-            return new BoundBlockStatement([new BoundReturnStatement(new BoundFieldAccess(receiver, backingField))]);
-
-        var unitType = compilation.GetSpecialType(SpecialType.System_Unit)
-            ?? throw new InvalidOperationException("Failed to resolve System.Unit.");
-        var valueParameter = method.Parameters.FirstOrDefault();
-        if (valueParameter is null)
-            return CreateImplicitUnitReturnBody();
-
-        var assignment = new BoundFieldAssignmentExpression(
-            receiver,
-            backingField,
-            CreateConversion(compilation, new BoundParameterAccess(valueParameter), backingField.Type),
-            unitType);
-        return new BoundBlockStatement([
-            new BoundAssignmentStatement(assignment),
-            CreateImplicitUnitReturn()
-        ]);
-    }
-
-    private static BoundBlockStatement CreateDeconstructBody(
-        Compilation compilation,
-        MethodSymbol method,
-        IReadOnlyList<BoundExpression> sourceValues)
-    {
-        var statements = new List<BoundStatement>();
-        var factory = new BoundNodeFactory(compilation);
-        var parameterCount = Math.Min(sourceValues.Count, method.Parameters.Length);
-
-        for (var index = 0; index < parameterCount; index++)
-        {
-            var targetParameter = method.Parameters[index];
-            var targetType = targetParameter.GetByRefElementType();
-            var convertedValue = CreateConversion(compilation, sourceValues[index], targetType);
-
-            statements.Add(new BoundAssignmentStatement(
-                factory.CreateByRefAssignmentExpression(
-                    new BoundParameterAccess(targetParameter),
-                    targetType,
-                    convertedValue)));
-        }
-
-        return WithImplicitUnitReturn(statements);
-    }
-
-    private static BoundBlockStatement CreateImplicitUnitReturnBody()
-    {
-        return new BoundBlockStatement([CreateImplicitUnitReturn()]);
-    }
-
-    private static BoundBlockStatement WithImplicitUnitReturn(List<BoundStatement> statements)
-    {
-        statements.Add(CreateImplicitUnitReturn());
-        return new BoundBlockStatement(statements);
-    }
-
-    private static BoundReturnStatement CreateImplicitUnitReturn()
-    {
-        return new BoundReturnStatement(null);
-    }
-
     private static BoundExpression InvokeUnionFormatValueHelper(Compilation compilation, MethodSymbol method, BoundExpression value, TypeSymbol? declaredType = null)
     {
         var containingType = GetInvocationContainingType(method);
@@ -282,13 +212,4 @@ internal static partial class SynthesizedMethodBodyFactory
 
     private static BoundLiteralExpression CreateNullLiteral(Compilation compilation)
         => new(BoundLiteralExpressionKind.NullLiteral, null!, compilation.NullTypeSymbol);
-
-    private static BoundExpression CreateConversion(Compilation compilation, BoundExpression expression, TypeSymbol targetType)
-    {
-        var conversion = compilation.ClassifyConversion(expression.Type, targetType, includeUserDefined: false);
-        if (!conversion.Exists)
-            throw new InvalidOperationException($"Failed to bind synthesized conversion from '{expression.Type}' to '{targetType}'.");
-
-        return new BoundConversionExpression(expression, targetType, conversion);
-    }
 }

@@ -2064,6 +2064,34 @@ union Result {
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
+    public void UnionCaseDeconstruct_SkipsByRefInputsAndAssignsLaterPayload()
+    {
+        const string source = """
+union Result {
+    case Ok(ref ignored: int, value: string)
+    case Error(message: string)
+}
+""";
+
+        var (compilation, tree) = CreateCompilation(source, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<UnionDeclarationSyntax>().Single();
+        var result = Assert.IsAssignableFrom<UnionSymbol>(model.GetDeclaredSymbol(declaration));
+        var ok = Assert.IsAssignableFrom<UnionCaseTypeSymbol>(result.Variants.Single(c => c.Name == "Ok"));
+        Assert.Equal(RefKind.Ref, ok.ConstructorParameters[0].RefKind);
+        var method = ok.GetMembers("Deconstruct").OfType<MethodSymbol>().Single();
+        var output = Assert.Single(method.Parameters);
+        Assert.Equal("Value", output.Name);
+        Assert.True(compilation.TryGetSynthesizedMethodBody(method, BoundTreeView.Original, out var body));
+        var statement = Assert.Single(body!.Statements.OfType<BoundAssignmentStatement>());
+        var assignment = Assert.IsType<BoundByRefAssignmentExpression>(statement.Expression);
+        Assert.Same(output, Assert.IsType<BoundParameterAccess>(assignment.Reference).Parameter);
+        var read = Assert.IsType<BoundConversionExpression>(assignment.Right);
+        Assert.Equal("get_Value", Assert.IsType<BoundInvocationExpression>(read.Expression).Method.Name);
+    }
+
+    [Fact]
     public void UnionCasePropertyGetter_HasSynthesizedBody()
     {
         const string source = """

@@ -1,0 +1,119 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static partial class SynthesizedMethodBodyFactory {
+    internal static func CreateAutoPropertyAccessorBody(services: BinaryOperatorServices, method: MethodSymbol,
+        property: SourcePropertySymbol) -> BoundBlockStatement {
+        let backingField: SourceFieldSymbol = property.BackingField else {
+            return CreateImplicitUnitReturnBody()
+        }
+
+        let receiver: BoundExpression? = if property.IsStatic {
+            null
+        } else {
+            BoundSelfExpression(method.ContainingType!)
+        }
+        if method.MethodKind == MethodKind.PropertyGet {
+            return BoundBlockStatement([BoundReturnStatement(BoundFieldAccess(receiver, backingField))])
+        }
+
+        let parameters = method.Parameters
+        if parameters.IsDefaultOrEmpty {
+            return CreateImplicitUnitReturnBody()
+        }
+
+        let assignment = BoundFieldAssignmentExpression(
+            receiver, backingField,
+            CreateConversion(services, BoundParameterAccess(parameters[0]), backingField.Type),
+            services.GetSpecialType(SpecialType.System_Unit))
+        return BoundBlockStatement([BoundAssignmentStatement(assignment), CreateImplicitUnitReturn()])
+    }
+
+    internal static func CreateNominalDeconstructBody(services: BinaryOperatorServices, method: MethodSymbol,
+        properties: ImmutableArray<SourcePropertySymbol>) -> BoundBlockStatement {
+        let parameters = method.Parameters
+        let count = Math.Min(properties.Length, parameters.Length)
+        let statements = ImmutableArray.CreateBuilder<BoundStatement>(count + 1)
+        for index in 0..count {
+            let property = ResolveNominalDeconstructProperty(method.ContainingType, properties[index])
+            if property.GetMethod is not null {
+                statements.Add(CreateDeconstructAssignment(services, method, parameters[index], property))
+            }
+        }
+
+        statements.Add(CreateImplicitUnitReturn())
+        return BoundBlockStatement(statements.DrainToImmutable())
+    }
+
+    private static func ResolveNominalDeconstructProperty(containingType: NamedTypeSymbol?, property: SourcePropertySymbol) -> PropertySymbol {
+        let owner: NamedTypeSymbol = containingType else {
+            return property
+        }
+
+        for member in owner.GetMembers(property.Name) {
+            if let candidate: PropertySymbol = member {
+                if SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition ?? candidate, property) {
+                    return candidate
+                }
+            }
+        }
+
+        return property
+    }
+
+    internal static func CreateUnionCaseDeconstructBody(services: BinaryOperatorServices, method: MethodSymbol,
+        caseType: UnionCaseTypeSymbol) -> BoundBlockStatement {
+        // Binding already excluded by-ref constructor inputs and named each output after its property.
+        let parameters = method.Parameters
+        let statements = ImmutableArray.CreateBuilder<BoundStatement>(parameters.Length + 1)
+        for parameter in parameters {
+            for member in caseType.GetMembers(parameter.Name) {
+                let property: PropertySymbol = member else {
+                    continue
+                }
+                if property.GetMethod is null {
+                    continue
+                }
+
+                statements.Add(CreateDeconstructAssignment(services, method, parameter, property))
+                break
+            }
+        }
+
+        statements.Add(CreateImplicitUnitReturn())
+        return BoundBlockStatement(statements.DrainToImmutable())
+    }
+
+    private static func CreateDeconstructAssignment(services: BinaryOperatorServices, method: MethodSymbol,
+        parameter: ParameterSymbol, property: PropertySymbol) -> BoundAssignmentStatement {
+        let target = parameter.GetByRefElementType()
+        let value = CreateSelfPropertyGetterAccess(method, property)
+        let converted = CreateConversion(services, value, target)
+        return BoundAssignmentStatement(BoundByRefAssignmentExpression(
+            BoundParameterAccess(parameter), target, converted, method.ReturnType))
+    }
+
+    private static func CreateConversion(services: BinaryOperatorServices, expression: BoundExpression, targetType: TypeSymbol) -> BoundExpression {
+        let source = expression.Type ?? throw InvalidOperationException("Synthesized conversion requires a typed operand.")
+        let conversion = services.ClassifyConversion(source, targetType, includeUserDefined: false)
+        if !conversion.Exists {
+            throw InvalidOperationException("Failed to bind synthesized conversion from '${source}' to '${targetType}'.")
+        }
+
+        return BoundConversionExpression(expression, targetType, conversion)
+    }
+
+    private static func CreateImplicitUnitReturnBody() -> BoundBlockStatement =>
+        BoundBlockStatement([CreateImplicitUnitReturn()])
+
+    private static func WithImplicitUnitReturn(statements: List<BoundStatement>) -> BoundBlockStatement {
+        statements.Add(CreateImplicitUnitReturn())
+        return BoundBlockStatement(statements)
+    }
+
+    private static func CreateImplicitUnitReturn() -> BoundReturnStatement => BoundReturnStatement(null)
+}

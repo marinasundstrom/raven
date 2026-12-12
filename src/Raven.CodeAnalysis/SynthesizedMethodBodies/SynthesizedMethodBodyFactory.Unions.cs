@@ -1082,35 +1082,6 @@ internal static partial class SynthesizedMethodBodyFactory
         return WithImplicitUnitReturn(statements);
     }
 
-    private static BoundBlockStatement CreateUnionCaseDeconstructBody(
-        Compilation compilation,
-        MethodSymbol method,
-        UnionCaseTypeSymbol caseType)
-    {
-        var deconstructParameters = caseType.ConstructorParameters;
-        var parameterCount = Math.Min(deconstructParameters.Length, method.Parameters.Length);
-        var sourceValues = new List<BoundExpression>(parameterCount);
-
-        for (var index = 0; index < parameterCount; index++)
-        {
-            var sourceParameter = deconstructParameters[index];
-            if (sourceParameter.RefKind != RefKind.None)
-                continue;
-
-            var propertyName = GetUnionCasePropertyName(sourceParameter.Name);
-            var property = caseType.GetMembers(propertyName)
-                .OfType<PropertySymbol>()
-                .FirstOrDefault();
-
-            if (property?.GetMethod is null)
-                continue;
-
-            sourceValues.Add(CreateSelfPropertyGetterAccess(method, property));
-        }
-
-        return CreateDeconstructBody(compilation, method, sourceValues);
-    }
-
     private static BoundBlockStatement CreateUnionCasePropertyGetterBody(
         MethodSymbol method,
         PropertySymbol property)
@@ -1209,17 +1180,6 @@ internal static partial class SynthesizedMethodBodyFactory
 
         return containingType.GetMembers(sourceBackingField.Name).OfType<FieldSymbol>().FirstOrDefault()
             ?? sourceBackingField;
-    }
-
-    private static string GetUnionCasePropertyName(string parameterName)
-    {
-        if (string.IsNullOrEmpty(parameterName) || char.IsUpper(parameterName[0]))
-            return parameterName;
-
-        Span<char> buffer = stackalloc char[parameterName.Length];
-        parameterName.AsSpan().CopyTo(buffer);
-        buffer[0] = char.ToUpperInvariant(buffer[0]);
-        return new string(buffer);
     }
 
     private static bool TryGetUnionPayloadSlot(
