@@ -10,6 +10,32 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 public sealed class PropagationLoweringContractTests
 {
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void ConversionOnlyChangesTheSuccessOperand(bool checkOverflow, bool suppressNull)
+    {
+        var source = Named("Lib", "Source");
+        var target = Named("Lib", "Target");
+        var conversion = new Conversion(isNumeric: true);
+        var original = new BoundConversionExpression(new BoundDefaultValueExpression(source), target,
+            conversion, suppressNull, checkOverflow);
+        var success = Local("success", source);
+        var lowering = new PropagateLowering([new BoundReturnStatement(null)], success);
+
+        var result = lowering.WithConversion(original);
+
+        Assert.Same(lowering.Statements, result.Statements);
+        var converted = Assert.IsType<BoundConversionExpression>(result.SuccessExpression);
+        Assert.Same(success, converted.Expression);
+        Assert.Same(target, converted.Type);
+        Assert.Equal(conversion, converted.Conversion);
+        Assert.Equal(checkOverflow, converted.IsChecked);
+        Assert.Equal(suppressNull, converted.IsNullableSuppression);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void EmptyErrorNeedsNoExceptionStorageOrResidualExtraction(bool capture)

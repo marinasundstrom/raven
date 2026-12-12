@@ -12,7 +12,12 @@ internal interface PropagationServices
     BoundExpression ConvertIfNeeded(BoundExpression expression, TypeSymbol target);
 }
 
-internal sealed record PropagateLowering(List<BoundStatement> Statements, BoundExpression SuccessExpression);
+internal sealed record PropagateLowering(List<BoundStatement> Statements, BoundExpression SuccessExpression)
+{
+    internal PropagateLowering WithConversion(BoundConversionExpression conversion)
+        => new(Statements, conversion.Update(SuccessExpression, conversion.Type!, conversion.Conversion,
+            conversion.IsNullableSuppression, conversion.IsChecked));
+}
 
 internal readonly struct PropagationRewriter(BoundTreeRewriter visitor, PropagationServices services,
     TypeSymbol unitType, TypeSymbol exceptionType, bool captureExceptions)

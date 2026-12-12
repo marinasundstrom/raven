@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Checked conversion through propagation (2026-12-12)
+
+Both versions of `PropagateLowering.WithConversion` reuse the generated
+update method. They retain the original checked and nullable-suppression
+flags on the conversion around the success operand. The shared fixture
+checks all four flag combinations. The .NET regression covers block and
+expression forms on both success and failure.
+
+On .NET 11, 5,206 C# parity cases and 53 isolated Raven cases passed.
+IL verification succeeded. The 107 propagation cases and 84 adjacent
+checks passed on .NET, including the neoCLR profile tests. Native neoCLR
+execution was not tested. The integration snapshot at `5f3302344`
+predates the conversion fix.
+
 ## Propagation result construction and conversions (2026-12-12)
 
 The two rewriters use selected output and residual methods when available.

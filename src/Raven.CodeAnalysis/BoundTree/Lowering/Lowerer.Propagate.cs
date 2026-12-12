@@ -92,8 +92,7 @@ internal sealed partial class Lowerer : PropagationServices
             return RewritePropagateExpression(propagate);
 
         if (expression is BoundConversionExpression conversion && RewritePropagatingInitializer(conversion.Expression) is { } converted)
-            return new PropagateLowering(converted.Statements, new BoundConversionExpression(
-                converted.SuccessExpression, conversion.Type, conversion.Conversion, conversion.IsNullableSuppression));
+            return converted.WithConversion(conversion);
 
         if (expression is BoundIsPatternExpression pattern && RewritePropagatingInitializer(pattern.Expression) is { } matched)
             return new PropagateLowering(matched.Statements, pattern.Update(

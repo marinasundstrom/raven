@@ -1,5 +1,20 @@
 # Syntactic and semantic stabilization
 
+## Checked conversions around propagation (2026-12-12)
+
+In a `checked` block, `let value = (byte)Read(fail)?` dropped the
+overflow check when lowering split the initializer into statements and
+a success value. The .NET regression reproduced that a successful 256
+returned without throwing. A parenthesized `checked(...)` expression
+already passed because binding wraps it in a parenthesized node.
+
+Both compiler sources use the generated conversion update with the
+original destination, conversion, nullable suppression and overflow
+flags. Only the success operand changes. Shared tests cover all flag
+combinations. The .NET runtime matrix checks overflow, unchecked wrapping
+and early return for both syntax forms. The portable numeric conversion
+path also consumes `IsChecked`. This does not establish native execution.
+
 ## Propagation accessor selection (2026-12-12)
 
 The lowerer could use the first single-out overload when none matched.

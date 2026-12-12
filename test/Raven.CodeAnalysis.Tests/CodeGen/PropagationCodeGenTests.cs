@@ -9,6 +9,64 @@ namespace Raven.CodeAnalysis.Tests;
 public class PropagationCodeGenTests
 {
     [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("checked", false, false)]
+    [InlineData("unchecked", false, false)]
+    [InlineData("checked", true, false)]
+    [InlineData("unchecked", true, false)]
+    [InlineData("checked", false, true)]
+    [InlineData("unchecked", false, true)]
+    [InlineData("checked", true, true)]
+    [InlineData("unchecked", true, true)]
+    public void DotNet_PropagationPreservesNumericConversionContext(string context, bool fail, bool expression)
+    {
+        var body = expression
+            ? $"let value = {context}((byte)(Read(fail)?))\nreturn .Ok(value)"
+            : $"{context} {{\nlet value = (byte)Read(fail)?\nreturn .Ok(value)\n}}";
+        var code = $$"""
+            import System.*
+
+            class Harness {
+                private static func Read(fail: bool) -> Result<int, string> {
+                    if fail {
+                        return .Failure("failed")
+                    }
+                    return .Ok(256)
+                }
+
+                private static func Run(fail: bool) -> Result<byte, string> {
+                    {{body}}
+                }
+
+                static func Check(fail: bool) -> bool {
+                    let result = Run(fail)
+                    if fail {
+                        return result is .Failure("failed")
+                    }
+                    return result is .Ok(let x) && x == 0
+                }
+            }
+            """;
+        var references = TestMetadataReferences.DefaultWithRavenCore;
+        var compilation = Compilation.Create("checked-propagation", [SyntaxTree.ParseText(code)], references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var pe = new MemoryStream();
+        var result = compilation.Emit(pe);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(pe, references);
+        var check = loaded.Assembly.GetType("Harness")!.GetMethod("Check")!;
+        if (context == "checked" && !fail)
+        {
+            var error = Assert.Throws<TargetInvocationException>(() => check.Invoke(null, [fail]));
+            Assert.IsType<OverflowException>(error.InnerException);
+        }
+        else
+        {
+            Assert.Equal(true, check.Invoke(null, [fail]));
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void CallArgumentPropagationPreservesReceiverAndArgumentOrder(bool fail)

@@ -13,7 +13,14 @@ internal interface PropagationServices {
     func ConvertIfNeeded(expression: BoundExpression, target: TypeSymbol) -> BoundExpression
 }
 
-internal record class PropagateLowering(val Statements: List<BoundStatement>, val SuccessExpression: BoundExpression)
+internal record class PropagateLowering(val Statements: List<BoundStatement>, val SuccessExpression: BoundExpression) {
+    internal func WithConversion(conversion: BoundConversionExpression) -> PropagateLowering {
+        let destination = conversion.Type ?? throw InvalidOperationException("A conversion requires a target type.")
+        let value = conversion.Update(SuccessExpression, destination, conversion.Conversion,
+            conversion.IsNullableSuppression, conversion.IsChecked)
+        return PropagateLowering(Statements, value)
+    }
+}
 
 internal readonly struct PropagationRewriter(visitor: BoundTreeRewriter, services: PropagationServices,
     unitType: TypeSymbol, exceptionType: TypeSymbol, captureExceptions: bool) {

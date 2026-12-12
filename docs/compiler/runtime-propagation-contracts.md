@@ -43,6 +43,12 @@ and residual extraction read that same local. A failed residual extraction
 after a failed output extraction remains a compiler-generated invalid
 carrier guard, leaving terminal failure handling to the target.
 
+Conversions surrounding a propagated value apply only to the success
+result. The rewritten conversion retains its checked context and nullable
+suppression. For example, inside a `checked` block, `(byte)Read()?` must
+check the range of a successful integer. A residual returns before the
+conversion runs.
+
 The neoCLR bridge demonstrates `Result<int, OverflowError>`, `Optional<int>` and
 `Result<Void, OverflowError>` success and early residual return. Discarding a selected
 Void-output propagation does not leave storage on the evaluation stack. The installed `0.1.12-neoclr.3` tools predate this feature; use a
