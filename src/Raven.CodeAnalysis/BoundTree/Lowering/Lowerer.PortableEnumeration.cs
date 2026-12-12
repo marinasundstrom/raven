@@ -43,10 +43,7 @@ internal sealed partial class Lowerer
         BoundExpression Call(MethodSymbol method, BoundExpression receiver) => method.IsStatic
             ? new BoundInvocationExpression(method, [ApplyConversionIfNeeded(receiver, method.Parameters[0].Type, compilation)])
             : new BoundInvocationExpression(method, [], ApplyConversionIfNeeded(receiver, method.ContainingType!, compilation));
-        BoundStatement body;
-        _loopStack.Push((end, continueLabel));
-        try { body = (BoundStatement)VisitStatement(node.Body)!; }
-        finally { _loopStack.Pop(); }
+        var body = Loops.VisitBody(node.Body, end, continueLabel);
         return new BoundBlockStatement([
             new BoundLocalDeclarationStatement([new BoundVariableDeclarator(iterator, Call(get, collection))], isUsing: dispose),
             CreateLabelStatement(begin),

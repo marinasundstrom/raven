@@ -161,6 +161,39 @@ outer:  for i in 0..3 {
         Assert.Equal(3, run.Invoke(null, Array.Empty<object>()));
     }
 
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_ChainedWhileLabelsRemainVisibleInsideRetainedFor()
+    {
+        const string code = """
+            class Runner {
+                static func Run() -> int {
+                    var rounds = 0
+                    var visits = 0
+                    outer: alias: while rounds < 4 {
+                        rounds += 1
+                        for i in 0..4 {
+                            if i == 0 {
+                                continue
+                            }
+                            visits += 1
+                            if rounds == 1 {
+                                continue outer
+                            }
+                            break alias
+                        }
+                        visits += 100
+                    }
+                    return rounds * 10 + visits
+                }
+            }
+            """;
+
+        using var loaded = EmitAssembly(code);
+        var run = loaded.Assembly.GetType("Runner", throwOnError: true)!.GetMethod("Run")!;
+        Assert.Equal(22, run.Invoke(null, null));
+    }
+
     private static TestAssemblyLoader.LoadedAssembly EmitAssembly(string code)
     {
         var syntaxTree = SyntaxTree.ParseText(code);

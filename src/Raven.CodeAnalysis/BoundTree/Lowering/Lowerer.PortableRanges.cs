@@ -33,10 +33,7 @@ internal sealed partial class Lowerer
             type.SpecialType == SpecialType.System_Int64 ? (object)0L : 0, type);
         BoundStatement Initialize(LocalSymbol local, BoundExpression expression) =>
             new BoundLocalDeclarationStatement([new BoundVariableDeclarator(local, (BoundExpression)VisitExpression(expression)!)]);
-        BoundStatement body;
-        _loopStack.Push((end, continueLabel));
-        try { body = (BoundStatement)VisitStatement(node.Body)!; }
-        finally { _loopStack.Pop(); }
+        var body = Loops.VisitBody(node.Body, end, continueLabel);
         var statements = new List<BoundStatement>
         {
             Initialize(current, node.Iteration.RangeStart!),

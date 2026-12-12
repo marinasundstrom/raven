@@ -13,8 +13,6 @@ internal sealed partial class Lowerer : BoundTreeRewriter
 {
     private static int s_lowererInstanceSeed;
     private readonly Symbol _containingSymbol;
-    private readonly Stack<(LabelSymbol? BreakLabel, LabelSymbol? ContinueLabel)> _loopStack = new();
-    private readonly Dictionary<LabelSymbol, (LabelSymbol BreakLabel, LabelSymbol ContinueLabel)> _labeledLoopTargets = new(SymbolEqualityComparer.Default);
     private readonly ILoweringTraceSink? _loweringTrace;
     private readonly int _lowererInstanceId;
     private int _labelCounter;

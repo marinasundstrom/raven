@@ -4378,6 +4378,20 @@ native broad application and native labeled-loop execution pass. The known lexic
 closure-lifetime bug remains unresolved; see
 [the parity audit](architecture/neoclr-refactor-parity.md#array-expansion-scoped-to-portable-planning-2026-10-03).
 
+### Loop transfers and iteration plans (2026-12-12)
+
+The shared `LoopLowering` pass resolves statement and expression forms of
+`break` and `continue` against the same targets. Labels on one loop share
+its destinations. Entering a retained `for` hides the enclosing unlabelled
+targets while preserving named transfers to outer loops. Each visit restores
+the enclosing targets even if traversal fails.
+
+`LoopLoweringServices` supplies labels and decides whether to retain a
+`for` or expand it using the selected array, range or enumerator plan.
+Ordinary .NET still retains its iteration and closure handling. Explicit
+scope-exit cleanup sees the resulting control transfers after loop lowering.
+This separation does not change the lifetime of captured iteration variables.
+
 ### Source-owned array declaration caches (2026-10-04)
 
 A configured `RuntimeIterationContract.ArrayShapeTypeName` may belong to the

@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Loop destinations and labeled transfers (2026-12-12)
+
+Ported `while`, `loop`, label chains and statement and expression transfers
+to `LoopLowering`. Both versions save the enclosing destinations locally and
+restore them in `finally`. The C# lowerer creates this state on demand.
+Retained loops shield their own transfers, while labeled transfers can
+still reach an enclosing loop. Portable expansion checks the iteration
+kind before looking up any disposal contract. Array, signed range and
+enumerator expansion bodies remain C# adapters for a subsequent slice.
+
+The .NET 11 C# parity suite passed 5,256 cases. All seven new shared cases
+passed against the isolated Raven port with IL verification. The 151
+focused tests passed, including .NET execution of chained labels around
+a retained range loop, immediate iteration captures and scope-exit cleanup.
+These checks do not establish native neoCLR execution or self-hosting.
+
 ## Indexer captures and tuple field access (2026-12-12)
 
 Both sources use `StorageAccessLowering` for indexer reads and assignments

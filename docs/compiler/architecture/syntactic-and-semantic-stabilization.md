@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Transfer destinations after interrupted loop visits (2026-12-12)
+
+The previous `while` and `loop` lowering paths popped the active destinations
+only on normal completion. A failed body visit could leave a stale destination
+in a reused visitor. Both implementations now save the enclosing pair locally
+and restore it in `finally`, including for retained `for` loops. Named targets
+are removed when their labeled loop exits. `LoopLoweringContractTests` checks
+the restored targets after exceptions and verifies that a retained inner
+loop can still refer to either label on an outer loop. Source rules for
+`break`, `continue` and labels are unchanged.
+
 ## Scope-exit cleanup and nullable bound types (2026-12-12)
 
 `BoundExpression.Type` can be absent, for example on a namespace operand

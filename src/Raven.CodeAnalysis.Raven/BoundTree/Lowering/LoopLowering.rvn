@@ -1,0 +1,156 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+internal interface LoopLoweringServices {
+    func CreateLoopLabel(prefix: string) -> LabelSymbol
+
+    func CanExpand(node: BoundForStatement) -> bool
+
+    func ExpandFor(node: BoundForStatement, end: LabelSymbol, next: LabelSymbol) -> BoundStatement
+
+    func VisitRetainedFor(node: BoundForStatement) -> BoundStatement
+}
+
+internal readonly record struct LoopTargets(End: LabelSymbol?, Next: LabelSymbol?)
+
+internal class LoopLowering(visitor: BoundTreeRewriter, services: LoopLoweringServices) {
+    private var _current: LoopTargets = default
+
+    private val _named = Dictionary<LabelSymbol, LoopTargets>(SymbolEqualityComparer.Default)
+
+    internal func VisitBody(body: BoundStatement, end: LabelSymbol, next: LabelSymbol) -> BoundStatement {
+        let outer = _current
+        _current = LoopTargets(end, next)
+        try {
+            return visitor.VisitStatement(body)
+        } finally {
+            _current = outer
+        }
+    }
+
+    internal func RewriteFor(node: BoundForStatement) -> BoundStatement {
+        if services.CanExpand(node) {
+            return ExpandFor(node)
+        }
+
+        // A retained for owns unlabelled transfers but can still target an outer label.
+        let outer = _current
+        _current = default
+        try {
+            return services.VisitRetainedFor(node)
+        } finally {
+            _current = outer
+        }
+    }
+
+    private static func Prefix(node: BoundForStatement) -> string => node.Iteration.Kind match {
+        ForIterationKind.Generic => "iterator"
+        ForIterationKind.Range => "range"
+        _ => "for"
+    }
+
+    internal func ExpandFor(node: BoundForStatement) -> BoundStatement {
+        let prefix = Prefix(node)
+        let end = if node.Iteration.Kind == ForIterationKind.Generic {
+            "iterator_end"
+        } else {
+            prefix + "_break"
+        }
+        return services.ExpandFor(node, services.CreateLoopLabel(end), services.CreateLoopLabel(prefix + "_continue"))
+    }
+
+    internal func RewriteWhile(node: BoundWhileStatement) -> BoundStatement =>
+        RewriteLoop(node.Body, node.Condition, services.CreateLoopLabel("while_break"), services.CreateLoopLabel("while_continue"))
+
+    internal func RewriteLoop(node: BoundLoopStatement) -> BoundStatement =>
+        RewriteLoop(node.Body, null, services.CreateLoopLabel("loop_break"), services.CreateLoopLabel("loop_continue"))
+
+    private func RewriteLoop(body: BoundStatement, condition: BoundExpression?, end: LabelSymbol, next: LabelSymbol) -> BoundStatement {
+        let header = if let test: BoundExpression = condition {
+            BoundBlockStatement([BoundConditionalGotoStatement(end, visitor.VisitExpression(test)!, false)])
+        } else {
+            BoundBlockStatement(ImmutableArray<BoundStatement>.Empty)
+        }
+        return BoundBlockStatement([
+            BoundLabeledStatement(next, header),
+            VisitBody(body, end, next),
+            BoundGotoStatement(next, isBackward: true),
+            BoundLabeledStatement(end, BoundBlockStatement(ImmutableArray<BoundStatement>.Empty))
+        ])
+    }
+
+    internal func RewriteLabeled(node: BoundLabeledStatement, forOnly: bool) -> BoundStatement? {
+        var current: BoundStatement = node
+        while current is BoundLabeledStatement labeled {
+            current = labeled.Statement
+        }
+
+        let name: string? = current match {
+            BoundForStatement iterator when services.CanExpand(iterator) => Prefix(iterator)
+            BoundWhileStatement _ when !forOnly => "while"
+            BoundLoopStatement _ when !forOnly => "loop"
+            _ => null
+        }
+        let prefix: string = name else {
+            return null
+        }
+
+        let end = services.CreateLoopLabel(prefix + "_break")
+        let next = services.CreateLoopLabel(prefix + "_continue")
+        let targets = LoopTargets(end, next)
+        let labels = List<LabelSymbol>()
+        var cursor: BoundStatement = node
+        while cursor is BoundLabeledStatement label {
+            labels.Add(label.Label)
+            _named[label.Label] = targets
+            cursor = label.Statement
+        }
+
+        try {
+            var result: BoundStatement = current match {
+                BoundForStatement iterator => services.ExpandFor(iterator, end, next)
+                BoundWhileStatement test => RewriteLoop(test.Body, test.Condition, end, next)
+                _ => RewriteLoop(((BoundLoopStatement)current).Body, null, end, next)
+            }
+            var i = labels.Count
+            while i > 0 {
+                i -= 1
+                result = BoundLabeledStatement(labels[i], result)
+            }
+            return result
+        } finally {
+            for label in labels {
+                _named.Remove(label)
+            }
+        }
+    }
+
+    internal func Transfer(label: LabelSymbol?, isContinue: bool) -> BoundGotoStatement? {
+        var targets = _current
+        if let source: LabelSymbol = label {
+            if !_named.TryGetValue(source, out let named) {
+                return null
+            }
+            targets = named
+        }
+        let target = if isContinue {
+            targets.Next
+        } else {
+            targets.End
+        }
+        return if let destination: LabelSymbol = target {
+            BoundGotoStatement(destination, isBackward: isContinue)
+        } else {
+            null
+        }
+    }
+
+    internal func TransferExpression(label: LabelSymbol?, isContinue: bool, type: TypeSymbol) -> BoundBlockExpression? {
+        let transfer: BoundGotoStatement = Transfer(label, isContinue) else {
+            return null
+        }
+        return BoundBlockExpression([transfer], type)
+    }
+}

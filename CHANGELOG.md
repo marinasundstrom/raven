@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Ported loop control flow to Raven and fixed restoration of outer transfer destinations after interrupted loop visits in both compiler sources.
+
 - 2026-12-12: Ported indexer and tuple field lowering to Raven. Captured indexers now append the final operation directly to the immutable capture sequence in both implementations.
 
 - 2026-12-12: Preserve block scope flags and handle missing expression types during explicit scope-exit cleanup. The default .NET disposal policy is unchanged.
