@@ -16,6 +16,13 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Match input evaluation (2026-12-12)
+
+A .NET execution regression passes the mutable input as an out argument
+to a failing guard. Subsequent arms see the original value and the local
+retains its new value. The shared lowerer saves mutable inputs and reuses
+immutable locals. Reference values are copied without cloning the object.
+
 ## Pattern rewriting for is and match (2026-12-12)
 
 PatternLowering takes a bound tree visitor and the host null type. It handles

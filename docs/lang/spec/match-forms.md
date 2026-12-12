@@ -25,6 +25,11 @@ another expression-only position.
 Both forms use the same pattern rules and diagnostics, including exhaustiveness
 checking and unreachable-arm detection.
 
+Both forms evaluate the input once. If a `when` guard assigns a new value to
+the input variable and returns false, later arms still test the original
+value. The assignment remains visible after the match. For reference types
+the saved value is the reference, so mutations to the object remain visible.
+
 In expression form, the `match` result is the selected arm expression value. In
 statement form, the selected arm expression is evaluated and its resulting value
 is discarded.

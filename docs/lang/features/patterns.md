@@ -33,6 +33,9 @@ let category = match statusCode {
 }
 ```
 
+`match` reads `statusCode` once. If a `when` guard changes the variable and
+then fails, the next arm still tests the original status code.
+
 Use `_` when the remaining values genuinely share one meaning. Avoid a broad
 fallback when named cases of nominal unions should force future code changes.
 

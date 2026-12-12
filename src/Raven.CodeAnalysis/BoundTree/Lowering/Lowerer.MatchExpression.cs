@@ -156,7 +156,8 @@ internal sealed partial class Lowerer
         List<BoundStatement> statements,
         Compilation compilation)
     {
-        if (scrutinee is BoundLocalAccess localAccess)
+        // A failed guard can assign the source local before the next arm runs.
+        if (scrutinee is BoundLocalAccess { Local.IsMutable: false } localAccess)
             return localAccess.Local;
 
         var scrutineeType = scrutinee.Type ?? compilation.ErrorTypeSymbol;

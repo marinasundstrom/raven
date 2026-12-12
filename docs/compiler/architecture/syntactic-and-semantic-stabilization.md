@@ -1,5 +1,13 @@
 # Syntactic and semantic stabilization
 
+## Stable match input across failed guards (2026-12-12)
+
+The previous lowerer reused any local as the input for every arm. A guard
+could change it through an out argument, select a different arm and leave
+an exhaustive match with no applicable arm. Reuse now requires an immutable
+local. The same rule applies to statement and expression matches. This is
+shared lowering behavior, with runtime coverage on modern .NET.
+
 ## Imported covariant overrides (2026-12-12)
 
 The Raven pattern rewriter exposed a cross-assembly failure. Calling

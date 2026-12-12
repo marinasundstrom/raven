@@ -18,6 +18,43 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public sealed class MatchStatementCodeGenTests
 {
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_FailedGuardCannotReplaceTheMatchedValue()
+    {
+        const string code = """
+            class Probe {
+                static func Change(out value: int) -> bool {
+                    value = 2
+                    return false
+                }
+
+                static func Run() {
+                    var value = 1
+                    match value {
+                        1 when Change(out value) => System.Console.WriteLine("guard")
+                        1 => System.Console.WriteLine("original")
+                        _ => System.Console.WriteLine("changed")
+                    }
+                    System.Console.WriteLine(value)
+
+                    value = 1
+                    let result = value match {
+                        1 when Change(out value) => "guard"
+                        1 => "original"
+                        _ => "changed"
+                    }
+                    System.Console.WriteLine(result)
+                    System.Console.WriteLine(value)
+                }
+            }
+
+            Probe.Run()
+            """;
+
+        Assert.Equal("original\n2\noriginal\n2", EmitAndRun(code, "match_failed_guard_snapshot"));
+    }
+
+    [Fact]
     public void MatchStatement_WithUnitArms_AtTopLevel_EmitsAndRuns()
     {
         const string code = """
