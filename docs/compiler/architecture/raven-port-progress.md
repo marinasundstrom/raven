@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Runtime members for synthesized record and union bodies (2026-12-12)
+
+The shared factory scans members directly, avoiding a candidate array and
+per-method parameter projections. Formatting the candidate list only happens
+on a lookup failure. Shared tests cover overload filtering, inherited getters,
+nullable reference parameters, value receivers and field-only properties.
+
+On .NET 11, 4,844 C# parity cases, 151 isolated Raven cases, 70 adjacent cases
+and 25 runtime and code generation cases passed. IL verification passed for
+the isolated assembly. Native neoCLR execution was not tested.
+
 ## Synthesized method body lookup and lowering (2026-12-12)
 
 Both implementations cache original and lowered bodies by method identity.

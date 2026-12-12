@@ -297,8 +297,8 @@ internal static partial class SynthesizedMethodBodyFactory
         var comparerDefinition = compilation.GetTypeByMetadataName("System.Collections.Generic.EqualityComparer`1")
             ?? throw new InvalidOperationException("Failed to resolve EqualityComparer<T>.");
         var comparerType = (NamedTypeSymbol)comparerDefinition.Construct(valueType);
-        var defaultGetter = ResolvePropertyGetter(comparerType, "Default");
-        var equalsMethod = ResolveMethod(comparerType, nameof(Equals), [valueType, valueType]);
+        var defaultGetter = ResolvePropertyGetter(comparerType, "Default", isStatic: true);
+        var equalsMethod = ResolveInstanceMethod(comparerType, nameof(Equals), [valueType, valueType]);
         var comparerInstance = new BoundInvocationExpression(defaultGetter, Array.Empty<BoundExpression>());
         return new BoundInvocationExpression(equalsMethod, [left, right], comparerInstance);
     }

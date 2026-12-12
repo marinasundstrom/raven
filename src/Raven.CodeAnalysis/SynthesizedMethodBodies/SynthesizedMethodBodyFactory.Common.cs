@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 
 using Raven.CodeAnalysis.Symbols;
@@ -86,13 +85,6 @@ internal static partial class SynthesizedMethodBodyFactory
         return WithImplicitUnitReturn(statements);
     }
 
-    private static BoundExpression CreateSelfPropertyGetterAccess(
-        MethodSymbol method,
-        PropertySymbol property)
-    {
-        return CreatePropertyGetterAccess(new BoundSelfExpression(method.ContainingType!), property);
-    }
-
     private static BoundBlockStatement CreateImplicitUnitReturnBody()
     {
         return new BoundBlockStatement([CreateImplicitUnitReturn()]);
@@ -145,38 +137,6 @@ internal static partial class SynthesizedMethodBodyFactory
         return new BoundInvocationExpression(objectToString, Array.Empty<BoundExpression>(), receiver);
     }
 
-    private static BoundExpression CreatePropertyGetterAccess(BoundExpression receiver, PropertySymbol property)
-    {
-        if (TryGetFieldOnlyBackingField(property, out var backingField))
-            return new BoundFieldAccess(receiver, backingField);
-
-        if (property.GetMethod is null)
-            throw new InvalidOperationException($"Property '{property.Name}' does not have a getter.");
-
-        return new BoundInvocationExpression(
-            property.GetMethod,
-            Array.Empty<BoundExpression>(),
-            receiver,
-            requiresReceiverAddress: property.ContainingType?.IsValueType == true);
-    }
-
-    private static bool TryGetFieldOnlyBackingField(
-        PropertySymbol property,
-        [NotNullWhen(true)] out SourceFieldSymbol? backingField)
-    {
-        var sourceProperty = property as SourcePropertySymbol
-            ?? property.UnderlyingSymbol as SourcePropertySymbol;
-
-        if (sourceProperty is { EmitAsFieldOnly: true, BackingField: { } field })
-        {
-            backingField = field;
-            return true;
-        }
-
-        backingField = null;
-        return false;
-    }
-
     private static BoundExpression CreateQuotedStringValue(
         Compilation compilation,
         BoundExpression value,
@@ -215,77 +175,6 @@ internal static partial class SynthesizedMethodBodyFactory
                 escapedValue,
                 CreateStringLiteral(compilation, quote)
             ]);
-    }
-
-    private static MethodSymbol ResolveMethod(NamedTypeSymbol type, string name, IReadOnlyList<TypeSymbol> parameterTypes)
-    {
-        var methods = type.GetMembers(name).OfType<MethodSymbol>().ToArray();
-        var match = methods.FirstOrDefault(method =>
-            method.Parameters.Length == parameterTypes.Count &&
-            method.Parameters.Select(parameter => parameter.Type)
-                .Zip(parameterTypes, ParameterTypesMatch)
-                .All(static matched => matched));
-
-        if (match is not null)
-            return match;
-
-        var expectedParameters = string.Join(", ", parameterTypes.Select(typeSymbol => typeSymbol.ToDisplayString(SymbolDisplayFormat.RavenSymbolKeyFormat)));
-        var candidates = string.Join(", ", methods.Select(method => method.ToDisplayString(SymbolDisplayFormat.RavenSymbolKeyFormat)));
-        throw new InvalidOperationException(
-            $"Failed to resolve method '{type.ToDisplayString(SymbolDisplayFormat.RavenSymbolKeyFormat)}.{name}({expectedParameters})'. Candidates: {candidates}");
-    }
-
-    private static bool ParameterTypesMatch(TypeSymbol left, TypeSymbol right)
-    {
-        if (left.GetNullableAbiProjection() == NullableAbiProjection.AnnotatedUnderlyingType)
-            left = left.GetNonNullableType();
-        if (right.GetNullableAbiProjection() == NullableAbiProjection.AnnotatedUnderlyingType)
-            right = right.GetNonNullableType();
-
-        if (SymbolEqualityComparer.Default.Equals(left, right))
-            return true;
-
-        if (left.SpecialType != SpecialType.None &&
-            left.SpecialType == right.SpecialType)
-        {
-            return true;
-        }
-
-        if (left is ArrayTypeSymbol leftArray &&
-            right is ArrayTypeSymbol rightArray &&
-            leftArray.Rank == rightArray.Rank)
-        {
-            return ParameterTypesMatch(leftArray.ElementType, rightArray.ElementType);
-        }
-
-        return string.Equals(
-            left.ToDisplayString(SymbolDisplayFormat.RavenSymbolKeyFormat),
-            right.ToDisplayString(SymbolDisplayFormat.RavenSymbolKeyFormat),
-            StringComparison.Ordinal);
-    }
-
-    private static MethodSymbol ResolvePropertyGetter(NamedTypeSymbol type, string propertyName)
-    {
-        if (TryResolvePropertyGetter(type, propertyName) is { } getter)
-            return getter;
-
-        throw new InvalidOperationException($"Failed to resolve property getter '{type.ToDisplayString()}.{propertyName}'.");
-    }
-
-    private static MethodSymbol? TryResolvePropertyGetter(NamedTypeSymbol type, string propertyName)
-    {
-        for (NamedTypeSymbol? current = type; current is not null; current = current.BaseType)
-        {
-            var getter = current.GetMembers(propertyName)
-                .OfType<PropertySymbol>()
-                .Select(property => property.GetMethod)
-                .FirstOrDefault(static candidate => candidate is not null);
-
-            if (getter is not null)
-                return getter;
-        }
-
-        return null;
     }
 
     private static SourceLocalSymbol CreateSynthesizedLocal(MethodSymbol method, TypeSymbol type, string name)

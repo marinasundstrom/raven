@@ -242,10 +242,10 @@ internal static partial class SynthesizedMethodBodyFactory
         var tickIndexLocal = CreateSynthesizedLocal(method, intType, "tickIndex");
 
         var typeNameGetter = ResolvePropertyGetter(memberInfoType, nameof(MemberInfo.Name));
-        var typeGenericArgsGetter = ResolveMethod(typeType, nameof(Type.GetGenericArguments), []);
+        var typeGenericArgsGetter = ResolveInstanceMethod(typeType, nameof(Type.GetGenericArguments), []);
         var arrayLengthGetter = ResolvePropertyGetter(arrayType, nameof(Array.Length));
-        var stringIndexOf = ResolveMethod(stringType, nameof(string.IndexOf), [stringType]);
-        var stringSubstring = ResolveMethod(stringType, nameof(string.Substring), [intType, intType]);
+        var stringIndexOf = ResolveInstanceMethod(stringType, nameof(string.IndexOf), [stringType]);
+        var stringSubstring = ResolveInstanceMethod(stringType, nameof(string.Substring), [intType, intType]);
 
         statements.Add(new BoundLocalDeclarationStatement([
             new BoundVariableDeclarator(displayNameLocal, CreateStringLiteral(compilation, string.Empty))
@@ -295,12 +295,12 @@ internal static partial class SynthesizedMethodBodyFactory
             ?? throw new InvalidOperationException("Failed to resolve System.Unit.");
         var typeArrayType = compilation.CreateArrayTypeSymbol(typeType);
 
-        var objectGetType = ResolveMethod(objectType, nameof(object.GetType), []);
+        var objectGetType = ResolveInstanceMethod(objectType, nameof(object.GetType), []);
         var typeNameGetter = ResolvePropertyGetter(memberInfoType, nameof(MemberInfo.Name));
-        var typeGenericArgsGetter = ResolveMethod(typeType, nameof(Type.GetGenericArguments), []);
+        var typeGenericArgsGetter = ResolveInstanceMethod(typeType, nameof(Type.GetGenericArguments), []);
         var arrayLengthGetter = ResolvePropertyGetter(arrayType, nameof(Array.Length));
-        var stringIndexOf = ResolveMethod(stringType, nameof(string.IndexOf), [stringType]);
-        var stringSubstring = ResolveMethod(stringType, nameof(string.Substring), [intType, intType]);
+        var stringIndexOf = ResolveInstanceMethod(stringType, nameof(string.IndexOf), [stringType]);
+        var stringSubstring = ResolveInstanceMethod(stringType, nameof(string.Substring), [intType, intType]);
 
         var runtimeTypeLocal = CreateSynthesizedLocal(method, typeType, "runtimeType");
         var typeArgsLocal = CreateSynthesizedLocal(method, typeArrayType, "typeArgs");
@@ -857,7 +857,7 @@ internal static partial class SynthesizedMethodBodyFactory
         var stringType = compilation.GetSpecialType(SpecialType.System_String)!;
         var bindingFlagsType = compilation.GetTypeByMetadataName("System.Reflection.BindingFlags")
             ?? throw new InvalidOperationException("Failed to resolve System.Reflection.BindingFlags.");
-        var typeGetMethod = ResolveMethod(typeType, nameof(Type.GetMethod), [stringType, bindingFlagsType]);
+        var typeGetMethod = ResolveInstanceMethod(typeType, nameof(Type.GetMethod), [stringType, bindingFlagsType]);
         var helperLookupFlags = new BoundLiteralExpression(
             BoundLiteralExpressionKind.NumericLiteral,
             (int)(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static),

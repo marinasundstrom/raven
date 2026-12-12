@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Runtime member selection in synthesized bodies (2026-12-12)
+
+Generated record equality and union formatting issue ordinary instance calls.
+The old helper compared only parameter types, so a static, generic or by-ref
+overload could win by declaration order. Both implementations now require a
+non-generic instance method with by-value parameters. Reference annotations
+continue to use the target ABI projection.
+
+Getter lookup skips indexers and checks the requested receiver kind through
+the base chain. EqualityComparer<T>.Default requires a static getter. Union
+formatting uses instance getters. Field-only properties still read storage
+directly and value receivers still request an address.
+
 ## Synthesized method body views (2026-12-12)
 
 A single-body request for `BoundTreeView.Both` previously returned a lowered

@@ -1,0 +1,115 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static partial class SynthesizedMethodBodyFactory {
+    internal static func ResolveInstanceMethod(type: NamedTypeSymbol, name: string, parameterTypes: IReadOnlyList<TypeSymbol>) -> MethodSymbol {
+        let members = type.GetMembers(name)
+        for member in members {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            if method.IsStatic || method.IsGenericMethod {
+                continue
+            }
+
+            let parameters = method.Parameters
+            if parameters.Length != parameterTypes.Count {
+                continue
+            }
+
+            var index = 0
+            while index < parameters.Length && parameters[index].RefKind == RefKind.None &&
+                ParameterTypesMatch(parameters[index].Type, parameterTypes[index]) {
+                index += 1
+            }
+
+            if index == parameters.Length {
+                return method
+            }
+        }
+
+        let expectedParameters = string.Join(", ", parameterTypes.Select(parameter => parameter.ToDisplayString(SymbolDisplayFormat.RavenSymbolKeyFormat)))
+        let candidates = string.Join(", ", members.OfType<MethodSymbol>().Select(method => method.ToDisplayString(SymbolDisplayFormat.RavenSymbolKeyFormat)))
+        let owner = type.ToDisplayString(SymbolDisplayFormat.RavenSymbolKeyFormat)
+        throw InvalidOperationException("Failed to resolve method '${owner}.${name}(${expectedParameters})'. Candidates: ${candidates}")
+    }
+
+    private static func ParameterTypesMatch(first: TypeSymbol, second: TypeSymbol) -> bool {
+        if object.ReferenceEquals(first, second) {
+            return true
+        }
+
+        let left = if first.GetNullableAbiProjection() == NullableAbiProjection.AnnotatedUnderlyingType {
+            first.GetNonNullableType()
+        } else {
+            first
+        }
+        let right = if second.GetNullableAbiProjection() == NullableAbiProjection.AnnotatedUnderlyingType {
+            second.GetNonNullableType()
+        } else {
+            second
+        }
+
+        if SymbolEqualityComparer.Default.Equals(left, right) {
+            return true
+        }
+
+        if left.SpecialType != SpecialType.None && left.SpecialType == right.SpecialType {
+            return true
+        }
+
+        if left is ArrayTypeSymbol leftArray && right is ArrayTypeSymbol rightArray {
+            return leftArray.Rank == rightArray.Rank && ParameterTypesMatch(leftArray.ElementType, rightArray.ElementType)
+        }
+
+        return string.Equals(
+            left.ToDisplayString(SymbolDisplayFormat.RavenSymbolKeyFormat),
+            right.ToDisplayString(SymbolDisplayFormat.RavenSymbolKeyFormat),
+            StringComparison.Ordinal)
+    }
+
+    internal static func ResolvePropertyGetter(type: NamedTypeSymbol, propertyName: string, isStatic: bool = false) -> MethodSymbol {
+        let getter: MethodSymbol = TryResolvePropertyGetter(type, propertyName, isStatic) else {
+            throw InvalidOperationException("Failed to resolve property getter '${type.ToDisplayString()}.${propertyName}'.")
+        }
+
+        return getter
+    }
+
+    internal static func TryResolvePropertyGetter(type: NamedTypeSymbol, propertyName: string, isStatic: bool = false) -> MethodSymbol? {
+        var current: NamedTypeSymbol? = type
+        while let owner: NamedTypeSymbol = current {
+            for member in owner.GetMembers(propertyName) {
+                if member is PropertySymbol { GetMethod: MethodSymbol getter } &&
+                    getter.IsStatic == isStatic && getter.Parameters.IsEmpty {
+                    return getter
+                }
+            }
+
+            current = owner.BaseType
+        }
+
+        return null
+    }
+
+    private static func CreateSelfPropertyGetterAccess(method: MethodSymbol, property: PropertySymbol) -> BoundExpression =>
+        CreatePropertyGetterAccess(BoundSelfExpression(method.ContainingType!), property)
+
+    internal static func CreatePropertyGetterAccess(receiver: BoundExpression, property: PropertySymbol) -> BoundExpression {
+        let source = (property as SourcePropertySymbol) ?? (property.UnderlyingSymbol as SourcePropertySymbol)
+        if source is SourcePropertySymbol { EmitAsFieldOnly: true, BackingField: SourceFieldSymbol storage } {
+            return BoundFieldAccess(receiver, storage)
+        }
+
+        let getter: MethodSymbol = property.GetMethod else {
+            throw InvalidOperationException("Property '${property.Name}' does not have a getter.")
+        }
+
+        return BoundInvocationExpression(getter, Array.Empty<BoundExpression>(), receiver,
+            requiresReceiverAddress: property.ContainingType?.IsValueType == true)
+    }
+}
