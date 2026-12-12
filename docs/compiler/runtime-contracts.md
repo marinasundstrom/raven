@@ -26,6 +26,19 @@ delegates. The C# host supplies these services during bootstrap.
   Structural tuples carry element names and types directly. Nominal tuples use
   the target's storage definition and project logical elements across Rest fields.
 
+## Indexer captures and tuple storage (2026-12-12)
+
+`StorageAccessLowering` follows the storage path already selected by tuple
+projection. For a nested field it visits the receiver once, follows each
+`Rest` field in order and requests the receiver address when writing.
+Structural tuples without a storage path keep ordinary member access.
+The pass makes no target selection.
+
+An indexer with captures evaluates them before the read or assignment.
+The final access carries no captures, so visiting the new block cannot
+repeat their side effects. An uncaptured indexer follows the ordinary
+visitor path.
+
 ## Callable declaration plan port (2026-12-03)
 
 SourceCallablePlan declaration admission, override classification and backend

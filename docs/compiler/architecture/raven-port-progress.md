@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Indexer captures and tuple field access (2026-12-12)
+
+Both sources use `StorageAccessLowering` for indexer reads and assignments
+and for logical tuple fields with nested storage. The C# lowerer delegates
+ordinary fields, missing receivers and uncaptured indexers to the standard
+visitor. Capture lists are already immutable, so the new block can reuse
+the snapshot and append its final operation without a LINQ iterator.
+Tuple placement remains a decision of the selected target.
+
+The .NET 11 C# parity run passed 5,249 cases. All six shared access tests
+passed against the isolated Raven implementation, which passed IL
+verification. All 84 focused tests passed, including .NET writes to elements
+8 and 15 and logical tuple field checks on both target profiles. This does
+not establish self-hosting or native neoCLR execution.
+
 ## Explicit scope-exit cleanup (2026-12-12)
 
 Ported `ScopeExitCleanupRewriter` to Raven and extracted the matching C#
