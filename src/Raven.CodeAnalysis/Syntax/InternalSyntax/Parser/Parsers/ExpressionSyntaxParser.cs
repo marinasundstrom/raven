@@ -1209,8 +1209,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
 
             var next = PeekToken();
 
-            return !(_stopOnOpenBrace && HasLineBreakBeforePeekToken()) &&
-                !next.IsKind(SyntaxKind.FatArrowToken) && CanFollowCompositeCast(typeName, next);
+            return !next.IsKind(SyntaxKind.FatArrowToken) && CanFollowCast(typeName, next);
         }
         finally
         {
@@ -2584,10 +2583,14 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
         return MacroExpansionExpression(keyword, expression);
     }
 
-    private bool CanFollowCompositeCast(TypeSyntax type, SyntaxToken token)
+    private bool CanFollowCast(TypeSyntax type, SyntaxToken token)
     {
-        // Union/intersection names also parse as bitwise expressions. A newline,
-        // binary operator, or member access continues grouping rather than a cast.
+        // A grouped name can end a statement. Never consume the next line
+        // or a closing brace as its cast operand.
+        if (token.IsKind(SyntaxKind.CloseBraceToken) ||
+            ((_stopOnOpenBrace || type is NameSyntax) && HasLineBreakBeforePeekToken()))
+            return false;
+
         return type is not (IntersectionTypeSyntax or UnionTypeSyntax) ||
             (!HasLineBreakBeforePeekToken() && CanStartExpressionAfterMatchArrow(token) &&
              !token.IsKind(SyntaxKind.MinusToken) &&
@@ -2641,8 +2644,7 @@ internal partial class ExpressionSyntaxParser : SyntaxParser
         {
             var closeParen = ReadToken();
             var next = PeekToken();
-            if (!(_stopOnOpenBrace && HasLineBreakBeforePeekToken()) &&
-                CanFollowCompositeCast(typeName, next) &&
+            if (CanFollowCast(typeName, next) &&
                 !next.IsKind(SyntaxKind.DotToken) &&
                 !next.IsKind(SyntaxKind.CommaToken) &&
                 !next.IsKind(SyntaxKind.CloseParenToken) &&

@@ -1,5 +1,12 @@
 # Syntactic and semantic stabilization
 
+## Cast lookahead at statement boundaries (2026-12-12)
+
+A parenthesized constant followed by a declaration was parsed as a cast.
+The resulting type lookup reported RAV0103 on a valid field. Both parsers
+now preserve the grouped name at a newline or closing brace. This also fixes
+the parenthesized initializer probe recorded in the port log.
+
 ## Named string constants (2026-12-12)
 
 The prelude port exposed RAV0171 on concatenated constant names and multiline

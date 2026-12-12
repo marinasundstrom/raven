@@ -23,6 +23,10 @@ applicability still uses the annotated parameter and return types. For example,
 including null input. An applicable operator controls the conversion result;
 reference annotations do not turn that call into a null-short-circuit operation.
 
+When a name in parentheses could also be a value, start the cast operand
+on the same line as the closing parenthesis. In `(T)value`, the parser reads
+a cast. A line break or closing brace after `(value)` leaves the name grouped.
+
 Parenthesized names joined by `|` or `&` can also be ordinary bitwise
 expressions. They form a composite-type cast only when followed on the same
 line by an expression operand. A following binary operator, member access,

@@ -681,6 +681,8 @@ LambdaParameter          ::= Parameter
    including nested patterns. This is a semantic restriction, not a ban on
    positional or sequence syntax. *)
 
+(* A parenthesized name followed by a line break or closing brace is
+   a grouped expression. A named cast operand starts on the same line. *)
 CastExpression           ::= '(' Type ')' UnaryExpression ;
 
 PostfixExpression        ::= PrimaryExpression { PostfixTrailer } ;

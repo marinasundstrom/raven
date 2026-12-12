@@ -6,6 +6,20 @@ namespace Raven.CodeAnalysis.Syntax.Parser.Tests;
 public sealed class ExpressionParserContractTests
 {
     [Theory]
+    [InlineData("\nconst Next = 1", SyntaxKind.ConstKeyword)]
+    [InlineData("\nlet next = 1", SyntaxKind.LetKeyword)]
+    [InlineData("\nNext()", SyntaxKind.IdentifierToken)]
+    [InlineData(" }", SyntaxKind.CloseBraceToken)]
+    public void ParenthesizedNameLeavesTheNextStatementOrClosingBrace(string after, SyntaxKind expected)
+    {
+        var parser = Parser("(value)" + after);
+        var result = parser.ParseExpression().CreateRed();
+        Assert.IsType<ParenthesizedExpressionSyntax>(result);
+        Assert.Empty(parser.Diagnostics);
+        Assert.Equal(expected, parser.PeekToken().Kind);
+    }
+
+    [Theory]
     [InlineData("value", SyntaxKind.IdentifierName)]
     [InlineData("42", SyntaxKind.NumericLiteralExpression)]
     [InlineData("true", SyntaxKind.TrueLiteralExpression)]

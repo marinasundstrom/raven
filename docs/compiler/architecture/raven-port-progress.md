@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Parenthesized names at statement boundaries (2026-12-12)
+
+Both parser implementations use the same cast lookahead for lambda detection
+and parenthesized expressions. All four new boundary cases failed on the old
+C# parser. C# parity passes 4,682 tests and 75 adjacent tests pass. The original
+grouped prelude probe now emits. The 67 shared expression tests also pass with
+the Raven expression and pattern parsers compiled together against the ported
+library. The isolated test harness adds friend access to copies of the assemblies
+and aliases the new expression parser. Pattern parsing checks its parent by
+type identity, so both parser types must come from the same assembly.
+
+ILVerify also found a separate stack underflow in ConcatSyntaxLists at an
+array store with a postfix increment. It reproduces in the earlier full library.
+
 ## Default imports and Optional convention (2026-12-12)
 
 The three shared contracts check the exact multiline constant, SourceText,

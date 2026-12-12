@@ -993,8 +993,7 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
             }
             ReadToken()
             let next = PeekToken()
-            return !(_stopOnOpenBrace && HasLineBreakBeforePeekToken()) &&
-                !next.IsKind(SyntaxKind.FatArrowToken) && CanFollowCompositeCast(typeName, next)
+            return !next.IsKind(SyntaxKind.FatArrowToken) && CanFollowCast(typeName, next)
         } finally {
             checkpoint.Rewind()
         }
@@ -2043,9 +2042,14 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
         return MacroExpansionExpression(keyword, expression)
     }
 
-    private func CanFollowCompositeCast(type: TypeSyntax, token: SyntaxToken) -> bool {
-        // Union/intersection names also parse as bitwise expressions. A newline,
-        // binary operator, or member access continues grouping rather than a cast.
+    private func CanFollowCast(type: TypeSyntax, token: SyntaxToken) -> bool {
+        // A grouped name can end a statement. Never consume the next line
+        // or a closing brace as its cast operand.
+        if (token.IsKind(SyntaxKind.CloseBraceToken) ||
+            ((_stopOnOpenBrace || type is NameSyntax) && HasLineBreakBeforePeekToken())) {
+            return false
+        }
+
         return type is not (IntersectionTypeSyntax or UnionTypeSyntax) ||
             (!HasLineBreakBeforePeekToken() && CanStartExpressionAfterMatchArrow(token) &&
              !token.IsKind(SyntaxKind.MinusToken) &&
@@ -2096,8 +2100,7 @@ internal open class ExpressionSyntaxParser : SyntaxParser {
         if (!startsWithMemberBinding && PeekToken().IsKind(SyntaxKind.CloseParenToken)) {
             let closeParen = ReadToken()
             let next = PeekToken()
-            if (!(_stopOnOpenBrace && HasLineBreakBeforePeekToken()) &&
-                CanFollowCompositeCast(typeName, next) &&
+            if (CanFollowCast(typeName, next) &&
                 !next.IsKind(SyntaxKind.DotToken) &&
                 !next.IsKind(SyntaxKind.CommaToken) &&
                 !next.IsKind(SyntaxKind.CloseParenToken) &&
