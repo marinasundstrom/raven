@@ -7,6 +7,17 @@
 
 # neoCLR CLI bridge and native metadata replacement
 
+## Value constructor initialization (2026-12-12)
+
+A value constructor initializes owned storage or delegates to another constructor.
+MethodBodyGenerator uses CLI value initialization for source structs and synthesized
+record struct copies. It avoids a reference base call on a managed address.
+LinearMethodBody already restricts base calls to reference types and represents
+implicit self initialization with default field assignments. Native writers must
+preserve that ordering for supported value declarations. This change adds no
+native record storage capability or metadata rows. The regression checks execute
+nested struct constructors and verify the resulting .NET image.
+
 ## Explicit integer/pointer conversion bridge (2026-12-03)
 
 Native intent is explicit conversion between integer values and native addresses,

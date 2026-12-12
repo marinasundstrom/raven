@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Initialize struct storage directly in .NET constructors and synthesized record struct copies.
+
 - 2026-12-12: Prefer matching delegate input types when inferring generic results from overloaded methods such as Path.GetFileName.
 
 - 2026-12-12: Port the code generation debug switches and conditional logging overloads to Raven.

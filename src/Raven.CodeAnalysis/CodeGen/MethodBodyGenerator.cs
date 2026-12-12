@@ -2318,6 +2318,12 @@ internal partial class MethodBodyGenerator
 
     private void EmitRecordCopyConstructorPrelude(SourceNamedTypeSymbol recordType)
     {
+        if (recordType.TypeKind == TypeKind.Struct)
+        {
+            EmitSynthesizedConstructorPrelude(recordType);
+            return;
+        }
+
         var baseType = recordType.BaseType;
         var baseCopyCtorSymbol = baseType is SourceNamedTypeSymbol { IsRecord: true } sourceBase
             ? sourceBase.Constructors.FirstOrDefault(c =>
@@ -3177,6 +3183,14 @@ internal partial class MethodBodyGenerator
 
             if (sourceMethod.HasConstructorInitializerSyntax)
                 return;
+        }
+
+        // Value types initialize their own storage. Explicit self delegation above
+        // must run without a second initialization that would erase its writes.
+        if (TryGetSourceTypeDefinition(MethodSymbol.ContainingType) is { TypeKind: TypeKind.Struct } valueType)
+        {
+            EmitSynthesizedConstructorPrelude(valueType);
+            return;
         }
 
         ILGenerator.Emit(OpCodes.Ldarg_0);

@@ -16,6 +16,15 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Struct constructor initialization (2026-12-12)
+
+The unported MethodBodyGenerator now shares the existing value initialization
+path with synthesized value constructors. Two .NET verification regressions failed
+before the fix. All 82 focused and adjacent tests now pass, including constructor
+delegation, inherited record behavior and neoCLR-configured semantic checks.
+ILVerify also accepted the entire emitted reference pack component. Native
+neoCLR execution was not exercised.
+
 ## Method group input matching (2026-12-12)
 
 The C# and Raven implementations now retain a fallback while checking for an

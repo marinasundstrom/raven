@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Struct constructor verification (2026-12-12)
+
+The nested framework rank in ReferenceAssemblyPaths exposed invalid CLI base
+calls in ordinary struct constructors and synthesized record struct copies.
+Both worked in a runtime smoke test but failed verification. MethodBodyGenerator
+now initializes value storage before field assignments or copy operations.
+Explicit constructor delegation retains control of initialization. The existing
+union case prelude already handles value storage this way.
+
 ## Method group inference with known inputs (2026-12-12)
 
 Porting reference pack discovery exposed an order-dependent failure in
