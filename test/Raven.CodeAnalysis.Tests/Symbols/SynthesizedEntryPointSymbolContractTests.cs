@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 
+using Raven.CodeAnalysis.Macros;
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
@@ -10,6 +11,113 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 [Trait("Target", "Shared")]
 public sealed class SynthesizedEntryPointSymbolContractTests
 {
+    [Fact]
+    public void ExecutableTreesSuppressEmptyFallbackAndRetainSourceOrder()
+    {
+        var empty = Parse("");
+        var first = Parse("namespace One.Two\nreturn 1");
+        var second = Parse("let other = 2");
+        var compilation = Compilation.Create("Test", [empty, first, second]);
+        var global = NewNamespace();
+        var named = NewNamespace();
+        var resolutions = new List<string>();
+        compilation.InitializeTopLevelPrograms(new Services(), MacroRegistry.Create([]), global, name =>
+        {
+            resolutions.Add(name);
+            return named;
+        });
+
+        Assert.Same(first, compilation.SyntaxTreeWithFileScopedCode);
+        Assert.Equal(new[] { "One.Two" }, resolutions);
+        Assert.Same(first, Assert.Single(named.GetMembers()).DeclaringSyntaxReferences.Single().SyntaxTree);
+        Assert.Same(second, Assert.Single(global.GetMembers()).DeclaringSyntaxReferences.Single().SyntaxTree);
+    }
+
+    [Fact]
+    public void FallbackSkipsDeclarationsAndExplicitMainAndUsesGlobalNamespace()
+    {
+        var empty = Parse("namespace Empty");
+        var compilation = Compilation.Create("Test", [Parse("class A {}"), Parse("func Main() {}"), empty, Parse("")]);
+        var global = NewNamespace();
+        compilation.InitializeTopLevelPrograms(new Services(), MacroRegistry.Create([]), global,
+            _ => throw new InvalidOperationException("Fallback must use the global namespace."));
+
+        Assert.Same(empty, compilation.SyntaxTreeWithFileScopedCode);
+        var program = Assert.IsType<SynthesizedProgramClassSymbol>(Assert.Single(global.GetMembers()));
+        Assert.False(Assert.Single(program.GetMembers().OfType<SynthesizedMainMethodSymbol>()).ContainsExecutableCode);
+    }
+
+    [Fact]
+    public void DeclarationsAloneDoNotSynthesizeAProgram()
+    {
+        var compilation = Compilation.Create("Test", [Parse("class C {}"), Parse("func Main() {}")]);
+        var global = NewNamespace();
+        compilation.InitializeTopLevelPrograms(new Services(), MacroRegistry.Create([]), global, _ => null);
+        Assert.Null(compilation.SyntaxTreeWithFileScopedCode);
+        Assert.Empty(global.GetMembers());
+    }
+
+    [Theory]
+    [InlineData(MacroInvocationTargets.NamespaceMember, true)]
+    [InlineData(MacroInvocationTargets.NamespaceMember | MacroInvocationTargets.TypeMember, true)]
+    [InlineData(MacroInvocationTargets.NamespaceMember | MacroInvocationTargets.Statement, false)]
+    [InlineData(MacroInvocationTargets.NamespaceMember | MacroInvocationTargets.Expression, false)]
+    [InlineData(MacroInvocationTargets.TypeMember, false)]
+    public void DeclarationOnlyNamespaceMacrosAreExcludedFromExecutableStatements(MacroInvocationTargets targets, bool removed)
+    {
+        var tree = Parse("let before = 1\nGenerate! { source }\nlet after = 2\nGenerate! { other }");
+        var compilation = Compilation.Create("Test", [tree]);
+        var scope = compilation.GetFileScopeInfo(tree.GetRoot());
+        Assert.Equal(4, scope.Globals.Count);
+        var registry = MacroRegistry.Create([new MacroReference(new GenerateMacro(targets))]);
+
+        var statements = compilation.GetBindableGlobalStatements(scope, registry);
+
+        if (removed)
+            Assert.Equal(new[] { scope.Globals[0], scope.Globals[2] }, statements);
+        else
+            Assert.Same(scope.Globals, statements);
+        Assert.Same(scope.Globals, compilation.GetBindableGlobalStatements(scope, MacroRegistry.Create([])));
+    }
+
+    [Fact]
+    public void DeclarationMacroDoesNotClaimTheFirstExecutableTree()
+    {
+        var macro = Parse("Generate! { source }");
+        var executable = Parse("namespace Other\nreturn 42");
+        var compilation = Compilation.Create("Test", [macro, executable]);
+        var registry = MacroRegistry.Create([new MacroReference(new GenerateMacro(MacroInvocationTargets.NamespaceMember))]);
+        var global = NewNamespace();
+        compilation.InitializeTopLevelPrograms(new Services(), registry, global, _ => null);
+        Assert.Same(executable, compilation.SyntaxTreeWithFileScopedCode);
+        Assert.Same(executable, Assert.Single(global.GetMembers()).DeclaringSyntaxReferences.Single().SyntaxTree);
+    }
+
+    private static SourceNamespaceSymbol NewNamespace()
+    {
+        var assembly = Make<AssemblySymbol>(SymbolKind.Assembly, "Test");
+        var module = Make<ModuleSymbol>(SymbolKind.Module, "Test");
+        Set(assembly, "get_ContainingModule", module);
+        Set(module, "get_ContainingAssembly", assembly);
+        return new SourceNamespaceSymbol("", assembly, null, [], []);
+    }
+
+    private static SyntaxTree Parse(string source)
+    {
+        var tree = SyntaxTree.ParseText(source);
+        Assert.Empty(tree.GetDiagnostics());
+        return tree;
+    }
+
+    public sealed class GenerateMacro(MacroInvocationTargets targets) : IMacroDefinition
+    {
+        public string Namespace => "";
+        public string Name => "Generate";
+        public MacroInvocationTargets InvocationTargets => targets;
+        public FreestandingMacroExpansionResult Expand() => throw new InvalidOperationException("Selection must not expand macros.");
+    }
+
+
     [Theory]
     [InlineData("", false, false, false)]
     [InlineData("let number = 42", true, false, false)]

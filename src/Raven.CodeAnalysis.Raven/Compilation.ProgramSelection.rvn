@@ -1,0 +1,104 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Compilation {
+    internal field SyntaxTreeWithFileScopedCode: SyntaxTree? = null
+
+    internal func InitializeTopLevelPrograms(
+        services: EntryPointServices,
+        registry: MacroRegistry,
+        globalNamespace: SourceNamespaceSymbol,
+        resolveNamespace: (string) -> SourceNamespaceSymbol?) -> () {
+        var fallback: CompilationUnitSyntax? = null
+        var hasProgram = false
+        for tree in SyntaxTrees {
+            if tree is null {
+                continue
+            }
+
+            let root = tree.GetRoot()
+            let scope = GetFileScopeInfo(root)
+            if scope.HasMain {
+                continue
+            }
+
+            let globals = GetBindableGlobalStatements(scope, registry)
+            if globals.Count == 0 {
+                if !scope.HasNonGlobalMembers {
+                    fallback ??= root
+                }
+                continue
+            }
+
+            SyntaxTreeWithFileScopedCode ??= tree
+            let declaration = root.Members.OfType<FileScopedNamespaceDeclarationSyntax>().FirstOrDefault()
+            let target = if let ns: FileScopedNamespaceDeclarationSyntax = declaration {
+                resolveNamespace(ns.Name.ToValueString()) ?? globalNamespace
+            } else {
+                globalNamespace
+            }
+            GetOrCreateTopLevelProgram(services, root, target, globals)
+            hasProgram = true
+        }
+
+        // Even a file-scoped namespace uses the global namespace for an empty program.
+        if !hasProgram && fallback is CompilationUnitSyntax empty {
+            SyntaxTreeWithFileScopedCode ??= empty.SyntaxTree
+            GetOrCreateTopLevelProgram(services, empty, globalNamespace, Array.Empty<GlobalStatementSyntax>())
+        }
+    }
+
+    internal func GetBindableGlobalStatements(scope: FileScopeInfo, registry: MacroRegistry) -> IReadOnlyList<GlobalStatementSyntax> {
+        let globals = scope.Globals
+        if !scope.HasMacroCandidates {
+            return globals
+        }
+
+        for i in 0..globals.Count {
+            if !IsDeclarationOnlyMacroCarrier(globals[i], registry) {
+                continue
+            }
+
+            let filtered = ImmutableArray.CreateBuilder<GlobalStatementSyntax>(globals.Count - 1)
+            for j in 0..i {
+                filtered.Add(globals[j])
+            }
+
+            for j in (i + 1)..globals.Count {
+                if !IsDeclarationOnlyMacroCarrier(globals[j], registry) {
+                    filtered.Add(globals[j])
+                }
+            }
+
+            return filtered.DrainToImmutable()
+        }
+
+        return globals
+    }
+
+    private func IsDeclarationOnlyMacroCarrier(global: GlobalStatementSyntax, registry: MacroRegistry) -> bool {
+        let statement: ExpressionStatementSyntax = global.Statement else {
+            return false
+        }
+        let expression: FreestandingMacroExpressionSyntax = statement.Expression else {
+            return false
+        }
+        if !expression.TryGetMacroName(out var name) ||
+            !registry.TryResolveFreestandingMacro(SyntaxTrees, expression, name, out var macro, out var ambiguous) ||
+            ambiguous {
+            return false
+        }
+
+        let targets = macro.Descriptor.InvocationTargets
+        return targets.HasFlag(MacroInvocationTargets.NamespaceMember) &&
+            !targets.HasFlag(MacroInvocationTargets.Expression) &&
+            !targets.HasFlag(MacroInvocationTargets.Statement)
+    }
+}

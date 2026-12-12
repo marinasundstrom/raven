@@ -24,7 +24,6 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
     private readonly SyntaxTree[] _macroSyntaxTrees;
     private readonly MetadataReference[] _references;
     private readonly MacroReference[] _macroReferences;
-    internal SyntaxTree? SyntaxTreeWithFileScopedCode;
     private readonly ConcurrentDictionary<MetadataReference, AssemblySymbol> _metadataReferenceSymbols = new();
     private readonly ConcurrentDictionary<SyntaxTree, SourceDiagnosticSuppressionMap> _sourceDiagnosticSuppressionMaps = new();
     private readonly ConcurrentDictionary<string, object> _namespaceSymbolCache = new(StringComparer.Ordinal);
@@ -982,7 +981,8 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
         foreach (var macroNamespace in _macroRegistry.Namespaces)
             GetOrCreateNamespaceSymbol(macroNamespace);
 
-        InitializeTopLevelPrograms();
+        InitializeTopLevelPrograms(this, _macroRegistry, SourceGlobalNamespace,
+            name => GetOrCreateNamespaceSymbol(name)?.AsSourceNamespace());
     }
 
     internal ImmutableArray<MacroReference> GetActiveMacroReferences(MacroReference? localMacroReference)
@@ -1191,64 +1191,6 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
 
     internal ReflectionTypeLoader ReflectionTypeLoader => _target.ReflectionTypeLoader;
 
-    private void InitializeTopLevelPrograms()
-    {
-        var createdForBindableGlobals = false;
-
-        foreach (var tree in SyntaxTrees)
-        {
-            if (tree is null)
-                continue;
-
-            if (tree.GetRoot() is not CompilationUnitSyntax compilationUnit)
-                continue;
-
-            var bindableGlobals = GetBindableGlobalStatements(compilationUnit);
-            if (!bindableGlobals.Any())
-                continue;
-
-            if (GetFileScopeInfo(compilationUnit).HasMain)
-                continue;
-
-            if (SyntaxTreeWithFileScopedCode is null)
-                SyntaxTreeWithFileScopedCode = tree;
-
-            var fileScopedNamespace = compilationUnit.Members
-                .OfType<FileScopedNamespaceDeclarationSyntax>()
-                .FirstOrDefault();
-
-            SourceNamespaceSymbol targetNamespace = fileScopedNamespace is null
-                ? SourceGlobalNamespace
-                : GetOrCreateNamespaceSymbol(fileScopedNamespace.Name.ToValueString())?.AsSourceNamespace()
-                    ?? SourceGlobalNamespace;
-
-            GetOrCreateTopLevelProgram(compilationUnit, targetNamespace, bindableGlobals);
-            createdForBindableGlobals = true;
-        }
-
-        if (createdForBindableGlobals)
-            return;
-
-        foreach (var tree in SyntaxTrees)
-        {
-            if (tree is null)
-                continue;
-
-            if (tree.GetRoot() is not CompilationUnitSyntax compilationUnit)
-                continue;
-
-            var bindableGlobals = GetBindableGlobalStatements(compilationUnit);
-            if (bindableGlobals.Any() ||
-                GetFileScopeInfo(compilationUnit).HasMain ||
-                HasNonGlobalMembers(compilationUnit))
-                continue;
-
-            SyntaxTreeWithFileScopedCode ??= tree;
-            GetOrCreateTopLevelProgram(compilationUnit, SourceGlobalNamespace, bindableGlobals);
-            break;
-        }
-    }
-
     internal TopLevelProgramMembers GetOrCreateTopLevelProgram(
         CompilationUnitSyntax compilationUnit,
         SourceNamespaceSymbol targetNamespace,
@@ -1387,33 +1329,7 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
     internal IReadOnlyList<GlobalStatementSyntax> GetBindableGlobalStatements(CompilationUnitSyntax compilationUnit)
     {
         var scope = GetFileScopeInfo(compilationUnit);
-        return scope.HasMacroCandidates
-            ? scope.Globals.Where(global => !IsDeclarationOnlyMacroCarrier(global)).ToImmutableArray()
-            : scope.Globals;
-    }
-
-    private bool IsDeclarationOnlyMacroCarrier(GlobalStatementSyntax global)
-    {
-        if (global.Statement is not ExpressionStatementSyntax
-            {
-                Expression: FreestandingMacroExpressionSyntax expression
-            } ||
-            !FreestandingMacroInvocation.TryCreate(expression, out var invocation) ||
-            !invocation.TryGetMacroName(out var macroName) ||
-            !GetMacroRegistry().TryResolveFreestandingMacro(
-                this,
-                expression,
-                macroName,
-                out var macro,
-                out var isAmbiguous) ||
-            isAmbiguous)
-        {
-            return false;
-        }
-
-        var targets = macro.Descriptor.InvocationTargets;
-        return targets.HasFlag(MacroInvocationTargets.NamespaceMember) &&
-            (targets & (MacroInvocationTargets.Expression | MacroInvocationTargets.Statement)) == 0;
+        return scope.HasMacroCandidates ? GetBindableGlobalStatements(scope, GetMacroRegistry()) : scope.Globals;
     }
 
     internal bool HasRunnableFileScopeCode(CompilationUnitSyntax compilationUnit)

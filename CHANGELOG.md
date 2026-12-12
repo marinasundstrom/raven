@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Port top-level program selection to Raven and avoid copying global statements when no declaration-only macro needs filtering.
+
 - 2026-12-12: Port per-tree Program, Main and MainAsync synthesis. Reuse source locations and references across synthesized entry-point symbols.
 
 - 2026-12-12: Port namespace member discovery and reuse a single namespace enumeration for unfiltered queries in both implementations.

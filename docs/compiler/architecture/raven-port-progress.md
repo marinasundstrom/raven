@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Top-level program selection and macro carriers (2026-12-12)
+
+Both implementations scan files once, retaining the first eligible empty file as
+a global fallback only if no runnable file exists. Explicit Main takes precedence
+within its file. The existing registry resolves macro targets. Unresolved,
+ambiguous and mixed expression/declaration invocations stay in the statement list.
+
+On .NET 11, 4,795 C# parity cases and 176 adjacent tests passed. The isolated
+Raven assembly passed all 64 shared cases and IL verification. These checks cover
+file order, fallback and macro target selection without running a native runtime.
+
 ## Top-level program synthesis (2026-12-12)
 
 Both sources construct a readonly record struct containing the program,
