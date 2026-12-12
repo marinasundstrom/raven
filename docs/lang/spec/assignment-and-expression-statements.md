@@ -157,6 +157,8 @@ cannot acquire the same monitor accidentally.
 On .NET, the statement has the same effect as storing the gate in a hidden
 local, calling `System.Threading.Monitor.Enter`, executing the body in a `try`,
 and calling `System.Threading.Monitor.Exit` from `finally`.
+If the target cannot supply the required acquisition and release operations,
+the compiler reports RAVT008 at `lock`.
 
 Named positional declaration patterns may omit `else` when their input type and
 components make the match irrefutable. This includes record class/struct bindings

@@ -2,6 +2,18 @@ namespace Raven.CodeAnalysis;
 
 public partial class Compilation
 {
+    private Targets.LockMethods? _lockMethods;
+
+    internal Targets.LockMethods? GetLockMethods()
+    {
+        if (System.Threading.Volatile.Read(ref _lockMethods) is { } cached)
+            return cached;
+
+        // Only cache successful resolution, scoped to this compilation.
+        var methods = _target.RuntimeContract.ResolveLockMethods(this);
+        return methods is null ? null : System.Threading.Interlocked.CompareExchange(ref _lockMethods, methods, null) ?? methods;
+    }
+
     internal (string Exposed, string Implementation) DefaultItemCollectionTypes
         => _target.RuntimeContract.DefaultItemCollectionTypes;
 

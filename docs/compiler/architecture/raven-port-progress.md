@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Lock lowering and runtime support (2026-12-13)
+
+The C# and Raven lowerers capture the reference gate once and release
+it on normal and exceptional exits. The CLI target contract selects
+the monitor methods. Compilation caches a successful resolution. The
+binding and compilation adapters remain in the C# bootstrap compiler.
+
+On .NET 11, 62 focused cases and all 5,309 C# parity cases passed.
+The isolated Raven assembly passed IL verification and the same ten
+lock contract tests. Runtime execution covered return and exception
+cleanup on .NET. The neoCLR checks used symbol fixtures.
+
 ## Collection defaults in Raven target contracts (2026-12-13)
 
 Without an expected type, .NET exposes mutable List and Dictionary.

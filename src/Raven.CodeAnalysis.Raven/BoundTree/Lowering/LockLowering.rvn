@@ -1,0 +1,27 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Targets.*
+
+internal readonly struct LockLowering(visitor: BoundTreeRewriter, services: ObjectCreationLoweringServices) {
+    internal func Lower(node: BoundLockStatement, methods: LockMethods) -> BoundBlockStatement {
+        let gate = visitor.VisitExpression(node.Expression)!
+        let body = visitor.VisitStatement(node.Body)
+        let local = services.Temporary("lock", gate.Type!, false)
+        let access = services.ConvertValue(BoundLocalAccess(local), methods.Enter.Parameters[0].Type)
+        let declaration = BoundLocalDeclarationStatement([BoundVariableDeclarator(local, gate)])
+        let enter = BoundExpressionStatement(BoundInvocationExpression(methods.Enter, [access]))
+        let exit = BoundExpressionStatement(BoundInvocationExpression(methods.Exit, [access]))
+        let tryBlock = if let block: BoundBlockStatement = body {
+            block
+        } else {
+            BoundBlockStatement([body])
+        }
+        let cleanup = BoundBlockStatement([exit])
+        return BoundBlockStatement([
+            declaration,
+            enter,
+            BoundTryStatement(tryBlock, ImmutableArray<BoundCatchClause>.Empty, cleanup)
+        ])
+    }
+}

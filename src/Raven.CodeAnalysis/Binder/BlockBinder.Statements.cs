@@ -414,6 +414,10 @@ partial class BlockBinder
                 type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
                 lockStmt.Expression.GetLocation());
         }
+        else if (expression.Type is { IsReferenceType: true, TypeKind: not TypeKind.Error } && Compilation.GetLockMethods() is null)
+        {
+            _diagnostics.Report(Targets.TargetDiagnostics.UnsupportedLock(lockStmt.LockKeyword.GetLocation()));
+        }
 
         return new BoundLockStatement(expression, body);
     }

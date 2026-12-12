@@ -7,6 +7,21 @@
 
 # neoCLR CLI bridge and native metadata replacement
 
+## Lock statements (2026-12-13)
+
+The language requires mutual exclusion on one evaluated gate and release
+on every exit from the protected body. The neoCLR CLI profile currently
+inherits the monitor lookup in `CliRuntimeContract.ResolveLockMethods`.
+`LockLowering` emits calls to the selected methods around a try/finally
+region. Without compatible monitor methods the binder reports RAVT008.
+This bridge assumes support for finally cleanup. It does not define a
+native synchronization primitive or require native exception semantics.
+
+A native backend can replace the CLI calls with runtime synchronization
+and guaranteed scope-exit cleanup, preserving gate identity and release
+on early return. `LockLoweringContractTests` checks the neoCLR profile
+with symbol fixtures. Runtime execution coverage is currently on .NET.
+
 ## Value constructor initialization (2026-12-12)
 
 A value constructor initializes owned storage or delegates to another constructor.

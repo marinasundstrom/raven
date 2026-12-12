@@ -1,5 +1,20 @@
 # Runtime Contracts
 
+## Lock support (2026-12-13)
+
+The active runtime contract selects the acquisition and release methods
+for a reference gate. Both CLI profiles look for a public
+`System.Threading.Monitor` with exactly one eligible `Enter` and `Exit`
+each. Each operation must be public, static, concrete and non-generic,
+accept one object by value and return void or its unit projection.
+Other overloads do not participate. The compilation caches a successful
+pair so binding and lowering use the same symbols.
+
+For a valid reference gate, a missing or ambiguous pair produces RAVT008
+at the lock keyword. Value gates retain the reference-type diagnostic.
+Lowering captures the gate once, acquires before entering the protected
+region, and releases the same gate in the finally block.
+
 ## Dictionary rewriting (2026-12-12)
 
 Ordinary lowering and await rewriting share dictionary traversal. Both

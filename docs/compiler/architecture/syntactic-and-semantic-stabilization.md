@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Unsupported lock operations (2026-12-13)
+
+Lowering used to throw when a profile omitted System.Threading.Monitor
+or supplied no unique matching overload. Both CLI targets now resolve
+the pair through the runtime contract. The binder reports RAVT008 on
+the lock keyword for a valid gate when the pair is unavailable. Invalid
+value gates keep their existing diagnostic. The regression fixtures
+cover unavailable, ambiguous and malformed operations and the .NET
+runtime tests cover single evaluation, return and exceptional exit.
+
 ## Tuple signatures in partial types (2026-12-13)
 
 Declaring a tuple-valued base property before binding a partial derived

@@ -2,6 +2,9 @@ namespace Raven.CodeAnalysis.Targets;
 
 internal abstract partial class CliRuntimeContract
 {
+    internal virtual LockMethods? ResolveLockMethods(RuntimeContractServices compilation)
+        => LockMethods.Resolve(compilation.GetTypeByMetadataName("System.Threading.Monitor"));
+
     internal virtual (string Exposed, string Implementation) DefaultItemCollectionTypes
         => ("System.Collections.Generic.List`1", "System.Collections.Generic.List`1");
 

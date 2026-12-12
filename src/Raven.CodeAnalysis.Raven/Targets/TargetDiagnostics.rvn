@@ -27,6 +27,15 @@ internal static class TargetDiagnostics {
         return Diagnostic.Create(s_jumpSkipsResourceInitialization, location)
     }
 
+    private static readonly field s_unsupportedLock: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        "RAVT008", "Unsupported lock statement", "", "",
+        "The target runtime does not provide the required lock acquisition and release methods.",
+        "compiler", DiagnosticSeverity.Error, true)
+
+    internal static func UnsupportedLock(location: Location) -> Diagnostic {
+        return Diagnostic.Create(s_unsupportedLock, location)
+    }
+
     internal static func InvalidConfiguration(error: string?) -> Diagnostic? {
         return if let message: string = error {
             Diagnostic.Create(s_invalidTargetCore, Location.None, message)
