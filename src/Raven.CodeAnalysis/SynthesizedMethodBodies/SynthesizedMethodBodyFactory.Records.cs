@@ -101,7 +101,7 @@ internal static partial class SynthesizedMethodBodyFactory
         var selfAccess = new BoundSelfExpression(method.ContainingType!);
         var statements = new List<BoundStatement>();
         if (!recordType.IsValueType)
-            statements.Add(CreateNullGuardReturn(compilation, otherAccess, false));
+            statements.Add(CreateReferenceGuard(compilation, ResolveReferenceEquals(compilation), otherAccess, CreateNullLiteral(compilation), false));
         statements.Add(new BoundReturnStatement(
             CreateNominalValueEqualityExpression(compilation, method, recordType, selfAccess, otherAccess)));
 
@@ -143,52 +143,6 @@ internal static partial class SynthesizedMethodBodyFactory
             method.ContainingType!, selfAccess, otherAccess)));
 
         return new BoundBlockStatement(statements);
-    }
-
-    private static BoundBlockStatement CreateRecordEqualityOperatorBody(
-        Compilation compilation,
-        MethodSymbol method,
-        SourceNamedTypeSymbol recordType)
-    {
-        var left = new BoundParameterAccess(method.Parameters[0]);
-        var right = new BoundParameterAccess(method.Parameters[1]);
-        var statements = new List<BoundStatement>();
-
-        if (!recordType.IsValueType)
-        {
-            statements.Add(CreateReferenceEqualsGuardReturn(compilation, left, right, true));
-            statements.Add(CreateNullGuardReturn(compilation, left, false));
-        }
-
-        statements.Add(new BoundReturnStatement(CreateRecordTypedEqualsInvocation(compilation,
-            method.ContainingType!, left, right)));
-        return new BoundBlockStatement(statements);
-    }
-
-    private static BoundBlockStatement CreateRecordInequalityOperatorBody(
-        Compilation compilation,
-        MethodSymbol method,
-        SourceNamedTypeSymbol recordType)
-    {
-        var left = new BoundParameterAccess(method.Parameters[0]);
-        var right = new BoundParameterAccess(method.Parameters[1]);
-        var equalityOperator = method.ContainingType!.GetMembers("op_Equality").OfType<MethodSymbol>()
-            .Single(candidate => candidate.IsStatic && candidate.Parameters.Length == 2);
-        return new BoundBlockStatement([
-            new BoundReturnStatement(CreateLogicalNotExpression(compilation,
-                new BoundInvocationExpression(equalityOperator, [left, right])))
-        ]);
-    }
-
-    private static BoundExpression CreateRecordTypedEqualsInvocation(
-        Compilation compilation, NamedTypeSymbol type, BoundExpression left, BoundExpression right)
-    {
-        var equals = type.GetMembers("Equals").OfType<MethodSymbol>().Single(candidate =>
-            !candidate.IsStatic && candidate.Parameters.Length == 1 &&
-            SymbolEqualityComparer.Default.Equals(candidate.Parameters[0].Type.GetNonNullableType(), type));
-        return new BoundInvocationExpression(equals,
-            [CreateConversion(compilation, right, equals.Parameters[0].Type)], left,
-            requiresReceiverAddress: type.IsValueType);
     }
 
     private static BoundExpression CreateRecordVirtualEqualsInvocation(
@@ -243,39 +197,5 @@ internal static partial class SynthesizedMethodBodyFactory
         var equalsMethod = ResolveInstanceMethod(comparerType, nameof(Equals), [valueType, valueType]);
         var comparerInstance = new BoundInvocationExpression(defaultGetter, Array.Empty<BoundExpression>());
         return new BoundInvocationExpression(equalsMethod, [left, right], comparerInstance);
-    }
-
-    private static BoundExpression CreateReferenceEqualsInvocation(
-        Compilation compilation,
-        BoundExpression left,
-        BoundExpression right)
-    {
-        var objectType = compilation.GetSpecialType(SpecialType.System_Object)
-            ?? throw new InvalidOperationException("Failed to resolve System.Object.");
-        var referenceEquals = objectType.GetMembers(nameof(object.ReferenceEquals)).OfType<MethodSymbol>()
-            .SingleOrDefault(method => method.IsStatic && method.Parameters.Length == 2)
-            ?? throw new InvalidOperationException("Failed to resolve System.Object.ReferenceEquals(object, object).");
-        return new BoundInvocationExpression(referenceEquals, [left, right]);
-    }
-
-    private static BoundIfStatement CreateNullGuardReturn(
-        Compilation compilation,
-        BoundExpression value,
-        bool whenNull)
-    {
-        return new BoundIfStatement(
-            CreateReferenceEqualsInvocation(compilation, value, CreateNullLiteral(compilation)),
-            new BoundReturnStatement(CreateBoolLiteral(compilation, whenNull)));
-    }
-
-    private static BoundIfStatement CreateReferenceEqualsGuardReturn(
-        Compilation compilation,
-        BoundExpression left,
-        BoundExpression right,
-        bool whenEqual)
-    {
-        return new BoundIfStatement(
-            CreateReferenceEqualsInvocation(compilation, left, right),
-            new BoundReturnStatement(CreateBoolLiteral(compilation, whenEqual)));
     }
 }

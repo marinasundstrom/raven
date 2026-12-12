@@ -1,0 +1,66 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface RecordOperatorServices : BinaryOperatorServices {
+    val NullTypeSymbol: TypeSymbol { get; }
+}
+
+internal static partial class SynthesizedMethodBodyFactory {
+    internal static func CreateRecordEqualityOperatorBody(services: RecordOperatorServices, method: MethodSymbol,
+        recordType: SourceNamedTypeSymbol) -> BoundBlockStatement {
+        let owner = method.ContainingType ?? throw InvalidOperationException("Record equality requires a containing type.")
+        let left = BoundParameterAccess(method.Parameters[0])
+        let right = BoundParameterAccess(method.Parameters[1])
+        let result = BoundReturnStatement(CreateRecordTypedEqualsInvocation(services, owner, left, right))
+        if recordType.IsValueType {
+            return BoundBlockStatement([result])
+        }
+
+        let referenceEquals = ResolveReferenceEquals(services)
+        return BoundBlockStatement([
+            CreateReferenceGuard(services, referenceEquals, left, right, true),
+            CreateReferenceGuard(services, referenceEquals, left, CreateNullLiteral(services), false),
+            result
+        ])
+    }
+
+    internal static func CreateRecordInequalityOperatorBody(services: OperatorTypeProvider, method: MethodSymbol) -> BoundBlockStatement {
+        let owner = method.ContainingType ?? throw InvalidOperationException("Record inequality requires a containing type.")
+        let left = method.Parameters[0]
+        let right = method.Parameters[1]
+        let equal = ResolveMethod(owner, "op_Equality", [left.Type, right.Type], isStatic: true)
+        let call = BoundInvocationExpression(equal, [BoundParameterAccess(left), BoundParameterAccess(right)])
+        if !BoundUnaryOperator.TryLookup(services, SyntaxKind.ExclamationToken, equal.ReturnType, out let op) {
+            throw InvalidOperationException("Failed to bind synthesized unary operator '!'.")
+        }
+
+        return BoundBlockStatement([BoundReturnStatement(BoundUnaryExpression(op, call))])
+    }
+
+    private static func CreateRecordTypedEqualsInvocation(services: BinaryOperatorServices, type: NamedTypeSymbol,
+        left: BoundExpression, right: BoundExpression) -> BoundExpression {
+        let equals = ResolveInstanceMethod(type, "Equals", [type])
+        return BoundInvocationExpression(equals, [CreateConversion(services, right, equals.Parameters[0].Type)],
+            left, requiresReceiverAddress: type.IsValueType)
+    }
+
+    private static func ResolveReferenceEquals(services: OperatorTypeProvider) -> MethodSymbol {
+        let objectType = services.GetSpecialType(SpecialType.System_Object)
+        return ResolveMethod(objectType, "ReferenceEquals", [objectType, objectType], isStatic: true)
+    }
+
+    private static func CreateReferenceGuard(services: OperatorTypeProvider, referenceEquals: MethodSymbol,
+        left: BoundExpression, right: BoundExpression, result: bool) -> BoundIfStatement =>
+        BoundIfStatement(BoundInvocationExpression(referenceEquals, [left, right]),
+            BoundReturnStatement(CreateBoolLiteral(services, result)))
+
+    private static func CreateBoolLiteral(services: OperatorTypeProvider, value: bool) -> BoundLiteralExpression =>
+        BoundLiteralExpression(if value then BoundLiteralExpressionKind.TrueLiteral else BoundLiteralExpressionKind.FalseLiteral,
+            value, services.GetSpecialType(SpecialType.System_Boolean))
+
+    private static func CreateNullLiteral(services: RecordOperatorServices) -> BoundLiteralExpression =>
+        BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null!, services.NullTypeSymbol)
+}

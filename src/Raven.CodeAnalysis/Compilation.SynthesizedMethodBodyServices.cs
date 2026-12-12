@@ -2,7 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : SynthesizedMethodBodyServices, RecordHashServices
+public partial class Compilation : SynthesizedMethodBodyServices, RecordHashServices, RecordOperatorServices
 {
     NamedTypeSymbol? RecordHashServices.RecordHashCodeType => GetTypeByMetadataName("System.HashCode");
 

@@ -6,13 +6,17 @@ import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
 
 internal static partial class SynthesizedMethodBodyFactory {
-    internal static func ResolveInstanceMethod(type: NamedTypeSymbol, name: string, parameterTypes: IReadOnlyList<TypeSymbol>) -> MethodSymbol {
+    internal static func ResolveInstanceMethod(type: NamedTypeSymbol, name: string, parameterTypes: IReadOnlyList<TypeSymbol>) -> MethodSymbol =>
+        ResolveMethod(type, name, parameterTypes, isStatic: false)
+
+    private static func ResolveMethod(type: NamedTypeSymbol, name: string, parameterTypes: IReadOnlyList<TypeSymbol>,
+        isStatic: bool) -> MethodSymbol {
         let members = type.GetMembers(name)
         for member in members {
             let method: MethodSymbol = member else {
                 continue
             }
-            if method.IsStatic || method.IsGenericMethod {
+            if method.IsStatic != isStatic || method.IsGenericMethod {
                 continue
             }
 

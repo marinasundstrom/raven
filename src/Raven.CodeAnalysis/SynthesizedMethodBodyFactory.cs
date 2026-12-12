@@ -254,7 +254,7 @@ internal static partial class SynthesizedMethodBodyFactory
 
             if (string.Equals(method.Name, "op_Inequality", StringComparison.Ordinal))
             {
-                body = CreateRecordInequalityOperatorBody(compilation, method, operatorRecordType);
+                body = CreateRecordInequalityOperatorBody(compilation, method);
                 return true;
             }
         }

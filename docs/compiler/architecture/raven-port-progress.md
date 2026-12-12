@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Record equality and inequality operators (2026-12-12)
+
+Both implementations share static and instance member matching. Record classes test reference identity and null before calling typed Equals, resolving ReferenceEquals once. Structs invoke typed Equals by address without either guard. Native neoCLR compares components directly and does not use this equality overload lookup.
+
+On .NET 11, 4,859 C# parity cases and 89 focused cases passed. The isolated Raven build passed IL verification and 166 shared cases. Native neoCLR execution remains untested in this slice.
+
 ## Record hash synthesis (2026-12-12)
 
 The host supplies System.HashCode through RecordHashServices. Both implementations add the base hash for a derived record, the equality contract for a root class, or no prefix for a struct, then add the projected instance fields in order. The mutable accumulator is passed by address. Native neoCLR uses its own Combine(int, int) path over record properties. Revisit stored-field coverage there independently of the .NET accumulator API.

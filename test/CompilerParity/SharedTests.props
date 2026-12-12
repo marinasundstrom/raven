@@ -129,6 +129,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/SynthesizedBodyDeconstructionTests.cs" Link="SynthesizedBodyDeconstructionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/SynthesizedBodyRecordStorageTests.cs" Link="SynthesizedBodyRecordStorageTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/SynthesizedBodyRecordHashTests.cs" Link="SynthesizedBodyRecordHashTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/SynthesizedBodyRecordOperatorsTests.cs" Link="SynthesizedBodyRecordOperatorsTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/BoundNodeFactsContractTests.cs" Link="BoundNodeFactsContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/BoundRewriterSymbolListTests.cs" Link="BoundRewriterSymbolListTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/BoundTreeRewriterContractTests.cs" Link="BoundTreeRewriterContractTests.cs" />

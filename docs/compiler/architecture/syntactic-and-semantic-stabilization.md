@@ -1,5 +1,9 @@
 # Syntactic and semantic stabilization
 
+## Record operator overloads (2026-12-12)
+
+Generated inequality previously required exactly one static two-argument op_Equality. Match both operand types and passing modes before negating the result. SynthesizedBodyRecordOperatorsTests covers the unrelated overload, identity and null guards, and value-type receiver addressing.
+
 ## Record hash resolution and local identity (2026-12-12)
 
 Resolve the instance Add<T>(T) and parameterless integer ToHashCode members by signature. Ignore static lookalikes. Compiler-created hash and formatting locals are implicitly declared in the symbol model. SynthesizedBodyRecordHashTests checks the accumulator identity, prefixes and field inputs in both implementations.

@@ -9,11 +9,14 @@ namespace Raven.CodeAnalysis;
 internal static partial class SynthesizedMethodBodyFactory
 {
     internal static MethodSymbol ResolveInstanceMethod(NamedTypeSymbol type, string name, IReadOnlyList<TypeSymbol> parameterTypes)
+        => ResolveMethod(type, name, parameterTypes, isStatic: false);
+
+    private static MethodSymbol ResolveMethod(NamedTypeSymbol type, string name, IReadOnlyList<TypeSymbol> parameterTypes, bool isStatic)
     {
         var members = type.GetMembers(name);
         foreach (var member in members)
         {
-            if (member is not MethodSymbol method || method.IsStatic || method.IsGenericMethod)
+            if (member is not MethodSymbol method || method.IsStatic != isStatic || method.IsGenericMethod)
                 continue;
 
             var parameters = method.Parameters;

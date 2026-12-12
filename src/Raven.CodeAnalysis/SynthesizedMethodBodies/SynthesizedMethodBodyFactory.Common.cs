@@ -140,22 +140,8 @@ internal static partial class SynthesizedMethodBodyFactory
         return new BoundBinaryExpression(left, op, right);
     }
 
-    private static BoundExpression CreateLogicalNotExpression(Compilation compilation, BoundExpression operand)
-    {
-        if (!BoundUnaryOperator.TryLookup(compilation, SyntaxKind.ExclamationToken, operand.Type, out var op))
-            throw new InvalidOperationException("Failed to bind synthesized unary operator '!'.");
-
-        return new BoundUnaryExpression(op, operand);
-    }
-
     private static BoundLiteralExpression CreateIntLiteral(Compilation compilation, int value)
         => new(BoundLiteralExpressionKind.NumericLiteral, value, compilation.GetSpecialType(SpecialType.System_Int32)!);
-
-    private static BoundLiteralExpression CreateBoolLiteral(Compilation compilation, bool value)
-        => new(
-            value ? BoundLiteralExpressionKind.TrueLiteral : BoundLiteralExpressionKind.FalseLiteral,
-            value,
-            compilation.GetSpecialType(SpecialType.System_Boolean)!);
 
     private static BoundLiteralExpression CreateByteLiteral(Compilation compilation, byte value)
         => new(BoundLiteralExpressionKind.NumericLiteral, value, compilation.GetSpecialType(SpecialType.System_Byte)!);
@@ -193,7 +179,4 @@ internal static partial class SynthesizedMethodBodyFactory
 
     private static BoundLiteralExpression CreateStringLiteral(Compilation compilation, string value)
         => new(BoundLiteralExpressionKind.StringLiteral, value, compilation.GetSpecialType(SpecialType.System_String)!);
-
-    private static BoundLiteralExpression CreateNullLiteral(Compilation compilation)
-        => new(BoundLiteralExpressionKind.NullLiteral, null!, compilation.NullTypeSymbol);
 }
