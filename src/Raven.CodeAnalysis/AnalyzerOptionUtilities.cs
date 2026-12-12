@@ -6,19 +6,7 @@ namespace Raven.CodeAnalysis;
 internal static partial class AnalyzerOptionUtilities
 {
     public static bool IsAnalyzerDisabled(Type analyzerType, ImmutableHashSet<string> disabledAnalyzers)
-    {
-        if (disabledAnalyzers.IsEmpty)
-            return false;
-
-        if (disabledAnalyzers.Contains(analyzerType.Name) ||
-            disabledAnalyzers.Contains(analyzerType.FullName ?? string.Empty))
-        {
-            return true;
-        }
-
-        return analyzerType.Name is nameof(Diagnostics.UnusedLocalAnalyzer) or nameof(Diagnostics.UnusedParameterAnalyzer) &&
-               disabledAnalyzers.Contains(nameof(Diagnostics.UnusedVariableAnalyzer));
-    }
+        => !disabledAnalyzers.IsEmpty && MatchesAnalyzerName(analyzerType, disabledAnalyzers);
 
     public static bool IsAnalyzerEnabled(
         Type analyzerType,
@@ -28,17 +16,19 @@ internal static partial class AnalyzerOptionUtilities
         if (enabledAnalyzers.IsEmpty)
             return false;
 
-        if (enabledAnalyzers.Contains("*") ||
-            enabledAnalyzers.Contains("all") ||
-            enabledAnalyzers.Contains(analyzerType.Name) ||
-            enabledAnalyzers.Contains(analyzerType.FullName ?? string.Empty) ||
-            (category is not null && enabledAnalyzers.Contains($"category:{category}")))
-        {
-            return true;
-        }
-
-        return analyzerType.Name is nameof(Diagnostics.UnusedLocalAnalyzer) or nameof(Diagnostics.UnusedParameterAnalyzer) &&
-               enabledAnalyzers.Contains(nameof(Diagnostics.UnusedVariableAnalyzer));
+        return enabledAnalyzers.Contains("*") ||
+               enabledAnalyzers.Contains("all") ||
+               MatchesAnalyzerName(analyzerType, enabledAnalyzers) ||
+               (category is not null && enabledAnalyzers.Contains($"category:{category}"));
     }
 
+    private static bool MatchesAnalyzerName(Type analyzerType, ImmutableHashSet<string> names)
+    {
+        var name = analyzerType.Name;
+        if (names.Contains(name) || names.Contains(analyzerType.FullName ?? string.Empty))
+            return true;
+
+        return name is nameof(Diagnostics.UnusedLocalAnalyzer) or nameof(Diagnostics.UnusedParameterAnalyzer) &&
+               names.Contains(nameof(Diagnostics.UnusedVariableAnalyzer));
+    }
 }

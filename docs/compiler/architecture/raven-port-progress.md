@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Analyzer selection by name and category (2026-12-12)
+
+Both paths read the simple type name once. Wildcards and category selectors
+only enable analyzers. The compatibility key UnusedVariableAnalyzer selects
+UnusedLocalAnalyzer and UnusedParameterAnalyzer. The Raven source uses the
+three configuration names directly until the analyzer classes are ported.
+The C# source retains nameof references to those classes.
+
+All 15 shared name-set tests pass against the original C# and isolated Raven
+implementations. ILVerify passes. The refactored C# suite passes 4,696 parity
+cases and 55 focused analyzer and project configuration cases on .NET 11.
+This host policy is independent of the selected output runtime.
+
 ## Analyzer execution options (2026-12-12)
 
 The Raven class stays open for existing subclasses. An explicit constructor
