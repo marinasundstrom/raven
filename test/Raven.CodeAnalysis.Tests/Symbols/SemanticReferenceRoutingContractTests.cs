@@ -135,7 +135,7 @@ public sealed class SemanticReferenceRoutingContractTests
 
     // These boundary tests only pass Compilation as an identity token. They do
     // not invoke its unfinished Raven APIs or claim compilation setup coverage.
-    private static Compilation CompilationIdentity() => (Compilation)RuntimeHelpers.GetUninitializedObject(typeof(Compilation));
+    private static Compilation CompilationIdentity() => Compilation.Create("ReferenceOwner");
 
     private static AssemblySymbol AssemblyIdentity(string name) => MetadataSymbolFixture.Make<AssemblySymbol>(SymbolKind.Assembly, name);
 

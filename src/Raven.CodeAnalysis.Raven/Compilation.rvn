@@ -1,0 +1,168 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Compilation {
+    private readonly field _references: MetadataReference[]
+
+    private readonly field _macroReferences: MacroReference[]
+
+    private init(
+        assemblyName: string?,
+        syntaxTrees: SyntaxTree[],
+        macroSyntaxTrees: SyntaxTree[],
+        references: MetadataReference[],
+        macroReferences: MacroReference[],
+        options: CompilationOptions? = null,
+        generatorDiagnostics: ImmutableArray<Diagnostic> = default,
+        scriptCompilationInfo: ScriptCompilationInfo? = null) {
+        if let info: ScriptCompilationInfo = scriptCompilationInfo {
+            ValidateScriptCompilation(syntaxTrees, info)
+        }
+
+        let name = assemblyName ?? string.Empty
+        AssemblyName = if string.IsNullOrWhiteSpace(name) { "assembly" } else { name }
+        SyntaxTrees = syntaxTrees
+        MacroSyntaxTrees = macroSyntaxTrees
+        _references = references
+        _macroReferences = macroReferences
+        Options = options ?? CompilationOptions()
+        ScriptCompilationInfo = scriptCompilationInfo
+        GeneratorDiagnostics = if generatorDiagnostics.IsDefault {
+            ImmutableArray<Diagnostic>.Empty
+        } else {
+            generatorDiagnostics
+        }
+    }
+
+    val AssemblyName: string { get; }
+
+    val Options: CompilationOptions { get; }
+
+    val ScriptCompilationInfo: ScriptCompilationInfo? { get; }
+
+    val IsSubmission: bool => ScriptCompilationInfo is not null
+
+    val References: IEnumerable<MetadataReference> => _references
+
+    val SyntaxTrees: SyntaxTree[] { get; }
+
+    val MacroSyntaxTrees: SyntaxTree[] { get; }
+
+    val GeneratorDiagnostics: ImmutableArray<Diagnostic> { get; }
+
+    static func Create(assemblyName: string?, syntaxTrees: SyntaxTree[], options: CompilationOptions? = null) -> Compilation
+        => Compilation(assemblyName, syntaxTrees, [], [], [], options)
+
+    static func Create(assemblyName: string?, options: CompilationOptions? = null) -> Compilation
+        => Compilation(assemblyName, [], [], [], [], options)
+
+    static func Create(
+        assemblyName: string?,
+        syntaxTrees: SyntaxTree[],
+        references: MetadataReference[],
+        options: CompilationOptions? = null) -> Compilation
+        => Create(assemblyName, syntaxTrees, references, [], options)
+
+    static func Create(
+        assemblyName: string?,
+        syntaxTrees: SyntaxTree[],
+        references: MetadataReference[],
+        macroReferences: MacroReference[],
+        options: CompilationOptions? = null) -> Compilation
+        => Compilation(assemblyName, syntaxTrees, [], ResolveReferences(references, options), macroReferences, options)
+
+    private static func ResolveReferences(
+        references: MetadataReference[], options: CompilationOptions?) -> MetadataReference[] {
+        if references.Length == 0 && options?.MetadataImportOptions is null {
+            return [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)]
+        }
+
+        return references
+    }
+
+    static func CreateScriptCompilation(
+        assemblyName: string?,
+        syntaxTree: SyntaxTree,
+        references: MetadataReference[]? = null,
+        options: CompilationOptions? = null,
+        previousScriptCompilation: Compilation? = null,
+        previousScriptCompilationReference: MetadataReference? = null) -> Compilation {
+        ArgumentNullException.ThrowIfNull(syntaxTree, nameof(syntaxTree))
+
+        if previousScriptCompilation is { IsSubmission: false } {
+            throw ArgumentException("The previous compilation must be a script submission.", nameof(previousScriptCompilation))
+        }
+
+        if previousScriptCompilation is null && previousScriptCompilationReference is not null {
+            throw ArgumentException("A previous submission reference requires a previous script compilation.", nameof(previousScriptCompilationReference))
+        }
+
+        var resolved = ResolveReferences(references ?? Array.Empty<MetadataReference>(), options)
+        if let previous: Compilation = previousScriptCompilation {
+            resolved = AddPreviousReferences(resolved, previous, previousScriptCompilationReference)
+        }
+
+        let info = Raven.CodeAnalysis.ScriptCompilationInfo(previousScriptCompilation, previousScriptCompilationReference)
+        return Compilation(assemblyName, [syntaxTree], [], resolved, [], options, scriptCompilationInfo: info)
+    }
+
+    private static func AddPreviousReferences(
+        references: MetadataReference[],
+        previousCompilation: Compilation,
+        previousCompilationReference: MetadataReference?) -> MetadataReference[] {
+        let builder = references.ToList()
+        var previous: Compilation? = previousCompilation
+        var emittedReference = previousCompilationReference
+        while let submission: Compilation = previous {
+            let reference = emittedReference ?? submission.ToMetadataReference()
+            if !builder.Contains(reference) {
+                builder.Add(reference)
+            }
+
+            let info = submission.ScriptCompilationInfo
+            emittedReference = info?.PreviousScriptCompilationReference
+            previous = info?.PreviousScriptCompilation
+        }
+
+        return builder.ToArray()
+    }
+
+    private static func ValidateScriptCompilation(
+        syntaxTrees: SyntaxTree[], scriptCompilationInfo: ScriptCompilationInfo) {
+        if syntaxTrees.Count(static func(tree) => tree.Options.Kind is SourceCodeKind.Script or SourceCodeKind.Interactive) != 1 {
+            throw ArgumentException("A script compilation must contain exactly one script or interactive syntax tree.", nameof(syntaxTrees))
+        }
+
+        if scriptCompilationInfo.PreviousScriptCompilation is { IsSubmission: false } {
+            throw ArgumentException("The previous compilation must be a script submission.", nameof(scriptCompilationInfo))
+        }
+    }
+
+    func AddSyntaxTrees(params syntaxTrees: SyntaxTree[]) -> Compilation
+        => Compilation(AssemblyName, SyntaxTrees.Concat(syntaxTrees).ToArray(), MacroSyntaxTrees,
+            _references, _macroReferences, Options, GeneratorDiagnostics, ScriptCompilationInfo)
+
+    func AddMacroSyntaxTrees(params syntaxTrees: SyntaxTree[]) -> Compilation
+        => Compilation(AssemblyName, SyntaxTrees, MacroSyntaxTrees.Concat(syntaxTrees).ToArray(),
+            _references, _macroReferences, Options, GeneratorDiagnostics, ScriptCompilationInfo)
+
+    internal func WithGeneratorDiagnostics(diagnostics: ImmutableArray<Diagnostic>) -> Compilation
+        => Compilation(AssemblyName, SyntaxTrees, MacroSyntaxTrees,
+            _references, _macroReferences, Options, diagnostics, ScriptCompilationInfo)
+
+    func AddReferences(params references: MetadataReference[]) -> Compilation
+        => Compilation(AssemblyName, SyntaxTrees, MacroSyntaxTrees,
+            _references.Concat(references).ToArray(), _macroReferences, Options, GeneratorDiagnostics, ScriptCompilationInfo)
+
+    func WithAssemblyName(assemblyName: string?) -> Compilation
+        => Compilation(assemblyName, SyntaxTrees, MacroSyntaxTrees,
+            _references, _macroReferences, Options, GeneratorDiagnostics, ScriptCompilationInfo)
+
+    func ToMetadataReference() -> MetadataReference => CompilationReference(self)
+}

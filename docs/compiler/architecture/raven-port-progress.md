@@ -16,6 +16,34 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Compilation inputs and submission chains (2026-12-12)
+
+The partial Raven Compilation now owns input construction, ordinary and
+macro tree partitions, references, generator diagnostics, renamed copies,
+compilation references and ScriptCompilationInfo. The submission chain keeps
+the nearest previous reference first, uses supplied images when available
+and avoids adding duplicate predecessors. The previous-reference helper is
+private to Compilation in Raven until the rest of SubmissionCompilationState
+is ported. Explicit metadata settings suppress the host reference fallback.
+
+This is the input portion of the constructor. Target service composition,
+macro activation, binding, semantic setup and emission still require their
+remaining compiler dependencies. The target and semantic routing fixtures now
+use real Compilation.Create owners instead of uninitialized objects.
+
+Six shared tests pass against C# and an isolated Raven build including the
+incremental plan and CompilationReference. The harness uses assembly aliases
+to select the new types and grants the probe internal access to a copy of the
+earlier Raven library. ILVerify passes. On .NET 11, 4,737 C# parity cases and
+41 focused script, configuration and routing tests pass. The neoCLR checks
+cover input policy and semantic provider routing only.
+
+Follow-up for invocation resolution. In the static factory, the unqualified
+ScriptCompilationInfo constructor call selected the same-named nullable
+instance property and produced RAV0402 and RAV1955. The port qualifies the
+type explicitly. Review static-context candidate filtering before removing
+that qualification, preserving callable value shadowing.
+
 ## EditorConfig diagnostic and generated-file options (2026-12-12)
 
 Both implementations read severity and generated-file properties in a single

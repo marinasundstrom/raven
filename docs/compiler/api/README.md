@@ -305,6 +305,26 @@ WriteLine(newRoot.ToFullString())
 
 A `Compilation` encapsulates all components required for compiling, including syntax trees, nodes, semantic models, and symbols.
 
+### Creating a compilation
+
+`Compilation.Create`, `Compilation.CreateScriptCompilation` and
+`WithAssemblyName` accept a nullable assembly name. A null, empty or
+whitespace-only name becomes `"assembly"`.
+
+The ordinary `Create` overloads without a references parameter start with no
+references. Overloads taking an explicit reference array use the host core
+assembly when the array is empty and no metadata import options are set.
+Script submissions use the same fallback for omitted or empty references.
+For a restricted reference set, choose [explicit metadata import](../metadata-import.md)
+so that an empty set stays empty. The default target is .NET.
+
+A script submission requires exactly one script or interactive tree. Additional
+regular trees can supply helper declarations. For a submission chain, pass the
+previous submission and optionally its emitted reference. Without an emitted
+reference, the compiler uses a compilation reference. The chain retains the
+nearest submission first after caller-supplied references and skips duplicate
+references when adding predecessors.
+
 ### Semantic Analysis
 
 Retrieve symbol information using the `Compilation` and `SemanticModel` classes. The [Semantic Analysis API](semantic-analysis.md) dives deeper into compilation construction, diagnostics, symbol binding, and the operations surface.

@@ -6,8 +6,6 @@ import Raven.CodeAnalysis.Syntax.*
 import Raven.CodeAnalysis.Text.*
 
 public open partial class Compilation {
-    private init() { }
-
     internal readonly record struct ExecutableOwnerDescriptor(Span: TextSpan, Kind: SyntaxKind)
 
     internal readonly record struct OwnerRelativeDescriptorKey(Owner: ExecutableOwnerDescriptor, RelativeStart: int, Length: int, Kind: SyntaxKind)

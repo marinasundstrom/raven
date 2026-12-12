@@ -1,0 +1,17 @@
+namespace Raven.CodeAnalysis
+
+/// Describes the submission chain associated with a script compilation.
+public class ScriptCompilationInfo {
+    internal init(
+        previousScriptCompilation: Compilation?,
+        previousScriptCompilationReference: MetadataReference?) {
+        PreviousScriptCompilation = previousScriptCompilation
+        PreviousScriptCompilationReference = previousScriptCompilationReference
+    }
+
+    /// The script compilation immediately preceding this submission, if any.
+    val PreviousScriptCompilation: Compilation? { get; }
+
+    /// The emitted reference for that submission, if available.
+    val PreviousScriptCompilationReference: MetadataReference? { get; }
+}

@@ -161,8 +161,7 @@ public sealed class CompilationTargetContractTests
 
     private sealed class Services(CompilationOptions options, IEnumerable<MetadataReference> references) : CompilationTargetServices
     {
-        // Provider routing needs identity only; this does not simulate Compilation setup.
-        public Compilation Owner { get; } = (Compilation)RuntimeHelpers.GetUninitializedObject(typeof(Compilation));
+        public Compilation Owner { get; } = Compilation.Create("TargetOwner", options);
         public CompilationOptions Options => options;
         public IEnumerable<MetadataReference> References => references;
         public ReflectionTypeServices ReflectionServices { get; } = Make<ReflectionTypeServices>(SymbolKind.Assembly, "Reflection");

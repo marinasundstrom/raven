@@ -675,40 +675,40 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
     public TypeSymbol NullTypeSymbol => _nullTypeSymbol ??= new NullTypeSymbol(this);
     public NamedTypeSymbol UnitTypeSymbol => _unitTypeSymbol ??= CreateUnitTypeSymbol();
 
-    public static Compilation Create(string assemblyName, SyntaxTree[] syntaxTrees, CompilationOptions? options = null)
+    public static Compilation Create(string? assemblyName, SyntaxTree[] syntaxTrees, CompilationOptions? options = null)
     {
         return new Compilation(assemblyName, syntaxTrees, [], [], [], options);
     }
 
-    public static Compilation Create(string assemblyName, CompilationOptions? options = null)
+    public static Compilation Create(string? assemblyName, CompilationOptions? options = null)
     {
         return new Compilation(assemblyName, [], [], [], [], options);
     }
 
-    public static Compilation Create(string assemblyName, SyntaxTree[] syntaxTrees, MetadataReference[] references, CompilationOptions? options = null)
-    {
-        if (references.Length == 0 && options?.MetadataImportOptions is null)
-            references = [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)];
-        return new Compilation(assemblyName, syntaxTrees, [], references, [], options);
-    }
+    public static Compilation Create(string? assemblyName, SyntaxTree[] syntaxTrees, MetadataReference[] references, CompilationOptions? options = null)
+        => Create(assemblyName, syntaxTrees, references, [], options);
 
     public static Compilation Create(
-        string assemblyName,
+        string? assemblyName,
         SyntaxTree[] syntaxTrees,
         MetadataReference[] references,
         MacroReference[] macroReferences,
         CompilationOptions? options = null)
+        => new(assemblyName, syntaxTrees, [], ResolveReferences(references, options), macroReferences, options);
+
+    private static MetadataReference[] ResolveReferences(MetadataReference[] references, CompilationOptions? options)
     {
         if (references.Length == 0 && options?.MetadataImportOptions is null)
-            references = [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)];
-        return new Compilation(assemblyName, syntaxTrees, [], references, macroReferences, options);
+            return [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)];
+
+        return references;
     }
 
     /// <summary>
     /// Creates a compilation for one script or interactive submission.
     /// </summary>
     public static Compilation CreateScriptCompilation(
-        string assemblyName,
+        string? assemblyName,
         SyntaxTree syntaxTree,
         MetadataReference[]? references = null,
         CompilationOptions? options = null,
@@ -723,9 +723,7 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
         if (previousScriptCompilation is null && previousScriptCompilationReference is not null)
             throw new ArgumentException("A previous submission reference requires a previous script compilation.", nameof(previousScriptCompilationReference));
 
-        references ??= [];
-        if (references.Length == 0 && options?.MetadataImportOptions is null)
-            references = [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)];
+        references = ResolveReferences(references ?? [], options);
 
         if (previousScriptCompilation is not null)
         {
