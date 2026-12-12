@@ -10,6 +10,57 @@ namespace Raven.CodeAnalysis.Tests.Semantics;
 public sealed class UnionPatternAccessorTests
 {
     [Fact]
+    public void PropagationResolvesAnUnspecifiedErrorCaseByOrdinalName()
+    {
+        var variant = Make<UnionCaseTypeSymbol>(SymbolKind.Type, "Error");
+        Set(variant, "get_IsUnionCase", true);
+        Set(variant, "get_IsNullable", false);
+        var method = Accessor(variant);
+        var carrier = Carrier(method);
+        Assert.Same(method, PropagationAccessors.Find(carrier, null, "Error", null));
+        Assert.Null(PropagationAccessors.Find(carrier, null, "error", null));
+    }
+
+    [Fact]
+    public void PropagationPrefersTheCaseOverAnEarlierPayloadAndStopsAtTheExactMatch()
+    {
+        var payload = Type("Item");
+        var variant = Type("Ok");
+        var first = Accessor(payload);
+        var exact = Accessor(variant);
+        var unread = Make<MethodSymbol>(SymbolKind.Method, "TryGetValue");
+        Assert.Same(exact, PropagationAccessors.Find(Carrier(first, exact, unread), variant, "Ok", payload));
+        Assert.Same(first, PropagationAccessors.Find(Carrier(first), variant, "Ok", payload));
+        Assert.Same(first, PropagationAccessors.Find(Carrier(first, unread), null, "Ok", payload));
+    }
+
+    [Fact]
+    public void PropagationRejectsStaticNonBooleanAndUnrelatedOutputs()
+    {
+        var payload = Type("Item");
+        var invalid = Accessor(payload);
+        Set(invalid, "get_IsStatic", true);
+        var wrongReturn = Accessor(payload);
+        Set(wrongReturn, "get_ReturnType", Type("Unit"));
+        var carrier = Carrier(invalid, wrongReturn, Accessor(payload, RefKind.Ref), Accessor(Type("Other")));
+        Assert.Null(PropagationAccessors.Find(carrier, null, "Ok", payload));
+        Assert.Null(PropagationAccessors.Find(carrier, payload, "Error", null));
+    }
+
+    [Fact]
+    public void PropagationDoesNotConfuseClosedPayloads()
+    {
+        var definition = Type("Box");
+        var number = Construct(definition, Type("Number"));
+        var text = Construct(definition, Type("Text"));
+        var wrong = Accessor(number);
+        var exact = Accessor(text);
+        Assert.False(PropagationAccessors.CarriesPayload(number, text));
+        Assert.Null(PropagationAccessors.Find(Carrier(wrong), null, "Ok", text));
+        Assert.Same(exact, PropagationAccessors.Find(Carrier(wrong, exact), null, "Ok", text));
+    }
+
+    [Fact]
     public void CarrierConstructorMatchesTheClosedMemberBeforeAnOpenFallback()
     {
         var definition = Type("Box");

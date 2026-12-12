@@ -1584,45 +1584,6 @@ internal partial class ExpressionGenerator : Generator
         // Fall back to `TryGetValue(out T value)` if we don't have OkCaseType.
         var okLabel = ILGenerator.DefineLabel();
 
-        static bool TypesMatch(TypeSymbol? left, TypeSymbol? right)
-        {
-            if (left is null || right is null)
-                return false;
-
-            if (SymbolEqualityComparer.Default.Equals(left, right))
-                return true;
-
-            var leftPlain = left.GetNonNullableType();
-            var rightPlain = right.GetNonNullableType();
-            if (SymbolEqualityComparer.Default.Equals(leftPlain, rightPlain))
-                return true;
-
-            if (leftPlain.MetadataIdentityEquals(rightPlain))
-                return true;
-
-            var leftCase = leftPlain.TryGetUnionCase();
-            var rightCase = rightPlain.TryGetUnionCase();
-            if (leftCase is not null && rightCase is not null)
-            {
-                if (leftCase.Ordinal == rightCase.Ordinal)
-                {
-                    var leftUnion = leftCase.Union.GetNonNullableType();
-                    var rightUnion = rightCase.Union.GetNonNullableType();
-                    if (SymbolEqualityComparer.Default.Equals(leftUnion, rightUnion))
-                        return true;
-
-                    var leftUnionDefinition = leftUnion.OriginalDefinition ?? leftUnion;
-                    var rightUnionDefinition = rightUnion.OriginalDefinition ?? rightUnion;
-                    if (SymbolEqualityComparer.Default.Equals(leftUnionDefinition, rightUnionDefinition))
-                        return true;
-                }
-            }
-
-            var leftDefinition = left.OriginalDefinition ?? left;
-            var rightDefinition = right.OriginalDefinition ?? right;
-            return SymbolEqualityComparer.Default.Equals(leftDefinition, rightDefinition);
-        }
-
         if (expr.TryGetOutputMethod is { } tryGetOutputSymbol)
         {
             var outputClrType = ResolveClrType(expr.OkType);
@@ -1653,34 +1614,7 @@ internal partial class ExpressionGenerator : Generator
             // --- Begin semantic-symbol-based method lookup for TryGetValue(out OkCaseType) ---
             if (expr.Operand.Type is not NamedTypeSymbol operandTypeSymbol)
                 throw new InvalidOperationException("Propagate operand must be a named type.");
-            var tryGetCandidates = operandTypeSymbol
-                .GetMembers("TryGetValue")
-                .OfType<MethodSymbol>()
-                .Where(m =>
-                    !m.IsStatic &&
-                    m.Parameters.Length == 1 &&
-                    m.Parameters[0].RefKind == RefKind.Out)
-                .ToArray();
-
-            var tryGetOkSymbol = tryGetCandidates.FirstOrDefault(m =>
-                expr.OkCaseType is not null &&
-                TypesMatch(m.Parameters[0].GetByRefElementType(), expr.OkCaseType));
-
-            if (tryGetOkSymbol is null)
-            {
-                tryGetOkSymbol = tryGetCandidates.FirstOrDefault(m =>
-                    string.Equals(
-                        m.Parameters[0].GetByRefElementType().TryGetUnionCase()?.Name,
-                        expr.OkCaseName,
-                        StringComparison.Ordinal));
-            }
-
-            if (tryGetOkSymbol is null)
-            {
-                tryGetOkSymbol = tryGetCandidates.FirstOrDefault(m =>
-                    TypesMatch(m.Parameters[0].GetByRefElementType(), expr.OkType));
-            }
-
+            var tryGetOkSymbol = PropagationAccessors.Find(operandTypeSymbol, expr.OkCaseType, expr.OkCaseName, expr.OkType);
             if (tryGetOkSymbol is null)
                 throw new InvalidOperationException($"Missing compatible TryGetValue(out ...) on '{expr.Operand.Type}' for Ok case '{expr.OkCaseName}'.");
 
@@ -1711,7 +1645,7 @@ internal partial class ExpressionGenerator : Generator
             ILGenerator.MarkLabel(okLabel);
 
             var selectedOutType = tryGetOkSymbol.Parameters[0].GetByRefElementType();
-            var outCarriesPayloadDirectly = TypesMatch(selectedOutType, expr.OkType);
+            var outCarriesPayloadDirectly = PropagationAccessors.CarriesPayload(selectedOutType, expr.OkType);
             if (outCarriesPayloadDirectly)
             {
                 ILGenerator.Emit(OpCodes.Ldloc, okCaseLocal);
@@ -1764,15 +1698,7 @@ internal partial class ExpressionGenerator : Generator
             // --- Begin semantic-symbol-based method lookup for TryGetValue(out OkType) ---
             if (expr.Operand.Type is not NamedTypeSymbol operandTypeSymbol)
                 throw new InvalidOperationException("Propagate operand must be a named type.");
-            var tryGetOkSymbol = operandTypeSymbol
-                .GetMembers("TryGetValue")
-                .OfType<MethodSymbol>()
-                .FirstOrDefault(m =>
-                !m.IsStatic &&
-                m.Parameters.Length == 1 &&
-                m.Parameters[0].RefKind == RefKind.Out &&
-                TypesMatch(m.Parameters[0].GetByRefElementType(), expr.OkType));
-
+            var tryGetOkSymbol = PropagationAccessors.Find(operandTypeSymbol, null, expr.OkCaseName, expr.OkType);
             if (tryGetOkSymbol is null)
                 throw new InvalidOperationException($"Missing TryGetValue(out {expr.OkType}) on '{expr.Operand.Type}'.");
 
@@ -1883,33 +1809,7 @@ internal partial class ExpressionGenerator : Generator
         if (expr.Operand.Type is not NamedTypeSymbol operandTypeSymbol)
             throw new InvalidOperationException($"Propagate operand must be a named type: '{expr.Operand.Type}'.");
 
-        var tryGetErrorSymbol = operandTypeSymbol
-            .GetMembers("TryGetValue")
-            .OfType<MethodSymbol>()
-            .FirstOrDefault(m =>
-                !m.IsStatic &&
-                m.Parameters.Length == 1 &&
-                m.Parameters[0].RefKind == RefKind.Out &&
-                IsErrorCaseType(m.Parameters[0].GetByRefElementType()));
-
-        bool IsErrorCaseType(TypeSymbol candidate)
-        {
-            if (expr.ErrorCaseType is { } expected)
-            {
-                if (SymbolEqualityComparer.Default.Equals(candidate, expected) ||
-                    SymbolEqualityComparer.Default.Equals(candidate.GetNonNullableType(), expected.GetNonNullableType()) ||
-                    candidate.GetNonNullableType().MetadataIdentityEquals(expected.GetNonNullableType()))
-                {
-                    return true;
-                }
-            }
-
-            return string.Equals(
-                candidate.TryGetUnionCase()?.Name,
-                expr.ErrorCaseName,
-                StringComparison.Ordinal);
-        }
-
+        var tryGetErrorSymbol = PropagationAccessors.Find(operandTypeSymbol, expr.ErrorCaseType, expr.ErrorCaseName, null);
         if (tryGetErrorSymbol is null)
             throw new InvalidOperationException($"Missing TryGetValue(out {expr.ErrorCaseName}...) on '{expr.Operand.Type}'.");
 

@@ -257,7 +257,7 @@ internal sealed partial class Lowerer
             if (!UnionFacts.UsesCarrierRepresentation(operandNamedType))
                 return null;
 
-            tryGetMethod = FindTryGetMethod(operandNamedType, propagate);
+            tryGetMethod = PropagationAccessors.Find(operandNamedType, propagate.OkCaseType, propagate.OkCaseName, propagate.OkType);
         }
         if (tryGetMethod is null)
             return null;
@@ -444,7 +444,7 @@ internal sealed partial class Lowerer
         var operandNamedType = operandType.GetNonNullableType() as NamedTypeSymbol;
         var tryGetErrorMethod = operandNamedType is null
             ? null
-            : FindTryGetMethodForCase(operandNamedType, errorCaseType);
+            : PropagationAccessors.Find(operandNamedType, errorCaseType, propagate.ErrorCaseName, null);
         if (tryGetErrorMethod is null)
             return null;
 
@@ -543,7 +543,7 @@ internal sealed partial class Lowerer
         BoundLocalAccess okAccess,
         Compilation compilation)
     {
-        if (propagate.OkCaseType is null)
+        if (propagate.OkCaseType is null || PropagationAccessors.CarriesPayload(okAccess.Local.Type, propagate.OkType))
             return ApplyConversionIfNeeded(okAccess, propagate.OkType, compilation);
 
         var okCaseType = (NamedTypeSymbol)propagate.OkCaseType;
@@ -556,48 +556,6 @@ internal sealed partial class Lowerer
         var caseAccess = ApplyConversionIfNeeded(okAccess, okCaseType, compilation);
         var valueAccess = new BoundMemberAccessExpression(caseAccess, valueProperty);
         return ApplyConversionIfNeeded(valueAccess, propagate.OkType, compilation);
-    }
-
-    private static MethodSymbol? FindTryGetMethod(NamedTypeSymbol operandType, BoundPropagateExpression propagate)
-    {
-        var candidates = operandType.GetMembers("TryGetValue").OfType<MethodSymbol>()
-            .Where(m => m.Parameters.Length == 1 && m.Parameters[0].RefKind == RefKind.Out)
-            .ToArray();
-
-        if (candidates.Length == 0)
-            return null;
-
-        var okCaseType = propagate.OkCaseType?.GetNonNullableType();
-        if (okCaseType is not null)
-        {
-            var caseMatch = candidates.FirstOrDefault(m =>
-            {
-                var parameterType = m.Parameters[0].GetByRefElementType().GetNonNullableType();
-                return SymbolEqualityComparer.Default.Equals(parameterType, okCaseType) ||
-                    parameterType.MetadataIdentityEquals(okCaseType);
-            });
-            if (caseMatch is not null)
-                return caseMatch;
-        }
-
-        var okPayloadType = propagate.OkType.GetNonNullableType();
-        var payloadMatch = candidates.FirstOrDefault(m =>
-            SymbolEqualityComparer.Default.Equals(m.Parameters[0].GetByRefElementType().GetNonNullableType(), okPayloadType));
-
-        return payloadMatch ?? candidates[0];
-    }
-
-    private static MethodSymbol? FindTryGetMethodForCase(NamedTypeSymbol operandType, TypeSymbol caseType)
-    {
-        var expected = caseType.GetNonNullableType();
-        return operandType.GetMembers("TryGetValue").OfType<MethodSymbol>()
-            .Where(method => method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.Out)
-            .FirstOrDefault(method =>
-            {
-                var parameterType = method.Parameters[0].GetByRefElementType().GetNonNullableType();
-                return SymbolEqualityComparer.Default.Equals(parameterType, expected) ||
-                    parameterType.MetadataIdentityEquals(expected);
-            });
     }
 
     private sealed record PropagateLowering(List<BoundStatement> Statements, BoundExpression SuccessExpression);

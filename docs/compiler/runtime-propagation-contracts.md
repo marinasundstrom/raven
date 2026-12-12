@@ -27,6 +27,14 @@ behavior are unchanged. Optional copies and incremental semantic reuse account f
 selection. There is no new language syntax. This is an experimental target hook, not
 an automatic retargeting of arbitrary .NET programs.
 
+For union carriers, lowering and fallback emission share the same
+`TryGetValue` lookup. An instance method must return Boolean and have a
+single `out` parameter. An exact case wins over an open case projection
+and a direct success payload. Closed type arguments participate in matching.
+The compiler reads a direct payload as-is and unwraps a case only when the
+accessor returned the case. Explicit output and residual methods selected
+by a runtime contract bypass this lookup.
+
 The neoCLR bridge demonstrates `Result<int, OverflowError>`, `Optional<int>` and
 `Result<Void, OverflowError>` success and early residual return. Discarding a selected
 Void-output propagation does not leave storage on the evaluation stack. The installed `0.1.12-neoclr.3` tools predate this feature; use a

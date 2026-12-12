@@ -1,0 +1,55 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class PropagationAccessors {
+    internal static func Find(operand: NamedTypeSymbol, caseType: TypeSymbol?, caseName: string, payload: TypeSymbol?) -> MethodSymbol? {
+        let expected = caseType?.GetNonNullableType()
+        let value = payload?.GetNonNullableType()
+        var projected: MethodSymbol? = null
+        var direct: MethodSymbol? = null
+
+        for member in operand.GetMembers("TryGetValue") {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            if method.IsStatic || method.ReturnType.SpecialType != SpecialType.System_Boolean {
+                continue
+            }
+
+            let parameters = method.Parameters
+            if parameters.IsDefaultOrEmpty || parameters.Length != 1 || parameters[0].RefKind != RefKind.Out {
+                continue
+            }
+
+            let output = parameters[0].GetByRefElementType().GetNonNullableType()
+            if expected is not null && output.MetadataIdentityEquals(expected) {
+                return method
+            }
+
+            if projected is null && (expected is not null || value is null) &&
+                output.TryGetUnionCase() is { } variant && variant.Name == caseName {
+                if let target: TypeSymbol = expected {
+                    if UnionSymbolExtensions.MatchesOpenUnionMember(output, target) {
+                        projected = method
+                    }
+                } else {
+                    projected = method
+                }
+            }
+
+            if direct is null && value is not null && output.MetadataIdentityEquals(value) {
+                if expected is null {
+                    return method
+                }
+                direct = method
+            }
+        }
+
+        return projected ?? direct
+    }
+
+    internal static func CarriesPayload(output: TypeSymbol, payload: TypeSymbol) -> bool {
+        return output.GetNonNullableType().MetadataIdentityEquals(payload.GetNonNullableType())
+    }
+}

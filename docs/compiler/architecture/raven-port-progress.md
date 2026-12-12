@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Union propagation accessor lookup (2026-12-12)
+
+Ported `PropagationAccessors` to Raven and shared its C# counterpart
+between lowering and fallback emission. The search stops at an exact case
+without materializing a candidate array. Explicit runtime contracts retain
+priority. Removed the unused pre-async `PropagateLowerer` rewriter after
+checking the [async lowering history](../../async-propagate-lowering-plan.md).
+The active rewriter remains in `Lowerer.Propagate.cs`.
+
+On .NET 11, 5,192 C# parity tests and 39 isolated Raven cases passed,
+including four shared regressions. IL verification succeeded. Another
+85 propagation and accessor cases and 34 adjacent carrier and neoCLR
+profile cases passed on .NET without native neoCLR execution. The full
+integration snapshot at `5f3302344` predates this slice.
+
 ## Closed generic union constructor lookup (2026-12-12)
 
 Both symbol implementations compare complete parameter types before

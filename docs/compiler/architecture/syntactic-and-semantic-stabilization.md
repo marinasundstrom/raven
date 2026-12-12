@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Propagation accessor selection (2026-12-12)
+
+The lowerer could use the first single-out overload when none matched.
+Fallback emission used a separate comparison that could equate different
+closed types by their original definition. Both paths now use the same
+single pass over instance Boolean accessors. The direct success path uses
+the payload without attempting to read a case property from it.
+
+The Raven translation uses an explicit typed binding for an optional case
+symbol. A null test on the left of `||` does not narrow the right operand
+under Raven's [nullability rules](../../lang/nullability.md). This is
+intentional and requires no change to the binder.
+
 ## Union constructor signatures (2026-12-12)
 
 Erasing both arguments to their original definitions let a constructor
