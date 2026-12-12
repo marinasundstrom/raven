@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Script submission runtime (2026-12-12)
+
+SubmissionRuntime uses AsyncLocal to restore the previous context on disposal.
+The result flag distinguishes an explicit null from a submission without a result.
+The shared tests exercise caller-owned storage, repeated disposal, async context
+isolation and the public generic calls used by SubmissionCodeGenerator.
+
+All five contracts passed against the emitted Raven component and all its methods
+passed ILVerify. C# parity passed 4,675 tests and four existing code generation
+tests executed against the C# runtime on .NET 11. The script compiler and execution
+session still depend on the unported Compilation implementation. The full library
+snapshot at 6050944de predates both scripting slices.
+
 ## Script reference discovery and options (2026-12-12)
 
 Both resolvers track full paths using the existing ordinal case-insensitive
