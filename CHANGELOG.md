@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-10-31**.
 
 ## Unreleased
 
+- 2026-12-12: Document neoCLR's 12,288 selected function capacity and matching
+  native root probe. The 8,192 generic clone limit, Raven compiler behavior and
+  Runtime Contract settings remain unchanged.
+
 - 2026-12-10: Document neoCLR bounded shared descriptor groups and open descriptor
   prefixes, with independent 2,200-shape and 700-definition regressions. Eight
   reflection-query controls pass without changes to Raven compiler source or

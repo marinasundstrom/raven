@@ -20391,3 +20391,14 @@ A 700-definition/parameter regression and all eight focused controls pass. Exist
 unsupported open relationships still fault; no executable open types or new
 metadata encoding are admitted. Raven compiler source and Runtime Contract settings
 remain unchanged. See the extended neoCLR descriptor-group qualification.
+
+### Native selection capacity for HTTP JSON configuration (2026-12-12)
+
+Neo.Web with per-app JSON output settings exceeded the native value profile's
+8,192 function limit. neoCLR raises selection and root-probe validation to
+12,288 functions. The intermediate inventory remains 16,384, with 8,192 generic
+clones and 4,096 selected types. This does not change Raven semantics, Runtime
+Contract settings, temporary CLI representation or the native metadata format.
+The neoCLR function_budget tests exercise exact and over-limit selection,
+host roots and header agreement. Larger images can cost more to compile.
+See neoCLR docs/validation/native-function-capacity-20261212/README.md.
