@@ -1271,10 +1271,7 @@ internal partial class ExpressionGenerator : Generator
         if (!MethodBodyGenerator.TryGetCapturedField(symbol, out var fieldBuilder, out var fromStateMachine))
             return false;
 
-        if (fromStateMachine)
-            ILGenerator.Emit(OpCodes.Ldarg_0);
-        else
-            MethodBodyGenerator.EmitLoadCaptureOwner(symbol);
+        MethodBodyGenerator.EmitLoadCaptureOwner(symbol, fromStateMachine);
         ILGenerator.Emit(address ? OpCodes.Ldflda : OpCodes.Ldfld, fieldBuilder);
         return true;
     }
@@ -1284,10 +1281,7 @@ internal partial class ExpressionGenerator : Generator
         if (!MethodBodyGenerator.TryGetCapturedField(symbol, out var fieldBuilder, out var fromStateMachine))
             return false;
 
-        if (fromStateMachine)
-            ILGenerator.Emit(OpCodes.Ldarg_0);
-        else
-            MethodBodyGenerator.EmitLoadCaptureOwner(symbol);
+        MethodBodyGenerator.EmitLoadCaptureOwner(symbol, fromStateMachine);
         EmitExpression(value);
 
         if (symbol is LocalSymbol localSymbol &&
@@ -6242,9 +6236,9 @@ internal partial class ExpressionGenerator : Generator
         var normalizedSource = GetPatternValueType(sourceType);
         var normalizedTarget = GetPatternValueType(targetType);
 
-        if (MethodBodyGenerator.TryGetCapturedField(localSymbol, out var fieldBuilder))
+        if (MethodBodyGenerator.TryGetCapturedField(localSymbol, out var fieldBuilder, out var fromStateMachine))
         {
-            MethodBodyGenerator.EmitLoadCaptureOwner(localSymbol);
+            MethodBodyGenerator.EmitLoadCaptureOwner(localSymbol, fromStateMachine);
             var storedType = LoadValueWithConversion(valueLocal, normalizedSource, normalizedTarget);
 
             if (storedType is not null && storedType.IsValueType &&

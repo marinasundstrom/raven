@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Fixed .NET iterator emission for deconstruction and conditional initializers whose pattern locals survive a yield.
+
 - 2026-12-12: Shared extension candidate collection across namespace and import binders. Empty and single-candidate lookups avoid identity construction, and duplicate-only results avoid allocating an array builder.
 
 - 2026-12-12: Ported the receiver-specific extension caches to Raven. Cache-only queries now skip pending entries and cannot substitute a parent result for an unsearched import or namespace.

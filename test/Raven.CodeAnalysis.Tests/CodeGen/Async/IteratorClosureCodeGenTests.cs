@@ -11,6 +11,35 @@ namespace Raven.CodeAnalysis.Tests.CodeGen.Async;
 public class IteratorClosureCodeGenTests
 {
     [Theory]
+    [InlineData("let text: string = value else { return }; yield text; yield text")]
+    [InlineData("if let text: string = value { yield text; yield text }")]
+    [InlineData("let input: string = value else { return }; let (text, number) = (input, 1); yield text; yield text")]
+    [InlineData("let input: string = value else { return }; let text: string? = if input.Length == 0 then null else input; yield text ?? \"\"; yield text ?? \"\"")]
+    public void IteratorPatternCaptureSurvivesSuspension(string body)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            import System.Collections.Generic.*
+
+            class Probe {
+                static func Values(value: object) -> IEnumerable<string> {
+                    {{body}}
+                }
+            }
+            """);
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("IteratorPattern", [tree], references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
+        var method = loaded.Assembly.GetType("Probe")!.GetMethod("Values")!;
+        IEnumerable<string> Values(object value) => (IEnumerable<string>)method.Invoke(null, [value])!;
+        Assert.Empty(Values(42));
+        Assert.Equal(new[] { "abc", "abc" }, Values("abc"));
+    }
+
+    [Theory]
     [InlineData("yield value; yield Read()", "7,8")]
     [InlineData("yield self.value; yield self.Read()", "7,8")]
     [InlineData("value += 1; yield value; yield Read()", "8,9")]

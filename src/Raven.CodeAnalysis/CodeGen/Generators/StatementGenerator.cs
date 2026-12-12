@@ -505,10 +505,7 @@ internal class StatementGenerator : Generator
 
         // Body reads and callbacks use the capture field. Enumeration must
         // initialize that same storage before the first read in each iteration.
-        if (fromStateMachine)
-            ILGenerator.Emit(OpCodes.Ldarg_0);
-        else
-            MethodBodyGenerator.EmitLoadCaptureOwner(local);
+        MethodBodyGenerator.EmitLoadCaptureOwner(local, fromStateMachine);
         ILGenerator.Emit(OpCodes.Ldloc, storage);
         ILGenerator.Emit(OpCodes.Stfld, field);
     }
@@ -1422,10 +1419,7 @@ internal class StatementGenerator : Generator
                 var initType = declarator.Initializer.Type;
                 if (initType?.SpecialType is not (SpecialType.System_Void or SpecialType.System_Unit))
                 {
-                    if (!fromSm)
-                        MethodBodyGenerator.EmitLoadCaptureOwner(localSymbol);
-                    else
-                        ILGenerator.Emit(OpCodes.Ldarg_0);
+                    MethodBodyGenerator.EmitLoadCaptureOwner(localSymbol, fromSm);
 
                     new ExpressionGenerator(this, declarator.Initializer, preserveResult: true).Emit2();
 

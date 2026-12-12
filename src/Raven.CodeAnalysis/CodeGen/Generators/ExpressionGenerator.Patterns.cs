@@ -2776,10 +2776,7 @@ internal partial class ExpressionGenerator
         {
             var valueLocal = ILGenerator.DeclareLocal(ResolveClrType(single.Local.Type));
             ILGenerator.Emit(OpCodes.Stloc, valueLocal);
-            if (fromStateMachine)
-                ILGenerator.Emit(OpCodes.Ldarg_0);
-            else
-                MethodBodyGenerator.EmitLoadCaptureOwner(single.Local);
+            MethodBodyGenerator.EmitLoadCaptureOwner(single.Local, fromStateMachine);
             ILGenerator.Emit(OpCodes.Ldloc, valueLocal);
             ILGenerator.Emit(OpCodes.Stfld, field);
             return;
@@ -2800,10 +2797,7 @@ internal partial class ExpressionGenerator
         if (designator is BoundSingleVariableDesignator single &&
             MethodBodyGenerator.TryGetCapturedField(single.Local, out var field, out var fromStateMachine))
         {
-            if (fromStateMachine)
-                ILGenerator.Emit(OpCodes.Ldarg_0);
-            else
-                MethodBodyGenerator.EmitLoadCaptureOwner(single.Local);
+            MethodBodyGenerator.EmitLoadCaptureOwner(single.Local, fromStateMachine);
             ILGenerator.Emit(OpCodes.Ldloc, sourceLocal);
             ILGenerator.Emit(OpCodes.Stfld, field);
             return;

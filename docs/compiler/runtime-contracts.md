@@ -6091,11 +6091,15 @@ and absent values, fallbacks and the `Value` exception on modern .NET. Target
 contract tests do not demonstrate native neoCLR execution.
 
 
-Iterator pattern bindings use the same source-local-to-field mapping as iterator
-reads. CLI pattern assignment now resolves iterator fields as well as async fields;
-a successful declaration pattern must not leave the resumed field uninitialized.
-The syntax port exposed this through recursive structured-trivia enumeration.
+### Pattern storage across suspension (.NET)
 
+The CLI emitter resolves both the field and its owner for a captured local.
+Iterator and async state machine fields use the current state machine instance.
+Closure fields use the enclosing closure selected for the symbol. Reads,
+deconstruction, conditional initializers and other assignments all use that
+same decision. This keeps pattern values available after suspension even when
+the method contains no lambda. The syntax and extension discovery ports exposed
+these cases during recursive enumeration.
 
 ## Field initializer lowering
 

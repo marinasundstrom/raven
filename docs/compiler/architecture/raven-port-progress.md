@@ -16,6 +16,10 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Iterator pattern assignment emission (2026-12-12)
+
+Extension discovery exposed an incorrect closure lookup when the iterator itself owned the field. The .NET emitter now shares capture owner selection across reads, assignments and pattern bindings. Two of four runtime regressions failed with the earlier compiler. All 55 focused iterator, pattern and closure cases passed on .NET 11 with the fix. ILVerify accepted the isolated Raven lookup assembly. No native neoCLR execution was performed.
+
 ## Ordered extension candidate collection (2026-12-12)
 
 The C# and Raven implementations use a local ExtensionCandidateBuilder for streamed lookup. Ten binder paths now share first-match deduplication for instance and static methods and properties, including method lookup by name. Scope imports precede direct types and inherited results. The C# binder supplies the per-scope search and receiver checks. Import calls pass their state explicitly so the lookup callback needs no per-search closure. Keep this builder local to one search because copies can share mutable storage.

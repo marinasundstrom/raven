@@ -996,8 +996,14 @@ internal partial class MethodBodyGenerator
         return false;
     }
 
-    internal void EmitLoadCaptureOwner(Symbol symbol)
+    internal void EmitLoadCaptureOwner(Symbol symbol, bool fromStateMachine)
     {
+        if (fromStateMachine)
+        {
+            ILGenerator.Emit(OpCodes.Ldarg_0);
+            return;
+        }
+
         if (_outerMethodClosureLocal is not null && _outerMethodClosure!.TryGetField(symbol, out _))
             ILGenerator.Emit(OpCodes.Ldloc, _outerMethodClosureLocal);
         else

@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Iterator pattern storage (.NET, 2026-12-12)
+
+A conditional initializer in extension scope traversal caused the CLI emitter
+to request a lambda closure inside an iterator with no lambda. The pattern
+assignment path found the correct field but discarded its state machine flag.
+All capture loads and stores now use one owner selection routine. The reduced
+regressions cover a tuple declaration and a conditional initializer across
+two yields, along with successful and failed typed guards. This corrects the
+.NET backend. Portable code generation has no equivalent closure owner helper.
+
 ## Extension cache publication and scope (2026-12-12)
 
 A cache-only query could force a pending lazy computation, including a
