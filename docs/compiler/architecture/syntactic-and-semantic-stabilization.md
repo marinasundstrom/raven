@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Extension cache publication and scope (2026-12-12)
+
+A cache-only query could force a pending lazy computation, including a
+recursive read from its own factory. The C# and Raven caches now report a
+miss until the result is published. A published empty array is a hit. Cold
+probes skip receiver identity computation and dictionary creation.
+
+A separate regression warmed an empty parent cache before querying a child
+that introduced a Read extension. Both namespace and import binders reported
+a hit for the unsearched child. Those binders now consult only their own
+completed entries. Their live searches still include inherited results.
+Preserve that rule when translating the binder hosts.
+
 ## Extension lookup results (2026-12-12)
 
 A default result exposed uninitialized immutable arrays. The readonly record

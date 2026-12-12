@@ -10,10 +10,10 @@ namespace Raven.CodeAnalysis;
 
 class NamespaceBinder : Binder
 {
-    private readonly ConcurrentDictionary<BinderExtensionLookupKey, Lazy<ImmutableArray<MethodSymbol>>> _extensionMethodCache = new();
-    private readonly ConcurrentDictionary<BinderExtensionLookupKey, Lazy<ImmutableArray<PropertySymbol>>> _extensionPropertyCache = new();
-    private readonly ConcurrentDictionary<BinderExtensionLookupKey, Lazy<ImmutableArray<MethodSymbol>>> _extensionStaticMethodCache = new();
-    private readonly ConcurrentDictionary<BinderExtensionLookupKey, Lazy<ImmutableArray<PropertySymbol>>> _extensionStaticPropertyCache = new();
+    private readonly BinderExtensionCache<MethodSymbol> _extensionMethodCache;
+    private readonly BinderExtensionCache<PropertySymbol> _extensionPropertyCache;
+    private readonly BinderExtensionCache<MethodSymbol> _extensionStaticMethodCache;
+    private readonly BinderExtensionCache<PropertySymbol> _extensionStaticPropertyCache;
     private readonly ConcurrentDictionary<string, Lazy<ImmutableArray<MethodSymbol>>> _extensionMethodNameCache = new();
     private readonly NamespaceSymbol _namespaceSymbol;
     private readonly List<SourceNamedTypeSymbol> _declaredTypes = [];
@@ -21,6 +21,10 @@ class NamespaceBinder : Binder
     public NamespaceBinder(Binder parent, NamespaceSymbol ns)
         : base(parent)
     {
+        _extensionMethodCache = new(LookupExtensionMethodsCore);
+        _extensionPropertyCache = new(LookupExtensionPropertiesCore);
+        _extensionStaticMethodCache = new(LookupExtensionStaticMethodsCore);
+        _extensionStaticPropertyCache = new(LookupExtensionStaticPropertiesCore);
         _namespaceSymbol = ns;
     }
 
@@ -104,11 +108,7 @@ class NamespaceBinder : Binder
             yield break;
 
         var methods = CanCacheExtensionLookupResults
-            ? _extensionMethodCache.GetOrAdd(
-                new BinderExtensionLookupKey(name, receiverType, includePartialMatches),
-                key => new Lazy<ImmutableArray<MethodSymbol>>(
-                    () => LookupExtensionMethodsCore(key.Name, key.ReceiverType, key.IncludePartialMatches),
-                    LazyThreadSafetyMode.ExecutionAndPublication)).Value
+            ? _extensionMethodCache.GetOrAdd(name, receiverType, includePartialMatches)
             : LookupExtensionMethodsCore(name, receiverType, includePartialMatches);
 
         foreach (var method in methods)
@@ -138,22 +138,7 @@ class NamespaceBinder : Binder
         TypeSymbol receiverType,
         bool includePartialMatches,
         out ImmutableArray<MethodSymbol> methods)
-    {
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-        {
-            methods = ImmutableArray<MethodSymbol>.Empty;
-            return false;
-        }
-
-        if (CanCacheExtensionLookupResults &&
-            _extensionMethodCache.TryGetValue(new BinderExtensionLookupKey(name, receiverType, includePartialMatches), out var cachedMethods))
-        {
-            methods = cachedMethods.Value;
-            return true;
-        }
-
-        return base.TryGetCachedExtensionMethods(name, receiverType, includePartialMatches, out methods);
-    }
+        => TryGetCachedInScope(_extensionMethodCache, name, receiverType, includePartialMatches, out methods);
 
     public override IEnumerable<PropertySymbol> LookupExtensionProperties(string? name, TypeSymbol receiverType, bool includePartialMatches = false)
     {
@@ -161,11 +146,7 @@ class NamespaceBinder : Binder
             yield break;
 
         var properties = CanCacheExtensionLookupResults
-            ? _extensionPropertyCache.GetOrAdd(
-                new BinderExtensionLookupKey(name, receiverType, includePartialMatches),
-                key => new Lazy<ImmutableArray<PropertySymbol>>(
-                    () => LookupExtensionPropertiesCore(key.Name, key.ReceiverType, key.IncludePartialMatches),
-                    LazyThreadSafetyMode.ExecutionAndPublication)).Value
+            ? _extensionPropertyCache.GetOrAdd(name, receiverType, includePartialMatches)
             : LookupExtensionPropertiesCore(name, receiverType, includePartialMatches);
 
         foreach (var property in properties)
@@ -177,22 +158,7 @@ class NamespaceBinder : Binder
         TypeSymbol receiverType,
         bool includePartialMatches,
         out ImmutableArray<PropertySymbol> properties)
-    {
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-        {
-            properties = ImmutableArray<PropertySymbol>.Empty;
-            return false;
-        }
-
-        if (CanCacheExtensionLookupResults &&
-            _extensionPropertyCache.TryGetValue(new BinderExtensionLookupKey(name, receiverType, includePartialMatches), out var cachedProperties))
-        {
-            properties = cachedProperties.Value;
-            return true;
-        }
-
-        return base.TryGetCachedExtensionProperties(name, receiverType, includePartialMatches, out properties);
-    }
+        => TryGetCachedInScope(_extensionPropertyCache, name, receiverType, includePartialMatches, out properties);
 
     public override IEnumerable<MethodSymbol> LookupExtensionStaticMethods(string? name, TypeSymbol receiverType, bool includePartialMatches = false)
     {
@@ -200,11 +166,7 @@ class NamespaceBinder : Binder
             yield break;
 
         var methods = CanCacheExtensionLookupResults
-            ? _extensionStaticMethodCache.GetOrAdd(
-                new BinderExtensionLookupKey(name, receiverType, includePartialMatches),
-                key => new Lazy<ImmutableArray<MethodSymbol>>(
-                    () => LookupExtensionStaticMethodsCore(key.Name, key.ReceiverType, key.IncludePartialMatches),
-                    LazyThreadSafetyMode.ExecutionAndPublication)).Value
+            ? _extensionStaticMethodCache.GetOrAdd(name, receiverType, includePartialMatches)
             : LookupExtensionStaticMethodsCore(name, receiverType, includePartialMatches);
 
         foreach (var method in methods)
@@ -216,22 +178,7 @@ class NamespaceBinder : Binder
         TypeSymbol receiverType,
         bool includePartialMatches,
         out ImmutableArray<MethodSymbol> methods)
-    {
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-        {
-            methods = ImmutableArray<MethodSymbol>.Empty;
-            return false;
-        }
-
-        if (CanCacheExtensionLookupResults &&
-            _extensionStaticMethodCache.TryGetValue(new BinderExtensionLookupKey(name, receiverType, includePartialMatches), out var cachedMethods))
-        {
-            methods = cachedMethods.Value;
-            return true;
-        }
-
-        return base.TryGetCachedExtensionStaticMethods(name, receiverType, includePartialMatches, out methods);
-    }
+        => TryGetCachedInScope(_extensionStaticMethodCache, name, receiverType, includePartialMatches, out methods);
 
     public override IEnumerable<PropertySymbol> LookupExtensionStaticProperties(string? name, TypeSymbol receiverType, bool includePartialMatches = false)
     {
@@ -239,11 +186,7 @@ class NamespaceBinder : Binder
             yield break;
 
         var properties = CanCacheExtensionLookupResults
-            ? _extensionStaticPropertyCache.GetOrAdd(
-                new BinderExtensionLookupKey(name, receiverType, includePartialMatches),
-                key => new Lazy<ImmutableArray<PropertySymbol>>(
-                    () => LookupExtensionStaticPropertiesCore(key.Name, key.ReceiverType, key.IncludePartialMatches),
-                    LazyThreadSafetyMode.ExecutionAndPublication)).Value
+            ? _extensionStaticPropertyCache.GetOrAdd(name, receiverType, includePartialMatches)
             : LookupExtensionStaticPropertiesCore(name, receiverType, includePartialMatches);
 
         foreach (var property in properties)
@@ -255,22 +198,7 @@ class NamespaceBinder : Binder
         TypeSymbol receiverType,
         bool includePartialMatches,
         out ImmutableArray<PropertySymbol> properties)
-    {
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-        {
-            properties = ImmutableArray<PropertySymbol>.Empty;
-            return false;
-        }
-
-        if (CanCacheExtensionLookupResults &&
-            _extensionStaticPropertyCache.TryGetValue(new BinderExtensionLookupKey(name, receiverType, includePartialMatches), out var cachedProperties))
-        {
-            properties = cachedProperties.Value;
-            return true;
-        }
-
-        return base.TryGetCachedExtensionStaticProperties(name, receiverType, includePartialMatches, out properties);
-    }
+        => TryGetCachedInScope(_extensionStaticPropertyCache, name, receiverType, includePartialMatches, out properties);
 
     private ImmutableArray<MethodSymbol> LookupExtensionMethodsCore(string? name, TypeSymbol receiverType, bool includePartialMatches)
     {

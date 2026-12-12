@@ -436,6 +436,16 @@ kind misses. Its result retains hits for the other kinds and ignores outputs
 from failed queries. It never falls back to live lookup. Each kind keeps the
 first symbol for each shallow lookup identity in discovery order.
 
+Import and namespace binders keep independent caches for instance and static
+methods and properties. A live query publishes one lazy computation per
+name, receiver lookup identity and matching mode. The key stores the identity
+string instead of retaining the receiver symbol. A cold probe skips identity
+construction and dictionary allocation. A probe of a pending or failed entry
+reports a miss without evaluating the lazy value. A parent cache hit does
+not establish completeness for a child namespace or import. The child must
+first perform its own live search, which includes inherited members. Binders
+that introduce no additional extension scope can still forward probes.
+
 `ExtensionMemberLookupResult` is a readonly record struct. Its default value
 and explicitly empty results compare equal and expose iterable empty arrays.
 Nonempty arrays use immutable array storage identity for equality. Lookup

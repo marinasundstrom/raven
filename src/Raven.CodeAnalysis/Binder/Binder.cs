@@ -8,44 +8,6 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal readonly struct BinderExtensionLookupKey : IEquatable<BinderExtensionLookupKey>
-{
-    public BinderExtensionLookupKey(string? name, TypeSymbol receiverType, bool includePartialMatches)
-    {
-        Name = name;
-        ReceiverType = receiverType;
-        ReceiverIdentity = receiverType.GetLookupIdentityKey();
-        IncludePartialMatches = includePartialMatches;
-    }
-
-    public string? Name { get; }
-
-    public TypeSymbol ReceiverType { get; }
-
-    private string ReceiverIdentity { get; }
-
-    public bool IncludePartialMatches { get; }
-
-    public bool Equals(BinderExtensionLookupKey other)
-    {
-        return string.Equals(Name, other.Name, StringComparison.Ordinal) &&
-               IncludePartialMatches == other.IncludePartialMatches &&
-               string.Equals(ReceiverIdentity, other.ReceiverIdentity, StringComparison.Ordinal);
-    }
-
-    public override bool Equals(object? obj)
-        => obj is BinderExtensionLookupKey other && Equals(other);
-
-    public override int GetHashCode()
-    {
-        var hash = new HashCode();
-        hash.Add(Name, StringComparer.Ordinal);
-        hash.Add(IncludePartialMatches);
-        hash.Add(ReceiverIdentity, StringComparer.Ordinal);
-        return hash.ToHashCode();
-    }
-}
-
 internal abstract partial class Binder : ExtensionLookupServices
 {
     protected readonly DiagnosticBag _diagnostics;
@@ -613,6 +575,23 @@ internal abstract partial class Binder : ExtensionLookupServices
 
     protected bool CanCacheExtensionLookupResults
         => Compilation.SourceDeclarationsDeclared;
+
+    // A parent result cannot account for members introduced by this scope.
+    protected bool TryGetCachedInScope<TMember>(
+        BinderExtensionCache<TMember> cache,
+        string? name,
+        TypeSymbol? receiverType,
+        bool includePartialMatches,
+        out ImmutableArray<TMember> members)
+    {
+        if (receiverType is null || receiverType.TypeKind == TypeKind.Error || !CanCacheExtensionLookupResults)
+        {
+            members = ImmutableArray<TMember>.Empty;
+            return false;
+        }
+
+        return cache.TryGetCached(name, receiverType, includePartialMatches, out members);
+    }
 
     protected IEnumerable<MethodSymbol> GetExtensionMethodsFromScope(
         NamespaceOrTypeSymbol scope,

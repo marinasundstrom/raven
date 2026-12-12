@@ -1,3 +1,4 @@
+using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Tests;
 using Raven.CodeAnalysis.Tests.Symbols;
 
@@ -6,6 +7,38 @@ namespace Raven.CodeAnalysis.Semantics.Binding;
 [Trait("Target", "Shared")]
 public sealed class BinderScopeContractTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ParentCacheDoesNotStandInForUnsearchedScope(bool import)
+    {
+        var tree = SyntaxTree.ParseText("""
+            namespace Inner
+
+            class Widget {}
+
+            extension WidgetExtensions for Widget {
+                func Read() -> int => 1
+            }
+            """);
+        var compilation = Compilation.Create("ScopeExtensions", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        _ = compilation.GetDiagnostics();
+        var receiver = compilation.GetTypeByMetadataName("Inner.Widget")!;
+        var scope = receiver.ContainingNamespace!;
+        var parent = new ImportBinder(new RootBinder(compilation), [], [], new Dictionary<string, IReadOnlyList<AliasSymbol>>());
+        Binder child = import
+            ? new ImportBinder(parent, [scope], [], new Dictionary<string, IReadOnlyList<AliasSymbol>>())
+            : new NamespaceBinder(parent, scope);
+
+        Assert.Empty(parent.LookupExtensionMethods("Read", receiver));
+        Assert.True(parent.TryGetCachedExtensionMethods("Read", receiver, false, out _));
+        Assert.False(child.TryGetCachedExtensionMethods("Read", receiver, false, out _));
+        var method = Assert.Single(child.LookupExtensionMethods("Read", receiver));
+        Assert.True(child.TryGetCachedExtensionMethods("Read", receiver, false, out var cached));
+        Assert.Same(method, Assert.Single(cached));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Binder extension caches (2026-12-12)
+
+The C# import and namespace binders use BinderExtensionCache for both instance and static methods and properties. Its Raven counterpart shares the readonly record key and lazy publication rules. The name-only method cache and live scope traversal remain in the C# binders. The next opportunity is to share the ordered collection of local and inherited candidates and avoid repeating shallow identity work.
+
+All 5,008 C# parity and 40 isolated Raven tests passed on .NET 11, including six shared cache cases. ILVerify accepted the Raven assembly. Both new scope regressions failed before the host correction and passed in the 86 focused tests afterward. All 146 extension suite tests passed. The integration build at `94c018234` predates this slice. Native neoCLR execution remains untested here.
+
 ## Extension member lookup (2026-12-12)
 
 Both implementations query the requested member kinds through ExtensionLookupServices. The C# binder retains responsibility for receiver applicability. The readonly result record keeps constructor argument names and normalizes empty storage. Streaming lookup disposes its enumerator, and cached lookup only copies an array when it encounters a duplicate.

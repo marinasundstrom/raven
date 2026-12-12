@@ -1,0 +1,38 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal readonly record struct BinderExtensionLookupKey(Name: string?, ReceiverIdentity: string, IncludePartialMatches: bool)
+
+internal class BinderExtensionCache<TMember>(lookup: (string?, TypeSymbol, bool) -> ImmutableArray<TMember>) {
+    private readonly field _entries: Lazy<ConcurrentDictionary<BinderExtensionLookupKey, Lazy<ImmutableArray<TMember>>>> = Lazy<ConcurrentDictionary<BinderExtensionLookupKey, Lazy<ImmutableArray<TMember>>>>()
+
+    func GetOrAdd(name: string?, receiver: TypeSymbol, includePartialMatches: bool) -> ImmutableArray<TMember> {
+        let entries = _entries.Value
+        let key = BinderExtensionLookupKey(name, receiver.GetLookupIdentityKey(), includePartialMatches)
+        if entries.TryGetValue(key, out let existing) {
+            return existing.Value
+        }
+
+        return entries.GetOrAdd(key, CreateEntry(name, receiver, includePartialMatches)).Value
+    }
+
+    private func CreateEntry(name: string?, receiver: TypeSymbol, includePartialMatches: bool) -> Lazy<ImmutableArray<TMember>> {
+        return Lazy<ImmutableArray<TMember>>(func() => lookup(name, receiver, includePartialMatches))
+    }
+
+    func TryGetCached(name: string?, receiver: TypeSymbol, includePartialMatches: bool, out members: ImmutableArray<TMember>) -> bool {
+        if _entries.IsValueCreated &&
+            _entries.Value.TryGetValue(BinderExtensionLookupKey(name, receiver.GetLookupIdentityKey(), includePartialMatches), out let entry) &&
+            entry.IsValueCreated {
+            members = entry.Value
+            return true
+        }
+
+        members = ImmutableArray<TMember>.Empty
+        return false
+    }
+}
