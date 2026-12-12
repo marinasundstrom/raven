@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Source Object selection and special type ownership (2026-12-12)
+
+The shared implementation selects the source Object declaration, repairs provisional bases, and checks the public abstract fieldless root contract. The C# host still controls declaration completion and supplies the assembly and selected runtime. Both sources index the runtime's special type names on demand and reuse resolved ValueType and Enum bases.
+
+On .NET 11, 96 focused tests, 4,911 C# parity tests and 213 isolated Raven tests passed. ILVerify accepted the Raven probe. Three shared tests cover the .NET default, concurrent neoCLR source-core lookup and ownership, and source base repair with an explicit base and invalid instance storage. The full build at `94c018234` predates this slice. Native neoCLR execution remains untested.
+
 ## Declared symbol registration and lookup (2026-12-12)
 
 The Raven compilation now registers types, union cases, methods, constructors, functions, macros, properties and events by syntax tree, span and kind. Simple-name lookup distinguishes arity and rejects ambiguous registered types. The syntax-only index preserves tree order and publishes only a completed snapshot. The shared nullable out contracts use `NotNullWhen(true)`.

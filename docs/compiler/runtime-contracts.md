@@ -4624,6 +4624,19 @@ interface/value-type providers, missing/bootstrap providers, .NET denial and unc
 output streams at the emission boundary. No .NET behavior fix requires backporting.
 
 
+## Source-core declarations — 2026-12-12
+
+With neoCLR source-core ownership enabled, the compilation indexes the selected
+runtime's special type metadata names on first use. Only top-level declarations
+in the source assembly qualify. Duplicate names keep the first special type
+in enumeration order. The index excludes Unit and None.
+
+After declaration registration, source-root selection uses one snapshot to
+replace provisional Object bases and repair missing or erroneous bases. It
+preserves explicit bases and reuses resolved ValueType and Enum symbols within
+the pass. Ordinary .NET compilation keeps its imported root. The metadata image
+format and CLI bridge encoding are unchanged.
+
 ## Source-root metadata resolution — 2026-10-06
 
 With explicit `UseSourceObjectRoot` / `--source-object-root`, the special Object

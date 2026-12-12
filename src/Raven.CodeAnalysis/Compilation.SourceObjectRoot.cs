@@ -1,65 +1,90 @@
+using System.Threading;
+
 using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Targets;
 
 namespace Raven.CodeAnalysis;
 
 public partial class Compilation
 {
     private SourceNamedTypeSymbol? _sourceObjectRoot;
-    internal SpecialType GetSourceCoreSpecialType(NamedTypeSymbol type)
+    private Dictionary<string, SpecialType>? _sourceCoreSpecialTypes;
+
+    internal SpecialType GetSourceCoreSpecialType(CliRuntimeContract runtime, NamedTypeSymbol type)
     {
         if (Options.TargetPlatform != TargetPlatform.NeoCLR || Options.MetadataImportOptions?.UseSourceCore != true ||
             type.ContainingType is not null || type.ContainingAssembly?.Name != AssemblyName)
             return SpecialType.None;
-        var name = type.ToFullyQualifiedMetadataName();
-        foreach (var special in Enum.GetValues<SpecialType>())
-            if (special is not (SpecialType.None or SpecialType.System_Unit) &&
-                _target.RuntimeContract.GetSpecialTypeMetadataName(special) == name)
-                return special;
-        return SpecialType.None;
-    }
-    internal bool UsesSourceObjectRoot => _target.RuntimeContract.UsesSourceObjectRoot;
-    internal bool IsSourceObjectRoot(NamedTypeSymbol type)
-        => UsesSourceObjectRoot && ReferenceEquals(type, _sourceObjectRoot);
 
-    internal string? GetSourceObjectRootError()
+        var index = Volatile.Read(ref _sourceCoreSpecialTypes) ?? CreateSourceCoreIndex(runtime);
+        return index.TryGetValue(type.ToFullyQualifiedMetadataName(), out var special) ? special : SpecialType.None;
+    }
+
+    private Dictionary<string, SpecialType> CreateSourceCoreIndex(CliRuntimeContract runtime)
     {
-        if (!UsesSourceObjectRoot)
-            return null;
-        EnsureSourceDeclarationsComplete();
-        return _sourceObjectRoot is
+        var index = new Dictionary<string, SpecialType>(StringComparer.Ordinal);
+        foreach (var special in Enum.GetValues<SpecialType>())
+        {
+            if (special is not (SpecialType.None or SpecialType.System_Unit))
+                index.TryAdd(runtime.GetSpecialTypeMetadataName(special), special);
+        }
+
+        return Interlocked.CompareExchange(ref _sourceCoreSpecialTypes, index, null) ?? index;
+    }
+
+    internal bool IsSelectedObjectRoot(NamedTypeSymbol type) => ReferenceEquals(type, _sourceObjectRoot);
+
+    internal string? ValidateSourceObjectRoot()
+        => _sourceObjectRoot is
         {
             DeclaredAccessibility: Accessibility.Public, IsAbstract: true,
             IsStatic: false, BaseType: null
-        } root &&
-            !root.GetMembers().OfType<FieldSymbol>().Any(field => !field.IsStatic)
+        } root && !root.GetMembers().OfType<FieldSymbol>().Any(static field => !field.IsStatic)
             ? null : "source Object ownership requires a public abstract fieldless nongeneric System.Object class without a base";
-    }
 
     // Declaration shells are complete, but no member signatures have been bound.
-    // Do not put provisional bootstrap Object identities in the selected-root cache.
-    private void SelectSourceObjectRoot()
+    internal void BindSourceObjectRoot(AssemblySymbol assembly)
     {
-        if (!UsesSourceObjectRoot || _sourceTypeDeclarationsDeclared)
-            return;
-        _sourceObjectRoot = Assembly.GetTypeByMetadataName("System.Object") as SourceNamedTypeSymbol;
-        if (_sourceObjectRoot is not { TypeKind: TypeKind.Class, Arity: 0, ContainingType: null })
+        if (assembly.GetTypeByMetadataName("System.Object") is not SourceNamedTypeSymbol
+            { TypeKind: TypeKind.Class, Arity: 0, ContainingType: null } root)
         {
             _sourceObjectRoot = null;
             return;
         }
-        _sourceObjectRoot.SetBaseType(null);
-        foreach (var type in _declaredTypeSymbols.Values)
-            if (!ReferenceEquals(type, _sourceObjectRoot) && type.BaseType?.SpecialType == SpecialType.System_Object)
-                type.SetBaseType(_sourceObjectRoot);
-        if (Options.MetadataImportOptions?.UseSourceCore == true)
-            foreach (var type in _declaredTypeSymbols.Values)
-                if (!ReferenceEquals(type, _sourceObjectRoot) && type.BaseType is null or { TypeKind: TypeKind.Error })
-                    type.SetBaseType(type.TypeKind switch
-                    {
-                        TypeKind.Struct => Assembly.GetTypeByMetadataName("System.ValueType"),
-                        TypeKind.Enum => Assembly.GetTypeByMetadataName("System.Enum"),
-                        TypeKind.Class => _sourceObjectRoot,
-                        _ => type.BaseType
-                    });
+
+        _sourceObjectRoot = root;
+        root.SetBaseType(null);
+        var declarations = _declaredTypeSymbols.Values;
+        foreach (var type in declarations)
+        {
+            if (!ReferenceEquals(type, root) && type.BaseType?.SpecialType == SpecialType.System_Object)
+                type.SetBaseType(root);
+        }
+
+        if (Options.MetadataImportOptions?.UseSourceCore != true)
+            return;
+
+        NamedTypeSymbol? valueType = null;
+        NamedTypeSymbol? enumType = null;
+        foreach (var type in declarations)
+        {
+            if (ReferenceEquals(type, root) || type.BaseType is { TypeKind: not TypeKind.Error })
+                continue;
+
+            switch (type.TypeKind)
+            {
+                case TypeKind.Struct:
+                    valueType ??= assembly.GetTypeByMetadataName("System.ValueType");
+                    type.SetBaseType(valueType);
+                    break;
+                case TypeKind.Enum:
+                    enumType ??= assembly.GetTypeByMetadataName("System.Enum");
+                    type.SetBaseType(enumType);
+                    break;
+                case TypeKind.Class:
+                    type.SetBaseType(root);
+                    break;
+            }
+        }
     }
 }

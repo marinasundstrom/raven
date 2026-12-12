@@ -1,0 +1,94 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Targets.*
+
+public open partial class Compilation {
+    private field _sourceObjectRoot: SourceNamedTypeSymbol?
+
+    private field _sourceCoreSpecialTypes: Dictionary<string, SpecialType>?
+
+    internal func GetSourceCoreSpecialType(runtime: CliRuntimeContract, type: NamedTypeSymbol) -> SpecialType {
+        if Options.TargetPlatform != TargetPlatform.NeoCLR || Options.MetadataImportOptions?.UseSourceCore != true ||
+            type.ContainingType is not null || type.ContainingAssembly?.Name != AssemblyName {
+            return SpecialType.None
+        }
+
+        let index = Volatile.Read(ref _sourceCoreSpecialTypes) ?? CreateSourceCoreIndex(runtime)
+        return if index.TryGetValue(type.ToFullyQualifiedMetadataName(), out let special) then special else SpecialType.None
+    }
+
+    private func CreateSourceCoreIndex(runtime: CliRuntimeContract) -> Dictionary<string, SpecialType> {
+        let index = Dictionary<string, SpecialType>(StringComparer.Ordinal)
+        for special in Enum.GetValues<SpecialType>() {
+            if special is not (SpecialType.None or SpecialType.System_Unit) {
+                index.TryAdd(runtime.GetSpecialTypeMetadataName(special), special)
+            }
+        }
+
+        return Interlocked.CompareExchange(ref _sourceCoreSpecialTypes, index, null) ?? index
+    }
+
+    internal func IsSelectedObjectRoot(type: NamedTypeSymbol) -> bool => object.ReferenceEquals(type, _sourceObjectRoot)
+
+    internal func ValidateSourceObjectRoot() -> string? {
+        if _sourceObjectRoot is SourceNamedTypeSymbol {
+            DeclaredAccessibility: Accessibility.Public, IsAbstract: true,
+            IsStatic: false, BaseType: null
+        } root && !root.GetMembers().OfType<FieldSymbol>().Any(static func(member) => !member.IsStatic) {
+            return null
+        }
+
+        return "source Object ownership requires a public abstract fieldless nongeneric System.Object class without a base"
+    }
+
+    // Declaration shells are complete, but no member signatures have been bound.
+    internal func BindSourceObjectRoot(assembly: AssemblySymbol) {
+        if assembly.GetTypeByMetadataName("System.Object") is not SourceNamedTypeSymbol {
+            TypeKind: TypeKind.Class, Arity: 0, ContainingType: null
+        } root {
+            _sourceObjectRoot = null
+            return
+        }
+
+        _sourceObjectRoot = root
+        root.SetBaseType(null)
+        let declarations = _declaredTypeSymbols.Values
+        for type in declarations {
+            if !object.ReferenceEquals(type, root) && type.BaseType?.SpecialType == SpecialType.System_Object {
+                type.SetBaseType(root)
+            }
+        }
+
+        if Options.MetadataImportOptions?.UseSourceCore != true {
+            return
+        }
+
+        var valueType: NamedTypeSymbol? = null
+        var enumType: NamedTypeSymbol? = null
+        for type in declarations {
+            if object.ReferenceEquals(type, root) || type.BaseType is { TypeKind: not TypeKind.Error } {
+                continue
+            }
+
+            type.TypeKind match {
+                TypeKind.Struct => {
+                    valueType ??= assembly.GetTypeByMetadataName("System.ValueType")
+                    type.SetBaseType(valueType)
+                }
+                TypeKind.Enum => {
+                    enumType ??= assembly.GetTypeByMetadataName("System.Enum")
+                    type.SetBaseType(enumType)
+                }
+                TypeKind.Class => {
+                    type.SetBaseType(root)
+                }
+                _ => {}
+            }
+        }
+    }
+}
