@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Resource lifetime lowering (2026-12-12)
+
+Ported `UseDeclarationLowering` and its service contract to Raven. The C#
+synchronous and async paths now share a reverse pass that builds protected
+scopes without recursively copying the remaining statements. Each resource
+gets its own lifetime. Blocks without resources reuse their input arrays.
+The separate scope-exit path for targets without unwinding continues to
+select cleanup at control transfers. Porting that traversal remains open.
+
+The .NET 11 C# parity suite passed 5,230 tests. All 19 shared disposal
+cases passed against an isolated Raven build with IL verification. Four
+.NET codegen tests include two new grouped failure paths, and 12 semantic
+and diagnostic tests passed. Additional passing runs covered 165 propagation
+and async cases, 46 pointer and cleanup cases, and 84 adjacent cases
+including neoCLR profile tests. These checks do not establish native neoCLR
+execution or a full bootstrap of this revision.
+
 ## Propagation in statement and declaration lowering (2026-12-12)
 
 Both statement passes append to the enclosing block. A declaration

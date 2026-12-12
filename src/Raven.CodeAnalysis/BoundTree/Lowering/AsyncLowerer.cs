@@ -509,25 +509,8 @@ internal static class AsyncLowerer
             if (node is null)
                 return null;
 
-            var statements = new List<BoundStatement>();
-            foreach (var statement in node.Statements)
-                statements.Add((BoundStatement)VisitStatement(statement)!);
-
-            var loweredStatements = statements.ToImmutableArray();
-            var handledUsingLocals = new HashSet<LocalSymbol>(ReferenceEqualityComparer.Instance);
-            var rewritten = RewriteUseDeclarations(loweredStatements, handledUsingLocals);
-
-            if (handledUsingLocals.Count == 0)
-                return new BoundBlockStatement(rewritten, node.LocalsToDispose);
-
-            var localsBuilder = ImmutableArray.CreateBuilder<LocalSymbol>(node.LocalsToDispose.Length);
-            foreach (var local in node.LocalsToDispose)
-            {
-                if (!handledUsingLocals.Contains(local))
-                    localsBuilder.Add(local);
-            }
-
-            return new BoundBlockStatement(rewritten, localsBuilder.ToImmutable());
+            var scope = RewriteScope(node.Statements, node.LocalsToDispose);
+            return new BoundBlockStatement(scope.Statements, scope.LocalsToDispose, node.IntroduceILScope);
         }
 
         public override BoundNode? VisitBlockExpression(BoundBlockExpression node)
@@ -535,141 +518,18 @@ internal static class AsyncLowerer
             if (node is null)
                 return null;
 
-            var statements = new List<BoundStatement>();
-            foreach (var statement in node.Statements)
-                statements.Add((BoundStatement)VisitStatement(statement)!);
-
-            var loweredStatements = statements.ToImmutableArray();
-            var handledUsingLocals = new HashSet<LocalSymbol>(ReferenceEqualityComparer.Instance);
-            var rewritten = RewriteUseDeclarations(loweredStatements, handledUsingLocals);
-
-            if (handledUsingLocals.Count == 0)
-                return new BoundBlockExpression(rewritten, node.UnitType, node.LocalsToDispose);
-
-            var localsBuilder = ImmutableArray.CreateBuilder<LocalSymbol>(node.LocalsToDispose.Length);
-            foreach (var local in node.LocalsToDispose)
-            {
-                if (!handledUsingLocals.Contains(local))
-                    localsBuilder.Add(local);
-            }
-
-            return new BoundBlockExpression(rewritten, node.UnitType, localsBuilder.ToImmutable());
+            var scope = RewriteScope(node.Statements, node.LocalsToDispose);
+            return new BoundBlockExpression(scope.Statements, node.UnitType, scope.LocalsToDispose, node.IntroduceILScope);
         }
 
-        private ImmutableArray<BoundStatement> RewriteUseDeclarations(
-            ImmutableArray<BoundStatement> statements,
-            HashSet<LocalSymbol> handledUsingLocals)
+        private UseScope RewriteScope(IEnumerable<BoundStatement> statements, ImmutableArray<LocalSymbol> locals)
         {
-            if (statements.IsDefaultOrEmpty)
-                return statements;
+            var items = statements.ToImmutableArray();
+            var rewritten = ImmutableArray.CreateBuilder<BoundStatement>(items.Length);
+            foreach (var statement in items)
+                rewritten.Add((BoundStatement)VisitStatement(statement)!);
 
-            var builder = ImmutableArray.CreateBuilder<BoundStatement>(statements.Length);
-
-            for (var i = 0; i < statements.Length; i++)
-            {
-                var statement = statements[i];
-
-                if (statement is BoundLocalDeclarationStatement { IsUsing: true } useDeclaration)
-                {
-                    var declarators = useDeclaration.Declarators.ToArray();
-                    foreach (var declarator in declarators)
-                        handledUsingLocals.Add(declarator.Local);
-
-                    var loweredUsing = new BoundLocalDeclarationStatement(declarators);
-                    var remaining = statements.RemoveRange(0, i + 1);
-                    var tryBlockStatements = RewriteUseDeclarations(remaining, handledUsingLocals);
-                    var tryBlock = new BoundBlockStatement(tryBlockStatements, ImmutableArray<LocalSymbol>.Empty);
-
-                    var finallyStatements = CreateDisposeStatements(declarators);
-                    var finallyBlock = new BoundBlockStatement(finallyStatements, ImmutableArray<LocalSymbol>.Empty);
-                    var tryStatement = new BoundTryStatement(
-                        tryBlock,
-                        ImmutableArray<BoundCatchClause>.Empty,
-                        finallyBlock,
-                        BoundTryStatementKind.UsingLifetime);
-
-                    builder.Add(loweredUsing);
-                    builder.Add(tryStatement);
-                    return builder.ToImmutable();
-                }
-
-                builder.Add(statement);
-            }
-
-            return builder.ToImmutable();
-        }
-
-        private ImmutableArray<BoundStatement> CreateDisposeStatements(BoundVariableDeclarator[] declarators)
-        {
-            if (declarators.Length == 0)
-                return ImmutableArray<BoundStatement>.Empty;
-
-            var builder = ImmutableArray.CreateBuilder<BoundStatement>(declarators.Length);
-
-            for (var i = declarators.Length - 1; i >= 0; i--)
-            {
-                if (declarators[i].FixedPinnedLocal is { } fixedPinnedLocal)
-                {
-                    builder.Add(CreateFixedCleanupStatement(fixedPinnedLocal));
-                    continue;
-                }
-
-                var local = declarators[i].Local;
-                if (local.Type is null || local.Type.TypeKind == TypeKind.Error)
-                    continue;
-
-                if (!UseDisposalUtilities.TryResolveUseDisposeMethod(_compilation, local.Type, preferAsync: true, out var disposeMethod, out var useAwait) ||
-                    disposeMethod is null)
-                {
-                    continue;
-                }
-
-                var disposeStatement = CreateDisposeStatement(local, disposeMethod, useAwait);
-                if (disposeStatement is not null)
-                    builder.Add(disposeStatement);
-            }
-
-            return builder.ToImmutable();
-        }
-
-        private BoundStatement CreateFixedCleanupStatement(LocalSymbol pinnedLocal)
-        {
-            var left = new BoundLocalAccess(pinnedLocal);
-            var right = new BoundDefaultValueExpression(pinnedLocal.Type);
-            return new BoundAssignmentStatement(new BoundLocalAssignmentExpression(pinnedLocal, left, right, _compilation.UnitTypeSymbol));
-        }
-
-        private BoundStatement? CreateDisposeStatement(LocalSymbol local, MethodSymbol disposeMethod, bool useAwait)
-        {
-            if (local.Type is null || local.Type.TypeKind == TypeKind.Error)
-                return null;
-
-            var disposeCall = new BoundExpressionStatement(
-                UseDisposalUtilities.CreateDisposeInvocationExpression(_compilation, new BoundLocalAccess(local), disposeMethod, useAwait));
-
-            if (local.Type.IsReferenceType || local.Type.TypeKind == TypeKind.Null)
-            {
-                var nullLiteral = new BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null!, local.Type);
-
-                if (BoundBinaryOperator.TryLookup(_compilation, SyntaxKind.NotEqualsToken, local.Type, local.Type, out var notEquals))
-                {
-                    var condition2 = new BoundBinaryExpression(new BoundLocalAccess(local), notEquals, nullLiteral);
-                    return new BoundIfStatement(condition2, new BoundBlockStatement(new[] { disposeCall }));
-                }
-
-                var booleanType = _compilation.GetSpecialType(SpecialType.System_Boolean);
-                var objectType = _compilation.GetSpecialType(SpecialType.System_Object);
-                if (booleanType.TypeKind == TypeKind.Error || objectType.TypeKind == TypeKind.Error)
-                    return disposeCall;
-
-                var nullPatternLiteral = new BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null!, _compilation.NullTypeSymbol);
-                var nullPattern = new BoundConstantPattern(nullPatternLiteral);
-                var notNullPattern = new BoundNotPattern(nullPattern);
-                var condition = new BoundIsPatternExpression(new BoundLocalAccess(local), notNullPattern, booleanType);
-                return new BoundIfStatement(condition, new BoundBlockStatement(new[] { disposeCall }));
-            }
-
-            return disposeCall;
+            return new UseDeclarationLowering(_compilation, UseDisposalMode.Await).Rewrite(rewritten.MoveToImmutable(), locals);
         }
     }
 

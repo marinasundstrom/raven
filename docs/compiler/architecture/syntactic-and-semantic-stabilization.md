@@ -1,5 +1,19 @@
 # Syntactic and semantic stabilization
 
+## Grouped resource lifetimes (2026-12-12)
+
+The previous synchronous and async rewriters acquired every binding of a
+single `use` declaration before entering one protected region. A failed
+initializer could leak earlier resources. A throwing cleanup could skip the
+rest of that region's cleanup list.
+
+Both compiler sources now wrap the remaining work after each acquisition.
+The innermost cleanup runs first and earlier lifetimes unwind independently.
+The target contract for terminal faults without unwinding is unchanged.
+`UseDisposalContractTests` checks resource ownership and pin cleanup against
+both sources. The .NET `UseDeclarationCodeGenTests` exercises both failures
+and checks the escaping exception and actual disposal order.
+
 ## Propagation at statement boundaries (2026-12-12)
 
 The previous block visitor tried rewriting an initializer, then revisited

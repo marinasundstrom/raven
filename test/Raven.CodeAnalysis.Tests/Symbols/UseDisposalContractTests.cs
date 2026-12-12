@@ -149,6 +149,8 @@ public sealed class UseDisposalContractTests
     {
         var type = Make<NamedTypeSymbol>(SymbolKind.Type, name, TypeKind.Interface);
         Set(type, "get_Arity", 0);
+        Set(type, "get_TypeArguments", ImmutableArray<TypeSymbol>.Empty);
+        Set(type, "get_TypeParameters", ImmutableArray<TypeParameterSymbol>.Empty);
         Set(type, "get_DeclaredAccessibility", Accessibility.Public);
         var method = Make<MethodSymbol>(SymbolKind.Method, "Dispose");
         Set(method, "get_IsStatic", false);
@@ -163,8 +165,94 @@ public sealed class UseDisposalContractTests
         return (type, method);
     }
 
-    private sealed class Services : UseDisposalServices
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void GroupedResourcesProtectLaterAcquisitionsAndDisposeInReverse(int value)
     {
+        var mode = (UseDisposalMode)value;
+        var services = new Services();
+        var (type, method) = Protocol("IDisposable");
+        services.Types[("System.IDisposable", null)] = type;
+        Set(type, "get_IsReferenceType", false);
+        Set(type, "get_IsValueType", true);
+        var first = Local("first", type);
+        var second = Local("second", type);
+        var other = Local("other", type);
+        var before = new BoundBlockStatement([]);
+        var after = new BoundBlockStatement([]);
+        var a = new BoundVariableDeclarator(first, null);
+        var b = new BoundVariableDeclarator(second, null);
+        var declaration = new BoundLocalDeclarationStatement([a, b], true);
+        var scope = new UseDeclarationLowering(services, mode).Rewrite([before, declaration, after], [first, other, second]);
+
+        Assert.Same(other, Assert.Single(scope.LocalsToDispose));
+        Assert.Same(before, scope.Statements[0]);
+        var inner = CheckLifetime(scope.Statements.Skip(1), a);
+        var body = CheckLifetime(inner, b);
+        Assert.Same(after, Assert.Single(body));
+
+        IEnumerable<BoundStatement> CheckLifetime(IEnumerable<BoundStatement> statements, BoundVariableDeclarator resource)
+        {
+            var acquisition = Assert.IsType<BoundLocalDeclarationStatement>(statements.First());
+            Assert.Same(resource, Assert.Single(acquisition.Declarators));
+            Assert.False(acquisition.IsUsing);
+            var lifetime = Assert.IsType<BoundTryStatement>(statements.Last());
+            Assert.Equal(mode == UseDisposalMode.Await, lifetime.Kind == BoundTryStatementKind.UsingLifetime);
+            var cleanup = Assert.IsType<BoundExpressionStatement>(Assert.Single(lifetime.FinallyBlock!.Statements));
+            var call = Assert.IsType<BoundInvocationExpression>(cleanup.Expression);
+            Assert.Same(resource.Local, Assert.IsType<BoundLocalAccess>(call.Receiver).Local);
+            Assert.Same(method, call.Method);
+            return lifetime.TryBlock.Statements;
+        }
+    }
+
+    [Fact]
+    public void OrdinaryDeclarationsReuseTheOriginalScope()
+    {
+        var local = Local("other", new Services().Unit);
+        ImmutableArray<BoundStatement> statements = [new BoundLocalDeclarationStatement([new BoundVariableDeclarator(local, null)])];
+        ImmutableArray<LocalSymbol> locals = [local];
+        var scope = new UseDeclarationLowering(new Services(), UseDisposalMode.Synchronous).Rewrite(statements, locals);
+        Assert.True(statements == scope.Statements);
+        Assert.True(locals == scope.LocalsToDispose);
+    }
+
+    [Fact]
+    public void FixedCleanupClearsThePinWithoutResolvingDisposal()
+    {
+        var services = new Services();
+        var pinned = Local("pin", services.Unit);
+        var item = new BoundVariableDeclarator(Local("pointer", services.Unit), null, fixedPinnedLocal: pinned);
+        var cleanup = new UseDeclarationLowering(services, UseDisposalMode.Synchronous).Cleanup(item);
+        var assignment = Assert.IsType<BoundAssignmentStatement>(cleanup);
+        Assert.Same(pinned, Assert.IsType<BoundLocalAssignmentExpression>(assignment.Expression).Local);
+        Assert.Empty(services.Lookups);
+    }
+
+    private static LocalSymbol Local(string name, TypeSymbol type)
+    {
+        var local = Make<LocalSymbol>(SymbolKind.Local, name);
+        Set(local, "get_Type", type);
+        Set(local, "get_IsMutable", false);
+        Set(local, "get_IsConst", false);
+        Set(local, "get_Locations", ImmutableArray<Location>.Empty);
+        Set(local, "get_DeclaringSyntaxReferences", ImmutableArray<SyntaxReference>.Empty);
+        return local;
+    }
+
+    private sealed class Services : UseLoweringServices
+    {
+        public NamedTypeSymbol UnitTypeSymbol => Unit;
+        public TypeSymbol NullTypeSymbol => throw new NotSupportedException();
+        public TypeSymbol ErrorTypeSymbol => throw new NotSupportedException();
+        public bool HasRuntimeSelfContract => false;
+        public TypeSymbol CreateNullableType(TypeSymbol type) => throw new NotSupportedException();
+        public Conversion ClassifyConversion(TypeSymbol source, TypeSymbol destination, bool includeUserDefined)
+            => new(isIdentity: ReferenceEquals(source, destination));
+        public MethodSymbol? ProjectRuntimeSelfOperator(TypeSymbol receiver, MethodSymbol method) => null;
+
         public RuntimeDisposalContract? DisposalContract { get; init; }
         internal Dictionary<(string Name, string? Assembly), NamedTypeSymbol> Types { get; } = new();
         internal List<(string Name, string? Assembly)> Lookups { get; } = new();

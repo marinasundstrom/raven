@@ -1,0 +1,163 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface UseLoweringServices : UseDisposalServices, BinaryOperatorServices, BoundNodeTypeProvider {
+}
+
+internal enum UseDisposalMode {
+    Synchronous,
+    Await,
+    Blocking
+}
+
+internal readonly record struct UseScope(Statements: ImmutableArray<BoundStatement>, LocalsToDispose: ImmutableArray<LocalSymbol>)
+
+internal readonly struct UseDeclarationLowering(services: UseLoweringServices, mode: UseDisposalMode) {
+    internal func Rewrite(statements: ImmutableArray<BoundStatement>, locals: ImmutableArray<LocalSymbol>) -> UseScope {
+        if statements.IsDefaultOrEmpty {
+            return UseScope(statements, locals)
+        }
+
+        // Walk backwards so each ordinary statement is copied into just one scope.
+        var end = statements.Length
+        var suffix = ImmutableArray<BoundStatement>.Empty
+        var handled: HashSet<LocalSymbol>? = null
+        var i = end
+        while i > 0 {
+            i -= 1
+            let declaration: BoundLocalDeclarationStatement = statements[i] else {
+                continue
+            }
+            if !declaration.IsUsing {
+                continue
+            }
+
+            let items = declaration.Declarators.ToImmutableArray()
+            if items.IsEmpty {
+                continue
+            }
+
+            suffix = Segment(statements, i + 1, end, suffix)
+            end = i
+            var j = items.Length
+            while j > 0 {
+                j -= 1
+                let item = items[j]
+                if !locals.IsDefaultOrEmpty {
+                    if let active: HashSet<LocalSymbol> = handled {
+                        active.Add(item.Local)
+                    } else {
+                        let created = if mode == UseDisposalMode.Await {
+                            HashSet<LocalSymbol>(ReferenceEqualityComparer.Instance)
+                        } else {
+                            HashSet<LocalSymbol>(SymbolEqualityComparer.Default)
+                        }
+                        created.Add(item.Local)
+                        handled = created
+                    }
+                }
+
+                // Each acquisition starts its own lifetime, even within a declaration.
+                let cleanup = Cleanup(item)
+                let body = BoundBlockStatement(suffix)
+                let actions = if let action: BoundStatement = cleanup {
+                    ImmutableArray.Create<BoundStatement>(action)
+                } else {
+                    ImmutableArray<BoundStatement>.Empty
+                }
+                let exit = BoundBlockStatement(actions)
+                let kind = if mode == UseDisposalMode.Await {
+                    BoundTryStatementKind.UsingLifetime
+                } else {
+                    BoundTryStatementKind.UserAuthored
+                }
+                suffix = ImmutableArray.Create<BoundStatement>(
+                    BoundLocalDeclarationStatement(ImmutableArray.Create(item)),
+                    BoundTryStatement(body, ImmutableArray<BoundCatchClause>.Empty, exit, kind))
+            }
+        }
+
+        if end == statements.Length {
+            return UseScope(statements, locals)
+        }
+
+        let result = Segment(statements, 0, end, suffix)
+        let used: HashSet<LocalSymbol> = handled else {
+            return UseScope(result, locals)
+        }
+
+        let remaining = ImmutableArray.CreateBuilder<LocalSymbol>(locals.Length)
+        for local in locals {
+            if !used.Contains(local) {
+                remaining.Add(local)
+            }
+        }
+
+        return UseScope(result, remaining.ToImmutable())
+    }
+
+    private static func Segment(items: ImmutableArray<BoundStatement>, start: int, end: int, suffix: ImmutableArray<BoundStatement>) -> ImmutableArray<BoundStatement> {
+        if start == end {
+            return suffix
+        }
+
+        let result = ImmutableArray.CreateBuilder<BoundStatement>(end - start + suffix.Length)
+        for i in start..end {
+            result.Add(items[i])
+        }
+        result.AddRange(suffix)
+        return result.MoveToImmutable()
+    }
+
+    internal func Cleanup(item: BoundVariableDeclarator) -> BoundStatement? {
+        if let pinned: LocalSymbol = item.FixedPinnedLocal {
+            return BoundAssignmentStatement(BoundLocalAssignmentExpression(pinned, BoundLocalAccess(pinned),
+                BoundDefaultValueExpression(pinned.Type), services.UnitTypeSymbol))
+        }
+
+        let local = item.Local
+        let type = local.Type
+        if type is null || type.TypeKind == TypeKind.Error {
+            return null
+        }
+        if !UseDisposalUtilities.TryResolveUseDisposeMethod(services, type, mode != UseDisposalMode.Synchronous,
+            out let selected, out let useAwait) {
+            return null
+        }
+        let method: MethodSymbol = selected else {
+            return null
+        }
+
+        let receiver = BoundLocalAccess(local)
+        let invocation = if mode == UseDisposalMode.Blocking {
+            UseDisposalUtilities.CreateBlockingDisposeInvocationExpression(services, receiver, method, useAwait)
+        } else {
+            UseDisposalUtilities.CreateDisposeInvocationExpression(services, receiver, method, useAwait)
+        }
+        let call = BoundExpressionStatement(invocation)
+        if !type.IsReferenceType && type.TypeKind != TypeKind.Null {
+            return call
+        }
+
+        let condition: BoundExpression = if BoundBinaryOperator.TryLookup(services, SyntaxKind.NotEqualsToken, type, type, out let notEquals) {
+            let literal = BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, type)
+            BoundBinaryExpression(receiver, notEquals, literal)
+        } else {
+            let types: UseDisposalServices = services
+            let boolean = types.GetSpecialType(SpecialType.System_Boolean)
+            if boolean.TypeKind == TypeKind.Error || types.GetSpecialType(SpecialType.System_Object).TypeKind == TypeKind.Error {
+                return call
+            }
+
+            let literal = BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, services.NullTypeSymbol)
+            BoundIsPatternExpression(receiver, BoundNotPattern(BoundConstantPattern(literal)), boolean)
+        }
+        return BoundIfStatement(condition, BoundBlockStatement(ImmutableArray.Create<BoundStatement>(call)))
+    }
+}

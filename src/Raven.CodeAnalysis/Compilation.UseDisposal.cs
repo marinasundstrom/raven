@@ -1,6 +1,6 @@
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : UseDisposalServices
+public partial class Compilation : UseLoweringServices
 {
     RuntimeDisposalContract? UseDisposalServices.DisposalContract => Options.RuntimeDisposalContract;
 
