@@ -555,6 +555,13 @@ queries before emission, including document diagnostics followed by full
 compilation. Keep C# consumer compilation in the parity gate so missing metadata
 on translated APIs is detected even when Raven call binding already succeeds.
 
+When a change affects persisted defaults, build a producer and a separate
+consumer with the matching neoCLR metadata SDK. Give the consumer only the
+producer image and its dependencies. Check required parameters, explicit null
+and scalar defaults separately. Verify that callers supply omitted arguments
+and that runtime arity stays fixed. A semantic query using host references
+does not exercise the native image reader or writer.
+
 Separate implementation coverage from runtime-target coverage. Identify .NET-only
 and neoCLR-only tests with target traits and explicit names. `Target=Shared`
 means target-independent assertions, not proof of execution on both runtimes.

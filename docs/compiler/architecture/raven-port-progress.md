@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Optional parameter image checks (2026-12-12)
+
+Rechecked the shared binder fix in `d98a278e7`. All 16 focused compiler tests
+passed on .NET 11, including the neoCLR host-reference binding check. The six
+constructor metadata contracts passed against each existing parity assembly.
+This focused rerun does not certify a new full Raven library build.
+
+Built the Raven driver at `fb4fa492f` with the neoCLR metadata project at
+`91414f7ff`. The driver and the SDK tests loaded identical metadata assemblies.
+Both `--parameter-defaults` and `--extended-parameter-defaults` passed, including
+explicit null, exact floating-point bits and malformed metadata rejection.
+
+Compiled the neoCLR `samples/metadata-forwarding/parameter-defaults` library
+with `--extended-cli` and compiled the consumer separately against its image.
+Using the nominal test core and seed from `tests/support/cli_nominal.rs` with
+the image's CoreProbe identity, the debug interpreter returned 42 for Main
+and for separate entry points calling `Read(17) + 25` and `Zero()`. This checks
+omitted scalar arguments, explicit override and a nominal default. It does
+not exercise a full core library or native primary constructor defaults.
+The debug JIT host library was unavailable. No adapter change was needed.
+Local artifacts are in `artifacts/compiler-port/optional-review-20261212`.
+
 ## Compilation inputs and submission chains (2026-12-12)
 
 The partial Raven Compilation now owns input construction, ordinary and
