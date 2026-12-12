@@ -1765,6 +1765,50 @@ class Container {
                 CompilerDiagnostics.NoOverloadForMethod));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NestedClosureCapturesFactoryParameterWithoutCapturingItInFactory(bool isStatic)
+    {
+        var modifier = isStatic ? "static " : "";
+        var (compilation, tree) = CreateCompilation($$"""
+            import System.*
+
+            class Probe {
+                static func Run() -> int {
+                    let make: Func<int, Func<int>> = {{modifier}}func(key: int) => func() => key
+                    return make(7)()
+                }
+            }
+            """);
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var model = compilation.GetSemanticModel(tree);
+        var functions = tree.GetRoot().DescendantNodes().OfType<ParenthesizedFunctionExpressionSyntax>().ToArray();
+        Assert.Equal(2, functions.Length);
+        Assert.Empty(model.GetCapturedVariables(functions[0]));
+        Assert.Equal("key", Assert.Single(model.GetCapturedVariables(functions[1])).Name);
+    }
+
+    [Fact]
+    public void StaticFactoryCannotForwardAnEnclosingLocalThroughANestedClosure()
+    {
+        var (compilation, _) = CreateCompilation("""
+            import System.*
+
+            class Probe {
+                static func Run() -> int {
+                    let outside = 7
+                    let make: Func<int, Func<int>> = static func(key: int) => func() => key + outside
+                    return make(1)()
+                }
+            }
+            """);
+        var diagnostic = Assert.Single(compilation.GetDiagnostics().Where(d =>
+            ReferenceEquals(d.Descriptor, CompilerDiagnostics.StaticFunctionExpressionCannotCapture)));
+        Assert.Contains("outside", diagnostic.GetMessage());
+    }
+
     [Fact]
     public void StaticFuncExpression_CapturingOuterLocal_ReportsDiagnostic()
     {

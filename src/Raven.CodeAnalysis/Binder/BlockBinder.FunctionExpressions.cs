@@ -2431,7 +2431,13 @@ partial class BlockBinder
         var captured = lambdaBinder.AnalyzeCapturedVariables();
         var capturedSet = new HashSet<Symbol>(captured, SymbolEqualityComparer.Default);
         foreach (var nestedCapture in FunctionExpressionSelfCaptureCollector.Collect(body, lambdaSymbol))
+        {
+            // A nested closure may capture a parameter or local owned by this function.
+            if (nestedCapture is LocalSymbol or ParameterSymbol && lambdaBinder.IsDeclaredInLambda(nestedCapture))
+                continue;
+
             capturedSet.Add(nestedCapture);
+        }
 
         return capturedSet.ToImmutableArray();
     }

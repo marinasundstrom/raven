@@ -41,4 +41,31 @@ public sealed class ConditionalLambdaCaptureTests
         using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
         Assert.Equal(12, loaded.Assembly.GetType("Probe")!.GetMethod("Run")!.Invoke(null, null));
     }
+
+    [Fact]
+    public void StaticFactoryCanReturnAClosureOverItsParameterAndLocal()
+    {
+        var tree = SyntaxTree.ParseText("""
+            import System.*
+
+            class Probe {
+                static func Run() -> int {
+                    let factory: Func<int, Func<int>> = static func(key: int) {
+                        let offset = 2
+                        return func() => key + offset
+                    }
+                    let first = factory(10)
+                    let second = factory(20)
+                    return first() + second()
+                }
+            }
+            """);
+        var compilation = Compilation.Create("StaticFactory" + Guid.NewGuid().ToString("N"), [tree],
+            TestMetadataReferences.Default, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        Assert.Equal(34, loaded.Assembly.GetType("Probe")!.GetMethod("Run")!.Invoke(null, null));
+    }
 }

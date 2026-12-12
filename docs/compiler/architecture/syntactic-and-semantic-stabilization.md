@@ -1,5 +1,9 @@
 # Syntactic and semantic stabilization
 
+## Nested captures inside static factories (2026-12-12)
+
+The Raven PE metadata cache exposed a false RAV2204 on `static func(key) => func() => key`. Capture analysis had already excluded declarations owned by the factory, but merging the nested capture list added them back. Apply the same ownership check during the merge. Preserve captures from outside the factory so a static boundary still diagnoses them. Regression coverage checks the semantic model for both kinds of factory, the diagnostic for an enclosing local and separate closure storage on .NET.
+
 ## Union value access parity (2026-12-12)
 
 SynthesizedBodyUnionStorageTests exercises declared and positional tags, null fallback, successful and missing by-reference outputs, and the shared nullable payload guard. The generated success branch stores a converted payload only after the required checks.

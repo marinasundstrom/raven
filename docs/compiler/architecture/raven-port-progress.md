@@ -16,6 +16,10 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Nested function capture ownership (2026-12-12)
+
+The PE metadata cache exposed a capture ownership bug in the shared C# binder. The binder has no Raven counterpart yet. A nested function can use its factory’s parameters and locals, while a reference from outside a static factory still fails. On .NET 11 all 99 focused tests and 4,883 C# parity tests passed. No native neoCLR execution was performed.
+
 ## Union value access and output initialization (2026-12-12)
 
 The shared expression service supplies null and built-in operator types. Value iterates declared cases directly and falls back to payload order for structural carriers. TryGetValue initializes the output before testing the tag and checks nullable payloads through the same Value comparison as HasValue. The existing neoCLR bridge contract for default output stores remains unchanged.

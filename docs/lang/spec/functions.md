@@ -600,7 +600,10 @@ let next = () => {
 ```
 
 `static func` declarations and static function expressions do not capture
-enclosing state. `self` is likewise unavailable in static contexts.
+enclosing state. An ordinary function nested inside a static function can
+capture the static function’s own parameters and locals. It cannot capture
+state from outside that static function. `self` is likewise unavailable in
+static contexts.
 
 `base` is available in instance members of classes that have a base class.
 Calling a member through `base` dispatches directly to the selected base member
