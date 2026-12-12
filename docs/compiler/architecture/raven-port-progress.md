@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Scoped extension cache policy (2026-12-12)
+
+Receiver and name caches check declaration readiness on each enumeration. Missing or invalid input exits before reading scope state. The three new shared tests cover those guards, transitions between uncached and cached searches, and case-sensitive names. Candidate aggregation and parent ordering remain in the C# binders for the next slice.
+
+On .NET 11, 5,096 C# parity cases and 163 isolated Raven cases passed. ILVerify accepted the Raven assembly. All 221 focused cases, 146 extension suite cases and 141 adjacent cases passed, including compiler checks for both targets. The full integration run at `573ce6dd2` predates these changes. Native neoCLR execution remains unverified.
+
 ## Generic class iterator entry points (2026-12-12)
 
 The extension cache port exposed an open generic call in the C# iterator lowerer. Both entry points now reset and return the same machine directly. The lowerer still awaits translation. All 29 focused .NET 11 iterator tests passed, including repeated enumeration through different interfaces. The triggering Raven assembly passed ILVerify and the failing cache test passed unchanged. Native neoCLR execution remains unverified.

@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal abstract partial class Binder : ExtensionLookupServices, ExtensionScopeLookupServices
+internal abstract partial class Binder : ExtensionLookupServices, ExtensionScopeLookupServices, ExtensionCacheScope
 {
     protected readonly DiagnosticBag _diagnostics;
 
@@ -573,25 +573,7 @@ internal abstract partial class Binder : ExtensionLookupServices, ExtensionScope
         return ParentBinder?.LookupExtensionMethodsByName(name) ?? Enumerable.Empty<MethodSymbol>();
     }
 
-    protected bool CanCacheExtensionLookupResults
-        => Compilation.SourceDeclarationsDeclared;
-
-    // A parent result cannot account for members introduced by this scope.
-    protected bool TryGetCachedInScope<TMember>(
-        BinderExtensionCache<TMember> cache,
-        string? name,
-        TypeSymbol? receiverType,
-        bool includePartialMatches,
-        out ImmutableArray<TMember> members)
-    {
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error || !CanCacheExtensionLookupResults)
-        {
-            members = ImmutableArray<TMember>.Empty;
-            return false;
-        }
-
-        return cache.TryGetCached(name, receiverType, includePartialMatches, out members);
-    }
+    bool ExtensionCacheScope.CanCacheExtensionLookupResults => Compilation.SourceDeclarationsDeclared;
 
     bool ExtensionScopeServices.IsSourceNamespaceLookupDeclarationCompletionSuppressed
         => Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed;

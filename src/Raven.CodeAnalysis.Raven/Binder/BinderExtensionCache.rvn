@@ -2,13 +2,50 @@ namespace Raven.CodeAnalysis
 
 import System.*
 import System.Collections.Concurrent.*
+import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Symbols.*
+
+internal interface ExtensionCacheScope {
+    val CanCacheExtensionLookupResults: bool { get; }
+}
 
 internal readonly record struct BinderExtensionLookupKey(Name: string?, ReceiverIdentity: string, IncludePartialMatches: bool)
 
 internal class BinderExtensionCache<TMember>(lookup: (string?, TypeSymbol, bool) -> ImmutableArray<TMember>) {
     private readonly field _entries: Lazy<ConcurrentDictionary<BinderExtensionLookupKey, Lazy<ImmutableArray<TMember>>>> = Lazy<ConcurrentDictionary<BinderExtensionLookupKey, Lazy<ImmutableArray<TMember>>>>()
+
+    func Lookup(scope: ExtensionCacheScope, name: string?, receiver: TypeSymbol?, includePartialMatches: bool) -> IEnumerable<TMember> {
+        let actual: TypeSymbol = receiver else {
+            return
+        }
+        if actual.TypeKind == TypeKind.Error {
+            return
+        }
+
+        let members = if scope.CanCacheExtensionLookupResults {
+            GetOrAdd(name, actual, includePartialMatches)
+        } else {
+            lookup(name, actual, includePartialMatches)
+        }
+
+        for member in members {
+            yield member
+        }
+    }
+
+    // A parent result cannot account for members introduced by this scope.
+    func TryGetCachedInScope(scope: ExtensionCacheScope, name: string?, receiver: TypeSymbol?,
+        includePartialMatches: bool, out members: ImmutableArray<TMember>) -> bool {
+        if let actual: TypeSymbol = receiver {
+            if actual.TypeKind != TypeKind.Error && scope.CanCacheExtensionLookupResults {
+                return TryGetCached(name, actual, includePartialMatches, out members)
+            }
+        }
+
+        members = ImmutableArray<TMember>.Empty
+        return false
+    }
 
     func GetOrAdd(name: string?, receiver: TypeSymbol, includePartialMatches: bool) -> ImmutableArray<TMember> {
         let entries = _entries.Value
@@ -34,5 +71,36 @@ internal class BinderExtensionCache<TMember>(lookup: (string?, TypeSymbol, bool)
 
         members = ImmutableArray<TMember>.Empty
         return false
+    }
+}
+
+internal class BinderExtensionNameCache(lookup: (string) -> ImmutableArray<MethodSymbol>) {
+    private readonly field _entries: Lazy<ConcurrentDictionary<string, Lazy<ImmutableArray<MethodSymbol>>>> = Lazy<ConcurrentDictionary<string, Lazy<ImmutableArray<MethodSymbol>>>>()
+
+    func Lookup(scope: ExtensionCacheScope, name: string?) -> IEnumerable<MethodSymbol> {
+        let key: string = name else {
+            return
+        }
+        if key.Length == 0 {
+            return
+        }
+
+        let methods = if scope.CanCacheExtensionLookupResults then GetOrAdd(key) else lookup(key)
+        for method in methods {
+            yield method
+        }
+    }
+
+    private func GetOrAdd(name: string) -> ImmutableArray<MethodSymbol> {
+        let entries = _entries.Value
+        if entries.TryGetValue(name, out let existing) {
+            return existing.Value
+        }
+
+        return entries.GetOrAdd(name, CreateEntry(name)).Value
+    }
+
+    private func CreateEntry(name: string) -> Lazy<ImmutableArray<MethodSymbol>> {
+        return Lazy<ImmutableArray<MethodSymbol>>(func() => lookup(name))
     }
 }

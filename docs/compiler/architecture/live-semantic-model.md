@@ -430,6 +430,15 @@ takes one snapshot per visited type, without forcing declarations. It filters
 the members by name while visiting nested types independently, and skips
 child namespaces. Receiver applicability remains a binder decision.
 
+ImportBinder and NamespaceBinder provide declaration readiness through
+ExtensionCacheScope. Receiver and name lookups check readiness on enumeration.
+Before declarations are complete they collect candidates directly. Once ready,
+each binder caches its own ordered results, including inherited candidates.
+A probe never substitutes a parent hit for a missing local result. Receiver
+lookups separate static and instance members, methods and properties, and
+partial and exact searches. Name-only method lookup creates its dictionary on
+first cacheable use and compares names case-sensitively.
+
 ExtensionScopeLookup streams candidates from a single namespace or imported
 type. The global, import and namespace binders use the same iterators. Lookup
 by name checks accessibility without matching a receiver or constructing a

@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Ported declaration-aware extension caching to Raven and shared the policy between namespace and import binders. Name-only lookup now allocates its dictionary on first cacheable use.
+
 - 2026-12-12: Fixed non-generic enumeration of synchronous Raven iterators declared on generic classes. On .NET, calling `IEnumerable.GetEnumerator()` could throw `InvalidOperationException`.
 
 - 2026-12-12: Extension classification now uses provider parameter facts without forcing a complete signature. Static lookup excludes members whose classification depends on an unreadable parameter.
