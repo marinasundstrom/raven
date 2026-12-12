@@ -67,11 +67,14 @@ public class PropagationCodeGenTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void CallArgumentPropagationPreservesReceiverAndArgumentOrder(bool fail)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void CallArgumentPropagationPreservesReceiverAndArgumentOrder(bool fail, bool grouped)
     {
-        const string code = """
+        var argument = grouped ? "(Read(fail)? == 7)" : "Read(fail)? == 7";
+        var code = $$"""
             import System.*
             class Harness {
                 private static var count: int = 0
@@ -92,7 +95,7 @@ public class PropagationCodeGenTests
                     if first == 2 && matched && last == 4 { _ = Mark(5) }
                 }
                 private static func Run(fail: bool) -> Result<int, string> {
-                    Target().Use(Mark(2), Read(fail)? == 7, Mark(4))
+                    Target().Use(Mark(2), {{argument}}, Mark(4))
                     return .Ok(count)
                 }
                 public static func Check(fail: bool) -> bool {

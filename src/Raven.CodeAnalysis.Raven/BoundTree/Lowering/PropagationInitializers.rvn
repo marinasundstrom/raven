@@ -1,0 +1,205 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+
+internal interface PropagationInitializerServices : PropagationServices {
+    val UnitType: TypeSymbol { get; }
+
+    func RewritePropagation(node: BoundPropagateExpression) -> PropagateLowering?
+}
+
+// Keep residual returns at statement boundaries, with no preceding operands on the stack.
+internal readonly struct PropagationInitializers(visitor: BoundTreeRewriter, services: PropagationInitializerServices) {
+    internal func Rewrite(expression: BoundExpression?) -> PropagateLowering? {
+        return match expression {
+            BoundPropagateExpression node => services.RewritePropagation(node)
+            BoundParenthesizedExpression group => Rewrite(group.Expression)
+            BoundConversionExpression conversion => Rewrite(conversion.Expression)?.WithConversion(conversion)
+            BoundIsPatternExpression pattern => Pattern(pattern)
+            BoundInvocationExpression call => Call(call)
+            BoundBlockExpression block when block.LocalsToDispose.IsEmpty => Block(block)
+            BoundIfExpression conditional => Conditional(conditional)
+            BoundBinaryExpression binary => Binary(binary)
+            _ => null
+        }
+    }
+
+    private func Pattern(pattern: BoundIsPatternExpression) -> PropagateLowering? {
+        let matched: PropagateLowering = Rewrite(pattern.Expression) else {
+            return null
+        }
+        return PropagateLowering(matched.Statements, pattern.Update(
+            matched.SuccessExpression, pattern.Pattern, pattern.BooleanType, pattern.Reason))
+    }
+
+    private func Call(call: BoundInvocationExpression) -> PropagateLowering? {
+        // Address-taking receivers and ref arguments require location-preserving lowering.
+        if call.IsConditionallyOmitted || call.RequiresReceiverAddress || call.ExtensionReceiver is not null {
+            return null
+        }
+        if let target: BoundExpression = call.Receiver {
+            if target.Type?.IsReferenceType != true {
+                return null
+            }
+        }
+
+        for parameter in call.Method.Parameters {
+            if parameter.RefKind != RefKind.None {
+                return null
+            }
+        }
+
+        let receiver = Rewrite(call.Receiver)
+        let arguments: IReadOnlyList<BoundExpression> = if let items: IReadOnlyList<BoundExpression> = call.Arguments {
+            items
+        } else {
+            call.Arguments.ToArray()
+        }
+        // Delay allocating spill storage until the first propagation. Earlier values
+        // still need to be evaluated before that argument can return a residual.
+        var first = 0
+        var found: PropagateLowering? = null
+        if receiver is null {
+            while first < arguments.Count {
+                found = Rewrite(arguments[first])
+                if found is not null {
+                    break
+                }
+                first += 1
+            }
+            if found is null {
+                return null
+            }
+        }
+
+        let statements = List<BoundStatement>()
+        let instance: BoundLocalAccess? = if let original: BoundExpression = call.Receiver {
+            Spill(statements, original, receiver)
+        } else {
+            null
+        }
+        let values = BoundExpression[](arguments.Count)
+        for i in 0..arguments.Count {
+            let argument = arguments[i]
+            let lowering: PropagateLowering? = if receiver is not null || i > first {
+                Rewrite(argument)
+            } else if i == first {
+                found
+            } else {
+                null
+            }
+            values[i] = Spill(statements, argument, lowering)
+        }
+        return PropagateLowering(statements, call.Update(call.Method, values, instance, null, false, false))
+    }
+
+    private func Spill(statements: List<BoundStatement>, original: BoundExpression, lowering: PropagateLowering?) -> BoundLocalAccess {
+        if let item: PropagateLowering = lowering {
+            statements.AddRange(item.Statements)
+        }
+        let value = Value(original, lowering)
+        let local = services.CreateLocal("propagateArgument", RequiredType(value), false)
+        statements.Add(Declare(local, value))
+        return BoundLocalAccess(local)
+    }
+
+    private func Block(block: BoundBlockExpression) -> PropagateLowering? {
+        let items = block.Statements.ToImmutableArray()
+        if items.IsEmpty {
+            return null
+        }
+        let last: BoundExpressionStatement = items[items.Length - 1] else {
+            return null
+        }
+        for item in items {
+            if item is BoundLocalDeclarationStatement { IsUsing: true } {
+                return null
+            }
+        }
+
+        let tail: PropagateLowering = Rewrite(last.Expression) else {
+            return null
+        }
+        if items.Length == 1 {
+            return tail
+        }
+
+        let prefix: BoundBlockStatement = visitor.VisitBlockStatement(BoundBlockStatement(items.RemoveAt(items.Length - 1))) else {
+            return null
+        }
+        let expanded = prefix.Statements.ToList()
+        expanded.AddRange(tail.Statements)
+        return PropagateLowering(expanded, tail.SuccessExpression)
+    }
+
+    private func Conditional(node: BoundIfExpression) -> PropagateLowering? {
+        let alternate: BoundExpression = node.ElseBranch else {
+            return null
+        }
+        let positive = Rewrite(node.ThenBranch)
+        let negative = Rewrite(alternate)
+        if positive is null && negative is null {
+            return null
+        }
+
+        let result = services.CreateLocal("propagateConditional", RequiredType(node), true)
+        let branch = BoundIfStatement(visitor.VisitExpression(node.Condition) ?? node.Condition,
+            Assign(result, node.ThenBranch, positive, true), Assign(result, alternate, negative, true))
+        return PropagateLowering([Declare(result, null), branch], BoundLocalAccess(result))
+    }
+
+    private func Binary(binary: BoundBinaryExpression) -> PropagateLowering? {
+        let left = Rewrite(binary.Left)
+        let right = Rewrite(binary.Right)
+        if left is null && right is null {
+            return null
+        }
+
+        let statements = left?.Statements ?? List<BoundStatement>()
+        let value = Value(binary.Left, left)
+        let kind = binary.Operator.OperatorKind
+        if kind is BinaryOperatorKind.LogicalAnd or BinaryOperatorKind.LogicalOr {
+            let result = services.CreateLocal("propagateCondition", RequiredType(binary), true)
+            statements.Add(Declare(result, value))
+            let selected = Assign(result, binary.Right, right, false)
+            let empty = BoundBlockStatement(ImmutableArray<BoundStatement>.Empty)
+            let isAnd = kind == BinaryOperatorKind.LogicalAnd
+            statements.Add(BoundIfStatement(BoundLocalAccess(result),
+                if isAnd then selected else empty, if isAnd then empty else selected))
+            return PropagateLowering(statements, BoundLocalAccess(result))
+        }
+
+        // Even a local read must precede the right operand, which can mutate it.
+        let snapshot = services.CreateLocal("propagateLeft", RequiredType(value), false)
+        statements.Add(Declare(snapshot, value))
+        if let item: PropagateLowering = right {
+            statements.AddRange(item.Statements)
+        }
+        return PropagateLowering(statements, binary.Update(BoundLocalAccess(snapshot),
+            binary.Operator, Value(binary.Right, right)))
+    }
+
+    private func Assign(result: LocalSymbol, original: BoundExpression, lowering: PropagateLowering?, convert: bool) -> BoundBlockStatement {
+        let statements = lowering?.Statements ?? List<BoundStatement>()
+        let value = Value(original, lowering)
+        let assigned = if convert then services.ConvertIfNeeded(value, result.Type) else value
+        statements.Add(BoundAssignmentStatement(BoundLocalAssignmentExpression(
+            result, BoundLocalAccess(result), assigned, services.UnitType)))
+        return BoundBlockStatement(statements)
+    }
+
+    private func Value(original: BoundExpression, lowering: PropagateLowering?) -> BoundExpression {
+        return lowering?.SuccessExpression ?? visitor.VisitExpression(original) ?? original
+    }
+
+    private static func RequiredType(value: BoundExpression) -> TypeSymbol {
+        return value.Type ?? throw InvalidOperationException("A propagated value requires a type.")
+    }
+
+    private static func Declare(local: LocalSymbol, value: BoundExpression?) -> BoundLocalDeclarationStatement {
+        return BoundLocalDeclarationStatement(ImmutableArray.Create<BoundVariableDeclarator>(BoundVariableDeclarator(local, value)))
+    }
+}

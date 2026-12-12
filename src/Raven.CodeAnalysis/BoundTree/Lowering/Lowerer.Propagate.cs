@@ -7,7 +7,7 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal sealed partial class Lowerer : PropagationServices
+internal sealed partial class Lowerer : PropagationInitializerServices
 {
     public override BoundNode? VisitPropagateExpression(BoundPropagateExpression node)
     {
@@ -84,130 +84,13 @@ internal sealed partial class Lowerer : PropagationServices
         return true;
     }
 
-    // Keep early returns at statement boundaries, rather than inside an expression
-    // evaluated with preceding operands on the evaluation stack.
     private PropagateLowering? RewritePropagatingInitializer(BoundExpression? expression)
-    {
-        if (expression is BoundPropagateExpression propagate)
-            return RewritePropagateExpression(propagate);
+        => new PropagationInitializers(this, this).Rewrite(expression);
 
-        if (expression is BoundConversionExpression conversion && RewritePropagatingInitializer(conversion.Expression) is { } converted)
-            return converted.WithConversion(conversion);
+    TypeSymbol PropagationInitializerServices.UnitType => GetCompilation().UnitTypeSymbol;
 
-        if (expression is BoundIsPatternExpression pattern && RewritePropagatingInitializer(pattern.Expression) is { } matched)
-            return new PropagateLowering(matched.Statements, pattern.Update(
-                matched.SuccessExpression, pattern.Pattern, pattern.BooleanType, pattern.Reason));
-
-        // Spill value arguments in source order before a residual can return.
-        // Address-taking receivers and ref arguments need location-preserving lowering.
-        if (expression is BoundInvocationExpression call && !call.IsConditionallyOmitted && !call.RequiresReceiverAddress &&
-            call.ExtensionReceiver is null && (call.Receiver is null || call.Receiver.Type.IsReferenceType) &&
-            call.Method.Parameters.All(parameter => parameter.RefKind == RefKind.None))
-        {
-            var arguments = call.Arguments.ToArray();
-            var receiver = RewritePropagatingInitializer(call.Receiver);
-            var lowered = arguments.Select(RewritePropagatingInitializer).ToArray();
-            if (receiver is not null || lowered.Any(item => item is not null))
-            {
-                var prefix = new List<BoundStatement>();
-                BoundExpression Spill(BoundExpression original, PropagateLowering? item)
-                {
-                    if (item is not null) prefix.AddRange(item.Statements);
-                    var value = item?.SuccessExpression ?? VisitExpression(original)!;
-                    var temporary = CreateTempLocal("propagateArgument", value.Type, isMutable: false);
-                    prefix.Add(new BoundLocalDeclarationStatement([new BoundVariableDeclarator(temporary, value)]));
-                    return new BoundLocalAccess(temporary);
-                }
-                var spilledReceiver = call.Receiver is null ? null : Spill(call.Receiver, receiver);
-                var spilledArguments = arguments.Select((argument, index) => Spill(argument, lowered[index])).ToArray();
-                return new PropagateLowering(prefix, call.Update(call.Method, spilledArguments, spilledReceiver, null, false, call.IsConditionallyOmitted));
-            }
-        }
-
-        if (expression is BoundBlockExpression block && block.LocalsToDispose.IsEmpty)
-        {
-            var items = block.Statements.ToArray();
-            if (items.LastOrDefault() is BoundExpressionStatement last
-                && !items.OfType<BoundLocalDeclarationStatement>().Any(declaration => declaration.IsUsing)
-                && RewritePropagatingInitializer(last.Expression) is { } tail)
-            {
-                var prefix = (BoundBlockStatement)VisitBlockStatement(
-                    new BoundBlockStatement(items.Take(items.Length - 1)))!;
-                var expanded = prefix.Statements.ToList();
-                expanded.AddRange(tail.Statements);
-                return new PropagateLowering(expanded, tail.SuccessExpression);
-            }
-            return null;
-        }
-
-        if (expression is BoundIfExpression { ElseBranch: not null } conditional)
-        {
-            var then = RewritePropagatingInitializer(conditional.ThenBranch);
-            var otherwise = RewritePropagatingInitializer(conditional.ElseBranch);
-            if (then is null && otherwise is null)
-                return null;
-
-            var result = CreateTempLocal("propagateConditional", conditional.Type, isMutable: true);
-            BoundBlockStatement Branch(BoundExpression original, PropagateLowering? lowering)
-            {
-                var branch = lowering?.Statements ?? new List<BoundStatement>();
-                var value = lowering?.SuccessExpression ?? VisitExpression(original)!;
-                branch.Add(new BoundAssignmentStatement(new BoundLocalAssignmentExpression(
-                    result, new BoundLocalAccess(result),
-                    ApplyConversionIfNeeded(value, conditional.Type, GetCompilation()),
-                    GetCompilation().UnitTypeSymbol)));
-                return new BoundBlockStatement(branch);
-            }
-
-            // Keep each residual return inside its selected branch, with no live
-            // surrounding expression operands on the evaluation stack.
-            return new PropagateLowering(new List<BoundStatement>
-            {
-                new BoundLocalDeclarationStatement([new BoundVariableDeclarator(result, null)]),
-                new BoundIfStatement(VisitExpression(conditional.Condition)!,
-                    Branch(conditional.ThenBranch, then), Branch(conditional.ElseBranch, otherwise))
-            }, new BoundLocalAccess(result));
-        }
-
-        if (expression is not BoundBinaryExpression binary)
-            return null;
-
-        var left = RewritePropagatingInitializer(binary.Left);
-        var right = RewritePropagatingInitializer(binary.Right);
-        if (left is null && right is null)
-            return null;
-
-        var statements = left?.Statements ?? new List<BoundStatement>();
-        var leftValue = left?.SuccessExpression ?? VisitExpression(binary.Left)!;
-        if (binary.Operator.OperatorKind is BinaryOperatorKind.LogicalAnd or BinaryOperatorKind.LogicalOr)
-        {
-            var result = CreateTempLocal("propagateCondition", binary.Type, isMutable: true);
-            statements.Add(new BoundLocalDeclarationStatement([new BoundVariableDeclarator(result, leftValue)]));
-            var rightStatements = right?.Statements ?? new List<BoundStatement>();
-            rightStatements.Add(new BoundAssignmentStatement(new BoundLocalAssignmentExpression(
-                result, new BoundLocalAccess(result), right?.SuccessExpression ?? VisitExpression(binary.Right)!,
-                GetCompilation().UnitTypeSymbol)));
-            var selected = new BoundBlockStatement(rightStatements);
-            var empty = new BoundBlockStatement([]);
-            var isAnd = binary.Operator.OperatorKind == BinaryOperatorKind.LogicalAnd;
-            statements.Add(new BoundIfStatement(new BoundLocalAccess(result),
-                isAnd ? selected : empty, isAnd ? empty : selected));
-            return new PropagateLowering(statements, new BoundLocalAccess(result));
-        }
-
-        var leftLocal = CreateTempLocal("propagateLeft", leftValue.Type, isMutable: false);
-        // Even a local read must precede the right operand: that operand can mutate it.
-        statements.Add(new BoundLocalDeclarationStatement(new[]
-        {
-            new BoundVariableDeclarator(leftLocal, leftValue)
-        }));
-        if (right is not null)
-            statements.AddRange(right.Statements);
-
-        return new PropagateLowering(statements, binary.Update(
-            new BoundLocalAccess(leftLocal), binary.Operator,
-            right?.SuccessExpression ?? VisitExpression(binary.Right)!));
-    }
+    PropagateLowering? PropagationInitializerServices.RewritePropagation(BoundPropagateExpression node)
+        => RewritePropagateExpression(node);
 
     private bool TryRewritePropagateExpressionStatement(BoundExpressionStatement node, out List<BoundStatement> statements)
     {

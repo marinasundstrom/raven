@@ -43,6 +43,14 @@ and residual extraction read that same local. A failed residual extraction
 after a failed output extraction remains a compiler-generated invalid
 carrier guard, leaving terminal failure handling to the target.
 
+For a call with value arguments, the initializer rewriter saves the
+receiver and earlier arguments before evaluating a propagating argument.
+Grouping parentheses do not change this order. A residual skips later
+arguments and the call itself. Conditional and short-circuit operands
+keep the return within the selected branch. The rewriter leaves
+address-sensitive calls and blocks that own disposal to their existing
+lowering paths.
+
 Conversions surrounding a propagated value apply only to the success
 result. The rewritten conversion retains its checked context and nullable
 suppression. For example, inside a `checked` block, `(byte)Read()?` must

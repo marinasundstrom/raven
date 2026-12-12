@@ -10,6 +10,150 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 public sealed class PropagationLoweringContractTests
 {
     [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void CallEvaluatesReceiverAndArgumentsOnceInOrder(int first)
+    {
+        var type = Named("Lib", "Value");
+        Set(type, "get_IsValueType", false);
+        Set(type, "get_IsReferenceType", true);
+        var method = Accessor("Use", type, false);
+        Set(method, "GetReturnTypeAttributes", ImmutableArray<AttributeData>.Empty);
+        Set(method, "get_Parameters", ImmutableArray<ParameterSymbol>.Empty);
+        var host = new Host();
+        var values = Enumerable.Range(0, 4).Select(_ => new BoundDefaultValueExpression(type)).ToArray();
+        BoundExpression Input(int index) => index == first + 1 || index == 3
+            ? Propagate(values[index], type)
+            : values[index];
+        var call = new BoundInvocationExpression(method, [Input(1), Input(2), Input(3)], Input(0));
+        var result = new PropagationInitializers(host, host).Rewrite(call);
+
+        Assert.NotNull(result);
+        var observer = new EvaluationOrder();
+        foreach (var statement in result.Statements)
+            observer.VisitStatement(statement);
+        observer.VisitExpression(result.SuccessExpression);
+        Assert.Equal<BoundExpression>(values, observer.Values);
+        Assert.Equal(first == 2 ? 1 : 2, host.Propagations);
+        Assert.Equal(4, host.Temporaries);
+    }
+
+    private sealed class EvaluationOrder : BoundTreeWalker
+    {
+        public List<BoundExpression> Values { get; } = [];
+
+        // Observe the success path, skipping the synthetic residual marker.
+        public override void VisitReturnStatement(BoundReturnStatement node) { }
+
+        public override void VisitDefaultValueExpression(BoundDefaultValueExpression node) => Values.Add(node);
+    }
+
+    [Fact]
+    public void OrdinaryAndLocationSensitiveCallsDoNotAllocateSpillLocals()
+    {
+        var type = Named("Lib", "Value");
+        Set(type, "get_IsValueType", true);
+        var method = Accessor("Use", type, false);
+        Set(method, "get_Parameters", ImmutableArray<ParameterSymbol>.Empty);
+        var host = new Host();
+        var pass = new PropagationInitializers(host, host);
+        var value = new BoundDefaultValueExpression(type);
+        var item = Propagate(value, type);
+        Assert.Null(pass.Rewrite(new BoundInvocationExpression(method, [value])));
+        Assert.Null(pass.Rewrite(new BoundInvocationExpression(method, [item], isConditionallyOmitted: true)));
+        Assert.Null(pass.Rewrite(new BoundInvocationExpression(method, [item], value, requiresReceiverAddress: true)));
+        Assert.Null(pass.Rewrite(new BoundInvocationExpression(method, [item], extensionReceiver: value)));
+        var parameter = Make<ParameterSymbol>(SymbolKind.Parameter, "refValue");
+        Set(parameter, "get_RefKind", RefKind.Ref);
+        Set(method, "get_Parameters", ImmutableArray.Create(parameter));
+        Assert.Null(pass.Rewrite(new BoundInvocationExpression(method, [item])));
+        Assert.Equal(0, host.Temporaries);
+        Assert.Equal(0, host.Propagations);
+        Assert.Empty(host.Visits);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ConditionalOnlyReturnsFromSelectedBranch(bool positive)
+    {
+        var type = Named("Lib", "Value");
+        var value = new BoundDefaultValueExpression(type);
+        var item = new BoundParenthesizedExpression(Propagate(value, type));
+        var condition = new BoundDefaultValueExpression(type);
+        var node = new BoundIfExpression(condition, positive ? item : value, positive ? value : item);
+        var host = new Host();
+        var result = new PropagationInitializers(host, host).Rewrite(node);
+        Assert.NotNull(result);
+        AssertBranch(result, positive, value);
+        Assert.Equal(1, host.Propagations);
+        Assert.Equal<BoundExpression>([condition, value], host.Visits);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ShortCircuitKeepsResidualInsideTheRightBranch(bool and)
+    {
+        var type = Named("Lib", "Boolean");
+        Set(type, "get_SpecialType", SpecialType.System_Boolean);
+        Set(type, "get_EnumUnderlyingType", null);
+        var provider = Make<BinaryOperatorServices>(SymbolKind.Type, "Provider");
+        Set(provider, "GetSpecialType", type);
+        Set(provider, "get_HasRuntimeSelfContract", false);
+        var syntax = and ? Raven.CodeAnalysis.Syntax.SyntaxKind.AmpersandAmpersandToken : Raven.CodeAnalysis.Syntax.SyntaxKind.BarBarToken;
+        Assert.True(BoundBinaryOperator.TryLookup(provider, syntax, type, type, out var op));
+        var left = new BoundDefaultValueExpression(type);
+        var right = new BoundDefaultValueExpression(type);
+        var host = new Host();
+        var node = new BoundBinaryExpression(left, op, Propagate(right, type));
+        var result = new PropagationInitializers(host, host).Rewrite(node);
+        Assert.NotNull(result);
+        AssertBranch(result, and, right);
+        Assert.Same(left, Assert.Single(host.Visits));
+    }
+
+    private static void AssertBranch(PropagateLowering result, bool positive, BoundExpression value)
+    {
+        var branch = Assert.Single(result.Statements.OfType<BoundIfStatement>());
+        var taken = new Observer(value);
+        var skipped = new Observer(value);
+        taken.VisitStatement(positive ? branch.ThenNode : branch.ElseNode!);
+        skipped.VisitStatement(positive ? branch.ElseNode! : branch.ThenNode);
+        Assert.Same(value, Assert.Single(taken.Returns));
+        Assert.Empty(skipped.Returns);
+    }
+
+    [Fact]
+    public void BlockTailCannotEscapeADisposalBoundary()
+    {
+        var type = Named("Lib", "Value");
+        var value = new BoundDefaultValueExpression(type);
+        var tail = new BoundExpressionStatement(Propagate(value, type));
+        var resource = Local("resource", type).Local;
+        var declaration = new BoundLocalDeclarationStatement([new BoundVariableDeclarator(resource, value)], true);
+        var host = new Host();
+        var pass = new PropagationInitializers(host, host);
+        Assert.Null(pass.Rewrite(new BoundBlockExpression([declaration, tail], type)));
+        Assert.Null(pass.Rewrite(new BoundBlockExpression([tail], type, [resource])));
+        Assert.Equal(0, host.Propagations);
+        var prefix = new BoundDefaultValueExpression(type);
+        var result = pass.Rewrite(new BoundBlockExpression([new BoundExpressionStatement(prefix), tail], type));
+        Assert.NotNull(result);
+        Assert.Same(value, result.SuccessExpression);
+        Assert.Equal(1, host.Propagations);
+        var observer = new EvaluationOrder();
+        foreach (var statement in result.Statements)
+            observer.VisitStatement(statement);
+        Assert.Same(prefix, Assert.Single(observer.Values));
+    }
+
+    private static BoundPropagateExpression Propagate(BoundExpression input, NamedTypeSymbol type)
+        => new(input, type, null, type, Accessor("None", type, false), "Some", "None", false);
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -144,8 +288,17 @@ public sealed class PropagationLoweringContractTests
         Set(method, "get_Parameters", ImmutableArray.Create(parameter));
     }
 
-    private sealed class Host : BoundTreeRewriter, PropagationServices
+    private sealed class Host : BoundTreeRewriter, PropagationInitializerServices
     {
+        public TypeSymbol UnitType { get; } = Named("Core", "Unit");
+        public int Propagations { get; private set; }
+
+        public PropagateLowering RewritePropagation(BoundPropagateExpression node)
+        {
+            Propagations++;
+            return new PropagateLowering([new BoundReturnStatement(node.Operand)], node.Operand);
+        }
+
         public int Classifications { get; private set; }
         public int Temporaries { get; private set; }
         public List<BoundExpression> Visits { get; } = [];

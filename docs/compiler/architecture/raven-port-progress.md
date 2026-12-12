@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Propagation inside initializers (2026-12-12)
+
+Both sources rewrite propagating initializers before evaluating the
+surrounding operation. The first propagating argument triggers storage
+for the receiver and arguments. Earlier values must be saved before a
+later argument can mutate them. A block with a disposal boundary stays
+under its original owner. Short-circuit and conditional expressions keep
+residual returns inside the selected branch.
+
+Ten shared cases cover evaluation order, location-sensitive calls, branches
+and disposal. The .NET runtime tests also exercise parenthesized arguments.
+On .NET 11, 5,216 C# parity cases and 63 isolated Raven cases passed. IL
+verification succeeded. All 119 propagation cases and 84 adjacent tests
+passed on .NET, including neoCLR profile checks. The integration snapshot
+at `5f3302344` predates the slice.
+
 ## Checked conversion through propagation (2026-12-12)
 
 Both versions of `PropagateLowering.WithConversion` reuse the generated
