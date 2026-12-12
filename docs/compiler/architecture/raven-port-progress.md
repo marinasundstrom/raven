@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Method reference delegates and signature identity (2026-12-12)
+
+Compilation owns the nominal delegate cache in both implementations. The key
+uses element-wise symbol equality and reference modes, computing its hash once.
+Ordinary method references avoid a temporary array of reference modes. The
+by-reference path transfers locally owned arrays to immutable signatures.
+Structural functions retain their parameter modes without registering CLI types.
+
+On .NET 11, 4,822 C# parity cases, 86 adjacent tests and 13 delegate emission
+tests passed. The isolated Raven assembly passed 124 cases and IL verification.
+Coverage includes structural signatures on the .NET host. No native execution
+or change to the metadata format is claimed.
+
 ## Compilation type construction (2026-12-12)
 
 Both implementations consume TypeConstructionServices for target-dependent

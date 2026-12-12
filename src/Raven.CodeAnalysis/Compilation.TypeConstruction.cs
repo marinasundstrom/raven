@@ -13,7 +13,7 @@ internal interface TypeConstructionServices : IntrinsicTypeServices
     bool UsesInhabitedDelegateResults { get; }
     NamedTypeSymbol? GetTypeByMetadataName(string metadataName);
     NamedTypeSymbol? ResolveTupleDefinition(int arity);
-    NamedTypeSymbol GetOrAddSynthesizedDelegate(ImmutableArray<TypeSymbol> parameters, ImmutableArray<RefKind> refKinds, TypeSymbol result);
+    SourceNamespaceSymbol SourceGlobalNamespace { get; }
 }
 
 public partial class Compilation
@@ -45,7 +45,7 @@ public partial class Compilation
         return new ArrayTypeSymbolImplementation(services.GetSpecialType(SpecialType.System_Array), elementType, ns, null, ns, [], rank, fixedLength);
     }
 
-    internal static TypeSymbol CreateFunctionTypeSymbol(
+    internal TypeSymbol CreateFunctionTypeSymbol(
         TypeConstructionServices services, TypeSymbol[] parameterTypes, TypeSymbol returnType, bool applyRuntimeResultPolicy)
     {
         var isAction = returnType.SpecialType is SpecialType.System_Void or SpecialType.System_Unit;
@@ -63,7 +63,7 @@ public partial class Compilation
         var arity = parameterTypes.Length + (isAction ? 0 : 1);
         var definition = ResolveDelegate(services, name, arity);
         if (definition is null)
-            return services.GetOrAddSynthesizedDelegate(parameterTypes.ToImmutableArray(), DefaultRefKinds(parameterTypes.Length), returnType);
+            return GetOrAddSynthesizedDelegate(services, parameterTypes.ToImmutableArray(), DefaultRefKinds(parameterTypes.Length), returnType);
 
         if (arity == 0)
             return definition;

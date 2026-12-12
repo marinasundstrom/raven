@@ -1,0 +1,116 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Runtime.InteropServices.*
+import Raven.CodeAnalysis.Symbols.*
+
+public open partial class Compilation {
+    private readonly field _synthesizedDelegates: Dictionary<DelegateSignature, NamedTypeSymbol> =
+        Dictionary<DelegateSignature, NamedTypeSymbol>()
+
+    private field _synthesizedDelegateOrdinal: int = 0
+
+    internal func GetMethodReferenceDelegate(services: TypeConstructionServices, method: MethodSymbol) -> NamedTypeSymbol {
+        let parameters = method.Parameters
+        let types = if parameters.IsEmpty {
+            Array.Empty<TypeSymbol>()
+        } else {
+            TypeSymbol[](parameters.Length)
+        }
+        var refKinds: RefKind[]? = null
+        for i in 0..parameters.Length {
+            let parameter = parameters[i]
+            types[i] = parameter.Type
+            let kind = parameter.RefKind
+            if kind != RefKind.None {
+                let kinds = refKinds ?? RefKind[](parameters.Length)
+                kinds[i] = kind
+                refKinds = kinds
+            }
+        }
+
+        let result = method.ReturnType
+        if refKinds is null {
+            if let callable: NamedTypeSymbol = CreateFunctionTypeSymbol(services, types, result, applyRuntimeResultPolicy: true) {
+                if callable.TypeKind == TypeKind.Delegate {
+                    return callable
+                }
+            }
+        }
+
+        // These arrays are local to this method and are never mutated after publication.
+        return GetOrAddSynthesizedDelegate(services, ImmutableCollectionsMarshal.AsImmutableArray(types),
+            ImmutableCollectionsMarshal.AsImmutableArray(refKinds ?? RefKind[](types.Length)), result)
+    }
+
+    internal func GetSynthesizedDelegateTypes() -> IEnumerable<NamedTypeSymbol> => _synthesizedDelegates.Values
+
+    private func GetOrAddSynthesizedDelegate(services: TypeConstructionServices,
+        parameters: ImmutableArray<TypeSymbol>, refKinds: ImmutableArray<RefKind>, result: TypeSymbol) -> NamedTypeSymbol {
+        if services.UsesStructuralFunctions {
+            return StructuralFunctionTypeSymbol(parameters, refKinds, result,
+                services.GetSpecialType(SpecialType.System_Object), services as SourceDeclarationServices)
+        }
+
+        let signature = DelegateSignature(parameters, refKinds, result)
+        if _synthesizedDelegates.TryGetValue(signature, out var existing) {
+            return existing
+        }
+
+        let name = "<>f__Delegate${_synthesizedDelegateOrdinal}"
+        _synthesizedDelegateOrdinal += 1
+        let synthesized = SynthesizedDelegateTypeSymbol(services, name, parameters, refKinds, result, services.SourceGlobalNamespace)
+        _synthesizedDelegates[signature] = synthesized
+        return synthesized
+    }
+
+    // ImmutableArray equality compares backing arrays. Signature identity compares their elements.
+    private readonly struct DelegateSignature : IEquatable<DelegateSignature> {
+        private readonly field _parameters: ImmutableArray<TypeSymbol>
+
+        private readonly field _refKinds: ImmutableArray<RefKind>
+
+        private readonly field _result: TypeSymbol
+
+        private readonly field _hash: int
+
+        init(parameters: ImmutableArray<TypeSymbol>, refKinds: ImmutableArray<RefKind>, result: TypeSymbol) {
+            _parameters = parameters
+            _refKinds = refKinds
+            _result = result
+            var hash = SymbolEqualityComparer.Default.GetHashCode(result)
+            for i in 0..parameters.Length {
+                hash = HashCode.Combine(hash, SymbolEqualityComparer.Default.GetHashCode(parameters[i]), refKinds[i])
+            }
+            _hash = hash
+        }
+
+        func Equals(other: DelegateSignature) -> bool {
+            if _parameters.IsDefault || other._parameters.IsDefault {
+                return _parameters.IsDefault && other._parameters.IsDefault
+            }
+
+            if _parameters.Length != other._parameters.Length || !SymbolEqualityComparer.Default.Equals(_result, other._result) {
+                return false
+            }
+
+            for i in 0.._parameters.Length {
+                if _refKinds[i] != other._refKinds[i] || !SymbolEqualityComparer.Default.Equals(_parameters[i], other._parameters[i]) {
+                    return false
+                }
+            }
+
+            return true
+        }
+
+        override func Equals(obj: object?) -> bool => obj is DelegateSignature other && Equals(other)
+
+        override func GetHashCode() -> int => _hash
+
+        static func ==(left: DelegateSignature, right: DelegateSignature) -> bool => left.Equals(right)
+
+        static func !=(left: DelegateSignature, right: DelegateSignature) -> bool => !left.Equals(right)
+    }
+}

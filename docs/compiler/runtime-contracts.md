@@ -1,5 +1,15 @@
 # Runtime Contracts
 
+## Method references and synthesized delegates (2026-12-12)
+
+Method references with ordinary parameters use the function factory. A missing
+nominal definition or a signature with by-reference parameters goes through
+compilation-owned synthesis. Both implementations compare the ordered parameter
+types, reference modes and result using compiler symbol equality. A compilation
+reuses one nominal type per matching signature and exposes it once to emission.
+When the target selects structural functions, the signature retains the reference
+modes directly and adds no nominal type to the emission list.
+
 ## Compilation type construction (2026-12-12)
 
 The shared factories use `TypeConstructionServices` to obtain the target's

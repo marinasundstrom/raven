@@ -21,7 +21,7 @@ internal interface TypeConstructionServices : IntrinsicTypeServices {
 
     func ResolveTupleDefinition(arity: int) -> NamedTypeSymbol?
 
-    func GetOrAddSynthesizedDelegate(parameters: ImmutableArray<TypeSymbol>, refKinds: ImmutableArray<RefKind>, result: TypeSymbol) -> NamedTypeSymbol
+    val SourceGlobalNamespace: SourceNamespaceSymbol { get; }
 }
 
 public open partial class Compilation {
@@ -45,7 +45,7 @@ public open partial class Compilation {
         return ArrayTypeSymbolImplementation(services.GetSpecialType(SpecialType.System_Array), elementType, ns, null, ns, [], rank, fixedLength)
     }
 
-    internal static func CreateFunctionTypeSymbol(
+    internal func CreateFunctionTypeSymbol(
         services: TypeConstructionServices, parameterTypes: TypeSymbol[], returnType: TypeSymbol, applyRuntimeResultPolicy: bool) -> TypeSymbol {
         var result = returnType
         var isAction = result.SpecialType is SpecialType.System_Void or SpecialType.System_Unit
@@ -62,7 +62,7 @@ public open partial class Compilation {
         let name = if isAction { "Action" } else { "Func" }
         let arity = parameterTypes.Length + (if isAction { 0 } else { 1 })
         let definition: NamedTypeSymbol = ResolveDelegate(services, name, arity) else {
-            return services.GetOrAddSynthesizedDelegate(parameterTypes.ToImmutableArray(), DefaultRefKinds(parameterTypes.Length), result)
+            return GetOrAddSynthesizedDelegate(services, parameterTypes.ToImmutableArray(), DefaultRefKinds(parameterTypes.Length), result)
         }
 
         if arity == 0 {

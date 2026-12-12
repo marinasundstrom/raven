@@ -1782,9 +1782,7 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
         return SymbolLookup.GetTypeByMetadataNameMetadataOnly(metadataName) ?? GetTypeByMetadataName(metadataName);
     }
 
-    NamedTypeSymbol TypeConstructionServices.GetOrAddSynthesizedDelegate(
-        ImmutableArray<TypeSymbol> parameters, ImmutableArray<RefKind> refKinds, TypeSymbol result)
-        => GetOrAddSynthesizedDelegate(parameters, refKinds, result);
+    SourceNamespaceSymbol TypeConstructionServices.SourceGlobalNamespace => SourceGlobalNamespace;
 
     private TypeSymbol ResolveTypeSyntax(TypeSyntax typeSyntax, Symbol container)
     {

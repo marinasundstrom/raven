@@ -47,7 +47,7 @@ public sealed class CompilationTypeConstructionTests
             }));
         }
 
-        Assert.Same(definition, Compilation.CreateFunctionTypeSymbol(services, parameters, result, applyPolicy));
+        Assert.Same(definition, Compilation.Create("Factory").CreateFunctionTypeSymbol(services, parameters, result, applyPolicy));
     }
 
     [Theory]
@@ -67,7 +67,7 @@ public sealed class CompilationTypeConstructionTests
             (SpecialType)args![0]! == SpecialType.System_Unit ? unit : root));
         TypeSymbol[] parameters = [root];
         var function = Assert.IsType<StructuralFunctionTypeSymbol>(
-            Compilation.CreateFunctionTypeSymbol(services, parameters, result, applyPolicy));
+            Compilation.Create("Factory").CreateFunctionTypeSymbol(services, parameters, result, applyPolicy));
         parameters[0] = unit;
         Assert.Same(root, Assert.Single(function.ParameterTypes));
         Assert.Equal(RefKind.None, Assert.Single(function.ParameterRefKinds));
@@ -87,23 +87,119 @@ public sealed class CompilationTypeConstructionTests
         Set(system, "GetMembers", ImmutableArray.Create<Symbol>(wrong, definition));
         Set(services, "get_SystemNamespace", system);
         var result = Named("Types", "Result");
-        Assert.Same(result, Compilation.CreateFunctionTypeSymbol(services, [], result, true));
+        Assert.Same(result, Compilation.Create("Factory").CreateFunctionTypeSymbol(services, [], result, true));
     }
 
     [Fact]
     public void MissingNominalDelegatePreservesSignatureForSynthesis()
     {
-        var services = Services();
-        var result = Named("Types", "Example.Result");
-        Set(services, "GetTypeByMetadataName", null);
-        Set(services, "GetOrAddSynthesizedDelegate", (Func<object?[]?, object?>)(args =>
+        var compilation = Compilation.Create("Factory");
+        var services = DelegateServices();
+        var result = Primitive(SpecialType.System_Int32);
+        var parameters = new TypeSymbol[] { result };
+        var first = Assert.IsType<SynthesizedDelegateTypeSymbol>(
+            compilation.CreateFunctionTypeSymbol(services, parameters, result, true));
+        parameters[0] = Primitive(SpecialType.System_String);
+        Assert.Same(result, Assert.Single(first.ParameterTypes));
+        Assert.Equal(RefKind.None, Assert.Single(first.ParameterRefKinds));
+        Assert.Same(result, first.ReturnType);
+        Assert.Same(first, compilation.GetMethodReferenceDelegate(services, Method(result, (result, RefKind.None))));
+        Assert.Same(first, Assert.Single(compilation.GetSynthesizedDelegateTypes()));
+    }
+
+    [Fact]
+    public void DelegateCacheUsesSymbolEqualityOrderedTypesRefKindsAndResult()
+    {
+        var services = DelegateServices();
+        var compilation = Compilation.Create("Factory");
+        var integer = Primitive(SpecialType.System_Int32);
+        var text = Primitive(SpecialType.System_String);
+        var otherInteger = Primitive(SpecialType.System_Int32);
+        var first = Resolve(integer, integer, text, RefKind.Ref);
+        Assert.Same(first, Resolve(otherInteger, otherInteger, text, RefKind.Ref));
+        Assert.NotSame(first, Resolve(integer, text, integer, RefKind.Ref));
+        Assert.NotSame(first, Resolve(integer, integer, text, RefKind.Out));
+        Assert.NotSame(first, Resolve(text, integer, text, RefKind.Ref));
+        Assert.Equal(4, compilation.GetSynthesizedDelegateTypes().Select(type => type.Name).Distinct().Count());
+        Assert.NotSame(first, Compilation.Create("Factory").GetMethodReferenceDelegate(services,
+            Method(integer, (integer, RefKind.None), (text, RefKind.Ref))));
+
+        NamedTypeSymbol Resolve(TypeSymbol result, TypeSymbol left, TypeSymbol right, RefKind kind)
+            => compilation.GetMethodReferenceDelegate(services, Method(result, (left, RefKind.None), (right, kind)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MethodReferenceReadsParametersOnceAndPreservesMixedModes(bool structural)
+    {
+        var services = DelegateServices();
+        Set(services, "get_UsesStructuralFunctions", structural);
+        var compilation = Compilation.Create("Factory");
+        var integer = Primitive(SpecialType.System_Int32);
+        var method = Method(integer, (integer, RefKind.Ref), (integer, RefKind.None), (integer, RefKind.Out));
+        var type = compilation.GetMethodReferenceDelegate(services, method);
+        if (structural)
         {
-            Assert.Same(result, Assert.Single((ImmutableArray<TypeSymbol>)args![0]!));
-            Assert.Equal(RefKind.None, Assert.Single((ImmutableArray<RefKind>)args[1]!));
-            Assert.Same(result, args[2]);
-            return result;
-        }));
-        Assert.Same(result, Compilation.CreateFunctionTypeSymbol(services, [result], result, true));
+            Assert.IsType<StructuralFunctionTypeSymbol>(type);
+            Assert.Empty(compilation.GetSynthesizedDelegateTypes());
+        }
+        else
+        {
+            Assert.Same(type, Assert.Single(compilation.GetSynthesizedDelegateTypes()));
+        }
+
+        var invoke = Assert.IsAssignableFrom<MethodSymbol>(Assert.Single(type.GetMembers("Invoke")));
+        Assert.Equal(new[] { RefKind.Ref, RefKind.None, RefKind.Out }, invoke.Parameters.Select(parameter => parameter.RefKind));
+        Assert.Same(integer, invoke.ReturnType);
+    }
+
+    [Fact]
+    public void ParameterlessMethodReferenceReusesNominalAction()
+    {
+        var services = Services();
+        var compilation = Compilation.Create("Factory");
+        var action = Make<NamedTypeSymbol>(SymbolKind.Type, "Action", TypeKind.Delegate);
+        Set(services, "GetTypeByMetadataName", action);
+        Assert.Same(action, compilation.GetMethodReferenceDelegate(services, Method(Primitive(SpecialType.System_Void))));
+        Assert.Empty(compilation.GetSynthesizedDelegateTypes());
+    }
+
+    private static MethodSymbol Method(TypeSymbol result, params (TypeSymbol Type, RefKind Kind)[] inputs)
+    {
+        var method = Make<MethodSymbol>(SymbolKind.Method, "Call");
+        Set(method, "get_ReturnType", result);
+        Set(method, "get_Parameters", inputs.Select(input =>
+        {
+            var parameter = Make<ParameterSymbol>(SymbolKind.Parameter, "arg");
+            Set(parameter, "get_Type", input.Type);
+            Set(parameter, "get_RefKind", input.Kind);
+            return parameter;
+        }).ToImmutableArray());
+        ((IdentityProxy)(object)method).ReadOnce.Add("get_Parameters");
+        return method;
+    }
+
+    private static NamedTypeSymbol Primitive(SpecialType special)
+    {
+        var type = Make<NamedTypeSymbol>(SymbolKind.Type, special.ToString(),
+            special == SpecialType.System_String ? TypeKind.Class : TypeKind.Struct);
+        Set(type, "get_SpecialType", special);
+        Set(type, "get_IsRefLikeType", false);
+        return type;
+    }
+
+    private static TypeConstructionServices DelegateServices()
+    {
+        var services = Services();
+        var assembly = Make<AssemblySymbol>(SymbolKind.Assembly, "Factory");
+        var module = Make<ModuleSymbol>(SymbolKind.Module, "Factory");
+        Set(assembly, "get_ContainingModule", module);
+        Set(module, "get_ContainingAssembly", assembly);
+        Set(services, "get_SourceGlobalNamespace", new SourceNamespaceSymbol("", assembly, null, [], []));
+        Set(services, "GetSpecialType", (Func<object?[]?, object?>)(args => Primitive((SpecialType)args![0]!)));
+        Set(services, "GetTypeByMetadataName", null);
+        return services;
     }
 
     [Fact]
