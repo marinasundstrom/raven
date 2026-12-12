@@ -1,0 +1,253 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+
+internal interface ScopeExitServices {
+    func CreateTemporary(name: string, type: TypeSymbol) -> LocalSymbol
+
+    func CreateSkipLabel() -> LabelSymbol
+
+    func LowerCleanup(resource: BoundVariableDeclarator) -> BoundStatement?
+}
+
+internal class ScopeExitCleanupRewriter(owner: ScopeExitServices) : BoundTreeRewriter {
+    internal static func Rewrite(owner: ScopeExitServices, body: BoundNode) -> BoundNode {
+        let rewriter = ScopeExitCleanupRewriter(owner)
+        rewriter.Visit(body) // Index destination lifetimes, including forward labels.
+        if rewriter._handled.Count == 0 {
+            return body
+        }
+        rewriter._indexing = false
+        return rewriter.Visit(body)!
+    }
+
+    private var _indexing: bool = true
+
+    private val _active = List<BoundVariableDeclarator>()
+
+    private val _labels = Dictionary<LabelSymbol, ImmutableArray<BoundVariableDeclarator>>(SymbolEqualityComparer.Default)
+
+    private val _handled = HashSet<LocalSymbol>(SymbolEqualityComparer.Default)
+
+    private val _loops = Stack<int>()
+
+    override func VisitFunctionExpression(node: BoundFunctionExpression) -> BoundNode? => node
+
+    override func VisitFunctionStatement(node: BoundFunctionStatement) -> BoundNode? => node
+
+    private func Remaining(locals: ImmutableArray<LocalSymbol>) -> ImmutableArray<LocalSymbol> {
+        if locals.IsEmpty {
+            return locals
+        }
+        let remaining = ImmutableArray.CreateBuilder<LocalSymbol>(locals.Length)
+        for local in locals {
+            if !_handled.Contains(local) {
+                remaining.Add(local)
+            }
+        }
+        return remaining.ToImmutable()
+    }
+
+    private func AppendCleanup(statements: List<BoundStatement>, depth: int) {
+        var i = _active.Count
+        while i > depth {
+            i -= 1
+            if let cleanup: BoundStatement = owner.LowerCleanup(_active[i]) {
+                statements.Add(cleanup)
+            }
+        }
+    }
+
+    private func IndexBlock(statements: IEnumerable<BoundStatement>, depth: int) {
+        for statement in statements {
+            VisitStatement(statement)
+        }
+        _active.RemoveRange(depth, _active.Count - depth)
+    }
+
+    private func RewriteStatements(items: IEnumerable<BoundStatement>) -> List<BoundStatement> {
+        let statements = List<BoundStatement>()
+        for item in items {
+            statements.Add(VisitStatement(item))
+        }
+        return statements
+    }
+
+    override func VisitBlockStatement(node: BoundBlockStatement) -> BoundNode? {
+        let depth = _active.Count
+        if _indexing {
+            IndexBlock(node.Statements, depth)
+            return node
+        }
+        let statements = RewriteStatements(node.Statements)
+        AppendCleanup(statements, depth)
+        _active.RemoveRange(depth, _active.Count - depth)
+        return BoundBlockStatement(statements, Remaining(node.LocalsToDispose), node.IntroduceILScope)
+    }
+
+    override func VisitBlockExpression(node: BoundBlockExpression) -> BoundNode? {
+        let depth = _active.Count
+        if _indexing {
+            IndexBlock(node.Statements, depth)
+            return node
+        }
+        let statements = RewriteStatements(node.Statements)
+        if _active.Count > depth {
+            // A value block computes its result while resources are still alive.
+            var result: BoundExpression? = null
+            if statements.LastOrDefault() is BoundExpressionStatement tail &&
+                tail.Expression.Type is TypeSymbol resultType && resultType.SpecialType != SpecialType.System_Void {
+                let temporary = owner.CreateTemporary("useResult", resultType)
+                statements[statements.Count - 1] = BoundLocalDeclarationStatement([BoundVariableDeclarator(temporary, tail.Expression)])
+                result = BoundLocalAccess(temporary)
+            }
+            AppendCleanup(statements, depth)
+            if let value: BoundExpression = result {
+                statements.Add(BoundExpressionStatement(value))
+            }
+        }
+        _active.RemoveRange(depth, _active.Count - depth)
+        return BoundBlockExpression(statements, node.UnitType, Remaining(node.LocalsToDispose), node.IntroduceILScope)
+    }
+
+    override func VisitLocalDeclarationStatement(node: BoundLocalDeclarationStatement) -> BoundNode? {
+        if !node.IsUsing {
+            return base.VisitLocalDeclarationStatement(node)
+        }
+
+        let statements: List<BoundStatement>? = if _indexing {
+            null
+        } else {
+            List<BoundStatement>()
+        }
+        for declarator in node.Declarators {
+            // Initializer exits must not dispose this resource yet.
+            let initialized = (BoundVariableDeclarator)VisitVariableDeclarator(declarator)!
+            statements?.Add(BoundLocalDeclarationStatement([initialized]))
+            _active.Add(declarator)
+            if _indexing {
+                _handled.Add(declarator.Local)
+            }
+        }
+        return if statements is null {
+            node
+        } else {
+            BoundBlockStatement(statements)
+        }
+    }
+
+    override func VisitLabeledStatement(node: BoundLabeledStatement) -> BoundNode? {
+        if _indexing {
+            _labels[node.Label] = _active.ToImmutableArray()
+        }
+        return base.VisitLabeledStatement(node)
+    }
+
+    private func RetainedDepth(target: LabelSymbol) -> int {
+        if _indexing || !_labels.TryGetValue(target, out let destination) {
+            return 0
+        }
+
+        // Both passes track the original declarators. Shared lifetimes form a prefix.
+        var depth = 0
+        while depth < _active.Count && depth < destination.Length &&
+            object.ReferenceEquals(_active[depth], destination[depth]) {
+            depth += 1
+        }
+        return depth
+    }
+
+    private func Transfer(transfer: BoundStatement, depth: int) -> BoundStatement {
+        if _indexing || depth == _active.Count {
+            return transfer
+        }
+        let cleanup = List<BoundStatement>()
+        AppendCleanup(cleanup, depth)
+        if cleanup.Count == 0 {
+            return transfer
+        }
+        cleanup.Add(transfer)
+        return BoundBlockStatement(cleanup)
+    }
+
+    override func VisitGotoStatement(node: BoundGotoStatement) -> BoundNode? =>
+        Transfer(node, RetainedDepth(node.Target))
+
+    override func VisitConditionalGotoStatement(node: BoundConditionalGotoStatement) -> BoundNode? {
+        let condition = VisitExpression(node.Condition)!
+        if _indexing {
+            return node
+        }
+        let cleanup = List<BoundStatement>()
+        AppendCleanup(cleanup, RetainedDepth(node.Target))
+        if cleanup.Count == 0 {
+            return BoundConditionalGotoStatement(node.Target, condition, node.JumpIfTrue)
+        }
+        let skip = owner.CreateSkipLabel()
+        cleanup.Insert(0, BoundConditionalGotoStatement(skip, condition, !node.JumpIfTrue))
+        cleanup.Add(BoundGotoStatement(node.Target))
+        cleanup.Add(BoundLabeledStatement(skip, BoundBlockStatement(ImmutableArray<BoundStatement>.Empty)))
+        return BoundBlockStatement(cleanup)
+    }
+
+    override func VisitReturnStatement(node: BoundReturnStatement) -> BoundNode? {
+        var expression = VisitExpression(node.Expression)
+        if _indexing || _active.Count == 0 {
+            return node.Update(expression)
+        }
+        let statements = List<BoundStatement>()
+        if let value: BoundExpression = expression {
+            if value.Type is TypeSymbol returnType && returnType.SpecialType != SpecialType.System_Void {
+                let temporary = owner.CreateTemporary("useReturn", returnType)
+                statements.Add(BoundLocalDeclarationStatement([BoundVariableDeclarator(temporary, value)]))
+                expression = BoundLocalAccess(temporary)
+            } else {
+                statements.Add(BoundExpressionStatement(value))
+                expression = null
+            }
+        }
+        AppendCleanup(statements, 0)
+        statements.Add(BoundReturnStatement(expression))
+        return BoundBlockStatement(statements)
+    }
+
+    override func VisitReturnExpression(node: BoundReturnExpression) -> BoundNode? {
+        let returned = (BoundStatement)VisitReturnStatement(BoundReturnStatement(node.Expression))!
+        return if let simple: BoundReturnStatement = returned {
+            node.Update(simple.Expression, node.Type!)
+        } else {
+            BoundBlockExpression([returned], node.Type!)
+        }
+    }
+
+    // For-loops may remain structured until a backend selects its iteration plan.
+    override func VisitForStatement(node: BoundForStatement) -> BoundNode? {
+        _loops.Push(_active.Count)
+        try {
+            return base.VisitForStatement(node)
+        } finally {
+            _loops.Pop()
+        }
+    }
+
+    private func LoopDepth(target: LabelSymbol?) -> int => if let label: LabelSymbol = target {
+        RetainedDepth(label)
+    } else {
+        _loops.Peek()
+    }
+
+    override func VisitBreakStatement(node: BoundBreakStatement) -> BoundNode? =>
+        Transfer(node, LoopDepth(node.TargetLabel))
+
+    override func VisitContinueStatement(node: BoundContinueStatement) -> BoundNode? =>
+        Transfer(node, LoopDepth(node.TargetLabel))
+
+    override func VisitBreakExpression(node: BoundBreakExpression) -> BoundNode? =>
+        BoundBlockExpression([Transfer(BoundBreakStatement(node.TargetLabel), LoopDepth(node.TargetLabel))], node.Type!)
+
+    override func VisitContinueExpression(node: BoundContinueExpression) -> BoundNode? =>
+        BoundBlockExpression([Transfer(BoundContinueStatement(node.TargetLabel), LoopDepth(node.TargetLabel))], node.Type!)
+}

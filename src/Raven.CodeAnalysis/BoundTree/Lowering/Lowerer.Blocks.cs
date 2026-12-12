@@ -106,21 +106,6 @@ internal sealed partial class Lowerer
         return true;
     }
 
-    private ImmutableArray<BoundStatement> CreateDisposeStatements(BoundVariableDeclarator[] declarators)
-    {
-        if (declarators.Length == 0)
-            return ImmutableArray<BoundStatement>.Empty;
-
-        var lowering = new UseDeclarationLowering(GetCompilation(), DisposalMode());
-        var builder = ImmutableArray.CreateBuilder<BoundStatement>(declarators.Length);
-        for (var i = declarators.Length - 1; i >= 0; i--)
-        {
-            if (lowering.Cleanup(declarators[i]) is { } cleanup)
-                builder.Add(cleanup);
-        }
-        return builder.ToImmutable();
-    }
-
     private UseDisposalMode DisposalMode() => _containingSymbol switch
     {
         LambdaSymbol { IsAsync: true } or MethodSymbol { IsAsync: true } => UseDisposalMode.Blocking,

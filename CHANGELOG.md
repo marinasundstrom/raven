@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Preserve block scope flags and handle missing expression types during explicit scope-exit cleanup. The default .NET disposal policy is unchanged.
+
 - 2026-12-12: Grouped `use` declarations now dispose earlier resources when a later initializer or cleanup throws on targets with exception unwinding.
 
 - 2026-12-12: Preserved fixed-address and pinned-local information when rewriting propagated declarations. Avoided revisiting unchanged initializers and loading discarded logical `Void` outputs through parentheses.

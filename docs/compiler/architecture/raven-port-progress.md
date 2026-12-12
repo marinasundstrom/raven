@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Explicit scope-exit cleanup (2026-12-12)
+
+Ported `ScopeExitCleanupRewriter` to Raven and extracted the matching C#
+pass from `Lowerer`. Both versions use `ScopeExitServices` for temporary
+locals, skip labels and cleanup calls. The indexing pass avoids building
+discarded block lists. Branches compare original declarators along the
+common lifetime prefix instead of scanning the entire destination for each
+active resource. Cleanup walks the active stack backwards without copying
+its suffix into an array.
+
+The .NET 11 C# parity suite passed 5,243 tests. The same 13 new C# tests
+passed against the isolated Raven traversal, which passed IL verification.
+The 100 focused scope-exit, pointer, disposal and async tests and 84
+adjacent tests including the neoCLR profile passed on .NET. Native neoCLR execution
+and a whole-library bootstrap of this revision remain unverified.
+
 ## Resource lifetime lowering (2026-12-12)
 
 Ported `UseDeclarationLowering` and its service contract to Raven. The C#
@@ -23,7 +39,7 @@ synchronous and async paths now share a reverse pass that builds protected
 scopes without recursively copying the remaining statements. Each resource
 gets its own lifetime. Blocks without resources reuse their input arrays.
 The separate scope-exit path for targets without unwinding continues to
-select cleanup at control transfers. Porting that traversal remains open.
+select cleanup at control transfers. The subsequent scope-exit slice ports that traversal.
 
 The .NET 11 C# parity suite passed 5,230 tests. All 19 shared disposal
 cases passed against an isolated Raven build with IL verification. Four

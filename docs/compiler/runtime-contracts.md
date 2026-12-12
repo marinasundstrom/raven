@@ -4750,6 +4750,14 @@ later initializer disposes earlier resources only. Nested function bodies own se
 cleanup state. The output consists of ordinary bound locals, calls and branches, with
 no generated exception regions or remaining use-disposal metadata.
 
+`ScopeExitCleanupRewriter` indexes label destinations before rewriting exits.
+Both passes track the original resource declarators in acquisition order.
+A jump retains the common prefix of the source and destination lifetimes.
+The rewriter visits the remaining resources in reverse order. The
+`ScopeExitServices` adapter supplies temporary locals, skip labels and
+lowered cleanup statements. The runtime contract still selects the protocol
+and whether this traversal runs.
+
 This first slice diagnoses async and iterator use with RAVT006. It does not promise
 cleanup on terminal faults, exception unwinding, process termination, or failed
 disposal; suspension/cancellation cleanup and asynchronous disposal remain separate

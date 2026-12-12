@@ -123,6 +123,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/PatternOptimizerContractTests.cs" Link="PatternOptimizerContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/PatternLoweringContractTests.cs" Link="PatternLoweringContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/MatchLoweringContractTests.cs" Link="MatchLoweringContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/ScopeExitCleanupContractTests.cs" Link="ScopeExitCleanupContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/UnionLoweringContractTests.cs" Link="UnionLoweringContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/PropagationLoweringContractTests.cs" Link="PropagationLoweringContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/ControlFlowOptimizerContractTests.cs" Link="ControlFlowOptimizerContractTests.cs" />

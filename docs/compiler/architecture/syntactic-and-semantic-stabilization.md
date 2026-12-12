@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Scope-exit cleanup and nullable bound types (2026-12-12)
+
+`BoundExpression.Type` can be absent, for example on a namespace operand
+in a recovery tree. The original C# cleanup traversal dereferenced it when
+saving a return or value-block result. The Raven translation exposed that
+assumption. Both versions now evaluate untyped operands without requesting
+a temporary, and preserve the original block's IL scope flag. This changes
+no source-language rule for valid return values.
+
+`ScopeExitCleanupContractTests` covers both recovery paths, value capture,
+partially initialized scopes, conditional and unconditional forward jumps,
+and loop transfers in expression and statement form.
+
 ## Grouped resource lifetimes (2026-12-12)
 
 The previous synchronous and async rewriters acquired every binding of a
