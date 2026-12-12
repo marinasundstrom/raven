@@ -5866,6 +5866,17 @@ Native portable code generation owns its own environment and parameter layout;
 this correction does not change that contract.
 
 
+## Synchronous iterator entry points
+
+Both enumerable interfaces reset the iterator state and return the current
+machine through the declared enumerator interface. The non-generic entry point
+previously called through an open state-machine definition when a non-generic
+iterator method belonged to a generic class. On .NET this could throw before
+the first element. The two entry points now share a body builder in
+`IteratorLowerer`. The fix preserves sequential re-enumeration and makes no
+new guarantee about concurrent enumeration. Native neoCLR execution remains
+unverified.
+
 ## Iterator callback storage in CLI output
 
 Iterator lowering retains its original body and source-local-to-field mapping.

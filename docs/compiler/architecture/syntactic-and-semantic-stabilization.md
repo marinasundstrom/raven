@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Non-generic enumeration inside generic classes (2026-12-12)
+
+The scoped extension cache exposed a difference between the two enumerable
+interfaces. A Raven iterator on a generic class worked through IEnumerable<T>
+but threw InvalidOperationException through IEnumerable. ILVerify reported an
+open receiver at the forwarding call. Both synchronous entry points now use
+the same reset and return logic. The regression explicitly invokes the
+non-generic interface after typed enumeration to exercise both paths.
+IteratorLowerer is still C# only. Preserve this behavior in its future port.
+
 ## Lazy extension receiver classification (2026-12-12)
 
 Ten cases failed in both implementations before the correction. Eight attempted

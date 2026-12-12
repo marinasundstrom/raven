@@ -252,55 +252,28 @@ internal static class IteratorLowerer
         return new BoundBlockStatement(new BoundStatement[] { throwStatement });
     }
 
-    private static BoundBlockStatement CreateGenericGetEnumeratorBody(
+    // Both interfaces restart the same machine. Returning self directly also keeps
+    // a generic enclosing type bound without calling through its open definition.
+    private static BoundBlockStatement CreateGetEnumeratorBody(
         Compilation compilation,
-        SynthesizedIteratorTypeSymbol stateMachine)
+        SynthesizedIteratorTypeSymbol stateMachine,
+        MethodSymbol method)
     {
-        var statements = new List<BoundStatement>();
-
-        var literal = new BoundLiteralExpression(
+        var initialState = new BoundLiteralExpression(
             BoundLiteralExpressionKind.NumericLiteral,
             0,
             stateMachine.StateField.Type);
         var assignment = new BoundFieldAssignmentExpression(
             null,
             stateMachine.StateField,
-            literal,
+            initialState,
             compilation.GetSpecialType(SpecialType.System_Unit));
-        statements.Add(new BoundAssignmentStatement(assignment));
+        var result = ConvertIfNeeded(compilation, new BoundSelfExpression(stateMachine), method.ReturnType);
 
-        BoundExpression result = new BoundSelfExpression(stateMachine);
-        var method = stateMachine.GenericGetEnumeratorMethod!;
-        result = ConvertIfNeeded(compilation, result, method.ReturnType);
-
-        statements.Add(new BoundReturnStatement(result));
-        return new BoundBlockStatement(statements);
-    }
-
-    private static BoundBlockStatement CreateNonGenericGetEnumeratorBody(
-        Compilation compilation,
-        SynthesizedIteratorTypeSymbol stateMachine)
-    {
-        var method = stateMachine.NonGenericGetEnumeratorMethod!;
-        var genericMethod = stateMachine.GenericGetEnumeratorMethod;
-
-        BoundExpression result;
-        if (genericMethod is not null)
-        {
-            result = new BoundInvocationExpression(
-                genericMethod,
-                Array.Empty<BoundExpression>(),
-                receiver: new BoundSelfExpression(stateMachine));
-        }
-        else
-        {
-            result = new BoundSelfExpression(stateMachine);
-        }
-
-        result = ConvertIfNeeded(compilation, result, method.ReturnType);
-
-        var returnStatement = new BoundReturnStatement(result);
-        return new BoundBlockStatement(new[] { returnStatement });
+        return new BoundBlockStatement([
+            new BoundAssignmentStatement(assignment),
+            new BoundReturnStatement(result),
+        ]);
     }
 
     private static BoundBlockStatement CreateAsyncMoveNextBody(
@@ -411,13 +384,13 @@ internal static class IteratorLowerer
 
         if (stateMachine.GenericGetEnumeratorMethod is not null && stateMachine.GenericGetEnumeratorBody is null)
         {
-            var body = CreateGenericGetEnumeratorBody(compilation, stateMachine);
+            var body = CreateGetEnumeratorBody(compilation, stateMachine, stateMachine.GenericGetEnumeratorMethod);
             stateMachine.SetGenericGetEnumeratorBody(body);
         }
 
         if (stateMachine.NonGenericGetEnumeratorMethod is not null && stateMachine.NonGenericGetEnumeratorBody is null)
         {
-            var body = CreateNonGenericGetEnumeratorBody(compilation, stateMachine);
+            var body = CreateGetEnumeratorBody(compilation, stateMachine, stateMachine.NonGenericGetEnumeratorMethod);
             stateMachine.SetNonGenericGetEnumeratorBody(body);
         }
 

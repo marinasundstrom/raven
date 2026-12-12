@@ -7,6 +7,35 @@ namespace Raven.CodeAnalysis.Tests.CodeGen.Async;
 [Trait("Target", "DotNet")]
 public sealed class GenericIteratorCodeGenTests
 {
+    [Fact]
+    public void NonGenericEnumerationRestartsIteratorInsideGenericClass()
+    {
+        var tree = SyntaxTree.ParseText("""
+            import System.Collections.Generic.*
+
+            public class Probe<T> {
+                func Values(value: T) -> IEnumerable<T> {
+                    yield value
+                }
+            }
+            """);
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("GenericIteratorClass", [tree], references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
+        var type = loaded.Assembly.GetType("Probe`1")!.MakeGenericType(typeof(int));
+        var values = (IEnumerable<int>)type.GetMethod("Values")!.Invoke(Activator.CreateInstance(type), [42])!;
+        Assert.Equal(42, Assert.Single(values));
+
+        var iterator = ((IEnumerable)values).GetEnumerator();
+        Assert.True(iterator.MoveNext());
+        Assert.Equal(42, iterator.Current);
+        Assert.False(iterator.MoveNext());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
