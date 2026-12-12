@@ -829,7 +829,8 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
 
     public Compilation AddMacroReferences(params MacroReference[] macroReferences)
     {
-        return new Compilation(AssemblyName, _syntaxTrees, _macroSyntaxTrees, _references, macroReferences, Options, _generatorDiagnostics, ScriptCompilationInfo);
+        return new Compilation(AssemblyName, _syntaxTrees, _macroSyntaxTrees, _references,
+            [.. _macroReferences, .. macroReferences], Options, _generatorDiagnostics, ScriptCompilationInfo);
     }
 
     public Compilation WithAssemblyName(string? assemblyName)
@@ -973,37 +974,46 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
         InitializeTopLevelPrograms();
     }
 
-    private ImmutableArray<MacroReference> GetActiveMacroReferences(MacroReference? localMacroReference)
+    internal ImmutableArray<MacroReference> GetActiveMacroReferences(MacroReference? localMacroReference)
     {
-        var references = ImmutableArray.CreateBuilder<MacroReference>();
-        references.AddRange(_macroReferences);
-
-        var explicitAssemblyPaths = _macroReferences
-            .Select(static reference => reference.Display)
-            .Where(Path.IsPathFullyQualified)
-            .Select(Path.GetFullPath)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var metadataReference in _references.OfType<PortableExecutableReference>())
+        ImmutableArray<MacroReference>.Builder? references = null;
+        HashSet<string>? assemblyPaths = null;
+        foreach (var reference in _macroReferences)
         {
-            if (string.IsNullOrWhiteSpace(metadataReference.FilePath))
+            references ??= ImmutableArray.CreateBuilder<MacroReference>();
+            references.Add(reference);
+            if (Path.IsPathFullyQualified(reference.Display))
+            {
+                assemblyPaths ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                assemblyPaths.Add(Path.GetFullPath(reference.Display));
+            }
+        }
+
+        foreach (var reference in _references)
+        {
+            if (reference is not PortableExecutableReference file || string.IsNullOrWhiteSpace(file.FilePath))
                 continue;
 
-            var assemblyPath = Path.GetFullPath(metadataReference.FilePath);
-            if (explicitAssemblyPaths.Contains(assemblyPath) || !File.Exists(assemblyPath))
+            var path = Path.GetFullPath(file.FilePath);
+            if (assemblyPaths?.Contains(path) == true || !File.Exists(path) ||
+                !MacroAssemblyMetadata.HasCompilerPluginMarker(path))
+            {
                 continue;
+            }
 
-            if (!MacroAssemblyMetadata.HasCompilerPluginMarker(assemblyPath))
-                continue;
-
-            references.Add(MacroReference.CreateFromFile(assemblyPath));
-            explicitAssemblyPaths.Add(assemblyPath);
+            references ??= ImmutableArray.CreateBuilder<MacroReference>();
+            references.Add(MacroReference.CreateFromFile(path));
+            assemblyPaths ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            assemblyPaths.Add(path);
         }
 
         if (localMacroReference is not null)
+        {
+            references ??= ImmutableArray.CreateBuilder<MacroReference>();
             references.Add(localMacroReference);
+        }
 
-        return references.ToImmutable();
+        return references?.ToImmutable() ?? ImmutableArray<MacroReference>.Empty;
     }
 
     private DeclarationTable EnsureDeclarationTableCreated()

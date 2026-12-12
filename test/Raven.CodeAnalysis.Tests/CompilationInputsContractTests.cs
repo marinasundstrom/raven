@@ -1,3 +1,5 @@
+using Mono.Cecil;
+
 using Raven.CodeAnalysis.Macros;
 using Raven.CodeAnalysis.Syntax;
 
@@ -102,6 +104,59 @@ public sealed class CompilationInputsContractTests
         Assert.Equal(updated.References.ToArray(), again.References.ToArray());
         Assert.Equal(2, again.MacroSyntaxTrees.Length);
         Assert.Empty(original.References);
+    }
+
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNetMacroInputsPreserveExplicitOrderAndAppendTheLocalPartition()
+    {
+        var first = MacroReference.CreateFromImage([1], "first");
+        var second = MacroReference.CreateFromImage([2], "second");
+        var local = MacroReference.CreateFromImage([3], "local");
+        var empty = Compilation.Create("Consumer");
+        Assert.True(empty.GetActiveMacroReferences(null).IsEmpty);
+        Assert.Same(local, Assert.Single(empty.GetActiveMacroReferences(local)));
+
+        var original = empty.AddMacroReferences(first);
+        var updated = original.AddMacroReferences(second).AddMacroReferences().WithAssemblyName("Copy");
+        Assert.Same(first, Assert.Single(original.GetActiveMacroReferences(null)));
+        Assert.Collection(updated.GetActiveMacroReferences(local),
+            item => Assert.Same(first, item),
+            item => Assert.Same(second, item),
+            item => Assert.Same(local, item));
+    }
+
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNetMacroDiscoverySkipsUnmarkedAndAlreadySelectedPluginPaths()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".dll");
+        try
+        {
+            using (var assembly = AssemblyDefinition.CreateAssembly(
+                new AssemblyNameDefinition("Plugin", new Version(1, 0)), "Plugin", ModuleKind.Dll))
+            {
+                var marker = typeof(RavenCompilerPluginAttribute).GetConstructor(Type.EmptyTypes)!;
+                assembly.CustomAttributes.Add(new CustomAttribute(assembly.MainModule.ImportReference(marker)));
+                assembly.Write(path);
+            }
+
+            var plugin = MetadataReference.CreateFromFile(path);
+            var compilation = Compilation.Create("Consumer").AddReferences(
+                Compilation.Create("Dependency").ToMetadataReference(),
+                MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
+                MetadataReference.CreateFromFile(path + ".missing"), plugin, plugin);
+            var local = MacroReference.CreateFromImage([1], "local");
+            Assert.Collection(compilation.GetActiveMacroReferences(local),
+                item => Assert.Equal(Path.GetFullPath(path), item.Display),
+                item => Assert.Same(local, item));
+
+            var supplied = MacroReference.CreateFromFile(path);
+            var explicitPlugin = compilation.AddMacroReferences(supplied);
+            Assert.Same(supplied, Assert.Single(explicitPlugin.GetActiveMacroReferences(null)));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     [Theory, Trait("Target", "Shared")]

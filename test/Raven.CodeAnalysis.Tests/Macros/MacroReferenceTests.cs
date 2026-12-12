@@ -911,6 +911,21 @@ public sealed class MacroReferenceTests
         }
     }
 
+    [Fact, Trait("Target", "DotNet")]
+    public void Compilation_DotNetChainedMacroReferencesPreserveEarlierDefinitions()
+    {
+        var attached = new MacroReference(new TestAttachedMacro());
+        var freestanding = new MacroReference(new TestTokenTreeMacro());
+        var original = Compilation.Create("Consumer", [], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary)).AddMacroReferences(attached);
+        var updated = original.AddMacroReferences(freestanding);
+
+        Assert.Collection(updated.MacroReferences,
+            reference => Assert.Same(attached, reference),
+            reference => Assert.Same(freestanding, reference));
+        Assert.Same(attached, Assert.Single(original.MacroReferences));
+    }
+
     [Fact]
     public void Compilation_MarkedMetadataReference_AutomaticallyActivatesMacro()
     {

@@ -16,6 +16,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Macro reference selection (2026-12-12)
+
+The original C# API replaced the entire explicit list with the latest batch.
+The public regression observed one reference after adding two. Both sources
+now append in order. The internal selection step retains explicit entries,
+discovers marked .NET assemblies once per normalized path and appends the local
+partition last. It allocates a builder and a path set only when needed.
+The Raven port leaves the setup-dependent public MacroReferences getter for
+the activation slice. No substitute getter exposes incomplete data.
+
+Shared C# contracts cover empty and chained inputs, local ordering, a marked
+PE, an unmarked PE, missing files, non-PE inputs and duplicate paths. They
+run before plugin activation. The .NET 11 bootstrap parity suite passes 4,741
+tests and the isolated Raven assembly passes 35 tests and ILVerify. All 73
+focused and adjacent tests pass, including the public chained-reference
+regression and the reusable plugin documentation test that failed earlier.
+Discovery reads host PE attributes. It does not interpret native neoCLR images
+as host plugins or change either target's metadata reader or writer.
+
+Raven reports RAV0402 on direct access to a mutable nullable local after
+`??=`. The explicit assertions immediately after initialization follow the
+[static nullability model](../../lang/nullability.md). The five RAV0403
+warnings are intentional here. General mutable flow narrowing remains outside
+this port.
+
 ## Local macro inputs (2026-12-12)
 
 Compilation now routes whole files and mixed declarations through the Raven

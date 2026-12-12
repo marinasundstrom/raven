@@ -3,6 +3,7 @@ namespace Raven.CodeAnalysis
 import System.*
 import System.Collections.Generic.*
 import System.Collections.Immutable.*
+import System.IO.*
 import System.Linq.*
 import Raven.CodeAnalysis.Macros.*
 import Raven.CodeAnalysis.Syntax.*
@@ -200,6 +201,49 @@ public open partial class Compilation {
     func AddReferences(params references: MetadataReference[]) -> Compilation
         => Compilation(AssemblyName, SyntaxTrees, MacroSyntaxTrees,
             _references.Concat(references).ToArray(), _macroReferences, Options, GeneratorDiagnostics, ScriptCompilationInfo)
+
+    func AddMacroReferences(params macroReferences: MacroReference[]) -> Compilation
+        => Compilation(AssemblyName, SyntaxTrees, MacroSyntaxTrees, _references,
+            [..._macroReferences, ...macroReferences], Options, GeneratorDiagnostics, ScriptCompilationInfo)
+
+    internal func GetActiveMacroReferences(localMacroReference: MacroReference?) -> ImmutableArray<MacroReference> {
+        var references: ImmutableArray<MacroReference>.Builder? = null
+        var assemblyPaths: HashSet<string>? = null
+        for reference in _macroReferences {
+            references ??= ImmutableArray.CreateBuilder<MacroReference>()
+            references!.Add(reference)
+            if Path.IsPathFullyQualified(reference.Display) {
+                assemblyPaths ??= HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                assemblyPaths!.Add(Path.GetFullPath(reference.Display))
+            }
+        }
+
+        for reference in _references {
+            let file: PortableExecutableReference = reference else {
+                continue
+            }
+            if string.IsNullOrWhiteSpace(file.FilePath) {
+                continue
+            }
+
+            let path = Path.GetFullPath(file.FilePath)
+            if assemblyPaths?.Contains(path) == true || !File.Exists(path) || !MacroAssemblyMetadata.HasCompilerPluginMarker(path) {
+                continue
+            }
+
+            references ??= ImmutableArray.CreateBuilder<MacroReference>()
+            references!.Add(MacroReference.CreateFromFile(path))
+            assemblyPaths ??= HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            assemblyPaths!.Add(path)
+        }
+
+        if let local: MacroReference = localMacroReference {
+            references ??= ImmutableArray.CreateBuilder<MacroReference>()
+            references!.Add(local)
+        }
+
+        return references?.ToImmutable() ?? ImmutableArray<MacroReference>.Empty
+    }
 
     func WithAssemblyName(assemblyName: string?) -> Compilation
         => Compilation(assemblyName, SyntaxTrees, MacroSyntaxTrees,
