@@ -1,0 +1,53 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Targets.*
+
+public open partial class Compilation {
+    internal func GetSourceTypeSpecialType(runtime: CliRuntimeContract, type: NamedTypeSymbol) -> SpecialType {
+        if Options.TargetPlatform != TargetPlatform.NeoCLR || type.ContainingType is not null {
+            return SpecialType.None
+        }
+
+        let sourceSpecial = GetSourceCoreSpecialType(runtime, type)
+        if sourceSpecial != SpecialType.None {
+            return sourceSpecial
+        }
+
+        if runtime.UsesSourceObjectRoot && type.Name == "Object" && type.MetadataName == "Object" &&
+            type.TypeKind == TypeKind.Class && type.ContainingNamespace?.ToDisplayString() == "System" {
+            return SpecialType.System_Object
+        }
+
+        let owner: string = Options.MetadataImportOptions?.AsyncAssemblyName else {
+            return SpecialType.None
+        }
+        if type.ContainingAssembly?.Name != owner {
+            return SpecialType.None
+        }
+
+        return type.MetadataName match {
+            "AsyncStateMachine" when type.ContainingNamespace?.ToMetadataName() == "System.Runtime.CompilerServices" => SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine
+            "Task`1" when type.ContainingNamespace?.ToMetadataName() == "System.Concurrency.Tasks" => SpecialType.System_Threading_Tasks_Task_T
+            "AsyncTaskMethodBuilder`1" when type.ContainingNamespace?.ToMetadataName() == "System.Runtime.CompilerServices" => SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T
+            _ => SpecialType.None
+        }
+    }
+
+    internal func GetArrayShape(services: TypeConstructionServices, sourceType: NamedTypeSymbol, array: ArrayTypeSymbol) -> NamedTypeSymbol? {
+        if Options.TargetPlatform != TargetPlatform.NeoCLR || Options.MetadataImportOptions?.UseSourceCore != true ||
+            sourceType.SpecialType != SpecialType.System_Array || array.Rank != 1 ||
+            Options.RuntimeIterationContract is not { ArrayShapeTypeName: { } name } contract {
+            return null
+        }
+
+        let shape: NamedTypeSymbol = services.GetTypeByMetadataName(name) else {
+            return null
+        }
+        return if shape is { TypeKind: TypeKind.Class, Arity: 1 } && shape.ContainingAssembly?.Name == contract.AssemblyName {
+            shape.Construct(array.ElementType) as NamedTypeSymbol
+        } else {
+            null
+        }
+    }
+}

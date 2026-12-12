@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Explicit owner for neoCLR source async types (2026-12-12)
+
+The previous source classifier compared two nullable assembly names. A detached
+symbol and an unset async provider could match. Both compilers now require a
+selected provider before comparing the assembly, metadata name and namespace.
+Source-core classification still takes precedence. The shared
+`SourceTypeProjectionTests` cover absent, different, selected and nested owners,
+the .NET default and neoCLR array-shape selection.
+
 ## Union value display and nullable runtime signatures (2026-12-12)
 
 When checking a formatter signature, compare `Object.ToString()` and `String.Replace` return types after removing nullable annotations. An intermediate strict comparison rejected .NET’s annotated `string?` return and broke union emission. The shared fixture now supplies the annotated return. It also checks that a static lookalike cannot serve as instance `Replace`, that backslashes are escaped before delimiters and that a missing replacement API still allows quoted output. A missing payload type is checked explicitly before synthesizing the display expression.

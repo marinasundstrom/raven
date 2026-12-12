@@ -1,38 +1,45 @@
-using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Targets;
 
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : SourceTypeDeclarationServices
+public partial class Compilation
 {
-    void SourceTypeDeclarationServices.EnsureSourceDeclarationsComplete() => EnsureSourceDeclarationsComplete();
-
-    SpecialType SourceTypeDeclarationServices.GetSourceTypeSpecialType(NamedTypeSymbol type)
+    internal SpecialType GetSourceTypeSpecialType(CliRuntimeContract runtime, NamedTypeSymbol type)
     {
-        if (GetSourceCoreSpecialType(type) is { } sourceSpecial && sourceSpecial != SpecialType.None)
+        if (Options.TargetPlatform != TargetPlatform.NeoCLR || type.ContainingType is not null)
+            return SpecialType.None;
+
+        var sourceSpecial = GetSourceCoreSpecialType(runtime, type);
+        if (sourceSpecial != SpecialType.None)
             return sourceSpecial;
-        if (type.Name == "Object" && type.MetadataName == "Object" && type.TypeKind == TypeKind.Class &&
-            type.ContainingType is null && type.ContainingNamespace?.ToDisplayString() == "System" &&
-            UsesSourceObjectRoot == true)
+
+        if (runtime.UsesSourceObjectRoot && type.Name == "Object" && type.MetadataName == "Object" &&
+            type.TypeKind == TypeKind.Class && type.ContainingNamespace?.ToDisplayString() == "System")
             return SpecialType.System_Object;
-        if (type.ContainingType is null && Options.TargetPlatform == TargetPlatform.NeoCLR &&
-            Options.MetadataImportOptions?.AsyncAssemblyName == type.ContainingAssembly?.Name)
-            return (type.ContainingNamespace?.ToMetadataName() + "." + type.MetadataName) switch
-            {
-                "System.Runtime.CompilerServices.AsyncStateMachine" => SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine,
-                "System.Concurrency.Tasks.Task`1" => SpecialType.System_Threading_Tasks_Task_T,
-                "System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1" => SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T,
-                _ => SpecialType.None
-            };
-        return SpecialType.None;
+
+        if (Options.MetadataImportOptions?.AsyncAssemblyName is not { } owner || type.ContainingAssembly?.Name != owner)
+            return SpecialType.None;
+
+        return type.MetadataName switch
+        {
+            "AsyncStateMachine" when type.ContainingNamespace?.ToMetadataName() == "System.Runtime.CompilerServices"
+                => SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine,
+            "Task`1" when type.ContainingNamespace?.ToMetadataName() == "System.Concurrency.Tasks"
+                => SpecialType.System_Threading_Tasks_Task_T,
+            "AsyncTaskMethodBuilder`1" when type.ContainingNamespace?.ToMetadataName() == "System.Runtime.CompilerServices"
+                => SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T,
+            _ => SpecialType.None
+        };
     }
 
-    NamedTypeSymbol? SourceTypeDeclarationServices.GetArrayShape(NamedTypeSymbol sourceType, ArrayTypeSymbol array)
+    internal NamedTypeSymbol? GetArrayShape(TypeConstructionServices services, NamedTypeSymbol sourceType, ArrayTypeSymbol array)
     {
         if (Options.TargetPlatform != TargetPlatform.NeoCLR || Options.MetadataImportOptions?.UseSourceCore != true ||
             sourceType.SpecialType != SpecialType.System_Array || array.Rank != 1 ||
             Options.RuntimeIterationContract is not { ArrayShapeTypeName: { } name } contract)
             return null;
-        var shape = GetTypeByMetadataName(name);
+
+        var shape = services.GetTypeByMetadataName(name);
         return shape is { TypeKind: TypeKind.Class, Arity: 1 } && shape.ContainingAssembly?.Name == contract.AssemblyName
             ? shape.Construct(array.ElementType) as NamedTypeSymbol : null;
     }

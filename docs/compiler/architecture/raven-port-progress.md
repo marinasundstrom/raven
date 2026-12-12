@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Source-type classification and array shapes (2026-12-12)
+
+The C# host supplies the selected runtime and existing type-construction services. Both implementations bypass source projections on .NET and check neoCLR async ownership, namespace and metadata name without allocating a joined name. The array provider checks rank, generic class shape and assembly before constructing the element-specific type. Raven explicitly binds the nullable lookup result with `let … else`.
+
+Seven shared cases cover selection and rejection paths. On .NET 11, 137 focused tests, 4,918 C# parity tests and 220 isolated Raven tests passed. ILVerify accepted the probe and output hashes matched the tested binaries. The full integration build at `94c018234` predates these changes. Native neoCLR execution remains untested.
+
 ## Source Object selection and special type ownership (2026-12-12)
 
 The shared implementation selects the source Object declaration, repairs provisional bases, and checks the public abstract fieldless root contract. The C# host still controls declaration completion and supplies the assembly and selected runtime. Both sources index the runtime's special type names on demand and reuse resolved ValueType and Enum bases.

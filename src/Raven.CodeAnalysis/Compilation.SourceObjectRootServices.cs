@@ -1,9 +1,14 @@
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation
+public partial class Compilation : SourceTypeDeclarationServices
 {
-    internal SpecialType GetSourceCoreSpecialType(NamedTypeSymbol type)
-        => GetSourceCoreSpecialType(_target.RuntimeContract, type);
+    void SourceTypeDeclarationServices.EnsureSourceDeclarationsComplete() => EnsureSourceDeclarationsComplete();
+
+    SpecialType SourceTypeDeclarationServices.GetSourceTypeSpecialType(NamedTypeSymbol type)
+        => GetSourceTypeSpecialType(_target.RuntimeContract, type);
+
+    NamedTypeSymbol? SourceTypeDeclarationServices.GetArrayShape(NamedTypeSymbol sourceType, ArrayTypeSymbol array)
+        => GetArrayShape(this, sourceType, array);
 
     internal bool UsesSourceObjectRoot => _target.RuntimeContract.UsesSourceObjectRoot;
 

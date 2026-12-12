@@ -4589,7 +4589,7 @@ source-root compiler checks and 30 runtime/CLI checks pass. No independently use
 ### Explicit native async declaration provider (2026-10-05)
 
 `MetadataImportOptions.WithAsyncAssemblyName(string? assemblyName)` returns an immutable
-copy selecting the registered native library owning `System.Tasks.Task<T>` and
+copy selecting the registered native library owning `System.Concurrency.Tasks.Task<T>` and
 `System.Runtime.CompilerServices.AsyncTaskMethodBuilder<T>`. The `AsyncAssemblyName`
 property reports that selection; null clears it and empty names throw ArgumentException.
 Use this only with the NeoCLR heap-state-machine target. The native dependency catalog
@@ -4623,6 +4623,20 @@ unselected identity, generic GetResult substitution, async/await binding, malfor
 interface/value-type providers, missing/bootstrap providers, .NET denial and unchanged
 output streams at the emission boundary. No .NET behavior fix requires backporting.
 
+
+## Source-type classification — 2026-12-12
+
+For neoCLR source declarations, source-core classification and an explicitly
+selected Object root take precedence. The separate async-provider lookup
+requires an explicit `AsyncAssemblyName` matching the top-level declaration's
+assembly. Missing ownership never selects a provider. The recognized names are
+`System.Concurrency.Tasks.Task<T>`, `System.Runtime.CompilerServices.AsyncStateMachine`
+and `System.Runtime.CompilerServices.AsyncTaskMethodBuilder<T>`.
+
+The neoCLR source Array provider projects a rank-one array onto the configured
+iteration shape only when the shape resolves to a one-parameter class in the
+selected assembly. Ordinary .NET source types bypass both projections. This
+changes neither metadata persistence nor CLI bridge encoding.
 
 ## Source-core declarations — 2026-12-12
 
