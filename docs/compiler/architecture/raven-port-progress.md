@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Propagation control flow (2026-12-12)
+
+Both implementations build the carrier declaration, optional catch boundary,
+output call and early return. The host supplies the selected methods,
+converted return value and optional handler. It no longer creates a catch
+local under explicit runtime contracts. A shared failure path handles
+union errors and contract residuals while retaining the target failure
+marker for malformed carriers.
+
+Four shared C# cases track operand evaluation, catch scope, output and
+residual storage, and the two receiver conventions. On .NET 11, 5,196 C#
+parity cases and 43 isolated Raven cases passed. IL verification succeeded.
+All 89 propagation and accessor tests and 40 adjacent cases passed,
+including async disposal and neoCLR profile checks hosted on .NET.
+The integration snapshot at `5f3302344` predates this slice.
+
 ## Union propagation accessor lookup (2026-12-12)
 
 Ported `PropagationAccessors` to Raven and shared its C# counterpart

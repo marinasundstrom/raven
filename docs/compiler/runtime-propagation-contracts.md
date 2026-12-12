@@ -35,6 +35,14 @@ The compiler reads a direct payload as-is and unwraps a case only when the
 accessor returned the case. Explicit output and residual methods selected
 by a runtime contract bypass this lookup.
 
+The lowerer supplies a catch clause only when the runtime policy allows
+exception capture and the enclosing error case can be constructed. With
+no handler, the operand initializes the carrier local directly so that
+async rewriting sees the correct value across suspension. Both output
+and residual extraction read that same local. A failed residual extraction
+after a failed output extraction remains a compiler-generated invalid
+carrier guard, leaving terminal failure handling to the target.
+
 The neoCLR bridge demonstrates `Result<int, OverflowError>`, `Optional<int>` and
 `Result<Void, OverflowError>` success and early residual return. Discarding a selected
 Void-output propagation does not leave storage on the evaluation stack. The installed `0.1.12-neoclr.3` tools predate this feature; use a

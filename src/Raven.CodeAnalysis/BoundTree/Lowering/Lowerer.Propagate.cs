@@ -267,90 +267,32 @@ internal sealed partial class Lowerer
         var okLocal = CreateTempLocal("propagateOk", okLocalType, isMutable: true);
         var operandLocal = CreateTempLocal("propagateOperand", operandType, isMutable: true);
 
-        var statements = new List<BoundStatement>
-        {
-            new BoundLocalDeclarationStatement(new[]
-            {
-                new BoundVariableDeclarator(operandLocal, null)
-            })
-        };
-
         var operandInitializer = VisitExpression(propagate.Operand) ?? propagate.Operand;
-        var operandAssignment = new BoundAssignmentStatement(
-            new BoundLocalAssignmentExpression(
-                operandLocal,
-                new BoundLocalAccess(operandLocal),
-                operandInitializer,
-                unitType));
-
-        var exceptionBaseType = compilation.GetSpecialType(SpecialType.System_Exception);
-        var exceptionLocal = CreateTempLocal("propagateException", exceptionBaseType, isMutable: false);
-        var caughtErrorExpression = compilation.Options.RuntimePropagationContract is null
-            ? CreatePropagateCaughtExceptionExpression(
-            propagate,
-            new BoundLocalAccess(exceptionLocal),
-            compilation)
-            : null;
-
-        if (caughtErrorExpression is not null)
+        BoundCatchClause? handler = null;
+        if (compilation.Options.RuntimePropagationContract is null)
         {
-            statements.Add(
-                new BoundTryStatement(
-                    new BoundBlockStatement(new BoundStatement[] { operandAssignment }),
-                    ImmutableArray.Create(
-                        new BoundCatchClause(
-                            exceptionBaseType,
-                            exceptionLocal,
-                            pattern: null,
-                            guard: null,
-                            new BoundBlockStatement(new BoundStatement[]
-                            {
-                                new BoundReturnStatement(caughtErrorExpression)
-                            }))),
-                    finallyBlock: null,
-                    BoundTryStatementKind.PropagateRewrite));
-        }
-        else
-        {
-            // Without a catch boundary, initialize at the declaration. Declaring
-            // first and assigning later makes an await in the operand hoist an
-            // uninitialized carrier into the async state machine.
-            statements[0] = new BoundLocalDeclarationStatement(new[]
+            var exceptionType = compilation.GetSpecialType(SpecialType.System_Exception);
+            var exceptionLocal = CreateTempLocal("propagateException", exceptionType, isMutable: false);
+            var caughtError = CreatePropagateCaughtExceptionExpression(propagate, new BoundLocalAccess(exceptionLocal), compilation);
+            if (caughtError is not null)
             {
-                new BoundVariableDeclarator(operandLocal, operandInitializer)
-            });
+                handler = new BoundCatchClause(exceptionType, exceptionLocal, null, null,
+                    new BoundBlockStatement(ImmutableArray.Create<BoundStatement>(new BoundReturnStatement(caughtError))));
+            }
         }
-
-        statements.Add(new BoundLocalDeclarationStatement(new[]
-        {
-            new BoundVariableDeclarator(okLocal, null)
-        }));
 
         var operandAccess = new BoundLocalAccess(operandLocal);
         var okAccess = new BoundLocalAccess(okLocal);
-        var receiver = tryGetMethod.IsExtensionMethod ? null : operandAccess;
-        var extensionReceiver = tryGetMethod.IsExtensionMethod ? operandAccess : null;
-
-        var tryGetInvocation = new BoundInvocationExpression(
-            tryGetMethod,
-            new BoundExpression[] { new BoundAddressOfExpression(okAccess) },
-            receiver,
-            extensionReceiver,
-            requiresReceiverAddress: operandType.IsValueType);
-
         var failureBlock = CreatePropagateFailureBlock(propagate, operandAccess, operandType, compilation);
         if (failureBlock is null)
             return null;
-
-        statements.Add(new BoundIfStatement(
-            tryGetInvocation,
-            new BoundBlockStatement(Array.Empty<BoundStatement>()),
-            failureBlock));
 
         var successExpression = CreatePropagateSuccessExpression(propagate, okAccess, compilation);
         if (successExpression.Type is null || successExpression.Type.TypeKind == TypeKind.Error)
             return null;
 
+        var statements = PropagationLowering.Build(operandAccess, operandInitializer, okAccess,
+            tryGetMethod, failureBlock, unitType, handler);
         return new PropagateLowering(statements, successExpression);
     }
 
@@ -387,7 +329,7 @@ internal sealed partial class Lowerer
 
     private BoundBlockStatement? CreatePropagateFailureBlock(
         BoundPropagateExpression propagate,
-        BoundExpression operandAccess,
+        BoundLocalAccess operandAccess,
         TypeSymbol operandType,
         Compilation compilation)
     {
@@ -401,35 +343,14 @@ internal sealed partial class Lowerer
             var residualLocalType = tryGetResidualMethod.Parameters[0].GetByRefElementType();
             var residualLocal = CreateTempLocal("propagateResidual", residualLocalType, isMutable: true);
             var residualAccess = new BoundLocalAccess(residualLocal);
-            var residualReceiver = tryGetResidualMethod.IsExtensionMethod ? null : operandAccess;
-            var residualExtensionReceiver = tryGetResidualMethod.IsExtensionMethod ? operandAccess : null;
-            var tryGetResidualInvocation = new BoundInvocationExpression(
-                tryGetResidualMethod,
-                new BoundExpression[] { new BoundAddressOfExpression(residualAccess) },
-                residualReceiver,
-                residualExtensionReceiver,
-                requiresReceiverAddress: operandType.IsValueType);
-
             BoundExpression residual = ApplyErrorConversion(
                 residualAccess,
                 ctor.Parameters[0].Type,
                 propagate.ErrorConversion,
                 compilation);
             var returnExpression = CreatePropagateErrorExpression(propagate, new[] { residual }, compilation);
-            var invalidContractCarrier = new BoundThrowStatement(
-                new BoundDefaultValueExpression(compilation.GetSpecialType(SpecialType.System_Exception)), compilerFailure: "Invalid propagation carrier");
-
-            return new BoundBlockStatement(new BoundStatement[]
-            {
-                new BoundLocalDeclarationStatement(new[]
-                {
-                    new BoundVariableDeclarator(residualLocal, null)
-                }),
-                new BoundIfStatement(
-                    tryGetResidualInvocation,
-                    new BoundBlockStatement(new BoundStatement[] { new BoundReturnStatement(returnExpression) }),
-                    new BoundBlockStatement(new BoundStatement[] { invalidContractCarrier }))
-            });
+            return PropagationLowering.Failure(operandAccess, residualAccess, tryGetResidualMethod,
+                returnExpression, compilation.GetSpecialType(SpecialType.System_Exception));
         }
 
         if (ctor.Parameters.Length == 0)
@@ -451,15 +372,6 @@ internal sealed partial class Lowerer
         var errorLocalType = tryGetErrorMethod.Parameters[0].GetByRefElementType();
         var errorLocal = CreateTempLocal("propagateError", errorLocalType, isMutable: true);
         var errorAccess = new BoundLocalAccess(errorLocal);
-        var receiver = tryGetErrorMethod.IsExtensionMethod ? null : operandAccess;
-        var extensionReceiver = tryGetErrorMethod.IsExtensionMethod ? operandAccess : null;
-        var tryGetErrorInvocation = new BoundInvocationExpression(
-            tryGetErrorMethod,
-            new BoundExpression[] { new BoundAddressOfExpression(errorAccess) },
-            receiver,
-            extensionReceiver,
-            requiresReceiverAddress: operandType.IsValueType);
-
         var payloadProperty = errorCaseType.GetMembers("Data").OfType<PropertySymbol>().FirstOrDefault()
             ?? errorCaseType.GetMembers("Error").OfType<PropertySymbol>().FirstOrDefault()
             ?? errorCaseType.GetMembers("Value").OfType<PropertySymbol>().FirstOrDefault();
@@ -469,20 +381,8 @@ internal sealed partial class Lowerer
         BoundExpression payload = new BoundMemberAccessExpression(errorAccess, payloadProperty);
         payload = ApplyErrorConversion(payload, ctor.Parameters[0].Type, propagate.ErrorConversion, compilation);
         var errorExpression = CreatePropagateErrorExpression(propagate, new[] { payload }, compilation);
-        var invalidCarrier = new BoundThrowStatement(
-            new BoundDefaultValueExpression(compilation.GetSpecialType(SpecialType.System_Exception)), compilerFailure: "Invalid propagation carrier");
-
-        return new BoundBlockStatement(new BoundStatement[]
-        {
-            new BoundLocalDeclarationStatement(new[]
-            {
-                new BoundVariableDeclarator(errorLocal, null)
-            }),
-            new BoundIfStatement(
-                tryGetErrorInvocation,
-                new BoundBlockStatement(new BoundStatement[] { new BoundReturnStatement(errorExpression) }),
-                new BoundBlockStatement(new BoundStatement[] { invalidCarrier }))
-        });
+        return PropagationLowering.Failure(operandAccess, errorAccess, tryGetErrorMethod,
+            errorExpression, compilation.GetSpecialType(SpecialType.System_Exception));
     }
 
     private static BoundExpression CreatePropagateErrorExpression(

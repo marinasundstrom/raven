@@ -1,0 +1,51 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class PropagationLowering {
+    internal static func Build(operand: BoundLocalAccess, initializer: BoundExpression,
+        output: BoundLocalAccess, method: MethodSymbol, failure: BoundBlockStatement,
+        unitType: TypeSymbol, handler: BoundCatchClause?) -> List<BoundStatement> {
+        // An await outside a catch boundary must initialize the carrier at its declaration.
+        // Otherwise async rewriting can hoist the uninitialized local.
+        let statements = List<BoundStatement>(4)
+        if let clause: BoundCatchClause = handler {
+            statements.Add(Declare(operand.Local, null))
+            let assignment = BoundAssignmentStatement(
+                BoundLocalAssignmentExpression(operand.Local, operand, initializer, unitType))
+            statements.Add(BoundTryStatement(
+                BoundBlockStatement(ImmutableArray.Create<BoundStatement>(assignment)),
+                ImmutableArray.Create<BoundCatchClause>(clause), null, BoundTryStatementKind.PropagateRewrite))
+        } else {
+            statements.Add(Declare(operand.Local, initializer))
+        }
+
+        statements.Add(Declare(output.Local, null))
+        statements.Add(BoundIfStatement(Extract(method, operand, output),
+            BoundBlockStatement(ImmutableArray<BoundStatement>.Empty), failure))
+        return statements
+    }
+
+    internal static func Failure(operand: BoundLocalAccess, residual: BoundLocalAccess,
+        method: MethodSymbol, result: BoundExpression, exceptionType: TypeSymbol) -> BoundBlockStatement {
+        let invalid = BoundThrowStatement(
+            BoundDefaultValueExpression(exceptionType), compilerFailure: "Invalid propagation carrier")
+        let branch = BoundIfStatement(Extract(method, operand, residual),
+            BoundBlockStatement(ImmutableArray.Create<BoundStatement>(BoundReturnStatement(result))),
+            BoundBlockStatement(ImmutableArray.Create<BoundStatement>(invalid)))
+        return BoundBlockStatement(ImmutableArray.Create<BoundStatement>(Declare(residual.Local, null), branch))
+    }
+
+    private static func Declare(local: LocalSymbol, initializer: BoundExpression?) -> BoundLocalDeclarationStatement {
+        return BoundLocalDeclarationStatement(ImmutableArray.Create<BoundVariableDeclarator>(BoundVariableDeclarator(local, initializer)))
+    }
+
+    private static func Extract(method: MethodSymbol, operand: BoundLocalAccess, output: BoundLocalAccess) -> BoundInvocationExpression {
+        let isExtension = method.IsExtensionMethod
+        return BoundInvocationExpression(method, [BoundAddressOfExpression(output)],
+            if isExtension { null } else { operand }, if isExtension { operand } else { null },
+            requiresReceiverAddress: operand.Local.Type.IsValueType)
+    }
+}
