@@ -1225,8 +1225,14 @@ internal class StatementGenerator : Generator
     {
         ILGenerator.BeginExceptFilterBlock();
 
-        var rawExceptionLocal = ILGenerator.DeclareLocal(ResolveClrType(exceptionBaseType));
+        // A CLI filter receives an object. Reject non-exceptions before evaluating the guard.
+        var exceptionType = ResolveClrType(exceptionBaseType);
+        var rawExceptionLocal = ILGenerator.DeclareLocal(exceptionType);
+        var guardFalseLabel = ILGenerator.DefineLabel();
+        ILGenerator.Emit(OpCodes.Isinst, exceptionType);
         ILGenerator.Emit(OpCodes.Stloc, rawExceptionLocal);
+        ILGenerator.Emit(OpCodes.Ldloc, rawExceptionLocal);
+        ILGenerator.Emit(OpCodes.Brfalse, guardFalseLabel);
 
         var filterScope = new Scope(this);
         filterScope.SetExceptionExitLabel(MethodBodyGenerator.GetOrCreateReturnLabel());
@@ -1238,31 +1244,20 @@ internal class StatementGenerator : Generator
         if (catchClause.Local is { } localSymbol && catchScope.GetLocal(localSymbol) is { } catchLocalBuilder)
             filterScope.AddLocal(localSymbol, catchLocalBuilder);
 
-        var boolType = Compilation.GetSpecialType(SpecialType.System_Boolean);
-
         if (catchClause.Pattern is { } pattern)
         {
+            var boolType = Compilation.GetSpecialType(SpecialType.System_Boolean);
             var patternTest = new BoundIsPatternExpression(new BoundLocalAccess(rawExceptionSymbol), pattern, boolType);
-
-            if (catchClause.Guard is null)
-            {
-                new ExpressionGenerator(filterScope, patternTest, preserveResult: true).Emit2();
-                return;
-            }
-
-            var guardFalseLabel = ILGenerator.DefineLabel();
             new ExpressionGenerator(filterScope, patternTest).EmitBranchOpForCondition(patternTest, guardFalseLabel);
-            new ExpressionGenerator(filterScope, catchClause.Guard, preserveResult: true).Emit2();
-            var filterEndLabel = ILGenerator.DefineLabel();
-            ILGenerator.Emit(OpCodes.Br, filterEndLabel);
-            ILGenerator.MarkLabel(guardFalseLabel);
-            ILGenerator.Emit(OpCodes.Ldc_I4_0);
-            ILGenerator.MarkLabel(filterEndLabel);
-            return;
         }
 
         Debug.Assert(catchClause.Guard is not null);
         new ExpressionGenerator(filterScope, catchClause.Guard, preserveResult: true).Emit2();
+        var filterEndLabel = ILGenerator.DefineLabel();
+        ILGenerator.Emit(OpCodes.Br, filterEndLabel);
+        ILGenerator.MarkLabel(guardFalseLabel);
+        ILGenerator.Emit(OpCodes.Ldc_I4_0);
+        ILGenerator.MarkLabel(filterEndLabel);
     }
 
     private SourceLocalSymbol CreateSynthesizedFilterLocal(string name, TypeSymbol type)

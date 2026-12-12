@@ -1,5 +1,9 @@
 # Syntactic and semantic stabilization
 
+## Verifiable exception filter entry (2026-12-12)
+
+ILVerify rejected `PEAssemblySymbol.ReadFriendAssemblyNames` in the Raven port. The CLI supplies an object at filter entry. Storing that directly in a `System.Exception` local happened to execute on .NET 11 but failed verification. The CLI emitter now tests the exception base type before storing and using the value. Nonmatching inputs skip the guard. The regression checks pattern binding, guard failure, untyped fallback and verification. Native neoCLR exception dispatch remains separate.
+
 ## Nested captures inside static factories (2026-12-12)
 
 The Raven PE metadata cache exposed a false RAV2204 on `static func(key) => func() => key`. Capture analysis had already excluded declarations owned by the factory, but merging the nested capture list added them back. Apply the same ownership check during the merge. Preserve captures from outside the factory so a static boundary still diagnoses them. Regression coverage checks the semantic model for both kinds of factory, the diagnostic for an enclosing local and separate closure storage on .NET.

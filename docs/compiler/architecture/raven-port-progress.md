@@ -16,6 +16,10 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Guarded catch verification (2026-12-12)
+
+The C# statement emitter now checks the exception base type at filter entry. This emitter has no Raven counterpart yet. On .NET 11 all 27 focused exception tests and 4,884 C# parity tests passed. Recompiling the isolated Raven PE assembly and metadata state with this compiler cleared the original ILVerify failure. All 11 shared state tests passed against that Raven assembly. Native neoCLR exception dispatch remains unverified.
+
 ## PE assembly index reuse (2026-12-12)
 
 The .NET reflection importer keeps one lazy index per assembly. Concurrent access through distinct symbols triggers a single scan. Native neoCLR image readers and writers are unchanged. On .NET 11, 81 focused tests and 4,884 C# parity tests passed. The same 11 assembly state tests passed against the isolated Raven implementation. IL verification exposed an independent exception filter issue in `ReadFriendAssemblyNames`, tracked in the following compiler fix.

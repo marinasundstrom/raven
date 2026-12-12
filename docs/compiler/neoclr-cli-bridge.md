@@ -292,6 +292,18 @@ remain capability work; this correction does not enable nullable declarations on
 neoCLR or replace its Optional preference. Validation executes CLI comparisons
 and the token-info component on modern .NET, not native neoCLR.
 
+## Guarded exception handlers (2026-12-12)
+
+A handler evaluates its guard after the exception matches its pattern. A failed
+match or false guard lets handler selection continue. In the CLI emitter,
+`StatementGenerator.EmitCatchFilter` receives an object and checks it against
+the target exception base type before storing it in a typed local. This also
+protects guards without an explicit pattern. The CLI stack type is an encoding
+detail. A native neoCLR implementation needs exception regions and dispatch
+that preserve the same matching order. Native execution remains unverified.
+`UntypedCatchFilterTests` exercises both forms on .NET and checks IL validity
+when ILVerify is available.
+
 ## Catch-context rethrow (2026-11-13)
 
 Shared intent: bare `throw` resumes propagation of the currently handled exception,
