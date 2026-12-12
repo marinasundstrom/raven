@@ -1,0 +1,122 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+
+// A successful receiver match. Construct only after the binder checks accessibility.
+internal readonly struct ExtensionReceiverConstruction(
+    services: ExtensionConstraintServices,
+    receiver: TypeSymbol?,
+    staticParameter: TypeSymbol?,
+    matchedMethod: MethodSymbol?,
+    inferred: Dictionary<TypeParameterSymbol, TypeSymbol>?) {
+    internal func ConstructMethod(method: MethodSymbol) -> MethodSymbol => TryConstruct(method) ?? method
+
+    internal func ConstructProperty(property: PropertySymbol) -> PropertySymbol {
+        if receiver is null || receiver?.TypeKind == TypeKind.Error ||
+            (staticParameter is null && !property.IsExtensionProperty) {
+            return property
+        }
+
+        let getter = property.GetMethod
+        let setter = property.SetMethod
+        let constructedGet = if let getMethod: MethodSymbol = getter then TryConstruct(getMethod) else null
+        let constructedSet = if let setMethod: MethodSymbol = setter then TryConstruct(setMethod) else null
+        if constructedGet is null && constructedSet is null {
+            return property
+        }
+
+        return ConstructedExtensionPropertySymbol(property, constructedGet ?? getter, constructedSet ?? setter)
+    }
+
+    private func TryConstruct(method: MethodSymbol) -> MethodSymbol? {
+        let actual: TypeSymbol = receiver else {
+            return null
+        }
+        if actual.TypeKind == TypeKind.Error {
+            return null
+        }
+
+        let definition = method.OriginalDefinition ?? method
+        var owner = definition.ContainingType
+        if staticParameter is not null && owner is null {
+            return null
+        }
+
+        var parameters = definition.TypeParameters
+        let constructMethod = !parameters.IsDefaultOrEmpty
+        if !constructMethod {
+            if staticParameter is not null {
+                owner = (owner?.ConstructedFrom as NamedTypeSymbol) ?? owner
+            }
+            let container: NamedTypeSymbol = owner else {
+                return null
+            }
+            if !container.IsGenericType {
+                return null
+            }
+
+            parameters = container.TypeParameters
+            if parameters.IsDefaultOrEmpty {
+                return null
+            }
+        }
+
+        // Partial matches, projected definitions and sibling accessors need their own inference.
+        let bindings = if object.ReferenceEquals(matchedMethod, definition) then inferred else Infer(definition, actual)
+        let substitutions: Dictionary<TypeParameterSymbol, TypeSymbol> = bindings else {
+            return null
+        }
+        if substitutions.Count < parameters.Length {
+            return null
+        }
+
+        let arguments = TypeSymbol[](parameters.Length)
+        for i in 0..parameters.Length {
+            if !substitutions.TryGetValue(parameters[i], out let argument) {
+                return null
+            }
+            arguments[i] = argument
+        }
+
+        if constructMethod {
+            return definition.Construct(arguments)
+        }
+
+        let constructed: NamedTypeSymbol = owner?.Construct(arguments) else {
+            return null
+        }
+        for member in constructed.GetMembers(method.Name) {
+            if let candidate: MethodSymbol = member {
+                if SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition ?? candidate, definition) {
+                    return candidate
+                }
+            }
+        }
+        return null
+    }
+
+    private func Infer(definition: MethodSymbol, actual: TypeSymbol) -> Dictionary<TypeParameterSymbol, TypeSymbol>? {
+        var parameter = staticParameter
+        if parameter is null && !MethodParameterQueries.TryGetType(definition, 0, out parameter) {
+            return null
+        }
+        let expected: TypeSymbol = parameter else {
+            return null
+        }
+        if expected.TypeKind == TypeKind.Error {
+            return null
+        }
+
+        let substitutions = Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default)
+        if !ExtensionReceiverInference(services, true).TryUnify(expected, actual, substitutions) {
+            return null
+        }
+
+        return if ExtensionReceiverApplicability(services).SatisfiesConstraints(definition, substitutions) {
+            substitutions
+        } else {
+            null
+        }
+    }
+}

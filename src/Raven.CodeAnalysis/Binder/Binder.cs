@@ -601,13 +601,13 @@ internal abstract partial class Binder : ExtensionLookupServices, ExtensionScope
     {
         foreach (MethodSymbol method in ExtensionScopeDiscovery.Enumerate(this, scope, name, includePartialMatches, ExtensionMemberKinds.InstanceMethods))
         {
-            if (!ReceiverApplicability.AcceptsMethod(method, receiverType, includePartialMatches))
+            if (ReceiverApplicability.MatchMethod(method, receiverType, includePartialMatches) is not { } construction)
                 continue;
 
             if (!IsSymbolAccessible(method))
                 continue;
 
-            yield return AdjustExtensionForReceiver(method, receiverType);
+            yield return construction.ConstructMethod(method);
         }
     }
 
@@ -632,13 +632,13 @@ internal abstract partial class Binder : ExtensionLookupServices, ExtensionScope
     {
         foreach (PropertySymbol property in ExtensionScopeDiscovery.Enumerate(this, scope, name, includePartialMatches, ExtensionMemberKinds.InstanceProperties))
         {
-            if (!ReceiverApplicability.AcceptsProperty(property, receiverType, includePartialMatches))
+            if (ReceiverApplicability.MatchProperty(property, receiverType, includePartialMatches) is not { } construction)
                 continue;
 
             if (!IsSymbolAccessible(property))
                 continue;
 
-            yield return AdjustExtensionPropertyForReceiver(property, receiverType);
+            yield return construction.ConstructProperty(property);
         }
     }
 
@@ -653,13 +653,13 @@ internal abstract partial class Binder : ExtensionLookupServices, ExtensionScope
             if (FrameworkProjectionCatalog.IsProjectionAdapter(method))
                 continue;
 
-            if (!ReceiverApplicability.AcceptsStatic(method, receiverType, includePartialMatches))
+            if (ReceiverApplicability.MatchStatic(method, receiverType, includePartialMatches) is not { } construction)
                 continue;
 
             if (!IsSymbolAccessible(method))
                 continue;
 
-            yield return AdjustExtensionStaticMethodForReceiver(method, receiverType);
+            yield return construction.ConstructMethod(method);
         }
     }
 
@@ -671,254 +671,14 @@ internal abstract partial class Binder : ExtensionLookupServices, ExtensionScope
     {
         foreach (PropertySymbol property in ExtensionScopeDiscovery.Enumerate(this, scope, name, includePartialMatches, ExtensionMemberKinds.StaticProperties))
         {
-            if (!ReceiverApplicability.AcceptsStatic(property, receiverType, includePartialMatches))
+            if (ReceiverApplicability.MatchStatic(property, receiverType, includePartialMatches) is not { } construction)
                 continue;
 
             if (!IsSymbolAccessible(property))
                 continue;
 
-            yield return AdjustExtensionStaticPropertyForReceiver(property, receiverType);
+            yield return construction.ConstructProperty(property);
         }
-    }
-
-    private MethodSymbol AdjustExtensionForReceiver(MethodSymbol method, TypeSymbol receiverType)
-    {
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-            return method;
-
-        if (!TryCreateConstructedExtension(method, receiverType, out var constructed))
-            return method;
-
-        return constructed;
-    }
-
-    private PropertySymbol AdjustExtensionPropertyForReceiver(PropertySymbol property, TypeSymbol receiverType)
-    {
-        if (!property.IsExtensionProperty || receiverType is null || receiverType.TypeKind == TypeKind.Error)
-            return property;
-
-        var getMethod = property.GetMethod;
-        var setMethod = property.SetMethod;
-
-        MethodSymbol? constructedGet = null;
-        MethodSymbol? constructedSet = null;
-
-        if (getMethod is not null && TryCreateConstructedExtension(getMethod, receiverType, out var getConstructed))
-            constructedGet = getConstructed;
-
-        if (setMethod is not null && TryCreateConstructedExtension(setMethod, receiverType, out var setConstructed))
-            constructedSet = setConstructed;
-
-        if (constructedGet is null && constructedSet is null)
-            return property;
-
-        return new ConstructedExtensionPropertySymbol(
-            property,
-            constructedGet ?? getMethod,
-            constructedSet ?? setMethod);
-    }
-
-    private MethodSymbol AdjustExtensionStaticMethodForReceiver(MethodSymbol method, TypeSymbol receiverType)
-    {
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-            return method;
-
-        var extensionReceiverType = method.GetExtensionReceiverType();
-        if (extensionReceiverType is null || extensionReceiverType.TypeKind == TypeKind.Error)
-            return method;
-
-        if (!TryCreateConstructedStaticExtension(method, receiverType, extensionReceiverType, out var constructed))
-            return method;
-
-        return constructed;
-    }
-
-    private PropertySymbol AdjustExtensionStaticPropertyForReceiver(PropertySymbol property, TypeSymbol receiverType)
-    {
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-            return property;
-
-        var extensionReceiverType = property.GetExtensionReceiverType();
-        if (extensionReceiverType is null || extensionReceiverType.TypeKind == TypeKind.Error)
-            return property;
-
-        var getMethod = property.GetMethod;
-        var setMethod = property.SetMethod;
-
-        MethodSymbol? constructedGet = null;
-        MethodSymbol? constructedSet = null;
-
-        if (getMethod is not null &&
-            TryCreateConstructedStaticExtension(getMethod, receiverType, extensionReceiverType, out var getConstructed))
-        {
-            constructedGet = getConstructed;
-        }
-
-        if (setMethod is not null &&
-            TryCreateConstructedStaticExtension(setMethod, receiverType, extensionReceiverType, out var setConstructed))
-        {
-            constructedSet = setConstructed;
-        }
-
-        if (constructedGet is null && constructedSet is null)
-            return property;
-
-        return new ConstructedExtensionPropertySymbol(
-            property,
-            constructedGet ?? getMethod,
-            constructedSet ?? setMethod);
-    }
-
-    private bool TryCreateConstructedExtension(MethodSymbol method, TypeSymbol receiverType, out MethodSymbol constructed)
-    {
-        constructed = method;
-
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-            return false;
-
-        var methodDefinition = method.OriginalDefinition ?? method;
-
-        if (!MethodParameterQueries.TryGetType(methodDefinition, 0, out var receiverParameterType))
-            return false;
-
-        if (receiverParameterType is null || receiverParameterType.TypeKind == TypeKind.Error)
-            return false;
-
-        var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-
-        if (!new ExtensionReceiverInference(Compilation, includeUserDefined: true).TryUnify(receiverParameterType, receiverType, substitutions))
-            return false;
-
-        if (!ReceiverApplicability.SatisfiesConstraints(methodDefinition, substitutions))
-            return false;
-
-        if (!methodDefinition.TypeParameters.IsDefaultOrEmpty && methodDefinition.TypeParameters.Length > 0)
-        {
-            var methodTypeArguments = new TypeSymbol[methodDefinition.TypeParameters.Length];
-
-            for (int i = 0; i < methodDefinition.TypeParameters.Length; i++)
-            {
-                var typeParameter = methodDefinition.TypeParameters[i];
-                if (!substitutions.TryGetValue(typeParameter, out var typeArgument))
-                    return false;
-
-                methodTypeArguments[i] = typeArgument;
-            }
-
-            constructed = methodDefinition.Construct(methodTypeArguments);
-            return true;
-        }
-
-        var container = methodDefinition.ContainingType as NamedTypeSymbol;
-        if (container is null || !container.IsGenericType || container.TypeParameters.IsDefaultOrEmpty || container.TypeParameters.Length == 0)
-            return false;
-
-        var typeArguments = new TypeSymbol[container.TypeParameters.Length];
-
-        for (int i = 0; i < container.TypeParameters.Length; i++)
-        {
-            var typeParameter = container.TypeParameters[i];
-            if (!substitutions.TryGetValue(typeParameter, out var typeArgument))
-                return false;
-
-            typeArguments[i] = typeArgument;
-        }
-
-        var constructedContainer = container.Construct(typeArguments);
-        if (constructedContainer is not NamedTypeSymbol namedContainer)
-            return false;
-
-        var originalDefinition = methodDefinition;
-
-        foreach (var candidate in namedContainer.GetMembers(method.Name).OfType<MethodSymbol>())
-        {
-            var candidateOriginal = candidate.OriginalDefinition ?? candidate;
-            if (SymbolEqualityComparer.Default.Equals(candidateOriginal, originalDefinition))
-            {
-                constructed = candidate;
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private bool TryCreateConstructedStaticExtension(
-        MethodSymbol method,
-        TypeSymbol receiverType,
-        TypeSymbol extensionReceiverType,
-        out MethodSymbol constructed)
-    {
-        constructed = method;
-
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-            return false;
-
-        var methodDefinition = method.OriginalDefinition ?? method;
-
-        if (methodDefinition.ContainingType is not NamedTypeSymbol container)
-            return false;
-
-        if (extensionReceiverType is null || extensionReceiverType.TypeKind == TypeKind.Error)
-            return false;
-
-        var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-
-        if (!new ExtensionReceiverInference(Compilation, includeUserDefined: true).TryUnify(extensionReceiverType, receiverType, substitutions))
-            return false;
-
-        if (!ReceiverApplicability.SatisfiesConstraints(methodDefinition, substitutions))
-            return false;
-
-        if (!methodDefinition.TypeParameters.IsDefaultOrEmpty && methodDefinition.TypeParameters.Length > 0)
-        {
-            var methodTypeArguments = new TypeSymbol[methodDefinition.TypeParameters.Length];
-
-            for (int i = 0; i < methodDefinition.TypeParameters.Length; i++)
-            {
-                var typeParameter = methodDefinition.TypeParameters[i];
-                if (!substitutions.TryGetValue(typeParameter, out var typeArgument))
-                    return false;
-
-                methodTypeArguments[i] = typeArgument;
-            }
-
-            constructed = methodDefinition.Construct(methodTypeArguments);
-            return true;
-        }
-
-        var containerDefinition = container.ConstructedFrom as NamedTypeSymbol ?? container;
-        if (!containerDefinition.IsGenericType || containerDefinition.TypeParameters.IsDefaultOrEmpty || containerDefinition.TypeParameters.Length == 0)
-            return false;
-
-        var typeArguments = new TypeSymbol[containerDefinition.TypeParameters.Length];
-
-        for (int i = 0; i < containerDefinition.TypeParameters.Length; i++)
-        {
-            var typeParameter = containerDefinition.TypeParameters[i];
-            if (!substitutions.TryGetValue(typeParameter, out var typeArgument))
-                return false;
-
-            typeArguments[i] = typeArgument;
-        }
-
-        var constructedContainer = containerDefinition.Construct(typeArguments);
-        if (constructedContainer is not NamedTypeSymbol namedContainer)
-            return false;
-
-        var originalDefinition = methodDefinition;
-
-        foreach (var candidate in namedContainer.GetMembers(method.Name).OfType<MethodSymbol>())
-        {
-            var candidateOriginal = candidate.OriginalDefinition ?? candidate;
-            if (SymbolEqualityComparer.Default.Equals(candidateOriginal, originalDefinition))
-            {
-                constructed = candidate;
-                return true;
-            }
-        }
-
-        return false;
     }
 
     bool ExtensionScopeServices.IsSourceNamespaceLookupDeclarationCompletionSuppressed

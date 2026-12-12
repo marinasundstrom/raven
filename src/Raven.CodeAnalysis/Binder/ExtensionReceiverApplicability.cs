@@ -13,56 +13,65 @@ internal interface ExtensionConstraintServices : TypeInferenceServices, MethodCo
 
 internal readonly struct ExtensionReceiverApplicability(ExtensionConstraintServices services)
 {
-    internal bool AcceptsProperty(PropertySymbol property, TypeSymbol? receiver, bool partialMatch)
+    internal ExtensionReceiverConstruction? MatchProperty(PropertySymbol property, TypeSymbol? receiver, bool partialMatch)
     {
         var accessor = property.GetMethod ?? property.SetMethod;
-        return accessor is not null && SymbolExtensions.GetExtensionMemberKind(accessor) == ExtensionMemberKind.Instance &&
-            AcceptsMethod(accessor, receiver, partialMatch);
+        return accessor is not null && SymbolExtensions.GetExtensionMemberKind(accessor) == ExtensionMemberKind.Instance
+            ? MatchMethod(accessor, receiver, partialMatch)
+            : null;
     }
 
-    internal bool AcceptsMethod(MethodSymbol method, TypeSymbol? receiver, bool partialMatch)
+    internal ExtensionReceiverConstruction? MatchMethod(MethodSymbol method, TypeSymbol? receiver, bool partialMatch)
     {
         if (partialMatch || receiver is null || receiver.TypeKind == TypeKind.Error)
-            return true;
+            return new(services, receiver, null, null, null);
 
-        return MethodParameterQueries.TryGetType(method, 0, out var parameter) &&
-            Accepts(method, parameter, receiver);
+        return MethodParameterQueries.TryGetType(method, 0, out var parameter)
+            ? Match(method, parameter, receiver, isStatic: false)
+            : null;
     }
 
-    internal bool AcceptsStatic(Symbol member, TypeSymbol? receiver, bool partialMatch)
+    internal ExtensionReceiverConstruction? MatchStatic(Symbol member, TypeSymbol? receiver, bool partialMatch)
     {
         var parameter = member.GetExtensionReceiverType();
         if (parameter is null)
-            return false;
+            return null;
 
-        return partialMatch || receiver is null || receiver.TypeKind == TypeKind.Error ||
-            Accepts(member, parameter, receiver);
+        return partialMatch || receiver is null || receiver.TypeKind == TypeKind.Error
+            ? new(services, receiver, parameter, null, null)
+            : Match(member, parameter, receiver, isStatic: true);
     }
 
-    private bool Accepts(Symbol member, TypeSymbol parameter, TypeSymbol receiver)
+    private ExtensionReceiverConstruction? Match(Symbol member, TypeSymbol parameter, TypeSymbol receiver, bool isStatic)
     {
+        var staticParameter = isStatic ? parameter : null;
         if (parameter.TypeKind == TypeKind.Error)
-            return true;
+            return new(services, receiver, staticParameter, null, null);
 
         if (!ContainsTypeParameters(parameter, null))
         {
-            if (SymbolEqualityComparer.Default.Equals(parameter, receiver))
-                return true;
-
-            var conversion = services.ClassifyConversion(receiver, parameter, includeUserDefined: false);
-            return conversion.Exists && conversion.IsImplicit;
+            if (!SymbolEqualityComparer.Default.Equals(parameter, receiver))
+            {
+                var conversion = services.ClassifyConversion(receiver, parameter, includeUserDefined: false);
+                if (!conversion.Exists || !conversion.IsImplicit)
+                    return null;
+            }
+            return new(services, receiver, staticParameter, member as MethodSymbol, null);
         }
 
         var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
         if (!new ExtensionReceiverInference(services, includeUserDefined: true).TryUnify(parameter, receiver, substitutions))
-            return false;
+            return null;
 
-        return member switch
+        var method = member switch
         {
-            MethodSymbol method => SatisfiesConstraints(method, substitutions),
-            PropertySymbol property => SatisfiesConstraints(property.GetMethod ?? property.SetMethod, substitutions),
-            _ => false
+            MethodSymbol candidate => candidate,
+            PropertySymbol property => property.GetMethod ?? property.SetMethod,
+            _ => null
         };
+        return SatisfiesConstraints(method, substitutions)
+            ? new(services, receiver, staticParameter, method, substitutions)
+            : null;
     }
 
     internal bool SatisfiesConstraints(MethodSymbol? method, Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)

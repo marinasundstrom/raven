@@ -11,59 +11,75 @@ internal interface ExtensionConstraintServices : TypeInferenceServices, MethodCo
 }
 
 internal readonly struct ExtensionReceiverApplicability(services: ExtensionConstraintServices) {
-    internal func AcceptsProperty(property: PropertySymbol, receiver: TypeSymbol?, partialMatch: bool) -> bool {
+    internal func MatchProperty(property: PropertySymbol, receiver: TypeSymbol?, partialMatch: bool) -> ExtensionReceiverConstruction? {
         let accessor: MethodSymbol = property.GetMethod ?? property.SetMethod else {
-            return false
+            return null
         }
-        return SymbolExtensions.GetExtensionMemberKind(accessor) == ExtensionMemberKind.Instance &&
-            AcceptsMethod(accessor, receiver, partialMatch)
+        return if SymbolExtensions.GetExtensionMemberKind(accessor) == ExtensionMemberKind.Instance {
+            MatchMethod(accessor, receiver, partialMatch)
+        } else {
+            null
+        }
     }
 
-    internal func AcceptsMethod(method: MethodSymbol, receiver: TypeSymbol?, partialMatch: bool) -> bool {
+    internal func MatchMethod(method: MethodSymbol, receiver: TypeSymbol?, partialMatch: bool) -> ExtensionReceiverConstruction? {
         let actual: TypeSymbol = receiver else {
-            return true
+            return ExtensionReceiverConstruction(services, receiver, null, null, null)
         }
         if partialMatch || actual.TypeKind == TypeKind.Error {
-            return true
+            return ExtensionReceiverConstruction(services, receiver, null, null, null)
         }
 
-        return MethodParameterQueries.TryGetType(method, 0, out let parameter) &&
-            parameter is TypeSymbol expected && Accepts(method, expected, actual)
+        if MethodParameterQueries.TryGetType(method, 0, out let parameter) && parameter is TypeSymbol expected {
+            return Match(method, expected, actual, false)
+        }
+        return null
     }
 
-    internal func AcceptsStatic(member: Symbol, receiver: TypeSymbol?, partialMatch: bool) -> bool {
+    internal func MatchStatic(member: Symbol, receiver: TypeSymbol?, partialMatch: bool) -> ExtensionReceiverConstruction? {
         let parameter: TypeSymbol = member.GetExtensionReceiverType() else {
-            return false
+            return null
         }
         let actual: TypeSymbol = receiver else {
-            return true
+            return ExtensionReceiverConstruction(services, receiver, parameter, null, null)
         }
-        return partialMatch || actual.TypeKind == TypeKind.Error || Accepts(member, parameter, actual)
+        return if partialMatch || actual.TypeKind == TypeKind.Error {
+            ExtensionReceiverConstruction(services, receiver, parameter, null, null)
+        } else {
+            Match(member, parameter, actual, true)
+        }
     }
 
-    private func Accepts(member: Symbol, parameter: TypeSymbol, receiver: TypeSymbol) -> bool {
+    private func Match(member: Symbol, parameter: TypeSymbol, receiver: TypeSymbol, isStatic: bool) -> ExtensionReceiverConstruction? {
+        let staticParameter: TypeSymbol? = if isStatic then parameter else null
         if parameter.TypeKind == TypeKind.Error {
-            return true
+            return ExtensionReceiverConstruction(services, receiver, staticParameter, null, null)
         }
 
         if !ContainsTypeParameters(parameter, null) {
-            if SymbolEqualityComparer.Default.Equals(parameter, receiver) {
-                return true
+            if !SymbolEqualityComparer.Default.Equals(parameter, receiver) {
+                let conversion = services.ClassifyConversion(receiver, parameter, false)
+                if !conversion.Exists || !conversion.IsImplicit {
+                    return null
+                }
             }
-
-            let conversion = services.ClassifyConversion(receiver, parameter, false)
-            return conversion.Exists && conversion.IsImplicit
+            return ExtensionReceiverConstruction(services, receiver, staticParameter, member as MethodSymbol, null)
         }
 
         let substitutions = Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default)
         if !ExtensionReceiverInference(services, true).TryUnify(parameter, receiver, substitutions) {
-            return false
+            return null
         }
 
-        return match member {
-            MethodSymbol method => SatisfiesConstraints(method, substitutions)
-            PropertySymbol property => SatisfiesConstraints(property.GetMethod ?? property.SetMethod, substitutions)
-            _ => false
+        let method: MethodSymbol? = match member {
+            MethodSymbol candidate => candidate
+            PropertySymbol property => property.GetMethod ?? property.SetMethod
+            _ => null
+        }
+        return if SatisfiesConstraints(method, substitutions) {
+            ExtensionReceiverConstruction(services, receiver, staticParameter, method, substitutions)
+        } else {
+            null
         }
     }
 

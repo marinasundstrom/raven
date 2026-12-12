@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Extension member lookup reuses checked receiver substitutions for the matching method definition and avoids generic inference for non-generic members of non-generic types.
+
 - 2026-12-12: Instance extension properties now use provider parameter facts like methods. Parameter queries report missing signatures as unavailable and preserve zero-parameter signatures.
 
 - 2026-12-12: Extension receiver inference now discards substitutions from rejected candidates, checks array rank and safely handles missing collection type arguments.

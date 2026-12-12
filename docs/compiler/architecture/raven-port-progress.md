@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Generic extension construction (2026-12-12)
+
+ExtensionReceiverConstruction replaces the separate instance and static construction paths in the binder. The match retains receiver facts across the accessibility check. Construction still infers independently for partial matches, projected definitions and sibling accessors. Generic method arguments take precedence over container arguments. A missing argument or missing member leaves the input symbol intact. The next step is to port the scope iterators that combine discovery, matching, accessibility and construction.
+
+All 5,068 C# parity cases and 119 isolated Raven cases passed on .NET 11, including 14 new shared cases. ILVerify accepted the isolated assembly. All 193 focused tests and 146 extension suite cases passed. The 126 adjacent cases include .NET and neoCLR compiler checks. The integration run at `94c018234` predates this slice. Native neoCLR execution remains untested here.
+
 ## Extension receiver applicability (2026-12-12)
 
 ExtensionReceiverApplicability shares receiver matching and inferred constraint checks across instance and static methods and properties. The C# binder supplies source resolution, substitution, conversion and target conformance through ExtensionConstraintServices. Simple receivers avoid allocating a cycle guard. Required-count queries read the parameter list once. The next step is to share method and property construction and skip inference when neither the method nor its container is generic.

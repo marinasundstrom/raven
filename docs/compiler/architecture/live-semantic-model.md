@@ -439,6 +439,14 @@ uninferred parameters for invocation binding. The binder provides constraint
 resolution and substitution through ExtensionConstraintServices. RuntimeSelfTypes
 retains responsibility for target-specific conformance.
 
+A successful match returns an ExtensionReceiverConstruction value. The binder
+checks accessibility before constructing the method or property. The match
+retains the static receiver type and the substitutions for one method. Only
+that exact definition reuses the checked bindings. Partial matches, projected
+definitions and sibling accessors infer independently. If the receiver cannot
+supply every argument, the open member remains available to invocation binding.
+Generic container lookup selects a method by its original definition.
+
 ExtensionReceiverInference matches a named receiver directly, then tries its
 interfaces and base classes in order. A failed candidate leaves the caller's
 substitutions unchanged, including bindings widened by implicit conversions.

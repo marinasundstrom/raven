@@ -23,7 +23,7 @@ public sealed class ExtensionReceiverApplicabilityTests
         Set(property, "get_GetMethod", getter ? accessor : null);
         Set(property, "get_SetMethod", getter ? null : accessor);
         var services = new Services();
-        Assert.True(new ExtensionReceiverApplicability(services).AcceptsProperty(property, receiver, false));
+        Assert.True(new ExtensionReceiverApplicability(services).MatchProperty(property, receiver, false).HasValue);
         Assert.Empty(services.Conversions);
     }
 
@@ -35,7 +35,7 @@ public sealed class ExtensionReceiverApplicabilityTests
         Set(accessor, "get_Parameters", default(ImmutableArray<ParameterSymbol>));
         var property = Make<PropertySymbol>(SymbolKind.Property, "Value");
         Set(property, "get_GetMethod", accessor);
-        Assert.False(new ExtensionReceiverApplicability(new Services()).AcceptsProperty(property, Reference(), false));
+        Assert.False(new ExtensionReceiverApplicability(new Services()).MatchProperty(property, Reference(), false).HasValue);
     }
 
     [Fact]
@@ -43,7 +43,7 @@ public sealed class ExtensionReceiverApplicabilityTests
     {
         var receiver = Named("Lib", "Recursive");
         Set(receiver, "get_TypeArguments", ImmutableArray.Create<TypeSymbol>(receiver));
-        Assert.True(new ExtensionReceiverApplicability(new Services()).AcceptsMethod(Method(receiver), receiver, false));
+        Assert.True(new ExtensionReceiverApplicability(new Services()).MatchMethod(Method(receiver), receiver, false).HasValue);
     }
 
     [Fact]
@@ -51,9 +51,9 @@ public sealed class ExtensionReceiverApplicabilityTests
     {
         var method = Make<MethodSymbol>(SymbolKind.Method, "Method");
         var eligibility = new ExtensionReceiverApplicability(new Services());
-        Assert.True(eligibility.AcceptsMethod(method, null, false));
-        Assert.True(eligibility.AcceptsMethod(method, Named("Lib", "Receiver"), true));
-        Assert.True(eligibility.AcceptsMethod(method, Make<TypeSymbol>(SymbolKind.Type, "Error", TypeKind.Error), false));
+        Assert.True(eligibility.MatchMethod(method, null, false).HasValue);
+        Assert.True(eligibility.MatchMethod(method, Named("Lib", "Receiver"), true).HasValue);
+        Assert.True(eligibility.MatchMethod(method, Make<TypeSymbol>(SymbolKind.Type, "Error", TypeKind.Error), false).HasValue);
     }
 
     [Fact]
@@ -63,12 +63,12 @@ public sealed class ExtensionReceiverApplicabilityTests
         Set(method, "get_MethodKind", MethodKind.Ordinary);
         Set(method, "get_IsExtensionMethod", false);
         var eligibility = new ExtensionReceiverApplicability(new Services());
-        Assert.False(eligibility.AcceptsStatic(method, null, true));
+        Assert.False(eligibility.MatchStatic(method, null, true).HasValue);
         var container = Make<Container>(SymbolKind.Type, "Extensions", TypeKind.Class);
         var receiver = Named("Lib", "Receiver");
         Set(container, "get_ExtensionReceiverType", receiver);
         Set(method, "get_ContainingType", container);
-        Assert.True(eligibility.AcceptsStatic(method, receiver, false));
+        Assert.True(eligibility.MatchStatic(method, receiver, false).HasValue);
     }
 
     internal interface Container : NamedTypeSymbol, IExtensionTypeInfo { }
@@ -81,7 +81,7 @@ public sealed class ExtensionReceiverApplicabilityTests
         var parameter = Named("Lib", "Parameter");
         var receiver = Named("Lib", "Receiver");
         var services = new Services { ConversionResult = new Conversion(isImplicit: implicitConversion) };
-        Assert.Equal(implicitConversion, new ExtensionReceiverApplicability(services).AcceptsMethod(Method(parameter), receiver, false));
+        Assert.Equal(implicitConversion, new ExtensionReceiverApplicability(services).MatchMethod(Method(parameter), receiver, false).HasValue);
         var conversion = Assert.Single(services.Conversions);
         Assert.Same(receiver, conversion.Source);
         Assert.Same(parameter, conversion.Destination);
@@ -100,7 +100,7 @@ public sealed class ExtensionReceiverApplicabilityTests
         var method = Method(parameter);
         Set(method, "get_TypeParameters", ImmutableArray.Create(parameter));
         var services = new Services();
-        Assert.Equal(expected, new ExtensionReceiverApplicability(services).AcceptsMethod(method, Reference(), false));
+        Assert.Equal(expected, new ExtensionReceiverApplicability(services).MatchMethod(method, Reference(), false).HasValue);
         Assert.Same(parameter, Assert.Single(services.Resolved));
     }
 
@@ -120,7 +120,7 @@ public sealed class ExtensionReceiverApplicabilityTests
         var argument = Named("Lib", "ByRef");
         Set(argument, "get_IsRefLikeType", true);
         var services = new Services();
-        Assert.Equal(allowed, new ExtensionReceiverApplicability(services).AcceptsMethod(method, argument, false));
+        Assert.Equal(allowed, new ExtensionReceiverApplicability(services).MatchMethod(method, argument, false).HasValue);
         Assert.Equal(allowed ? new[] { parameter, other } : new[] { parameter }, services.Resolved);
     }
 
@@ -138,13 +138,13 @@ public sealed class ExtensionReceiverApplicabilityTests
         Set(method, "get_TypeParameters", ImmutableArray.Create(parameter));
         var services = new Services { Satisfies = satisfies };
         var argument = Reference();
-        Assert.Equal(satisfies, new ExtensionReceiverApplicability(services).AcceptsMethod(method, argument, false));
+        Assert.Equal(satisfies, new ExtensionReceiverApplicability(services).MatchMethod(method, argument, false).HasValue);
         var checkedBound = Assert.Single(services.Bounds);
         Assert.Same(argument, checkedBound.Argument);
         Assert.Same(constraint, checkedBound.Constraint);
     }
 
-    private static Provider Method(TypeSymbol type)
+    internal static Provider Method(TypeSymbol type)
     {
         var method = Make<Provider>(SymbolKind.Method, "Method");
         Set(method, "get_IsExtensionMethod", true);
@@ -158,7 +158,7 @@ public sealed class ExtensionReceiverApplicabilityTests
         return method;
     }
 
-    private static NamedTypeSymbol Reference()
+    internal static NamedTypeSymbol Reference()
     {
         var type = Named("Lib", "Reference");
         Set(type, "get_IsRefLikeType", false);
@@ -168,7 +168,7 @@ public sealed class ExtensionReceiverApplicabilityTests
         return type;
     }
 
-    private sealed class Services : ExtensionConstraintServices
+    internal sealed class Services : ExtensionConstraintServices
     {
         public Conversion ConversionResult { get; init; }
         public bool Satisfies { get; init; }
