@@ -106,6 +106,13 @@ still checks the supplied tree's bounds. For a split authored document, it
 prefers the projection for the requested position, matching path and text
 before falling back to exact text alone.
 
+Effective namespace member enumeration resolves one model per enumeration.
+It expands direct macro members, declaration macros and freestanding expression
+statements at their original position. An explicit empty list removes the
+invocation. A missing result or a non-member node preserves the original
+syntax. Cancellation is checked before model lookup, at each authored child
+and between members of the same expansion.
+
 When a reused source symbol needs declaration attributes, the registered
 tree takes precedence. If its tree is stale, lookup requires a nonblank path
 (case-insensitive), the same span and the same syntax kind in exactly one

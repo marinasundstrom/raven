@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Namespace member expansion (2026-12-12)
+
+The C# and Raven iterators share the same expansion rules for direct members, declaration macros and top-level expression statements. The semantic model supplies the typed expansion results. Enumeration preserves source order and distinguishes an explicit empty member list from an unavailable expansion.
+
+On .NET 11, 4,968 C# parity tests and 270 isolated Raven tests passed, including 11 new shared cases. ILVerify accepted the Raven assembly. All 154 focused tests passed, including cancellation during an actual two-member expansion. The integration build at `94c018234` predates this slice. Native neoCLR execution remains untested.
+
 ## Source declaration lookup (2026-12-12)
 
 Both compilers resolve stale declarations by path, span and syntax kind. A registered tree still takes priority. The host supplies model lookup and attribute binding. Failed lookups return null for both outputs. The shared policy keeps attribute deferral limited to neoCLR source-core compilations.

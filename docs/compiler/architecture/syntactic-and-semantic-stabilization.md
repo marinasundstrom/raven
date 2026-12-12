@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Cancellation during namespace expansion (2026-12-12)
+
+A macro can produce many namespace members from one invocation. The previous
+enumerator only checked cancellation when advancing to another authored child.
+The C# and Raven iterators now check the supplied token before resolving the
+model and before each generated member. The shared tests cover cancellation
+on an empty document and after the first generated member. A host test runs
+the same interruption through an actual macro.
+
 ## Stale source declaration references (2026-12-12)
 
 The previous fallback selected the first document with a matching path before

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Threading;
 
 using Raven.CodeAnalysis.Macros;
 using Raven.CodeAnalysis.Semantics.Tests;
@@ -233,6 +234,20 @@ public sealed class MacroExpandedDocumentTests : CompilationTestBase
         Assert.Contains("expression syntax where member syntax is required", diagnostic.GetMessage());
         Assert.Contains("GenerateExpression!", expandedText, StringComparison.Ordinal);
         Assert.Contains("Existing", expandedText, StringComparison.Ordinal);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void EffectiveNamespaceMembers_CancellationStopsWithinOneMacroExpansion()
+    {
+        var (compilation, tree) = CreateCompilation("GenerateNamespaceMembers! { Id, Name }");
+        compilation = compilation.AddMacroReferences(new MacroReference(new GenerateNamespaceMembersMacro()));
+        using var cancellation = new CancellationTokenSource();
+        using var members = compilation.GetEffectiveNamespaceMembers(tree.GetRoot(), cancellation.Token).GetEnumerator();
+
+        Assert.True(members.MoveNext());
+        Assert.Equal("GeneratedFirst", Assert.IsType<ClassDeclarationSyntax>(members.Current).Identifier.ValueText);
+        cancellation.Cancel();
+        Assert.Equal(cancellation.Token, Assert.Throws<OperationCanceledException>(() => members.MoveNext()).CancellationToken);
     }
 
     [Fact]
