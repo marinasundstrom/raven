@@ -1,5 +1,19 @@
 # Runtime Contracts
 
+## Copy expression lowering (2026-12-12)
+
+The binder selects the copy strategy. Both lowerers evaluate the receiver
+once and use the existing construction services for temporary locals and
+conversions. An `Update` or `With` call evaluates replacements in source
+order, then fills parameters in signature order from stored values and
+unchanged members. Member-specific calls chain the preceding result.
+
+A mutable temporary holds the independent shallow copy of a value receiver.
+For reference copies, writes target the object returned by the selected
+clone method or copy constructor. Record clones retain the conversion to
+the receiver type. An unresolved convention call carries its binding error
+through lowering without invoking a method.
+
 ## Object creation and initializer order (2026-12-12)
 
 Shared lowering evaluates the receiver and arguments before construction.

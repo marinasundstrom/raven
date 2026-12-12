@@ -1,5 +1,13 @@
 # Syntactic and semantic stabilization
 
+## Lowering incomplete copy expressions (2026-12-12)
+
+Binding can retain a `BoundWithExpression` without a selected method when
+the call is ambiguous or unsupported. The old lowerer threw while looking
+for that method. Both implementations now preserve the binding reason in
+an error expression and skip the invalid call. The shared regression is
+`WithExpressionLoweringContractTests.FailedMethodSelectionPreservesTheBindingError`.
+
 ## Copy conventions for single-member updates (2026-12-12)
 
 The shared binder used to probe `WithX` first for a single assignment. It

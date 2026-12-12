@@ -315,14 +315,4 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
         ApplyConversionIfNeeded(value, type, GetCompilation());
 
     TypeSymbol ObjectCreationLoweringServices.UnitType => GetCompilation().UnitTypeSymbol;
-
-    private static TypeSymbol GetMemberType(Symbol member, Compilation compilation)
-    {
-        return member switch
-        {
-            PropertySymbol p => p.Type,
-            FieldSymbol f => f.Type,
-            _ => compilation.ErrorTypeSymbol
-        };
-    }
 }

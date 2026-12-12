@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Copy expression lowering (2026-12-12)
+
+Both sources implement `WithExpressionLowering` with the construction
+services already used by object initializers. The convention path stores
+values in source order before mapping them to signature order. Member
+calls chain results. Value copies reuse the receiver temporary, while
+reference copies update a distinct clone. Missing convention methods
+produce error expressions carrying the binding reason.
+
+On .NET 11 all 5,292 C# parity cases passed. The nine new shared cases
+passed against the isolated Raven component with IL verification. The
+Raven probe included object creation to exercise the shared service
+contract. All 68 focused tests passed, including .NET record-copy interop
+and neoCLR binding with probe metadata. Native neoCLR execution and
+whole-library bootstrap remain unverified for this revision.
+
 ## Binding copy conventions (2026-12-12)
 
 The shared binder selects update strategies before lowering. Five of six .NET
