@@ -1,200 +1,175 @@
-using System;
-
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
+internal interface MethodBodyFactoryServices : RecordHashServices, RecordEqualityServices, RecordDisplayServices, UnionDisplayServices
+{
+    string RecordCloneMethodName { get; }
+}
+
 internal static partial class SynthesizedMethodBodyFactory
 {
-    public static bool TryCreate(Compilation compilation, MethodSymbol method, out BoundBlockStatement body)
+    internal static BoundBlockStatement? CreateBody(MethodBodyFactoryServices services, MethodSymbol method)
     {
-        if (method.Name == SynthesizedUnionMethodNames.FormatValueHelper &&
+        var name = method.Name;
+        var kind = method.MethodKind;
+        if (name == SynthesizedUnionMethodNames.FormatValueHelper &&
             method.IsStatic &&
             method.Parameters.Length == 1 &&
             method.Parameters[0].Type.SpecialType == SpecialType.System_Object &&
             method.ReturnType.SpecialType == SpecialType.System_String)
         {
-            body = CreateReflectionFreeUnionFormatValueHelperBody(compilation, method);
-            return true;
+            return CreateReflectionFreeUnionFormatValueHelperBody(services, method);
         }
 
-        if (method.MethodKind is MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly &&
+        if (kind is MethodKind.PropertyGet or MethodKind.PropertySet or MethodKind.InitOnly &&
             method.ContainingSymbol is SourcePropertySymbol { IsAutoProperty: true, BackingField: SourceFieldSymbol } autoProperty)
         {
-            body = CreateAutoPropertyAccessorBody(compilation, method, autoProperty);
-            return true;
+            return CreateAutoPropertyAccessorBody(services, method, autoProperty);
         }
 
-        if (method.Name == "TryGetValue" &&
+        if (name == "TryGetValue" &&
             method.Parameters.Length == 1 &&
             method.Parameters[0].RefKind == RefKind.Out &&
             method.ReturnType.SpecialType == SpecialType.System_Boolean &&
             method.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
             TryGetSourceDiscriminatedUnionDefinition(method.ContainingType) is { } tryGetUnion)
         {
-            body = CreateUnionTryGetValueBody(compilation, method, tryGetUnion, method.Parameters[0]);
-            return true;
+            return CreateUnionTryGetValueBody(services, method, tryGetUnion, method.Parameters[0]);
         }
 
-        if (method.MethodKind == MethodKind.Constructor &&
+        if (kind == MethodKind.Constructor &&
             method.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
             TryGetSourceDiscriminatedUnionDefinition(method.ContainingType) is { } constructorUnion)
         {
-            body = CreateUnionCarrierConstructorBody(compilation, method, constructorUnion);
-            return true;
+            return CreateUnionCarrierConstructorBody(services, method, constructorUnion);
         }
 
-        if (method.Name == compilation.RuntimeRecordCloneMethodName &&
+        if (name == services.RecordCloneMethodName &&
             method.Parameters.IsEmpty &&
-            TryGetSourceNamedTypeDefinition(method.ContainingType) is { IsRecord: true } &&
-            !method.ContainingType!.IsValueType)
+            method.ContainingType is { IsValueType: false } owner &&
+            TryGetSourceNamedTypeDefinition(owner) is { IsRecord: true })
         {
-            body = CreateRecordCloneBody(method.ContainingType);
-            return true;
+            return CreateRecordCloneBody(owner);
         }
 
-        if (method.MethodKind == MethodKind.Constructor &&
+        if (kind == MethodKind.Constructor &&
             method.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
             TryGetSourceNamedTypeDefinition(method.ContainingType) is { IsRecord: true } recordNominalType &&
             method.Parameters.Length == 1 &&
             SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, method.ContainingType))
         {
-            body = CreateRecordCopyConstructorBody(compilation, method, recordNominalType);
-            return true;
+            return CreateRecordCopyConstructorBody(services, method, recordNominalType);
         }
 
-        if (method.MethodKind == MethodKind.Constructor &&
+        if (kind == MethodKind.Constructor &&
             TryGetUnionCaseType(method.ContainingType) is not null)
         {
-            body = CreateUnionCaseConstructorBody(compilation, method);
-            return true;
+            return CreateUnionCaseConstructorBody(services, method);
         }
 
-        if (method.MethodKind == MethodKind.PropertyGet &&
+        if (kind == MethodKind.PropertyGet &&
             method.ContainingSymbol is SourcePropertySymbol { Name: "Value" } &&
             method.ContainingType is SourceUnionSymbol unionValueType)
         {
-            body = CreateUnionValuePropertyGetterBody(compilation, method, unionValueType);
-            return true;
+            return CreateUnionValuePropertyGetterBody(services, method, unionValueType);
         }
 
-        if (method.MethodKind == MethodKind.PropertyGet &&
+        if (kind == MethodKind.PropertyGet &&
             method.ContainingSymbol is SourcePropertySymbol { Name: "HasValue" } &&
             method.ContainingType is SourceUnionSymbol unionHasValueType)
         {
-            body = CreateUnionHasValuePropertyGetterBody(compilation, method, unionHasValueType);
-            return true;
+            return CreateUnionHasValuePropertyGetterBody(services, method, unionHasValueType);
         }
 
-        if (method.MethodKind == MethodKind.PropertyGet &&
+        if (kind == MethodKind.PropertyGet &&
             TryGetSynthesizableUnionCaseProperty(method) is { } unionCaseProperty)
         {
-            body = CreateUnionCasePropertyGetterBody(method, unionCaseProperty);
-            return true;
+            return CreateUnionCasePropertyGetterBody(method, unionCaseProperty);
         }
 
-        if (method.Name == "Deconstruct" &&
-            method.MethodKind == MethodKind.Ordinary &&
+        if (name == "Deconstruct" && kind == MethodKind.Ordinary &&
             method.ReturnType.SpecialType == SpecialType.System_Unit &&
-            method.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
-            TryGetUnionCaseType(method.ContainingType) is { } deconstructCase)
+            method.DeclaringSyntaxReferences.IsDefaultOrEmpty)
         {
-            body = CreateUnionCaseDeconstructBody(compilation, method, deconstructCase);
-            return true;
-        }
+            if (TryGetUnionCaseType(method.ContainingType) is { } deconstructCase)
+                return CreateUnionCaseDeconstructBody(services, method, deconstructCase);
 
-        if (method.Name == "Deconstruct" &&
-            method.MethodKind == MethodKind.Ordinary &&
-            method.ReturnType.SpecialType == SpecialType.System_Unit &&
-            method.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
-            TryGetSourceNamedTypeDefinition(method.ContainingType) is { } nominalType)
-        {
-            var deconstructProperties = GetNominalDeconstructProperties(nominalType);
-            if (!deconstructProperties.IsDefaultOrEmpty || nominalType.IsRecord && method.Parameters.IsEmpty)
+            if (TryGetSourceNamedTypeDefinition(method.ContainingType) is { } nominalType)
             {
-                body = CreateNominalDeconstructBody(compilation, method, deconstructProperties);
-                return true;
+                var properties = GetNominalDeconstructProperties(nominalType);
+                if (!properties.IsDefaultOrEmpty || nominalType.IsRecord && method.Parameters.IsEmpty)
+                    return CreateNominalDeconstructBody(services, method, properties);
             }
         }
 
-        if (method.Name == "PrintMembers" && method.Parameters.Length == 1 &&
+        if (name == "PrintMembers" && method.Parameters.Length == 1 &&
             method.ReturnType.SpecialType == SpecialType.System_Boolean &&
             !HasMethodDeclarationSyntax(method) &&
             method.ContainingType is SourceNamedTypeSymbol { IsRecord: true } printRecord)
         {
-            body = CreateRecordPrintMembersBody(compilation, method, printRecord);
-            return true;
+            return CreateRecordPrintMembersBody(services, method, printRecord);
         }
 
-        if (method.Name == nameof(object.ToString) &&
+        if (name == nameof(object.ToString) &&
             method.Parameters.Length == 0 &&
             method.ReturnType.SpecialType == SpecialType.System_String &&
             !HasMethodDeclarationSyntax(method))
         {
-            switch (method.ContainingType)
+            return method.ContainingType switch
             {
-                case SourceNamedTypeSymbol { IsRecord: true } recordType:
-                    body = CreateRecordToStringBody(compilation, method, recordType);
-                    return true;
-
-                case SourceUnionSymbol unionSymbol:
-                    body = CreateUnionToStringBody(compilation, method, unionSymbol);
-                    return true;
-
-                case SourceUnionCaseTypeSymbol caseSymbol:
-                    body = CreateUnionCaseToStringBody(compilation, method, caseSymbol);
-                    return true;
-            }
+                SourceNamedTypeSymbol { IsRecord: true } recordType => CreateRecordToStringBody(services, method, recordType),
+                SourceUnionSymbol unionSymbol => CreateUnionToStringBody(services, method, unionSymbol),
+                SourceUnionCaseTypeSymbol caseSymbol => CreateUnionCaseToStringBody(services, method, caseSymbol),
+                _ => null
+            };
         }
 
-        if (method.Name == nameof(object.GetHashCode) &&
+        if (name == nameof(object.GetHashCode) &&
             method.Parameters.Length == 0 &&
             method.ReturnType.SpecialType == SpecialType.System_Int32 &&
             method.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
             TryGetSourceNamedTypeDefinition(method.ContainingType) is { IsRecord: true } hashRecordType)
         {
-            body = CreateRecordGetHashCodeBody(compilation, method, hashRecordType);
-            return true;
+            return CreateRecordGetHashCodeBody(services, method, hashRecordType);
         }
 
-        if (method.Name == "get_EqualityContract" && method.MethodKind == MethodKind.PropertyGet &&
+        if (name == "get_EqualityContract" && kind == MethodKind.PropertyGet &&
             method.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
-            TryGetSourceNamedTypeDefinition(method.ContainingType) is { IsRecord: true, IsValueType: false })
+            method.ContainingType is { } contractOwner &&
+            TryGetSourceNamedTypeDefinition(contractOwner) is { IsRecord: true, IsValueType: false })
         {
-            body = new BoundBlockStatement([new BoundReturnStatement(
-                new BoundTypeOfExpression(method.ContainingType!, compilation.GetSpecialType(SpecialType.System_Type)))]);
-            return true;
+            return new BoundBlockStatement([new BoundReturnStatement(
+                new BoundTypeOfExpression(contractOwner, services.GetSpecialType(SpecialType.System_Type)))]);
         }
 
-        if (method.Name == nameof(object.Equals) &&
+        if (name == nameof(object.Equals) &&
             method.Parameters.Length == 1 &&
             method.ReturnType.SpecialType == SpecialType.System_Boolean &&
             method.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
             TryGetSourceNamedTypeDefinition(method.ContainingType) is { IsRecord: true } equalsRecordType)
         {
-            if (method.Parameters[0].Type.GetNonNullableType().SpecialType == SpecialType.System_Object)
+            var parameterType = method.Parameters[0].Type.GetNonNullableType();
+            if (parameterType.SpecialType == SpecialType.System_Object)
             {
-                body = CreateRecordObjectEqualsBody(compilation, method, equalsRecordType);
-                return true;
+                return CreateRecordObjectEqualsBody(services, method, equalsRecordType);
             }
 
-            if (SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type.GetNonNullableType(), method.ContainingType))
+            if (SymbolEqualityComparer.Default.Equals(parameterType, method.ContainingType))
             {
-                body = CreateRecordTypedEqualsBody(compilation, method, equalsRecordType);
-                return true;
+                return CreateRecordTypedEqualsBody(services, method, equalsRecordType);
             }
 
-            if (method.IsOverride && SymbolEqualityComparer.Default.Equals(
-                method.Parameters[0].Type.GetNonNullableType(), method.ContainingType?.BaseType))
+            if (method.IsOverride && method.ContainingType is { } equalsOwner &&
+                SymbolEqualityComparer.Default.Equals(parameterType, equalsOwner.BaseType))
             {
-                body = new BoundBlockStatement([new BoundReturnStatement(CreateRecordVirtualEqualsInvocation(compilation,
-                    new BoundSelfExpression(method.ContainingType!), new BoundParameterAccess(method.Parameters[0])))]);
-                return true;
+                return new BoundBlockStatement([new BoundReturnStatement(CreateRecordVirtualEqualsInvocation(services,
+                    new BoundSelfExpression(equalsOwner), new BoundParameterAccess(method.Parameters[0])))]);
             }
         }
 
-        if (method.MethodKind == MethodKind.UserDefinedOperator &&
+        if (kind == MethodKind.UserDefinedOperator &&
             method.Parameters.Length == 2 &&
             method.ReturnType.SpecialType == SpecialType.System_Boolean &&
             method.DeclaringSyntaxReferences.IsDefaultOrEmpty &&
@@ -202,21 +177,15 @@ internal static partial class SynthesizedMethodBodyFactory
             SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type.GetNonNullableType(), method.ContainingType) &&
             SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type.GetNonNullableType(), method.ContainingType))
         {
-            if (string.Equals(method.Name, "op_Equality", StringComparison.Ordinal))
+            return name switch
             {
-                body = CreateRecordEqualityOperatorBody(compilation, method, operatorRecordType);
-                return true;
-            }
-
-            if (string.Equals(method.Name, "op_Inequality", StringComparison.Ordinal))
-            {
-                body = CreateRecordInequalityOperatorBody(compilation, method);
-                return true;
-            }
+                "op_Equality" => CreateRecordEqualityOperatorBody(services, method, operatorRecordType),
+                "op_Inequality" => CreateRecordInequalityOperatorBody(services, method),
+                _ => null
+            };
         }
 
-        body = null!;
-        return false;
+        return null;
     }
 
     private static bool HasMethodDeclarationSyntax(MethodSymbol method)

@@ -3,8 +3,10 @@ using System.Linq;
 
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : SynthesizedMethodBodyServices, RecordHashServices, RecordEqualityServices, RecordDisplayServices, UnionDisplayServices
+public partial class Compilation : SynthesizedMethodBodyServices, MethodBodyFactoryServices
 {
+    string MethodBodyFactoryServices.RecordCloneMethodName => RuntimeRecordCloneMethodName;
+
     NamedTypeSymbol UnionDisplayServices.StringMemberProvider => GetPrimitiveMemberProvider(SpecialType.System_String);
 
     MethodSymbol UnionDisplayServices.ResolveStringConcat(BoundExpression left, BoundExpression right)
@@ -29,7 +31,7 @@ public partial class Compilation : SynthesizedMethodBodyServices, RecordHashServ
             .FirstOrDefault(static candidate => candidate.IsStatic && !candidate.IsGenericMethod && candidate.Parameters.IsEmpty);
 
     BoundBlockStatement? SynthesizedMethodBodyServices.CreateBody(MethodSymbol method)
-        => SynthesizedMethodBodyFactory.TryCreate(this, method, out var body) ? body : null;
+        => SynthesizedMethodBodyFactory.CreateBody(this, method);
 
     BoundBlockStatement SynthesizedMethodBodyServices.LowerBody(MethodSymbol method, BoundBlockStatement original)
         => Lowerer.LowerBlock(method, original);

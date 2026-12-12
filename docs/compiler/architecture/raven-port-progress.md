@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Synthesized method body dispatch (2026-12-12)
+
+Both source trees now use a nullable body result for methods that have no synthesized implementation. MethodBodyFactoryServices combines the narrow body-builder services and the target-defined clone method name. The C# Compilation adapter supplies the runtime contract and lowering services. Wiring the full Raven compiler host remains separate work.
+
+Eight shared tests cover a custom clone name and struct exclusion, parameterless deconstruction, explicit versus synthesized case display and the distinction between backing storage and synthesized accessors. On .NET 11, 4,901 C# parity tests, 185 focused tests and 203 isolated Raven tests passed. ILVerify accepted the isolated assembly. Native neoCLR execution was not tested.
+
 ## Full Raven library integration at `a2281bcff` (2026-12-12)
 
 The isolated .NET 11 build finished in 2h45m08s with 3,227 warnings and zero
