@@ -430,6 +430,16 @@ takes one snapshot per visited type, without forcing declarations. It filters
 the members by name while visiting nested types independently, and skips
 child namespaces. Receiver applicability remains a binder decision.
 
+ExtensionScopeDiscovery walks directly imported types and namespace roots.
+It checks direct members before nested declarations and never opens a child
+namespace. The requested name filters members only. An ordinary enclosing
+type can still contain a static extension container. Metadata providers with
+`INestedTypeDiscovery` can supply nested declarations independently of filtered
+member queries. Other types provide a single unfiltered snapshot for recursive
+searches. An exact index hit already identifies the individual container and
+needs no additional nested search. The binder supplies declaration completion
+and index access, and checks receiver applicability and accessibility.
+
 The shared extension lookup queries only the requested member kinds through
 `ExtensionLookupServices`. A cache-only query returns false if any requested
 kind misses. Its result retains hits for the other kinds and ignores outputs

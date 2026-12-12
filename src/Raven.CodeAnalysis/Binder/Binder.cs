@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal abstract partial class Binder : ExtensionLookupServices
+internal abstract partial class Binder : ExtensionLookupServices, ExtensionScopeServices
 {
     protected readonly DiagnosticBag _diagnostics;
 
@@ -599,7 +599,7 @@ internal abstract partial class Binder : ExtensionLookupServices
         TypeSymbol receiverType,
         bool includePartialMatches)
     {
-        foreach (var method in EnumerateExtensionMethods(scope, name, includePartialMatches))
+        foreach (MethodSymbol method in ExtensionScopeDiscovery.Enumerate(this, scope, name, includePartialMatches, ExtensionMemberKinds.InstanceMethods))
         {
             if (!IsExtensionCandidateForReceiver(method, receiverType, includePartialMatches))
                 continue;
@@ -615,7 +615,7 @@ internal abstract partial class Binder : ExtensionLookupServices
         NamespaceOrTypeSymbol scope,
         string name)
     {
-        foreach (var method in EnumerateExtensionMethods(scope, name, includePartialMatches: false))
+        foreach (MethodSymbol method in ExtensionScopeDiscovery.Enumerate(this, scope, name, includePartialMatches: false, ExtensionMemberKinds.InstanceMethods))
         {
             if (!IsSymbolAccessible(method))
                 continue;
@@ -630,7 +630,7 @@ internal abstract partial class Binder : ExtensionLookupServices
         TypeSymbol receiverType,
         bool includePartialMatches)
     {
-        foreach (var property in EnumerateExtensionProperties(scope, name, includePartialMatches))
+        foreach (PropertySymbol property in ExtensionScopeDiscovery.Enumerate(this, scope, name, includePartialMatches, ExtensionMemberKinds.InstanceProperties))
         {
             if (!IsExtensionPropertyCandidateForReceiver(property, receiverType, includePartialMatches))
                 continue;
@@ -648,7 +648,7 @@ internal abstract partial class Binder : ExtensionLookupServices
         TypeSymbol receiverType,
         bool includePartialMatches)
     {
-        foreach (var method in EnumerateExtensionStaticMethods(scope, name, includePartialMatches))
+        foreach (MethodSymbol method in ExtensionScopeDiscovery.Enumerate(this, scope, name, includePartialMatches, ExtensionMemberKinds.StaticMethods))
         {
             if (FrameworkProjectionCatalog.IsProjectionAdapter(method))
                 continue;
@@ -669,7 +669,7 @@ internal abstract partial class Binder : ExtensionLookupServices
         TypeSymbol receiverType,
         bool includePartialMatches)
     {
-        foreach (var property in EnumerateExtensionStaticProperties(scope, name, includePartialMatches))
+        foreach (PropertySymbol property in ExtensionScopeDiscovery.Enumerate(this, scope, name, includePartialMatches, ExtensionMemberKinds.StaticProperties))
         {
             if (!IsExtensionStaticCandidateForReceiver(property, receiverType, includePartialMatches))
                 continue;
@@ -683,7 +683,7 @@ internal abstract partial class Binder : ExtensionLookupServices
 
     private MethodSymbol AdjustExtensionForReceiver(MethodSymbol method, TypeSymbol receiverType)
     {
-        if (!TryIsInstanceExtensionMember(method) || receiverType is null || receiverType.TypeKind == TypeKind.Error)
+        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
             return method;
 
         if (!TryCreateConstructedExtension(method, receiverType, out var constructed))
@@ -778,7 +778,7 @@ internal abstract partial class Binder : ExtensionLookupServices
 
         var methodDefinition = method.OriginalDefinition ?? method;
 
-        if (!TryGetMethodParameterType(methodDefinition, 0, out var receiverParameterType))
+        if (!MethodParameterQueries.TryGetType(methodDefinition, 0, out var receiverParameterType))
             return false;
 
         if (receiverParameterType is null || receiverParameterType.TypeKind == TypeKind.Error)
@@ -1188,302 +1188,28 @@ internal abstract partial class Binder : ExtensionLookupServices
         return string.Equals(ns, "System.Collections.Generic", StringComparison.Ordinal);
     }
 
-    private IEnumerable<MethodSymbol> EnumerateExtensionMethods(
-        NamespaceOrTypeSymbol scope,
-        string? name,
-        bool includePartialMatches)
-    {
-        if (scope is NamespaceSymbol ns)
-        {
-            Compilation.EnsureSourceExtensionScopeDeclared(ns);
-            if (!string.IsNullOrEmpty(name) && !includePartialMatches)
-            {
-                var extensionContainers = Compilation.SymbolLookup.GetExtensionContainers(
-                    ns,
-                    name,
-                    ExtensionMemberKinds.InstanceMethods);
+    bool ExtensionScopeServices.IsSourceNamespaceLookupDeclarationCompletionSuppressed
+        => Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed;
 
-                foreach (var typeMember in extensionContainers)
-                {
-                    foreach (var method in EnumerateExtensionMethods(typeMember, name, includePartialMatches))
-                        yield return method;
-                }
+    void ExtensionScopeServices.EnsureSourceExtensionScopeDeclared(NamespaceSymbol scope)
+        => Compilation.EnsureSourceExtensionScopeDeclared(scope);
 
-                if (ns is not SourceNamespaceSymbol || Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed)
-                    yield break;
-            }
-
-            foreach (var member in ns.GetMembers())
-            {
-                if (member is NamedTypeSymbol typeMember)
-                {
-                    foreach (var method in EnumerateExtensionMethods(typeMember, name, includePartialMatches))
-                        yield return method;
-                }
-            }
-
-            yield break;
-        }
-
-        if (scope is not NamedTypeSymbol type)
-            yield break;
-
-        var typeMembers = GetDeclaredMembersForExtensionLookup(type, includePartialMatches ? null : name);
-        var members = typeMembers.OfType<MethodSymbol>();
-
-        foreach (var member in members)
-        {
-            if (!TryIsInstanceExtensionMember(member))
-                continue;
-
-            if (!ExtensionMemberNameMatches(member.Name, name, includePartialMatches))
-                continue;
-
-            yield return member;
-        }
-
-        foreach (var nested in typeMembers.OfType<NamedTypeSymbol>())
-        {
-            foreach (var method in EnumerateExtensionMethods(nested, name, includePartialMatches))
-                yield return method;
-        }
-    }
-
-    private IEnumerable<MethodSymbol> EnumerateExtensionStaticMethods(
-        NamespaceOrTypeSymbol scope,
-        string? name,
-        bool includePartialMatches)
-    {
-        if (scope is NamespaceSymbol ns)
-        {
-            Compilation.EnsureSourceExtensionScopeDeclared(ns);
-            if (!string.IsNullOrEmpty(name) && !includePartialMatches)
-            {
-                foreach (var typeMember in Compilation.SymbolLookup.GetExtensionContainers(
-                    ns,
-                    name,
-                    ExtensionMemberKinds.StaticMethods))
-                {
-                    foreach (var method in EnumerateExtensionStaticMethods(typeMember, name, includePartialMatches))
-                        yield return method;
-                }
-
-                if (ns is SourceNamespaceSymbol)
-                    yield break;
-            }
-
-            foreach (var member in ns.GetMembers())
-            {
-                if (member is NamedTypeSymbol typeMember)
-                {
-                    foreach (var method in EnumerateExtensionStaticMethods(typeMember, name, includePartialMatches))
-                        yield return method;
-                }
-            }
-
-            yield break;
-        }
-
-        if (scope is not NamedTypeSymbol type)
-            yield break;
-
-        if (!type.HasStaticExtensionMembers)
-            yield break;
-
-        var typeMembers = GetDeclaredMembersForExtensionLookup(type, includePartialMatches ? null : name);
-        var members = typeMembers.OfType<MethodSymbol>();
-
-        foreach (var member in members)
-        {
-            if (!member.IsStatic || !member.IsStaticExtensionMember)
-                continue;
-
-            if (!ExtensionMemberNameMatches(member.Name, name, includePartialMatches))
-                continue;
-
-            yield return member;
-        }
-
-        foreach (var nested in typeMembers.OfType<NamedTypeSymbol>())
-        {
-            foreach (var method in EnumerateExtensionStaticMethods(nested, name, includePartialMatches))
-                yield return method;
-        }
-    }
-
-    private IEnumerable<PropertySymbol> EnumerateExtensionProperties(
-        NamespaceOrTypeSymbol scope,
-        string? name,
-        bool includePartialMatches)
-    {
-        if (scope is NamespaceSymbol ns)
-        {
-            Compilation.EnsureSourceExtensionScopeDeclared(ns);
-            if (!string.IsNullOrEmpty(name) && !includePartialMatches)
-            {
-                foreach (var typeMember in Compilation.SymbolLookup.GetExtensionContainers(
-                    ns,
-                    name,
-                    ExtensionMemberKinds.InstanceProperties))
-                {
-                    foreach (var property in EnumerateExtensionProperties(typeMember, name, includePartialMatches))
-                        yield return property;
-                }
-
-                if (ns is SourceNamespaceSymbol)
-                    yield break;
-            }
-
-            foreach (var member in ns.GetMembers())
-            {
-                if (member is NamedTypeSymbol typeMember)
-                {
-                    foreach (var property in EnumerateExtensionProperties(typeMember, name, includePartialMatches))
-                        yield return property;
-                }
-            }
-
-            yield break;
-        }
-
-        if (scope is not NamedTypeSymbol type)
-            yield break;
-
-        var typeMembers = GetDeclaredMembersForExtensionLookup(type, includePartialMatches ? null : name);
-        var members = typeMembers.OfType<PropertySymbol>();
-
-        foreach (var property in members)
-        {
-            if (!property.IsExtensionProperty)
-                continue;
-
-            if (!ExtensionMemberNameMatches(property.Name, name, includePartialMatches))
-                continue;
-
-            yield return property;
-        }
-
-        foreach (var nested in typeMembers.OfType<NamedTypeSymbol>())
-        {
-            foreach (var property in EnumerateExtensionProperties(nested, name, includePartialMatches))
-                yield return property;
-        }
-    }
-
-    private IEnumerable<PropertySymbol> EnumerateExtensionStaticProperties(
-        NamespaceOrTypeSymbol scope,
-        string? name,
-        bool includePartialMatches)
-    {
-        if (scope is NamespaceSymbol ns)
-        {
-            Compilation.EnsureSourceExtensionScopeDeclared(ns);
-            if (!string.IsNullOrEmpty(name) && !includePartialMatches)
-            {
-                foreach (var typeMember in Compilation.SymbolLookup.GetExtensionContainers(
-                    ns,
-                    name,
-                    ExtensionMemberKinds.StaticProperties))
-                {
-                    foreach (var property in EnumerateExtensionStaticProperties(typeMember, name, includePartialMatches))
-                        yield return property;
-                }
-
-                if (ns is SourceNamespaceSymbol)
-                    yield break;
-            }
-
-            foreach (var member in ns.GetMembers())
-            {
-                if (member is NamedTypeSymbol typeMember)
-                {
-                    foreach (var property in EnumerateExtensionStaticProperties(typeMember, name, includePartialMatches))
-                        yield return property;
-                }
-            }
-
-            yield break;
-        }
-
-        if (scope is not NamedTypeSymbol type)
-            yield break;
-
-        if (!type.HasStaticExtensionMembers)
-            yield break;
-
-        var typeMembers = GetDeclaredMembersForExtensionLookup(type, includePartialMatches ? null : name);
-        var members = typeMembers.OfType<PropertySymbol>();
-
-        foreach (var property in members)
-        {
-            if (property.IsExtensionProperty || !property.IsStatic)
-                continue;
-
-            if (property.GetExtensionReceiverType() is null)
-                continue;
-
-            if (!ExtensionMemberNameMatches(property.Name, name, includePartialMatches))
-                continue;
-
-            yield return property;
-        }
-
-        foreach (var nested in typeMembers.OfType<NamedTypeSymbol>())
-        {
-            foreach (var property in EnumerateExtensionStaticProperties(nested, name, includePartialMatches))
-                yield return property;
-        }
-    }
-
-    private static ImmutableArray<Symbol> GetDeclaredMembersForExtensionLookup(NamedTypeSymbol type, string? name)
-    {
-        if (type is Symbols.SourceNamedTypeSymbol sourceType)
-        {
-            var compilation = sourceType.ContainingAssembly is SourceAssemblySymbol sourceAssembly
-                ? sourceAssembly.Compilation
-                : null;
-            if (compilation?.IsSourceNamespaceLookupDeclarationCompletionSuppressed != true)
-            {
-                return string.IsNullOrEmpty(name)
-                    ? sourceType.GetMembers()
-                    : sourceType.GetMembers(name!);
-            }
-
-            return string.IsNullOrEmpty(name)
-                ? sourceType.GetDeclaredMembersWithoutEnsuring()
-                : sourceType.GetDeclaredMembersWithoutEnsuring(name!);
-        }
-
-        return string.IsNullOrEmpty(name)
-            ? type.GetMembers()
-            : type.GetMembers(name!);
-    }
-
-    private static bool ExtensionMemberNameMatches(string memberName, string? requestedName, bool includePartialMatches)
-    {
-        if (string.IsNullOrEmpty(requestedName))
-            return true;
-
-        return includePartialMatches
-            ? memberName.StartsWith(requestedName, StringComparison.Ordinal)
-            : string.Equals(memberName, requestedName, StringComparison.Ordinal);
-    }
+    ImmutableArray<NamedTypeSymbol> ExtensionScopeServices.GetExtensionContainers(
+        NamespaceSymbol scope, string name, ExtensionMemberKinds kind)
+        => Compilation.SymbolLookup.GetExtensionContainers(scope, name, kind);
 
     private bool IsExtensionCandidateForReceiver(
         MethodSymbol method,
         TypeSymbol receiverType,
         bool includePartialMatches)
     {
-        if (!TryIsInstanceExtensionMember(method))
-            return false;
-
         if (includePartialMatches)
             return true;
 
         if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
             return true;
 
-        if (!TryGetMethodParameterType(method, 0, out var parameterType))
+        if (!MethodParameterQueries.TryGetType(method, 0, out var parameterType))
             return false;
 
         if (parameterType is null || parameterType.TypeKind == TypeKind.Error)
@@ -1501,44 +1227,6 @@ internal abstract partial class Binder : ExtensionLookupServices
 
         var conversion = Compilation.ClassifyConversion(receiverType, parameterType, includeUserDefined: false);
         return conversion.Exists && conversion.IsImplicit;
-    }
-
-    private static bool TryIsInstanceExtensionMember(MethodSymbol method)
-    {
-        try
-        {
-            if (method.IsExtensionMethod)
-                return true;
-
-            var receiverType = method.GetExtensionReceiverType();
-            if (receiverType is null)
-                return false;
-
-            return TryGetMethodParameterType(method, 0, out var parameterType) &&
-                   SymbolEqualityComparer.Default.Equals(receiverType, parameterType);
-        }
-        catch (InvalidOperationException)
-        {
-            return false;
-        }
-    }
-
-    private static bool TryGetMethodParameterType(
-        MethodSymbol method,
-        int index,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out TypeSymbol? type)
-    {
-        if (method is PEMethodSymbol peMethod)
-            return peMethod.TryGetParameterType(index, out type);
-
-        if (index < 0 || index >= method.Parameters.Length)
-        {
-            type = null;
-            return false;
-        }
-
-        type = method.Parameters[index].Type;
-        return type is not null;
     }
 
     private bool SatisfiesInferredTypeParameterConstraints(

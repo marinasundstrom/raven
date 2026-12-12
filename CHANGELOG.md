@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Fixed extension lookup through enclosing types with unrelated names or no static extensions. Shared the traversal for methods and properties in both compiler implementations.
+
 - 2026-12-12: Fixed .NET iterator emission for deconstruction and conditional initializers whose pattern locals survive a yield.
 
 - 2026-12-12: Shared extension candidate collection across namespace and import binders. Empty and single-candidate lookups avoid identity construction, and duplicate-only results avoid allocating an array builder.

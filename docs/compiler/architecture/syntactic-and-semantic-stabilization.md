@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Nested extension scope discovery (2026-12-12)
+
+Filtering the outer member list by the requested name could hide a nested
+container. Static searches could also stop at a parent without extension
+members. Both implementations now visit nested types independently of the
+outer type's eligibility and apply exact or ordinal prefix matching before
+classifying members. The shared tests cover all four member kinds, direct
+before nested ordering, namespace boundaries and indexed metadata discovery.
+
 ## Iterator pattern storage (.NET, 2026-12-12)
 
 A conditional initializer in extension scope traversal caused the CLI emitter

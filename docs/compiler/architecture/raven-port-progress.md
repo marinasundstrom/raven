@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Extension scope discovery (2026-12-12)
+
+ExtensionScopeDiscovery replaces four binder traversals. ExtensionScopeServices provides source declaration and index access. Instance method classification now uses MethodParameterQueries to honor provider parameter access, and the binder avoids repeating classification during receiver checks and adjustment. The C# binder still owns receiver inference, conversions and accessibility.
+
+On .NET 11, 5,019 C# parity cases, 51 isolated Raven cases, 98 focused lookup and completion cases and 146 extension suite cases passed. Seven new discovery cases run against both implementations. ILVerify accepted the isolated assembly. The integration run at `94c018234` predates this slice. Native neoCLR execution remains untested here.
+
 ## Iterator pattern assignment emission (2026-12-12)
 
 Extension discovery exposed an incorrect closure lookup when the iterator itself owned the field. The .NET emitter now shares capture owner selection across reads, assignments and pattern bindings. Two of four runtime regressions failed with the earlier compiler. All 55 focused iterator, pattern and closure cases passed on .NET 11 with the fix. ILVerify accepted the isolated Raven lookup assembly. No native neoCLR execution was performed.

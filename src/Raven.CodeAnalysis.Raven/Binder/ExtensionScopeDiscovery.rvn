@@ -1,0 +1,150 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface ExtensionScopeServices {
+    val IsSourceNamespaceLookupDeclarationCompletionSuppressed: bool { get; }
+
+    func EnsureSourceExtensionScopeDeclared(scope: NamespaceSymbol) -> ()
+
+    func GetExtensionContainers(scope: NamespaceSymbol, name: string, kind: ExtensionMemberKinds) -> ImmutableArray<NamedTypeSymbol>
+}
+
+internal static class ExtensionScopeDiscovery {
+    internal static func Enumerate(services: ExtensionScopeServices, scope: NamespaceOrTypeSymbol,
+        name: string?, includePartialMatches: bool, kind: ExtensionMemberKinds) -> IEnumerable<Symbol> {
+        if let type: NamedTypeSymbol = scope {
+            for member in Visit(services, type, name, includePartialMatches, kind, true) {
+                yield member
+            }
+            return
+        }
+
+        let ns: NamespaceSymbol = scope else {
+            return
+        }
+        services.EnsureSourceExtensionScopeDeclared(ns)
+        if !includePartialMatches && name is string exactName && exactName.Length > 0 {
+            // The index already identifies individual containers, including nested ones.
+            for container in services.GetExtensionContainers(ns, exactName, kind) {
+                for member in Visit(services, container, name, false, kind, false) {
+                    yield member
+                }
+            }
+
+            let complete = if kind == ExtensionMemberKinds.InstanceMethods {
+                ns is not SourceNamespaceSymbol || services.IsSourceNamespaceLookupDeclarationCompletionSuppressed
+            } else {
+                ns is SourceNamespaceSymbol
+            }
+            if complete {
+                return
+            }
+        }
+
+        for candidate in ns.GetMembers() {
+            let root: NamedTypeSymbol = candidate else {
+                continue
+            }
+            for member in Visit(services, root, name, includePartialMatches, kind, true) {
+                yield member
+            }
+        }
+    }
+
+    private static func Visit(services: ExtensionScopeServices, type: NamedTypeSymbol,
+        name: string?, partial: bool, kind: ExtensionMemberKinds, descend: bool) -> IEnumerable<Symbol> {
+        let discovery = type as INestedTypeDiscovery
+        let scanNested = descend && discovery is null
+        let inspect = (kind != ExtensionMemberKinds.StaticMethods && kind != ExtensionMemberKinds.StaticProperties) ||
+            ExtensionMemberFacts.HasStaticExtensionMembers(type)
+        var members = ImmutableArray<Symbol>.Empty
+        if inspect || scanNested {
+            // A filtered member list cannot tell us which other types to visit.
+            let filter: string? = if partial || scanNested || string.IsNullOrEmpty(name) then null else name
+            if type is SourceNamedTypeSymbol source && services.IsSourceNamespaceLookupDeclarationCompletionSuppressed {
+                members = if let exact: string = filter {
+                    source.GetDeclaredMembersWithoutEnsuring(exact)
+                } else {
+                    source.GetDeclaredMembersWithoutEnsuring()
+                }
+            } else {
+                members = if let exact: string = filter {
+                    type.GetMembers(exact)
+                } else {
+                    type.GetMembers()
+                }
+            }
+        }
+
+        if inspect {
+            for member in members {
+                if name is string requested && requested.Length > 0 {
+                    let matchesName = if partial {
+                        member.Name.StartsWith(requested, StringComparison.Ordinal)
+                    } else {
+                        member.Name == requested
+                    }
+                    if !matchesName {
+                        continue
+                    }
+                }
+                if Matches(member, kind) {
+                    yield member
+                }
+            }
+        }
+
+        if !descend {
+            return
+        }
+        if let provider: INestedTypeDiscovery = discovery {
+            for nested in provider.GetNestedTypesForDiscovery() {
+                for member in Visit(services, nested, name, partial, kind, true) {
+                    yield member
+                }
+            }
+            return
+        }
+
+        for candidate in members {
+            let nested: NamedTypeSymbol = candidate else {
+                continue
+            }
+            for member in Visit(services, nested, name, partial, kind, true) {
+                yield member
+            }
+        }
+    }
+
+    private static func Matches(member: Symbol, kind: ExtensionMemberKinds) -> bool {
+        return match kind {
+            ExtensionMemberKinds.InstanceMethods => member is MethodSymbol method && IsInstanceMethod(method)
+            ExtensionMemberKinds.StaticMethods => member is MethodSymbol { IsStatic: true } method &&
+                SymbolExtensions.GetExtensionMemberKind(method) == ExtensionMemberKind.Static
+            ExtensionMemberKinds.InstanceProperties => member is PropertySymbol { IsExtensionProperty: true }
+            ExtensionMemberKinds.StaticProperties => member is PropertySymbol { IsExtensionProperty: false, IsStatic: true } property &&
+                property.GetExtensionReceiverType() is not null
+            _ => false
+        }
+    }
+
+    private static func IsInstanceMethod(method: MethodSymbol) -> bool {
+        try {
+            if method.IsExtensionMethod {
+                return true
+            }
+            let receiver: TypeSymbol = method.GetExtensionReceiverType() else {
+                return false
+            }
+            return MethodParameterQueries.TryGetType(method, 0, out let parameter) &&
+                SymbolEqualityComparer.Default.Equals(receiver, parameter)
+        } catch (InvalidOperationException) {
+            return false
+        }
+    }
+}
