@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## EditorConfig diagnostic and generated-file options (2026-12-12)
+
+Both implementations read severity and generated-file properties in a single
+pass. Discovery results and section matchers are reused per source directory
+within that call. A later call reads edited files again. An empty source set
+still uses the project anchor for severity only. Ordered source deduplication
+preserves the first occurrence and the last matching override wins.
+
+The 21 shared contracts cover severity names, wildcard defaults, malformed
+keys, glob expansion, root boundaries, override precedence, changes between
+calls and single enumeration. All pass on .NET 11 against both implementations.
+The isolated Raven component references the prior Raven library with friend
+access for internal CompilationOptions members. ILVerify passes. C# parity
+passes 4,731 tests and 67 focused diagnostics and workspace tests pass.
+This host configuration change requires no new target metadata encoding.
+
+A warmed local ApplyOptions probe using 128 source paths in one directory and
+one two-extension glob measured 4,533,024 managed bytes on the calling thread
+before the change, 114,280 in updated C# and 114,472 in Raven. These figures
+describe that fixture only. Distinct directories can still share ancestors
+whose files are parsed once per directory. Consider broader per-call reuse
+if profiling identifies that cost.
+
 ## Compiler file extensions (2026-12-12)
 
 Both sources compare the final extension as a span with ordinal case-insensitive
