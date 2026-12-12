@@ -186,6 +186,16 @@ remain in force. Native metadata must eventually preserve optional defaults and
 variadic parameter identity. Runtime regression evidence is from modern .NET;
 no native neoCLR execution is claimed.
 
+## Namespace member identity during synthesis (2026-12-12)
+
+The CLI runtime contract supplies `UsesNativeNamespaceMemberIdentity` when
+Compilation creates a namespace member container. The .NET contract keeps
+the carrier in documentation IDs. The neoCLR override selects the namespace
+as owner even while CLI emission still needs a carrier. The setting does not
+change the image format. Native metadata can replace this projection when
+it represents ownership directly. Both Raven contract implementations were
+exercised on .NET 11, alongside the C# XML and Markdown sidecar tests.
+
 ## Documentation namespace identity parity (2026-11-14)
 
 The Raven documentation-ID port preserves the existing native namespace identity

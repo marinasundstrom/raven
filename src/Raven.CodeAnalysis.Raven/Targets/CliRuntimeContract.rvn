@@ -43,6 +43,8 @@ internal  abstract partial class CliRuntimeContract(options: CompilationOptions)
 
     internal virtual val AllowsSourceUnit: bool => false
 
+    internal virtual val UsesNativeNamespaceMemberIdentity: bool => false
+
     internal virtual val UsesSourceObjectRoot: bool => false
 
     protected abstract func GetPlatformConfigurationError() -> string?

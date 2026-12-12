@@ -1,0 +1,134 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface NamespaceLookupServices {
+    func EnsureSetup() -> ()
+
+    val GlobalNamespace: NamespaceSymbol { get; }
+
+    val References: ImmutableArray<AssemblySymbol> { get; }
+
+    val SourceDeclarationsComplete: bool { get; }
+}
+
+public open partial class Compilation {
+    private readonly field _namespaceMembersContainers: Dictionary<string, SynthesizedNamespaceMembersClassSymbol> =
+        Dictionary<string, SynthesizedNamespaceMembersClassSymbol>(StringComparer.Ordinal)
+
+    private readonly field _namespaceSymbolCache: ConcurrentDictionary<string, NamespaceSymbol?> =
+        ConcurrentDictionary<string, NamespaceSymbol?>(StringComparer.Ordinal)
+
+    internal func GetOrCreateNamespaceMembersContainer(
+        services: IntrinsicTypeServices, targetNamespace: SourceNamespaceSymbol, declaration: SyntaxNode,
+        usesNativeMemberIdentity: bool) -> SynthesizedNamespaceMembersClassSymbol {
+        let key = GetNamespaceMetadataName(targetNamespace)
+        if _namespaceMembersContainers.TryGetValue(key, out var existing) {
+            let tree = declaration.SyntaxTree
+            let span = declaration.Span
+            for reference in existing.DeclaringSyntaxReferences {
+                if reference.SyntaxTree == tree && reference.Span == span {
+                    return existing
+                }
+            }
+
+            existing.AddDeclaration(declaration.GetLocation(), declaration.GetReference())
+            return existing
+        }
+
+        let container = SynthesizedNamespaceMembersClassSymbol(services, targetNamespace,
+            [declaration.GetLocation()], [declaration.GetReference()], usesNativeMemberIdentity)
+        _namespaceMembersContainers[key] = container
+        return container
+    }
+
+    internal func GetNamespaceMembersContainer(namespaceSymbol: NamespaceSymbol) -> NamedTypeSymbol? {
+        let source: SourceNamespaceSymbol = NamespaceSymbolExtensions.AsSourceNamespace(namespaceSymbol) else {
+            return null
+        }
+        if _namespaceMembersContainers.TryGetValue(GetNamespaceMetadataName(source), out var existing) {
+            return existing
+        }
+        return null
+    }
+
+    internal func LookupNamespaceMembers(
+        services: NamespaceLookupServices, namespaceSymbol: NamespaceSymbol, name: string?,
+        includeNamespaceMemberImports: bool) -> ImmutableArray<Symbol> {
+        if !includeNamespaceMemberImports {
+            return ImmutableArray<Symbol>.Empty
+        }
+
+        // Qualified source lookup must see the same merged namespace as imports.
+        let owner = if namespaceSymbol is SourceNamespaceSymbol {
+            GetNamespaceSymbolCached(services, GetNamespaceMetadataName(namespaceSymbol)) ?? namespaceSymbol
+        } else {
+            namespaceSymbol
+        }
+
+        return NamespaceMemberLookup.Lookup(owner, GetNamespaceMembersContainer(owner), name)
+    }
+
+    internal func IsNamespaceMemberContainer(type: NamedTypeSymbol) -> bool
+        => NamespaceMemberLookup.IsContainer(type)
+
+    private static func GetNamespaceMetadataName(namespaceSymbol: NamespaceSymbol) -> string
+        => if namespaceSymbol.IsGlobalNamespace { string.Empty } else { namespaceSymbol.ToMetadataName() ?? string.Empty }
+
+    internal func GetNamespaceSymbolCached(services: NamespaceLookupServices, ns: string?) -> NamespaceSymbol? {
+        services.EnsureSetup()
+        let key = ns ?? string.Empty
+        if key.Length == 0 {
+            return services.GlobalNamespace
+        }
+
+        if _namespaceSymbolCache.TryGetValue(key, out var cached) {
+            return cached
+        }
+
+        let resolved = GetNamespaceSymbolUncached(services, key)
+        // A later declaration may still turn a miss into a hit.
+        if resolved is not null || services.SourceDeclarationsComplete {
+            _namespaceSymbolCache.TryAdd(key, resolved)
+        }
+
+        return resolved
+    }
+
+    internal func InvalidateNamespaceSymbolLookupCache() -> () {
+        _namespaceSymbolCache.Clear()
+    }
+
+    private static func GetNamespaceSymbolUncached(services: NamespaceLookupServices, ns: string) -> NamespaceSymbol? {
+        let parts = ns.Split('.', StringSplitOptions.RemoveEmptyEntries)
+        if let result: NamespaceSymbol = TryResolveNamespace(services.GlobalNamespace, parts) {
+            return result
+        }
+
+        for reference in services.References {
+            if let candidate: NamespaceSymbol = TryResolveNamespace(reference.GlobalNamespace, parts) {
+                return candidate
+            }
+        }
+
+        return null
+    }
+
+    private static func TryResolveNamespace(root: NamespaceSymbol, parts: string[]) -> NamespaceSymbol? {
+        var current = root
+        for part in parts {
+            let next: NamespaceSymbol = current.LookupNamespace(part) ?? current.GetMembers(part).OfType<NamespaceSymbol>().FirstOrDefault() else {
+                return null
+            }
+            current = next
+        }
+
+        return current
+    }
+}

@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Metadata;
 using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
 
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
@@ -10,6 +11,76 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 [Trait("Target", "Shared")]
 public sealed class SynthesizedTypeContractTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NamespaceContainerTracksDistinctTreesAndSpans(bool nativeIdentity)
+    {
+        var services = new Services();
+        var compilation = Compilation.Create("Owner");
+        var owner = services.Namespace;
+        var first = SyntaxTree.ParseText("class A {} class B {}").GetRoot();
+        var second = SyntaxTree.ParseText("class A {}").GetRoot();
+        var container = Register(first.Members[0]);
+        Assert.Same(container, Register(first.Members[0]));
+        Assert.Same(container, Register(first.Members[1]));
+        Assert.Same(container, Register(second.Members[0]));
+        Assert.Equal(3, container.DeclaringSyntaxReferences.Length);
+        Assert.Equal(3, container.Locations.Length);
+        Assert.Equal(nativeIdentity, container.UsesNativeMemberIdentity);
+        Assert.Same(container, compilation.GetNamespaceMembersContainer(new MergedNamespaceSymbol([owner], null)));
+        Assert.True(compilation.IsNamespaceMemberContainer(container));
+        var field = new SourceFieldSymbol("Value", services.Int, true, false, true, 42,
+            container, container, owner, [], []);
+        Assert.Empty(compilation.LookupNamespaceMembers(services, owner, "Value", false));
+        Assert.Equal(0, services.SetupCount);
+        Assert.Same(field, Assert.Single(compilation.LookupNamespaceMembers(services, owner, "Value", true)));
+        Assert.Same(field, Assert.Single(compilation.LookupNamespaceMembers(services, owner, null, true)));
+
+        SynthesizedNamespaceMembersClassSymbol Register(SyntaxNode node)
+            => compilation.GetOrCreateNamespaceMembersContainer(services, owner, node, nativeIdentity);
+    }
+
+    [Fact]
+    public void NamespaceMissesAreCachedOnlyAfterDeclarationCompletion()
+    {
+        var services = new Services();
+        var compilation = Compilation.Create("Owner");
+        Assert.Same(services.Namespace, Lookup(null));
+        Assert.Same(services.Namespace, Lookup(""));
+        Assert.Null(Lookup("Outer.Inner"));
+        var outer = new SourceNamespaceSymbol("Outer", services.Assembly, services.Namespace, [], []);
+        var inner = new SourceNamespaceSymbol("Inner", services.Assembly, outer, [], []);
+        Assert.Same(inner, Lookup("Outer.Inner"));
+        Assert.Same(inner, Lookup(".Outer..Inner."));
+        services.SourceDeclarationsComplete = true;
+        Assert.Null(Lookup("Later"));
+        var later = new SourceNamespaceSymbol("Later", services.Assembly, services.Namespace, [], []);
+        Assert.Null(Lookup("Later"));
+        compilation.InvalidateNamespaceSymbolLookupCache();
+        Assert.Same(later, Lookup("Later"));
+        Assert.Null(Lookup("later"));
+
+        NamespaceSymbol? Lookup(string? name) => compilation.GetNamespaceSymbolCached(services, name);
+    }
+
+    [Fact]
+    public void NamespaceLookupPrefersSourceAndFallsBackToReferenceRoots()
+    {
+        var services = new Services();
+        var compilation = Compilation.Create("Owner");
+        var reference = Make<AssemblySymbol>(SymbolKind.Assembly, "External");
+        var root = new SourceNamespaceSymbol("", reference, null, [], []);
+        Set(reference, "get_GlobalNamespace", root);
+        services.References = [reference];
+        var local = new SourceNamespaceSymbol("Tools", services.Assembly, services.Namespace, [], []);
+        var external = new SourceNamespaceSymbol("Tools", reference, root, [], []);
+        var nested = new SourceNamespaceSymbol("IO", reference, external, [], []);
+        Assert.Same(local, compilation.GetNamespaceSymbolCached(services, "Tools"));
+        Assert.Same(nested, compilation.GetNamespaceSymbolCached(services, "Tools.IO"));
+        Assert.Null(compilation.GetNamespaceMembersContainer(Make<NamespaceSymbol>(SymbolKind.Namespace, "Tools")));
+    }
+
     [Fact]
     public void DefaultValueConstructorPreservesIdentityAndResolvesUnitLazily()
     {
@@ -143,8 +214,14 @@ public sealed class SynthesizedTypeContractTests
         public override void VisitMethod(MethodSymbol symbol) => Seen = symbol;
     }
 
-    private sealed class Services : IntrinsicTypeServices
+    private sealed class Services : IntrinsicTypeServices, NamespaceLookupServices
     {
+        public NamespaceSymbol GlobalNamespace => Namespace;
+        public bool SourceDeclarationsComplete { get; set; }
+        public ImmutableArray<AssemblySymbol> References { get; set; } = [];
+        public int SetupCount { get; private set; }
+        public void EnsureSetup() => SetupCount++;
+
         public AssemblySymbol Assembly { get; } = Make<AssemblySymbol>(SymbolKind.Assembly, "Owner");
         internal ModuleSymbol Module { get; } = Make<ModuleSymbol>(SymbolKind.Module, "Owner");
         internal SourceNamespaceSymbol Namespace { get; }

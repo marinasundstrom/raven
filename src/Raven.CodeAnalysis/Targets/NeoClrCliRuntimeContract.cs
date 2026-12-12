@@ -22,6 +22,7 @@ internal sealed partial class NeoClrCliRuntimeContract(CompilationOptions option
     internal override bool HasNativeSelfContract => Options.RuntimeSelfTypeContract is not null;
 
     internal override bool AllowsSourceUnit => true;
+    internal override bool UsesNativeNamespaceMemberIdentity => true;
     internal override bool UsesSourceObjectRoot => Options.MetadataImportOptions?.UseSourceObjectRoot == true;
 
     protected override string? GetPlatformConfigurationError()

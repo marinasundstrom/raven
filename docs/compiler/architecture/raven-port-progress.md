@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Namespace containers and lookup (2026-12-12)
+
+The shared lookup visits the merged root before referenced assemblies. It
+caches successful lookups and only retains misses after declarations complete.
+Null and empty names both map to the global namespace. Raven normalizes the
+key explicitly because conditional flow attributes do not narrow a nullable
+argument. Repeated declarations compare tree and span without allocating a
+capturing predicate. The host still supplies setup, roots and completion state.
+
+On .NET 11, 4,803 C# parity cases, 101 adjacent cases and 99 isolated Raven
+cases passed. The isolated assembly passed IL verification. The Raven target
+contract probe selected CLI carrier identity on .NET and namespace identity
+on neoCLR. Native execution remains untested.
+
 ## Unit representation and source registration (2026-12-12)
 
 Both compilers select the first matching owner without a capturing predicate

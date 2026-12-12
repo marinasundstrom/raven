@@ -16,7 +16,7 @@ using Raven.CodeAnalysis.Targets;
 
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : BinaryOperatorServices, FunctionExpressionServices, BoundNodeTypeProvider, MatchExhaustivenessServices, CallbackInferenceServices
+public partial class Compilation : NamespaceLookupServices, BinaryOperatorServices, FunctionExpressionServices, BoundNodeTypeProvider, MatchExhaustivenessServices, CallbackInferenceServices
 {
     private readonly object _setupLock = new();
     private NamespaceSymbol? _globalNamespace;
@@ -26,7 +26,6 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
     private readonly MacroReference[] _macroReferences;
     private readonly ConcurrentDictionary<MetadataReference, AssemblySymbol> _metadataReferenceSymbols = new();
     private readonly ConcurrentDictionary<SyntaxTree, SourceDiagnosticSuppressionMap> _sourceDiagnosticSuppressionMaps = new();
-    private readonly ConcurrentDictionary<string, object> _namespaceSymbolCache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, object> _metadataTypeCache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, object> _metadataReferenceTypeCache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, object> _preferredMetadataTypeCache = new(StringComparer.Ordinal);
@@ -53,7 +52,6 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
     private volatile bool _sourceDeclarationsComplete;
     private bool _isDeclaringSourceTypes;
     private int _sourceDeclarationThreadId;
-    private readonly Dictionary<string, SynthesizedNamespaceMembersClassSymbol> _namespaceMembersContainers = new(StringComparer.Ordinal);
     private BoundNodeFactory? _boundNodeFactory;
     private DeclarationTable? _declarationTable;
     private DeclarationTable? _previousDeclarationTableForReuse;
@@ -1198,69 +1196,20 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
         => GetOrCreateTopLevelProgram(this, compilationUnit, targetNamespace, bindableGlobals);
 
     internal SynthesizedNamespaceMembersClassSymbol GetOrCreateNamespaceMembersContainer(
-        SourceNamespaceSymbol targetNamespace,
-        SyntaxNode declaration)
-    {
-        var key = targetNamespace.IsGlobalNamespace ? string.Empty : targetNamespace.ToMetadataName();
-
-        if (_namespaceMembersContainers.TryGetValue(key, out var existing))
-        {
-            if (!existing.DeclaringSyntaxReferences.Any(reference =>
-                    reference.SyntaxTree == declaration.SyntaxTree &&
-                    reference.Span == declaration.Span))
-            {
-                existing.AddDeclaration(declaration.GetLocation(), declaration.GetReference());
-            }
-
-            return existing;
-        }
-
-        var container = new SynthesizedNamespaceMembersClassSymbol(
-            this,
-            targetNamespace,
-            [declaration.GetLocation()],
-            [declaration.GetReference()],
-            usesNativeMemberIdentity: Options.TargetPlatform == TargetPlatform.NeoCLR);
-
-        _namespaceMembersContainers[key] = container;
-        return container;
-    }
-
-    internal NamedTypeSymbol? GetNamespaceMembersContainer(NamespaceSymbol namespaceSymbol)
-    {
-        var sourceNamespace = namespaceSymbol.AsSourceNamespace();
-        if (sourceNamespace is null)
-            return null;
-
-        var key = sourceNamespace.IsGlobalNamespace ? string.Empty : sourceNamespace.ToMetadataName();
-        return _namespaceMembersContainers.TryGetValue(key, out var existing)
-            ? existing
-            : null;
-    }
+        SourceNamespaceSymbol targetNamespace, SyntaxNode declaration)
+        => GetOrCreateNamespaceMembersContainer(this, targetNamespace, declaration,
+            _target.RuntimeContract.UsesNativeNamespaceMemberIdentity);
 
     internal ImmutableArray<Symbol> GetNamespaceMembers(
         NamespaceSymbol namespaceSymbol,
         string name,
         bool includeNamespaceMemberImports = true)
-        => LookupNamespaceMembers(namespaceSymbol, name, includeNamespaceMemberImports);
+        => LookupNamespaceMembers(this, namespaceSymbol, name, includeNamespaceMemberImports);
 
     internal ImmutableArray<Symbol> GetNamespaceMembers(
         NamespaceSymbol namespaceSymbol,
         bool includeNamespaceMemberImports = true)
-        => LookupNamespaceMembers(namespaceSymbol, null, includeNamespaceMemberImports);
-
-    private ImmutableArray<Symbol> LookupNamespaceMembers(
-        NamespaceSymbol namespaceSymbol, string? name, bool includeNamespaceMemberImports)
-    {
-        if (!includeNamespaceMemberImports)
-            return ImmutableArray<Symbol>.Empty;
-
-        // Qualified source lookup must see the same merged namespace as imports.
-        if (namespaceSymbol is SourceNamespaceSymbol)
-            namespaceSymbol = GetNamespaceSymbolCached(GetNamespaceMetadataName(namespaceSymbol)) ?? namespaceSymbol;
-
-        return NamespaceMemberLookup.Lookup(namespaceSymbol, GetNamespaceMembersContainer(namespaceSymbol), name);
-    }
+        => LookupNamespaceMembers(this, namespaceSymbol, null, includeNamespaceMemberImports);
 
     internal ImmutableArray<FunctionStatementSyntax> GetNamespaceFunctionDeclarations(NamespaceSymbol namespaceSymbol, string name)
     {
@@ -1319,12 +1268,6 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
 
         return false;
     }
-
-    internal bool IsNamespaceMemberContainer(NamedTypeSymbol type)
-        => NamespaceMemberLookup.IsContainer(type);
-
-    private static string GetNamespaceMetadataName(NamespaceSymbol namespaceSymbol)
-        => namespaceSymbol.IsGlobalNamespace ? string.Empty : namespaceSymbol.ToMetadataName();
 
     internal IReadOnlyList<GlobalStatementSyntax> GetBindableGlobalStatements(CompilationUnitSyntax compilationUnit)
     {
@@ -2136,68 +2079,11 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
     }
 
     internal NamespaceSymbol? GetNamespaceSymbolCached(string? ns)
-    {
-        EnsureSetup();
+        => GetNamespaceSymbolCached(this, ns);
 
-        if (ns is null)
-            return GlobalNamespace;
-
-        var cacheKey = ns;
-        if (_namespaceSymbolCache.TryGetValue(cacheKey, out var cached))
-            return ReferenceEquals(cached, s_missingMetadataType) ? null : (NamespaceSymbol)cached;
-
-        var resolved = GetNamespaceSymbolUncached(ns);
-        if (resolved is null && !_sourceDeclarationsDeclared)
-            return null;
-
-        _namespaceSymbolCache.TryAdd(cacheKey, resolved ?? s_missingMetadataType);
-        return resolved;
-    }
-
-    private void InvalidateNamespaceSymbolLookupCache()
-    {
-        _namespaceSymbolCache.Clear();
-    }
-
-    private NamespaceSymbol? GetNamespaceSymbolUncached(string? ns)
-    {
-        if (ns is null)
-            return GlobalNamespace;
-
-        var namespaceParts = ns.Split('.', StringSplitOptions.RemoveEmptyEntries);
-        if (namespaceParts.Length == 0)
-            return GlobalNamespace;
-
-        var fromSource = TryResolve(GlobalNamespace, namespaceParts);
-        if (fromSource is not null)
-            return fromSource;
-
-        foreach (var referencedAssembly in ReferencedAssemblySymbols)
-        {
-            var candidate = TryResolve(referencedAssembly.GlobalNamespace, namespaceParts);
-            if (candidate is not null)
-                return candidate;
-        }
-
-        return null;
-
-        static NamespaceSymbol? TryResolve(NamespaceSymbol root, string[] parts)
-        {
-            var current = root;
-            foreach (var part in parts)
-            {
-                current = current.LookupNamespace(part)
-                    ?? current.GetMembers(part)
-                        .OfType<NamespaceSymbol>()
-                        .FirstOrDefault();
-
-                if (current is null)
-                    return null;
-            }
-
-            return current;
-        }
-    }
+    void NamespaceLookupServices.EnsureSetup() => EnsureSetup();
+    bool NamespaceLookupServices.SourceDeclarationsComplete => _sourceDeclarationsDeclared;
+    ImmutableArray<AssemblySymbol> NamespaceLookupServices.References => Module.ReferencedAssemblySymbols;
 
     public NamedTypeSymbol? GetTypeByMetadataName(string metadataName)
     {
