@@ -4392,6 +4392,26 @@ Ordinary .NET still retains its iteration and closure handling. Explicit
 scope-exit cleanup sees the resulting control transfers after loop lowering.
 This separation does not change the lifetime of captured iteration variables.
 
+### Portable loop expansion (2026-12-12)
+
+`PortableLoopLowering` checks the bound iteration shape and expands
+rank-one arrays, signed 32-bit and 64-bit ranges, and reference enumerators.
+The adapter supplies target operators, receiver conversions, temporaries,
+labels and body traversal. It selects array and range expansion only when
+the portable planner requests them. Ordinary .NET iteration keeps its
+existing backend and capture behavior.
+
+Enumerator acquisition can be an instance method or a static extension
+with one receiver parameter. Advancing and reading the current value
+require parameterless instance members. Unsupported shapes stay out of
+this expansion path. Only the early scope-exit pass can mark the iterator
+for disposal. Late portable planning cannot add a new cleanup scope.
+
+Range operands are evaluated once. A zero step exits without entering
+the body. The advance after `continue` uses the same signed overflow check
+as normal fallthrough. An exclusive upper bound with a literal positive
+unit step makes that check unnecessary.
+
 ### Source-owned array declaration caches (2026-10-04)
 
 A configured `RuntimeIterationContract.ArrayShapeTypeName` may belong to the

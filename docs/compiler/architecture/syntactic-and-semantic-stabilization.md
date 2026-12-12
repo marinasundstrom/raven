@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Portable enumerator receiver validation (2026-12-12)
+
+The previous reference enumerator check accepted static parameterless
+`MoveNext` and `Current` getter symbols. Invocation lowering then tried to
+convert the receiver to the type of the nonexistent first parameter.
+Both compiler sources now decline these inconsistent iteration plans.
+Static extension acquisition remains valid when it takes one receiver.
+`PortableLoopLoweringContractTests` exercises both invalid members and
+the two supported acquisition styles with early and late cleanup policy.
+
 ## Transfer destinations after interrupted loop visits (2026-12-12)
 
 The previous `while` and `loop` lowering paths popped the active destinations

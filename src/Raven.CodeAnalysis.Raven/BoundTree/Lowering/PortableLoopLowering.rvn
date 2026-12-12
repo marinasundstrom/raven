@@ -1,0 +1,215 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface PortableLoopLoweringServices {
+    func Temporary(name: string, type: TypeSymbol, mutable: bool) -> LocalSymbol
+
+    func Label(name: string) -> LabelSymbol
+
+    func Input(expression: BoundExpression) -> BoundExpression
+
+    func Body(body: BoundStatement, end: LabelSymbol, next: LabelSymbol) -> BoundStatement
+
+    func ConvertReceiver(receiver: BoundExpression, type: TypeSymbol) -> BoundExpression
+}
+
+internal readonly struct PortableLoopLowering(services: PortableLoopLoweringServices, operators: BinaryOperatorServices) {
+    internal static func SupportsArray(node: BoundForStatement) -> bool =>
+        node.Iteration is { Kind: ForIterationKind.Array, ArrayType: { Rank: 1 } array } &&
+        node.Local is LocalSymbol local && SymbolEqualityComparer.Default.Equals(local.Type, array.ElementType)
+
+    internal static func SupportsRange(node: BoundForStatement) -> bool {
+        let iteration = node.Iteration
+        if iteration.Kind != ForIterationKind.Range || iteration.RangeStart is null ||
+            iteration.RangeEnd is null || iteration.RangeStep is null {
+            return false
+        }
+        let type = iteration.ElementType
+        if type.SpecialType != SpecialType.System_Int32 && type.SpecialType != SpecialType.System_Int64 {
+            return false
+        }
+        return if let local: LocalSymbol = node.Local {
+            SymbolEqualityComparer.Default.Equals(local.Type, type)
+        } else {
+            true
+        }
+    }
+
+    internal static func SupportsEnumeration(node: BoundForStatement) -> bool {
+        let iteration = node.Iteration
+        if iteration.Kind != ForIterationKind.Generic {
+            return false
+        }
+        let acquire: MethodSymbol = iteration.GetEnumeratorMethod else {
+            return false
+        }
+        let next: MethodSymbol = iteration.MoveNextMethod else {
+            return false
+        }
+        let current: MethodSymbol = iteration.CurrentGetter else {
+            return false
+        }
+        let local: LocalSymbol = node.Local else {
+            return false
+        }
+        return acquire.ReturnType.IsReferenceType &&
+            SymbolEqualityComparer.Default.Equals(local.Type, current.ReturnType) && next.ReturnType.SpecialType == SpecialType.System_Boolean &&
+            !next.IsStatic && !current.IsStatic && next.Parameters.IsEmpty && current.Parameters.IsEmpty &&
+            (if acquire.IsStatic {
+                acquire.IsExtensionMethod && acquire.Parameters.Length == 1
+            } else {
+                acquire.Parameters.IsEmpty
+            })
+    }
+
+    private static func Declare(local: LocalSymbol, value: BoundExpression, dispose: bool = false) -> BoundStatement =>
+        BoundLocalDeclarationStatement(ImmutableArray.Create(BoundVariableDeclarator(local, value)), dispose)
+
+    private static func Mark(label: LabelSymbol) -> BoundStatement =>
+        BoundLabeledStatement(label, BoundBlockStatement(ImmutableArray<BoundStatement>.Empty))
+
+    private static func Read(local: LocalSymbol) -> BoundExpression => BoundLocalAccess(local)
+
+    private static func Number(value: object, type: TypeSymbol) -> BoundExpression =>
+        BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, value, type)
+
+    private func Binary(left: BoundExpression, kind: SyntaxKind, right: BoundExpression) -> BoundExpression {
+        if !BoundBinaryOperator.TryLookup(operators, kind, left.Type!, right.Type!, out let op) {
+            throw InvalidOperationException("Missing built-in portable loop operator")
+        }
+        return BoundBinaryExpression(left, op, right)
+    }
+
+    private func Advance(local: LocalSymbol, step: BoundExpression) -> BoundStatement =>
+        BoundAssignmentStatement(BoundLocalAssignmentExpression(local, Read(local),
+            Binary(Read(local), SyntaxKind.PlusToken, step), operators.GetSpecialType(SpecialType.System_Unit)))
+
+    internal func ExpandArray(node: BoundForStatement, end: LabelSymbol, next: LabelSymbol) -> BoundStatement {
+        let intType = operators.GetSpecialType(SpecialType.System_Int32)
+        let arrayType = node.Iteration.ArrayType!
+        let array = services.Temporary("forArray", arrayType, false)
+        let index = services.Temporary("forIndex", intType, true)
+        let begin = services.Label("for_begin")
+        let collection = services.Input(node.Collection)
+        let body = services.Body(node.Body, end, next)
+        let length = arrayType.GetMembers("Length").OfType<PropertySymbol>().Single()
+        return BoundBlockStatement([
+            Declare(array, collection),
+            Declare(index, Number(0, intType)),
+            Mark(begin),
+            BoundConditionalGotoStatement(end, Binary(Read(index), SyntaxKind.LessThanToken,
+                BoundMemberAccessExpression(Read(array), length)), false),
+            Declare(node.Local!, BoundArrayAccessExpression(Read(array), [Read(index)], arrayType.ElementType)),
+            body,
+            Mark(next),
+            Advance(index, Number(1, intType)),
+            BoundGotoStatement(begin, isBackward: true),
+            Mark(end)
+        ])
+    }
+
+    private func Call(method: MethodSymbol, receiver: BoundExpression) -> BoundExpression => if method.IsStatic {
+        BoundInvocationExpression(method, [services.ConvertReceiver(receiver, method.Parameters[0].Type)])
+    } else {
+        BoundInvocationExpression(method, [], services.ConvertReceiver(receiver, method.ContainingType!))
+    }
+
+    internal func ExpandEnumeration(node: BoundForStatement, end: LabelSymbol, next: LabelSymbol, dispose: bool) -> BoundStatement {
+        let iteration = node.Iteration
+        let acquire = iteration.GetEnumeratorMethod!
+        let iterator = services.Temporary("iterator", acquire.ReturnType, false)
+        let begin = services.Label("iterator_begin")
+        let collection = services.Input(node.Collection)
+        let body = services.Body(node.Body, end, next)
+        return BoundBlockStatement([
+            Declare(iterator, Call(acquire, collection), dispose),
+            Mark(begin),
+            BoundConditionalGotoStatement(end, Call(iteration.MoveNextMethod!, Read(iterator)), false),
+            Declare(node.Local!, Call(iteration.CurrentGetter!, Read(iterator))),
+            body,
+            Mark(next),
+            BoundGotoStatement(begin, isBackward: true),
+            Mark(end)
+        ])
+    }
+
+    internal func ExpandRange(node: BoundForStatement, end: LabelSymbol, next: LabelSymbol) -> BoundStatement {
+        let iteration = node.Iteration
+        let type = iteration.ElementType
+        let current = services.Temporary("rangeCurrent", type, true)
+        let limit = services.Temporary("rangeEnd", type, false)
+        let step = services.Temporary("rangeStep", type, false)
+        let begin = services.Label("range_begin")
+        let negative = services.Label("range_negative")
+        let enter = services.Label("range_body")
+        let body = services.Body(node.Body, end, next)
+        let wide = type.SpecialType == SpecialType.System_Int64
+        let zero = if wide {
+            Number(0L, type)
+        } else {
+            Number(0, type)
+        }
+        let exclusive = iteration.RangeUpperExclusive
+        // A unit step below an exclusive signed bound cannot overflow.
+        let safeAdvance = exclusive && iteration.RangeStep is BoundLiteralExpression { Value: 1 or 1L }
+        var capacity = 16
+        if node.Local is not null {
+            capacity += 1
+        }
+        if !safeAdvance {
+            capacity += 1
+        }
+        let statements = ImmutableArray.CreateBuilder<BoundStatement>(capacity)
+        statements.Add(Declare(current, services.Input(iteration.RangeStart!)))
+        statements.Add(Declare(limit, services.Input(iteration.RangeEnd!)))
+        statements.Add(Declare(step, services.Input(iteration.RangeStep!)))
+        statements.Add(BoundConditionalGotoStatement(end, Binary(Read(step), SyntaxKind.EqualsEqualsToken, zero), true))
+        statements.Add(Mark(begin))
+        statements.Add(BoundConditionalGotoStatement(negative, Binary(Read(step), SyntaxKind.LessThanToken, zero), true))
+        let ascending = if exclusive {
+            SyntaxKind.LessThanToken
+        } else {
+            SyntaxKind.LessThanOrEqualsToken
+        }
+        statements.Add(BoundConditionalGotoStatement(end, Binary(Read(current), ascending, Read(limit)), false))
+        statements.Add(BoundGotoStatement(enter))
+        statements.Add(Mark(negative))
+        let descending = if exclusive {
+            SyntaxKind.GreaterThanToken
+        } else {
+            SyntaxKind.GreaterThanOrEqualsToken
+        }
+        statements.Add(BoundConditionalGotoStatement(end, Binary(Read(current), descending, Read(limit)), false))
+        statements.Add(Mark(enter))
+        if let local: LocalSymbol = node.Local {
+            statements.Add(Declare(local, Read(current)))
+        }
+        statements.Add(body)
+        statements.Add(Mark(next))
+        if !safeAdvance {
+            let min = if wide {
+                Number(Int64.MinValue, type)
+            } else {
+                Number(Int32.MinValue, type)
+            }
+            let max = if wide {
+                Number(Int64.MaxValue, type)
+            } else {
+                Number(Int32.MaxValue, type)
+            }
+            let overflow = BoundIfExpression(
+                Binary(Read(step), SyntaxKind.LessThanToken, zero),
+                Binary(Read(current), SyntaxKind.LessThanToken, Binary(min, SyntaxKind.MinusToken, Read(step))),
+                Binary(Read(current), SyntaxKind.GreaterThanToken, Binary(max, SyntaxKind.MinusToken, Read(step))))
+            statements.Add(BoundConditionalGotoStatement(end, overflow, true))
+        }
+        statements.Add(Advance(current, Read(step)))
+        statements.Add(BoundGotoStatement(begin, isBackward: true))
+        statements.Add(Mark(end))
+        return BoundBlockStatement(statements.DrainToImmutable())
+    }
+}

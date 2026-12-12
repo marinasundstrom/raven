@@ -16,7 +16,11 @@ public class PortableRangeTests
     [InlineData("9223372036854775807L..9223372036854775807L", 0)]
     [InlineData("9223372036854775807L..9223372036854775806L by 1L", 0)]
     [InlineData("-9223372036854775808L..-9223372036854775806L by 1L", 2)]
-    public void ExclusiveUnitRangesPreserveSignedBoundaries(string range, int expected)
+    [InlineData("2147483646..=2147483647 by 2", 1)]
+    [InlineData("-2147483647..=-2147483648 by -2", 1)]
+    [InlineData("9223372036854775806L..=9223372036854775807L by 2L", 1)]
+    [InlineData("-9223372036854775807L..=-9223372036854775808L by -2L", 1)]
+    public void ContinuePreservesSignedRangeBoundaries(string range, int expected)
     {
         var source = $$"""
             public static class Ranges {

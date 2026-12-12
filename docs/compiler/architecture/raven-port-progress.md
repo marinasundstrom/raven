@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable array, range and iterator expansion (2026-12-12)
+
+Both sources implement `PortableLoopLowering` with common admission checks
+and expansion for vectors, signed ranges and reference enumerators.
+The C# adapter owns target opt-in and connects the current visitor, label
+allocation and conversion services. Early iterator expansion can establish
+a disposal lifetime. Late planning cannot. Range lowering reuses the typed
+zero literal and builds its statements in a pre-sized immutable array builder.
+
+The .NET 11 C# parity run passed 5,268 cases. All 12 shared cases passed
+against the isolated Raven expansion with IL verification. These tests
+exercise both acquisition styles, receiver validation, operand visits,
+integer width and cleanup selection. All 180 focused tests passed, including
+four additional cases for signed overflow at a range continuation in both
+directions and widths. Native neoCLR execution and whole-library
+bootstrapping of this revision remain unverified.
+
 ## Loop destinations and labeled transfers (2026-12-12)
 
 Ported `while`, `loop`, label chains and statement and expression transfers
@@ -24,7 +41,7 @@ restore them in `finally`. The C# lowerer creates this state on demand.
 Retained loops shield their own transfers, while labeled transfers can
 still reach an enclosing loop. Portable expansion checks the iteration
 kind before looking up any disposal contract. Array, signed range and
-enumerator expansion bodies remain C# adapters for a subsequent slice.
+enumerator expansion bodies were ported in the following slice.
 
 The .NET 11 C# parity suite passed 5,256 cases. All seven new shared cases
 passed against the isolated Raven port with IL verification. The 151
