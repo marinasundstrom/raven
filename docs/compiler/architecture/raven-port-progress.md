@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Synthesized record and union method signatures (2026-12-12)
+
+Extracted the declaration check into SynthesizedMemberSignatures in C# and Raven. Ordinary generated methods require a non-generic signature with by-value inputs. Operator matching still strips nullable reference annotations. The binding and body paths share the inherited PrintMembers lookup. Review readonly metadata selection for overloaded PrintMembers on mutable structs separately.
+
+Two .NET 11 runtime comparisons failed in emission before the fix and now match C#. All 102 focused tests and 4,874 C# parity cases passed. The isolated Raven build passed IL verification and 177 shared tests. The native backend was not executed.
+
 ## Record display synthesis (2026-12-12)
 
 RecordDisplayServices supplies the selected builder type and optional execution stack check. Both implementations avoid re-resolving unprojected fields and properties. Constructed owners still project members. Only printable members trigger Append lookup in PrintMembers. Native neoCLR does not acquire a System.Text.StringBuilder dependency through this host service.

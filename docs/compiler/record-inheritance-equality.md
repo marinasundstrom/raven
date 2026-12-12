@@ -57,6 +57,11 @@ Generated CLI text follows C# record formatting, including nonpositional and
 generic records, public fields/readable properties, computed getters, empty/null
 values and base PrintMembers dispatch. It uses System.Text.StringBuilder and
 synthesizes the appropriate private/protected PrintMembers method when absent.
+Binding and body synthesis use the same inherited PrintMembers lookup. Only
+a non-generic instance method with one by-value StringBuilder parameter can
+supply that base call. A generic or by-reference overload on the record also
+leaves room for the generated method. RecordDisplayParityTests compares both
+overload cases with Roslyn, including runtime text and equality metadata.
 Root formatting calls RuntimeHelpers.EnsureSufficientExecutionStack when available.
 SynthesizeStructuralToString remains the existing opt-out configuration. No new
 syntax tokens, syntax nodes or TextMate patterns are needed; existing member

@@ -53,9 +53,7 @@ internal static partial class SynthesizedMethodBodyFactory
         var hasMembers = CreateSynthesizedLocal(method, services.GetSpecialType(SpecialType.System_Boolean), "hasMembers");
         var access = new BoundLocalAccess(hasMembers);
         var baseType = recordType.IsValueType ? null : owner.BaseType;
-        var basePrint = baseType?.GetMembers("PrintMembers").OfType<MethodSymbol>().FirstOrDefault(candidate =>
-            !candidate.IsStatic && !candidate.IsGenericMethod && candidate.Parameters is [{ RefKind: RefKind.None }] &&
-            SymbolEqualityComparer.Default.Equals(candidate.Parameters[0].Type, builderType));
+        var basePrint = SynthesizedMemberSignatures.FindPrintMembers(baseType, builderType);
         BoundExpression initial;
         if (basePrint is not null)
         {

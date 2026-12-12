@@ -50,10 +50,7 @@ internal static partial class SynthesizedMethodBodyFactory {
         let hasMembers = CreateSynthesizedLocal(method, services.GetSpecialType(SpecialType.System_Boolean), "hasMembers")
         let access = BoundLocalAccess(hasMembers)
         let baseType: NamedTypeSymbol? = if recordType.IsValueType then null else owner.BaseType
-        let basePrint = baseType?.GetMembers("PrintMembers").OfType<MethodSymbol>().FirstOrDefault(candidate =>
-            !candidate.IsStatic && !candidate.IsGenericMethod && candidate.Parameters.Length == 1 &&
-            candidate.Parameters[0].RefKind == RefKind.None &&
-            SymbolEqualityComparer.Default.Equals(candidate.Parameters[0].Type, builderType))
+        let basePrint = SynthesizedMemberSignatures.FindPrintMembers(baseType, builderType)
         let initial: BoundExpression = if let inherited: MethodSymbol = basePrint {
             BoundInvocationExpression(inherited, [builder], BoundBaseExpression(baseType!))
         } else {

@@ -4637,7 +4637,7 @@ public partial class SemanticModel
             if (!Compilation.Options.SynthesizeStructuralToString)
                 return;
 
-            if (!HasMethod(unionSymbol, SynthesizedUnionMethodNames.FormatValueHelper, MethodKind.Ordinary, objectType!))
+            if (!SynthesizedMemberSignatures.HasMethod(unionSymbol, SynthesizedUnionMethodNames.FormatValueHelper, MethodKind.Ordinary, objectType!))
             {
                 var formatValueHelper = new SourceMethodSymbol(
                     SynthesizedUnionMethodNames.FormatValueHelper,
@@ -7069,8 +7069,8 @@ public partial class SemanticModel
 
         var recordComparisonParameterType = recordSymbol.IsValueType
             ? (TypeSymbol)recordSymbol : recordSymbol.GetNullableType();
-        if (!HasMethod(recordSymbol, "Equals", MethodKind.Ordinary, recordSymbol) &&
-            !HasMethod(recordSymbol, "Equals", MethodKind.Ordinary, recordComparisonParameterType))
+        if (!SynthesizedMemberSignatures.HasMethod(recordSymbol, "Equals", MethodKind.Ordinary, recordSymbol) &&
+            !SynthesizedMemberSignatures.HasMethod(recordSymbol, "Equals", MethodKind.Ordinary, recordComparisonParameterType))
         {
             var equalsTyped = new SourceMethodSymbol(
                 "Equals",
@@ -7101,7 +7101,7 @@ public partial class SemanticModel
             recordBase.GetMembers("Equals").OfType<MethodSymbol>().FirstOrDefault(candidate =>
                 !candidate.IsStatic && candidate.Parameters.Length == 1 &&
                 SymbolEqualityComparer.Default.Equals(candidate.Parameters[0].Type.GetNonNullableType(), recordBase)) is { } baseTypedEquals &&
-            !HasMethod(recordSymbol, "Equals", MethodKind.Ordinary, baseTypedEquals.Parameters[0].Type))
+            !SynthesizedMemberSignatures.HasMethod(recordSymbol, "Equals", MethodKind.Ordinary, baseTypedEquals.Parameters[0].Type))
         {
             var baseEqualsOverride = new SourceMethodSymbol("Equals", boolType,
                 ImmutableArray<SourceParameterSymbol>.Empty, recordSymbol, recordSymbol,
@@ -7114,8 +7114,8 @@ public partial class SemanticModel
             baseEqualsOverride.SetOverriddenMethod(baseTypedEquals);
         }
 
-        if (!HasMethod(recordSymbol, "Equals", MethodKind.Ordinary, objectType) &&
-            !HasMethod(recordSymbol, "Equals", MethodKind.Ordinary, equalsObject.Parameters[0].Type))
+        if (!SynthesizedMemberSignatures.HasMethod(recordSymbol, "Equals", MethodKind.Ordinary, objectType) &&
+            !SynthesizedMemberSignatures.HasMethod(recordSymbol, "Equals", MethodKind.Ordinary, equalsObject.Parameters[0].Type))
         {
             var equalsObj = new SourceMethodSymbol(
                 "Equals",
@@ -7144,7 +7144,7 @@ public partial class SemanticModel
             equalsObj.SetParameters(ImmutableArray.Create(otherParameter));
         }
 
-        if (!HasMethod(recordSymbol, "GetHashCode", MethodKind.Ordinary))
+        if (!SynthesizedMemberSignatures.HasMethod(recordSymbol, "GetHashCode", MethodKind.Ordinary))
         {
             var hashMethod = new SourceMethodSymbol(
                 "GetHashCode",
@@ -7164,7 +7164,7 @@ public partial class SemanticModel
         }
 
         if (Compilation.Options.SynthesizeStructuralToString &&
-            !HasMethod(recordSymbol, "ToString", MethodKind.Ordinary))
+            !SynthesizedMemberSignatures.HasMethod(recordSymbol, "ToString", MethodKind.Ordinary))
         {
             var toStringMethod = new SourceMethodSymbol(
                 "ToString",
@@ -7185,11 +7185,10 @@ public partial class SemanticModel
 
         if (Compilation.Options.SynthesizeStructuralToString &&
             Compilation.GetTypeByMetadataName("System.Text.StringBuilder") is { } builderType &&
-            !HasMethod(recordSymbol, "PrintMembers", MethodKind.Ordinary, builderType))
+            !SynthesizedMemberSignatures.HasMethod(recordSymbol, "PrintMembers", MethodKind.Ordinary, builderType))
         {
-            var basePrint = recordSymbol.IsValueType ? null : recordSymbol.BaseType?.GetMembers("PrintMembers")
-                .OfType<MethodSymbol>().FirstOrDefault(candidate => !candidate.IsStatic && candidate.Parameters.Length == 1 &&
-                    SymbolEqualityComparer.Default.Equals(candidate.Parameters[0].Type, builderType));
+            var basePrint = recordSymbol.IsValueType ? null
+                : SynthesizedMemberSignatures.FindPrintMembers(recordSymbol.BaseType, builderType);
             var printMembers = new SourceMethodSymbol(
                 "PrintMembers", boolType, ImmutableArray<SourceParameterSymbol>.Empty,
                 recordSymbol, recordSymbol, namespaceSymbol, [location], references,
@@ -7204,7 +7203,7 @@ public partial class SemanticModel
                 printMembers.SetOverriddenMethod(basePrint);
         }
 
-        if (!HasMethod(recordSymbol, "op_Equality", MethodKind.UserDefinedOperator, recordSymbol, recordSymbol))
+        if (!SynthesizedMemberSignatures.HasMethod(recordSymbol, "op_Equality", MethodKind.UserDefinedOperator, recordSymbol, recordSymbol))
         {
             var equalsOperator = new SourceMethodSymbol(
                 "op_Equality",
@@ -7238,7 +7237,7 @@ public partial class SemanticModel
             equalsOperator.SetParameters(ImmutableArray.Create(leftParameter, rightParameter));
         }
 
-        if (!HasMethod(recordSymbol, "op_Inequality", MethodKind.UserDefinedOperator, recordSymbol, recordSymbol))
+        if (!SynthesizedMemberSignatures.HasMethod(recordSymbol, "op_Inequality", MethodKind.UserDefinedOperator, recordSymbol, recordSymbol))
         {
             var notEqualsOperator = new SourceMethodSymbol(
                 "op_Inequality",
@@ -7336,7 +7335,7 @@ public partial class SemanticModel
         }
 
         if (!recordSymbol.IsValueType &&
-            !HasMethod(recordSymbol, Compilation.RuntimeRecordCloneMethodName, MethodKind.Ordinary))
+            !SynthesizedMemberSignatures.HasMethod(recordSymbol, Compilation.RuntimeRecordCloneMethodName, MethodKind.Ordinary))
         {
             var baseClone = recordSymbol.BaseType?.GetMembers(Compilation.RuntimeRecordCloneMethodName)
                 .OfType<MethodSymbol>().FirstOrDefault(method => !method.IsStatic && method.Parameters.IsEmpty);
@@ -7366,44 +7365,6 @@ public partial class SemanticModel
             if (baseClone is not null)
                 clone.SetOverriddenMethod(baseClone);
         }
-    }
-
-    private static bool HasMethod(
-        SourceNamedTypeSymbol typeSymbol,
-        string name,
-        MethodKind methodKind,
-        params TypeSymbol[] parameters)
-    {
-        foreach (var method in typeSymbol.GetMembers(name).OfType<MethodSymbol>())
-        {
-            if (method.MethodKind != methodKind)
-                continue;
-
-            if (method.Parameters.Length != parameters.Length)
-                continue;
-
-            var matches = true;
-            for (var i = 0; i < parameters.Length; i++)
-            {
-                var actualType = method.Parameters[i].Type;
-                var expectedType = parameters[i];
-                if (methodKind == MethodKind.UserDefinedOperator)
-                {
-                    actualType = StripNullableAnnotation(actualType);
-                    expectedType = StripNullableAnnotation(expectedType);
-                }
-                if (!SymbolEqualityComparer.Default.Equals(actualType, expectedType))
-                {
-                    matches = false;
-                    break;
-                }
-            }
-
-            if (matches)
-                return true;
-        }
-
-        return false;
     }
 
     private static bool HasDeconstruct(SourceNamedTypeSymbol typeSymbol, ImmutableArray<SourcePropertySymbol>? deconstructProperties = null)

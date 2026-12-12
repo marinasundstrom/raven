@@ -440,9 +440,13 @@ Generated equality and hashing use stored instance state, not computed getters.
 Copying preserves that state without evaluating getters. Generated `ToString()`
 uses C# record formatting (`Person { Name = Ada, Age = 42, Description = Ada }`),
 including public computed properties and excluding private storage. Strings are
-not quoted and null values print as empty text. A compatible `PrintMembers`
-method can customize the member text. A nonpositional or empty positional record
-does not acquire a zero-parameter `Deconstruct` method.
+not quoted and null values print as empty text. On .NET, a non-generic instance
+method `func PrintMembers(builder: System.Text.StringBuilder) -> bool` can
+customize the member text. Generic overloads and overloads that take the builder
+by reference leave the generated method in place.
+
+A nonpositional or empty positional record does not acquire a zero-parameter
+`Deconstruct` method.
 
 The compatibility work is incremental; see
 [record compatibility status](../../compiler/record-inheritance-equality.md)

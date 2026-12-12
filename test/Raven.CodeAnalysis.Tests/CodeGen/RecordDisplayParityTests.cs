@@ -30,6 +30,24 @@ public class RecordDisplayParityTests
             }
             """, null!];
         yield return ["""
+            record class Overloads(Value: int) {
+                private func PrintMembers<T>(builder: System.Text.StringBuilder) -> bool => false
+            }
+            """, """
+            public sealed record Overloads(int Value) {
+                private bool PrintMembers<T>(System.Text.StringBuilder builder) => false;
+            }
+            """, new object[] { 7 }];
+        yield return ["""
+            record class ByReference(Value: int) {
+                private func PrintMembers(ref builder: System.Text.StringBuilder) -> bool => false
+            }
+            """, """
+            public sealed record ByReference(int Value) {
+                private bool PrintMembers(ref System.Text.StringBuilder builder) => false;
+            }
+            """, new object[] { 7 }];
+        yield return ["""
             record class Custom {
                 private func PrintMembers(builder: System.Text.StringBuilder) -> bool {
                     builder.Append("custom")

@@ -1,5 +1,9 @@
 # Syntactic and semantic stabilization
 
+## Overloads suppressing generated record methods (2026-12-12)
+
+A generic PrintMembers<T>(StringBuilder) or PrintMembers(ref StringBuilder) prevented synthesis of PrintMembers(StringBuilder), causing an emission exception. RecordDisplayParityTests now compares both records with Roslyn. SynthesizedBodyRecordDisplayTests covers the declaration check and base method selection against both implementations.
+
 ## Record display member selection (2026-12-12)
 
 Use the by-value Append(object) overload even when a by-reference overload exists. SynthesizedBodyRecordDisplayTests covers the conditional space in ToString, member order and visibility, one Append lookup per nonempty body and the stack check for an empty record.

@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
 
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
@@ -48,6 +49,24 @@ public sealed class SynthesizedBodyRecordDisplayTests
             SpecialType.System_Unit => unit,
             _ => throw new InvalidOperationException()
         }));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UnrelatedOverloadsDoNotSuppressPrintMembers(bool generic)
+    {
+        var overload = Method(_owner, "PrintMembers", _boolean, Input(_builder, generic ? RefKind.None : RefKind.Ref));
+        Set(overload, "get_IsGenericMethod", generic);
+        var syntax = SyntaxTree.ParseText("func PrintMembers() {}").GetRoot();
+        Set(overload, "get_DeclaringSyntaxReferences", ImmutableArray.Create(syntax.GetReference()));
+        _owner.AddMember(overload);
+        Assert.False(SynthesizedMemberSignatures.HasMethod(_owner, "PrintMembers", MethodKind.Ordinary, _builder));
+        Assert.Null(SynthesizedMemberSignatures.FindPrintMembers(_owner, _builder));
+
+        _owner.AddMember(_print);
+        Assert.True(SynthesizedMemberSignatures.HasMethod(_owner, "PrintMembers", MethodKind.Ordinary, _builder));
+        Assert.Same(_print, SynthesizedMemberSignatures.FindPrintMembers(_owner, _builder));
     }
 
     [Fact]
@@ -131,6 +150,7 @@ public sealed class SynthesizedBodyRecordDisplayTests
     {
         var method = Make<MethodSymbol>(SymbolKind.Method, name);
         Set(method, "get_ContainingType", owner);
+        Set(method, "get_MethodKind", MethodKind.Ordinary);
         Set(method, "get_Parameters", inputs.ToImmutableArray());
         Set(method, "get_DeclaringSyntaxReferences", ImmutableArray<SyntaxReference>.Empty);
         Set(method, "get_Locations", ImmutableArray<Location>.Empty);

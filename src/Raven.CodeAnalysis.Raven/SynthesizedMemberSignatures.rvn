@@ -1,0 +1,77 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class SynthesizedMemberSignatures {
+    internal static func HasMethod(type: SourceNamedTypeSymbol, name: string, kind: MethodKind, params parameters: TypeSymbol[]) -> bool {
+        for member in type.GetMembers(name) {
+            if member is MethodSymbol method && Matches(method, kind, parameters) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    internal static func FindPrintMembers(owner: NamedTypeSymbol?, builderType: TypeSymbol) -> MethodSymbol? {
+        let type: NamedTypeSymbol = owner else {
+            return null
+        }
+
+        for member in type.GetMembers("PrintMembers") {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            if method.IsStatic || method.IsGenericMethod {
+                continue
+            }
+
+            let inputs = method.Parameters
+            if inputs.Length == 1 && inputs[0].RefKind == RefKind.None &&
+                SymbolEqualityComparer.Default.Equals(inputs[0].Type, builderType) {
+                return method
+            }
+        }
+
+        return null
+    }
+
+    private static func Matches(method: MethodSymbol, kind: MethodKind, parameters: TypeSymbol[]) -> bool {
+        if method.MethodKind != kind || method.IsGenericMethod {
+            return false
+        }
+
+        let inputs = method.Parameters
+        if inputs.Length != parameters.Length {
+            return false
+        }
+
+        for index in 0..inputs.Length {
+            let input = inputs[index]
+            if input.RefKind != RefKind.None {
+                return false
+            }
+
+            var actual = input.Type
+            var expected = parameters[index]
+            if kind == MethodKind.UserDefinedOperator {
+                actual = StripAnnotation(actual)
+                expected = StripAnnotation(expected)
+            }
+
+            if !SymbolEqualityComparer.Default.Equals(actual, expected) {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    private static func StripAnnotation(type: TypeSymbol) -> TypeSymbol {
+        var current = type
+        while current is NullableTypeSymbol { AbiProjection: NullableAbiProjection.AnnotatedUnderlyingType } nullable {
+            current = nullable.UnderlyingType
+        }
+        return current
+    }
+}
