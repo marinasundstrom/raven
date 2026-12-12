@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Default imports and Optional convention (2026-12-12)
+
+The three shared contracts check the exact multiline constant, SourceText,
+the parsed global block with ten imports and the Optional convention names.
+All three pass in isolation against both implementations on .NET 11. ILVerify
+accepts the emitted Raven component. The C# parity suite passes 4,678 tests.
+
+The full integration snapshot at 6050944de separately passed 4,729 Raven
+tests with no skips. The library built with 3,215 warnings and no errors.
+Its SHA-256 matches the test copy
+(`44683fbaecef640471dc57f12a253ff159dd3e919fef86b0c6ed82ccbfda0b14`).
+That build predates the scripting and prelude slices.
+
 ## String constant binding (2026-12-12)
 
 The original prelude probe failed with three RAV0171 diagnostics. The corrected
