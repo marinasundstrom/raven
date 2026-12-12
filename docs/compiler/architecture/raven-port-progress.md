@@ -16,6 +16,14 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Constructor closure verification (2026-12-12)
+
+The source index port exposed an invalid receiver capture. The reduced
+regression now executes and verifies, and all 88 related .NET 11 tests
+pass. The isolated Raven index assembly also passes ILVerify with the
+corrected C# emitter. The portable constructor sequence already initializes
+the base before lowering body captures.
+
 ## Formatting boundaries in expanded documents (2026-12-12)
 
 The existing macro expansion failure and two new shared LF and CRLF cases

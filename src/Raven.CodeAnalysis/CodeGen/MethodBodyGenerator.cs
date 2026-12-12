@@ -1183,6 +1183,11 @@ internal partial class MethodBodyGenerator
         // step-in can consistently land inside the member body.
         EmitMethodEntrySequencePointOnce();
 
+        // Declaring locals can publish self into a shared closure. Initialize the
+        // receiver first so field stores and the base call use the actual argument.
+        if (syntax is BaseConstructorDeclarationSyntax or ParameterlessConstructorDeclarationSyntax or InitializerBlockDeclarationSyntax)
+            EmitConstructorAndFieldInitializers();
+
         if (boundBody != null)
             DeclareLocals(boundBody);
 
@@ -1343,9 +1348,7 @@ internal partial class MethodBodyGenerator
                 }
                 break;
 
-            case BaseConstructorDeclarationSyntax constructorDeclaration:
-                EmitConstructorAndFieldInitializers();
-
+            case BaseConstructorDeclarationSyntax:
                 if (MethodSymbol is not SourceMethodSymbol { DelegatesToSameTypeConstructor: true } delegating ||
                     delegating.ConstructorInitializer!.Constructor.OriginalDefinition?.UnderlyingSymbol is SynthesizedDefaultValueTypeConstructorSymbol)
                 {
@@ -1367,7 +1370,6 @@ internal partial class MethodBodyGenerator
                 break;
 
             case ParameterlessConstructorDeclarationSyntax:
-                EmitConstructorAndFieldInitializers();
                 EmitLifecycleInitBlocks(semanticModel, MethodSymbol.IsStatic);
                 EmitPrimaryInitializerBlocks(semanticModel);
 
@@ -1375,7 +1377,6 @@ internal partial class MethodBodyGenerator
                 break;
 
             case InitializerBlockDeclarationSyntax:
-                EmitConstructorAndFieldInitializers();
                 EmitLifecycleInitBlocks(semanticModel, MethodSymbol.IsStatic);
                 EmitPrimaryInitializerBlocks(semanticModel);
 

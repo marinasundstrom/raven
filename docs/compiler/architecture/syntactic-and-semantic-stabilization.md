@@ -1,5 +1,19 @@
 # Syntactic and semantic stabilization
 
+## Constructor closures and receiver initialization (2026-12-12)
+
+A local function in the source declaration index captured the constructor
+receiver. The .NET emitter allocated the closure during local declaration and
+stored the uninitialized receiver into it. ILVerify reported UninitStack and
+InitOnly. A reduced example returned 42 even with invalid IL, so the regression
+checks execution and verification.
+
+The .NET emitter now runs the existing constructor and field initialization
+plan before declaring body locals. This preserves the order of field stores
+relative to the base call. The portable linear body already lowers base
+initialization before the body and has no equivalent early closure store.
+No image format change is involved. MethodBodyGenerator is still C# only.
+
 ## Formatting across an annotated statement boundary (2026-12-12)
 
 Expanding a freestanding macro in a local initializer could join the next
