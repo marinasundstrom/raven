@@ -296,6 +296,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/SourceDeclarationLookupTests.cs" Link="SourceDeclarationLookupTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/NamespaceExpansionTests.cs" Link="NamespaceExpansionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/CompilationLookupContractTests.cs" Link="CompilationLookupContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/ExtensionLookupContractTests.cs" Link="ExtensionLookupContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Functions/Parameters/ParameterSyntaxUtilitiesTests.cs" Link="ParameterSyntaxUtilitiesTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IncrementalPlanContractTests.cs" Link="IncrementalPlanContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/DescriptorTransferTests.cs" Link="DescriptorTransferTests.cs" />

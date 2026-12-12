@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Ported extension member lookup to Raven. Default results now expose safe empty collections. Partial cache hits ignore failed outputs and reuse distinct immutable arrays.
+
 - 2026-12-12: Fixed .NET emission of class-constrained generic arguments passed to interfaces, including extension receivers.
 
 - 2026-12-12: Named extension lookup now finds members in differently named nested types and recognizes source extension properties. Metadata-only searches no longer hide source results for the same namespace.

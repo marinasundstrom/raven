@@ -17,13 +17,14 @@ public enum ExtensionMemberKinds
     All = InstanceMethods | InstanceProperties | StaticMethods | StaticProperties,
 }
 
-public readonly struct ExtensionMemberLookupResult
+public readonly record struct ExtensionMemberLookupResult
 {
-    public static ExtensionMemberLookupResult Empty { get; } = new(
-        ImmutableArray<MethodSymbol>.Empty,
-        ImmutableArray<PropertySymbol>.Empty,
-        ImmutableArray<MethodSymbol>.Empty,
-        ImmutableArray<PropertySymbol>.Empty);
+    public static ExtensionMemberLookupResult Empty => default;
+
+    private readonly ImmutableArray<MethodSymbol> _instanceMethods;
+    private readonly ImmutableArray<PropertySymbol> _instanceProperties;
+    private readonly ImmutableArray<MethodSymbol> _staticMethods;
+    private readonly ImmutableArray<PropertySymbol> _staticProperties;
 
     public ExtensionMemberLookupResult(
         ImmutableArray<MethodSymbol> instanceMethods,
@@ -31,32 +32,48 @@ public readonly struct ExtensionMemberLookupResult
         ImmutableArray<MethodSymbol> staticMethods,
         ImmutableArray<PropertySymbol> staticProperties)
     {
-        InstanceMethods = instanceMethods.IsDefault ? ImmutableArray<MethodSymbol>.Empty : instanceMethods;
-        InstanceProperties = instanceProperties.IsDefault ? ImmutableArray<PropertySymbol>.Empty : instanceProperties;
-        StaticMethods = staticMethods.IsDefault ? ImmutableArray<MethodSymbol>.Empty : staticMethods;
-        StaticProperties = staticProperties.IsDefault ? ImmutableArray<PropertySymbol>.Empty : staticProperties;
+        _instanceMethods = instanceMethods.IsDefaultOrEmpty ? default : instanceMethods;
+        _instanceProperties = instanceProperties.IsDefaultOrEmpty ? default : instanceProperties;
+        _staticMethods = staticMethods.IsDefaultOrEmpty ? default : staticMethods;
+        _staticProperties = staticProperties.IsDefaultOrEmpty ? default : staticProperties;
     }
 
-    public ImmutableArray<MethodSymbol> InstanceMethods { get; }
+    public ImmutableArray<MethodSymbol> InstanceMethods
+        => _instanceMethods.IsDefault ? ImmutableArray<MethodSymbol>.Empty : _instanceMethods;
 
-    public ImmutableArray<PropertySymbol> InstanceProperties { get; }
+    public ImmutableArray<PropertySymbol> InstanceProperties
+        => _instanceProperties.IsDefault ? ImmutableArray<PropertySymbol>.Empty : _instanceProperties;
 
-    public ImmutableArray<MethodSymbol> StaticMethods { get; }
+    public ImmutableArray<MethodSymbol> StaticMethods
+        => _staticMethods.IsDefault ? ImmutableArray<MethodSymbol>.Empty : _staticMethods;
 
-    public ImmutableArray<PropertySymbol> StaticProperties { get; }
+    public ImmutableArray<PropertySymbol> StaticProperties
+        => _staticProperties.IsDefault ? ImmutableArray<PropertySymbol>.Empty : _staticProperties;
 
-    public bool IsEmpty =>
-        InstanceMethods.IsDefaultOrEmpty &&
-        InstanceProperties.IsDefaultOrEmpty &&
-        StaticMethods.IsDefaultOrEmpty &&
-        StaticProperties.IsDefaultOrEmpty;
+    public bool IsEmpty => _instanceMethods.IsDefault && _instanceProperties.IsDefault &&
+        _staticMethods.IsDefault && _staticProperties.IsDefault;
+}
+
+internal interface ExtensionLookupServices
+{
+    IEnumerable<MethodSymbol> LookupExtensionMethods(string? name, TypeSymbol receiverType, bool includePartialMatches);
+    bool TryGetCachedExtensionMethods(string? name, TypeSymbol receiverType, bool includePartialMatches, out ImmutableArray<MethodSymbol> members);
+
+    IEnumerable<PropertySymbol> LookupExtensionProperties(string? name, TypeSymbol receiverType, bool includePartialMatches);
+    bool TryGetCachedExtensionProperties(string? name, TypeSymbol receiverType, bool includePartialMatches, out ImmutableArray<PropertySymbol> members);
+
+    IEnumerable<MethodSymbol> LookupExtensionStaticMethods(string? name, TypeSymbol receiverType, bool includePartialMatches);
+    bool TryGetCachedExtensionStaticMethods(string? name, TypeSymbol receiverType, bool includePartialMatches, out ImmutableArray<MethodSymbol> members);
+
+    IEnumerable<PropertySymbol> LookupExtensionStaticProperties(string? name, TypeSymbol receiverType, bool includePartialMatches);
+    bool TryGetCachedExtensionStaticProperties(string? name, TypeSymbol receiverType, bool includePartialMatches, out ImmutableArray<PropertySymbol> members);
 }
 
 internal static class ExtensionMemberLookup
 {
     public static ExtensionMemberLookupResult Lookup(
-        Binder binder,
-        TypeSymbol receiverType,
+        ExtensionLookupServices binder,
+        TypeSymbol? receiverType,
         string? name = null,
         bool includePartialMatches = false,
         ExtensionMemberKinds kinds = ExtensionMemberKinds.All)
@@ -86,8 +103,8 @@ internal static class ExtensionMemberLookup
     }
 
     public static bool TryGetCached(
-        Binder binder,
-        TypeSymbol receiverType,
+        ExtensionLookupServices binder,
+        TypeSymbol? receiverType,
         out ExtensionMemberLookupResult result,
         string? name = null,
         bool includePartialMatches = false,
@@ -99,7 +116,7 @@ internal static class ExtensionMemberLookup
         if (receiverType is null || receiverType.TypeKind == TypeKind.Error || kinds == ExtensionMemberKinds.None)
             return false;
 
-        var allRequestedLookupsCached = true;
+        var complete = true;
         var instanceMethods = ImmutableArray<MethodSymbol>.Empty;
         var instanceProperties = ImmutableArray<PropertySymbol>.Empty;
         var staticMethods = ImmutableArray<MethodSymbol>.Empty;
@@ -107,53 +124,89 @@ internal static class ExtensionMemberLookup
 
         if (kinds.HasFlag(ExtensionMemberKinds.InstanceMethods))
         {
-            if (binder.TryGetCachedExtensionMethods(name, receiverType, includePartialMatches, out instanceMethods))
-                instanceMethods = DistinctSymbols(instanceMethods);
+            if (binder.TryGetCachedExtensionMethods(name, receiverType, includePartialMatches, out var cached))
+                instanceMethods = DistinctCached(cached);
             else
-                allRequestedLookupsCached = false;
+                complete = false;
         }
 
         if (kinds.HasFlag(ExtensionMemberKinds.InstanceProperties))
         {
-            if (binder.TryGetCachedExtensionProperties(name, receiverType, includePartialMatches, out instanceProperties))
-                instanceProperties = DistinctSymbols(instanceProperties);
+            if (binder.TryGetCachedExtensionProperties(name, receiverType, includePartialMatches, out var cached))
+                instanceProperties = DistinctCached(cached);
             else
-                allRequestedLookupsCached = false;
+                complete = false;
         }
 
         if (kinds.HasFlag(ExtensionMemberKinds.StaticMethods))
         {
-            if (binder.TryGetCachedExtensionStaticMethods(name, receiverType, includePartialMatches, out staticMethods))
-                staticMethods = DistinctSymbols(staticMethods);
+            if (binder.TryGetCachedExtensionStaticMethods(name, receiverType, includePartialMatches, out var cached))
+                staticMethods = DistinctCached(cached);
             else
-                allRequestedLookupsCached = false;
+                complete = false;
         }
 
         if (kinds.HasFlag(ExtensionMemberKinds.StaticProperties))
         {
-            if (binder.TryGetCachedExtensionStaticProperties(name, receiverType, includePartialMatches, out staticProperties))
-                staticProperties = DistinctSymbols(staticProperties);
+            if (binder.TryGetCachedExtensionStaticProperties(name, receiverType, includePartialMatches, out var cached))
+                staticProperties = DistinctCached(cached);
             else
-                allRequestedLookupsCached = false;
+                complete = false;
         }
 
         result = new ExtensionMemberLookupResult(instanceMethods, instanceProperties, staticMethods, staticProperties);
-        return allRequestedLookupsCached;
+        return complete;
+    }
+
+    private static ImmutableArray<TSymbol> DistinctCached<TSymbol>(ImmutableArray<TSymbol> symbols)
+        where TSymbol : class, Symbol
+    {
+        if (symbols.IsDefaultOrEmpty)
+            return ImmutableArray<TSymbol>.Empty;
+        if (symbols.Length == 1)
+            return symbols;
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < symbols.Length; i++)
+        {
+            if (seen.Add(symbols[i].GetShallowLookupIdentityKey()))
+                continue;
+
+            // Copy the unique prefix only when there is a duplicate to remove.
+            var builder = ImmutableArray.CreateBuilder<TSymbol>(symbols.Length - 1);
+            builder.AddRange(symbols, i);
+            for (var j = i + 1; j < symbols.Length; j++)
+            {
+                if (seen.Add(symbols[j].GetShallowLookupIdentityKey()))
+                    builder.Add(symbols[j]);
+            }
+            return builder.ToImmutable();
+        }
+        return symbols;
     }
 
     private static ImmutableArray<TSymbol> DistinctSymbols<TSymbol>(IEnumerable<TSymbol> symbols)
         where TSymbol : class, Symbol
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
+        if (symbols is ImmutableArray<TSymbol> cached)
+            return DistinctCached(cached);
+
+        using var iterator = symbols.GetEnumerator();
+        if (!iterator.MoveNext())
+            return ImmutableArray<TSymbol>.Empty;
+        var first = iterator.Current;
+        if (!iterator.MoveNext())
+            return ImmutableArray.Create(first);
+
+        var seen = new HashSet<string>(StringComparer.Ordinal) { first.GetShallowLookupIdentityKey() };
         var builder = ImmutableArray.CreateBuilder<TSymbol>();
-
-        foreach (var symbol in symbols)
+        builder.Add(first);
+        do
         {
-            if (!seen.Add(symbol.GetShallowLookupIdentityKey()))
-                continue;
-
-            builder.Add(symbol);
-        }
+            var symbol = iterator.Current;
+            if (seen.Add(symbol.GetShallowLookupIdentityKey()))
+                builder.Add(symbol);
+        } while (iterator.MoveNext());
 
         return builder.ToImmutable();
     }

@@ -46,7 +46,7 @@ internal readonly struct BinderExtensionLookupKey : IEquatable<BinderExtensionLo
     }
 }
 
-internal abstract partial class Binder
+internal abstract partial class Binder : ExtensionLookupServices
 {
     protected readonly DiagnosticBag _diagnostics;
 

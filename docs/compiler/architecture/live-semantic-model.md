@@ -430,6 +430,17 @@ takes one snapshot per visited type, without forcing declarations. It filters
 the members by name while visiting nested types independently, and skips
 child namespaces. Receiver applicability remains a binder decision.
 
+The shared extension lookup queries only the requested member kinds through
+`ExtensionLookupServices`. A cache-only query returns false if any requested
+kind misses. Its result retains hits for the other kinds and ignores outputs
+from failed queries. It never falls back to live lookup. Each kind keeps the
+first symbol for each shallow lookup identity in discovery order.
+
+`ExtensionMemberLookupResult` is a readonly record struct. Its default value
+and explicitly empty results compare equal and expose iterable empty arrays.
+Nonempty arrays use immutable array storage identity for equality. Lookup
+reuses a cached array when its symbols are already distinct.
+
 Alias targets follow this rule during early declaration binding too. While
 declaration completion is suppressed, qualified non-generic type aliases consult
 the source declaration index before retaining a metadata candidate. Only the

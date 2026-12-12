@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Extension lookup results (2026-12-12)
+
+A default result exposed uninitialized immutable arrays. The readonly record
+struct now normalizes empty storage and returns safe empty arrays in both
+implementations. A failed cache query cannot contribute its output to the
+result, even if a provider writes a nonempty array before returning false.
+Shared tests cover partial hits, default and empty equality, storage reuse,
+first-match order and enumerator disposal.
+
 ## Generic arguments passed to interfaces (.NET, 2026-12-12)
 
 The extension lookup translation passed a class-constrained type parameter

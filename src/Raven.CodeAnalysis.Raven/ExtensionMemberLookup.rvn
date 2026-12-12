@@ -1,0 +1,248 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+public readonly record struct ExtensionMemberLookupResult {
+    static val Empty: ExtensionMemberLookupResult => default
+
+    private readonly field _instanceMethods: ImmutableArray<MethodSymbol>
+
+    private readonly field _instanceProperties: ImmutableArray<PropertySymbol>
+
+    private readonly field _staticMethods: ImmutableArray<MethodSymbol>
+
+    private readonly field _staticProperties: ImmutableArray<PropertySymbol>
+
+    init(
+        instanceMethods: ImmutableArray<MethodSymbol>,
+        instanceProperties: ImmutableArray<PropertySymbol>,
+        staticMethods: ImmutableArray<MethodSymbol>,
+        staticProperties: ImmutableArray<PropertySymbol>) : self() {
+        _instanceMethods = if instanceMethods.IsDefaultOrEmpty {
+            default
+        } else {
+            instanceMethods
+        }
+        _instanceProperties = if instanceProperties.IsDefaultOrEmpty {
+            default
+        } else {
+            instanceProperties
+        }
+        _staticMethods = if staticMethods.IsDefaultOrEmpty {
+            default
+        } else {
+            staticMethods
+        }
+        _staticProperties = if staticProperties.IsDefaultOrEmpty {
+            default
+        } else {
+            staticProperties
+        }
+    }
+
+    val InstanceMethods: ImmutableArray<MethodSymbol> => if _instanceMethods.IsDefault {
+        ImmutableArray<MethodSymbol>.Empty
+    } else {
+        _instanceMethods
+    }
+
+    val InstanceProperties: ImmutableArray<PropertySymbol> => if _instanceProperties.IsDefault {
+        ImmutableArray<PropertySymbol>.Empty
+    } else {
+        _instanceProperties
+    }
+
+    val StaticMethods: ImmutableArray<MethodSymbol> => if _staticMethods.IsDefault {
+        ImmutableArray<MethodSymbol>.Empty
+    } else {
+        _staticMethods
+    }
+
+    val StaticProperties: ImmutableArray<PropertySymbol> => if _staticProperties.IsDefault {
+        ImmutableArray<PropertySymbol>.Empty
+    } else {
+        _staticProperties
+    }
+
+    val IsEmpty: bool => _instanceMethods.IsDefault && _instanceProperties.IsDefault &&
+        _staticMethods.IsDefault && _staticProperties.IsDefault
+}
+
+internal interface ExtensionLookupServices {
+    func LookupExtensionMethods(name: string?, receiverType: TypeSymbol, includePartialMatches: bool) -> IEnumerable<MethodSymbol>
+
+    func TryGetCachedExtensionMethods(name: string?, receiverType: TypeSymbol, includePartialMatches: bool, out members: ImmutableArray<MethodSymbol>) -> bool
+
+    func LookupExtensionProperties(name: string?, receiverType: TypeSymbol, includePartialMatches: bool) -> IEnumerable<PropertySymbol>
+
+    func TryGetCachedExtensionProperties(name: string?, receiverType: TypeSymbol, includePartialMatches: bool, out members: ImmutableArray<PropertySymbol>) -> bool
+
+    func LookupExtensionStaticMethods(name: string?, receiverType: TypeSymbol, includePartialMatches: bool) -> IEnumerable<MethodSymbol>
+
+    func TryGetCachedExtensionStaticMethods(name: string?, receiverType: TypeSymbol, includePartialMatches: bool, out members: ImmutableArray<MethodSymbol>) -> bool
+
+    func LookupExtensionStaticProperties(name: string?, receiverType: TypeSymbol, includePartialMatches: bool) -> IEnumerable<PropertySymbol>
+
+    func TryGetCachedExtensionStaticProperties(name: string?, receiverType: TypeSymbol, includePartialMatches: bool, out members: ImmutableArray<PropertySymbol>) -> bool
+}
+
+internal static class ExtensionMemberLookup {
+    static func Lookup(
+        binder: ExtensionLookupServices,
+        receiverType: TypeSymbol?,
+        name: string? = null,
+        includePartialMatches: bool = false,
+        kinds: ExtensionMemberKinds = ExtensionMemberKinds.All) -> ExtensionMemberLookupResult {
+        ArgumentNullException.ThrowIfNull(binder)
+        let receiver: TypeSymbol = receiverType else {
+            return ExtensionMemberLookupResult.Empty
+        }
+        if receiver.TypeKind == TypeKind.Error || kinds == ExtensionMemberKinds.None {
+            return ExtensionMemberLookupResult.Empty
+        }
+
+        let instanceMethods = if kinds.HasFlag(ExtensionMemberKinds.InstanceMethods) {
+            DistinctSymbols(binder.LookupExtensionMethods(name, receiver, includePartialMatches))
+        } else {
+            ImmutableArray<MethodSymbol>.Empty
+        }
+
+        let instanceProperties = if kinds.HasFlag(ExtensionMemberKinds.InstanceProperties) {
+            DistinctSymbols(binder.LookupExtensionProperties(name, receiver, includePartialMatches))
+        } else {
+            ImmutableArray<PropertySymbol>.Empty
+        }
+
+        let staticMethods = if kinds.HasFlag(ExtensionMemberKinds.StaticMethods) {
+            DistinctSymbols(binder.LookupExtensionStaticMethods(name, receiver, includePartialMatches))
+        } else {
+            ImmutableArray<MethodSymbol>.Empty
+        }
+
+        let staticProperties = if kinds.HasFlag(ExtensionMemberKinds.StaticProperties) {
+            DistinctSymbols(binder.LookupExtensionStaticProperties(name, receiver, includePartialMatches))
+        } else {
+            ImmutableArray<PropertySymbol>.Empty
+        }
+
+        return ExtensionMemberLookupResult(instanceMethods, instanceProperties, staticMethods, staticProperties)
+    }
+
+    static func TryGetCached(
+        binder: ExtensionLookupServices,
+        receiverType: TypeSymbol?,
+        out result: ExtensionMemberLookupResult,
+        name: string? = null,
+        includePartialMatches: bool = false,
+        kinds: ExtensionMemberKinds = ExtensionMemberKinds.All) -> bool {
+        ArgumentNullException.ThrowIfNull(binder)
+        result = ExtensionMemberLookupResult.Empty
+        let receiver: TypeSymbol = receiverType else {
+            return false
+        }
+        if receiver.TypeKind == TypeKind.Error || kinds == ExtensionMemberKinds.None {
+            return false
+        }
+
+        var complete = true
+        var instanceMethods = ImmutableArray<MethodSymbol>.Empty
+        var instanceProperties = ImmutableArray<PropertySymbol>.Empty
+        var staticMethods = ImmutableArray<MethodSymbol>.Empty
+        var staticProperties = ImmutableArray<PropertySymbol>.Empty
+
+        if kinds.HasFlag(ExtensionMemberKinds.InstanceMethods) {
+            if binder.TryGetCachedExtensionMethods(name, receiver, includePartialMatches, out let cached) {
+                instanceMethods = DistinctCached(cached)
+            } else {
+                complete = false
+            }
+        }
+
+        if kinds.HasFlag(ExtensionMemberKinds.InstanceProperties) {
+            if binder.TryGetCachedExtensionProperties(name, receiver, includePartialMatches, out let cached) {
+                instanceProperties = DistinctCached(cached)
+            } else {
+                complete = false
+            }
+        }
+
+        if kinds.HasFlag(ExtensionMemberKinds.StaticMethods) {
+            if binder.TryGetCachedExtensionStaticMethods(name, receiver, includePartialMatches, out let cached) {
+                staticMethods = DistinctCached(cached)
+            } else {
+                complete = false
+            }
+        }
+
+        if kinds.HasFlag(ExtensionMemberKinds.StaticProperties) {
+            if binder.TryGetCachedExtensionStaticProperties(name, receiver, includePartialMatches, out let cached) {
+                staticProperties = DistinctCached(cached)
+            } else {
+                complete = false
+            }
+        }
+
+        result = ExtensionMemberLookupResult(instanceMethods, instanceProperties, staticMethods, staticProperties)
+        return complete
+    }
+
+    private static func DistinctCached<TSymbol>(symbols: ImmutableArray<TSymbol>) -> ImmutableArray<TSymbol> where TSymbol: class, Symbol {
+        if symbols.IsDefaultOrEmpty {
+            return ImmutableArray<TSymbol>.Empty
+        }
+        if symbols.Length == 1 {
+            return symbols
+        }
+
+        let seen = HashSet<string>(StringComparer.Ordinal)
+        for i in 0..symbols.Length {
+            if seen.Add(symbols[i].GetShallowLookupIdentityKey()) {
+                continue
+            }
+
+            // Copy the unique prefix only when there is a duplicate to remove.
+            let builder = ImmutableArray.CreateBuilder<TSymbol>(symbols.Length - 1)
+            builder.AddRange(symbols, i)
+            for j in (i + 1)..symbols.Length {
+                if seen.Add(symbols[j].GetShallowLookupIdentityKey()) {
+                    builder.Add(symbols[j])
+                }
+            }
+            return builder.ToImmutable()
+        }
+        return symbols
+    }
+
+    private static func DistinctSymbols<TSymbol>(symbols: IEnumerable<TSymbol>) -> ImmutableArray<TSymbol> where TSymbol: class, Symbol {
+        if let cached: ImmutableArray<TSymbol> = symbols {
+            return DistinctCached(cached)
+        }
+
+        use iterator = symbols.GetEnumerator()
+        if !iterator.MoveNext() {
+            return ImmutableArray<TSymbol>.Empty
+        }
+        let first = iterator.Current
+        if !iterator.MoveNext() {
+            return ImmutableArray.Create(first)
+        }
+
+        let seen = HashSet<string>(StringComparer.Ordinal)
+        seen.Add(first.GetShallowLookupIdentityKey())
+        let builder = ImmutableArray.CreateBuilder<TSymbol>()
+        builder.Add(first)
+        loop {
+            let symbol = iterator.Current
+            if seen.Add(symbol.GetShallowLookupIdentityKey()) {
+                builder.Add(symbol)
+            }
+            if !iterator.MoveNext() {
+                break
+            }
+        }
+        return builder.ToImmutable()
+    }
+}

@@ -6068,8 +6068,9 @@ This restores methods, properties and indexers after adding an import tree to a
 compilation, before diagnostics have populated the cloned source declarations.
 Exact and prefix filters retain their existing semantics. The index is internal
 to each compilation, and the public semantic API is unchanged. Source declarations
-and lookup are shared across targets, with .NET remaining the default. These
-components are not yet ported and their Raven translations must preserve the fix.
+and lookup are shared across targets, with .NET remaining the default. The Raven port
+covers container discovery and lookup result assembly. The C# binder still
+owns receiver applicability and requests source signatures.
 Modern .NET tests validate semantic results, indexer execution and incremental
 binding limits; they do not establish native execution.
 

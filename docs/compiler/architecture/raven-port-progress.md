@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Extension member lookup (2026-12-12)
+
+Both implementations query the requested member kinds through ExtensionLookupServices. The C# binder retains responsibility for receiver applicability. The readonly result record keeps constructor argument names and normalizes empty storage. Streaming lookup disposes its enumerator, and cached lookup only copies an array when it encounters a duplicate.
+
+On .NET 11, 5,002 C# parity tests, 34 isolated Raven lookup tests and 76 focused symbol and completion tests passed. All 146 extension suite tests passed. The lookup runs include 12 new shared cases. ILVerify accepted the isolated assembly. All 16 optional parameter tests passed, including neoCLR binding with host references. The full integration build at `94c018234` predates this slice. Native neoCLR execution was not tested here.
+
 ## Constrained generic argument emission (2026-12-12)
 
 ILVerify rejected two calls in the Raven extension lookup translation. A reduced test reproduced the verifier failure even though both calls preserved object identity. After correcting the .NET emitter, all 28 focused code generation tests passed with ILVerify enabled and the isolated lookup assembly verified. Portable lowering already handles generic interface arguments explicitly. No native neoCLR execution was performed.
