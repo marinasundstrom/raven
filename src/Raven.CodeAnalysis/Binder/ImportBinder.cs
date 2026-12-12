@@ -1,6 +1,6 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Linq;
 
 using Raven.CodeAnalysis.Symbols;
@@ -9,11 +9,7 @@ namespace Raven.CodeAnalysis;
 
 class ImportBinder : Binder
 {
-    private readonly BinderExtensionCache<MethodSymbol> _extensionMethodCache;
-    private readonly BinderExtensionCache<PropertySymbol> _extensionPropertyCache;
-    private readonly BinderExtensionCache<MethodSymbol> _extensionStaticMethodCache;
-    private readonly BinderExtensionCache<PropertySymbol> _extensionStaticPropertyCache;
-    private readonly BinderExtensionNameCache _extensionMethodNameCache;
+    private readonly Lazy<ScopedExtensionSearch> _extensions;
     private readonly IReadOnlyList<NamespaceOrTypeSymbol> _namespaceOrTypeScopeImports;
     private readonly IReadOnlyList<TypeSymbol> _typeImports;
     private readonly IReadOnlyDictionary<string, IReadOnlyList<AliasSymbol>> _aliases;
@@ -25,14 +21,11 @@ class ImportBinder : Binder
         IReadOnlyDictionary<string, IReadOnlyList<AliasSymbol>> aliases)
         : base(parent)
     {
-        _extensionMethodNameCache = new(LookupExtensionMethodsByNameCore);
-        _extensionMethodCache = new(LookupExtensionMethodsCore);
-        _extensionPropertyCache = new(LookupExtensionPropertiesCore);
-        _extensionStaticMethodCache = new(LookupExtensionStaticMethodsCore);
-        _extensionStaticPropertyCache = new(LookupExtensionStaticPropertiesCore);
         _namespaceOrTypeScopeImports = namespaceOrTypeScopeImports;
         _typeImports = typeImports;
         _aliases = aliases;
+        _extensions = new(() => new ScopedExtensionSearch(this,
+            new ExtensionAggregation(this, ParentBinder, null, _namespaceOrTypeScopeImports, _typeImports)));
     }
 
     public override TypeSymbol? LookupType(string name)
@@ -304,65 +297,8 @@ class ImportBinder : Binder
             ?? ns?.GetMembers(typeName).OfType<TypeSymbol>().FirstOrDefault();
     }
 
-    public override IEnumerable<MethodSymbol> LookupExtensionMethods(string? name, TypeSymbol receiverType, bool includePartialMatches = false)
-        => _extensionMethodCache.Lookup(this, name, receiverType, includePartialMatches);
-
-    public override IEnumerable<MethodSymbol> LookupExtensionMethodsByName(string name)
-        => _extensionMethodNameCache.Lookup(this, name);
-
-    public override bool TryGetCachedExtensionMethods(
-        string? name,
-        TypeSymbol receiverType,
-        bool includePartialMatches,
-        out ImmutableArray<MethodSymbol> methods)
-        => _extensionMethodCache.TryGetCachedInScope(this, name, receiverType, includePartialMatches, out methods);
-
-    public override IEnumerable<PropertySymbol> LookupExtensionProperties(string? name, TypeSymbol receiverType, bool includePartialMatches = false)
-        => _extensionPropertyCache.Lookup(this, name, receiverType, includePartialMatches);
-
-    public override bool TryGetCachedExtensionProperties(
-        string? name,
-        TypeSymbol receiverType,
-        bool includePartialMatches,
-        out ImmutableArray<PropertySymbol> properties)
-        => _extensionPropertyCache.TryGetCachedInScope(this, name, receiverType, includePartialMatches, out properties);
-
-    public override IEnumerable<MethodSymbol> LookupExtensionStaticMethods(string? name, TypeSymbol receiverType, bool includePartialMatches = false)
-        => _extensionStaticMethodCache.Lookup(this, name, receiverType, includePartialMatches);
-
-    public override bool TryGetCachedExtensionStaticMethods(
-        string? name,
-        TypeSymbol receiverType,
-        bool includePartialMatches,
-        out ImmutableArray<MethodSymbol> methods)
-        => _extensionStaticMethodCache.TryGetCachedInScope(this, name, receiverType, includePartialMatches, out methods);
-
-    public override IEnumerable<PropertySymbol> LookupExtensionStaticProperties(string? name, TypeSymbol receiverType, bool includePartialMatches = false)
-        => _extensionStaticPropertyCache.Lookup(this, name, receiverType, includePartialMatches);
-
-    public override bool TryGetCachedExtensionStaticProperties(
-        string? name,
-        TypeSymbol receiverType,
-        bool includePartialMatches,
-        out ImmutableArray<PropertySymbol> properties)
-        => _extensionStaticPropertyCache.TryGetCachedInScope(this, name, receiverType, includePartialMatches, out properties);
-
-    private ExtensionAggregation Extensions => new(this, ParentBinder, null, _namespaceOrTypeScopeImports, _typeImports);
-
-    private ImmutableArray<MethodSymbol> LookupExtensionMethodsCore(string? name, TypeSymbol receiverType, bool includePartialMatches)
-        => Extensions.Methods(name, receiverType, includePartialMatches, isStatic: false);
-
-    private ImmutableArray<MethodSymbol> LookupExtensionMethodsByNameCore(string name)
-        => Extensions.MethodsByName(name);
-
-    private ImmutableArray<PropertySymbol> LookupExtensionPropertiesCore(string? name, TypeSymbol receiverType, bool includePartialMatches)
-        => Extensions.Properties(name, receiverType, includePartialMatches, isStatic: false);
-
-    private ImmutableArray<MethodSymbol> LookupExtensionStaticMethodsCore(string? name, TypeSymbol receiverType, bool includePartialMatches)
-        => Extensions.Methods(name, receiverType, includePartialMatches, isStatic: true);
-
-    private ImmutableArray<PropertySymbol> LookupExtensionStaticPropertiesCore(string? name, TypeSymbol receiverType, bool includePartialMatches)
-        => Extensions.Properties(name, receiverType, includePartialMatches, isStatic: true);
+    protected override ExtensionSearch? GetExtensionSource(bool cachedOnly)
+        => ScopedExtensionSearch.Resolve(_extensions, cachedOnly);
 
     protected override void CollectImportedScopesForTypeResolution(List<NamespaceOrTypeSymbol> scopes)
     {

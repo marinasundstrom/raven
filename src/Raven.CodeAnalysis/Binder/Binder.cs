@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal abstract partial class Binder : ExtensionSearch, ExtensionScopeLookupServices, ExtensionCacheScope
+internal abstract partial class Binder : ExtensionBinder, ExtensionScopeLookupServices, ExtensionCacheScope
 {
     protected readonly DiagnosticBag _diagnostics;
 
@@ -445,133 +445,7 @@ internal abstract partial class Binder : ExtensionSearch, ExtensionScopeLookupSe
         return true;
     }
 
-    public virtual IEnumerable<MethodSymbol> LookupExtensionMethods(string? name, TypeSymbol receiverType, bool includePartialMatches = false)
-    {
-        if (receiverType is null)
-            return Enumerable.Empty<MethodSymbol>();
-
-        if (receiverType.TypeKind == TypeKind.Error)
-            return Enumerable.Empty<MethodSymbol>();
-
-        return ParentBinder?.LookupExtensionMethods(name, receiverType, includePartialMatches) ?? Enumerable.Empty<MethodSymbol>();
-    }
-
-    public virtual bool TryGetCachedExtensionMethods(
-        string? name,
-        TypeSymbol receiverType,
-        bool includePartialMatches,
-        out ImmutableArray<MethodSymbol> methods)
-    {
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-        {
-            methods = ImmutableArray<MethodSymbol>.Empty;
-            return false;
-        }
-
-        if (ParentBinder is not null)
-            return ParentBinder.TryGetCachedExtensionMethods(name, receiverType, includePartialMatches, out methods);
-
-        methods = ImmutableArray<MethodSymbol>.Empty;
-        return false;
-    }
-
-    public virtual IEnumerable<PropertySymbol> LookupExtensionProperties(string? name, TypeSymbol receiverType, bool includePartialMatches = false)
-    {
-        if (receiverType is null)
-            return Enumerable.Empty<PropertySymbol>();
-
-        if (receiverType.TypeKind == TypeKind.Error)
-            return Enumerable.Empty<PropertySymbol>();
-
-        return ParentBinder?.LookupExtensionProperties(name, receiverType, includePartialMatches) ?? Enumerable.Empty<PropertySymbol>();
-    }
-
-    public virtual bool TryGetCachedExtensionProperties(
-        string? name,
-        TypeSymbol receiverType,
-        bool includePartialMatches,
-        out ImmutableArray<PropertySymbol> properties)
-    {
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-        {
-            properties = ImmutableArray<PropertySymbol>.Empty;
-            return false;
-        }
-
-        if (ParentBinder is not null)
-            return ParentBinder.TryGetCachedExtensionProperties(name, receiverType, includePartialMatches, out properties);
-
-        properties = ImmutableArray<PropertySymbol>.Empty;
-        return false;
-    }
-
-    public virtual IEnumerable<MethodSymbol> LookupExtensionStaticMethods(string? name, TypeSymbol receiverType, bool includePartialMatches = false)
-    {
-        if (receiverType is null)
-            return Enumerable.Empty<MethodSymbol>();
-
-        if (receiverType.TypeKind == TypeKind.Error)
-            return Enumerable.Empty<MethodSymbol>();
-
-        return ParentBinder?.LookupExtensionStaticMethods(name, receiverType, includePartialMatches) ?? Enumerable.Empty<MethodSymbol>();
-    }
-
-    public virtual bool TryGetCachedExtensionStaticMethods(
-        string? name,
-        TypeSymbol receiverType,
-        bool includePartialMatches,
-        out ImmutableArray<MethodSymbol> methods)
-    {
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-        {
-            methods = ImmutableArray<MethodSymbol>.Empty;
-            return false;
-        }
-
-        if (ParentBinder is not null)
-            return ParentBinder.TryGetCachedExtensionStaticMethods(name, receiverType, includePartialMatches, out methods);
-
-        methods = ImmutableArray<MethodSymbol>.Empty;
-        return false;
-    }
-
-    public virtual IEnumerable<PropertySymbol> LookupExtensionStaticProperties(string? name, TypeSymbol receiverType, bool includePartialMatches = false)
-    {
-        if (receiverType is null)
-            return Enumerable.Empty<PropertySymbol>();
-
-        if (receiverType.TypeKind == TypeKind.Error)
-            return Enumerable.Empty<PropertySymbol>();
-
-        return ParentBinder?.LookupExtensionStaticProperties(name, receiverType, includePartialMatches) ?? Enumerable.Empty<PropertySymbol>();
-    }
-
-    public virtual bool TryGetCachedExtensionStaticProperties(
-        string? name,
-        TypeSymbol receiverType,
-        bool includePartialMatches,
-        out ImmutableArray<PropertySymbol> properties)
-    {
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-        {
-            properties = ImmutableArray<PropertySymbol>.Empty;
-            return false;
-        }
-
-        if (ParentBinder is not null)
-            return ParentBinder.TryGetCachedExtensionStaticProperties(name, receiverType, includePartialMatches, out properties);
-
-        properties = ImmutableArray<PropertySymbol>.Empty;
-        return false;
-    }
-
-    public virtual IEnumerable<MethodSymbol> LookupExtensionMethodsByName(string name)
-    {
-        if (string.IsNullOrEmpty(name))
-            return Enumerable.Empty<MethodSymbol>();
-
-        return ParentBinder?.LookupExtensionMethodsByName(name) ?? Enumerable.Empty<MethodSymbol>();
-    }
+    protected override ExtensionSearch? GetExtensionSource(bool cachedOnly) => ParentBinder;
 
     bool ExtensionCacheScope.CanCacheExtensionLookupResults => Compilation.SourceDeclarationsDeclared;
 

@@ -430,6 +430,14 @@ takes one snapshot per visited type, without forcing declarations. It filters
 the members by name while visiting nested types independently, and skips
 child namespaces. Receiver applicability remains a binder decision.
 
+ExtensionBinder dispatches live searches and cache probes through
+GetExtensionSource. Binders that introduce no extension scope forward both
+requests to their parent. ImportBinder and NamespaceBinder each own a lazy
+ScopedExtensionSearch. A probe before the first live lookup returns a miss
+without creating the search or any of its five caches. An invalid receiver
+or an empty name-only request exits before resolving the source. GlobalBinder
+continues to stream members directly from the global namespace.
+
 ImportBinder and NamespaceBinder provide declaration readiness through
 ExtensionCacheScope. Receiver and name lookups check readiness on enumeration.
 Before declarations are complete they collect candidates directly. Once ready,

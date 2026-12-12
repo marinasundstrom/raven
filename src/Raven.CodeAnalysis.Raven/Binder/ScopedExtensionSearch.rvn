@@ -1,0 +1,78 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+internal class ScopedExtensionSearch : ExtensionSearch {
+    private readonly field _scope: ExtensionCacheScope
+
+    private readonly field _aggregation: ExtensionAggregation
+
+    private readonly field _byName: BinderExtensionNameCache
+
+    private readonly field _methods: BinderExtensionCache<MethodSymbol>
+
+    private readonly field _properties: BinderExtensionCache<PropertySymbol>
+
+    private readonly field _staticMethods: BinderExtensionCache<MethodSymbol>
+
+    private readonly field _staticProperties: BinderExtensionCache<PropertySymbol>
+
+    internal init(scope: ExtensionCacheScope, aggregation: ExtensionAggregation) {
+        _scope = scope
+        _aggregation = aggregation
+        _byName = BinderExtensionNameCache(CollectByName)
+        _methods = BinderExtensionCache<MethodSymbol>(CollectMethods)
+        _properties = BinderExtensionCache<PropertySymbol>(CollectProperties)
+        _staticMethods = BinderExtensionCache<MethodSymbol>(CollectStaticMethods)
+        _staticProperties = BinderExtensionCache<PropertySymbol>(CollectStaticProperties)
+    }
+
+    internal static func Resolve(search: Lazy<ScopedExtensionSearch>, cachedOnly: bool) -> ScopedExtensionSearch? =>
+        if cachedOnly && !search.IsValueCreated then null else search.Value
+
+    func LookupExtensionMethodsByName(name: string) -> IEnumerable<MethodSymbol> => _byName.Lookup(_scope, name)
+
+    private func CollectByName(name: string) -> ImmutableArray<MethodSymbol> => _aggregation.MethodsByName(name)
+
+    func LookupExtensionMethods(name: string?, receiverType: TypeSymbol, includePartialMatches: bool) -> IEnumerable<MethodSymbol> =>
+        _methods.Lookup(_scope, name, receiverType, includePartialMatches)
+
+    func TryGetCachedExtensionMethods(name: string?, receiverType: TypeSymbol, includePartialMatches: bool,
+        out members: ImmutableArray<MethodSymbol>) -> bool =>
+        _methods.TryGetCachedInScope(_scope, name, receiverType, includePartialMatches, out members)
+
+    private func CollectMethods(name: string?, receiver: TypeSymbol, partialMatch: bool) -> ImmutableArray<MethodSymbol> =>
+        _aggregation.Methods(name, receiver, partialMatch, isStatic: false)
+
+    func LookupExtensionProperties(name: string?, receiverType: TypeSymbol, includePartialMatches: bool) -> IEnumerable<PropertySymbol> =>
+        _properties.Lookup(_scope, name, receiverType, includePartialMatches)
+
+    func TryGetCachedExtensionProperties(name: string?, receiverType: TypeSymbol, includePartialMatches: bool,
+        out members: ImmutableArray<PropertySymbol>) -> bool =>
+        _properties.TryGetCachedInScope(_scope, name, receiverType, includePartialMatches, out members)
+
+    private func CollectProperties(name: string?, receiver: TypeSymbol, partialMatch: bool) -> ImmutableArray<PropertySymbol> =>
+        _aggregation.Properties(name, receiver, partialMatch, isStatic: false)
+
+    func LookupExtensionStaticMethods(name: string?, receiverType: TypeSymbol, includePartialMatches: bool) -> IEnumerable<MethodSymbol> =>
+        _staticMethods.Lookup(_scope, name, receiverType, includePartialMatches)
+
+    func TryGetCachedExtensionStaticMethods(name: string?, receiverType: TypeSymbol, includePartialMatches: bool,
+        out members: ImmutableArray<MethodSymbol>) -> bool =>
+        _staticMethods.TryGetCachedInScope(_scope, name, receiverType, includePartialMatches, out members)
+
+    private func CollectStaticMethods(name: string?, receiver: TypeSymbol, partialMatch: bool) -> ImmutableArray<MethodSymbol> =>
+        _aggregation.Methods(name, receiver, partialMatch, isStatic: true)
+
+    func LookupExtensionStaticProperties(name: string?, receiverType: TypeSymbol, includePartialMatches: bool) -> IEnumerable<PropertySymbol> =>
+        _staticProperties.Lookup(_scope, name, receiverType, includePartialMatches)
+
+    func TryGetCachedExtensionStaticProperties(name: string?, receiverType: TypeSymbol, includePartialMatches: bool,
+        out members: ImmutableArray<PropertySymbol>) -> bool =>
+        _staticProperties.TryGetCachedInScope(_scope, name, receiverType, includePartialMatches, out members)
+
+    private func CollectStaticProperties(name: string?, receiver: TypeSymbol, partialMatch: bool) -> ImmutableArray<PropertySymbol> =>
+        _aggregation.Properties(name, receiver, partialMatch, isStatic: true)
+}

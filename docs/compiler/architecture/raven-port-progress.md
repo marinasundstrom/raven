@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Scoped extension search and binder dispatch (2026-12-12)
+
+ExtensionBinder validates requests and routes them to the appropriate search. ScopedExtensionSearch joins the cache and aggregation layers. Probing a cold scope allocates no search or caches and cannot return a parent hit. Seven shared cases exercise all member kinds, match modes, declaration readiness, name lookup, missing parents and invalid inputs. The next binder work is ordinary type and namespace lookup across dotted declarations and imports.
+
+On .NET 11, 5,110 C# parity cases and 177 isolated Raven cases passed. ILVerify accepted the isolated assembly. All 235 focused cases, 146 extension suite cases, 67 import and namespace cases and 141 adjacent cases passed. The full integration build at `573ce6dd2` predates this slice. Native neoCLR execution remains unverified.
+
 ## Extension candidate aggregation (2026-12-12)
 
 Both implementations combine local and inherited candidates through a single builder. Import scopes precede direct type imports. The parent search uses the requested member kind and match mode. Seven new shared cases cover ordering, overloads, root lookup and parent dispatch. The next step is to connect the ported caches and aggregation behind the same binder contract.

@@ -1,0 +1,94 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+
+// Transparent binders forward to their parent. A scope with imports or declarations
+// supplies its own search, even on a cold cache probe.
+internal abstract class ExtensionBinder : ExtensionSearch {
+    protected abstract func GetExtensionSource(cachedOnly: bool) -> ExtensionSearch?
+
+    virtual func LookupExtensionMethodsByName(name: string) -> IEnumerable<MethodSymbol> {
+        if string.IsNullOrEmpty(name) {
+            return Enumerable.Empty<MethodSymbol>()
+        }
+        return GetExtensionSource(cachedOnly: false)?.LookupExtensionMethodsByName(name) ?? Enumerable.Empty<MethodSymbol>()
+    }
+
+    virtual func LookupExtensionMethods(name: string?, receiverType: TypeSymbol, includePartialMatches: bool = false) -> IEnumerable<MethodSymbol> {
+        if receiverType is null || receiverType.TypeKind == TypeKind.Error {
+            return Enumerable.Empty<MethodSymbol>()
+        }
+        return GetExtensionSource(cachedOnly: false)?.LookupExtensionMethods(name, receiverType, includePartialMatches) ?? Enumerable.Empty<MethodSymbol>()
+    }
+
+    virtual func TryGetCachedExtensionMethods(name: string?, receiverType: TypeSymbol, includePartialMatches: bool,
+        out methods: ImmutableArray<MethodSymbol>) -> bool {
+        if receiverType is not null && receiverType.TypeKind != TypeKind.Error {
+            if let source: ExtensionSearch = GetExtensionSource(cachedOnly: true) {
+                return source.TryGetCachedExtensionMethods(name, receiverType, includePartialMatches, out methods)
+            }
+        }
+
+        methods = ImmutableArray<MethodSymbol>.Empty
+        return false
+    }
+
+    virtual func LookupExtensionProperties(name: string?, receiverType: TypeSymbol, includePartialMatches: bool = false) -> IEnumerable<PropertySymbol> {
+        if receiverType is null || receiverType.TypeKind == TypeKind.Error {
+            return Enumerable.Empty<PropertySymbol>()
+        }
+        return GetExtensionSource(cachedOnly: false)?.LookupExtensionProperties(name, receiverType, includePartialMatches) ?? Enumerable.Empty<PropertySymbol>()
+    }
+
+    virtual func TryGetCachedExtensionProperties(name: string?, receiverType: TypeSymbol, includePartialMatches: bool,
+        out properties: ImmutableArray<PropertySymbol>) -> bool {
+        if receiverType is not null && receiverType.TypeKind != TypeKind.Error {
+            if let source: ExtensionSearch = GetExtensionSource(cachedOnly: true) {
+                return source.TryGetCachedExtensionProperties(name, receiverType, includePartialMatches, out properties)
+            }
+        }
+
+        properties = ImmutableArray<PropertySymbol>.Empty
+        return false
+    }
+
+    virtual func LookupExtensionStaticMethods(name: string?, receiverType: TypeSymbol, includePartialMatches: bool = false) -> IEnumerable<MethodSymbol> {
+        if receiverType is null || receiverType.TypeKind == TypeKind.Error {
+            return Enumerable.Empty<MethodSymbol>()
+        }
+        return GetExtensionSource(cachedOnly: false)?.LookupExtensionStaticMethods(name, receiverType, includePartialMatches) ?? Enumerable.Empty<MethodSymbol>()
+    }
+
+    virtual func TryGetCachedExtensionStaticMethods(name: string?, receiverType: TypeSymbol, includePartialMatches: bool,
+        out methods: ImmutableArray<MethodSymbol>) -> bool {
+        if receiverType is not null && receiverType.TypeKind != TypeKind.Error {
+            if let source: ExtensionSearch = GetExtensionSource(cachedOnly: true) {
+                return source.TryGetCachedExtensionStaticMethods(name, receiverType, includePartialMatches, out methods)
+            }
+        }
+
+        methods = ImmutableArray<MethodSymbol>.Empty
+        return false
+    }
+
+    virtual func LookupExtensionStaticProperties(name: string?, receiverType: TypeSymbol, includePartialMatches: bool = false) -> IEnumerable<PropertySymbol> {
+        if receiverType is null || receiverType.TypeKind == TypeKind.Error {
+            return Enumerable.Empty<PropertySymbol>()
+        }
+        return GetExtensionSource(cachedOnly: false)?.LookupExtensionStaticProperties(name, receiverType, includePartialMatches) ?? Enumerable.Empty<PropertySymbol>()
+    }
+
+    virtual func TryGetCachedExtensionStaticProperties(name: string?, receiverType: TypeSymbol, includePartialMatches: bool,
+        out properties: ImmutableArray<PropertySymbol>) -> bool {
+        if receiverType is not null && receiverType.TypeKind != TypeKind.Error {
+            if let source: ExtensionSearch = GetExtensionSource(cachedOnly: true) {
+                return source.TryGetCachedExtensionStaticProperties(name, receiverType, includePartialMatches, out properties)
+            }
+        }
+
+        properties = ImmutableArray<PropertySymbol>.Empty
+        return false
+    }
+}

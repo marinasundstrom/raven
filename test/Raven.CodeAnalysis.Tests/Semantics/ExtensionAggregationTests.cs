@@ -80,7 +80,7 @@ public sealed class ExtensionAggregationTests
         return scope;
     }
 
-    private sealed class Parent(ImmutableArray<MethodSymbol> methods) : ExtensionLookupContractTests.Services, ExtensionSearch
+    internal sealed class Parent(ImmutableArray<MethodSymbol> methods) : ExtensionLookupContractTests.Services, ExtensionSearch
     {
         public int NameCalls { get; private set; }
 
@@ -92,7 +92,7 @@ public sealed class ExtensionAggregationTests
         }
     }
 
-    private sealed class LocalServices(ImmutableArray<NamedTypeSymbol> containers)
+    internal sealed class LocalServices(ImmutableArray<NamedTypeSymbol> containers)
         : ExtensionReceiverApplicabilityTests.Services, ExtensionScopeLookupServices
     {
         public NamespaceSymbol? Declared { get; private set; }
