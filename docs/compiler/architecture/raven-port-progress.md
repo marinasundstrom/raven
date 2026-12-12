@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Namespace member discovery (2026-12-12)
+
+Compilation resolves the merged namespace and its synthesized container.
+NamespaceMemberLookup collects direct functions and constants first, then
+the synthesized members and eligible provider members in order. Both named
+and unfiltered lookup use the same classification and identity rules.
+Source attribute checks walk syntax directly without binding attributes.
+Provider facts still come from INamespaceMemberContainer.
+
+All 4,780 .NET 11 bootstrap parity tests and 179 adjacent tests passed.
+The isolated Raven component passed ILVerify and 18 shared tests, including
+both settings for native member identity. These exercise compiler contracts
+without executing a native neoCLR program. No image representation changed.
+
 ## Generic inference through nested types (2026-12-12)
 
 The source index now calls Freeze without explicit type arguments.

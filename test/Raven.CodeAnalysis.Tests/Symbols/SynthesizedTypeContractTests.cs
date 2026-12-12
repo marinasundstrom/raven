@@ -68,6 +68,22 @@ public sealed class SynthesizedTypeContractTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void NamespaceLookupPromotesSynthesizedMembersOnlyOnce(bool nativeIdentity)
+    {
+        var services = new Services();
+        var owner = services.Namespace;
+        var container = new SynthesizedNamespaceMembersClassSymbol(services, owner, [], [], nativeIdentity);
+        var field = new SourceFieldSymbol("Value", services.Int, true, false, true, 42,
+            container, container, owner, [], []);
+
+        Assert.Same(field, Assert.Single(NamespaceMemberLookup.Lookup(owner, container, null)));
+        Assert.Same(field, Assert.Single(NamespaceMemberLookup.Lookup(owner, container, "Value")));
+        Assert.Empty(NamespaceMemberLookup.Lookup(owner, container, "Missing"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void DelegateOwnsConstructorAndInvokeParameters(bool explicitRefKinds)
     {
         var services = new Services();

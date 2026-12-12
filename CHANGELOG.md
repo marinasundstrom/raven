@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Port namespace member discovery and reuse a single namespace enumeration for unfiltered queries in both implementations.
+
 - 2026-12-12: Infer method type arguments from constructed containing types in C# and Raven, including ImmutableArray<T>.Builder inside dictionaries.
 
 - 2026-12-12: Port the source declaration index and build ordered declaration groups without repeatedly copying immutable arrays.

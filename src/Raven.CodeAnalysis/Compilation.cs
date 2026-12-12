@@ -1338,67 +1338,24 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
         NamespaceSymbol namespaceSymbol,
         string name,
         bool includeNamespaceMemberImports = true)
-    {
-        if (!includeNamespaceMemberImports)
-            return ImmutableArray<Symbol>.Empty;
-
-        var members = ImmutableArray.CreateBuilder<Symbol>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-
-        if (namespaceSymbol is SourceNamespaceSymbol)
-            namespaceSymbol = GetNamespaceSymbolCached(GetNamespaceMetadataName(namespaceSymbol)) ?? namespaceSymbol;
-        foreach (var member in namespaceSymbol.GetMembers(name))
-        {
-            if ((member is MethodSymbol { IsStatic: true } or FieldSymbol { IsConst: true }) && member.ContainingType is null && seen.Add(member.GetLookupIdentityKey()))
-                members.Add(member);
-        }
-
-        foreach (var container in GetNamespaceMemberContainers(namespaceSymbol))
-        {
-            foreach (var member in container.GetMembers(name))
-            {
-                if (!IsPromotableTopLevelContainerMember(container, member))
-                    continue;
-
-                if (seen.Add(member.GetLookupIdentityKey()))
-                    members.Add(member);
-            }
-        }
-
-        return members.ToImmutable();
-    }
+        => LookupNamespaceMembers(namespaceSymbol, name, includeNamespaceMemberImports);
 
     internal ImmutableArray<Symbol> GetNamespaceMembers(
         NamespaceSymbol namespaceSymbol,
         bool includeNamespaceMemberImports = true)
+        => LookupNamespaceMembers(namespaceSymbol, null, includeNamespaceMemberImports);
+
+    private ImmutableArray<Symbol> LookupNamespaceMembers(
+        NamespaceSymbol namespaceSymbol, string? name, bool includeNamespaceMemberImports)
     {
         if (!includeNamespaceMemberImports)
             return ImmutableArray<Symbol>.Empty;
 
-        var members = ImmutableArray.CreateBuilder<Symbol>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-
+        // Qualified source lookup must see the same merged namespace as imports.
         if (namespaceSymbol is SourceNamespaceSymbol)
             namespaceSymbol = GetNamespaceSymbolCached(GetNamespaceMetadataName(namespaceSymbol)) ?? namespaceSymbol;
-        foreach (var member in namespaceSymbol.GetMembers())
-        {
-            if ((member is MethodSymbol { IsStatic: true } or FieldSymbol { IsConst: true }) && member.ContainingType is null && seen.Add(member.GetLookupIdentityKey()))
-                members.Add(member);
-        }
 
-        foreach (var container in GetNamespaceMemberContainers(namespaceSymbol))
-        {
-            foreach (var member in container.GetMembers())
-            {
-                if (!IsPromotableTopLevelContainerMember(container, member))
-                    continue;
-
-                if (seen.Add(member.GetLookupIdentityKey()))
-                    members.Add(member);
-            }
-        }
-
-        return members.ToImmutable();
+        return NamespaceMemberLookup.Lookup(namespaceSymbol, GetNamespaceMembersContainer(namespaceSymbol), name);
     }
 
     internal ImmutableArray<FunctionStatementSyntax> GetNamespaceFunctionDeclarations(NamespaceSymbol namespaceSymbol, string name)
@@ -1460,79 +1417,10 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
     }
 
     internal bool IsNamespaceMemberContainer(NamedTypeSymbol type)
-    {
-        if (type is SynthesizedNamespaceMembersClassSymbol)
-            return true;
-
-        if (HasTopLevelAttributeSyntax(type))
-            return true;
-
-        return type is INamespaceMemberContainer { IsNamespaceMemberContainer: true };
-    }
-
-    private IEnumerable<NamedTypeSymbol> GetNamespaceMemberContainers(NamespaceSymbol namespaceSymbol)
-    {
-        // Qualified lookup can arrive through a source-only namespace when this
-        // compilation extends a namespace also present in referenced assemblies.
-        // Namespace functions/constants must see the same merged namespace as imports.
-        if (namespaceSymbol is SourceNamespaceSymbol)
-            namespaceSymbol = GetNamespaceSymbolCached(GetNamespaceMetadataName(namespaceSymbol)) ?? namespaceSymbol;
-        HashSet<NamedTypeSymbol>? seen = null;
-
-        if (GetNamespaceMembersContainer(namespaceSymbol) is { } synthesizedContainer)
-        {
-            seen = new HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default) { synthesizedContainer };
-            yield return synthesizedContainer;
-        }
-
-        foreach (var type in namespaceSymbol.GetMembers().OfType<NamedTypeSymbol>())
-        {
-            // Ordinary types cannot contribute namespace members. Do not compute
-            // their recursive symbol hashes or retain them in the duplicate set.
-            if (!IsNamespaceMemberContainer(type))
-                continue;
-
-            seen ??= new HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default);
-            if (seen.Add(type))
-                yield return type;
-        }
-    }
-
-    private static bool IsPromotableTopLevelContainerMember(NamedTypeSymbol container, Symbol member)
-        => container is SynthesizedNamespaceMembersClassSymbol || member.IsStatic;
+        => NamespaceMemberLookup.IsContainer(type);
 
     private static string GetNamespaceMetadataName(NamespaceSymbol namespaceSymbol)
         => namespaceSymbol.IsGlobalNamespace ? string.Empty : namespaceSymbol.ToMetadataName();
-
-    private static bool HasTopLevelAttributeSyntax(NamedTypeSymbol type)
-    {
-        foreach (var reference in type.DeclaringSyntaxReferences)
-        {
-            if (reference.GetSyntax() is not BaseTypeDeclarationSyntax typeDeclaration)
-                continue;
-
-            foreach (var attribute in typeDeclaration.AttributeLists.SelectMany(static list => list.Attributes))
-            {
-                if (IsTopLevelAttributeName(GetSimpleAttributeName(attribute.Name)))
-                    return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static string GetSimpleAttributeName(NameSyntax name)
-        => name switch
-        {
-            IdentifierNameSyntax identifier => identifier.Identifier.ValueText,
-            GenericNameSyntax generic => generic.Identifier.ValueText,
-            QualifiedNameSyntax qualified => GetSimpleAttributeName(qualified.Right),
-            _ => name.ToString()
-        };
-
-    private static bool IsTopLevelAttributeName(string? name)
-        => string.Equals(name, "TopLevel", StringComparison.Ordinal) ||
-           string.Equals(name, "TopLevelAttribute", StringComparison.Ordinal);
 
     internal IReadOnlyList<GlobalStatementSyntax> GetBindableGlobalStatements(CompilationUnitSyntax compilationUnit)
     {
