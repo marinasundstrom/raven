@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Numeric constant lowering (2026-12-13)
+
+NumericConstantLowering reuses the existing evaluator after visiting
+the operands. Each nested operation supplies its own checked flag. A
+successful evaluation keeps the declared result type. Invalid constants
+and user-defined operations keep their original expressions. Raven
+stores the checked predicate once to avoid allocating it per binary node.
+
+On .NET 11 the bootstrap compiler passed 65 focused cases and all 5,323
+C# parity cases. The isolated Raven implementation passed IL verification
+and the same 56 numeric tests. A separate combined Raven assembly passed
+81 cases covering block, propagation, disposal, union and object creation
+lowering. These are component checks.
+
 ## Block and conditional lowering (2026-12-13)
 
 BlockLowering dispatches local declarations, discarded expressions and

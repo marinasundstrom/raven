@@ -8,6 +8,42 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 public sealed class BoundNumericConstantContractTests
 {
     [Theory]
+    [InlineData((int)BinaryOperatorKind.Addition, int.MaxValue, 1, int.MinValue)]
+    [InlineData((int)BinaryOperatorKind.Division, 84, 2, 42)]
+    [InlineData((int)BinaryOperatorKind.Modulo, -85, 43, -42)]
+    public void LoweringMaterializesValidResultsWithTheirDeclaredType(int kind, int left, int right, int expected)
+    {
+        var expression = Binary((BinaryOperatorKind)kind, left, right, SpecialType.System_Int32);
+        var literal = Assert.IsType<BoundLiteralExpression>(NumericConstantLowering.Fold(expression));
+        Assert.Same(expression.Type, literal.Type);
+        Assert.Equal(expected, Assert.IsType<int>(literal.Value));
+    }
+
+    [Fact]
+    public void LoweringPreservesInvalidAndUserDefinedOperations()
+    {
+        var overflow = Binary(BinaryOperatorKind.Addition | BinaryOperatorKind.Checked, int.MaxValue, 1, SpecialType.System_Int32);
+        var zero = Binary(BinaryOperatorKind.Division, 1, 0, SpecialType.System_Int32);
+        var method = Make<MethodSymbol>(SymbolKind.Method, "op_Addition");
+        var user = Binary(BinaryOperatorKind.Addition, Literal(1), Literal(2), Type(SpecialType.System_Int32), method);
+        Assert.Same(overflow, NumericConstantLowering.Fold(overflow));
+        Assert.Same(zero, NumericConstantLowering.Fold(zero));
+        Assert.Same(user, NumericConstantLowering.Fold(user));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LoweringHonorsNestedCheckedOperationsInsideUncheckedAddition(bool conversion)
+    {
+        BoundExpression operand = conversion
+            ? new BoundConversionExpression(Literal(256), Type(SpecialType.System_Byte), new Conversion(isNumeric: true), false, true)
+            : Unary(BoundUnaryOperatorKind.CheckedUnaryMinus, Literal(int.MinValue));
+        var expression = Binary(BinaryOperatorKind.Addition, operand, Literal(1), Type(SpecialType.System_Int32));
+        Assert.Same(expression, NumericConstantLowering.Fold(expression));
+    }
+
+    [Theory]
     [InlineData((int)BinaryOperatorKind.Addition, 40, 2, 42)]
     [InlineData((int)BinaryOperatorKind.Subtraction, 44, 2, 42)]
     [InlineData((int)BinaryOperatorKind.Multiplication, 21, 2, 42)]
