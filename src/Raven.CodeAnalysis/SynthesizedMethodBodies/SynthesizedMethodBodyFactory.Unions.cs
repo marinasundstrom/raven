@@ -540,36 +540,6 @@ internal static partial class SynthesizedMethodBodyFactory
         return new BoundInvocationExpression(helper, [typeExpression]);
     }
 
-    private static BoundExpression FormatUnionValue(Compilation compilation, MethodSymbol method, BoundExpression value, TypeSymbol? declaredType = null)
-    {
-        var containingType = GetInvocationContainingType(method);
-        var helper = containingType
-            .GetMembers(SynthesizedUnionMethodNames.FormatValueHelper)
-            .OfType<MethodSymbol>()
-            .First(candidate => candidate.IsStatic &&
-                                candidate.Parameters.Length == 1 &&
-                                candidate.Parameters[0].Type.SpecialType == SpecialType.System_Object &&
-                                candidate.ReturnType.SpecialType == SpecialType.System_String);
-        var displayType = (declaredType ?? value.Type).GetNonNullableType();
-        var objectType = compilation.GetSpecialType(SpecialType.System_Object)!;
-        var formatted = new BoundInvocationExpression(
-            helper,
-            [
-                CreateConversion(compilation, value, objectType)
-            ]);
-
-        if (displayType.TypeKind != TypeKind.Enum)
-            return formatted;
-
-        return ConcatSequence(
-            compilation,
-            [
-                CreateStringLiteral(compilation, displayType.Name),
-                CreateStringLiteral(compilation, "."),
-                formatted
-            ]);
-    }
-
     private static List<(string? Name, BoundExpression Value)> CreateUnionCaseDisplayMembers(
         Compilation compilation,
         MethodSymbol method,
@@ -710,45 +680,6 @@ internal static partial class SynthesizedMethodBodyFactory
         return new BoundBlockStatement(statements);
     }
 
-    private static BoundBlockStatement CreateReflectionFreeUnionFormatValueHelperBody(Compilation compilation, MethodSymbol method)
-    {
-        var valueAccess = new BoundParameterAccess(method.Parameters[0]);
-        var stringType = compilation.GetSpecialType(SpecialType.System_String)!;
-        var charType = compilation.GetSpecialType(SpecialType.System_Char)!;
-        var boolType = compilation.GetSpecialType(SpecialType.System_Boolean)!;
-        var isString = new BoundIsPatternExpression(
-            valueAccess,
-            new BoundDeclarationPattern(stringType, new BoundDiscardDesignator(stringType)),
-            boolType);
-        var isChar = new BoundIsPatternExpression(
-            valueAccess,
-            new BoundDeclarationPattern(charType, new BoundDiscardDesignator(charType)),
-            boolType);
-
-        return new BoundBlockStatement([
-            new BoundIfStatement(
-                CreateBinaryExpression(
-                    compilation,
-                    SyntaxKind.EqualsEqualsToken,
-                    valueAccess,
-                    CreateNullLiteral(compilation)),
-                new BoundReturnStatement(CreateStringLiteral(compilation, "null"))),
-            new BoundIfStatement(
-                isString,
-                new BoundReturnStatement(CreateQuotedStringValue(
-                    compilation,
-                    CreateConversion(compilation, valueAccess, stringType),
-                    quote: "\""))),
-            new BoundIfStatement(
-                isChar,
-                new BoundReturnStatement(CreateQuotedStringValue(
-                    compilation,
-                    CreateObjectToStringInvocation(compilation, valueAccess),
-                    quote: "'"))),
-            new BoundReturnStatement(CreateObjectToStringInvocation(compilation, valueAccess))
-        ]);
-    }
-
     private static BoundExpression CreateStructuredDisplayTypeCheck(
         Compilation compilation,
         NamedTypeSymbol typeType,
@@ -835,41 +766,6 @@ internal static partial class SynthesizedMethodBodyFactory
         }
 
         return result;
-    }
-
-    private static bool CanRenderStructuredDisplay(TypeSymbol type)
-    {
-        var plainType = type.GetNonNullableType();
-
-        if (plainType.TypeKind == TypeKind.Enum ||
-            plainType.IsUnion ||
-            plainType.IsUnionCase)
-        {
-            return true;
-        }
-
-        if (TryGetSourceNamedTypeDefinition(plainType as NamedTypeSymbol) is { IsRecord: true })
-            return true;
-
-        return plainType.SpecialType switch
-        {
-            SpecialType.System_Boolean => true,
-            SpecialType.System_SByte => true,
-            SpecialType.System_Byte => true,
-            SpecialType.System_Int16 => true,
-            SpecialType.System_UInt16 => true,
-            SpecialType.System_Int32 => true,
-            SpecialType.System_UInt32 => true,
-            SpecialType.System_Int64 => true,
-            SpecialType.System_UInt64 => true,
-            SpecialType.System_Decimal => true,
-            SpecialType.System_Single => true,
-            SpecialType.System_Double => true,
-            SpecialType.System_IntPtr => true,
-            SpecialType.System_UIntPtr => true,
-            SpecialType.System_Unit => true,
-            _ => false
-        };
     }
 
     private static List<(string Name, SourcePropertySymbol Property, TypeSymbol DeclaredType)> CollectUnionCaseParameters(

@@ -1,5 +1,9 @@
 # Syntactic and semantic stabilization
 
+## Union value display and nullable runtime signatures (2026-12-12)
+
+When checking a formatter signature, compare `Object.ToString()` and `String.Replace` return types after removing nullable annotations. An intermediate strict comparison rejected .NET’s annotated `string?` return and broke union emission. The shared fixture now supplies the annotated return. It also checks that a static lookalike cannot serve as instance `Replace`, that backslashes are escaped before delimiters and that a missing replacement API still allows quoted output. A missing payload type is checked explicitly before synthesizing the display expression.
+
 ## Verifiable exception filter entry (2026-12-12)
 
 ILVerify rejected `PEAssemblySymbol.ReadFriendAssemblyNames` in the Raven port. The CLI supplies an object at filter entry. Storing that directly in a `System.Exception` local happened to execute on .NET 11 but failed verification. The CLI emitter now tests the exception base type before storing and using the value. Nonmatching inputs skip the guard. The regression checks pattern binding, guard failure, untyped fallback and verification. Native neoCLR exception dispatch remains separate.

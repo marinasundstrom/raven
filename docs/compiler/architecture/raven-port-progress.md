@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Union payload display and quoting (2026-12-12)
+
+Both implementations build enum prefixes, quote strings and characters, and handle null and ordinary objects. The compiler host supplies the string member provider and resolves concatenation overloads through UnionDisplayServices. The formatter reuses delimiter and object conversion expressions and avoids materializing a candidate array. Removed the unused three-argument formatter invocation and its obsolete type classifier.
+
+.NET 11 validation passed 110 focused tests, 4,890 C# parity tests and 192 isolated Raven tests, including six new shared cases. ILVerify accepted the isolated assembly. Reflection-based formatting, friendly type names and the full union display orchestration remain in C#. Native neoCLR execution was not tested.
+
 ## Guarded catch verification (2026-12-12)
 
 The C# statement emitter now checks the exception base type at filter entry. This emitter has no Raven counterpart yet. On .NET 11 all 27 focused exception tests and 4,884 C# parity tests passed. Recompiling the isolated Raven PE assembly and metadata state with this compiler cleared the original ILVerify failure. All 11 shared state tests passed against that Raven assembly. Native neoCLR exception dispatch remains unverified.

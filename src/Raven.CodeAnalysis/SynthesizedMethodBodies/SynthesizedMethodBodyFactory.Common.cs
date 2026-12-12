@@ -1,9 +1,4 @@
-using System;
 using System.Collections.Generic;
-using System.Linq;
-
-using Raven.CodeAnalysis.Symbols;
-using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
@@ -31,82 +26,6 @@ internal static partial class SynthesizedMethodBodyFactory
         }
     }
 
-    private static BoundExpression InvokeUnionFormatValueHelper(Compilation compilation, MethodSymbol method, BoundExpression value, TypeSymbol? declaredType = null)
-    {
-        var containingType = GetInvocationContainingType(method);
-        var helper = containingType
-            .GetMembers(SynthesizedUnionMethodNames.FormatValueHelper)
-            .OfType<MethodSymbol>()
-            .First(m => m.IsStatic &&
-                        m.Parameters.Length == 3 &&
-                        m.Parameters[0].Type.SpecialType == SpecialType.System_Object &&
-                        m.Parameters[1].Type.SpecialType == SpecialType.System_Type &&
-                        m.Parameters[2].Type.SpecialType == SpecialType.System_Boolean &&
-                        m.ReturnType.SpecialType == SpecialType.System_String);
-        var objectType = compilation.GetSpecialType(SpecialType.System_Object)!;
-        var displayType = (declaredType ?? value.Type).GetNonNullableType();
-        var plainType = displayType;
-        var shouldRenderStructured = CanRenderStructuredDisplay(plainType);
-
-        return new BoundInvocationExpression(
-            helper,
-            [
-                CreateConversion(compilation, value, objectType),
-                new BoundTypeOfExpression(displayType, compilation.GetSpecialType(SpecialType.System_Type)!),
-                CreateBoolLiteral(compilation, shouldRenderStructured)
-            ]);
-    }
-
-    private static BoundExpression CreateObjectToStringInvocation(Compilation compilation, BoundExpression receiver)
-    {
-        var objectToString = compilation.GetSpecialType(SpecialType.System_Object)!
-            .GetMembers(nameof(object.ToString))
-            .OfType<MethodSymbol>()
-            .First(m => m.Parameters.Length == 0);
-
-        return new BoundInvocationExpression(objectToString, Array.Empty<BoundExpression>(), receiver);
-    }
-
-    private static BoundExpression CreateQuotedStringValue(
-        Compilation compilation,
-        BoundExpression value,
-        string quote)
-    {
-        var stringType = compilation.GetSpecialType(SpecialType.System_String)
-            ?? throw new InvalidOperationException("Failed to resolve System.String.");
-        var replace = compilation.GetPrimitiveMemberProvider(SpecialType.System_String).GetMembers(nameof(string.Replace))
-            .OfType<MethodSymbol>()
-            .FirstOrDefault(method => method.Parameters.Length == 2 &&
-                                      method.Parameters.All(parameter => parameter.Type.GetNonNullableType().SpecialType == SpecialType.System_String));
-        if (replace is null)
-        {
-            return ConcatSequence(
-                compilation,
-                [
-                    CreateStringLiteral(compilation, quote),
-                    value,
-                    CreateStringLiteral(compilation, quote)
-                ]);
-        }
-
-        var escapedBackslashes = new BoundInvocationExpression(
-            replace,
-            [CreateStringLiteral(compilation, "\\"), CreateStringLiteral(compilation, "\\\\")],
-            value);
-        var escapedValue = new BoundInvocationExpression(
-            replace,
-            [CreateStringLiteral(compilation, quote), CreateStringLiteral(compilation, $"\\{quote}")],
-            escapedBackslashes);
-
-        return ConcatSequence(
-            compilation,
-            [
-                CreateStringLiteral(compilation, quote),
-                escapedValue,
-                CreateStringLiteral(compilation, quote)
-            ]);
-    }
-
     private static BoundAssignmentStatement CreateAssignmentStatement(
         Compilation compilation,
         LocalSymbol local,
@@ -130,35 +49,4 @@ internal static partial class SynthesizedMethodBodyFactory
 
     private static BoundLiteralExpression CreateIntLiteral(Compilation compilation, int value)
         => new(BoundLiteralExpressionKind.NumericLiteral, value, compilation.GetSpecialType(SpecialType.System_Int32)!);
-
-    private static BoundExpression ConcatSequence(Compilation compilation, IEnumerable<BoundExpression> expressions)
-    {
-        using var enumerator = expressions.GetEnumerator();
-        if (!enumerator.MoveNext())
-            return CreateStringLiteral(compilation, string.Empty);
-
-        var current = enumerator.Current;
-        while (enumerator.MoveNext())
-            current = CreateStringConcat(compilation, current, enumerator.Current);
-
-        return current;
-    }
-
-    private static BoundExpression CreateStringConcat(Compilation compilation, BoundExpression left, BoundExpression right)
-    {
-        var stringType = compilation.GetSpecialType(SpecialType.System_String)!;
-        var candidates = compilation.GetPrimitiveMemberProvider(SpecialType.System_String).GetMembers(nameof(string.Concat)).OfType<MethodSymbol>().ToArray();
-        var resolution = OverloadResolver.ResolveOverload(
-            candidates,
-            [
-                new BoundArgument(left, RefKind.None, null),
-                new BoundArgument(right, RefKind.None, null)
-            ],
-            compilation);
-
-        var concat = resolution.Method
-            ?? throw new MissingSynthesizedRuntimeMemberException("String.Concat", 2);
-
-        return new BoundInvocationExpression(concat, [left, right]);
-    }
 }

@@ -3,8 +3,16 @@ using System.Linq;
 
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : SynthesizedMethodBodyServices, RecordHashServices, RecordEqualityServices, RecordDisplayServices
+public partial class Compilation : SynthesizedMethodBodyServices, RecordHashServices, RecordEqualityServices, RecordDisplayServices, UnionDisplayServices
 {
+    NamedTypeSymbol UnionDisplayServices.StringMemberProvider => GetPrimitiveMemberProvider(SpecialType.System_String);
+
+    MethodSymbol UnionDisplayServices.ResolveStringConcat(BoundExpression left, BoundExpression right)
+        => OverloadResolver.ResolveOverload(
+            GetPrimitiveMemberProvider(SpecialType.System_String).GetMembers(nameof(string.Concat)).OfType<MethodSymbol>(),
+            [new BoundArgument(left, RefKind.None, null), new BoundArgument(right, RefKind.None, null)],
+            this).Method ?? throw new MissingSynthesizedRuntimeMemberException("String.Concat", 2);
+
     NamedTypeSymbol? RecordHashServices.RecordHashCodeType => GetTypeByMetadataName("System.HashCode");
 
     NamedTypeSymbol RecordEqualityServices.RequireEqualityComparerDefinition()

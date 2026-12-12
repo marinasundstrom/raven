@@ -1,0 +1,107 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface UnionDisplayServices : SynthesizedExpressionServices {
+    val StringMemberProvider: NamedTypeSymbol { get; }
+
+    func ResolveStringConcat(left: BoundExpression, right: BoundExpression) -> MethodSymbol
+}
+
+internal static partial class SynthesizedMethodBodyFactory {
+    internal static func FormatUnionValue(services: UnionDisplayServices, method: MethodSymbol,
+        value: BoundExpression, declaredType: TypeSymbol? = null) -> BoundExpression {
+        let owner = GetInvocationContainingType(method)
+        let helper = owner.GetMembers(SynthesizedUnionMethodNames.FormatValueHelper).OfType<MethodSymbol>()
+            .First(static func(candidate) => candidate.IsStatic &&
+                candidate.Parameters.Length == 1 &&
+                candidate.Parameters[0].Type.SpecialType == SpecialType.System_Object &&
+                candidate.ReturnType.SpecialType == SpecialType.System_String)
+        let payloadType = declaredType ?? value.Type ?? throw InvalidOperationException("Union display requires a typed payload.")
+        let displayType = payloadType.GetNonNullableType()
+        let objectType = services.GetSpecialType(SpecialType.System_Object)
+        let formatted = BoundInvocationExpression(helper, [CreateConversion(services, value, objectType)])
+        if displayType.TypeKind != TypeKind.Enum {
+            return formatted
+        }
+
+        return ConcatSequence(services, [
+            CreateStringLiteral(services, displayType.Name),
+            CreateStringLiteral(services, "."),
+            formatted
+        ])
+    }
+
+    internal static func CreateReflectionFreeUnionFormatValueHelperBody(services: UnionDisplayServices,
+        method: MethodSymbol) -> BoundBlockStatement {
+        let value = BoundParameterAccess(method.Parameters[0])
+        let stringType = services.GetSpecialType(SpecialType.System_String)
+        let charType = services.GetSpecialType(SpecialType.System_Char)
+        let boolType = services.GetSpecialType(SpecialType.System_Boolean)
+        let asText = CreateObjectToStringInvocation(services, value)
+        let isString = BoundIsPatternExpression(value,
+            BoundDeclarationPattern(stringType, BoundDiscardDesignator(stringType)), boolType)
+        let isChar = BoundIsPatternExpression(value,
+            BoundDeclarationPattern(charType, BoundDiscardDesignator(charType)), boolType)
+
+        return BoundBlockStatement([
+            BoundIfStatement(CreateBinaryExpression(services, SyntaxKind.EqualsEqualsToken, value, CreateNullLiteral(services)),
+                BoundReturnStatement(CreateStringLiteral(services, "null"))),
+            BoundIfStatement(isString, BoundReturnStatement(CreateQuotedStringValue(services,
+                CreateConversion(services, value, stringType), "\""))),
+            BoundIfStatement(isChar, BoundReturnStatement(CreateQuotedStringValue(services, asText, "'"))),
+            BoundReturnStatement(asText)
+        ])
+    }
+
+    private static func CreateObjectToStringInvocation(services: UnionDisplayServices,
+        receiver: BoundExpression) -> BoundExpression {
+        let toString = services.GetSpecialType(SpecialType.System_Object).GetMembers("ToString")
+            .OfType<MethodSymbol>().First(static func(m) => !m.IsStatic && !m.IsGenericMethod &&
+                m.Parameters.IsEmpty && m.ReturnType.GetNonNullableType().SpecialType == SpecialType.System_String)
+        return BoundInvocationExpression(toString, [], receiver)
+    }
+
+    internal static func CreateQuotedStringValue(services: UnionDisplayServices,
+        value: BoundExpression, quote: string) -> BoundExpression {
+        let replace = services.StringMemberProvider.GetMembers("Replace").OfType<MethodSymbol>()
+            .FirstOrDefault(static func(method) => !method.IsStatic && !method.IsGenericMethod &&
+                method.ReturnType.GetNonNullableType().SpecialType == SpecialType.System_String &&
+                method.Parameters.Length == 2 &&
+                method.Parameters.All(static func(parameter) => parameter.Type.GetNonNullableType().SpecialType == SpecialType.System_String))
+        let delimiter = CreateStringLiteral(services, quote)
+        var content = value
+        if let replacement: MethodSymbol = replace {
+            let escaped = BoundInvocationExpression(replacement,
+                [CreateStringLiteral(services, "\\"), CreateStringLiteral(services, "\\\\")], value)
+            content = BoundInvocationExpression(replacement,
+                [delimiter, CreateStringLiteral(services, "\\" + quote)], escaped)
+        }
+
+        return ConcatSequence(services, [delimiter, content, delimiter])
+    }
+
+    internal static func ConcatSequence(services: UnionDisplayServices,
+        expressions: IReadOnlyList<BoundExpression>) -> BoundExpression {
+        if expressions.Count == 0 {
+            return CreateStringLiteral(services, "")
+        }
+
+        var current = expressions[0]
+        var index = 1
+        while index < expressions.Count {
+            current = CreateStringConcat(services, current, expressions[index])
+            index++
+        }
+
+        return current
+    }
+
+    private static func CreateStringConcat(services: UnionDisplayServices,
+        left: BoundExpression, right: BoundExpression) -> BoundExpression =>
+        BoundInvocationExpression(services.ResolveStringConcat(left, right), [left, right])
+}

@@ -12,7 +12,7 @@ public sealed class SynthesizedBodyUnionStorageTests
     private readonly Symbol _root = Make<Symbol>(SymbolKind.Namespace, "Root");
     private readonly NamedTypeSymbol _base = Make<NamedTypeSymbol>(SymbolKind.Type, "ValueType", TypeKind.Class);
     private readonly NamedTypeSymbol _unit = Make<NamedTypeSymbol>(SymbolKind.Type, "Unit", TypeKind.Struct);
-    private readonly SynthesizedExpressionServices _services = Make<SynthesizedExpressionServices>(SymbolKind.Namespace, "Services");
+    private readonly UnionDisplayServices _services = Make<UnionDisplayServices>(SymbolKind.Namespace, "Services");
 
     public SynthesizedBodyUnionStorageTests()
     {
@@ -45,6 +45,108 @@ public sealed class SynthesizedBodyUnionStorageTests
             return type;
         }));
         Set(_services, "ClassifyConversion", new Conversion(isImplicit: true, isIdentity: true));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DeclaredEnumAddsItsNameBeforeTheFormattedPayload(bool useEnum)
+    {
+        var obj = _services.GetSpecialType(SpecialType.System_Object);
+        var text = _services.GetSpecialType(SpecialType.System_String);
+        var owner = Named("Example", "Choice");
+        Set(owner, "get_IsGenericType", false);
+        var helper = DisplayMethod(owner, text, true, Input("value", obj));
+        Set(owner, "GetMembers", ImmutableArray.Create<Symbol>(helper));
+        Set(_services, "ResolveStringConcat", DisplayMethod(text, text, true));
+        var declared = Named("Example", "Color");
+        Set(declared, "get_TypeKind", useEnum ? TypeKind.Enum : TypeKind.Class);
+        Set(declared, "get_IsNullable", false);
+        var value = new BoundParameterAccess(Input("payload", obj));
+        var result = SynthesizedMethodBodyFactory.FormatUnionValue(_services, Method(owner), value, declared);
+        var call = Assert.IsType<BoundInvocationExpression>(result);
+        if (useEnum)
+        {
+            var prefix = Assert.IsType<BoundInvocationExpression>(call.Arguments.First());
+            Assert.Equal("Color", Assert.IsType<BoundLiteralExpression>(prefix.Arguments.First()).Value);
+            Assert.Equal(".", Assert.IsType<BoundLiteralExpression>(prefix.Arguments.Last()).Value);
+            call = Assert.IsType<BoundInvocationExpression>(call.Arguments.Last());
+        }
+
+        Assert.Same(helper, call.Method);
+        Assert.Same(value, Assert.IsType<BoundConversionExpression>(Assert.Single(call.Arguments)).Expression);
+    }
+
+    [Theory]
+    [InlineData("\"", true)]
+    [InlineData("'", true)]
+    [InlineData("\"", false)]
+    public void QuotedPayloadEscapesBackslashesBeforeTheDelimiterWhenReplaceExists(string quote, bool hasReplace)
+    {
+        var text = _services.GetSpecialType(SpecialType.System_String);
+        var value = new BoundParameterAccess(Input("value", text));
+        var replace = DisplayMethod(text, text, false, Input("old", text), Input("new", text));
+        var wrong = DisplayMethod(text, text, true, Input("old", text), Input("new", text));
+        Set(text, "GetMembers", hasReplace ? ImmutableArray.Create<Symbol>(wrong, replace) : ImmutableArray.Create<Symbol>(wrong));
+        Set(_services, "get_StringMemberProvider", text);
+        Set(_services, "ResolveStringConcat", DisplayMethod(text, text, true));
+
+        var result = SynthesizedMethodBodyFactory.CreateQuotedStringValue(_services, value, quote);
+        var last = Assert.IsType<BoundInvocationExpression>(result);
+        var first = Assert.IsType<BoundInvocationExpression>(last.Arguments.First());
+        Assert.Equal(quote, Assert.IsType<BoundLiteralExpression>(first.Arguments.First()).Value);
+        Assert.Equal(quote, Assert.IsType<BoundLiteralExpression>(last.Arguments.Last()).Value);
+        var content = first.Arguments.Last();
+        if (!hasReplace)
+        {
+            Assert.Same(value, content);
+            return;
+        }
+
+        var delimiter = Assert.IsType<BoundInvocationExpression>(content);
+        var slash = Assert.IsType<BoundInvocationExpression>(delimiter.Receiver);
+        Assert.Same(replace, delimiter.Method);
+        Assert.Same(replace, slash.Method);
+        Assert.Same(value, slash.Receiver);
+        Assert.Equal(new[] { "\\", "\\\\" }, slash.Arguments.Select(Literal));
+        Assert.Equal(new[] { quote, "\\" + quote }, delimiter.Arguments.Select(Literal));
+
+        static string Literal(BoundExpression expression) => Assert.IsType<string>(Assert.IsType<BoundLiteralExpression>(expression).Value);
+    }
+
+    [Fact]
+    public void ReflectionFreeFormatterHandlesNullStringsCharactersAndOtherObjects()
+    {
+        var obj = _services.GetSpecialType(SpecialType.System_Object);
+        var text = _services.GetSpecialType(SpecialType.System_String);
+        var nullableText = new NullableTypeSymbol(text, null, null, null, [], NullableAbiProjection.AnnotatedUnderlyingType);
+        var toString = DisplayMethod(obj, nullableText, false);
+        Set(obj, "GetMembers", (Func<object?[]?, object?>)(args =>
+            args is ["ToString"] ? ImmutableArray.Create<Symbol>(toString) : ImmutableArray<Symbol>.Empty));
+        Set(_services, "get_StringMemberProvider", text);
+        Set(_services, "ResolveStringConcat", DisplayMethod(text, text, true));
+        var helper = Method(obj, Input("value", obj));
+        var body = SynthesizedMethodBodyFactory.CreateReflectionFreeUnionFormatValueHelperBody(_services, helper);
+        var statements = body.Statements.ToArray();
+        Assert.Equal(4, statements.Length);
+        Assert.Equal("null", Assert.IsType<BoundLiteralExpression>(Branch(0)).Value);
+        Assert.Equal("\"", Delimiter(1));
+        Assert.Equal("'", Delimiter(2));
+        var fallback = Assert.IsType<BoundReturnStatement>(statements[3]);
+        Assert.Same(toString, Assert.IsType<BoundInvocationExpression>(fallback.Expression).Method);
+
+        BoundExpression Branch(int index) => Assert.IsType<BoundReturnStatement>(Assert.IsType<BoundIfStatement>(statements[index]).ThenNode).Expression!;
+        object? Delimiter(int index) => Assert.IsType<BoundLiteralExpression>(Assert.IsType<BoundInvocationExpression>(Branch(index)).Arguments.Last()).Value;
+    }
+
+    private static MethodSymbol DisplayMethod(NamedTypeSymbol owner, TypeSymbol result, bool isStatic, params ParameterSymbol[] parameters)
+    {
+        var method = Method(owner, parameters);
+        Set(method, "get_IsStatic", isStatic);
+        Set(method, "get_IsGenericMethod", false);
+        Set(method, "get_ReturnType", result);
+        Set(method, "GetReturnTypeAttributes", ImmutableArray<AttributeData>.Empty);
+        return method;
     }
 
     [Fact]
