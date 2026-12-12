@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Invocation lowering (2026-12-12)
+
+The C# lowerer delegates invocation rewriting to `InvocationLowering`.
+The Raven version uses the same visitor and host services. Both reserve
+argument zero for an extension receiver, visit an aliased receiver once
+and reuse the fresh argument array when storing block inputs. Unknown-length
+sequences are enumerated once. Tracing uses the normalized argument types
+before any temporary replaces an input.
+
+Review object creation separately. Its current block-input path copies the
+arguments and returns before ordinary initializer expansion. Cover a constructor
+with both a block argument and an initializer before sharing storage logic.
+
+On .NET 11 all 5,276 C# parity cases passed. The eight shared invocation
+cases also passed against the isolated Raven component with IL verification.
+The focused .NET runs passed 43 invocation and 88 extension cases. Native
+neoCLR execution and whole-library bootstrap remain unverified for this slice.
+
 ## Portable array, range and iterator expansion (2026-12-12)
 
 Both sources implement `PortableLoopLowering` with common admission checks

@@ -1,5 +1,19 @@
 # Runtime Contracts
 
+## Invocation lowering (2026-12-12)
+
+Both compiler sources use the same call normalization rules. An omitted call
+produces unit without visiting the receiver or arguments. Extension calls
+place the rewritten receiver in argument zero. An explicit type qualifier
+can be dropped when the supplied arguments already cover the full extension
+signature. The trace describes the normalized inputs before temporary storage.
+
+When a block requires temporary storage, evaluation proceeds from the instance
+receiver through the arguments in order. The compiler host supplies temporary
+locals, unit and error symbols, the containing symbol and optional tracing
+through `InvocationLoweringServices`. Target metadata and call emission remain
+with the existing backends.
+
 ## Method references and synthesized delegates (2026-12-12)
 
 Method references with ordinary parameters use the function factory. A missing

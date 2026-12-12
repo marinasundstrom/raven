@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Port invocation lowering to Raven and avoid redundant argument array copies in both compiler sources.
+
 - 2026-12-12: Ported portable loop expansion to Raven and prevented invalid static iterator members from reaching receiver conversion. Ordinary .NET iteration is unchanged.
 
 - 2026-12-12: Ported loop control flow to Raven and fixed restoration of outer transfer destinations after interrupted loop visits in both compiler sources.

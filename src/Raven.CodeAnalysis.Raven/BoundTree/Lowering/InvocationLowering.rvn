@@ -1,0 +1,107 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+
+internal interface InvocationLoweringServices {
+    val UnitType: TypeSymbol { get; }
+
+    val ErrorType: TypeSymbol { get; }
+
+    val Owner: Symbol { get; }
+
+    val Trace: ILoweringTraceSink? { get; }
+
+    func Temporary(name: string, type: TypeSymbol) -> LocalSymbol
+}
+
+internal readonly struct InvocationLowering(visitor: BoundTreeRewriter, services: InvocationLoweringServices) {
+    internal func Lower(node: BoundInvocationExpression) -> BoundExpression {
+        if node.IsConditionallyOmitted {
+            return BoundUnitExpression(services.UnitType)
+        }
+
+        var receiver = visitor.VisitExpression(node.Receiver)
+        let method = node.Method
+        let prepend = method.IsExtensionMethod && node.ExtensionReceiver is not null
+        var arguments = VisitArguments(node.Arguments, prepend)
+        let shared = node.ExtensionReceiver is not null && object.ReferenceEquals(node.ExtensionReceiver, node.Receiver)
+        var extension: BoundExpression? = null
+        if let original: BoundExpression = node.ExtensionReceiver {
+            extension = if shared { receiver } else { visitor.VisitExpression(original) }
+        }
+
+        if prepend && extension is not null {
+            arguments[0] = extension!
+            if let trace: ILoweringTraceSink = services.Trace {
+                let types = ImmutableArray.CreateBuilder<TypeSymbol>(arguments.Length)
+                for argument in arguments {
+                    types.Add(argument.Type ?? services.ErrorType)
+                }
+                trace.RecordExtensionInvocation(ExtensionInvocationLoweringTrace(
+                    services.Owner, method, types[0], shared, types.MoveToImmutable()))
+            }
+            receiver = null
+            extension = null
+        } else if prepend {
+            arguments = arguments[1..]
+        } else if method.IsExtensionMethod && node.ExtensionReceiver is null && receiver is BoundTypeExpression &&
+            arguments.Length > 0 && arguments.Length == method.Parameters.Length {
+            receiver = null
+        }
+
+        if receiver is not BoundBlockExpression && !HasBlock(arguments) {
+            return BoundInvocationExpression(method, arguments, receiver, extension, node.RequiresReceiverAddress)
+        }
+
+        let statements = List<BoundStatement>(arguments.Length + 2)
+        if receiver is not null && !(method.IsStatic && receiver is BoundTypeExpression) {
+            receiver = Hoist(receiver!, "callReceiver", statements)
+        }
+        for i in 0..arguments.Length {
+            arguments[i] = Hoist(arguments[i], "callArg${i}", statements)
+        }
+
+        statements.Add(BoundExpressionStatement(
+            BoundInvocationExpression(method, arguments, receiver, null, node.RequiresReceiverAddress)))
+        return BoundBlockExpression(statements, services.UnitType)
+    }
+
+    private func VisitArguments(source: IEnumerable<BoundExpression>, prepend: bool) -> BoundExpression[] {
+        var index = if prepend { 1 } else { 0 }
+        if source.TryGetNonEnumeratedCount(out let count) {
+            let result = BoundExpression[](count + index)
+            for argument in source {
+                result[index] = visitor.VisitExpression(argument)!
+                index += 1
+            }
+            return result
+        }
+
+        let values = List<BoundExpression>()
+        for argument in source {
+            values.Add(visitor.VisitExpression(argument)!)
+        }
+        let arguments = BoundExpression[](values.Count + index)
+        values.CopyTo(arguments, index)
+        return arguments
+    }
+
+    private static func HasBlock(arguments: BoundExpression[]) -> bool {
+        for argument in arguments {
+            if argument is BoundBlockExpression {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func Hoist(expression: BoundExpression, name: string, statements: List<BoundStatement>) -> BoundExpression {
+        let local = services.Temporary(name, expression.Type ?? services.ErrorType)
+        statements.Add(BoundLocalDeclarationStatement(
+            ImmutableArray.Create(BoundVariableDeclarator(local, expression))))
+        return BoundLocalAccess(local)
+    }
+}
