@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Full Raven library integration at `94c018234` (2026-12-12)
+
+The isolated .NET 11 build through synthesized method body dispatch finished
+in 2h26m41s with 3,241 warnings and zero errors. All 4,965 Raven parity tests
+passed with no skips. The corresponding C# run passed 4,901 tests. The Raven
+harness adds 64 cases. Both harness assemblies matched their respective SHA-256
+hashes for the newly built Raven library and frozen C# seed. Logs, the manifest
+and preserved assemblies are under `artifacts/compiler-port/integration-94c018234`.
+
+The library still uses C# services. This snapshot predates the declaration,
+lookup and extension work and does not establish native neoCLR execution.
+
 ## Generic extension construction (2026-12-12)
 
 ExtensionReceiverConstruction replaces the separate instance and static construction paths in the binder. The match retains receiver facts across the accessibility check. Construction still infers independently for partial matches, projected definitions and sibling accessors. Generic method arguments take precedence over container arguments. A missing argument or missing member leaves the input symbol intact. The next step is to port the scope iterators that combine discovery, matching, accessibility and construction.
