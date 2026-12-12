@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Source namespace creation and indexed functions (2026-12-12)
+
+SourceNamespaceServices supplies the source root and lazy declaration index.
+Both implementations reuse existing parents, register each new segment once,
+and invalidate namespace lookup after creation. They collect locations and
+references in one pass shared with System namespace creation. Existing source
+children no longer require a filtered member array on the common path.
+
+The two-file regression failed before the fix. On .NET 11, 4,804 C# parity
+cases and 106 adjacent tests passed. The isolated Raven assembly passed 100
+cases and IL verification, including parent reuse, declaration order, function
+lookup and invalidation of a cached miss. No target representation changed.
+
 ## Namespace containers and lookup (2026-12-12)
 
 The shared lookup visits the merged root before referenced assemblies. It

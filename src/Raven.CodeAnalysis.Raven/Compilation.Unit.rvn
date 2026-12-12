@@ -30,13 +30,7 @@ public open partial class Compilation {
 
     internal static func CreateSystemNamespace(
         moduleSymbol: SourceModuleSymbol, global: SourceNamespaceSymbol, declarations: ImmutableArray<BaseNamespaceDeclarationSyntax>) -> SourceNamespaceSymbol {
-        let locations = Location[](declarations.Length)
-        let references = SyntaxReference[](declarations.Length)
-        for i in 0..declarations.Length {
-            locations[i] = declarations[i].GetLocation()
-            references[i] = declarations[i].GetReference()
-        }
-
+        let (locations, references) = GetNamespaceDeclarationSites(declarations)
         return SourceNamespaceSymbol(moduleSymbol, "System", moduleSymbol.ContainingAssembly, null, global, locations, references)
     }
 }

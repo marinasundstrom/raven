@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Fix duplicate source namespace entries and port indexed namespace creation and function discovery to Raven.
+
 - 2026-12-12: Port namespace caching, member promotion and synthesized container reuse to Raven. Move native namespace member identity into the target contract.
 
 - 2026-12-12: Fix duplicate System namespace and Unit entries in source member enumeration. Port unit owner selection and namespace construction to Raven.

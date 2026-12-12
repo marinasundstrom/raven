@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Repeated source namespace segments (2026-12-12)
+
+The same extra registration found in unit setup also occurred for ordinary
+source namespaces. A two-file compilation declaring `Outer.Inner` with both
+block and file-scoped syntax returned multiple entries for `Outer`. Each
+segment now relies on the constructor for registration. The leaf retains both
+syntax references in file order. Creating a segment invalidates the namespace
+lookup cache, including misses recorded after declaration completion.
+
 ## Duplicate source members for unit (2026-12-12)
 
 A .NET compilation of an empty file exposed multiple entries for the same

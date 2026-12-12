@@ -16,7 +16,7 @@ using Raven.CodeAnalysis.Targets;
 
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : NamespaceLookupServices, BinaryOperatorServices, FunctionExpressionServices, BoundNodeTypeProvider, MatchExhaustivenessServices, CallbackInferenceServices
+public partial class Compilation : NamespaceLookupServices, SourceNamespaceServices, BinaryOperatorServices, FunctionExpressionServices, BoundNodeTypeProvider, MatchExhaustivenessServices, CallbackInferenceServices
 {
     private readonly object _setupLock = new();
     private NamespaceSymbol? _globalNamespace;
@@ -980,7 +980,7 @@ public partial class Compilation : NamespaceLookupServices, BinaryOperatorServic
             GetOrCreateNamespaceSymbol(macroNamespace);
 
         InitializeTopLevelPrograms(this, _macroRegistry, SourceGlobalNamespace,
-            name => GetOrCreateNamespaceSymbol(name)?.AsSourceNamespace());
+            GetOrCreateNamespaceSymbol);
     }
 
     internal ImmutableArray<MacroReference> GetActiveMacroReferences(MacroReference? localMacroReference)
@@ -1212,20 +1212,10 @@ public partial class Compilation : NamespaceLookupServices, BinaryOperatorServic
         => LookupNamespaceMembers(this, namespaceSymbol, null, includeNamespaceMemberImports);
 
     internal ImmutableArray<FunctionStatementSyntax> GetNamespaceFunctionDeclarations(NamespaceSymbol namespaceSymbol, string name)
-    {
-        if (string.IsNullOrEmpty(name))
-            return ImmutableArray<FunctionStatementSyntax>.Empty;
-
-        return SourceDeclarationIndex.GetNamespaceFunctions(GetNamespaceMetadataName(namespaceSymbol), name);
-    }
+        => GetNamespaceFunctionDeclarations(this, namespaceSymbol, name);
 
     internal void DeclareIndexedSourceNamespace(NamespaceSymbol? parent, string name)
-    {
-        var parentName = parent is null ? string.Empty : GetNamespaceMetadataName(parent);
-        var metadataName = string.IsNullOrEmpty(parentName) ? name : parentName + "." + name;
-        if (SourceDeclarationIndex.ContainsNamespace(metadataName))
-            GetOrCreateNamespaceSymbol(metadataName);
-    }
+        => DeclareIndexedSourceNamespace(this, parent, name);
 
     internal void EnsureSourceExtensionScopeDeclared(NamespaceSymbol namespaceSymbol)
     {
@@ -1370,86 +1360,11 @@ public partial class Compilation : NamespaceLookupServices, BinaryOperatorServic
         return true;
     }
 
-    internal NamespaceSymbol? GetOrCreateNamespaceSymbol(string? ns)
-    {
-        // Internal binders bind source declarations. The merged global namespace is a
-        // presentation/API view; returning it here makes source declaration lookup
-        // depend on metadata namespace shape.
-        if (ns is null)
-            return SourceGlobalNamespace;
+    internal SourceNamespaceSymbol GetOrCreateNamespaceSymbol(string? ns)
+        => GetOrCreateNamespaceSymbol(this, ns);
 
-        var namespaceParts = ns.Split('.', StringSplitOptions.RemoveEmptyEntries);
-
-        if (namespaceParts.Length == 0)
-            return SourceGlobalNamespace;
-
-        var currentSourceNamespace = SourceGlobalNamespace;
-
-        foreach (var part in namespaceParts)
-        {
-            var nextSource = currentSourceNamespace
-                .GetMembers(part)
-                .OfType<SourceNamespaceSymbol>()
-                .FirstOrDefault();
-
-            if (nextSource is null)
-            {
-                var parentName = GetNamespaceMetadataName(currentSourceNamespace);
-                var metadataName = string.IsNullOrEmpty(parentName) ? part : parentName + "." + part;
-                var declarations = SourceDeclarationIndex.GetNamespaceDeclarations(metadataName);
-                nextSource = new SourceNamespaceSymbol(
-                    part,
-                    currentSourceNamespace,
-                    currentSourceNamespace,
-                    declarations.Select(declaration => declaration.GetLocation()).ToArray(),
-                    declarations.Select(declaration => declaration.GetReference()).ToArray());
-
-                currentSourceNamespace.AddMember(nextSource);
-                InvalidateNamespaceSymbolLookupCache();
-            }
-
-            currentSourceNamespace = nextSource;
-        }
-
-        return currentSourceNamespace;
-    }
-
-    /*
-        internal NamespaceSymbol? GetOrCreateNamespaceSymbol(string? ns)
-        {
-            if (ns is null)
-                return GlobalNamespace;
-
-            var namespaceParts = ns.Split('.', StringSplitOptions.RemoveEmptyEntries);
-            if (namespaceParts.Length == 0)
-                return SourceGlobalNamespace;
-
-            var currentSourceNamespace = SourceGlobalNamespace;
-
-            foreach (var part in namespaceParts)
-            {
-                var next = currentSourceNamespace
-                    .GetMembers(part)
-                    .OfType<SourceNamespaceSymbol>()
-                    .FirstOrDefault();
-
-                if (next is null)
-                {
-                    next = new SourceNamespaceSymbol(
-                        part,
-                        currentSourceNamespace,
-                        currentSourceNamespace,
-                        [],
-                        []);
-
-                    currentSourceNamespace.AddMember(next);
-                }
-
-                currentSourceNamespace = next;
-            }
-
-            return currentSourceNamespace;
-        }*/
+    SourceNamespaceSymbol SourceNamespaceServices.SourceGlobalNamespace => SourceGlobalNamespace;
+    SourceDeclarationIndex SourceNamespaceServices.SourceDeclarationIndex => SourceDeclarationIndex;
 
     private void AnalyzeMemberDeclaration(SyntaxTree syntaxTree, Symbol declaringSymbol, MemberDeclarationSyntax memberDeclaration)
     {

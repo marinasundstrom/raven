@@ -9,6 +9,21 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public class MultiFileCompilationTests : CompilationTestBase
 {
     [Fact]
+    [Trait("Target", "Shared")]
+    public void RepeatedNestedNamespacesHaveOneSourceMemberPerLevel()
+    {
+        var first = SyntaxTree.ParseText("namespace Outer.Inner { class A {} }", path: "a.rvn");
+        var second = SyntaxTree.ParseText("namespace Outer.Inner\nclass B {}", path: "b.rvn");
+        var compilation = CreateCompilation(new[] { first, second });
+        compilation.EnsureSetup();
+        var inner = compilation.GetOrCreateNamespaceSymbol("Outer.Inner");
+        var outer = Assert.IsAssignableFrom<NamespaceSymbol>(Assert.Single(compilation.GetSourceGlobalNamespace().GetMembers("Outer")));
+        Assert.Same(inner, Assert.Single(outer.GetMembers("Inner")));
+        Assert.Same(inner, compilation.GetOrCreateNamespaceSymbol("Outer.Inner"));
+        Assert.Equal(new[] { first, second }, inner!.DeclaringSyntaxReferences.Select(reference => reference.SyntaxTree));
+    }
+
+    [Fact]
     public void CrossFileTypeReferences_ShouldBindWithoutErrors()
     {
         var a = SyntaxTree.ParseText("""

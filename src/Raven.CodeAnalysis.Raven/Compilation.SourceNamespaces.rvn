@@ -1,0 +1,85 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface SourceNamespaceServices {
+    val SourceGlobalNamespace: SourceNamespaceSymbol { get; }
+
+    val SourceDeclarationIndex: SourceDeclarationIndex { get; }
+}
+
+public open partial class Compilation {
+    internal static func GetNamespaceFunctionDeclarations(
+        services: SourceNamespaceServices, namespaceSymbol: NamespaceSymbol, name: string) -> ImmutableArray<FunctionStatementSyntax> {
+        if string.IsNullOrEmpty(name) {
+            return ImmutableArray<FunctionStatementSyntax>.Empty
+        }
+
+        return services.SourceDeclarationIndex.GetNamespaceFunctions(GetNamespaceMetadataName(namespaceSymbol), name)
+    }
+
+    internal func DeclareIndexedSourceNamespace(services: SourceNamespaceServices, parent: NamespaceSymbol?, name: string) -> () {
+        let parentName = if let owner: NamespaceSymbol = parent {
+            GetNamespaceMetadataName(owner)
+        } else {
+            string.Empty
+        }
+        let metadataName = if parentName.Length == 0 { name } else { parentName + "." + name }
+        if services.SourceDeclarationIndex.ContainsNamespace(metadataName) {
+            GetOrCreateNamespaceSymbol(services, metadataName)
+        }
+    }
+
+    internal func GetOrCreateNamespaceSymbol(services: SourceNamespaceServices, ns: string?) -> SourceNamespaceSymbol {
+        // Source declarations must never attach to the merged metadata view.
+        var current = services.SourceGlobalNamespace
+        let path = ns ?? string.Empty
+        if path.Length == 0 {
+            return current
+        }
+
+        for part in path.Split('.', StringSplitOptions.RemoveEmptyEntries) {
+            let candidate = current.LookupNamespace(part)
+            if let source: SourceNamespaceSymbol = candidate {
+                current = source
+                continue
+            }
+            if candidate is not null {
+                if let source: SourceNamespaceSymbol = current.GetMembers(part).OfType<SourceNamespaceSymbol>().FirstOrDefault() {
+                    current = source
+                    continue
+                }
+            }
+
+            let parentName = GetNamespaceMetadataName(current)
+            let metadataName = if parentName.Length == 0 { part } else { parentName + "." + part }
+            let declarations = services.SourceDeclarationIndex.GetNamespaceDeclarations(metadataName)
+            let (locations, references) = GetNamespaceDeclarationSites(declarations)
+            // The symbol constructor registers the child with its parent.
+            current = SourceNamespaceSymbol(part, current, current, locations, references)
+            InvalidateNamespaceSymbolLookupCache()
+        }
+
+        return current
+    }
+
+    private static func GetNamespaceDeclarationSites(
+        declarations: ImmutableArray<BaseNamespaceDeclarationSyntax>) -> (Location[], SyntaxReference[]) {
+        if declarations.IsEmpty {
+            return (Array.Empty<Location>(), Array.Empty<SyntaxReference>())
+        }
+
+        let locations = Location[](declarations.Length)
+        let references = SyntaxReference[](declarations.Length)
+        for i in 0..declarations.Length {
+            locations[i] = declarations[i].GetLocation()
+            references[i] = declarations[i].GetReference()
+        }
+
+        return (locations, references)
+    }
+}

@@ -42,6 +42,36 @@ public sealed class SynthesizedTypeContractTests
     }
 
     [Fact]
+    public void IndexedSourceNamespacesReuseParentsAndInvalidateCompletedMisses()
+    {
+        var first = SyntaxTree.ParseText("namespace Outer.Inner { func Read() {} }", path: "a.rvn");
+        var second = SyntaxTree.ParseText("namespace Outer.Inner\nfunc Read(value: int) {}", path: "b.rvn");
+        var services = new Services
+        {
+            SourceDeclarationsComplete = true,
+            SourceDeclarationIndex = new([first, second], static node => node.ChildNodes(), static _ => false)
+        };
+        var compilation = Compilation.Create("Owner");
+        Assert.Same(services.Namespace, compilation.GetOrCreateNamespaceSymbol(services, null));
+        Assert.Same(services.Namespace, compilation.GetOrCreateNamespaceSymbol(services, "..."));
+        Assert.Null(compilation.GetNamespaceSymbolCached(services, "Outer.Inner"));
+        compilation.DeclareIndexedSourceNamespace(services, null, "Unknown");
+        Assert.Empty(services.Namespace.GetMembers("Unknown"));
+        compilation.DeclareIndexedSourceNamespace(services, null, "Outer");
+        var outer = Assert.IsType<SourceNamespaceSymbol>(Assert.Single(services.Namespace.GetMembers("Outer")));
+        Assert.Empty(outer.DeclaringSyntaxReferences);
+        compilation.DeclareIndexedSourceNamespace(services, outer, "Inner");
+        var inner = Assert.IsType<SourceNamespaceSymbol>(Assert.Single(outer.GetMembers("Inner")));
+        Assert.Same(inner, compilation.GetNamespaceSymbolCached(services, "Outer.Inner"));
+        Assert.Same(inner, compilation.GetOrCreateNamespaceSymbol(services, ".Outer..Inner."));
+        Assert.Empty(Compilation.GetNamespaceFunctionDeclarations(services, inner, ""));
+        var trees = new[] { first, second };
+        Assert.Equal(trees, inner.Locations.Select(location => location.SourceTree));
+        Assert.Equal(trees, inner.DeclaringSyntaxReferences.Select(reference => reference.SyntaxTree));
+        Assert.Equal(trees, Compilation.GetNamespaceFunctionDeclarations(services, inner, "Read").Select(node => node.SyntaxTree));
+    }
+
+    [Fact]
     public void NamespaceMissesAreCachedOnlyAfterDeclarationCompletion()
     {
         var services = new Services();
@@ -214,8 +244,10 @@ public sealed class SynthesizedTypeContractTests
         public override void VisitMethod(MethodSymbol symbol) => Seen = symbol;
     }
 
-    private sealed class Services : IntrinsicTypeServices, NamespaceLookupServices
+    private sealed class Services : IntrinsicTypeServices, NamespaceLookupServices, SourceNamespaceServices
     {
+        public SourceNamespaceSymbol SourceGlobalNamespace => Namespace;
+        public SourceDeclarationIndex SourceDeclarationIndex { get; init; } = new([], static node => node.ChildNodes(), static _ => false);
         public NamespaceSymbol GlobalNamespace => Namespace;
         public bool SourceDeclarationsComplete { get; set; }
         public ImmutableArray<AssemblySymbol> References { get; set; } = [];

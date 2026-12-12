@@ -33,14 +33,7 @@ public partial class Compilation
     internal static SourceNamespaceSymbol CreateSystemNamespace(
         SourceModuleSymbol module, SourceNamespaceSymbol global, ImmutableArray<BaseNamespaceDeclarationSyntax> declarations)
     {
-        var locations = new Location[declarations.Length];
-        var references = new SyntaxReference[declarations.Length];
-        for (var i = 0; i < declarations.Length; i++)
-        {
-            locations[i] = declarations[i].GetLocation();
-            references[i] = declarations[i].GetReference();
-        }
-
+        var (locations, references) = GetNamespaceDeclarationSites(declarations);
         return new SourceNamespaceSymbol(module, "System", module.ContainingAssembly, null, global, locations, references);
     }
 }
