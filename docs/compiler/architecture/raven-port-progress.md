@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Expression tree lowering (2026-12-13)
+
+The shared component lowers parameters, captures, literals, members,
+conversions, unary and binary operators and static calls. Both sources
+reuse the factory types throughout a lambda, classify arguments without
+building temporary type arrays and copy argument storage only for a
+conversion. The C# adapter still owns compilation and temporary locals.
+
+On .NET 11 the bootstrap compiler passed 39 expression tree cases and
+all 5,332 C# parity cases. The new execution test compiles a two-parameter
+tree with a captured value and checks both argument orders. The isolated
+Raven assembly passed IL verification and the same nine contract cases.
+
 ## Numeric constant lowering (2026-12-13)
 
 NumericConstantLowering reuses the existing evaluator after visiting

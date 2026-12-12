@@ -6,8 +6,41 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Tests;
 
+[Trait("Target", "DotNet")]
 public sealed class ExpressionTreeCodeGenTests
 {
+    [Fact]
+    public void DotNet_ExpressionTreePreservesParameterIdentityOrderAndCapturedValues()
+    {
+        const string code = """
+            import System.*
+            import System.Linq.Expressions.*
+
+            class Calculator {
+                static func Build(offset: int) -> Expression<System.Func<int, int, int>> {
+                    let tree: Expression<System.Func<int, int, int>> = (x: int, y: int) => (y - x) * x + offset
+                    return tree
+                }
+            }
+            """;
+
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("tree-order", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(code))
+            .AddReferences(references);
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var build = loaded.Assembly.GetType("Calculator", throwOnError: true)!.GetMethod("Build")!;
+        var tree = Assert.IsAssignableFrom<System.Linq.Expressions.Expression<Func<int, int, int>>>(build.Invoke(null, [5]));
+        Assert.Equal(new[] { "x", "y" }, tree.Parameters.Select(parameter => parameter.Name));
+        var calculate = tree.Compile();
+        Assert.Equal(17, calculate(3, 7));
+        Assert.Equal(-23, calculate(7, 3));
+    }
+
     [Fact]
     public void ExpressionTree_LambdaCompile_Runs()
     {

@@ -1,5 +1,21 @@
 # Runtime Contracts
 
+## Expression tree conversion (2026-12-13)
+
+For a conversion to `System.Linq.Expressions.Expression<TDelegate>`,
+the bootstrap adapter resolves the factory and parameter types once per
+lambda. Both implementations use the same factory selection rules. Each
+lambda parameter gets one local. Captured values become typed constants,
+with boxing supplied by the factory argument conversion. Only static
+factories participate. The generic `Lambda` factory receives the delegate
+type and a parameter array in declaration order.
+
+A missing factory or unsupported operand leaves the conversion to the
+existing fallback. The four-argument static `Call` factory retains the
+exact array signature fallback for projected type symbols. Execution
+coverage is on .NET. The compiler does not assume a native neoCLR
+implementation of the expression tree API.
+
 ## Lock support (2026-12-13)
 
 The active runtime contract selects the acquisition and release methods

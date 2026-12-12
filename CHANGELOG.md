@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-13: Port expression tree lowering, share factory resolution and remove unused per-node tracking.
+
 - 2026-12-13: Port numeric constant folding with shared checks for overflow, division and nested checked expressions.
 
 - 2026-12-13: Port block and conditional lowering and reuse unchanged blocks while preserving resource cleanup.

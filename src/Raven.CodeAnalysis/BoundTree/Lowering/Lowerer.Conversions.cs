@@ -6,7 +6,7 @@ internal sealed partial class Lowerer : ConversionLoweringServices
         => UnionLowering.RewriteConversion(node, this, this);
 
     BoundExpression? ConversionLoweringServices.TryRewriteExpressionTree(BoundConversionExpression node, BoundFunctionExpression lambda)
-        => TryLowerExpressionTreeConversion(node, lambda, out var tree) ? tree : null;
+        => LowerExpressionTree(node, lambda);
 
     Conversion ConversionLoweringServices.ClassifyArgument(TypeSymbol source, TypeSymbol destination)
         => GetCompilation().ClassifyConversion(source, destination, includeUserDefined: false);

@@ -1,0 +1,252 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface ExpressionTreeLoweringServices {
+    func ParameterLocal(name: string, type: TypeSymbol) -> LocalSymbol
+
+    func ArrayOf(element: TypeSymbol) -> TypeSymbol
+
+    func Classify(source: TypeSymbol, target: TypeSymbol) -> Conversion
+}
+
+internal class ExpressionTreeLowering(services: ExpressionTreeLoweringServices,
+    expressionType: NamedTypeSymbol, parameterType: NamedTypeSymbol, systemType: TypeSymbol,
+    stringType: TypeSymbol, unitType: TypeSymbol) {
+    internal func Lower(lambda: BoundFunctionExpression, callback: NamedTypeSymbol, target: TypeSymbol) -> BoundExpression? {
+        let locals = Dictionary<ParameterSymbol, LocalSymbol>(SymbolEqualityComparer.Default)
+        let statements = List<BoundStatement>()
+        for parameter in lambda.Parameters {
+            let initializer: BoundExpression = Factory("Parameter", [TypeOf(parameter.Type), Name(parameter.Name)], parameterType) else {
+                return null
+            }
+            let local = services.ParameterLocal("exprParam_${parameter.Name}", parameterType)
+            locals.Add(parameter, local)
+            statements.Add(BoundLocalDeclarationStatement([BoundVariableDeclarator(local, initializer)]))
+        }
+
+        let body: BoundExpression = Body(lambda.Body, locals) else {
+            return null
+        }
+        let parameters = BoundExpression[](locals.Count)
+        var index = 0
+        for local in locals.Values {
+            parameters[index] = BoundLocalAccess(local)
+            index += 1
+        }
+
+        let array = BoundCollectionExpression(services.ArrayOf(parameterType), parameters)
+        let result: BoundExpression = Factory("Lambda", [body, array], target, callback) else {
+            return null
+        }
+        statements.Add(BoundExpressionStatement(result))
+        return BoundBlockExpression(statements, unitType)
+    }
+
+    private func TypeOf(type: TypeSymbol) -> BoundTypeOfExpression => BoundTypeOfExpression(type, systemType)
+
+    private func Name(name: string) -> BoundLiteralExpression => BoundLiteralExpression(BoundLiteralExpressionKind.StringLiteral, name, stringType)
+
+    private func Body(node: BoundExpression, locals: Dictionary<ParameterSymbol, LocalSymbol>) -> BoundExpression? {
+        match node {
+            BoundParenthesizedExpression group => {
+                return Body(group.Expression, locals)
+            }
+            BoundParameterAccess parameter => {
+                if locals.TryGetValue(parameter.Parameter, out let local) {
+                    return BoundLocalAccess(local)
+                }
+                return Constant(node)
+            }
+            BoundLocalAccess or BoundLiteralExpression or BoundSelfExpression => {
+                return Constant(node)
+            }
+            BoundConversionExpression conversion => {
+                if conversion.IsChecked && conversion.IsUserDefined {
+                    return null
+                }
+                let destination: TypeSymbol = conversion.Type else {
+                    return null
+                }
+                let value: BoundExpression = Body(conversion.Expression, locals) else {
+                    return null
+                }
+                let factory = if conversion.IsChecked { "ConvertChecked" } else { "Convert" }
+                return Factory(factory, [value, TypeOf(destination)], expressionType)
+            }
+            BoundMemberAccessExpression member when member.Member is FieldSymbol or PropertySymbol => {
+                let receiver: BoundExpression = member.Receiver else {
+                    return null
+                }
+                let instance: BoundExpression = Body(receiver, locals) else {
+                    return null
+                }
+                return Factory("PropertyOrField", [instance, Name(member.Member.Name)], expressionType)
+            }
+            BoundBinaryExpression binary => {
+                let operation: string = BinaryFactory(binary.Operator.OperatorKind) else {
+                    return null
+                }
+                let left: BoundExpression = Body(binary.Left, locals) else {
+                    return null
+                }
+                let right: BoundExpression = Body(binary.Right, locals) else {
+                    return null
+                }
+                return Factory(operation, [left, right], expressionType)
+            }
+            BoundUnaryExpression unary => {
+                let factory: string? = match unary.Operator.OperatorKind {
+                    BoundUnaryOperatorKind.LogicalNot => "Not"
+                    BoundUnaryOperatorKind.UnaryMinus => "Negate"
+                    BoundUnaryOperatorKind.CheckedUnaryMinus => "NegateChecked"
+                    _ => null
+                }
+                let operation: string = factory else {
+                    return null
+                }
+                let operand: BoundExpression = Body(unary.Operand, locals) else {
+                    return null
+                }
+                return Factory(operation, [operand], expressionType)
+            }
+            BoundInvocationExpression call when call.Method.IsStatic && call.Receiver is null or BoundTypeExpression => {
+                return StaticCall(call, locals)
+            }
+            _ => {
+                return null
+            }
+        }
+    }
+
+    private func Constant(node: BoundExpression) -> BoundExpression? {
+        // The Constant factory converts the value to object, including boxing.
+        let type: TypeSymbol = node.Type else {
+            return null
+        }
+        return Factory("Constant", [node, TypeOf(type)], expressionType)
+    }
+
+    private static func BinaryFactory(kind: BinaryOperatorKind) -> string? {
+        return match kind {
+            BinaryOperatorKind.Addition => "Add"
+            BinaryOperatorKind.Subtraction => "Subtract"
+            BinaryOperatorKind.Multiplication => "Multiply"
+            BinaryOperatorKind.Division => "Divide"
+            BinaryOperatorKind.Equality => "Equal"
+            BinaryOperatorKind.Inequality => "NotEqual"
+            BinaryOperatorKind.GreaterThan => "GreaterThan"
+            BinaryOperatorKind.GreaterThanOrEqual => "GreaterThanOrEqual"
+            BinaryOperatorKind.LessThan => "LessThan"
+            BinaryOperatorKind.LessThanOrEqual => "LessThanOrEqual"
+            BinaryOperatorKind.LogicalAnd => "AndAlso"
+            BinaryOperatorKind.LogicalOr => "OrElse"
+            _ => null
+        }
+    }
+
+    private func StaticCall(call: BoundInvocationExpression, locals: Dictionary<ParameterSymbol, LocalSymbol>) -> BoundExpression? {
+        let method = call.Method
+        let owner: NamedTypeSymbol = method.ContainingType else {
+            return null
+        }
+
+        let arguments = List<BoundExpression>()
+        for argument in call.Arguments {
+            let lowered: BoundExpression = Body(argument, locals) else {
+                return null
+            }
+            arguments.Add(lowered)
+        }
+
+        let types = if method.IsGenericMethod { method.TypeArguments } else { ImmutableArray<TypeSymbol>.Empty }
+        let typeArguments = BoundExpression[](types.Length)
+        for i in 0..types.Length {
+            typeArguments[i] = TypeOf(types[i])
+        }
+
+        return Factory("Call", [TypeOf(owner), Name(method.Name),
+            BoundCollectionExpression(services.ArrayOf(systemType), typeArguments),
+            BoundCollectionExpression(services.ArrayOf(expressionType), arguments)], expressionType)
+    }
+
+    private func Factory(name: string, arguments: BoundExpression[], expected: TypeSymbol, callback: NamedTypeSymbol? = null) -> BoundExpression? {
+        var fallback: MethodSymbol? = null
+        for member in expressionType.GetMembers(name) {
+            let candidate: MethodSymbol = member else {
+                continue
+            }
+            if !candidate.IsStatic || candidate.IsGenericMethod != (callback is not null) ||
+                candidate.Parameters.Length != arguments.Length {
+                continue
+            }
+            if callback is not null && candidate.TypeParameters.Length != 1 {
+                continue
+            }
+            let method = if let delegateType: NamedTypeSymbol = callback {
+                candidate.Construct(delegateType)
+            } else {
+                candidate
+            }
+            if let result: BoundExpression = Invoke(method, arguments, expected, callback is not null, false) {
+                return result
+            }
+
+            // Some profiles cannot classify the projected array types of the exact Call overload.
+            if name == "Call" && fallback is null && IsStaticCallFactory(method) {
+                fallback = method
+            }
+        }
+
+        let exact: MethodSymbol = fallback else {
+            return null
+        }
+        return Invoke(exact, arguments, expected, false, true)
+    }
+
+    private func Invoke(method: MethodSymbol, arguments: BoundExpression[], expected: TypeSymbol,
+        convertResult: bool, exactCall: bool) -> BoundExpression? {
+        let parameters = method.Parameters
+        var converted: BoundExpression[]? = null
+        for i in 0..arguments.Length {
+            let argument = arguments[i]
+            let source: TypeSymbol = argument.Type else {
+                return null
+            }
+            let target = parameters[i].Type
+            let conversion = services.Classify(source, target)
+            if !conversion.Exists && !exactCall {
+                return null
+            }
+            if conversion.Exists && !conversion.IsIdentity {
+                let output = converted ?? (BoundExpression[])arguments.Clone()
+                output[i] = BoundConversionExpression(argument, target, conversion)
+                converted = output
+            }
+        }
+
+        let call = BoundInvocationExpression(method, converted ?? arguments)
+        if SymbolEqualityComparer.Default.Equals(call.Type, expected) {
+            return call
+        }
+        let result = services.Classify(call.Type!, expected)
+        if !result.Exists {
+            return null
+        }
+        return if convertResult && !result.IsIdentity {
+            BoundConversionExpression(call, expected, result)
+        } else {
+            call
+        }
+    }
+
+    private func IsStaticCallFactory(method: MethodSymbol) -> bool {
+        let parameters = method.Parameters
+        let comparer = SymbolEqualityComparer.Default
+        return comparer.Equals(parameters[0].Type, systemType) && comparer.Equals(parameters[1].Type, stringType) &&
+            parameters[2].Type is ArrayTypeSymbol types && comparer.Equals(types.ElementType, systemType) &&
+            parameters[3].Type is ArrayTypeSymbol expressions && comparer.Equals(expressions.ElementType, expressionType)
+    }
+}
