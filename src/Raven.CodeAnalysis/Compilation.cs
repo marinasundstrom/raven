@@ -1341,35 +1341,17 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
            HasRunnableFileScopeCode(compilationUnit);
 
     internal NamedTypeSymbol? ResolveRuntimeUnitType()
-    {
-        if (Options.RuntimeUnitContract is not { } contract) return null;
-        var selected = Options.TargetPlatform == TargetPlatform.NeoCLR && Assembly.Name == contract.AssemblyName
-            ? Assembly.GetTypeByMetadataName(contract.TypeName)
-            : ReferencedAssemblySymbols.FirstOrDefault(assembly => assembly.Name == contract.AssemblyName)?.GetTypeByMetadataName(contract.TypeName);
-        // Source lookup can fall back to references while declaration shells are still
-        // being created. Never cache that fallback as the selected unit representation.
-        return selected?.ContainingAssembly?.Name == contract.AssemblyName ? selected : null;
-    }
+        => Options.RuntimeUnitContract is { } contract
+            ? SelectRuntimeUnitType(contract, _target.RuntimeContract.AllowsSourceUnit ? Assembly : null, Module.ReferencedAssemblySymbols)
+            : null;
 
     private UnitTypeSymbol CreateUnitTypeSymbol()
     {
         var global = SourceGlobalNamespace;
-        var system = global.LookupNamespace("System") as SourceNamespaceSymbol;
-
-        if (system is null)
-        {
-            var declarations = SourceDeclarationIndex.GetNamespaceDeclarations("System");
-            system = new SourceNamespaceSymbol((SourceModuleSymbol)Module, "System", Assembly, null, global,
-                declarations.Select(declaration => declaration.GetLocation()).ToArray(),
-                declarations.Select(declaration => declaration.GetReference()).ToArray());
-            global.AddMember(system);
-        }
-
+        var system = global.LookupNamespace("System") as SourceNamespaceSymbol
+            ?? CreateSystemNamespace((SourceModuleSymbol)Module, global, SourceDeclarationIndex.GetNamespaceDeclarations("System"));
         var selectedUnit = ResolveRuntimeUnitType();
-        var unit = new UnitTypeSymbol(this, selectedUnit?.ContainingNamespace ?? system, selectedUnit);
-        if (Options.RuntimeUnitContract is null)
-            system.AddMember(unit);
-        return unit;
+        return new UnitTypeSymbol(this, selectedUnit?.ContainingNamespace ?? system, selectedUnit);
     }
 
     internal readonly record struct VisibleValueScopeKey(TextSpan Span, SyntaxKind Kind);

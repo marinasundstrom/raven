@@ -1,0 +1,42 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Compilation {
+    internal static func SelectRuntimeUnitType(
+        contract: RuntimeUnitContract, source: AssemblySymbol?, references: ImmutableArray<AssemblySymbol>) -> NamedTypeSymbol? {
+        var owner = source
+        if owner?.Name != contract.AssemblyName {
+            owner = null
+            for reference in references {
+                if reference.Name == contract.AssemblyName {
+                    owner = reference
+                    break
+                }
+            }
+        }
+
+        // Source lookup can fall back to references during declaration. Never
+        // cache that fallback as the representation of a different owner.
+        let selected = owner?.GetTypeByMetadataName(contract.TypeName)
+        return if selected?.ContainingAssembly?.Name == contract.AssemblyName {
+            selected
+        } else {
+            null
+        }
+    }
+
+    internal static func CreateSystemNamespace(
+        moduleSymbol: SourceModuleSymbol, global: SourceNamespaceSymbol, declarations: ImmutableArray<BaseNamespaceDeclarationSyntax>) -> SourceNamespaceSymbol {
+        let locations = Location[](declarations.Length)
+        let references = SyntaxReference[](declarations.Length)
+        for i in 0..declarations.Length {
+            locations[i] = declarations[i].GetLocation()
+            references[i] = declarations[i].GetReference()
+        }
+
+        return SourceNamespaceSymbol(moduleSymbol, "System", moduleSymbol.ContainingAssembly, null, global, locations, references)
+    }
+}

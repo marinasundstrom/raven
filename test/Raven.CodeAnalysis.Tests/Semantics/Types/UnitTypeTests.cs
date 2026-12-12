@@ -11,6 +11,17 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public class UnitTypeTests : CompilationTestBase
 {
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNetDefaultUnitIsRegisteredOnce()
+    {
+        var compilation = CreateCompilation(SyntaxTree.ParseText(""));
+        compilation.EnsureSetup();
+        var unit = compilation.UnitTypeSymbol;
+        var system = Assert.Single(compilation.SourceGlobalNamespace.GetMembers("System").OfType<NamespaceSymbol>());
+        Assert.Same(unit, Assert.Single(system.GetMembers("Unit")));
+    }
+
+    [Fact]
     public void FunctionWithoutReturnType_DefaultsToUnit()
     {
         var source = """

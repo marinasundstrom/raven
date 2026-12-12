@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Unit representation and source registration (2026-12-12)
+
+Both compilers select the first matching owner without a capturing predicate
+and copy declaration locations and syntax references in one pass. The runtime
+contract permits a source owner on neoCLR. The .NET default searches references.
+Compilation setup and publication remain in the C# host.
+
+On .NET 11, 4,799 C# parity cases and 75 adjacent tests passed, including the
+previously failing .NET enumeration regression and neoCLR source-owner coverage.
+The isolated Raven assembly passed 86 shared tests and IL verification. A separate
+Raven runtime contract probe confirmed source ownership is disabled for .NET
+and enabled for neoCLR. No native neoCLR execution or metadata encoding change.
+
 ## Top-level program selection and macro carriers (2026-12-12)
 
 Both implementations scan files once, retaining the first eligible empty file as

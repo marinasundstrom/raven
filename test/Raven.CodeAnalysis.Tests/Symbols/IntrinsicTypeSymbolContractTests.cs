@@ -75,6 +75,38 @@ public sealed class IntrinsicTypeSymbolContractTests
         Assert.Equal(0, services.ResolveCount);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UnitSelectionUsesEligibleSourceOrFirstMatchingReference(bool allowSource)
+    {
+        var contract = new RuntimeUnitContract("Owner", "System.Void");
+        var source = Make<AssemblySymbol>(SymbolKind.Assembly, "Owner");
+        var reference = Make<AssemblySymbol>(SymbolKind.Assembly, "Owner");
+        var other = Make<AssemblySymbol>(SymbolKind.Assembly, "owner");
+        var selected = Make<NamedTypeSymbol>(SymbolKind.Type, "Void");
+        var expected = allowSource ? source : reference;
+        Set(selected, "get_ContainingAssembly", expected);
+        Set(expected, "GetTypeByMetadataName", new Func<object?[]?, object?>(args =>
+        {
+            Assert.Equal(contract.TypeName, args![0]);
+            return selected;
+        }));
+
+        Assert.Same(selected, Compilation.SelectRuntimeUnitType(contract, allowSource ? source : null, [other, reference, source]));
+        Assert.Null(Compilation.SelectRuntimeUnitType(contract, other, [other]));
+    }
+
+    [Fact]
+    public void UnitSelectionRejectsSourceLookupFallbackToAnotherOwner()
+    {
+        var source = Make<AssemblySymbol>(SymbolKind.Assembly, "Owner");
+        var fallback = Make<NamedTypeSymbol>(SymbolKind.Type, "Void");
+        Set(fallback, "get_ContainingAssembly", Make<AssemblySymbol>(SymbolKind.Assembly, "Bootstrap"));
+        Set(source, "GetTypeByMetadataName", fallback);
+        Assert.Null(Compilation.SelectRuntimeUnitType(new RuntimeUnitContract("Owner", "System.Void"), source, []));
+    }
+
     private sealed class IdentityVisitor : SymbolVisitor<Symbol>
     {
         public override Symbol DefaultVisit(Symbol symbol) => symbol;

@@ -1315,6 +1315,18 @@ Runtime-specific profiles and deviations should remain independently testable.
 
 ## Unit value contract
 
+With no unit contract, the compiler exposes a single synthesized `System.Unit`
+in the source namespace. Symbol construction registers both the namespace (if
+needed) and the unit type. A configured representation does not add a synthetic
+unit member alongside the selected type.
+
+The target contract controls source ownership through `AllowsSourceUnit`.
+.NET searches references only. neoCLR first checks the source assembly when
+its name matches the configured owner. Otherwise lookup uses the first reference
+with that exact name. During declaration, a source lookup can temporarily return
+a type from another assembly. The compiler rejects that result and permits a
+later lookup once the source declaration is available.
+
 `RuntimeUnitContract(AssemblyName, TypeName, MapClrVoidToUnit = false)` selects a top-level, non-generic, empty value type in the
 explicitly selected metadata/emission core. For example, a .NET reference set can
 select `System.ValueTuple` from `System.Runtime`:

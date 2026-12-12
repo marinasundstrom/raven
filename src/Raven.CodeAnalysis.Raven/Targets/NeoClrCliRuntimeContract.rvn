@@ -30,6 +30,8 @@ internal  partial class NeoClrCliRuntimeContract(options: CompilationOptions): C
 
     internal override val HasNativeSelfContract: bool => Options.RuntimeSelfTypeContract is not null
 
+    internal override val AllowsSourceUnit: bool => true
+
     internal override val UsesSourceObjectRoot: bool => Options.MetadataImportOptions?.UseSourceObjectRoot == true
 
     protected override func GetPlatformConfigurationError() -> string? => NeoClrCliProfile.GetConfigurationError(Options)

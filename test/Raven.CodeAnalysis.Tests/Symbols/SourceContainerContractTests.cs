@@ -11,6 +11,23 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 public sealed class SourceContainerContractTests
 {
     [Fact]
+    public void SystemNamespaceRegistersOnceAndRetainsDeclarationOrder()
+    {
+        var assembly = new SourceAssemblySymbol(new Services(), "Test", []);
+        var module = new SourceModuleSymbol("Main", assembly, [], [], []);
+        var global = (SourceNamespaceSymbol)module.GlobalNamespace;
+        var first = SyntaxTree.ParseText("namespace System { }", path: "a.rvn");
+        var second = SyntaxTree.ParseText("namespace System { }", path: "b.rvn");
+        var system = Compilation.CreateSystemNamespace(module, global,
+            [(BaseNamespaceDeclarationSyntax)first.GetRoot().Members.Single(), (BaseNamespaceDeclarationSyntax)second.GetRoot().Members.Single()]);
+
+        Assert.Same(system, Assert.Single(global.GetMembers("System")));
+        Assert.Same(module, system.ContainingModule);
+        Assert.Equal(new[] { first, second }, system.Locations.Select(location => location.SourceTree));
+        Assert.Equal(new[] { first, second }, system.DeclaringSyntaxReferences.Select(reference => reference.SyntaxTree));
+    }
+
+    [Fact]
     public void AssemblyAndModuleGlobalNamespacesAreStableUnderConcurrentAccess()
     {
         var assembly = new SourceAssemblySymbol(new Services(), "Test", []);

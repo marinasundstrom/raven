@@ -22,6 +22,7 @@ internal abstract partial class CliRuntimeContract(CompilationOptions options)
 
     internal abstract bool UsesInhabitedDelegateResults { get; }
     internal abstract bool HasNativeSelfContract { get; }
+    internal virtual bool AllowsSourceUnit => false;
     internal virtual bool UsesSourceObjectRoot => false;
 
     protected abstract string? GetPlatformConfigurationError();

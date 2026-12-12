@@ -1,5 +1,13 @@
 # Syntactic and semantic stabilization
 
+## Duplicate source members for unit (2026-12-12)
+
+A .NET compilation of an empty file exposed multiple entries for the same
+`System` namespace. Compilation repeated the registration already performed by
+the constructors of both the namespace and the default unit type. Removing
+the two extra insertions preserves ordinary namespace lookup and makes member
+enumeration agree with it. The regression checks both levels by identity.
+
 ## Generic inference from a nested type's owner (2026-12-12)
 
 The index port triggered RAV1501 on Freeze when the only evidence for a
