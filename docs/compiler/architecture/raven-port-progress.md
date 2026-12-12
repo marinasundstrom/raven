@@ -16,6 +16,15 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## String constant binding (2026-12-12)
+
+The original prelude probe failed with three RAV0171 diagnostics. The corrected
+seed emits all three constants. The focused run passes 75 tests covering .NET 11
+literal metadata, neoCLR semantic binding with host references, rejection of
+runtime calls, copied constants and adjacent string behavior. Native execution
+was not tested. A separate probe still reports RAV0103 on a parenthesized
+unqualified field reference in a constant initializer.
+
 ## Script submission runtime (2026-12-12)
 
 SubmissionRuntime uses AsyncLocal to restore the previous context on disposal.

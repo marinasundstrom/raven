@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Fold concatenated and interpolated constant strings in the shared binder, preserving runtime calls for nonconstant operands.
+
 - 2026-12-12: Port the .NET script submission runtime with nested execution scopes, typed slots and nullable results.
 
 - 2026-12-12: Port script options and runtime reference discovery to Raven and avoid constructing duplicate file references.

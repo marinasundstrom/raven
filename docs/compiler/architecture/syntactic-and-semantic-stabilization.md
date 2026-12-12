@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Named string constants (2026-12-12)
+
+The prelude port exposed RAV0171 on concatenated constant names and multiline
+interpolation. The shared block binder now folds strings from constant fields
+and locals before it synthesizes a runtime concatenation. This keeps explicit
+calls, including String.Concat, outside constant evaluation. The binder is still
+C# only. The syntax-only evaluator has no symbol lookup and is unchanged.
+Both targets receive the folded literal without a new metadata representation.
+
 ## Installed .NET framework discovery (2026-12-12)
 
 TargetFrameworkResolver and ReferenceAssemblyPaths now use the same search roots,

@@ -57,6 +57,11 @@ character literals (including the appropriate suffixes), `true`/`false`, strings
 `null` for reference types. Type inference works the same way as `val`; the initializer
 must still be a compile-time constant.
 
+String constants can reference other string constants through `+` and
+[interpolation](fundamental-expressions.md#string-interpolation). For example,
+`const path = "System." + typeName` is constant when `typeName` is a constant
+string. A call to a function returning a string still requires runtime evaluation.
+
 Const applies to local bindings, type fields, and top-level constant members.
 Member declarations treat `const` fields as implicitly `static`; the value is
 emitted as metadata so other assemblies can import it without running an

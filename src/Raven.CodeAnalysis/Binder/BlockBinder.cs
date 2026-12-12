@@ -8775,6 +8775,9 @@ partial class BlockBinder : Binder
             if (IsErrorOrNull(left) || IsErrorOrNull(right))
                 return ErrorExpression(reason: BoundExpressionReason.OtherError);
 
+            if (FoldStringConstants(left, right) is { } folded)
+                return folded;
+
             var concatMethod = ResolveStringConcatMethod(left, right);
             if (concatMethod is null)
             {
@@ -9653,6 +9656,9 @@ partial class BlockBinder : Binder
                 if (IsErrorOrNull(left) || IsErrorOrNull(right))
                     return ErrorExpression(reason: BoundExpressionReason.OtherError);
 
+                if (FoldStringConstants(left, right) is { } folded)
+                    return folded;
+
                 var concatMethod = ResolveStringConcatMethod(left, right);
                 if (concatMethod is not null)
                     return CreateStringConcatInvocation(concatMethod, left, right, callSyntax);
@@ -10370,6 +10376,27 @@ partial class BlockBinder : Binder
 
         foreach (var argument in remainingArguments)
             yield return argument;
+    }
+
+    // Fold before synthesizing String.Concat so explicit calls remain calls.
+    private BoundLiteralExpression? FoldStringConstants(BoundExpression left, BoundExpression right)
+    {
+        if (GetString(left) is not { } prefix || GetString(right) is not { } suffix)
+            return null;
+
+        return new BoundLiteralExpression(BoundLiteralExpressionKind.StringLiteral, prefix + suffix,
+            Compilation.GetSpecialType(SpecialType.System_String));
+
+        static string? GetString(BoundExpression expression) => expression switch
+        {
+            BoundLiteralExpression literal => literal.Value as string,
+            BoundLocalAccess { Local.IsConst: true } local => local.Local.ConstantValue as string,
+            BoundFieldAccess { Field.IsConst: true } field => field.Field.GetConstantValue() as string,
+            BoundMemberAccessExpression { Member: FieldSymbol { IsConst: true } member } => member.GetConstantValue() as string,
+            BoundParenthesizedExpression group => GetString(group.Expression),
+            BoundConversionExpression { IsIdentity: true } conversion => GetString(conversion.Expression),
+            _ => null
+        };
     }
 
     private BoundInvocationExpression CreateStringConcatInvocation(
