@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Namespace and import type lookup (2026-12-12)
+
+NamespaceScopeLookup searches dotted declarations through the parent namespace boundary, preserving the nearest type family. ImportScopeLookup resolves aliases, local declarations, explicit type imports and open scopes in order. Both implementations retain the compilation’s indexed source lookup and metadata resolution. General binder lookup reads the current namespace once. Indexed list traversal avoids capturing a predicate on each direct type search. Imported value and static member discovery remain in ImportBinder for the next slice.
+
+On .NET 11, all 5,122 C# parity cases and 189 isolated Raven cases passed, including 12 new shared cases. ILVerify accepted the Raven assembly. All 271 focused tests, 67 import and namespace cases and 141 adjacent tests passed. The full integration build at `573ce6dd2` predates these changes. Native neoCLR execution remains unverified.
+
 ## Scoped extension search and binder dispatch (2026-12-12)
 
 ExtensionBinder validates requests and routes them to the appropriate search. ScopedExtensionSearch joins the cache and aggregation layers. Probing a cold scope allocates no search or caches and cannot return a parent hit. Seven shared cases exercise all member kinds, match modes, declaration readiness, name lookup, missing parents and invalid inputs. The next binder work is ordinary type and namespace lookup across dotted declarations and imports.

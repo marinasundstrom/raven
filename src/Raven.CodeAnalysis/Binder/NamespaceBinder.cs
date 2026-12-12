@@ -26,56 +26,13 @@ class NamespaceBinder : Binder
         => LookupSymbols(name).FirstOrDefault();
 
     public override IEnumerable<Symbol> LookupSymbols(string name)
-    {
-        var boundary = ParentBinder?.CurrentNamespace?.ToMetadataName();
-        for (NamespaceSymbol? scope = _namespaceSymbol; scope is not null; scope = scope.ContainingNamespace)
-        {
-            if (LookupTypeInNamespace(scope, name, includeGlobalFallback: false) is { } type)
-            {
-                yield return type;
-                // Preserve same-scope arity alternatives without admitting an
-                // unrelated type family from an outer namespace.
-                foreach (var sibling in type.ContainingNamespace?.GetTypeMembers(name) ?? [])
-                    if (!SymbolEqualityComparer.Default.Equals(sibling, type))
-                        yield return sibling;
-                yield break;
-            }
-
-            if (scope.ToMetadataName() == boundary)
-                break;
-        }
-
-        foreach (var symbol in base.LookupSymbols(name))
-            yield return symbol;
-    }
+        => NamespaceScopeLookup.LookupSymbols(this, name);
 
     public override TypeSymbol? LookupType(string name)
-    {
-        // Dotted namespace declarations need not have a binder for every part.
-        // Stop at the parent binder's namespace so its imports run before farther scopes.
-        var boundary = ParentBinder?.CurrentNamespace?.ToMetadataName();
-        for (NamespaceSymbol? scope = _namespaceSymbol; scope is not null; scope = scope.ContainingNamespace)
-        {
-            if (LookupTypeInNamespace(scope, name, includeGlobalFallback: false) is { } type)
-                return type;
-            if (scope.ToMetadataName() == boundary)
-                break;
-        }
-        return ParentBinder?.LookupType(name);
-    }
+        => NamespaceScopeLookup.LookupType(this, name);
 
     public override NamespaceSymbol? LookupNamespace(string name)
-    {
-        var boundary = ParentBinder?.CurrentNamespace?.ToMetadataName();
-        for (NamespaceSymbol? scope = _namespaceSymbol; scope is not null; scope = scope.ContainingNamespace)
-        {
-            if (Compilation.SymbolLookup.LookupNamespaceSourceFirst(scope, name, includeGlobalFallback: false) is { } result)
-                return result;
-            if (scope.ToMetadataName() == boundary)
-                break;
-        }
-        return ParentBinder?.LookupNamespace(name);
-    }
+        => NamespaceScopeLookup.LookupNamespace(this, name);
 
     public override Symbol? BindDeclaredSymbol(SyntaxNode node)
     {

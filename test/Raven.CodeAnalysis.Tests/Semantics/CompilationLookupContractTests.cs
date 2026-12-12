@@ -312,7 +312,7 @@ public sealed class CompilationLookupContractTests
         return type;
     }
 
-    private sealed class Services : CompilationLookupServices
+    internal sealed class Services : CompilationLookupServices
     {
         public SourceNamespaceSymbol SourceGlobalNamespace { get; } = new("", Make<Symbol>(SymbolKind.Assembly, "Source"), null, [], []);
         public SourceNamespaceSymbol MetadataRoot { get; } = new("", Make<Symbol>(SymbolKind.Assembly, "Reference"), null, [], []);

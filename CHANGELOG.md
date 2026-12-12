@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Ported lexical type and namespace lookup to Raven. Direct generic imports now match simple names without allocating a metadata-name substring.
+
 - 2026-12-12: Ported extension search dispatch to Raven. Import and namespace binders now share one implementation and defer creating their five caches until a live lookup.
 
 - 2026-12-12: Shared ordered extension candidate aggregation between namespace and import binders and ported it to Raven. Local candidates retain precedence over inherited duplicates.

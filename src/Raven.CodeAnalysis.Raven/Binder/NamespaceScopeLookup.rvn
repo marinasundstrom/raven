@@ -1,0 +1,191 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface NameLookup {
+    val CurrentNamespace: NamespaceSymbol? { get; }
+
+    func LookupType(name: string) -> TypeSymbol?
+
+    func LookupNamespace(name: string) -> NamespaceSymbol?
+
+    func LookupSymbols(name: string) -> IEnumerable<Symbol>
+}
+
+internal interface BinderLookupServices {
+    val CurrentNamespace: NamespaceSymbol? { get; }
+
+    val ParentLookup: NameLookup? { get; }
+
+    val Compilation: CompilationLookupServices { get; }
+
+    val SymbolLookup: CompilationSymbolLookup { get; }
+
+    val Assembly: AssemblySymbol { get; }
+}
+
+internal static class NamespaceScopeLookup {
+    internal static func TypeInNamespace(services: BinderLookupServices, scope: NamespaceSymbol?,
+        name: string, includeGlobalFallback: bool) -> TypeSymbol? {
+        if !services.Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed {
+            if let declared: TypeSymbol = scope?.LookupType(name) {
+                return declared
+            }
+        }
+
+        return services.SymbolLookup.LookupTypeSourceFirst(scope, name, includeGlobalFallback)
+    }
+
+    // Dotted declarations can skip intermediate binders. Include the parent namespace
+    // but give its imports a chance before searching any farther.
+    private static func FindLocalType(services: BinderLookupServices, name: string) -> TypeSymbol? {
+        let boundary = services.ParentLookup?.CurrentNamespace?.ToMetadataName()
+        var next = services.CurrentNamespace
+        while let scope: NamespaceSymbol = next {
+            if let found: TypeSymbol = TypeInNamespace(services, scope, name, includeGlobalFallback: false) {
+                return found
+            }
+            if scope.ToMetadataName() == boundary {
+                break
+            }
+            next = scope.ContainingNamespace
+        }
+        return null
+    }
+
+    internal static func LookupType(services: BinderLookupServices, name: string) -> TypeSymbol? =>
+        FindLocalType(services, name) ?? services.ParentLookup?.LookupType(name)
+
+    internal static func LookupNamespace(services: BinderLookupServices, name: string) -> NamespaceSymbol? {
+        let boundary = services.ParentLookup?.CurrentNamespace?.ToMetadataName()
+        var next = services.CurrentNamespace
+        while let scope: NamespaceSymbol = next {
+            if let result: NamespaceSymbol = services.SymbolLookup.LookupNamespaceSourceFirst(scope, name, includeGlobalFallback: false) {
+                return result
+            }
+            if scope.ToMetadataName() == boundary {
+                break
+            }
+            next = scope.ContainingNamespace
+        }
+        return services.ParentLookup?.LookupNamespace(name)
+    }
+
+    internal static func LookupSymbols(services: BinderLookupServices, name: string) -> IEnumerable<Symbol> {
+        if let found: TypeSymbol = FindLocalType(services, name) {
+            yield found
+            // Keep arity alternatives from the winning namespace only.
+            if let owner: NamespaceSymbol = found.ContainingNamespace {
+                for sibling in owner.GetTypeMembers(name) {
+                    if !SymbolEqualityComparer.Default.Equals(sibling, found) {
+                        yield sibling
+                    }
+                }
+            }
+            return
+        }
+
+        if let parent: NameLookup = services.ParentLookup {
+            for symbol in parent.LookupSymbols(name) {
+                yield symbol
+            }
+        }
+    }
+}
+
+internal readonly struct ImportScopeLookup(
+    services: BinderLookupServices,
+    scopes: IReadOnlyList<NamespaceOrTypeSymbol>,
+    types: IReadOnlyList<TypeSymbol>,
+    aliases: IReadOnlyDictionary<string, IReadOnlyList<AliasSymbol>>) {
+    internal func LookupType(name: string) -> TypeSymbol? {
+        if aliases.TryGetValue(name, out let matches) {
+            for i in 0..matches.Count {
+                if let alias: TypeSymbol = matches[i] {
+                    return alias
+                }
+            }
+            return null
+        }
+
+        if let declared: TypeSymbol = LookupTypeInScope(services.CurrentNamespace, name) {
+            return declared
+        }
+
+        for i in 0..types.Count {
+            let item = types[i]
+            if IsImportedTypeName(item, name) {
+                return item
+            }
+        }
+
+        for i in 0..scopes.Count {
+            if let imported: TypeSymbol = LookupTypeInScope(scopes[i], name) {
+                return imported
+            }
+        }
+
+        return services.ParentLookup?.LookupType(name)
+    }
+
+    internal func LookupNamespace(name: string) -> NamespaceSymbol? {
+        if aliases.TryGetValue(name, out let matches) {
+            for i in 0..matches.Count {
+                if let alias: NamespaceSymbol = matches[i] {
+                    return alias
+                }
+            }
+            return null
+        }
+
+        for i in 0..scopes.Count {
+            if let ns: NamespaceSymbol = scopes[i] {
+                if let child: NamespaceSymbol = ns.LookupNamespace(name) {
+                    return child
+                }
+            }
+        }
+
+        return services.ParentLookup?.LookupNamespace(name)
+    }
+
+    internal func LookupTypeInScope(scope: NamespaceOrTypeSymbol?, name: string) -> TypeSymbol? {
+        let current: NamespaceOrTypeSymbol = scope else {
+            return null
+        }
+
+        let compilation = services.Compilation
+        if let ns: NamespaceSymbol = current {
+            if compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed {
+                if let indexed: NamedTypeSymbol = compilation.DeclareIndexedSourceType(ns, name) {
+                    return indexed
+                }
+                if let source: SourceNamespaceSymbol = ns {
+                    return source.LookupTypeDeclared(name)
+                }
+            }
+        }
+
+        let found = current.LookupType(name)
+        if current is NamespaceSymbol && found is NamedTypeSymbol named &&
+            !SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, services.Assembly) {
+            return compilation.GetTypeByMetadataName(named.ToFullyQualifiedMetadataName())
+        }
+        return found
+    }
+
+    internal static func IsImportedTypeName(item: TypeSymbol, name: string) -> bool {
+        if item.Name == name {
+            return true
+        }
+        let named: NamedTypeSymbol = item else {
+            return false
+        }
+
+        let metadataName = named.MetadataName
+        let tick = metadataName.IndexOf('`')
+        return tick > 0 && tick == name.Length && metadataName.StartsWith(name, StringComparison.Ordinal)
+    }
+}

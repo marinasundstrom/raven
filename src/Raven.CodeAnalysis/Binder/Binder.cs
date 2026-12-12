@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal abstract partial class Binder : ExtensionBinder, ExtensionScopeLookupServices, ExtensionCacheScope
+internal abstract partial class Binder : ExtensionBinder, NameLookup, BinderLookupServices, ExtensionScopeLookupServices, ExtensionCacheScope
 {
     protected readonly DiagnosticBag _diagnostics;
 
@@ -309,21 +309,23 @@ internal abstract partial class Binder : ExtensionBinder, ExtensionScopeLookupSe
         return SymbolInfo.None; // To be overridden in specific binders
     }
 
+    NameLookup? BinderLookupServices.ParentLookup => ParentBinder;
+    CompilationLookupServices BinderLookupServices.Compilation => Compilation;
+    CompilationSymbolLookup BinderLookupServices.SymbolLookup => Compilation.SymbolLookup;
+    AssemblySymbol BinderLookupServices.Assembly => Compilation.Assembly;
+
     public virtual TypeSymbol? LookupType(string name)
     {
-        var type = LookupTypeInNamespace(CurrentNamespace, name, includeGlobalFallback: CurrentNamespace?.IsGlobalNamespace != false);
-        return type ?? ParentBinder?.LookupType(name);
+        var scope = CurrentNamespace;
+        return NamespaceScopeLookup.TypeInNamespace(this, scope, name, includeGlobalFallback: scope?.IsGlobalNamespace != false)
+            ?? ParentBinder?.LookupType(name);
     }
-
-    protected TypeSymbol? LookupTypeInNamespace(NamespaceSymbol? scope, string name, bool includeGlobalFallback)
-        => Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed
-            ? Compilation.SymbolLookup.LookupTypeSourceFirst(scope, name, includeGlobalFallback)
-            : scope?.LookupType(name) ?? Compilation.SymbolLookup.LookupTypeSourceFirst(scope, name, includeGlobalFallback);
 
     public virtual NamespaceSymbol? LookupNamespace(string name)
     {
-        var currentNamespace = Compilation.SymbolLookup.LookupNamespaceSourceFirst(CurrentNamespace, name,
-            includeGlobalFallback: CurrentNamespace?.IsGlobalNamespace != false);
+        var scope = CurrentNamespace;
+        var currentNamespace = Compilation.SymbolLookup.LookupNamespaceSourceFirst(scope, name,
+            includeGlobalFallback: scope?.IsGlobalNamespace != false);
         if (currentNamespace is not null)
             return currentNamespace;
 

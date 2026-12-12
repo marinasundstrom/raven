@@ -430,6 +430,20 @@ takes one snapshot per visited type, without forcing declarations. It filters
 the members by name while visiting nested types independently, and skips
 child namespaces. Receiver applicability remains a binder decision.
 
+NamespaceScopeLookup walks enclosing namespaces up to and including the
+parent binder’s namespace. The boundary uses the metadata name so different
+symbols representing the same namespace agree. The parent then applies its
+imports before searching farther out. Symbol enumeration keeps the other
+arities from the winning namespace and skips outer type families.
+
+ImportScopeLookup resolves aliases before ordinary names. An alias shadows
+other declarations even if its kind differs from the requested kind. Type
+lookup checks the current namespace, explicitly imported types, open scopes
+and the parent in order. With declaration completion suppressed, indexed
+source types and already declared source members remain available. Referenced
+types found through namespaces still pass through compilation metadata
+resolution. The metadata reader and writer formats are unchanged.
+
 ExtensionBinder dispatches live searches and cache probes through
 GetExtensionSource. Binders that introduce no extension scope forward both
 requests to their parent. ImportBinder and NamespaceBinder each own a lazy

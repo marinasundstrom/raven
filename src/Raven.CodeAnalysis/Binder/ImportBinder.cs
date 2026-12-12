@@ -28,46 +28,13 @@ class ImportBinder : Binder
             new ExtensionAggregation(this, ParentBinder, null, _namespaceOrTypeScopeImports, _typeImports)));
     }
 
-    public override TypeSymbol? LookupType(string name)
-    {
-        if (_aliases.TryGetValue(name, out var aliasSymbols))
-            return aliasSymbols.OfType<TypeSymbol>().FirstOrDefault();
+    private ImportScopeLookup Imports => new(this, _namespaceOrTypeScopeImports, _typeImports, _aliases);
 
-        var declared = LookupTypeInScope(CurrentNamespace, name);
-        if (declared is not null)
-            return declared;
+    public override TypeSymbol? LookupType(string name) => Imports.LookupType(name);
 
-        var type = _typeImports.FirstOrDefault(x => IsImportedTypeName(x, name));
-        if (type is not null)
-            return type;
+    public override Symbol? LookupSymbol(string name) => LookupSymbols(name).FirstOrDefault();
 
-        foreach (var ns in _namespaceOrTypeScopeImports)
-        {
-            var t = LookupTypeInScope(ns, name);
-            if (t != null)
-                return t;
-        }
-
-        return ParentBinder?.LookupType(name);
-    }
-
-    public override Symbol? LookupSymbol(string name)
-        => LookupSymbols(name).FirstOrDefault();
-
-    public override NamespaceSymbol? LookupNamespace(string name)
-    {
-        if (_aliases.TryGetValue(name, out var aliasSymbols))
-            return aliasSymbols.OfType<NamespaceSymbol>().FirstOrDefault();
-
-        foreach (var ns in _namespaceOrTypeScopeImports.OfType<NamespaceSymbol>())
-        {
-            var result = ns.LookupNamespace(name);
-            if (result != null)
-                return result;
-        }
-
-        return ParentBinder?.LookupNamespace(name);
-    }
+    public override NamespaceSymbol? LookupNamespace(string name) => Imports.LookupNamespace(name);
 
     /// <summary>
     /// Gets namespaces and types whose members are in scope.
@@ -84,40 +51,16 @@ class ImportBinder : Binder
     /// </summary>
     public IReadOnlyDictionary<string, IReadOnlyList<AliasSymbol>> GetAliases() => _aliases;
 
-    private TypeSymbol? LookupTypeInScope(NamespaceOrTypeSymbol? scope, string name)
-    {
-        if (scope is null)
-            return null;
-
-        if (Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed &&
-            scope is NamespaceSymbol namespaceScope &&
-            Compilation.TryDeclareIndexedSourceType(namespaceScope, name, out var sourceType))
-        {
-            return sourceType;
-        }
-
-        if (Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed &&
-            scope is SourceNamespaceSymbol sourceNamespace)
-        {
-            return sourceNamespace.LookupTypeDeclared(name);
-        }
-
-        var type = scope.LookupType(name);
-        return scope is NamespaceSymbol && type is NamedTypeSymbol named &&
-            !SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, Compilation.Assembly)
-            ? Compilation.GetTypeByMetadataName(named.ToFullyQualifiedMetadataName())
-            : type;
-    }
-
     public override IEnumerable<Symbol> LookupSymbols(string name)
     {
         if (_aliases.TryGetValue(name, out var symbols))
             return symbols;
 
+        var imports = Imports;
         // Local types hide imported types, but not imported static factories.
         // Check only type-scope values before returning the local type family;
         // unrelated namespace imports must not force declaration completion.
-        if (LookupTypeInScope(CurrentNamespace, name) is { } declaredType)
+        if (imports.LookupTypeInScope(CurrentNamespace, name) is { } declaredType)
         {
             var importedValues = new List<Symbol>();
             foreach (var importedType in _namespaceOrTypeScopeImports.OfType<TypeSymbol>())
@@ -148,7 +91,7 @@ class ImportBinder : Binder
                 if (seen.Add(member))
                     results.Add(member);
 
-            var t = LookupTypeInScope(ns, name);
+            var t = imports.LookupTypeInScope(ns, name);
             if (t != null && seen.Add(t))
                 results.Add(t);
 
@@ -181,7 +124,7 @@ class ImportBinder : Binder
 
         // Types explicitly imported
         foreach (var type in _typeImports)
-            if (IsImportedTypeName(type, name) && seen.Add(type))
+            if (ImportScopeLookup.IsImportedTypeName(type, name) && seen.Add(type))
                 results.Add(type);
 
         if (results.Count > 0)
@@ -226,25 +169,6 @@ class ImportBinder : Binder
                !SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, Compilation.Assembly)
                 ? Compilation.GetTypeByMetadataName(type.ToFullyQualifiedMetadataName())
                 : member;
-    }
-
-    private static bool IsImportedTypeName(TypeSymbol type, string name)
-    {
-        if (string.Equals(type.Name, name, StringComparison.Ordinal))
-            return true;
-
-        if (type is NamedTypeSymbol named)
-        {
-            var metadataName = named.MetadataName;
-            var tickIndex = metadataName.IndexOf('`');
-            if (tickIndex > 0 &&
-                string.Equals(metadataName[..tickIndex], name, StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     internal static bool IsImportableTypeScopeMember(Symbol member)
