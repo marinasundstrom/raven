@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Full Raven library integration at `a2281bcff` (2026-12-12)
+
+The isolated .NET 11 build finished in 2h45m08s with 3,227 warnings and zero
+errors. All 4,833 Raven parity tests passed with no skips. The corresponding
+C# suite passed 4,769 tests. The Raven harness includes additional contracts.
+The harness copies of both the Raven assembly and C# seed matched the build
+and frozen driver hashes. The manifest, logs and preserved assemblies are
+under `artifacts/compiler-port/integration-a2281bcff`.
+
+This snapshot includes nested type inference through `a2281bcff`. It predates
+the recent method body synthesis, PE lookup and closure changes. The compiler
+library still depends on the C# seed for unported services.
+
 ## Union and case ToString synthesis (2026-12-12)
 
 Source binding creates only the one-parameter value formatter. The union semantic and runtime tests explicitly require the absence of the former display-name and friendly-type-name helpers. This resolves the reflection work listed below. Removed those unused bodies and the obsolete three-parameter formatter dispatch. The reserved metadata names remain available for recognition. No runtime reflection requirement was added to either target.
