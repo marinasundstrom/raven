@@ -8,6 +8,36 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class ValueWithInteropTests
 {
     [Theory]
+    [InlineData("func Update(number: int) -> Item => Item(number + 10)", 12)]
+    [InlineData("func With(number: int) -> Item => Item(number + 20)", 22)]
+    [InlineData("func WithNumber(number: int) -> Item => Item(number + 30)", 32)]
+    [InlineData("func Update(number: int) -> Item => Item(number + 10)\n    func WithNumber(number: int) -> Item => Item(number + 30)", 12)]
+    [InlineData("func Clone() -> Item => Item(Number)", 2)]
+    [InlineData("init(other: Item) : self(other.Number) { }", 2)]
+    public void DotNet_WithConventionUsesFirstApplicableStrategy(string members, int expected)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            public class Item(var Number: int) {
+                {{members}}
+            }
+            public class Probe {
+                static func Run() -> int {
+                    let original = Item(1)
+                    let changed = original with { Number = 2 }
+                    return original.Number * 100 + changed.Number
+                }
+            }
+            """);
+        var compilation = Compilation.Create("WithConventions", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        Assert.Equal(100 + expected, loaded.Assembly.GetType("Probe", true)!.GetMethod("Run")!.Invoke(null, null));
+    }
+
+    [Theory]
     [InlineData(true, "")]
     [InlineData(false, "")]
     [InlineData(true, "record")]

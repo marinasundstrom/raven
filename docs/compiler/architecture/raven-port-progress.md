@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Binding copy conventions (2026-12-12)
+
+The shared binder selects update strategies before lowering. Five of six .NET
+execution probes failed before this change. A one-member update chose the
+member method ahead of `Update`, and four cases reported a missing method
+despite another valid strategy. The fix removes a redundant lookup and
+defers the member-method failure until both copy alternatives fail.
+All 59 focused tests passed, including six .NET execution cases and
+neoCLR binding against host-based probe metadata. The binder itself has
+yet to be ported.
+
 ## Object creation and nested initializer lowering (2026-12-12)
 
 Both sources now implement `ObjectCreationLowering`. Construction, input

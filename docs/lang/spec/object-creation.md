@@ -203,8 +203,8 @@ including base-typed references and generic records.
 
 ### Copy conventions for other types
 
-Non-record reference types can opt into `with` through several conventions. Raven uses the
-first applicable strategy:
+For non-record reference types, Raven tries the following conventions in
+order, even for a single assignment. It uses the first applicable strategy.
 
 1. Call an instance `Update(...)` method whose parameter names correspond to
    readable members. Written assignments provide replacement arguments; other
@@ -212,8 +212,11 @@ first applicable strategy:
 2. Call an instance `With(...)` method using the same parameter-name convention.
 3. For each `X = value` entry, call a one-parameter `WithX(value)` method in
    source order.
-4. Create a copy through a parameterless `Clone()` method or a copy constructor,
-   then apply the member assignments as an initializer.
+4. Use a parameterless `Clone()` method, falling back to an accessible copy
+   constructor. This path writes the assigned members on the copy, so properties
+   need accessible setters or `init` accessors and fields must be writable.
+
+Missing `WithX` methods do not cause diagnostics when a copy strategy applies.
 
 Record cloning precedes all of these conventions. If no strategy applies,
 Raven reports `RAV0240` because the type does not support `with`.

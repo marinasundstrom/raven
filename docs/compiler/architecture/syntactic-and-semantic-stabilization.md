@@ -1,5 +1,17 @@
 # Syntactic and semantic stabilization
 
+## Copy conventions for single-member updates (2026-12-12)
+
+The shared binder used to probe `WithX` first for a single assignment. It
+reported RAV0103 on valid `Update`, `With`, `Clone` and copy constructor cases.
+When both `Update` and `WithX` existed, the single-entry fast path called
+the wrong user method. Binding now uses the documented strategy order at
+all arities. Missing or incompatible member methods are reported only after
+the copy alternatives fail. A clone must have writable instance members.
+
+The shared binder is still in C#. Keep this selection order when porting
+it. Lowering in either language must use the strategy already chosen.
+
 ## Nested construction with initializers (2026-12-12)
 
 On .NET, returning `Outer(Inner() { Value = 4 }) { Extra = 2 }` lost the

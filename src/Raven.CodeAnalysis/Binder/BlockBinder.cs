@@ -18094,30 +18094,14 @@ partial class BlockBinder : Binder
                 type: receiverType);
         }
 
-        // Optimization: if only a single member is updated and a matching WithX(...) member method exists,
-        // prefer that over the broader Update/With convention methods.
-        if (assignments.Length == 1 &&
-            TryBindWithMemberMethods(receiver, namedReceiver, assignments, syntax, out var singleMemberMethods, out var singleMemberMethodsReturnType))
-        {
-            return new BoundWithExpression(
-                receiver,
-                 [.. assignments.Select(x => x.BoundNode)],
-                BoundWithStrategyKind.WithMemberMethods,
-                method: null,
-                memberMethods: singleMemberMethods,
-                parameterMembers: ImmutableArray<Symbol>.Empty,
-                cloneMethod: null,
-                copyConstructor: null,
-                type: singleMemberMethodsReturnType);
-        }
-
         if (TryBindWithConventionMethod(receiver, namedReceiver, assignments, syntax, "Update", BoundWithStrategyKind.UpdateMethod, out var updateBound))
             return updateBound;
 
         if (TryBindWithConventionMethod(receiver, namedReceiver, assignments, syntax, "With", BoundWithStrategyKind.WithMethod, out var withBound))
             return withBound;
 
-        if (TryBindWithMemberMethods(receiver, namedReceiver, assignments, syntax, out var memberMethods, out var memberMethodsReturnType))
+        if (TryBindWithMemberMethods(receiver, namedReceiver, assignments, syntax, out var memberMethods,
+                out var memberMethodsReturnType, out var memberFailure))
         {
             return new BoundWithExpression(
                 receiver,
@@ -18131,33 +18115,34 @@ partial class BlockBinder : Binder
                 type: memberMethodsReturnType);
         }
 
-        if (TryGetCloneMethod(namedReceiver, syntax.WithKeyword.GetLocation(), out var cloneMethod))
+        // A missing WithX is only an error if neither copy strategy applies.
+        MethodSymbol? copyConstructor = null;
+        if (TryGetCloneMethod(namedReceiver, syntax.WithKeyword.GetLocation(), out var cloneMethod) ||
+            TryGetCopyConstructor(namedReceiver, out copyConstructor))
         {
+            foreach (var (assignment, entry) in assignments)
+            {
+                if (assignment.Member is PropertySymbol property &&
+                    (property.SetMethod is not { } setter || !IsSymbolAccessible(setter)))
+                    _diagnostics.ReportPropertyOrIndexerCannotBeAssignedIsReadOnly(property.Name, entry.Name.GetLocation());
+                else if (assignment.Member is FieldSymbol { IsReadOnly: true })
+                    _diagnostics.ReportReadOnlyFieldCannotBeAssignedTo(entry.Name.GetLocation());
+            }
+
             return new BoundWithExpression(
                 receiver,
-                 [.. assignments.Select(x => x.BoundNode)],
+                [.. assignments.Select(x => x.BoundNode)],
                 BoundWithStrategyKind.Clone,
                 method: null,
                 memberMethods: ImmutableArray<MethodSymbol>.Empty,
                 parameterMembers: ImmutableArray<Symbol>.Empty,
                 cloneMethod: cloneMethod,
-                copyConstructor: null,
-                type: cloneMethod.ReturnType);
+                copyConstructor: copyConstructor,
+                type: cloneMethod?.ReturnType ?? receiverType);
         }
 
-        if (TryGetCopyConstructor(namedReceiver, out var copyConstructor))
-        {
-            return new BoundWithExpression(
-                receiver,
-                 [.. assignments.Select(x => x.BoundNode)],
-                BoundWithStrategyKind.Clone,
-                method: null,
-                memberMethods: ImmutableArray<MethodSymbol>.Empty,
-                parameterMembers: ImmutableArray<Symbol>.Empty,
-                cloneMethod: null,
-                copyConstructor: copyConstructor,
-                type: receiverType);
-        }
+        if (memberFailure is not null)
+            _diagnostics.Report(memberFailure);
 
         _diagnostics.ReportTypeDoesNotSupportWithExpression(
             receiverType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
@@ -18370,32 +18355,15 @@ partial class BlockBinder : Binder
     }
 
     private bool TryBindWithMemberMethods(
-    BoundExpression receiver,
-    NamedTypeSymbol namedReceiver,
-    ImmutableArray<(BoundWithAssignment BoundNode, WithAssignmentSyntax Syntax)> assignments,
-    WithExpressionSyntax syntax,
-    out ImmutableArray<MethodSymbol> memberMethods,
-    out TypeSymbol memberMethodsReturnType)
-    {
-        return TryBindWithMemberMethods(
-            receiver,
-            namedReceiver,
-            assignments,
-            syntax,
-            out memberMethods,
-            out memberMethodsReturnType,
-            reportDiagnostics: true);
-    }
-
-    private bool TryBindWithMemberMethods(
         BoundExpression receiver,
         NamedTypeSymbol receiverType,
         ImmutableArray<(BoundWithAssignment BoundNode, WithAssignmentSyntax Syntax)> assignments,
         WithExpressionSyntax syntax,
         out ImmutableArray<MethodSymbol> memberMethods,
         out TypeSymbol returnType,
-        bool reportDiagnostics)
+        out Diagnostic? failure)
     {
+        failure = null;
         memberMethods = ImmutableArray<MethodSymbol>.Empty;
         returnType = receiverType;
 
@@ -18420,8 +18388,7 @@ partial class BlockBinder : Binder
 
             if (candidates.IsDefaultOrEmpty)
             {
-                if (reportDiagnostics)
-                    _diagnostics.ReportTheNameDoesNotExistInTheCurrentContext(methodName, assignmentLocation);
+                failure = Diagnostic.Create(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext, assignmentLocation, methodName);
                 return false;
             }
 
@@ -18435,9 +18402,7 @@ partial class BlockBinder : Binder
 
             if (applicable.IsDefaultOrEmpty)
             {
-                _diagnostics.ReportTheNameDoesNotExistInTheCurrentContext(
-                    methodName,
-                    assignmentLocation);
+                failure = Diagnostic.Create(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext, assignmentLocation, methodName);
                 return false;
             }
 
@@ -18452,20 +18417,10 @@ partial class BlockBinder : Binder
 
             if (!resolution.Success)
             {
-                if (reportDiagnostics)
-                {
-                    // Best effort expected type:
-                    var expectedType = candidates[0].Parameters[0].Type;
-
-                    var valueType = assignment.Value.Type ?? Compilation.ErrorTypeSymbol;
-                    if (valueType.TypeKind != TypeKind.Error && expectedType.TypeKind != TypeKind.Error)
-                    {
-                        ReportCannotConvertFromTypeToType(
-                            valueType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                            expectedType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                            valueLocation);
-                    }
-                }
+                var expectedType = applicable[0].Parameters[0].Type;
+                var valueType = assignment.Value.Type ?? Compilation.ErrorTypeSymbol;
+                if (valueType.TypeKind != TypeKind.Error && expectedType.TypeKind != TypeKind.Error)
+                    failure = Diagnostic.Create(CompilerDiagnostics.CannotConvertFromTypeToType, valueLocation, valueType, expectedType);
                 return false;
             }
 
@@ -18473,7 +18428,7 @@ partial class BlockBinder : Binder
             lastReturnType = resolution.Method!.ReturnType;
         }
 
-        memberMethods = methods.ToImmutable();
+        memberMethods = methods.MoveToImmutable();
         returnType = lastReturnType;
         return true;
     }
@@ -18490,7 +18445,7 @@ partial class BlockBinder : Binder
         var memberName = assignment.Name.Identifier.ValueText;
         var members = GetNearestTypeMembers(receiverType, memberName);
 
-        var property = members.OfType<PropertySymbol>().FirstOrDefault(candidate => !receiverType.IsValueType || !candidate.IsStatic);
+        var property = members.OfType<PropertySymbol>().FirstOrDefault(static candidate => !candidate.IsStatic);
         if (property is not null)
         {
             if (!EnsureMemberAccessible(property, assignment.Name.GetLocation(), "property"))
@@ -18534,7 +18489,7 @@ partial class BlockBinder : Binder
             return true;
         }
 
-        var field = members.OfType<FieldSymbol>().FirstOrDefault(candidate => !receiverType.IsValueType || !candidate.IsStatic);
+        var field = members.OfType<FieldSymbol>().FirstOrDefault(static candidate => !candidate.IsStatic);
         if (field is not null)
         {
             if (!EnsureMemberAccessible(field, assignment.Name.GetLocation(), "field"))
