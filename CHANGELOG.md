@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Preserve outer initializer entries when a constructor argument lowers to a block. Both compiler sources now visit constructor arguments once and share the expression and local initialization path.
+
 - 2026-12-12: Port invocation lowering to Raven and avoid redundant argument array copies in both compiler sources.
 
 - 2026-12-12: Ported portable loop expansion to Raven and prevented invalid static iterator members from reaching receiver conversion. Ordinary .NET iteration is unchanged.

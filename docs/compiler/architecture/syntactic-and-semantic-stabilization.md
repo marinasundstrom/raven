@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Nested construction with initializers (2026-12-12)
+
+On .NET, returning `Outer(Inner() { Value = 4 }) { Extra = 2 }` lost the
+assignment to `Extra`. A direct local declaration kept it. Lowering the inner
+initializer produced a block, and storing that block in a temporary caused
+the outer construction to return before expanding its own initializer.
+
+Both sources now store block inputs before constructing the instance, apply
+the entries to that instance in source order and return it for expression
+use. The rewritten argument sequence is materialized once. The existing
+object creation rules apply unchanged. See `ObjectCreationLoweringContractTests`
+and `MemberInitializerConversionTests.DotNet_NestedConstructorInitializersPreserveBothAssignments`.
+
 ## Portable enumerator receiver validation (2026-12-12)
 
 The previous reference enumerator check accepted static parameterless

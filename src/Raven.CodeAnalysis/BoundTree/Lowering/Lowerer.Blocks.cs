@@ -22,16 +22,10 @@ internal sealed partial class Lowerer
             if (propagation.TryAppendDiscard(statement, statements))
                 continue;
 
-            if (statement is BoundLocalDeclarationStatement localDeclarationWithInitializer
-                && TryRewriteObjectInitializerLocalDeclaration(localDeclarationWithInitializer, out var rewrittenObjectInitializerStatements))
-            {
-                statements.AddRange(rewrittenObjectInitializerStatements);
-                continue;
-            }
-
             if (statement is BoundLocalDeclarationStatement localDeclaration)
             {
-                propagation.AppendDeclaration(localDeclaration, statements);
+                if (!ObjectCreation.TryAppendLocal(localDeclaration, statements))
+                    propagation.AppendDeclaration(localDeclaration, statements);
                 continue;
             }
 
@@ -50,60 +44,6 @@ internal sealed partial class Lowerer
 
         var scope = new UseDeclarationLowering(compilation, DisposalMode()).Rewrite(loweredStatements, node.LocalsToDispose);
         return new BoundBlockStatement(scope.Statements, scope.LocalsToDispose, node.IntroduceILScope);
-    }
-
-    private bool TryRewriteObjectInitializerLocalDeclaration(
-        BoundLocalDeclarationStatement localDeclaration,
-        out ImmutableArray<BoundStatement> statements)
-    {
-        statements = ImmutableArray<BoundStatement>.Empty;
-        var declarators = localDeclaration.Declarators.ToImmutableArray();
-
-        if (localDeclaration.IsUsing || declarators.Length != 1)
-            return false;
-
-        var declarator = declarators[0];
-        if (declarator.Initializer is not BoundObjectCreationExpression objectCreation || objectCreation.Initializer is null)
-            return false;
-
-        // Safe rewrite only when the declared local type matches the constructed instance type.
-        // Otherwise we would lose access to members bound on the concrete receiver.
-        if (!SymbolEqualityComparer.Default.Equals(declarator.Local.Type, objectCreation.Type))
-            return false;
-
-        objectCreation = (BoundObjectCreationExpression)base.VisitObjectCreationExpression(objectCreation)!;
-        if (objectCreation.Initializer is null)
-            return false;
-
-        var instanceExpression = new BoundObjectCreationExpression(
-            objectCreation.Constructor,
-            objectCreation.Arguments,
-            objectCreation.Receiver,
-            initializer: null);
-
-        var rewritten = ImmutableArray.CreateBuilder<BoundStatement>();
-        rewritten.Add(new BoundLocalDeclarationStatement([
-            new BoundVariableDeclarator(declarator.Local, instanceExpression)
-        ]));
-
-        var receiver = new BoundLocalAccess(declarator.Local);
-        var compilation = GetCompilation();
-
-        foreach (var entry in objectCreation.Initializer.Entries)
-        {
-            switch (entry)
-            {
-                case BoundObjectInitializerAssignmentEntry assignmentEntry:
-                    rewritten.Add(LowerObjectInitializerAssignment(receiver, assignmentEntry, compilation));
-                    break;
-                case BoundObjectInitializerExpressionEntry expressionEntry:
-                    rewritten.Add(LowerObjectInitializerContentEntry(receiver, expressionEntry, compilation));
-                    break;
-            }
-        }
-
-        statements = rewritten.ToImmutable();
-        return true;
     }
 
     private UseDisposalMode DisposalMode() => _containingSymbol switch

@@ -7,6 +7,35 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class MemberInitializerConversionTests
 {
     [Theory]
+    [InlineData("return Outer(Inner() { Value = 4 }) { Extra = 2 }")]
+    [InlineData("let result = Outer(Inner() { Value = 4 }) { Extra = 2 }\n        return result")]
+    public void DotNet_NestedConstructorInitializersPreserveBothAssignments(string body)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            public class Inner(var Value: int = 0)
+            public class Outer(val Item: Inner) {
+                public var Extra: int = 0
+            }
+            public class Probe {
+                public static func Make() -> Outer {
+                    {{body}}
+                }
+                public static func Read() -> int {
+                    let result = Make()
+                    return result.Item.Value * 10 + result.Extra
+                }
+            }
+            """);
+        var compilation = Compilation.Create("NestedConstruction", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        Assert.Equal(42, loaded.Assembly.GetType("Probe", true)!.GetMethod("Read")!.Invoke(null, null));
+    }
+
+    [Theory]
     [InlineData("field", false, false)]
     [InlineData("field", false, true)]
     [InlineData("field", true, true)]

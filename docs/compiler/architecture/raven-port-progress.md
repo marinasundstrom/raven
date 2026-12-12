@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Object creation and nested initializer lowering (2026-12-12)
+
+Both sources now implement `ObjectCreationLowering`. Construction, input
+storage and ordered member, event and content entries use the same path for
+expressions and matching locals. The host supplies storage, conversions and
+operator services. Generated tree visitors remain unchanged.
+
+On .NET 11 all 5,283 C# parity cases passed. The seven new shared cases
+passed against the isolated Raven component with IL verification. These
+cover one-shot arguments, both storage paths, field and property ordering,
+event accessors and compatible or missing content conversions. All 79 focused
+cases passed, including the .NET execution regression that returned 40
+instead of 42 before the fix and its local-declaration counterpart. The full
+library bootstrap and native neoCLR execution remain unverified for this slice.
+
 ## Invocation lowering (2026-12-12)
 
 The C# lowerer delegates invocation rewriting to `InvocationLowering`.
@@ -24,10 +39,6 @@ argument zero for an extension receiver, visit an aliased receiver once
 and reuse the fresh argument array when storing block inputs. Unknown-length
 sequences are enumerated once. Tracing uses the normalized argument types
 before any temporary replaces an input.
-
-Review object creation separately. Its current block-input path copies the
-arguments and returns before ordinary initializer expansion. Cover a constructor
-with both a block argument and an initializer before sharing storage logic.
 
 On .NET 11 all 5,276 C# parity cases passed. The eight shared invocation
 cases also passed against the isolated Raven component with IL verification.

@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 
@@ -9,7 +7,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal sealed partial class Lowerer : BoundTreeRewriter
+internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLoweringServices
 {
     private static int s_lowererInstanceSeed;
     private readonly Symbol _containingSymbol;
@@ -304,276 +302,19 @@ internal sealed partial class Lowerer : BoundTreeRewriter
 
         return null;
     }
-    public override BoundExpression? VisitObjectCreationExpression(BoundObjectCreationExpression node)
-    {
-        // First rewrite children.
-        node = (BoundObjectCreationExpression)base.VisitObjectCreationExpression(node)!;
 
-        var hoisted = HoistObjectCreationSubexpressionsIfNeeded(node);
-        if (hoisted is not BoundObjectCreationExpression hoistedObjectCreation)
-            return hoisted;
+    private ObjectCreationLowering ObjectCreation => new(this, this, GetCompilation());
 
-        node = hoistedObjectCreation;
+    public override BoundExpression? VisitObjectCreationExpression(BoundObjectCreationExpression node) =>
+        ObjectCreation.Lower(node);
 
-        // If there is no initializer, nothing special to do.
-        if (node.Initializer is null)
-            return node;
+    LocalSymbol ObjectCreationLoweringServices.Temporary(string name, TypeSymbol type, bool mutable) =>
+        CreateTempLocal(name, type, mutable);
 
-        // Lowering turns:
-        //   new T(args) { entries }
-        // into:
-        //   {
-        //     var <init> = new T(args);
-        //     <apply entries>
-        //     <init>
-        //   }
+    BoundExpression ObjectCreationLoweringServices.ConvertValue(BoundExpression value, TypeSymbol type) =>
+        ApplyConversionIfNeeded(value, type, GetCompilation());
 
-        // Ensure we don't recurse forever by clearing the initializer on the instance expression.
-        var instanceExpr = new BoundObjectCreationExpression(
-            node.Constructor,
-            node.Arguments,
-            node.Receiver,
-            initializer: null);
-
-        return LowerObjectInitializerExpression(instanceExpr, node.Initializer);
-    }
-
-    private BoundExpression HoistObjectCreationSubexpressionsIfNeeded(BoundObjectCreationExpression node)
-    {
-        var receiver = node.Receiver;
-        var arguments = node.Arguments.ToArray();
-        if (!NeedsObjectCreationSubexpressionHoisting(receiver, arguments))
-            return node;
-
-        var compilation = GetCompilation();
-        var statements = new List<BoundStatement>();
-
-        BoundExpression? hoistedReceiver = null;
-        if (receiver is not null)
-            hoistedReceiver = HoistObjectCreationSubexpression(receiver, "newReceiver", statements, compilation);
-
-        var hoistedArguments = new BoundExpression[arguments.Length];
-        for (var i = 0; i < arguments.Length; i++)
-            hoistedArguments[i] = HoistObjectCreationSubexpression(arguments[i], $"newArg{i}", statements, compilation);
-
-        statements.Add(new BoundExpressionStatement(
-            new BoundObjectCreationExpression(node.Constructor, hoistedArguments, hoistedReceiver, node.Initializer)));
-
-        return compilation.BoundNodeFactory.CreateBlockExpression(statements);
-    }
-
-    private static bool NeedsObjectCreationSubexpressionHoisting(BoundExpression? receiver, BoundExpression[] arguments)
-    {
-        if (receiver is BoundBlockExpression)
-            return true;
-
-        for (var i = 0; i < arguments.Length; i++)
-        {
-            if (arguments[i] is BoundBlockExpression)
-                return true;
-        }
-
-        return false;
-    }
-
-    private BoundExpression HoistObjectCreationSubexpression(
-        BoundExpression expression,
-        string nameHint,
-        List<BoundStatement> statements,
-        Compilation compilation)
-    {
-        var expressionType = expression.Type ?? compilation.ErrorTypeSymbol;
-        var temp = CreateTempLocal(nameHint, expressionType, isMutable: false);
-        statements.Add(new BoundLocalDeclarationStatement(
-            ImmutableArray.Create(new BoundVariableDeclarator(temp, expression))));
-        return new BoundLocalAccess(temp);
-    }
-
-    private BoundExpression LowerObjectInitializerExpression(BoundExpression instanceExpression, BoundObjectInitializer initializer)
-    {
-        var compilation = GetCompilation();
-
-        var instanceType = instanceExpression.Type ?? compilation.ErrorTypeSymbol;
-
-        // Evaluate the instance exactly once.
-        var temp = CreateTempLocal("init", instanceType, isMutable: true);
-        var tempAccess = new BoundLocalAccess(temp);
-
-        var statements = new List<BoundStatement>();
-
-        // var <temp> = <instanceExpression>;
-        statements.Add(new BoundLocalDeclarationStatement(
-            ImmutableArray.Create(new BoundVariableDeclarator(temp, instanceExpression))));
-
-        foreach (var entry in initializer.Entries)
-        {
-            switch (entry)
-            {
-                case BoundObjectInitializerAssignmentEntry assign:
-                    statements.Add(LowerObjectInitializerAssignment(tempAccess, assign, compilation));
-                    break;
-
-                case BoundObjectInitializerExpressionEntry exprEntry:
-                    statements.Add(LowerObjectInitializerContentEntry(tempAccess, exprEntry, compilation));
-                    break;
-            }
-        }
-
-        // The value of the initializer expression is the initialized instance.
-        statements.Add(new BoundExpressionStatement(tempAccess));
-
-        return compilation.BoundNodeFactory.CreateBlockExpression(statements);
-    }
-
-    private BoundStatement LowerObjectInitializerAssignment(
-        BoundExpression receiver,
-        BoundObjectInitializerAssignmentEntry entry,
-        Compilation compilation)
-    {
-        // First lower/visit the RHS so nested initializers are lowered too.
-        var loweredValue = (BoundExpression)VisitExpression(entry.Value)!;
-
-        switch (entry.Member)
-        {
-            case PropertySymbol property:
-                {
-                    var value = LowerObjectInitializerAssignedValue(receiver, property, entry.OperatorTokenKind, loweredValue, compilation);
-                    var assignment = compilation.BoundNodeFactory.CreatePropertyAssignmentExpression(receiver, property, value);
-                    return new BoundExpressionStatement(assignment);
-                }
-            case FieldSymbol field:
-                {
-                    var value = LowerObjectInitializerAssignedValue(receiver, field, entry.OperatorTokenKind, loweredValue, compilation);
-                    var assignment = compilation.BoundNodeFactory.CreateFieldAssignmentExpression(receiver, field, value);
-                    return new BoundExpressionStatement(assignment);
-                }
-            case EventSymbol eventSymbol:
-                {
-                    var accessor = entry.OperatorTokenKind == SyntaxKind.PlusEqualsToken
-                        ? eventSymbol.AddMethod
-                        : eventSymbol.RemoveMethod;
-
-                    if (accessor is null)
-                        return new BoundExpressionStatement(loweredValue);
-
-                    var arg = ApplyConversionIfNeeded(loweredValue, eventSymbol.Type, compilation);
-                    var invocation = compilation.BoundNodeFactory.CreateInvocationExpression(accessor, [arg], receiver);
-                    return new BoundExpressionStatement(invocation);
-                }
-            default:
-                // Should not happen; binder only produces property/field/event entries.
-                return new BoundExpressionStatement(loweredValue);
-        }
-    }
-
-    private static BoundExpression LowerObjectInitializerAssignedValue(
-        BoundExpression receiver,
-        Symbol member,
-        SyntaxKind operatorTokenKind,
-        BoundExpression loweredRight,
-        Compilation compilation)
-    {
-        var targetType = GetMemberType(member, compilation);
-
-        if (operatorTokenKind == SyntaxKind.EqualsToken)
-            return ApplyConversionIfNeeded(loweredRight, targetType, compilation);
-
-        var binaryOperatorKind = GetBinaryOperatorFromAssignment(operatorTokenKind);
-        if (binaryOperatorKind is null)
-            return ApplyConversionIfNeeded(loweredRight, targetType, compilation);
-
-        var left = new BoundMemberAccessExpression(receiver, member);
-        var preparedRight = ApplyConversionIfNeeded(loweredRight, targetType, compilation);
-
-        if (!BoundBinaryOperator.TryLookup(compilation, binaryOperatorKind.Value, left.Type!, preparedRight.Type!, out var binaryOperator))
-            return ApplyConversionIfNeeded(loweredRight, targetType, compilation);
-
-        var binary = compilation.BoundNodeFactory.CreateBinaryExpression(left, binaryOperator, preparedRight);
-        return ApplyConversionIfNeeded(binary, targetType, compilation);
-    }
-
-    private static SyntaxKind? GetBinaryOperatorFromAssignment(SyntaxKind assignmentOperatorKind)
-    {
-        return assignmentOperatorKind switch
-        {
-            SyntaxKind.PlusEqualsToken => SyntaxKind.PlusToken,
-            SyntaxKind.MinusEqualsToken => SyntaxKind.MinusToken,
-            SyntaxKind.StarEqualsToken => SyntaxKind.StarToken,
-            SyntaxKind.SlashEqualsToken => SyntaxKind.SlashToken,
-            SyntaxKind.PercentEqualsToken => SyntaxKind.PercentToken,
-            SyntaxKind.LessThanLessThanEqualsToken => SyntaxKind.LessThanLessThanToken,
-            SyntaxKind.GreaterThanGreaterThanEqualsToken => SyntaxKind.GreaterThanGreaterThanToken,
-            SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken => SyntaxKind.GreaterThanGreaterThanGreaterThanToken,
-            SyntaxKind.AmpersandEqualsToken => SyntaxKind.AmpersandToken,
-            SyntaxKind.BarEqualsToken => SyntaxKind.BarToken,
-            SyntaxKind.CaretEqualsToken => SyntaxKind.CaretToken,
-            SyntaxKind.QuestionQuestionEqualsToken => SyntaxKind.QuestionQuestionToken,
-            _ => null
-        };
-    }
-
-    private BoundStatement LowerObjectInitializerContentEntry(
-        BoundExpression receiver,
-        BoundObjectInitializerExpressionEntry entry,
-        Compilation compilation)
-    {
-        // Default lowering for content entries:
-        // If the constructed object has an instance Add(T) method with a compatible parameter type,
-        // lower the entry to: receiver.Add(<expr>)
-        // Otherwise produce an error expression statement.
-
-        // First lower/visit the expression so nested object initializers are lowered too.
-        var loweredExpr = (BoundExpression)VisitExpression(entry.Expression)!;
-        var exprType = loweredExpr.Type ?? compilation.ErrorTypeSymbol;
-
-        var receiverType = receiver.Type ?? compilation.ErrorTypeSymbol;
-        if (receiverType.TypeKind == TypeKind.Error)
-            return new BoundExpressionStatement(loweredExpr);
-
-        if (receiverType is not NamedTypeSymbol named)
-            return new BoundExpressionStatement(CreateCannotAddError(exprType, receiverType, compilation));
-
-        var add = FindBestAddMethod(named, exprType, compilation);
-        if (add is null)
-            return new BoundExpressionStatement(CreateCannotAddError(exprType, receiverType, compilation));
-
-        var paramType = add.Parameters[0].Type;
-        var arg = ApplyConversionIfNeeded(loweredExpr, paramType, compilation);
-
-        // Emit receiver.Add(arg)
-        // NOTE: Uses the bound node factory to construct the call expression.
-        var call = compilation.BoundNodeFactory.CreateInvocationExpression(add, [arg], receiver);
-        return new BoundExpressionStatement(call);
-    }
-
-    private static MethodSymbol? FindBestAddMethod(NamedTypeSymbol receiverType, TypeSymbol itemType, Compilation compilation)
-    {
-        // Pick the first Add method with a single parameter that has an implicit (or identity) conversion from itemType.
-        foreach (var m in receiverType.GetMembers("Add").OfType<MethodSymbol>())
-        {
-            if (m.Parameters.Length != 1)
-                continue;
-
-            if (m.IsStatic)
-                continue;
-
-            var paramType = m.Parameters[0].Type;
-            var conv = compilation.ClassifyConversion(itemType, paramType);
-            if (conv.Exists)
-                return m;
-        }
-
-        return null;
-    }
-
-    private static BoundExpression CreateCannotAddError(TypeSymbol itemType, TypeSymbol receiverType, Compilation compilation)
-    {
-        // Lowerer doesn't have direct access to a diagnostics bag here.
-        // Represent as an error expression so later phases can surface a meaningful diagnostic.
-        return new BoundErrorExpression(
-            type: compilation.ErrorTypeSymbol,
-            reason: BoundExpressionReason.TypeMismatch);
-    }
+    TypeSymbol ObjectCreationLoweringServices.UnitType => GetCompilation().UnitTypeSymbol;
 
     private static TypeSymbol GetMemberType(Symbol member, Compilation compilation)
     {

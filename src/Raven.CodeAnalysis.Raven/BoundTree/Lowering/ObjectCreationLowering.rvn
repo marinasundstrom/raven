@@ -1,0 +1,169 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface ObjectCreationLoweringServices {
+    func Temporary(name: string, type: TypeSymbol, mutable: bool) -> LocalSymbol
+
+    func ConvertValue(value: BoundExpression, type: TypeSymbol) -> BoundExpression
+
+    val UnitType: TypeSymbol { get; }
+}
+
+internal readonly struct ObjectCreationLowering(
+    visitor: BoundTreeRewriter, services: ObjectCreationLoweringServices, operators: BinaryOperatorServices) {
+    internal func Lower(node: BoundObjectCreationExpression) -> BoundExpression {
+        let statements: List<BoundStatement> = Prepare(node, null, out let instance) else {
+            return instance
+        }
+        if let initializer: BoundObjectInitializer = node.Initializer {
+            let local = Store("init", instance, true, statements)
+            AppendEntries(local, initializer, statements)
+            statements.Add(BoundExpressionStatement(local))
+        } else {
+            statements.Add(BoundExpressionStatement(instance))
+        }
+        return BoundBlockExpression(statements, services.UnitType)
+    }
+
+    internal func TryAppendLocal(declaration: BoundLocalDeclarationStatement, statements: List<BoundStatement>) -> bool {
+        if declaration.IsUsing {
+            return false
+        }
+
+        let items = declaration.Declarators.ToImmutableArray()
+        if items.Length != 1 {
+            return false
+        }
+        let node: BoundObjectCreationExpression = items[0].Initializer else {
+            return false
+        }
+        let initializer: BoundObjectInitializer = node.Initializer else {
+            return false
+        }
+        let local = items[0].Local
+        if !SymbolEqualityComparer.Default.Equals(local.Type, node.Type) {
+            return false
+        }
+
+        Prepare(node, statements, out let instance)
+        statements.Add(BoundLocalDeclarationStatement([BoundVariableDeclarator(local, instance)]))
+        AppendEntries(BoundLocalAccess(local), initializer, statements)
+        return true
+    }
+
+    private func Prepare(node: BoundObjectCreationExpression, output: List<BoundStatement>?,
+        out instance: BoundObjectCreationExpression) -> List<BoundStatement>? {
+        let constructor = (MethodSymbol)visitor.VisitSymbol(node.Constructor)!
+        var receiver = visitor.VisitExpression(node.Receiver)
+        // VisitList is lazy. Own the rewritten arguments before inspecting or replacing them.
+        let arguments = visitor.VisitList(node.Arguments).ToArray()
+        var statements = output
+        if receiver is BoundBlockExpression || arguments.Any(a => a is BoundBlockExpression) {
+            let stores = output ?? List<BoundStatement>(arguments.Length + 3)
+            if let target: BoundExpression = receiver {
+                receiver = Store("newReceiver", target, false, stores)
+            }
+            for i in 0..arguments.Length {
+                arguments[i] = Store("newArg${i}", arguments[i], false, stores)
+            }
+            statements = stores
+        }
+
+        instance = BoundObjectCreationExpression(constructor, arguments, receiver)
+        if statements is null && node.Initializer is not null {
+            return List<BoundStatement>()
+        }
+        return statements
+    }
+
+    private func Store(name: string, value: BoundExpression, mutable: bool, statements: List<BoundStatement>) -> BoundLocalAccess {
+        let local = services.Temporary(name, value.Type ?? operators.ErrorTypeSymbol, mutable)
+        statements.Add(BoundLocalDeclarationStatement([BoundVariableDeclarator(local, value)]))
+        return BoundLocalAccess(local)
+    }
+
+    private func AppendEntries(receiver: BoundExpression, initializer: BoundObjectInitializer, statements: List<BoundStatement>) {
+        for entry in initializer.Entries {
+            let effect: BoundExpression = match entry {
+                BoundObjectInitializerAssignmentEntry assignment => Assignment(receiver, assignment)
+                BoundObjectInitializerExpressionEntry content => Content(receiver, visitor.VisitExpression(content.Expression)!)
+            }
+            statements.Add(BoundExpressionStatement(effect))
+        }
+    }
+
+    private func Assignment(receiver: BoundExpression, entry: BoundObjectInitializerAssignmentEntry) -> BoundExpression {
+        let value = visitor.VisitExpression(entry.Value)!
+        let kind = entry.OperatorTokenKind
+        return match entry.Member {
+            PropertySymbol property => BoundPropertyAssignmentExpression(receiver, property, receiver,
+                AssignedValue(receiver, property, property.Type, kind, value), services.UnitType)
+            FieldSymbol fieldSymbol => BoundFieldAssignmentExpression(receiver, fieldSymbol,
+                AssignedValue(receiver, fieldSymbol, fieldSymbol.Type, kind, value), services.UnitType)
+            EventSymbol evt => {
+                let accessor = if kind == SyntaxKind.PlusEqualsToken { evt.AddMethod } else { evt.RemoveMethod }
+                if let method: MethodSymbol = accessor {
+                    BoundInvocationExpression(method, [services.ConvertValue(value, evt.Type)], receiver)
+                } else {
+                    value
+                }
+            }
+            _ => value
+        }
+    }
+
+    private func AssignedValue(receiver: BoundExpression, member: Symbol, type: TypeSymbol, kind: SyntaxKind, value: BoundExpression) -> BoundExpression {
+        let right = services.ConvertValue(value, type)
+        let binaryKind: SyntaxKind = GetBinaryOperatorFromAssignment(kind) else {
+            return right
+        }
+        if !BoundBinaryOperator.TryLookup(operators, binaryKind, type, right.Type!, out let op) {
+            return right
+        }
+        let left = BoundMemberAccessExpression(receiver, member)
+        return services.ConvertValue(BoundBinaryExpression(left, op, right), type)
+    }
+
+    private func Content(receiver: BoundExpression, value: BoundExpression) -> BoundExpression {
+        let type = receiver.Type ?? operators.ErrorTypeSymbol
+        if type.TypeKind == TypeKind.Error {
+            return value
+        }
+        if let named: NamedTypeSymbol = type {
+            let itemType = value.Type ?? operators.ErrorTypeSymbol
+            for member in named.GetMembers("Add") {
+                let method: MethodSymbol = member else {
+                    continue
+                }
+                if method.IsStatic || method.Parameters.Length != 1 {
+                    continue
+                }
+                let target = method.Parameters[0].Type
+                if operators.ClassifyConversion(itemType, target, true).Exists {
+                    return BoundInvocationExpression(method, [services.ConvertValue(value, target)], receiver)
+                }
+            }
+        }
+        return BoundErrorExpression(operators.ErrorTypeSymbol, reason: BoundExpressionReason.TypeMismatch)
+    }
+
+    private static func GetBinaryOperatorFromAssignment(kind: SyntaxKind) -> SyntaxKind? => match kind {
+        SyntaxKind.PlusEqualsToken => SyntaxKind.PlusToken
+        SyntaxKind.MinusEqualsToken => SyntaxKind.MinusToken
+        SyntaxKind.StarEqualsToken => SyntaxKind.StarToken
+        SyntaxKind.SlashEqualsToken => SyntaxKind.SlashToken
+        SyntaxKind.PercentEqualsToken => SyntaxKind.PercentToken
+        SyntaxKind.LessThanLessThanEqualsToken => SyntaxKind.LessThanLessThanToken
+        SyntaxKind.GreaterThanGreaterThanEqualsToken => SyntaxKind.GreaterThanGreaterThanToken
+        SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken => SyntaxKind.GreaterThanGreaterThanGreaterThanToken
+        SyntaxKind.AmpersandEqualsToken => SyntaxKind.AmpersandToken
+        SyntaxKind.BarEqualsToken => SyntaxKind.BarToken
+        SyntaxKind.CaretEqualsToken => SyntaxKind.CaretToken
+        SyntaxKind.QuestionQuestionEqualsToken => SyntaxKind.QuestionQuestionToken
+        _ => null
+    }
+}

@@ -1,5 +1,19 @@
 # Runtime Contracts
 
+## Object creation and initializer order (2026-12-12)
+
+Shared lowering evaluates the receiver and arguments before construction.
+When an input requires a block, the compiler stores the inputs in evaluation
+order and still applies the outer initializer. Entries use a single instance.
+A matching single local can hold it directly. Grouped declarations, disposal
+scopes and declarations with a different static type retain their ordinary
+declaration path.
+
+The host supplies temporary storage, conversions and unit through
+`ObjectCreationLoweringServices`. Compound assignments and content entries use
+the existing operator and conversion contracts. This change requires no new
+metadata or target-specific representation.
+
 ## Invocation lowering (2026-12-12)
 
 Both compiler sources use the same call normalization rules. An omitted call
