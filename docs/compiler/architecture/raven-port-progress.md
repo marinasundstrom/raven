@@ -16,6 +16,16 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Formatting boundaries in expanded documents (2026-12-12)
+
+The existing macro expansion failure and two new shared LF and CRLF cases
+reproduced before the fix. Both implementations now preserve a formatting
+scope's trailing line break without reindenting the following statement.
+
+The .NET 11 bootstrap passed all 4,765 parity tests and 136 adjacent tests.
+The isolated Raven normalizer passed all 18 boundary cases and ILVerify.
+The macro document integration test runs through the C# semantic model.
+
 ## Full Raven library integration at `e8469fe4e` (2026-12-12)
 
 The isolated .NET 11 build completed in 1h44m28s with 3,219 warnings and

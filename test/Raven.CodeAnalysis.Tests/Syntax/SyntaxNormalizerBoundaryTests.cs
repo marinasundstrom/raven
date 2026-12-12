@@ -6,6 +6,21 @@ namespace Raven.CodeAnalysis.Tests.Syntax;
 public sealed class SyntaxNormalizerBoundaryTests
 {
     [Theory]
+    [InlineData("\n")]
+    [InlineData("\r\n")]
+    public void FormattingOneStatementPreservesTheFollowingLine(string newline)
+    {
+        var source = $"func Main() {{\n    let answer=6{newline}      WriteLine(answer)\n}}";
+        var root = SyntaxTree.ParseText(source).GetRoot();
+        var statement = root.DescendantNodes().OfType<LocalDeclarationStatementSyntax>().Single();
+        var annotated = root.ReplaceNode(statement, statement.WithAdditionalAnnotations(Formatter.Annotation));
+
+        var formatted = new SyntaxNormalizer().Format(annotated, useFormatterAnnotation: true);
+
+        Assert.Equal(source.Replace("answer=6", "answer = 6"), formatted.ToFullString());
+    }
+
+    [Theory]
     [InlineData("if value is { Item: { } captured } && Check(captured) { Work() }")]
     [InlineData("let text = \"value: ${value}\"\nPrint(text)")]
     [InlineData("Call(out _)")]

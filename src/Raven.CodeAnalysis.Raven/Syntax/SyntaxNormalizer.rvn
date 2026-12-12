@@ -35,12 +35,12 @@ public partial class SyntaxNormalizer : SyntaxRewriter {
         _useFormatterAnnotation = useFormatterAnnotation
         _hasFormatterAnnotation = useFormatterAnnotation && HasFormatterAnnotation(syntax)
 
-        var tokens = syntax.DescendantTokens().ToArray()
+        let tokens = syntax.DescendantTokens().ToArray()
         if (tokens.Length == 0) {
             return syntax
         }
 
-        var replacements = Dictionary<SyntaxToken, SyntaxToken>(tokens.Length)
+        let replacements = Dictionary<SyntaxToken, SyntaxToken>(tokens.Length)
         for token in tokens {
             replacements[token] = NormalizeToken(token)
         }
@@ -86,14 +86,20 @@ public partial class SyntaxNormalizer : SyntaxRewriter {
             return token
         }
 
-        var originalToken = token
+        let originalToken = token
         var effectiveIndent = _indentLevel
         if (token.Kind == SyntaxKind.CloseBraceToken && !IsPatternBrace(token) && effectiveIndent > 0) {
             effectiveIndent--
         }
 
-        var leading = CreateLeadingTrivia(token, effectiveIndent)
-        var trailing = SyntaxFactory.TriviaList()
+        let leading = CreateLeadingTrivia(token, effectiveIndent)
+        // An unformatted successor won't consume pending line breaks.
+        let trailing = if _hasFormatterAnnotation && ContainsLineBreakTrivia(token.TrailingTrivia)
+            && TokenOrAncestorsHaveFormatterAnnotation(token, requireLastToken: true) {
+            token.TrailingTrivia
+        } else {
+            SyntaxFactory.TriviaList()
+        }
 
         token = token.WithLeadingTrivia(leading).WithTrailingTrivia(trailing)
 
@@ -222,7 +228,7 @@ public partial class SyntaxNormalizer : SyntaxRewriter {
                ContainsElasticTrivia(token.TrailingTrivia)
     }
 
-    private static func TokenOrAncestorsHaveFormatterAnnotation(token: SyntaxToken) -> bool {
+    private static func TokenOrAncestorsHaveFormatterAnnotation(token: SyntaxToken, requireLastToken: bool = false) -> bool {
         if (token.GetAnnotation(Formatter.Annotation.Kind) is not null) {
             return true
         }
@@ -230,7 +236,8 @@ public partial class SyntaxNormalizer : SyntaxRewriter {
         var ancestor = token.Parent
         while ancestor is SyntaxNode current {
             ancestor = current.Parent
-            if (current.GetAnnotation(Formatter.Annotation.Kind) is not null) {
+            if current.GetAnnotation(Formatter.Annotation.Kind) is not null
+                && (!requireLastToken || AreSameToken(current.GetLastToken(includeZeroWidth: false), token)) {
                 return true
             }
         }

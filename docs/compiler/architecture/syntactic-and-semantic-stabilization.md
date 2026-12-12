@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Formatting across an annotated statement boundary (2026-12-12)
+
+Expanding a freestanding macro in a local initializer could join the next
+statement to the initializer. The formatter removed a trailing newline and
+expected the next token to supply it as leading trivia. That token belonged
+to an untouched statement, so it never consumed the pending newline.
+
+Both normalizers keep the original trailing trivia when the last visible
+token of a formatting scope carries a line break. Full-tree normalization
+still computes its own whitespace. The shared regression checks LF and CRLF
+with deliberately different indentation on the untouched line. This change
+is independent of the runtime target and has no metadata encoding impact.
+
 ## Static factory lookup (2026-12-12)
 
 In the Raven port of Compilation.CreateScriptCompilation, the unqualified

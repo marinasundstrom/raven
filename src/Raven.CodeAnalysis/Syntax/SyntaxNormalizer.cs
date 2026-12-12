@@ -101,7 +101,11 @@ public sealed class SyntaxNormalizer : SyntaxRewriter
         }
 
         var leading = CreateLeadingTrivia(token, effectiveIndent);
-        var trailing = SyntaxFactory.TriviaList();
+        // An unformatted successor won't consume pending line breaks.
+        var trailing = _hasFormatterAnnotation && ContainsLineBreakTrivia(token.TrailingTrivia)
+            && TokenOrAncestorsHaveFormatterAnnotation(token, requireLastToken: true)
+            ? token.TrailingTrivia
+            : SyntaxFactory.TriviaList();
 
         token = token.WithLeadingTrivia(leading).WithTrailingTrivia(trailing);
 
@@ -247,7 +251,7 @@ public sealed class SyntaxNormalizer : SyntaxRewriter
                ContainsElasticTrivia(token.TrailingTrivia);
     }
 
-    private static bool TokenOrAncestorsHaveFormatterAnnotation(SyntaxToken token)
+    private static bool TokenOrAncestorsHaveFormatterAnnotation(SyntaxToken token, bool requireLastToken = false)
     {
         if (token.GetAnnotation(Formatter.Annotation.Kind) is not null)
         {
@@ -256,7 +260,8 @@ public sealed class SyntaxNormalizer : SyntaxRewriter
 
         for (var current = token.Parent; current is not null; current = current.Parent)
         {
-            if (current.GetAnnotation(Formatter.Annotation.Kind) is not null)
+            if (current.GetAnnotation(Formatter.Annotation.Kind) is not null
+                && (!requireLastToken || AreSameToken(current.GetLastToken(includeZeroWidth: false), token)))
             {
                 return true;
             }
