@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Collection defaults in Raven target contracts (2026-12-13)
+
+Without an expected type, .NET exposes mutable List and Dictionary.
+The neoCLR profile exposes read-only List and Map interfaces backed by
+ArrayList and HashMap. The backing objects can still be mutated through
+other references. No syntax or default target changed.
+
+The C# suite and isolated Raven contract assembly passed the same 40
+runtime target tests on .NET 11. The Raven assembly passed IL verification.
+These tests check target policy without executing a native neoCLR runtime.
+
 ## Tuple-valued member signatures (2026-12-13)
 
 The preliminary member pass now uses the target-aware tuple factory.

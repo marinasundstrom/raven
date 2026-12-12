@@ -6,7 +6,13 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Metadata.*
 
 internal abstract partial class CliRuntimeContract {
-// Language availability is separate from runtime representation. Defaults
+    internal virtual val DefaultItemCollectionTypes: (Exposed: string, Implementation: string) =>
+        ("System.Collections.Generic.List`1", "System.Collections.Generic.List`1")
+
+    internal virtual val DefaultKeyedCollectionTypes: (Exposed: string, Implementation: string) =>
+        ("System.Collections.Generic.Dictionary`2", "System.Collections.Generic.Dictionary`2")
+
+    // Language availability is separate from runtime representation. Defaults
     // preserve .NET; concrete targets opt into exclusive language capabilities.
 
     internal  virtual func SupportsCovariantMethodReturns(compilation: RuntimeContractServices) -> bool => compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.RuntimeFeature")?.GetMembers("CovariantReturnsOfClasses").Any() == true && compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.PreserveBaseOverridesAttribute")?.Constructors.Any(func(method) => !method.IsStatic && method.Parameters.IsEmpty) == true

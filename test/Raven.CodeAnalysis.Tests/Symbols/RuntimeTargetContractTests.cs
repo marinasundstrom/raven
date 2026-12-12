@@ -13,6 +13,8 @@ public sealed class RuntimeTargetContractTests
     public void DotNetDefaultsKeepClrRepresentationsAndCapabilities()
     {
         var contract = new DotNetRuntimeContract(CompilationOptions.DotNet);
+        Assert.Equal(("System.Collections.Generic.List`1", "System.Collections.Generic.List`1"), contract.DefaultItemCollectionTypes);
+        Assert.Equal(("System.Collections.Generic.Dictionary`2", "System.Collections.Generic.Dictionary`2"), contract.DefaultKeyedCollectionTypes);
         Assert.Null(contract.GetConfigurationError());
         Assert.Equal("System.ValueTuple", contract.TupleTypeName);
         Assert.Equal("System.IEquatable`1", contract.RecordEquatableTypeName);
@@ -34,6 +36,8 @@ public sealed class RuntimeTargetContractTests
     public void NeoClrProfileKeepsExplicitStructuralPolicyAndSelfSelection()
     {
         var contract = new NeoClrCliRuntimeContract(CompilationOptions.NeoCLR);
+        Assert.Equal(("System.Collections.List`1", "System.Collections.ArrayList`1"), contract.DefaultItemCollectionTypes);
+        Assert.Equal(("System.Collections.Map`2", "System.Collections.HashMap`2"), contract.DefaultKeyedCollectionTypes);
         Assert.Null(contract.GetConfigurationError());
         Assert.Equal("System.Tuple", contract.TupleTypeName);
         Assert.Equal("System.EquatableTo`1", contract.RecordEquatableTypeName);
