@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Consistent construction of unit cases (2026-12-12)
+
+A selected single-unit constructor with no explicit arguments bypassed
+unit insertion in lowering. CLI fallback emission could synthesize a unit
+for any single-parameter constructor. The shared constructor path checks
+the actual parameter type and handles selected and inferred constructors
+uniformly. Empty-case lookup skips static constructors and prefers an
+instance constructor with no parameters. Shared tests cover both paths,
+explicit case targets, payload replacement and generic case projection.
+
 ## Stable match input across failed guards (2026-12-12)
 
 The previous lowerer reused any local as the input for every arm. A guard

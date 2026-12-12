@@ -691,74 +691,16 @@ internal partial class ExpressionGenerator : Generator
             return false;
         }
 
-        var parameterlessCtor = namedType.Constructors.FirstOrDefault(static ctor => ctor.Parameters.Length == 0);
-        if (parameterlessCtor is not null)
-        {
-            EmitObjectCreationExpression(new BoundObjectCreationExpression(parameterlessCtor, ImmutableArray<BoundExpression>.Empty));
-            return true;
-        }
-
-        // Support unit-payload elision: `.Ok` should construct `Ok(())`.
-        var unitPayloadCtor = namedType.Constructors.FirstOrDefault(ctor =>
-            ctor.Parameters.Length == 1 &&
-            ctor.Parameters[0].Type.SpecialType == SpecialType.System_Unit);
-        if (unitPayloadCtor is null)
+        if (UnionLowering.TryCreateEmpty(namedType) is not { } creation)
             return false;
 
-        var unitType = Compilation.GetSpecialType(SpecialType.System_Unit);
-        EmitObjectCreationExpression(
-            new BoundObjectCreationExpression(
-                unitPayloadCtor,
-                ImmutableArray.Create<BoundExpression>(new BoundUnitExpression(unitType))));
+        EmitObjectCreationExpression(creation);
         return true;
     }
 
-    /// <summary>
-    /// Fallback emitter for <see cref="BoundUnionCaseExpression"/> nodes that were not lowered.
-    /// Constructs the case instance and then emits the DU tag+payload assignment inline.
-    /// </summary>
+    // Fallback for trees that reach emission before case lowering.
     private void EmitUnionCaseExpression(BoundUnionCaseExpression node)
-    {
-        // Resolve the constructor.
-        var ctor = node.CaseConstructor
-            ?? node.CaseType.Constructors.FirstOrDefault(static c => c.Parameters.Length == 0)
-            ?? node.CaseType.Constructors.FirstOrDefault(static c =>
-                c.Parameters.Length == 1 &&
-                c.Parameters[0].Type.SpecialType == SpecialType.System_Unit);
-
-        if (ctor is null)
-            throw new InvalidOperationException(
-                $"EmitUnionCaseExpression: no constructor found on '{node.CaseType.Name}'.");
-
-        var args = node.Arguments;
-        if (ctor.Parameters.Length == 1 && args.IsDefaultOrEmpty)
-        {
-            var unitType = ctor.Parameters[0].Type;
-            args = ImmutableArray.Create<BoundExpression>(new BoundUnitExpression(unitType));
-        }
-
-        var caseCreation = new BoundObjectCreationExpression(ctor, args);
-
-        // A case can be named explicitly as the target type in Raven source. In that
-        // form the bound expression represents the case value itself and must not be
-        // wrapped in its carrier union.
-        if (node.UnionType.TryGetUnionCase() is not null)
-        {
-            EmitObjectCreationExpression(caseCreation);
-            return;
-        }
-
-        if (!node.UnionType.TryGetUnionCarrierConstructor(node.CaseType, out var unionCtor))
-        {
-            throw new InvalidOperationException(
-                $"EmitUnionCaseExpression: no conversion found from '{node.CaseType}' to '{node.UnionType}'.");
-        }
-
-        EmitObjectCreationExpression(
-            new BoundObjectCreationExpression(
-                unionCtor,
-                ImmutableArray.Create<BoundExpression>(caseCreation)));
-    }
+        => EmitObjectCreationExpression(UnionLowering.CreateCase(node, visitor: null));
 
     private void EmitSelfExpression(BoundSelfExpression selfExpression, EmitContext context)
     {

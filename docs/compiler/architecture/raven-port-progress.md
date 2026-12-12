@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Union case construction and conversion lowering (2026-12-12)
+
+UnionLowering handles direct cases, carrier construction and conversions in
+both languages. Arguments are visited once, with a copy only on change.
+The host owns expression tree conversion and classifies argument conversions
+without user-defined operators. Bound carrier constructors bypass projection.
+The Raven implementation explicitly captures nullable constructor outputs
+because conditional flow attributes do not narrow them.
+
+All 5,187 C# parity cases passed on .NET 11. The union suite passed 191
+ordinary and 73 runtime cases. Another 61 focused cases covered conversion,
+expression trees, union plans and portable target paths. The isolated Raven
+port passed all 14 new shared cases. The combined assembly passed 325 cases
+against a test-only friend copy of the `573ce6dd2` library. Both assemblies
+passed IL verification. The combined run retained nine warnings in
+exhaustiveness analysis. No native neoCLR execution is claimed.
+
 ## Full Raven library integration at `573ce6dd2` (2026-12-12)
 
 The isolated .NET 11 build through lazy extension scope lookup finished

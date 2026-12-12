@@ -1,0 +1,164 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface ConversionLoweringServices {
+    func TryRewriteExpressionTree(node: BoundConversionExpression, lambda: BoundFunctionExpression) -> BoundExpression?
+
+    func ClassifyArgument(source: TypeSymbol, destination: TypeSymbol) -> Conversion
+}
+
+internal static class UnionLowering {
+    internal static func CreateCase(node: BoundUnionCaseExpression, visitor: BoundTreeRewriter?) -> BoundObjectCreationExpression {
+        var arguments = if node.Arguments.IsDefault {
+            ImmutableArray<BoundExpression>.Empty
+        } else {
+            node.Arguments
+        }
+        if let rewriter: BoundTreeRewriter = visitor {
+            var changes: ImmutableArray<BoundExpression>.Builder? = null
+            for i in 0..arguments.Length {
+                let argument = arguments[i]
+                let value = rewriter.VisitExpression(argument) ?? argument
+                if !object.ReferenceEquals(value, argument) {
+                    let builder = changes ?? arguments.ToBuilder()
+                    builder[i] = value
+                    changes = builder
+                }
+            }
+            if let builder: ImmutableArray<BoundExpression>.Builder = changes {
+                arguments = builder.MoveToImmutable()
+            }
+        }
+
+        let constructor: MethodSymbol = node.CaseConstructor ?? FindEmptyConstructor(node.CaseType) else {
+            throw InvalidOperationException("Missing case constructor for '${node.CaseType.Name}'.")
+        }
+        let creation = if arguments.IsEmpty {
+            CreateEmpty(constructor)
+        } else {
+            BoundObjectCreationExpression(constructor, arguments)
+        }
+
+        // A concrete case can itself be the expected type.
+        if node.UnionType.TryGetUnionCase() is not null {
+            return creation
+        }
+
+        if node.UnionType.TryGetUnionCarrierConstructor(node.CaseType, out let carrier) && carrier is MethodSymbol resolved {
+            return BoundObjectCreationExpression(resolved, [creation])
+        }
+
+        throw InvalidOperationException("No constructor on '${node.UnionType.Name}' accepts '${node.CaseType.Name}'.")
+    }
+
+    private static func FindEmptyConstructor(type: NamedTypeSymbol) -> MethodSymbol? {
+        var unitConstructor: MethodSymbol? = null
+        for candidate in type.Constructors {
+            if candidate.IsStatic {
+                continue
+            }
+
+            let parameters = candidate.Parameters
+            if parameters.Length == 0 {
+                return candidate
+            }
+            if parameters.Length == 1 && parameters[0].Type.SpecialType == SpecialType.System_Unit {
+                unitConstructor ??= candidate
+            }
+        }
+        return unitConstructor
+    }
+
+    internal static func TryCreateEmpty(type: NamedTypeSymbol) -> BoundObjectCreationExpression? {
+        return if let constructor: MethodSymbol = FindEmptyConstructor(type) {
+            CreateEmpty(constructor)
+        } else {
+            null
+        }
+    }
+
+    private static func CreateEmpty(constructor: MethodSymbol) -> BoundObjectCreationExpression {
+        let parameters = constructor.Parameters
+        if parameters.Length == 1 && parameters[0].Type.SpecialType == SpecialType.System_Unit {
+            return BoundObjectCreationExpression(constructor, [BoundUnitExpression(parameters[0].Type)])
+        }
+
+        return BoundObjectCreationExpression(constructor, ImmutableArray<BoundExpression>.Empty)
+    }
+
+    internal static func RewriteConversion(node: BoundConversionExpression, visitor: BoundTreeRewriter,
+        services: ConversionLoweringServices) -> BoundExpression {
+        let lambda: BoundFunctionExpression? = node.Expression match {
+            BoundFunctionExpression direct => direct
+            BoundConversionExpression { Expression: BoundFunctionExpression nested, IsExplicit: false } => nested
+            _ => null
+        }
+        if let function: BoundFunctionExpression = lambda {
+            if let tree: BoundExpression = services.TryRewriteExpressionTree(node, function) {
+                return tree
+            }
+        }
+
+        var value = visitor.VisitExpression(node.Expression) ?? node.Expression
+        if node.Conversion.IsUnion && node.Type is NamedTypeSymbol target &&
+            ResolveCarrier(node.Conversion.ConstructorSymbol, target, value.Type) is MethodSymbol constructor {
+            if value is BoundTypeExpression { Type: NamedTypeSymbol caseType } && TryCreateEmpty(caseType) is BoundObjectCreationExpression creation {
+                value = creation
+            }
+
+            let parameter = constructor.Parameters[0].Type
+            if value.Type is { } source && !SymbolEqualityComparer.Default.Equals(source, parameter) &&
+                services.ClassifyArgument(source, parameter) is { Exists: true, IsImplicit: true } conversion {
+                value = BoundConversionExpression(value, parameter, conversion)
+            }
+
+            return BoundObjectCreationExpression(constructor, [value])
+        }
+
+        return if object.ReferenceEquals(value, node.Expression) {
+            node
+        } else {
+            let destination = node.Type ?? throw InvalidOperationException("A conversion requires a target type.")
+            BoundConversionExpression(value, destination, node.Conversion, node.IsNullableSuppression, node.IsChecked)
+        }
+    }
+
+    private static func ResolveCarrier(selected: MethodSymbol?, target: NamedTypeSymbol, source: TypeSymbol?) -> MethodSymbol? {
+        if selected is not null {
+            return selected
+        }
+        let type: NamedTypeSymbol = source else {
+            return null
+        }
+
+        let definition: UnionCaseTypeSymbol = type.TryGetUnionCase() else {
+            return if target.TryGetUnionCarrierConstructor(type, out let member) then member else null
+        }
+
+        let unionType = if target.IsGenericType && target.TypeArguments.Any(static func(argument) => argument is TypeParameterSymbol) {
+            definition.Union
+        } else {
+            target
+        }
+
+        // Project the ordinal onto the target to keep synthesized case locals concrete.
+        var variant = definition
+        if let projected: UnionSymbol = unionType {
+            for candidate in projected.DeclaredCaseTypes {
+                if candidate.Ordinal == definition.Ordinal {
+                    variant = candidate
+                    break
+                }
+            }
+        }
+
+        if !unionType.TryGetUnionCarrierConstructor(variant, out let carrier) {
+            throw InvalidOperationException("No constructor on '${unionType.Name}' accepts '${variant.Name}'.")
+        }
+        return carrier
+    }
+}

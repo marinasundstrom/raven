@@ -498,6 +498,15 @@ use BoundNodeFacts and keep their original destinations. Lowerer supplies
 types, symbols, conversions and fallback construction through
 MatchLoweringServices.
 
+UnionLowering builds the concrete case before constructing its carrier.
+An explicitly requested case stays unwrapped. Empty cases prefer a
+parameterless instance constructor, then a single unit parameter. The
+CLI fallback uses the same creation path without revisiting arguments.
+Conversions reuse a selected carrier constructor. When lookup is needed,
+a generic case is projected onto the target union by ordinal. The host
+handles expression trees and classifies implicit argument conversions
+with user-defined conversions disabled.
+
 ExtensionBinder dispatches live searches and cache probes through
 GetExtensionSource. Binders that introduce no extension scope forward both
 requests to their parent. ImportBinder and NamespaceBinder each own a lazy
