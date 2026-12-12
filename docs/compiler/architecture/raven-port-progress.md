@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Ordered extension candidate collection (2026-12-12)
+
+The C# and Raven implementations use a local ExtensionCandidateBuilder for streamed lookup. Ten binder paths now share first-match deduplication for instance and static methods and properties, including method lookup by name. Scope imports precede direct types and inherited results. The C# binder supplies the per-scope search and receiver checks. Import calls pass their state explicitly so the lookup callback needs no per-search closure. Keep this builder local to one search because copies can share mutable storage.
+
+All 5,012 C# parity tests and 44 isolated Raven tests passed on .NET 11, including four new shared tests for order, snapshots, identity work and disposal on failure. ILVerify accepted the Raven assembly. All 91 focused tests passed, including a source-level import and inheritance regression. All 146 extension suite tests passed. The integration build at `94c018234` predates this slice. Native neoCLR execution remains untested here.
+
 ## Binder extension caches (2026-12-12)
 
 The C# import and namespace binders use BinderExtensionCache for both instance and static methods and properties. Its Raven counterpart shares the readonly record key and lazy publication rules. The name-only method cache and live scope traversal remain in the C# binders. The next opportunity is to share the ordered collection of local and inherited candidates and avoid repeating shallow identity work.

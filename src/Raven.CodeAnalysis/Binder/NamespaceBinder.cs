@@ -202,107 +202,41 @@ class NamespaceBinder : Binder
 
     private ImmutableArray<MethodSymbol> LookupExtensionMethodsCore(string? name, TypeSymbol receiverType, bool includePartialMatches)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var builder = ImmutableArray.CreateBuilder<MethodSymbol>();
-
-        foreach (var method in GetExtensionMethodsFromScope(_namespaceSymbol, name, receiverType, includePartialMatches))
-        {
-            if (seen.Add(GetExtensionMethodDedupKey(method)))
-                builder.Add(method);
-        }
-
-        foreach (var method in base.LookupExtensionMethods(name, receiverType, includePartialMatches))
-        {
-            if (seen.Add(GetExtensionMethodDedupKey(method)))
-                builder.Add(method);
-        }
-
-        return builder.ToImmutable();
+        var candidates = new ExtensionCandidateBuilder<MethodSymbol>();
+        candidates.AddRange(GetExtensionMethodsFromScope(_namespaceSymbol, name, receiverType, includePartialMatches));
+        candidates.AddRange(base.LookupExtensionMethods(name, receiverType, includePartialMatches));
+        return candidates.ToImmutable();
     }
 
     private ImmutableArray<MethodSymbol> LookupExtensionMethodsByNameCore(string name)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var builder = ImmutableArray.CreateBuilder<MethodSymbol>();
-
-        foreach (var method in GetExtensionMethodsByNameFromScope(_namespaceSymbol, name))
-        {
-            if (seen.Add(GetExtensionMethodDedupKey(method)))
-                builder.Add(method);
-        }
-
-        foreach (var method in base.LookupExtensionMethodsByName(name))
-        {
-            if (seen.Add(GetExtensionMethodDedupKey(method)))
-                builder.Add(method);
-        }
-
-        return builder.ToImmutable();
+        var candidates = new ExtensionCandidateBuilder<MethodSymbol>();
+        candidates.AddRange(GetExtensionMethodsByNameFromScope(_namespaceSymbol, name));
+        candidates.AddRange(base.LookupExtensionMethodsByName(name));
+        return candidates.ToImmutable();
     }
 
     private ImmutableArray<PropertySymbol> LookupExtensionPropertiesCore(string? name, TypeSymbol receiverType, bool includePartialMatches)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var builder = ImmutableArray.CreateBuilder<PropertySymbol>();
-
-        foreach (var property in GetExtensionPropertiesFromScope(_namespaceSymbol, name, receiverType, includePartialMatches))
-        {
-            if (seen.Add(GetExtensionPropertyDedupKey(property)))
-                builder.Add(property);
-        }
-
-        foreach (var property in base.LookupExtensionProperties(name, receiverType, includePartialMatches))
-        {
-            if (seen.Add(GetExtensionPropertyDedupKey(property)))
-                builder.Add(property);
-        }
-
-        return builder.ToImmutable();
+        var candidates = new ExtensionCandidateBuilder<PropertySymbol>();
+        candidates.AddRange(GetExtensionPropertiesFromScope(_namespaceSymbol, name, receiverType, includePartialMatches));
+        candidates.AddRange(base.LookupExtensionProperties(name, receiverType, includePartialMatches));
+        return candidates.ToImmutable();
     }
 
     private ImmutableArray<MethodSymbol> LookupExtensionStaticMethodsCore(string? name, TypeSymbol receiverType, bool includePartialMatches)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var builder = ImmutableArray.CreateBuilder<MethodSymbol>();
-
-        foreach (var method in GetExtensionStaticMethodsFromScope(_namespaceSymbol, name, receiverType, includePartialMatches))
-        {
-            if (seen.Add(GetExtensionMethodDedupKey(method)))
-                builder.Add(method);
-        }
-
-        foreach (var method in base.LookupExtensionStaticMethods(name, receiverType, includePartialMatches))
-        {
-            if (seen.Add(GetExtensionMethodDedupKey(method)))
-                builder.Add(method);
-        }
-
-        return builder.ToImmutable();
+        var candidates = new ExtensionCandidateBuilder<MethodSymbol>();
+        candidates.AddRange(GetExtensionStaticMethodsFromScope(_namespaceSymbol, name, receiverType, includePartialMatches));
+        candidates.AddRange(base.LookupExtensionStaticMethods(name, receiverType, includePartialMatches));
+        return candidates.ToImmutable();
     }
 
     private ImmutableArray<PropertySymbol> LookupExtensionStaticPropertiesCore(string? name, TypeSymbol receiverType, bool includePartialMatches)
     {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var builder = ImmutableArray.CreateBuilder<PropertySymbol>();
-
-        foreach (var property in GetExtensionStaticPropertiesFromScope(_namespaceSymbol, name, receiverType, includePartialMatches))
-        {
-            if (seen.Add(GetExtensionPropertyDedupKey(property)))
-                builder.Add(property);
-        }
-
-        foreach (var property in base.LookupExtensionStaticProperties(name, receiverType, includePartialMatches))
-        {
-            if (seen.Add(GetExtensionPropertyDedupKey(property)))
-                builder.Add(property);
-        }
-
-        return builder.ToImmutable();
+        var candidates = new ExtensionCandidateBuilder<PropertySymbol>();
+        candidates.AddRange(GetExtensionStaticPropertiesFromScope(_namespaceSymbol, name, receiverType, includePartialMatches));
+        candidates.AddRange(base.LookupExtensionStaticProperties(name, receiverType, includePartialMatches));
+        return candidates.ToImmutable();
     }
-
-    private static string GetExtensionMethodDedupKey(MethodSymbol method)
-        => method.GetShallowLookupIdentityKey();
-
-    private static string GetExtensionPropertyDedupKey(PropertySymbol property)
-        => property.GetShallowLookupIdentityKey();
 }

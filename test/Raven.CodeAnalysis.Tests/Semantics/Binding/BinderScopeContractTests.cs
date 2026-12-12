@@ -7,6 +7,43 @@ namespace Raven.CodeAnalysis.Semantics.Binding;
 [Trait("Target", "Shared")]
 public sealed class BinderScopeContractTests
 {
+    [Fact]
+    public void ImportLookupOrdersScopeThenTypeThenParentAndDropsRepeatedMembers()
+    {
+        var tree = SyntaxTree.ParseText("""
+            namespace Inner
+
+            class Widget {}
+
+            extension OuterExtensions for Widget {
+                func ReadOuter() -> int => 1
+            }
+
+            extension TypeExtensions for Widget {
+                func ReadType() -> int => 2
+            }
+
+            extension LocalExtensions for Widget {
+                func ReadLocal() -> int => 3
+            }
+            """);
+        var compilation = Compilation.Create("OrderedExtensions", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        _ = compilation.GetDiagnostics();
+        var receiver = compilation.GetTypeByMetadataName("Inner.Widget")!;
+        var root = new RootBinder(compilation);
+        var scope = new NamespaceBinder(root, receiver.ContainingNamespace!);
+        var local = Assert.Single(scope.LookupExtensionMethods("ReadLocal", receiver)).ContainingType!;
+        var direct = Assert.Single(scope.LookupExtensionMethods("ReadType", receiver)).ContainingType!;
+        var binder = new ImportBinder(scope, [local], [direct, local], new Dictionary<string, IReadOnlyList<AliasSymbol>>());
+
+        string[] expected = ["ReadLocal", "ReadType", "ReadOuter"];
+        Assert.Equal(expected, binder.LookupExtensionMethods("Read", receiver, true).Select(method => method.Name));
+        Assert.True(binder.TryGetCachedExtensionMethods("Read", receiver, true, out var cached));
+        Assert.Equal(expected, cached.Select(method => method.Name));
+        Assert.Single(binder.LookupExtensionMethodsByName("ReadLocal"));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

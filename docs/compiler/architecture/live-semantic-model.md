@@ -436,6 +436,14 @@ kind misses. Its result retains hits for the other kinds and ignores outputs
 from failed queries. It never falls back to live lookup. Each kind keeps the
 first symbol for each shallow lookup identity in discovery order.
 
+A namespace contributes its own candidates before its parent. An import
+binder visits namespace-or-type scopes in order, then direct type imports,
+then inherited candidates. The same ordering applies to name-only searches.
+Each lookup owns a local `ExtensionCandidateBuilder`. It waits for a second
+candidate before computing identities and for a second distinct candidate
+before allocating an array builder. Taking an immutable snapshot preserves
+the earlier result if more scopes contribute candidates later.
+
 Import and namespace binders keep independent caches for instance and static
 methods and properties. A live query publishes one lazy computation per
 name, receiver lookup identity and matching mode. The key stores the identity

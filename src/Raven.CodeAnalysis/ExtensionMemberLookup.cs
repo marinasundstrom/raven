@@ -191,23 +191,8 @@ internal static class ExtensionMemberLookup
         if (symbols is ImmutableArray<TSymbol> cached)
             return DistinctCached(cached);
 
-        using var iterator = symbols.GetEnumerator();
-        if (!iterator.MoveNext())
-            return ImmutableArray<TSymbol>.Empty;
-        var first = iterator.Current;
-        if (!iterator.MoveNext())
-            return ImmutableArray.Create(first);
-
-        var seen = new HashSet<string>(StringComparer.Ordinal) { first.GetShallowLookupIdentityKey() };
-        var builder = ImmutableArray.CreateBuilder<TSymbol>();
-        builder.Add(first);
-        do
-        {
-            var symbol = iterator.Current;
-            if (seen.Add(symbol.GetShallowLookupIdentityKey()))
-                builder.Add(symbol);
-        } while (iterator.MoveNext());
-
-        return builder.ToImmutable();
+        var candidates = new ExtensionCandidateBuilder<TSymbol>();
+        candidates.AddRange(symbols);
+        return candidates.ToImmutable();
     }
 }

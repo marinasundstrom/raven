@@ -130,6 +130,97 @@ public sealed class ExtensionLookupContractTests
         Assert.Equal(ExtensionMemberKinds.None, services.Live | services.Cached);
     }
 
+    [Fact]
+    public void OrderedImportsKeepTheFirstCandidateAcrossScopesAndParents()
+    {
+        var scope = Make<NamespaceSymbol>(SymbolKind.Namespace, "Imports");
+        var typeScope = Named("Reference", "Example.Container");
+        var type = Named("Reference", "Example.Type");
+        var local = Method("Read");
+        var other = Method("ReadMore");
+        var direct = Method("read");
+        var inherited = Method("ReadLast");
+        var visits = new List<NamespaceOrTypeSymbol>();
+        var candidates = new ExtensionCandidateBuilder<MethodSymbol>();
+        candidates.AddImports([scope, typeScope], [type], (name: "Read", partial: true), (state, current) =>
+        {
+            Assert.Equal(("Read", true), state);
+            visits.Add(current);
+            if (ReferenceEquals(current, scope))
+                return [local];
+            if (ReferenceEquals(current, typeScope))
+                return [Method("Read"), other];
+            return [direct, Method("ReadMore")];
+        });
+        var beforeParent = candidates.ToImmutable();
+        candidates.AddRange([Method("Read"), inherited]);
+
+        Assert.Collection(visits, item => Assert.Same(scope, item), item => Assert.Same(typeScope, item),
+            item => Assert.Same(type, item));
+        Assert.Collection(beforeParent, item => Assert.Same(local, item), item => Assert.Same(other, item),
+            item => Assert.Same(direct, item));
+        Assert.Collection(candidates.ToImmutable(), item => Assert.Same(local, item), item => Assert.Same(other, item),
+            item => Assert.Same(direct, item), item => Assert.Same(inherited, item));
+    }
+
+    [Fact]
+    public void EmptyAndSingletonCandidateRangesSkipIdentityConstruction()
+    {
+        var candidates = new ExtensionCandidateBuilder<PropertySymbol>();
+        candidates.AddRange([]);
+        Assert.Empty(candidates.ToImmutable());
+        // The proxy rejects identity queries until UnderlyingSymbol is configured.
+        var only = Make<PropertySymbol>(SymbolKind.Property, "Only");
+        candidates.AddRange([only]);
+        candidates.AddRange([]);
+        Assert.Same(only, Assert.Single(candidates.ToImmutable()));
+    }
+
+    [Fact]
+    public void DuplicateRangesReadTheFirstIdentityOnlyOnce()
+    {
+        var first = Property("Count");
+        ((IdentityProxy)(object)first).ReadOnce.Add("get_UnderlyingSymbol");
+        var candidates = new ExtensionCandidateBuilder<PropertySymbol>();
+        candidates.AddRange([first, Property("Count")]);
+        candidates.AddRange([Property("Count")]);
+        Assert.Same(first, Assert.Single(candidates.ToImmutable()));
+        var last = Property("Length");
+        candidates.AddRange([last, Property("Count")]);
+        Assert.Collection(candidates.ToImmutable(), item => Assert.Same(first, item), item => Assert.Same(last, item));
+    }
+
+    [Fact]
+    public void FailedImportEnumerationDisposesTheEnumeratorAndStopsTraversal()
+    {
+        var disposed = false;
+        var calls = 0;
+        IEnumerable<MethodSymbol> Failing()
+        {
+            try
+            {
+                yield return Method("Read");
+                throw new InvalidOperationException("scope failure");
+            }
+            finally
+            {
+                disposed = true;
+            }
+        }
+
+        var scope = Named("Reference", "Example.Container");
+        var candidates = new ExtensionCandidateBuilder<MethodSymbol>();
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            candidates.AddImports([scope], [scope], Failing(), (items, _) =>
+            {
+                calls++;
+                return items;
+            }));
+        Assert.Equal("scope failure", error.Message);
+        Assert.True(disposed);
+        Assert.Equal(1, calls);
+    }
+
     private static MethodSymbol Method(string name)
     {
         var method = Make<MethodSymbol>(SymbolKind.Method, name);
