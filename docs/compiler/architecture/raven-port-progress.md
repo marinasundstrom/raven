@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## File scope and function body classification (2026-12-12)
+
+Both compiler sources now collect executable globals, non-global members,
+top-level Main functions and potential macro carriers in one traversal of file
+and namespace members. This avoids walking type and function bodies for file
+classification. C# reuses the resulting list when there are no macro candidates.
+When there are candidates, the binding phase still resolves them against the
+current registry. No plugin result enters the syntax cache.
+
+The await, yield and value-return queries share a recursive search that stops
+at local functions and function expressions. The tests include await loops,
+yield expressions, explicit unit returns, block and file-scoped namespaces,
+nested functions and a macro statement that needs semantic classification.
+
+All 4,763 .NET 11 bootstrap parity cases and 84 focused tests passed.
+The isolated Raven assembly passes ILVerify and 41 C# tests, including 19 new
+shared contracts. Registry activation and entry-point synthesis still run in
+C#. These syntax decisions are shared across targets. No metadata format or
+runtime contract changed.
+
 ## Declaration table publication and incremental reuse (2026-12-12)
 
 Compilation publishes a single declaration table under a lock with a volatile

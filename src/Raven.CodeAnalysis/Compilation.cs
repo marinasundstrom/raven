@@ -27,8 +27,6 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
     internal SyntaxTree? SyntaxTreeWithFileScopedCode;
     private readonly ConcurrentDictionary<MetadataReference, AssemblySymbol> _metadataReferenceSymbols = new();
     private readonly ConcurrentDictionary<SyntaxTree, SourceDiagnosticSuppressionMap> _sourceDiagnosticSuppressionMaps = new();
-    private readonly ConcurrentDictionary<SyntaxTree, ImmutableArray<GlobalStatementSyntax>> _bindableGlobalStatementsCache = new();
-    private readonly ConcurrentDictionary<SyntaxTree, bool> _hasNonGlobalMembersCache = new();
     private readonly ConcurrentDictionary<string, object> _namespaceSymbolCache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, object> _metadataTypeCache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, object> _metadataReferenceTypeCache = new(StringComparer.Ordinal);
@@ -1209,7 +1207,7 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
             if (!bindableGlobals.Any())
                 continue;
 
-            if (HasTopLevelMainFunction(compilationUnit))
+            if (GetFileScopeInfo(compilationUnit).HasMain)
                 continue;
 
             if (SyntaxTreeWithFileScopedCode is null)
@@ -1241,7 +1239,7 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
 
             var bindableGlobals = GetBindableGlobalStatements(compilationUnit);
             if (bindableGlobals.Any() ||
-                HasTopLevelMainFunction(compilationUnit) ||
+                GetFileScopeInfo(compilationUnit).HasMain ||
                 HasNonGlobalMembers(compilationUnit))
                 continue;
 
@@ -1249,13 +1247,6 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
             GetOrCreateTopLevelProgram(compilationUnit, SourceGlobalNamespace, bindableGlobals);
             break;
         }
-
-        static bool HasTopLevelMainFunction(CompilationUnitSyntax compilationUnit)
-            => compilationUnit.DescendantNodes()
-                .OfType<GlobalStatementSyntax>()
-                .Any(static global =>
-                    IsTopLevelFunctionMember(global) &&
-                    global.Statement is FunctionStatementSyntax { Identifier.ValueText: "Main" });
     }
 
     internal (SynthesizedProgramClassSymbol Program, SynthesizedMainMethodSymbol Main, SynthesizedMainAsyncMethodSymbol? Async)
@@ -1544,17 +1535,10 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
 
     internal IReadOnlyList<GlobalStatementSyntax> GetBindableGlobalStatements(CompilationUnitSyntax compilationUnit)
     {
-        var syntaxTree = compilationUnit.SyntaxTree;
-        var globals = syntaxTree is null
-            ? CollectBindableGlobalStatementsCore(compilationUnit)
-            : _bindableGlobalStatementsCache.GetOrAdd(
-                syntaxTree,
-                static (_, root) => CollectBindableGlobalStatementsCore(root),
-                compilationUnit);
-
-        return globals
-            .Where(global => !IsDeclarationOnlyMacroCarrier(global))
-            .ToImmutableArray();
+        var scope = GetFileScopeInfo(compilationUnit);
+        return scope.HasMacroCandidates
+            ? scope.Globals.Where(global => !IsDeclarationOnlyMacroCarrier(global)).ToImmutableArray()
+            : scope.Globals;
     }
 
     private bool IsDeclarationOnlyMacroCarrier(GlobalStatementSyntax global)
@@ -1584,14 +1568,6 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
     internal bool HasRunnableFileScopeCode(CompilationUnitSyntax compilationUnit)
         => HasRunnableFileScopeCode(GetBindableGlobalStatements(compilationUnit));
 
-    internal static bool IsBindableGlobalStatement(GlobalStatementSyntax globalStatement)
-        => globalStatement.Parent is CompilationUnitSyntax or FileScopedNamespaceDeclarationSyntax
-            && globalStatement.Statement is not FunctionStatementSyntax;
-
-    internal static bool IsTopLevelFunctionMember(GlobalStatementSyntax globalStatement)
-        => globalStatement.Parent is CompilationUnitSyntax or FileScopedNamespaceDeclarationSyntax or NamespaceDeclarationSyntax
-            && globalStatement.Statement is FunctionStatementSyntax;
-
     internal bool IsFileScopeLocalFunction(GlobalStatementSyntax globalStatement)
         => !IsSubmission &&
            globalStatement.Ancestors().OfType<CompilationUnitSyntax>().FirstOrDefault() is { } compilationUnit &&
@@ -1612,163 +1588,6 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
 
         return !hasTopLevelMainFunction && hasExecutableStatement;
     }
-
-    private static ImmutableArray<GlobalStatementSyntax> CollectBindableGlobalStatementsCore(CompilationUnitSyntax compilationUnit)
-    {
-        var builder = ImmutableArray.CreateBuilder<GlobalStatementSyntax>();
-
-        foreach (var global in compilationUnit.DescendantNodes().OfType<GlobalStatementSyntax>())
-        {
-            if (IsBindableGlobalStatement(global))
-                builder.Add(global);
-        }
-
-        return builder.ToImmutable();
-    }
-
-    internal bool HasNonGlobalMembers(CompilationUnitSyntax compilationUnit)
-    {
-        var syntaxTree = compilationUnit.SyntaxTree;
-        if (syntaxTree is null)
-            return HasNonGlobalMembersCore(compilationUnit);
-
-        return _hasNonGlobalMembersCache.GetOrAdd(
-            syntaxTree,
-            static (_, root) => HasNonGlobalMembersCore(root),
-            compilationUnit);
-    }
-
-    private static bool HasNonGlobalMembersCore(CompilationUnitSyntax compilationUnit)
-    {
-        foreach (var member in compilationUnit.Members)
-        {
-            switch (member)
-            {
-                case GlobalStatementSyntax { Statement: FunctionStatementSyntax }:
-                    return true;
-                case GlobalStatementSyntax:
-                    continue;
-                case FileScopedNamespaceDeclarationSyntax fileScoped when ContainsOnlyGlobalStatements(fileScoped):
-                    continue;
-                default:
-                    return true;
-            }
-        }
-
-        return false;
-
-        static bool ContainsOnlyGlobalStatements(FileScopedNamespaceDeclarationSyntax fileScoped)
-        {
-            foreach (var nested in fileScoped.Members)
-            {
-                if (nested is GlobalStatementSyntax { Statement: FunctionStatementSyntax })
-                    return false;
-
-                if (nested is not GlobalStatementSyntax)
-                    return false;
-            }
-
-            return true;
-        }
-    }
-
-    internal static bool ContainsAwaitExpressionOutsideNestedFunctions(StatementSyntax statement)
-    {
-        return ContainsAwaitExpressionOutsideNestedFunctions((SyntaxNode)statement);
-    }
-
-    internal static bool ContainsAwaitExpressionOutsideNestedFunctions(SyntaxNode node)
-    {
-        return ContainsAwaitExpressionOutsideNestedFunctionsCore(node);
-
-        static bool ContainsAwaitExpressionOutsideNestedFunctionsCore(SyntaxNode current)
-        {
-            if (IsNestedFunctionBoundary(current))
-                return false;
-
-            if (current.Kind == SyntaxKind.AwaitExpression)
-                return true;
-
-            if (current is ForStatementSyntax forStatement &&
-                forStatement.AwaitKeyword.Kind == SyntaxKind.AwaitKeyword)
-            {
-                return true;
-            }
-
-            foreach (var child in current.ChildNodes())
-            {
-                if (IsNestedFunctionBoundary(child))
-                    continue;
-
-                if (ContainsAwaitExpressionOutsideNestedFunctionsCore(child))
-                    return true;
-            }
-
-            return false;
-        }
-    }
-
-    internal static bool ContainsYieldOutsideNestedFunctions(SyntaxNode node)
-    {
-        return ContainsYieldOutsideNestedFunctionsCore(node);
-
-        static bool ContainsYieldOutsideNestedFunctionsCore(SyntaxNode current)
-        {
-            if (IsNestedFunctionBoundary(current))
-                return false;
-
-            if (current is YieldStatementSyntax or YieldExpressionSyntax)
-                return true;
-
-            foreach (var child in current.ChildNodes())
-            {
-                if (IsNestedFunctionBoundary(child))
-                    continue;
-
-                if (ContainsYieldOutsideNestedFunctionsCore(child))
-                    return true;
-            }
-
-            return false;
-        }
-    }
-
-    internal static bool ContainsNonUnitReturnOutsideNestedFunctions(StatementSyntax statement)
-    {
-        return ContainsNonUnitReturnOutsideNestedFunctions((SyntaxNode)statement);
-
-        static bool ContainsNonUnitReturnOutsideNestedFunctions(SyntaxNode node)
-        {
-            if (IsNestedFunctionBoundary(node))
-                return false;
-
-            if (node is ReturnStatementSyntax returnStatement)
-            {
-                if (returnStatement.Expression is null)
-                    return false;
-
-                // Explicit `return ()` keeps synthesized main as unit-returning.
-                if (returnStatement.Expression is UnitExpressionSyntax)
-                    return false;
-
-                return true;
-            }
-
-            foreach (var child in node.ChildNodes())
-            {
-                if (IsNestedFunctionBoundary(child))
-                    continue;
-
-                if (ContainsNonUnitReturnOutsideNestedFunctions(child))
-                    return true;
-            }
-
-            return false;
-        }
-    }
-
-    private static bool IsNestedFunctionBoundary(SyntaxNode node)
-        => node is FunctionStatementSyntax or FunctionExpressionSyntax;
 
     private sealed class TopLevelProgramMembers
     {

@@ -1,0 +1,119 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Compilation {
+    private readonly field _fileScopes: ConcurrentDictionary<SyntaxTree, FileScopeInfo> =
+        ConcurrentDictionary<SyntaxTree, FileScopeInfo>()
+
+    internal class FileScopeInfo(
+        internal val Globals: IReadOnlyList<GlobalStatementSyntax>,
+        internal val HasMain: bool,
+        internal val HasNonGlobalMembers: bool,
+        internal val HasMacroCandidates: bool) {}
+
+    internal func GetFileScopeInfo(root: CompilationUnitSyntax) -> FileScopeInfo {
+        let tree: SyntaxTree = root.SyntaxTree else {
+            return CollectFileScope(root)
+        }
+
+        return _fileScopes.GetOrAdd(tree, static func(_, unit) => CollectFileScope(unit), root)
+    }
+
+    internal func HasNonGlobalMembers(compilationUnit: CompilationUnitSyntax) -> bool
+        => GetFileScopeInfo(compilationUnit).HasNonGlobalMembers
+
+    internal static func IsBindableGlobalStatement(globalStatement: GlobalStatementSyntax) -> bool
+        => globalStatement.Parent is CompilationUnitSyntax or FileScopedNamespaceDeclarationSyntax &&
+            globalStatement.Statement is not FunctionStatementSyntax
+
+    internal static func IsTopLevelFunctionMember(globalStatement: GlobalStatementSyntax) -> bool
+        => globalStatement.Parent is CompilationUnitSyntax or FileScopedNamespaceDeclarationSyntax or NamespaceDeclarationSyntax &&
+            globalStatement.Statement is FunctionStatementSyntax
+
+    private static func CollectFileScope(root: CompilationUnitSyntax) -> FileScopeInfo {
+        let globals = ImmutableArray.CreateBuilder<GlobalStatementSyntax>()
+        var hasMain = false
+        var hasNonGlobalMembers = false
+        var hasMacroCandidates = false
+
+        Visit(root.Members)
+        return FileScopeInfo(globals.ToImmutable(), hasMain, hasNonGlobalMembers, hasMacroCandidates)
+
+        func Visit(members: SyntaxList<MemberDeclarationSyntax>) -> () {
+            for member in members {
+                member match {
+                    GlobalStatementSyntax global when IsBindableGlobalStatement(global) => {
+                        globals.Add(global)
+                        if global.Statement is ExpressionStatementSyntax { Expression: FreestandingMacroExpressionSyntax } {
+                            hasMacroCandidates = true
+                        }
+                    }
+                    GlobalStatementSyntax global when IsTopLevelFunctionMember(global) => {
+                        hasNonGlobalMembers = true
+                        if global.Statement is FunctionStatementSyntax { Identifier.ValueText: "Main" } {
+                            hasMain = true
+                        }
+                    }
+                    BaseNamespaceDeclarationSyntax ns => {
+                        if ns is not FileScopedNamespaceDeclarationSyntax {
+                            hasNonGlobalMembers = true
+                        }
+                        Visit(ns.Members)
+                    }
+                    _ => {
+                        hasNonGlobalMembers = true
+                    }
+                }
+            }
+        }
+    }
+
+    internal static func ContainsAwaitExpressionOutsideNestedFunctions(statement: StatementSyntax) -> bool
+        => ContainsOutsideNestedFunctions(statement, BodyFeature.Await)
+
+    internal static func ContainsAwaitExpressionOutsideNestedFunctions(node: SyntaxNode) -> bool
+        => ContainsOutsideNestedFunctions(node, BodyFeature.Await)
+
+    internal static func ContainsYieldOutsideNestedFunctions(node: SyntaxNode) -> bool
+        => ContainsOutsideNestedFunctions(node, BodyFeature.Yield)
+
+    internal static func ContainsNonUnitReturnOutsideNestedFunctions(statement: StatementSyntax) -> bool
+        => ContainsOutsideNestedFunctions(statement, BodyFeature.ValueReturn)
+
+    private enum BodyFeature {
+        Await,
+        Yield,
+        ValueReturn
+    }
+
+    private static func ContainsOutsideNestedFunctions(node: SyntaxNode, feature: BodyFeature) -> bool {
+        if node is FunctionStatementSyntax or FunctionExpressionSyntax {
+            return false
+        }
+
+        if feature == BodyFeature.ValueReturn && node is ReturnStatementSyntax result {
+            return result.Expression is not (null or UnitExpressionSyntax)
+        }
+
+        if feature == BodyFeature.Await &&
+            (node.Kind == SyntaxKind.AwaitExpression || node is ForStatementSyntax { AwaitKeyword.Kind: SyntaxKind.AwaitKeyword }) {
+            return true
+        }
+
+        if feature == BodyFeature.Yield && node is YieldStatementSyntax or YieldExpressionSyntax {
+            return true
+        }
+
+        for child in node.ChildNodes() {
+            if ContainsOutsideNestedFunctions(child, feature) {
+                return true
+            }
+        }
+
+        return false
+    }
+}
