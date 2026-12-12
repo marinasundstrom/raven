@@ -8,6 +8,25 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 [Trait("Target", "DotNet")]
 public sealed class PEMethodKindContractTests
 {
+    private class Parent
+    {
+        public virtual Parent Copy() => this;
+    }
+
+    private sealed class Child : Parent
+    {
+        public override Child Copy() => this;
+    }
+
+    [Theory]
+    [InlineData(typeof(Parent), false)]
+    [InlineData(typeof(Child), true)]
+    public void CovariantReturnIsAnOverrideEvenWhenReflectionReportsANewSlot(Type type, bool expected)
+    {
+        var info = type.GetMethod("Copy", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)!;
+        Assert.Equal(expected, PEMethodKind.IsOverride(info));
+    }
+
     [Theory]
     [InlineData(".ctor", MethodKind.Constructor)]
     [InlineData(".cctor", MethodKind.StaticConstructor)]

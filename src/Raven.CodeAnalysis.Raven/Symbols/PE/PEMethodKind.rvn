@@ -22,6 +22,28 @@ internal static class PEMethodKind {
         _ => MethodKind.Ordinary
     }
 
+    internal static func IsOverride(member: MethodBase) -> bool {
+        let method: MethodInfo = member else {
+            return false
+        }
+        if !method.IsVirtual {
+            return false
+        }
+
+        // Covariant overrides use a new slot with an explicit base mapping.
+        if (method.Attributes & MethodAttributes.NewSlot) == 0 ||
+            method.CustomAttributes.Any(func(attribute) => attribute.AttributeType.FullName == "System.Runtime.CompilerServices.PreserveBaseOverridesAttribute") {
+            return true
+        }
+
+        try {
+            return method.GetBaseDefinition().DeclaringType != method.DeclaringType
+        } catch (NotSupportedException) {
+            // Metadata-only reflection does not support GetBaseDefinition.
+            return false
+        }
+    }
+
     private static func IsInitOnly(method: MethodBase) -> bool {
         let info: MethodInfo = method else {
             return false

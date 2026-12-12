@@ -352,6 +352,9 @@ inside constructed parameter and return types. The parameter names may differ
 between the base method and override. Calls through either the base or derived
 type select the overriding implementation; the base declaration is not a second
 overload candidate. Generic arity and parameter/ref-kind matching still apply.
+This also holds for imported overrides. Widening a reference parameter from
+`Expr` to `Expr?` does not introduce another overload. Both unqualified calls
+and calls on a derived receiver retain the override’s more specific return type.
 
 A method override may return a more derived reference type when that type has an
 implicit reference conversion to the inherited return type. This does not permit

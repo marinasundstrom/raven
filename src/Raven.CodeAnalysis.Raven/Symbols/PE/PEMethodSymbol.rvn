@@ -366,6 +366,8 @@ internal partial open class PEMethodSymbol : PESymbol, MethodSymbol, ReflectionM
 
     private field _extensionMarkerName: string? = null
 
+    private field _isOverride: bool? = null
+
     private field _setsRequiredMembers: bool? = null
 
     private field _hasUnreadableSignature: bool = false
@@ -435,19 +437,8 @@ internal partial open class PEMethodSymbol : PESymbol, MethodSymbol, ReflectionM
 
     val IsOverride: bool {
         get {
-            if _methodInfo is not MethodInfo method || !method.IsVirtual {
-                return false
-            }
-            // CLI slot reuse remains available in metadata-only reflection contexts,
-            // where GetBaseDefinition is not supported.
-            if (method.Attributes & MethodAttributes.NewSlot) == 0 {
-                return true
-            }
-            try {
-                return method.GetBaseDefinition().DeclaringType != method.DeclaringType
-            } catch (NotSupportedException) {
-                return false
-            }
+            _isOverride ??= PEMethodKind.IsOverride(_methodInfo)
+            return _isOverride.Value
         }
     }
 

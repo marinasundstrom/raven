@@ -20,6 +20,27 @@ internal static class PEMethodKind
         _ => MethodKind.Ordinary
     };
 
+    internal static bool IsOverride(MethodBase member)
+    {
+        if (member is not MethodInfo method || !method.IsVirtual)
+            return false;
+
+        // Covariant overrides use a new slot with an explicit base mapping.
+        if ((method.Attributes & MethodAttributes.NewSlot) == 0 ||
+            method.CustomAttributes.Any(attribute => attribute.AttributeType.FullName == "System.Runtime.CompilerServices.PreserveBaseOverridesAttribute"))
+            return true;
+
+        try
+        {
+            return method.GetBaseDefinition().DeclaringType != method.DeclaringType;
+        }
+        catch (NotSupportedException)
+        {
+            // Metadata-only reflection does not support GetBaseDefinition.
+            return false;
+        }
+    }
+
     private static bool IsInitOnly(MethodBase method)
         => method is MethodInfo info && info.ReturnParameter.GetRequiredCustomModifiers()
             .Any(modifier => modifier.FullName == "System.Runtime.CompilerServices.IsExternalInit");

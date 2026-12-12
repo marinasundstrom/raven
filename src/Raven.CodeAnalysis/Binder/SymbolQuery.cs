@@ -91,7 +91,7 @@ internal readonly record struct SymbolQuery(
 
         var seenKeys = new HashSet<string>();
         var results = new List<Symbol>();
-        var overridden = new HashSet<Symbol>(SymbolEqualityComparer.Default);
+        var overrides = new OverrideLookup();
 
         void AddFrom(NamedTypeSymbol t)
         {
@@ -100,15 +100,8 @@ internal readonly record struct SymbolQuery(
                 if (IsExplicitInterfaceImplementation(m))
                     continue;
 
-                if (m is MethodSymbol method)
-                {
-                    if (overridden.Contains(method.OriginalDefinition))
-                        continue;
-                    for (var replaced = (method.OriginalDefinition as SourceMethodSymbol)?.OverriddenMethod;
-                         replaced is not null;
-                         replaced = (replaced.OriginalDefinition as SourceMethodSymbol)?.OverriddenMethod)
-                        overridden.Add(replaced.OriginalDefinition);
-                }
+                if (m is MethodSymbol method && !overrides.TryInclude(method))
+                    continue;
 
                 // Ignore return type for the purpose of de-duplication; this matches .NET interface hiding patterns.
                 var key = GetSignatureKey(m);

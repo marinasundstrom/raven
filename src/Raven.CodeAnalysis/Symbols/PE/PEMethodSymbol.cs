@@ -460,6 +460,7 @@ internal partial class PEMethodSymbol : PESymbol, MethodSymbol, Raven.CodeAnalys
     private bool? _lazyIsExtensionMethod;
     private string? _name;
     private string? _extensionMarkerName;
+    private bool? _isOverride;
     private bool? _setsRequiredMembers;
     private bool _hasUnreadableSignature;
 
@@ -537,25 +538,7 @@ internal partial class PEMethodSymbol : PESymbol, MethodSymbol, Raven.CodeAnalys
 
     public bool IsGenericMethod => _methodInfo.IsGenericMethod;
 
-    public bool IsOverride
-    {
-        get
-        {
-            if (_methodInfo is not MethodInfo method || !method.IsVirtual)
-                return false;
-
-            // CLI slot reuse remains available in metadata-only reflection contexts,
-            // where GetBaseDefinition is not supported.
-            if ((method.Attributes & MethodAttributes.NewSlot) == 0)
-                return true;
-
-            try
-            {
-                return method.GetBaseDefinition().DeclaringType != method.DeclaringType;
-            }
-            catch (NotSupportedException) { return false; }
-        }
-    }
+    public bool IsOverride => _isOverride ??= PEMethodKind.IsOverride(_methodInfo);
 
     public bool IsReadOnly => !IsStatic &&
         MethodKind is not (MethodKind.Constructor or MethodKind.StaticConstructor or MethodKind.InitOnly) &&

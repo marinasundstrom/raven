@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Imported override identity (2026-12-12)
+
+The PE method classifier in both languages recognizes covariant overrides
+even when reflection reports a new slot. OverrideLookup tracks replacements
+during one derived-to-base walk and uses the existing overload signature
+comparer. Both C# binder entry points now use it. Its Raven counterpart is
+ready for the corresponding binder port.
+
+The shared tests exercise C#-compiled metadata and lookup with widened
+reference nullability, different ref kinds and unrelated overloads. A .NET
+producer/consumer regression also compiles client calls through an explicit
+receiver and through the enclosing class. The CLI marker remains specific
+to the PE reader. Native neoCLR override mapping remains unverified.
+
 ## Union pattern accessor selection (2026-12-12)
 
 UnionPatternAccessors now checks the carrier before allocating search state

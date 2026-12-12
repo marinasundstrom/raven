@@ -10,6 +10,41 @@ namespace Raven.CodeAnalysis.Tests;
 public class CovariantOverrideCodeGenTests
 {
     [Fact]
+    public void DotNet_ImportedCovariantOverrideWinsWithWidenedParameterNullability()
+    {
+        const string library = """
+            public open class Node {}
+            public class Expr : Node {}
+            public open class Visitor<T> {
+                virtual func Visit(value: Expr) -> T { throw System.Exception() }
+                func Visit(value: int) -> int => value
+            }
+            public open class Rewriter : Visitor<Node?> {
+                override func Visit(value: Expr?) -> Expr? => value
+            }
+            """;
+        const string consumer = """
+            class Probe : Rewriter {
+                func Explicit(receiver: Rewriter, value: Expr) -> Expr => receiver.Visit(value) ?? value
+                func Implicit(value: Expr) -> Expr => Visit(value) ?? value
+                func Other(receiver: Rewriter) -> int => receiver.Visit(42)
+            }
+            """;
+        var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary);
+        var provider = Compilation.Create("Visitors", [SyntaxTree.ParseText(library)], TestMetadataReferences.Default, options);
+        using var image = new MemoryStream();
+        var result = provider.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        var compilation = Compilation.Create("Client", [SyntaxTree.ParseText(consumer)],
+            [.. TestMetadataReferences.Default, MetadataReference.CreateFromImage(image.ToArray())], options);
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Empty(errors);
+        var rewriter = compilation.GetTypeByMetadataName("Rewriter")!;
+        Assert.True(rewriter.GetMembers("Visit").OfType<MethodSymbol>().Single().IsOverride);
+    }
+
+    [Fact]
     public void CovariantReturnPreservesDispatchAcrossThreeLevels()
     {
         const string source = """

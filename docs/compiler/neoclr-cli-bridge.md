@@ -18830,7 +18830,12 @@ language syntax. Native covariant slot/override metadata and dispatch support mu
 replace the CLI mapping/attribute requirement. No native admission is claimed.
 
 Validation includes modern .NET runtime dispatch through three inheritance levels
-and generic calls through both base and derived receivers. Semantic-only fixtures
+and generic calls through both base and derived receivers. On reimport, the PE
+reader recognizes the preservation attribute even when reflection reports a new
+slot. Shared lookup ignores reference nullability when matching the overridden
+signature. A two-assembly .NET regression covers calls with and without an
+explicit receiver and an unrelated inherited overload. Native readers need to
+supply equivalent override identity from native metadata. Semantic-only fixtures
 also check generic/covariant override binding under both .NET and neoCLR target
 selection with host reference symbols; those are not full native compilations. Nullable slot annotations
 preserve existing CLI reference arrays and absent children; native nullable-reference

@@ -1,5 +1,20 @@
 # Syntactic and semantic stabilization
 
+## Imported covariant overrides (2026-12-12)
+
+The Raven pattern rewriter exposed a cross-assembly failure. Calling
+`BoundTreeRewriter.VisitExpression` with a non-null expression selected the
+generic visitor's broader return type. Reflection reports the covariant
+method as a new virtual slot even though it preserves the inherited slot.
+
+Both PE implementations recognize `PreserveBaseOverridesAttribute` and
+cache the classification. Explicit and unqualified lookup use the same
+override filter. Signature matching ignores reference annotations while
+retaining nullable value types, generic substitutions and ref kinds.
+The regression emits a library and recompiles a client against the image,
+including an unrelated inherited overload. The native neoCLR path still
+requires its own override metadata and dispatch validation.
+
 ## Closed generic union alternatives (2026-12-12)
 
 In a union of `List<int>` and `List<string>`, a value constructed from `List<string>`
