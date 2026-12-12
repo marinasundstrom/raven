@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-13: Fix spurious RAV0307 errors when a partial base property has a tuple type and its signature is queried before override binding.
+
 - 2026-12-13: Share dictionary traversal between ordinary and async lowering and reuse unchanged dictionary entries.
 
 - 2026-12-12: Port `with` lowering, reuse the value receiver copy and retain binding errors for unresolved convention calls.

@@ -868,6 +868,8 @@ internal static class MemberSignatureDeclarationPass
                 fallbackType,
                 containingType,
                 methodTypeParameters),
+            TupleTypeSyntax tuple => ResolveTupleSkeletonType(
+                semanticModel, tuple, fallbackType, containingType, methodTypeParameters),
             NullableTypeSyntax nullable => ResolveNullableSkeletonType(
                 semanticModel,
                 nullable,
@@ -901,6 +903,27 @@ internal static class MemberSignatureDeclarationPass
             GenericNameSyntax genericName => ResolveGenericSkeletonType(semanticModel, genericName, fallbackType, containingType, methodTypeParameters),
             _ => fallbackType
         };
+    }
+
+    private static TypeSymbol ResolveTupleSkeletonType(
+        SemanticModel semanticModel,
+        TupleTypeSyntax tuple,
+        TypeSymbol fallbackType,
+        NamedTypeSymbol? containingType,
+        ImmutableArray<TypeParameterSymbol> methodTypeParameters)
+    {
+        var elements = new (string? Name, TypeSymbol Type)[tuple.Elements.Count];
+        for (var i = 0; i < elements.Length; i++)
+        {
+            var element = tuple.Elements[i];
+            var type = ResolveSkeletonType(semanticModel, element.Type, fallbackType, containingType, methodTypeParameters);
+            if (type.ContainsErrorType())
+                return fallbackType;
+
+            elements[i] = (element.NameColon?.Name.ToValueString(), type);
+        }
+
+        return semanticModel.Compilation.CreateTupleTypeSymbol(elements);
     }
 
     private static TypeSymbol ResolveIntersectionSkeletonType(

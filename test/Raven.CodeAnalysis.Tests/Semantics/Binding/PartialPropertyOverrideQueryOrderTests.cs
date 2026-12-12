@@ -3,10 +3,72 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Tests;
 
-[Trait("Target", "Shared")]
 public sealed class PartialPropertyOverrideQueryOrderTests
 {
     [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DotNet_PreliminaryTuplePropertyMatchesOverride(bool reverseTrees) =>
+        CheckTupleOverride(reverseTrees, TargetPlatform.DotNet);
+
+    [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NeoCLR_PreliminaryTuplePropertyMatchesOverride(bool reverseTrees) =>
+        CheckTupleOverride(reverseTrees, TargetPlatform.NeoCLR);
+
+    private static void CheckTupleOverride(bool reverseTrees, TargetPlatform target)
+    {
+        var baseTree = SyntaxTree.ParseText("""
+            abstract partial class Base {
+                internal virtual val Names: (Exposed: string, Implementation: string) => ("A", "B")
+            }
+            """);
+        var derivedTree = SyntaxTree.ParseText("""
+            partial class Derived {
+                internal override val Names: (Exposed: string, Implementation: string) => ("C", "D")
+            }
+            """);
+        SyntaxTree[] trees = [
+            SyntaxTree.ParseText("abstract partial class Base { }"),
+            SyntaxTree.ParseText("partial class Derived : Base { }"),
+            baseTree,
+            derivedTree
+        ];
+        var references = TestMetadataReferences.Default;
+        var options = CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary);
+        if (target == TargetPlatform.NeoCLR)
+        {
+            var corePath = references.OfType<PortableExecutableReference>()
+                .Single(reference => Path.GetFileName(reference.FilePath) == "System.Runtime.dll").FilePath!;
+            using var core = Mono.Cecil.AssemblyDefinition.ReadAssembly(corePath);
+            core.Name.Name = "NeoCLR.CoreProbe";
+            core.Name.PublicKey = [];
+            using var image = new MemoryStream();
+            core.Write(image);
+            references = [.. references, MetadataReference.CreateFromImage(image.ToArray())];
+            options = CompilationOptions.NeoCLR.WithOutputKind(OutputKind.DynamicallyLinkedLibrary)
+                .WithRuntimeTypeOfContract(null);
+        }
+        var compilation = Compilation.Create("TupleProperty", reverseTrees ? trees.Reverse().ToArray() : trees, references, options);
+        compilation.EnsureSourceTypeDeclarationsDeclared();
+        var declaration = baseTree.GetRoot().DescendantNodes().OfType<PropertyDeclarationSyntax>().Single();
+        MemberSignatureDeclarationPass.DeclarePropertySignature(compilation.GetSemanticModel(baseTree), declaration);
+        Assert.True(compilation.TryGetPropertySymbol(declaration, out var property));
+        var tuple = Assert.IsAssignableFrom<TupleTypeSymbol>(property.Type);
+        Assert.Equal(target == TargetPlatform.NeoCLR, tuple is StructuralTupleTypeSymbol);
+        Assert.Equal(new[] { "Exposed", "Implementation" }, tuple.TupleElements.Select(element => element.Name));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var derived = derivedTree.GetRoot().DescendantNodes().OfType<PropertyDeclarationSyntax>().Single();
+        var implementation = Assert.IsAssignableFrom<PropertySymbol>(compilation.GetSemanticModel(derivedTree).GetDeclaredSymbol(derived));
+        Assert.True(implementation.GetMethod!.IsOverride);
+        Assert.True(SymbolEqualityComparer.Default.Equals(tuple, implementation.Type));
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
     [InlineData("abstract class Container { abstract var Value: int { get; set; } }", true, false, false)]
     [InlineData("open class Container { virtual var Value: int { get; set; } }", false, false, false)]
     [InlineData("class Container { override var Value: int { get; set; } }", false, true, false)]
@@ -34,6 +96,7 @@ public sealed class PartialPropertyOverrideQueryOrderTests
     }
 
     [Theory]
+    [Trait("Target", "Shared")]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -72,6 +135,7 @@ public sealed class PartialPropertyOverrideQueryOrderTests
     }
 
     [Theory]
+    [Trait("Target", "Shared")]
     [MemberData(nameof(GeneratedPartOrders))]
     public void AbstractPropertyImplementedInGeneratedPartIsVisibleFromHandwrittenPart(string order, bool diagnosticsFirst)
     {
@@ -94,6 +158,7 @@ public sealed class PartialPropertyOverrideQueryOrderTests
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
     public void UnrelatedPartialMemberDoesNotSatisfyAbstractProperty()
     {
         var trees = new[] {

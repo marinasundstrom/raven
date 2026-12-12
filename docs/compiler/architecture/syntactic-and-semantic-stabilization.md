@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Tuple signatures in partial types (2026-12-13)
+
+Declaring a tuple-valued base property before binding a partial derived
+class could leave the base signature with an error type. Valid overrides
+then produced RAV0307. Preliminary declaration now resolves each element
+in the enclosing generic context and passes names and types to the same
+tuple factory as full binding. Unresolved elements retain the fallback
+so full binding can report the original error.
+
+PartialPropertyOverrideQueryOrderTests forces early declaration and
+checks the tuple names, target representation and override in both tree
+orders. The neoCLR cases use a reference assembly probe on .NET.
+
 ## Lowering incomplete copy expressions (2026-12-12)
 
 Binding can retain a `BoundWithExpression` without a selected method when

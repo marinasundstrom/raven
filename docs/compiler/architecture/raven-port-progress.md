@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Tuple-valued member signatures (2026-12-13)
+
+The preliminary member pass now uses the target-aware tuple factory.
+All six file orders in the reduced .NET example previously failed and
+now resolve matching property types. The bootstrap pass is still C#.
+The shared change unblocks the Raven collection policy overrides.
+
+On .NET 11 the compiler built successfully, 131 focused tests passed
+and all 5,299 C# parity cases passed. The focused run includes .NET
+and neoCLR reference-probe cases for both declaration orders.
+
 ## Dictionary lowering (2026-12-13)
 
 Ported DictionaryLowering to Raven. Both sources preserve evaluation
