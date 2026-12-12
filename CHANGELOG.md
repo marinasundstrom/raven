@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Fixed union constructor lookup so closed alternatives with different type arguments remain distinct, including after .NET metadata import.
+
 - 2026-12-12: Unified case construction in lowering and CLI fallback emission. Selected unit constructors now receive the omitted unit value. Static constructors are excluded from empty-case lookup.
 
 - 2026-12-12: Ported match statement and expression lowering to Raven. Both implementations now process arms in one pass and avoid a redundant fallback after a final unguarded discard.

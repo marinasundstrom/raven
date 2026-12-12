@@ -88,29 +88,73 @@ internal static partial class UnionSymbolExtensions {
         return false
     }
 
-    [Extension]
-    static func TryGetUnionCarrierConstructor(unionType: NamedTypeSymbol, caseType: TypeSymbol, [NotNullWhen(true)] out constructor: MethodSymbol?) -> bool {
-        let caseDefinition = caseType.OriginalDefinition ?? caseType
-        for candidate in unionType.Constructors {
-            if candidate.IsStatic || candidate.Parameters.Length != 1 {
-                continue
-            }
-            let parameterDefinition = candidate.Parameters[0].Type.OriginalDefinition ?? candidate.Parameters[0].Type
-            if parameterDefinition.MetadataIdentityEquals(caseDefinition) {
-                if let constructedUnion: ConstructedNamedTypeSymbol = unionType {
-                    let definition = match candidate {
-                        SubstitutedMethodSymbol substituted => substituted.OriginalDefinition ?? candidate
-                        ConstructedMethodSymbol constructed => constructed.Definition
-                        _ => candidate
-                    }
-                    constructor = SubstitutedMethodSymbol(definition, constructedUnion)
-                } else {
-                    constructor = candidate
-                }
+    // An unprojected signature may stand for a constructed member. Two closed
+    // alternatives such as List<int> and List<string> must remain distinct.
+    internal static func MatchesOpenUnionMember(left: TypeSymbol, right: TypeSymbol) -> bool {
+        let a: NamedTypeSymbol = left else {
+            return false
+        }
+        let b: NamedTypeSymbol = right else {
+            return false
+        }
+        let aDefinition: TypeSymbol = a.OriginalDefinition else {
+            return false
+        }
+        let bDefinition: TypeSymbol = b.OriginalDefinition else {
+            return false
+        }
+
+        return (object.ReferenceEquals(a, aDefinition) || object.ReferenceEquals(b, bDefinition) ||
+            HasTypeParameter(a) || HasTypeParameter(b)) && aDefinition.MetadataIdentityEquals(bDefinition)
+    }
+
+    private static func HasTypeParameter(type: NamedTypeSymbol) -> bool {
+        for argument in type.TypeArguments {
+            if argument is TypeParameterSymbol {
                 return true
             }
         }
-        constructor = null
+
         return false
+    }
+
+    [Extension]
+    static func TryGetUnionCarrierConstructor(unionType: NamedTypeSymbol, caseType: TypeSymbol, [NotNullWhen(true)] out constructor: MethodSymbol?) -> bool {
+        var selected: MethodSymbol? = null
+        for candidate in unionType.Constructors {
+            if candidate.IsStatic {
+                continue
+            }
+            let parameters = candidate.Parameters
+            if parameters.Length != 1 {
+                continue
+            }
+
+            let input = parameters[0].Type
+            if input.MetadataIdentityEquals(caseType) {
+                selected = candidate
+                break
+            }
+            if selected is null && MatchesOpenUnionMember(input, caseType) {
+                selected = candidate
+            }
+        }
+
+        let method: MethodSymbol = selected else {
+            constructor = null
+            return false
+        }
+
+        if let constructedUnion: ConstructedNamedTypeSymbol = unionType {
+            let definition = match method {
+                SubstitutedMethodSymbol substituted => substituted.OriginalDefinition ?? method
+                ConstructedMethodSymbol constructed => constructed.Definition
+                _ => method
+            }
+            constructor = SubstitutedMethodSymbol(definition, constructedUnion)
+        } else {
+            constructor = method
+        }
+        return true
     }
 }

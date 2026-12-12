@@ -97,7 +97,7 @@ internal struct UnionPatternAccessors(
             return true
         }
 
-        return allowOpenDefinition && UnionPatternTargets.MatchesOpenDefinition(output, target)
+        return allowOpenDefinition && UnionSymbolExtensions.MatchesOpenUnionMember(output, target)
     }
 
     private static func Unwrap(type: NamedTypeSymbol) -> NamedTypeSymbol {

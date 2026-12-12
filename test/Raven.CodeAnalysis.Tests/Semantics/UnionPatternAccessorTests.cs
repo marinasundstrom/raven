@@ -10,6 +10,40 @@ namespace Raven.CodeAnalysis.Tests.Semantics;
 public sealed class UnionPatternAccessorTests
 {
     [Fact]
+    public void CarrierConstructorMatchesTheClosedMemberBeforeAnOpenFallback()
+    {
+        var definition = Type("Box");
+        var number = Construct(definition, Type("Number"));
+        var text = Construct(definition, Type("Text"));
+        var wrong = Constructor(number);
+        var open = Constructor(definition);
+        var exact = Constructor(text);
+        var union = Carrier();
+
+        Set(union, "get_Constructors", ImmutableArray.Create(wrong, open, exact));
+        Assert.True(UnionSymbolExtensions.TryGetUnionCarrierConstructor(union, text, out var selected));
+        Assert.Same(exact, selected);
+
+        Set(union, "get_Constructors", ImmutableArray.Create(wrong, open));
+        Assert.True(UnionSymbolExtensions.TryGetUnionCarrierConstructor(union, text, out selected));
+        Assert.Same(open, selected);
+
+        Set(union, "get_Constructors", ImmutableArray.Create(wrong));
+        Assert.False(UnionSymbolExtensions.TryGetUnionCarrierConstructor(union, text, out selected));
+        Assert.Null(selected);
+    }
+
+    private static MethodSymbol Constructor(TypeSymbol input)
+    {
+        var parameter = Make<ParameterSymbol>(SymbolKind.Parameter, "value");
+        Set(parameter, "get_Type", input);
+        var constructor = Make<MethodSymbol>(SymbolKind.Method, ".ctor");
+        Set(constructor, "get_IsStatic", false);
+        Set(constructor, "get_Parameters", ImmutableArray.Create(parameter));
+        return constructor;
+    }
+
+    [Fact]
     public void ClosedMembersWithTheSameDefinitionRequireMatchingArguments()
     {
         var definition = Type("Box");

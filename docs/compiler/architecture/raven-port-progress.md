@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Closed generic union constructor lookup (2026-12-12)
+
+Both symbol implementations compare complete parameter types before
+falling back to open definitions. Pattern lookup uses the same open-member
+test. Substitution runs once on the selected constructor. A shared
+regression checks an incompatible overload before an open candidate and
+the exact overload, then removes each applicable candidate in turn.
+
+The .NET regression emits and reimports a union of `List<int>` and
+`List<string>` and rejects `List<bool>`. On .NET 11, 5,188 C# parity cases
+and 35 isolated Raven cases passed. IL verification succeeded. The full
+integration build at `5f3302344` predates this correction.
+
 ## Union case construction and conversion lowering (2026-12-12)
 
 UnionLowering handles direct cases, carrier construction and conversions in

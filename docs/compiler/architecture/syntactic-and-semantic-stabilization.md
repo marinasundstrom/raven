@@ -1,5 +1,13 @@
 # Syntactic and semantic stabilization
 
+## Union constructor signatures (2026-12-12)
+
+Erasing both arguments to their original definitions let a constructor
+for `List<int>` satisfy lookup for `List<string>`. The new regression
+failed before the fix. Both implementations now rank complete signatures
+ahead of open projections and reject incompatible closed signatures.
+Tests cover shared symbol lookup and a .NET image round trip.
+
 ## Consistent construction of unit cases (2026-12-12)
 
 A selected single-unit constructor with no explicit arguments bypassed

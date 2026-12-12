@@ -482,6 +482,32 @@ union Mixed {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_ImportedCarrierConstructorsPreserveClosedGenericArguments()
+    {
+        const string source = """
+            import System.Collections.Generic.*
+
+            public union Choice(List<int> | List<string>)
+            """;
+
+        var reference = TestMetadataFactory.CreateFileReferenceFromSource(source, "ClosedUnionMembers");
+        var compilation = Compilation.Create("Consumer", [], [.. TestMetadataReferences.Default, reference],
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var carrier = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetTypeByMetadataName("Choice"));
+        var list = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetTypeByMetadataName("System.Collections.Generic.List`1"));
+        foreach (var argument in new[] { SpecialType.System_Int32, SpecialType.System_String })
+        {
+            var member = list.Construct(compilation.GetSpecialType(argument));
+            Assert.True(carrier.TryGetUnionCarrierConstructor(member, out var selected));
+            var parameter = Assert.IsAssignableFrom<NamedTypeSymbol>(Assert.Single(selected.Parameters).Type);
+            Assert.Equal(argument, Assert.Single(parameter.TypeArguments).SpecialType);
+        }
+
+        Assert.False(carrier.TryGetUnionCarrierConstructor(list.Construct(compilation.GetSpecialType(SpecialType.System_Boolean)), out _));
+    }
+
+    [Fact]
     public void UnnamedCasePayloads_RoundTripThroughMetadataWithoutChangingSourceDisplay()
     {
         const string source = """

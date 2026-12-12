@@ -122,42 +122,73 @@ internal static partial class UnionSymbolExtensions
         return false;
     }
 
+    // An unprojected signature may stand for a constructed member. Two closed
+    // alternatives such as List<int> and List<string> must remain distinct.
+    internal static bool MatchesOpenUnionMember(TypeSymbol left, TypeSymbol right)
+    {
+        if (left is not NamedTypeSymbol a || right is not NamedTypeSymbol b ||
+            a.OriginalDefinition is not { } aDefinition || b.OriginalDefinition is not { } bDefinition)
+            return false;
+
+        return (ReferenceEquals(a, aDefinition) || ReferenceEquals(b, bDefinition) ||
+            HasTypeParameter(a) || HasTypeParameter(b)) && aDefinition.MetadataIdentityEquals(bDefinition);
+    }
+
+    private static bool HasTypeParameter(NamedTypeSymbol type)
+    {
+        foreach (var argument in type.TypeArguments)
+        {
+            if (argument is TypeParameterSymbol)
+                return true;
+        }
+
+        return false;
+    }
+
     public static bool TryGetUnionCarrierConstructor(
         this NamedTypeSymbol unionType,
         TypeSymbol caseType,
         [NotNullWhen(true)] out MethodSymbol? constructor)
     {
-        var caseDefinition = caseType.OriginalDefinition ?? caseType;
-
+        MethodSymbol? selected = null;
         foreach (var candidate in unionType.Constructors)
         {
-            if (candidate.IsStatic || candidate.Parameters.Length != 1)
+            if (candidate.IsStatic)
+                continue;
+            var parameters = candidate.Parameters;
+            if (parameters.Length != 1)
                 continue;
 
-            var parameterDefinition = candidate.Parameters[0].Type.OriginalDefinition ?? candidate.Parameters[0].Type;
-            if (parameterDefinition.MetadataIdentityEquals(caseDefinition))
+            var input = parameters[0].Type;
+            if (input.MetadataIdentityEquals(caseType))
             {
-                if (unionType is ConstructedNamedTypeSymbol constructedUnion)
-                {
-                    var definition = candidate switch
-                    {
-                        SubstitutedMethodSymbol substituted => substituted.OriginalDefinition ?? candidate,
-                        ConstructedMethodSymbol constructed => constructed.Definition,
-                        _ => candidate,
-                    };
-
-                    constructor = new SubstitutedMethodSymbol(definition, constructedUnion);
-                }
-                else
-                {
-                    constructor = candidate;
-                }
-
-                return true;
+                selected = candidate;
+                break;
             }
+            if (selected is null && MatchesOpenUnionMember(input, caseType))
+                selected = candidate;
         }
 
-        constructor = null;
-        return false;
+        if (selected is null)
+        {
+            constructor = null;
+            return false;
+        }
+
+        if (unionType is ConstructedNamedTypeSymbol constructedUnion)
+        {
+            var definition = selected switch
+            {
+                SubstitutedMethodSymbol substituted => substituted.OriginalDefinition ?? selected,
+                ConstructedMethodSymbol constructed => constructed.Definition,
+                _ => selected,
+            };
+            constructor = new SubstitutedMethodSymbol(definition, constructedUnion);
+        }
+        else
+        {
+            constructor = selected;
+        }
+        return true;
     }
 }

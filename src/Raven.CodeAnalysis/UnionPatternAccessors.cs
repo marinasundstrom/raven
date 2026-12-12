@@ -91,7 +91,7 @@ internal struct UnionPatternAccessors(
             variant.Ordinal == targetCase.Ordinal && UnionPatternTargets.SameCarrier(Unwrap(variant.Union), carrier))
             return true;
 
-        return allowOpenDefinition && UnionPatternTargets.MatchesOpenDefinition(output, target);
+        return allowOpenDefinition && UnionSymbolExtensions.MatchesOpenUnionMember(output, target);
     }
 
     private static NamedTypeSymbol Unwrap(NamedTypeSymbol type)

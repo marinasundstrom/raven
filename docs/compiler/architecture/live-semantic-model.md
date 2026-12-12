@@ -498,6 +498,11 @@ use BoundNodeFacts and keep their original destinations. Lowerer supplies
 types, symbols, conversions and fallback construction through
 MatchLoweringServices.
 
+Carrier constructor lookup compares the full parameter type with the
+requested member. A matching open definition is retained only until an
+exact signature is found. The selected method is substituted once for a
+constructed carrier. Pattern accessors use the same open-definition check.
+
 UnionLowering builds the concrete case before constructing its carrier.
 An explicitly requested case stays unwrapped. Empty cases prefer a
 parameterless instance constructor, then a single unit parameter. The

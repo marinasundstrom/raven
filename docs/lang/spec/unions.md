@@ -249,6 +249,9 @@ let left = (int)outcome
 * Every union carrier also exposes `HasValue: bool`, which follows the
   C# union access pattern and reports whether `Value` is not `null`.
 * Public one-parameter constructors define the C#-compatible variant set.
+  Constructor lookup distinguishes closed generic variants, including after
+  metadata import. For example, a constructor accepting `List<int>` cannot
+  construct the `List<string>` alternative.
   `TryGetValue(out CaseType)` exposes carrier inspection for each case type but
   does not add extra variants when constructors already define that set.
 * An explicit cast from the carrier to a variant type succeeds only when the
