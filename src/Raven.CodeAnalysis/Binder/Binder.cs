@@ -786,7 +786,7 @@ internal abstract partial class Binder : ExtensionLookupServices, ExtensionScope
 
         var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
 
-        if (!TryUnifyExtensionReceiver(receiverParameterType, receiverType, substitutions))
+        if (!new ExtensionReceiverInference(Compilation, includeUserDefined: true).TryUnify(receiverParameterType, receiverType, substitutions))
             return false;
 
         if (!SatisfiesInferredTypeParameterConstraints(methodDefinition, substitutions))
@@ -864,7 +864,7 @@ internal abstract partial class Binder : ExtensionLookupServices, ExtensionScope
 
         var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
 
-        if (!TryUnifyExtensionReceiver(extensionReceiverType, receiverType, substitutions))
+        if (!new ExtensionReceiverInference(Compilation, includeUserDefined: true).TryUnify(extensionReceiverType, receiverType, substitutions))
             return false;
 
         if (!SatisfiesInferredTypeParameterConstraints(methodDefinition, substitutions))
@@ -946,7 +946,7 @@ internal abstract partial class Binder : ExtensionLookupServices, ExtensionScope
         if (ContainsTypeParameters(parameterType))
         {
             var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-            return TryUnifyExtensionReceiver(parameterType, receiverType, substitutions) &&
+            return new ExtensionReceiverInference(Compilation, includeUserDefined: true).TryUnify(parameterType, receiverType, substitutions) &&
                    SatisfiesInferredTypeParameterConstraints(accessor, substitutions);
         }
 
@@ -978,7 +978,7 @@ internal abstract partial class Binder : ExtensionLookupServices, ExtensionScope
         if (ContainsTypeParameters(extensionReceiverType))
         {
             var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-            if (!TryUnifyExtensionReceiver(extensionReceiverType, receiverType, substitutions))
+            if (!new ExtensionReceiverInference(Compilation, includeUserDefined: true).TryUnify(extensionReceiverType, receiverType, substitutions))
                 return false;
 
             return member switch
@@ -994,198 +994,6 @@ internal abstract partial class Binder : ExtensionLookupServices, ExtensionScope
 
         var conversion = Compilation.ClassifyConversion(receiverType, extensionReceiverType, includeUserDefined: false);
         return conversion.Exists && conversion.IsImplicit;
-    }
-
-    private bool TryUnifyExtensionReceiver(
-        TypeSymbol parameterType,
-        TypeSymbol argumentType,
-        Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
-    {
-        parameterType = NormalizeTypeForExtensionInference(parameterType);
-        argumentType = NormalizeTypeForExtensionInference(argumentType);
-
-        if (parameterType is TypeParameterSymbol parameter)
-            return TryRecordExtensionSubstitution(parameter, argumentType, substitutions);
-
-        if (parameterType is NamedTypeSymbol paramNamed)
-        {
-            if (argumentType is NamedTypeSymbol argNamed)
-            {
-                if (TryUnifyNamedType(paramNamed, argNamed, substitutions))
-                    return true;
-
-                foreach (var iface in argNamed.AllInterfaces)
-                {
-                    if (TryUnifyNamedType(paramNamed, iface, substitutions))
-                        return true;
-                }
-
-                for (var baseType = argNamed.BaseType; baseType is not null; baseType = baseType.BaseType)
-                {
-                    if (TryUnifyNamedType(paramNamed, baseType, substitutions))
-                        return true;
-                }
-
-                return false;
-            }
-
-            if (argumentType is ArrayTypeSymbol arrayArgument)
-            {
-                if (TryUnifyArrayLike(paramNamed, arrayArgument, substitutions))
-                    return true;
-
-                foreach (var iface in arrayArgument.AllInterfaces)
-                {
-                    if (TryUnifyNamedType(paramNamed, iface, substitutions))
-                        return true;
-                }
-
-                return false;
-            }
-
-            if (Conversion.IsNullable(argumentType))
-            {
-                var plainArgument = argumentType.GetNonNullableType();
-
-                if (TryUnifyNamedType(paramNamed, plainArgument as NamedTypeSymbol, substitutions))
-                    return true;
-
-                foreach (var iface in plainArgument.AllInterfaces)
-                {
-                    if (TryUnifyNamedType(paramNamed, iface, substitutions))
-                        return true;
-                }
-
-                return false;
-            }
-        }
-
-        if (parameterType is ArrayTypeSymbol paramArray && argumentType is ArrayTypeSymbol argArray)
-            return TryUnifyExtensionReceiver(paramArray.ElementType, argArray.ElementType, substitutions);
-
-        if (Conversion.IsNullable(parameterType))
-        {
-            var plainParameter = parameterType.GetNonNullableType();
-
-            if (Conversion.IsNullable(argumentType))
-                return TryUnifyExtensionReceiver(plainParameter, argumentType.GetNonNullableType(), substitutions);
-
-            if (!argumentType.IsValueType)
-                return TryUnifyExtensionReceiver(plainParameter, argumentType, substitutions);
-
-            return false;
-        }
-
-        return SymbolEqualityComparer.Default.Equals(parameterType, argumentType);
-
-        bool TryUnifyNamedType(
-            NamedTypeSymbol parameterNamed,
-            NamedTypeSymbol? argumentNamed,
-            Dictionary<TypeParameterSymbol, TypeSymbol> map)
-        {
-            if (argumentNamed is null)
-                return false;
-
-            var parameterDefinition = parameterNamed.OriginalDefinition ?? parameterNamed;
-            var argumentDefinition = argumentNamed.OriginalDefinition ?? argumentNamed;
-
-            if (!SymbolEqualityComparer.Default.Equals(parameterDefinition, argumentDefinition))
-                return false;
-
-            var parameterArguments = parameterNamed is ConstructedNamedTypeSymbol constructedParameter
-                ? constructedParameter.GetExplicitTypeArgumentsForInference()
-                : parameterNamed.TypeArguments;
-
-            var argumentArguments = argumentNamed is ConstructedNamedTypeSymbol constructedArgument
-                ? constructedArgument.GetExplicitTypeArgumentsForInference()
-                : argumentNamed.TypeArguments;
-
-            if (parameterArguments.IsDefault)
-                parameterArguments = ImmutableArray<TypeSymbol>.Empty;
-
-            if (argumentArguments.IsDefault)
-                argumentArguments = ImmutableArray<TypeSymbol>.Empty;
-
-            if (parameterArguments.Length != argumentArguments.Length)
-                return false;
-
-            for (int i = 0; i < parameterArguments.Length; i++)
-            {
-                if (!TryUnifyExtensionReceiver(parameterArguments[i], argumentArguments[i], map))
-                    return false;
-            }
-
-            return true;
-        }
-
-        bool TryUnifyArrayLike(
-            NamedTypeSymbol parameterNamed,
-            ArrayTypeSymbol argumentArray,
-            Dictionary<TypeParameterSymbol, TypeSymbol> map)
-        {
-            var constructedFrom = parameterNamed.ConstructedFrom ?? parameterNamed;
-
-            if (constructedFrom.SpecialType is SpecialType.System_Collections_Generic_IEnumerable_T or
-                SpecialType.System_Collections_Generic_ICollection_T or
-                SpecialType.System_Collections_Generic_IList_T ||
-                IsGenericCollectionInterface(parameterNamed, "IReadOnlyCollection") ||
-                IsGenericCollectionInterface(parameterNamed, "IReadOnlyList"))
-            {
-                return TryUnifyExtensionReceiver(parameterNamed.TypeArguments[0], argumentArray.ElementType, map);
-            }
-
-            return false;
-        }
-    }
-
-    private bool TryRecordExtensionSubstitution(
-        TypeParameterSymbol typeParameter,
-        TypeSymbol argumentType,
-        Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
-    {
-        argumentType = NormalizeTypeForExtensionInference(argumentType);
-
-        if (substitutions.TryGetValue(typeParameter, out var existing))
-        {
-            existing = NormalizeTypeForExtensionInference(existing);
-
-            if (SymbolEqualityComparer.Default.Equals(existing, argumentType))
-                return true;
-
-            if (Compilation.ClassifyConversion(argumentType, existing).IsImplicit)
-                return true;
-
-            if (Compilation.ClassifyConversion(existing, argumentType).IsImplicit)
-            {
-                substitutions[typeParameter] = argumentType;
-                return true;
-            }
-
-            return false;
-        }
-
-        substitutions[typeParameter] = argumentType;
-        return true;
-    }
-
-    private static TypeSymbol NormalizeTypeForExtensionInference(TypeSymbol type)
-    {
-        return type switch
-        {
-            LiteralTypeSymbol literal => literal.UnderlyingType,
-            _ => type
-        };
-    }
-
-    private static bool IsGenericCollectionInterface(NamedTypeSymbol parameterNamed, string interfaceName)
-    {
-        var definition = parameterNamed.ConstructedFrom ?? parameterNamed;
-
-        if (!string.Equals(definition.Name, interfaceName, StringComparison.Ordinal))
-            return false;
-
-        var ns = definition.ContainingNamespace?.ToDisplayString();
-        return string.Equals(ns, "System.Collections.Generic", StringComparison.Ordinal);
     }
 
     bool ExtensionScopeServices.IsSourceNamespaceLookupDeclarationCompletionSuppressed
@@ -1218,7 +1026,7 @@ internal abstract partial class Binder : ExtensionLookupServices, ExtensionScope
         if (ContainsTypeParameters(parameterType))
         {
             var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-            return TryUnifyExtensionReceiver(parameterType, receiverType, substitutions) &&
+            return new ExtensionReceiverInference(Compilation, includeUserDefined: true).TryUnify(parameterType, receiverType, substitutions) &&
                    SatisfiesInferredTypeParameterConstraints(method, substitutions);
         }
 

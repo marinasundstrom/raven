@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Extension receiver substitutions (2026-12-12)
+
+Both the original binder and conversion lookup accepted a rank-two array
+against a rank-one receiver. Both retained the first substitution after the
+second argument of a pair failed to match. The shared matcher now checks rank
+before binding elements and restores the incoming substitutions on failure.
+It only copies a nonempty map when matching multiple arguments. A malformed
+collection without an element argument no longer causes an indexing failure.
+The regression tests cover both conversion policies, rollback after widening,
+interface and base fallback, array shapes, literal types and nullable arguments.
+
 ## Nested extension scope discovery (2026-12-12)
 
 Filtering the outer member list by the requested name could hide a nested

@@ -1245,7 +1245,7 @@ public partial class Compilation
         var methodDefinition = method.OriginalDefinition ?? method;
         var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
 
-        if (!TryUnifyExtensionReceiver(extensionReceiverType, receiverType, substitutions))
+        if (!new ExtensionReceiverInference(this, includeUserDefined: false).TryUnify(extensionReceiverType, receiverType, substitutions))
             return null;
 
         if (!methodDefinition.TypeParameters.IsDefaultOrEmpty && methodDefinition.TypeParameters.Length > 0)
@@ -1371,122 +1371,6 @@ public partial class Compilation
         }
 
         return SatisfiesTypeParameterConstraints(containerDefinition.TypeParameters, typeArguments);
-    }
-
-    private bool TryUnifyExtensionReceiver(
-        TypeSymbol parameterType,
-        TypeSymbol argumentType,
-        Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
-    {
-        parameterType = NormalizeTypeForExtensionInference(parameterType);
-        argumentType = NormalizeTypeForExtensionInference(argumentType);
-
-        if (parameterType is TypeParameterSymbol parameter)
-            return TryRecordExtensionSubstitution(parameter, argumentType, substitutions);
-
-        if (parameterType is NamedTypeSymbol paramNamed && argumentType is NamedTypeSymbol argNamed)
-        {
-            if (TryUnifyNamedType(paramNamed, argNamed, substitutions))
-                return true;
-
-            foreach (var iface in argNamed.AllInterfaces)
-            {
-                if (TryUnifyNamedType(paramNamed, iface, substitutions))
-                    return true;
-            }
-
-            for (var baseType = argNamed.BaseType; baseType is not null; baseType = baseType.BaseType)
-            {
-                if (TryUnifyNamedType(paramNamed, baseType, substitutions))
-                    return true;
-            }
-
-            return false;
-        }
-
-        if (parameterType is ArrayTypeSymbol paramArray && argumentType is ArrayTypeSymbol argArray)
-            return TryUnifyExtensionReceiver(paramArray.ElementType, argArray.ElementType, substitutions);
-
-        if (parameterType is NullableTypeSymbol paramNullable)
-        {
-            if (argumentType is NullableTypeSymbol argNullable)
-                return TryUnifyExtensionReceiver(paramNullable.UnderlyingType, argNullable.UnderlyingType, substitutions);
-
-            if (!argumentType.IsValueType)
-                return TryUnifyExtensionReceiver(paramNullable.UnderlyingType, argumentType, substitutions);
-
-            return false;
-        }
-
-        return SymbolEqualityComparer.Default.Equals(parameterType, argumentType);
-
-        bool TryUnifyNamedType(
-            NamedTypeSymbol parameterNamed,
-            NamedTypeSymbol? argumentNamed,
-            Dictionary<TypeParameterSymbol, TypeSymbol> map)
-        {
-            if (argumentNamed is null)
-                return false;
-
-            var parameterDefinition = parameterNamed.OriginalDefinition ?? parameterNamed;
-            var argumentDefinition = argumentNamed.OriginalDefinition ?? argumentNamed;
-
-            if (!SymbolEqualityComparer.Default.Equals(parameterDefinition, argumentDefinition))
-                return false;
-
-            var parameterArguments = parameterNamed.TypeArguments;
-            var argumentArguments = argumentNamed.TypeArguments;
-
-            if (parameterArguments.Length != argumentArguments.Length)
-                return false;
-
-            for (int i = 0; i < parameterArguments.Length; i++)
-            {
-                if (!TryUnifyExtensionReceiver(parameterArguments[i], argumentArguments[i], map))
-                    return false;
-            }
-
-            return true;
-        }
-    }
-
-    private bool TryRecordExtensionSubstitution(
-        TypeParameterSymbol typeParameter,
-        TypeSymbol argumentType,
-        Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
-    {
-        argumentType = NormalizeTypeForExtensionInference(argumentType);
-
-        if (substitutions.TryGetValue(typeParameter, out var existing))
-        {
-            existing = NormalizeTypeForExtensionInference(existing);
-
-            if (SymbolEqualityComparer.Default.Equals(existing, argumentType))
-                return true;
-
-            if (ClassifyConversion(argumentType, existing, includeUserDefined: false).IsImplicit)
-                return true;
-
-            if (ClassifyConversion(existing, argumentType, includeUserDefined: false).IsImplicit)
-            {
-                substitutions[typeParameter] = argumentType;
-                return true;
-            }
-
-            return false;
-        }
-
-        substitutions[typeParameter] = argumentType;
-        return true;
-    }
-
-    private static TypeSymbol NormalizeTypeForExtensionInference(TypeSymbol type)
-    {
-        return type switch
-        {
-            LiteralTypeSymbol literal => literal.UnderlyingType,
-            _ => type
-        };
     }
 
     private static MethodSymbol? FindDiscriminatedUnionConversionMethod(TypeSymbol source, TypeSymbol destination)

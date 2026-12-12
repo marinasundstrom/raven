@@ -299,6 +299,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/ExtensionLookupContractTests.cs" Link="ExtensionLookupContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/BinderExtensionCacheTests.cs" Link="BinderExtensionCacheTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/ExtensionScopeDiscoveryTests.cs" Link="ExtensionScopeDiscoveryTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/ExtensionReceiverInferenceTests.cs" Link="ExtensionReceiverInferenceTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Functions/Parameters/ParameterSyntaxUtilitiesTests.cs" Link="ParameterSyntaxUtilitiesTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IncrementalPlanContractTests.cs" Link="IncrementalPlanContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/DescriptorTransferTests.cs" Link="DescriptorTransferTests.cs" />

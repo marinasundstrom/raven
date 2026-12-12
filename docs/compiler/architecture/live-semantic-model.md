@@ -430,6 +430,14 @@ takes one snapshot per visited type, without forcing declarations. It filters
 the members by name while visiting nested types independently, and skips
 child namespaces. Receiver applicability remains a binder decision.
 
+ExtensionReceiverInference matches a named receiver directly, then tries its
+interfaces and base classes in order. A failed candidate leaves the caller's
+substitutions unchanged, including bindings widened by implicit conversions.
+Array parameters require equal ranks. Only vectors use the shortcut for
+single-argument collection interfaces. Binding permits user-defined conversions
+when reconciling repeated parameters. Extension conversion lookup disables them
+to avoid recursively searching for the conversion being classified.
+
 ExtensionScopeDiscovery walks directly imported types and namespace roots.
 It checks direct members before nested declarations and never opens a child
 namespace. The requested name filters members only. An ordinary enclosing

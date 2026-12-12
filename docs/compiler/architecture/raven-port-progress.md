@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Extension receiver inference (2026-12-12)
+
+The binder and extension conversion lookup now share ExtensionReceiverInference. The Raven port uses explicit captures for nullable out arguments. Both implementations retain the conversion policy of each caller. Receiver eligibility and constraint checking remain in the C# binder. A follow-up can share those checks and avoid allocating a cycle guard for a simple receiver type.
+
+On .NET 11, 5,035 C# parity cases and 67 isolated Raven cases passed, including 16 new shared receiver tests. All 141 focused tests, 146 extension suite cases and 503 overload-resolution cases passed. The overload filter included runtime cases beyond the 443-case fast baseline. ILVerify accepted the isolated Raven assembly. The integration build at `94c018234` predates this slice. Native neoCLR execution remains untested here.
+
 ## Extension scope discovery (2026-12-12)
 
 ExtensionScopeDiscovery replaces four binder traversals. ExtensionScopeServices provides source declaration and index access. Instance method classification now uses MethodParameterQueries to honor provider parameter access, and the binder avoids repeating classification during receiver checks and adjustment. The C# binder still owns receiver inference, conversions and accessibility.

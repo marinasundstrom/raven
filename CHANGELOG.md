@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Extension receiver inference now discards substitutions from rejected candidates, checks array rank and safely handles missing collection type arguments.
+
 - 2026-12-12: Fixed extension lookup through enclosing types with unrelated names or no static extensions. Shared the traversal for methods and properties in both compiler implementations.
 
 - 2026-12-12: Fixed .NET iterator emission for deconstruction and conditional initializers whose pattern locals survive a yield.

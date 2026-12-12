@@ -1,0 +1,151 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal readonly struct ExtensionReceiverInference(compilation: TypeInferenceServices, includeUserDefined: bool) {
+    internal func TryUnify(parameterType: TypeSymbol, argumentType: TypeSymbol, substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> bool {
+        let parameter = Normalize(parameterType)
+        let argument = Normalize(argumentType)
+        if let variable: TypeParameterSymbol = parameter {
+            return Record(variable, argument, substitutions)
+        }
+
+        if let named: NamedTypeSymbol = parameter {
+            if let actual: NamedTypeSymbol = argument {
+                if TryNamed(named, actual, substitutions) || TryInterfaces(named, actual, substitutions) {
+                    return true
+                }
+
+                var parent = actual.BaseType
+                while let current: NamedTypeSymbol = parent {
+                    if TryNamed(named, current, substitutions) {
+                        return true
+                    }
+                    parent = current.BaseType
+                }
+                return false
+            }
+
+            if let array: ArrayTypeSymbol = argument {
+                if array.Rank == 1 && IsArrayCollection(named) {
+                    let arguments = Arguments(named)
+                    if arguments.Length == 1 && TryUnify(arguments[0], array.ElementType, substitutions) {
+                        return true
+                    }
+                }
+                return TryInterfaces(named, array, substitutions)
+            }
+
+            if argument.TryGetNullableUnderlyingType(out let maybeUnderlying) && maybeUnderlying is TypeSymbol underlying {
+                if let plain: NamedTypeSymbol = underlying {
+                    if TryNamed(named, plain, substitutions) {
+                        return true
+                    }
+                }
+                return TryInterfaces(named, underlying, substitutions)
+            }
+        }
+
+        if parameter is ArrayTypeSymbol expected && argument is ArrayTypeSymbol supplied {
+            return expected.Rank == supplied.Rank && TryUnify(expected.ElementType, supplied.ElementType, substitutions)
+        }
+
+        if parameter.TryGetNullableUnderlyingType(out let maybeElement) && maybeElement is TypeSymbol element && !object.ReferenceEquals(element, parameter) {
+            if argument.TryGetNullableUnderlyingType(out let maybeValue) && maybeValue is TypeSymbol value {
+                return TryUnify(element, value, substitutions)
+            }
+            return !argument.IsValueType && TryUnify(element, argument, substitutions)
+        }
+
+        return SymbolEqualityComparer.Default.Equals(parameter, argument)
+    }
+
+    private func TryInterfaces(parameter: NamedTypeSymbol, argument: TypeSymbol, substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> bool {
+        for candidate in argument.AllInterfaces {
+            if TryNamed(parameter, candidate, substitutions) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func TryNamed(parameter: NamedTypeSymbol, argument: NamedTypeSymbol, substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> bool {
+        if !SymbolEqualityComparer.Default.Equals(parameter.OriginalDefinition ?? parameter, argument.OriginalDefinition ?? argument) {
+            return false
+        }
+
+        let expected = Arguments(parameter)
+        let actual = Arguments(argument)
+        if expected.Length != actual.Length {
+            return false
+        }
+        if expected.Length == 1 {
+            return TryUnify(expected[0], actual[0], substitutions)
+        }
+
+        // A later argument can invalidate earlier bindings, including widened ones.
+        // The usual empty map needs no snapshot.
+        let saved: Dictionary<TypeParameterSymbol, TypeSymbol>? = if expected.Length > 1 && substitutions.Count != 0 {
+            Dictionary<TypeParameterSymbol, TypeSymbol>(substitutions, substitutions.Comparer)
+        } else {
+            null
+        }
+        for i in 0..expected.Length {
+            if TryUnify(expected[i], actual[i], substitutions) {
+                continue
+            }
+
+            substitutions.Clear()
+            if let previous: Dictionary<TypeParameterSymbol, TypeSymbol> = saved {
+                for pair in previous {
+                    substitutions.Add(pair.Key, pair.Value)
+                }
+            }
+            return false
+        }
+        return true
+    }
+
+    private func Record(parameter: TypeParameterSymbol, argument: TypeSymbol, substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> bool {
+        if substitutions.TryGetValue(parameter, out let previous) {
+            let existing = Normalize(previous)
+            if SymbolEqualityComparer.Default.Equals(existing, argument) ||
+                compilation.ClassifyConversion(argument, existing, includeUserDefined).IsImplicit {
+                return true
+            }
+            if !compilation.ClassifyConversion(existing, argument, includeUserDefined).IsImplicit {
+                return false
+            }
+        }
+
+        substitutions[parameter] = argument
+        return true
+    }
+
+    private static func Normalize(type: TypeSymbol) -> TypeSymbol {
+        return if let literal: LiteralTypeSymbol = type then literal.UnderlyingType else type
+    }
+
+    private static func Arguments(type: NamedTypeSymbol) -> ImmutableArray<TypeSymbol> {
+        let arguments = if let constructed: ConstructedNamedTypeSymbol = type {
+            constructed.GetExplicitTypeArgumentsForInference()
+        } else {
+            type.TypeArguments
+        }
+        return if arguments.IsDefault then ImmutableArray<TypeSymbol>.Empty else arguments
+    }
+
+    private static func IsArrayCollection(type: NamedTypeSymbol) -> bool {
+        let definition = type.ConstructedFrom ?? type
+        return definition.SpecialType is SpecialType.System_Collections_Generic_IEnumerable_T or
+            SpecialType.System_Collections_Generic_ICollection_T or SpecialType.System_Collections_Generic_IList_T ||
+            definition.Name is "IReadOnlyCollection" or "IReadOnlyList" && definition.ContainingType is null &&
+            definition.ContainingNamespace is {
+                Name: "Generic",
+                ContainingNamespace: { Name: "Collections", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } }
+            }
+    }
+}
