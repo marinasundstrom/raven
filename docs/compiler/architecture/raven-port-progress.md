@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Source declaration phases (2026-12-12)
+
+Both implementations coordinate types, signatures, declaration binders and sealed hierarchy completion through the declaration access lease. The host provides stable model snapshots, setup, source root selection and default constructor synthesis. The compiler takes a fresh snapshot after signatures and publishes completion only after all hierarchy checks. Individual semantic model callbacks remain C# host work.
+
+On .NET 11, 57 focused tests and 4,929 C# parity tests passed. Seven new shared cases cover ordering, recursion, concurrent requests, partial progress and retries. All 231 isolated Raven cases passed both with and without `RAVEN_INSTRUMENTATION`. The counters follow the compilation symbol, so isolated builds must match the test configuration. ILVerify accepted both probes. The full integration build at `94c018234` predates the coordinator. Native neoCLR execution remains untested.
+
 ## Source declaration access (2026-12-12)
 
 The Raven compilation now coordinates cross-document declaration access, including caller-owned ambient scopes after asynchronous acquisition. Both implementations check completion after waiting, clear the outermost ambient depth and release the semaphore only once. The existing C# semantic model triggers completion. Porting the declaration phases themselves remains separate.

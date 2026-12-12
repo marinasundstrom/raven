@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Ported compilation-wide source declaration ordering to Raven. The C# host now reuses the semantic model snapshot provided by the concurrent dictionary, avoiding an extra array copy per pass.
+
 - 2026-12-12: Ported synchronous and asynchronous source declaration access to Raven. Both implementations share the same gate checks and release queued requests when declaration completion is published.
 
 - 2026-12-12: Ported source-type classification and array-shape projection to Raven. Both compilers now require an explicit neoCLR async provider before matching source declarations outside source-core classification.

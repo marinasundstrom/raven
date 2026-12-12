@@ -99,6 +99,19 @@ union-symbol contract first: source union classification can bind attributes.
 This keeps formatting used by binder lifecycle snapshots from triggering unrelated
 declaration work, while preserving explicitly requested union display.
 
+Source declaration work proceeds in compilation-wide passes. A type request
+creates every document's type shells, selects the source Object root when enabled,
+then declares source-core namespace values. Signature requests also bind every
+document's member signatures before synthesizing default constructors. Completion
+uses a fresh snapshot of the models, creates all declaration binders, then
+completes sealed hierarchies. Only then can queued document requests proceed.
+
+The host supplies a stable snapshot for each pass through
+`DeclarationPhaseServices.GetDeclarationModels`. The C# host uses the snapshot
+returned by `ConcurrentDictionary.Values` directly. A recursive query on the
+declaring thread must return without starting another pass. If hierarchy completion
+fails, the completed signatures remain available for the next attempt.
+
 Acquire source declaration access before document access because macro expansion
 can request another document. Synchronous acquisition establishes ambient ownership.
 After asynchronous acquisition, the caller enters its own ambient scope so nested

@@ -12,7 +12,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation
+public partial class Compilation : DeclarationPhaseServices
 {
     private readonly ConcurrentDictionary<SyntaxTree, SemanticModel> _semanticModels = new();
     private readonly ConcurrentDictionary<SyntaxTree, SemanticModel> _generatedSemanticModels = new();
@@ -509,160 +509,26 @@ public partial class Compilation
     }
 
     internal void EnsureSourceDeclarationsComplete()
-    {
-        using var declarationAccess = EnterSourceDeclarationAccess(CancellationToken.None);
-
-        EnsureSetup();
-
-        if (_sourceDeclarationsComplete)
-            return;
-
-        var currentThreadId = Environment.CurrentManagedThreadId;
-        if (_isDeclaringSourceTypes && _sourceDeclarationThreadId == currentThreadId)
-            return;
-
-        PerformanceInstrumentation.Setup.RecordEnsureSourceDeclarationsCompleteCall();
-
-        EnsureSourceDeclarationsDeclared();
-
-        if (_sourceDeclarationsComplete)
-            return;
-
-        lock (_declarationGate)
-        {
-            while (_isDeclaringSourceTypes && _sourceDeclarationThreadId != currentThreadId)
-                Monitor.Wait(_declarationGate);
-
-            if (_sourceDeclarationsComplete || _isDeclaringSourceTypes)
-                return;
-
-            _isDeclaringSourceTypes = true;
-            _sourceDeclarationThreadId = currentThreadId;
-            try
-            {
-                EnsureSemanticModelsCreated();
-                var semanticModels = _semanticModels.Values.ToArray();
-
-                foreach (var model in semanticModels)
-                    model.EnsureCompilationUnitDeclarationBindersCreated();
-
-                foreach (var model in semanticModels)
-                    model.CompleteSealedHierarchyDeclarations();
-
-                MarkSourceDeclarationsComplete();
-            }
-            finally
-            {
-                _sourceDeclarationThreadId = 0;
-                _isDeclaringSourceTypes = false;
-                Monitor.PulseAll(_declarationGate);
-            }
-        }
-    }
+        => EnsureDeclarationPhase(this, SourceDeclarationPhase.Complete);
 
     internal void EnsureSourceDeclarationsDeclared()
-    {
-        using var declarationAccess = EnterSourceDeclarationAccess(CancellationToken.None);
-
-        EnsureSetup();
-
-        if (_sourceDeclarationsDeclared)
-            return;
-
-        var currentThreadId = Environment.CurrentManagedThreadId;
-        if (_isDeclaringSourceTypes && _sourceDeclarationThreadId == currentThreadId)
-            return;
-
-        PerformanceInstrumentation.Setup.RecordEnsureSourceDeclarationsDeclaredCall();
-        lock (_declarationGate)
-        {
-            while (_isDeclaringSourceTypes && _sourceDeclarationThreadId != currentThreadId)
-                Monitor.Wait(_declarationGate);
-
-            if (_sourceDeclarationsDeclared || _isDeclaringSourceTypes)
-                return;
-
-            _isDeclaringSourceTypes = true;
-            _sourceDeclarationThreadId = currentThreadId;
-            try
-            {
-                EnsureSemanticModelsCreated();
-                var semanticModels = _semanticModels.Values.ToArray();
-
-                foreach (var model in semanticModels)
-                    model.EnsureDeclarations();
-
-                SelectSourceObjectRoot();
-                _sourceTypeDeclarationsDeclared = true;
-
-                // The source core supplies primitive identities used by function
-                // signatures. Every type shell must exist before binding them.
-                foreach (var model in semanticModels)
-                    model.EnsureSourceCoreNamespaceValuesDeclared();
-
-                foreach (var model in semanticModels)
-                    model.EnsureMemberSignaturesDeclared();
-
-                EnsureDefaultConstructorsDeclared();
-
-                _sourceDeclarationsDeclared = true;
-            }
-            finally
-            {
-                _sourceDeclarationThreadId = 0;
-                _isDeclaringSourceTypes = false;
-                Monitor.PulseAll(_declarationGate);
-            }
-        }
-    }
+        => EnsureDeclarationPhase(this, SourceDeclarationPhase.Signatures);
 
     internal void EnsureSourceTypeDeclarationsDeclared()
+        => EnsureDeclarationPhase(this, SourceDeclarationPhase.Types);
+
+    void DeclarationPhaseServices.EnsureSetup() => EnsureSetup();
+
+    IEnumerable<SourceDeclarationModel> DeclarationPhaseServices.GetDeclarationModels()
     {
-        using var declarationAccess = EnterSourceDeclarationAccess(CancellationToken.None);
-
-        EnsureSetup();
-
-        if (_sourceTypeDeclarationsDeclared || _sourceDeclarationsDeclared)
-            return;
-
-        var currentThreadId = Environment.CurrentManagedThreadId;
-        if (_isDeclaringSourceTypes && _sourceDeclarationThreadId == currentThreadId)
-            return;
-
-        lock (_declarationGate)
-        {
-            while (_isDeclaringSourceTypes && _sourceDeclarationThreadId != currentThreadId)
-                Monitor.Wait(_declarationGate);
-
-            if (_sourceTypeDeclarationsDeclared || _sourceDeclarationsDeclared || _isDeclaringSourceTypes)
-                return;
-
-            _isDeclaringSourceTypes = true;
-            _sourceDeclarationThreadId = currentThreadId;
-            try
-            {
-                EnsureSemanticModelsCreated();
-                var semanticModels = _semanticModels.Values.ToArray();
-
-                foreach (var model in semanticModels)
-                    model.EnsureDeclarations();
-
-                SelectSourceObjectRoot();
-                _sourceTypeDeclarationsDeclared = true;
-
-                // The source core supplies primitive identities used by function
-                // signatures. Every type shell must exist before binding them.
-                foreach (var model in semanticModels)
-                    model.EnsureSourceCoreNamespaceValuesDeclared();
-            }
-            finally
-            {
-                _sourceDeclarationThreadId = 0;
-                _isDeclaringSourceTypes = false;
-                Monitor.PulseAll(_declarationGate);
-            }
-        }
+        EnsureSemanticModelsCreated();
+        // ConcurrentDictionary.Values already returns a stable snapshot.
+        return _semanticModels.Values;
     }
+
+    void DeclarationPhaseServices.SelectSourceObjectRoot() => SelectSourceObjectRoot();
+
+    void DeclarationPhaseServices.EnsureDefaultConstructorsDeclared() => EnsureDefaultConstructorsDeclared();
 
     private void EnsureSemanticModelsCreated()
     {
@@ -784,4 +650,17 @@ public partial class Compilation
         public bool HasPrimaryConstructor;
         public bool HasExplicitInstanceConstructor;
     }
+}
+
+public partial class SemanticModel : SourceDeclarationModel
+{
+    void SourceDeclarationModel.EnsureDeclarations() => EnsureDeclarations();
+
+    void SourceDeclarationModel.EnsureSourceCoreNamespaceValuesDeclared() => EnsureSourceCoreNamespaceValuesDeclared();
+
+    void SourceDeclarationModel.EnsureMemberSignaturesDeclared() => EnsureMemberSignaturesDeclared();
+
+    void SourceDeclarationModel.EnsureCompilationUnitDeclarationBindersCreated() => EnsureCompilationUnitDeclarationBindersCreated();
+
+    void SourceDeclarationModel.CompleteSealedHierarchyDeclarations() => CompleteSealedHierarchyDeclarations();
 }
