@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
 
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
@@ -9,6 +10,39 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 [Trait("Target", "Shared")]
 public sealed class SynthesizedEntryPointSymbolContractTests
 {
+    [Theory]
+    [InlineData("", false, false, false)]
+    [InlineData("let number = 42", true, false, false)]
+    [InlineData("return 42", true, true, false)]
+    [InlineData("await Read()", true, false, true)]
+    [InlineData("return await Read()", true, true, true)]
+    [InlineData("let read = func() { return await Read() }", true, false, false)]
+    public void TopLevelSynthesisReusesSymbolsPerTree(string source, bool runnable, bool returnsInt, bool requiresAsync)
+    {
+        var services = new Services();
+        var owner = Make<NamespaceSymbol>(SymbolKind.Namespace, "Test");
+        Set(owner, "get_ContainingAssembly", null);
+        var tree = SyntaxTree.ParseText(source);
+        Assert.Empty(tree.GetDiagnostics());
+        var compilation = Compilation.Create("Program", [tree]);
+        var root = tree.GetRoot();
+        var globals = compilation.GetFileScopeInfo(root).Globals;
+        var members = compilation.GetOrCreateTopLevelProgram(services, root, owner, globals);
+        var repeated = compilation.GetOrCreateTopLevelProgram(services, root, owner, globals);
+
+        Assert.Same(members.Program, repeated.Program);
+        Assert.Same(members.Main, repeated.Main);
+        Assert.Same(members.Async, repeated.Async);
+        Assert.Same(owner, members.Program.ContainingNamespace);
+        Assert.Same(members.Program, members.Main.ContainingType);
+        Assert.Same(members.Async, members.Main.AsyncImplementation);
+        Assert.Equal(runnable, members.Main.ContainsExecutableCode);
+        Assert.Same(returnsInt ? services.Int : services.Unit, members.Main.ReturnType);
+        Assert.Equal(requiresAsync, members.Async is not null);
+        Assert.Same(tree, Assert.Single(members.Main.DeclaringSyntaxReferences).SyntaxTree);
+        Assert.Same(tree, Assert.Single(members.Program.Locations).SourceTree);
+    }
+
     [Fact]
     public void ProgramUsesCanonicalObjectAndStaticClassShape()
     {

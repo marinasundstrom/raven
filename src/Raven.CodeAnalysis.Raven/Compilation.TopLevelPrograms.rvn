@@ -1,0 +1,67 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Compilation {
+    private readonly field _topLevelProgramMembers: Dictionary<SyntaxTree, TopLevelProgramMembers> =
+        Dictionary<SyntaxTree, TopLevelProgramMembers>()
+
+    internal readonly record struct TopLevelProgramMembers(
+        Program: SynthesizedProgramClassSymbol,
+        Main: SynthesizedMainMethodSymbol,
+        Async: SynthesizedMainAsyncMethodSymbol?)
+
+    internal func GetOrCreateTopLevelProgram(
+        services: EntryPointServices,
+        compilationUnit: CompilationUnitSyntax,
+        targetNamespace: NamespaceSymbol,
+        bindableGlobals: IReadOnlyList<GlobalStatementSyntax>) -> TopLevelProgramMembers {
+        let tree = compilationUnit.SyntaxTree!
+        if _topLevelProgramMembers.TryGetValue(tree, out var existing) {
+            return existing
+        }
+
+        var returnsInt = false
+        var requiresAsync = false
+        for global in bindableGlobals {
+            returnsInt = returnsInt || ContainsNonUnitReturnOutsideNestedFunctions(global.Statement)
+            requiresAsync = requiresAsync || ContainsAwaitExpressionOutsideNestedFunctions(global.Statement)
+            if returnsInt && requiresAsync {
+                break
+            }
+        }
+
+        let locations: Location[] = [compilationUnit.GetLocation()]
+        let references: SyntaxReference[] = [compilationUnit.GetReference()]
+        let program = SynthesizedProgramClassSymbol(services, targetNamespace, locations, references)
+        let implementation: SynthesizedMainAsyncMethodSymbol? = if requiresAsync {
+            SynthesizedMainAsyncMethodSymbol(program, locations, references, returnsInt)
+        } else {
+            null
+        }
+        let main = SynthesizedMainMethodSymbol(program, locations, references,
+            HasRunnableFileScopeCode(bindableGlobals), returnsInt, implementation)
+
+        let members = TopLevelProgramMembers(program, main, implementation)
+        // Resolving an async return type can re-enter synthesis for this tree.
+        _topLevelProgramMembers[tree] = members
+        return members
+    }
+
+    private static func HasRunnableFileScopeCode(bindableGlobals: IReadOnlyList<GlobalStatementSyntax>) -> bool {
+        var hasExecutableStatement = false
+        for global in bindableGlobals {
+            if global.Statement is FunctionStatementSyntax { Identifier.ValueText: "Main" } {
+                return false
+            }
+
+            if global.Statement is not FunctionStatementSyntax {
+                hasExecutableStatement = true
+            }
+        }
+
+        return hasExecutableStatement
+    }
+}

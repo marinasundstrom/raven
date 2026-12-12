@@ -54,7 +54,6 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
     private volatile bool _sourceDeclarationsComplete;
     private bool _isDeclaringSourceTypes;
     private int _sourceDeclarationThreadId;
-    private readonly Dictionary<SyntaxTree, TopLevelProgramMembers> _topLevelProgramMembers = new();
     private readonly Dictionary<string, SynthesizedNamespaceMembersClassSymbol> _namespaceMembersContainers = new(StringComparer.Ordinal);
     private BoundNodeFactory? _boundNodeFactory;
     private DeclarationTable? _declarationTable;
@@ -1250,48 +1249,11 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
         }
     }
 
-    internal (SynthesizedProgramClassSymbol Program, SynthesizedMainMethodSymbol Main, SynthesizedMainAsyncMethodSymbol? Async)
-        GetOrCreateTopLevelProgram(
-            CompilationUnitSyntax compilationUnit,
-            SourceNamespaceSymbol targetNamespace,
-            IReadOnlyList<GlobalStatementSyntax> bindableGlobals)
-    {
-        if (_topLevelProgramMembers.TryGetValue(compilationUnit.SyntaxTree, out var existing))
-        {
-            return (existing.ProgramClass, existing.MainMethod!, existing.AsyncMainMethod);
-        }
-
-        var returnsInt = bindableGlobals.Any(static g => ContainsNonUnitReturnOutsideNestedFunctions(g.Statement));
-        var requiresAsync = bindableGlobals.Any(static g => ContainsAwaitExpressionOutsideNestedFunctions(g.Statement));
-        var containsExecutableCode = HasRunnableFileScopeCode(bindableGlobals);
-
-        var programClass = new SynthesizedProgramClassSymbol(this, targetNamespace, [compilationUnit.GetLocation()], [compilationUnit.GetReference()]);
-
-        SynthesizedMainAsyncMethodSymbol? asyncImplementation = null;
-        if (requiresAsync)
-        {
-            asyncImplementation = new SynthesizedMainAsyncMethodSymbol(
-                programClass,
-                [compilationUnit.GetLocation()],
-                [compilationUnit.GetReference()],
-                returnsInt);
-        }
-
-        var mainMethod = new SynthesizedMainMethodSymbol(
-            programClass,
-            [compilationUnit.GetLocation()],
-            [compilationUnit.GetReference()],
-            containsExecutableCode,
-            returnsInt,
-            asyncImplementation);
-
-        var members = new TopLevelProgramMembers(programClass);
-        members.MainMethod = mainMethod;
-        members.AsyncMainMethod = asyncImplementation;
-        _topLevelProgramMembers[compilationUnit.SyntaxTree] = members;
-
-        return (programClass, mainMethod, asyncImplementation);
-    }
+    internal TopLevelProgramMembers GetOrCreateTopLevelProgram(
+        CompilationUnitSyntax compilationUnit,
+        SourceNamespaceSymbol targetNamespace,
+        IReadOnlyList<GlobalStatementSyntax> bindableGlobals)
+        => GetOrCreateTopLevelProgram(this, compilationUnit, targetNamespace, bindableGlobals);
 
     internal SynthesizedNamespaceMembersClassSymbol GetOrCreateNamespaceMembersContainer(
         SourceNamespaceSymbol targetNamespace,
@@ -1461,34 +1423,6 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
         => !IsSubmission &&
            globalStatement.Ancestors().OfType<CompilationUnitSyntax>().FirstOrDefault() is { } compilationUnit &&
            HasRunnableFileScopeCode(compilationUnit);
-
-    private static bool HasRunnableFileScopeCode(IReadOnlyList<GlobalStatementSyntax> bindableGlobals)
-    {
-        var hasTopLevelMainFunction = false;
-        var hasExecutableStatement = false;
-
-        foreach (var global in bindableGlobals)
-        {
-            if (global.Statement is FunctionStatementSyntax { Identifier.ValueText: "Main" })
-                hasTopLevelMainFunction = true;
-            else if (global.Statement is not FunctionStatementSyntax)
-                hasExecutableStatement = true;
-        }
-
-        return !hasTopLevelMainFunction && hasExecutableStatement;
-    }
-
-    private sealed class TopLevelProgramMembers
-    {
-        public TopLevelProgramMembers(SynthesizedProgramClassSymbol programClass)
-        {
-            ProgramClass = programClass;
-        }
-
-        public SynthesizedProgramClassSymbol ProgramClass { get; }
-        public SynthesizedMainMethodSymbol? MainMethod { get; set; }
-        public SynthesizedMainAsyncMethodSymbol? AsyncMainMethod { get; set; }
-    }
 
     internal NamedTypeSymbol? ResolveRuntimeUnitType()
     {

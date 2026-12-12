@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Top-level program synthesis (2026-12-12)
+
+Both sources construct a readonly record struct containing the program,
+its main method and the optional asynchronous implementation. A single
+loop checks for value returns and awaits outside nested functions.
+The target supplies EntryPointServices. The C# host still selects input
+trees, resolves macro carriers and supplies the source namespace.
+
+Keep cache assignment after synthesis. The async bridge regression showed
+that return-type resolution can re-enter synthesis for the same tree.
+An insertion-only write threw on that path. The original assignment
+semantics preserve the outer call's completed result. Revisiting redundant
+work during re-entry requires checking symbol registration and ownership.
+
+All 4,786 .NET 11 bootstrap parity cases and 87 adjacent tests passed,
+including the async exit-code test and target entry-point policy test.
+The isolated Raven assembly passed ILVerify and 55 shared tests. The
+root must have a syntax tree for its location and reference. Raven reports
+RAV0403 for the explicit non-null assertion on that internal precondition.
+No native runtime or metadata persistence changes were made.
+
 ## Namespace member discovery (2026-12-12)
 
 Compilation resolves the merged namespace and its synthesized container.
