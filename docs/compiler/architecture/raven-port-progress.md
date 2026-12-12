@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Full Raven library integration at `e8469fe4e` (2026-12-12)
+
+The isolated .NET 11 build completed in 1h44m28s with 3,219 warnings and
+zero errors. The test harness initially lacked the seed reference assembly.
+Using the frozen seed DLL as its compile reference allowed the harness to
+build against the original output without rerunning the library build.
+Both harness DLLs matched the preserved implementation hashes.
+
+All 4,747 Raven parity tests passed with no skips. The corresponding C#
+suite passed 4,683 tests. The Raven harness adds implementation-specific
+contracts. This snapshot covers the parser and array store corrections,
+through `e8469fe4e`. Later compilation and declaration slices still need
+full integration. Logs and hashes are in
+`artifacts/compiler-port/integration-e8469fe4e`.
+
 ## File scope and function body classification (2026-12-12)
 
 Both compiler sources now collect executable globals, non-global members,
