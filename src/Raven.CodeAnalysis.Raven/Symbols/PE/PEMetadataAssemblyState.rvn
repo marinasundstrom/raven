@@ -32,7 +32,11 @@ internal class PEMetadataAssemblyState {
         _extensionConversionContainers = Lazy<ImmutableArray<Type>>(func() => CreateExtensionConversionContainers(_assembly), LazyThreadSafetyMode.ExecutionAndPublication)
     }
 
-    static func Create(assembly: Assembly) -> PEMetadataAssemblyState => s_states.GetValue(assembly, func(key) => Lazy<PEMetadataAssemblyState>(func() => CreateUncached(key), LazyThreadSafetyMode.ExecutionAndPublication)).Value
+    static func Create(assembly: Assembly) -> PEMetadataAssemblyState => GetLazyState(assembly).Value
+
+    internal static func GetLazyState(assembly: Assembly) -> Lazy<PEMetadataAssemblyState> =>
+        s_states.GetValue(assembly, static func(key) =>
+            Lazy<PEMetadataAssemblyState>(func() => CreateUncached(key), LazyThreadSafetyMode.ExecutionAndPublication))
 
     static func GetExtensionMethodContainers(assembly: Assembly, namespaceMetadataName: string, methodName: string) -> ImmutableArray<Type> => s_extensionStates.GetValue(assembly, func(key) => Lazy<PEMetadataExtensionMethodState>(func() => PEMetadataExtensionMethodState(key), LazyThreadSafetyMode.ExecutionAndPublication)).Value.GetExtensionMethodContainers(namespaceMetadataName, methodName)
 

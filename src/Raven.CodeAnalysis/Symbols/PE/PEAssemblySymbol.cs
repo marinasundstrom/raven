@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Immutable;
 using System.Reflection;
 
@@ -8,6 +9,7 @@ namespace Raven.CodeAnalysis.Symbols;
 internal partial class PEAssemblySymbol : PESymbol, ImportedAssemblySymbol, ReflectionAssemblySymbol
 {
     private readonly Assembly _assembly;
+    private readonly Lazy<PEMetadataAssemblyState> _metadataState;
     private PEModuleSymbol[] _modules = [];
     private NamespaceSymbol? _globalNamespace;
 
@@ -15,6 +17,7 @@ internal partial class PEAssemblySymbol : PESymbol, ImportedAssemblySymbol, Refl
         : base(null, null, null, locations)
     {
         _assembly = assembly;
+        _metadataState = PEMetadataAssemblyState.GetLazyState(assembly);
         AssemblyPath = assemblyPath;
     }
 
@@ -131,5 +134,5 @@ internal partial class PEAssemblySymbol : PESymbol, ImportedAssemblySymbol, Refl
 
     public Assembly GetAssemblyInfo() => _assembly;
 
-    internal PEMetadataAssemblyState MetadataState => PEMetadataAssemblyState.Create(_assembly);
+    internal PEMetadataAssemblyState MetadataState => _metadataState.Value;
 }

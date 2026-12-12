@@ -231,7 +231,12 @@ not change nullability-attribute decoding or add new constraint rules.
 
 PEMetadataAssemblyState is maintained in C# and Raven. It retains weak assembly
 keys, lazy publication and concurrent extension indexes, delegating immutable
-ordinary type lookup to PETypeIndex. Missing or unsupported assembly locations
+ordinary type lookup to PETypeIndex. Each PEAssemblySymbol retains the shared
+lazy state for its reflection assembly. Repeated lookups on that symbol skip
+the weak table. The first request for the index still triggers the type scan,
+even when multiple symbols refer to the same assembly.
+
+Missing or unsupported assembly locations
 fall back to reflection; partial type-load failures keep available types. Files
 and PE readers are disposed after metadata scans. Extension overloads contribute
 one container identity per result, with ordinal namespace/method matching.

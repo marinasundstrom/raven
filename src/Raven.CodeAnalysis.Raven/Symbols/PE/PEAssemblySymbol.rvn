@@ -18,12 +18,15 @@ import System.Threading.*
 internal partial open class PEAssemblySymbol : PESymbol, ImportedAssemblySymbol, ReflectionAssemblySymbol {
     private readonly field _assembly: Assembly
 
+    private readonly field _metadataState: Lazy<PEMetadataAssemblyState>
+
     private field _modules: PEModuleSymbol[] = []
 
     private field _globalNamespace: NamespaceSymbol? = null
 
     init(assembly: Assembly, locations: Location[], assemblyPath: string? = null) : base(null, null, null, locations) {
         _assembly = assembly
+        _metadataState = PEMetadataAssemblyState.GetLazyState(assembly)
         AssemblyPath = assemblyPath
     }
 
@@ -133,5 +136,5 @@ internal partial open class PEAssemblySymbol : PESymbol, ImportedAssemblySymbol,
 
     func GetAssemblyInfo() -> Assembly => _assembly
 
-    internal val MetadataState: PEMetadataAssemblyState => PEMetadataAssemblyState.Create(_assembly)
+    internal val MetadataState: PEMetadataAssemblyState => _metadataState.Value
 }

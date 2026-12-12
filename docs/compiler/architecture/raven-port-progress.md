@@ -16,6 +16,10 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## PE assembly index reuse (2026-12-12)
+
+The .NET reflection importer keeps one lazy index per assembly. Concurrent access through distinct symbols triggers a single scan. Native neoCLR image readers and writers are unchanged. On .NET 11, 81 focused tests and 4,884 C# parity tests passed. The same 11 assembly state tests passed against the isolated Raven implementation. IL verification exposed an independent exception filter issue in `ReadFriendAssemblyNames`, tracked in the following compiler fix.
+
 ## Nested function capture ownership (2026-12-12)
 
 The PE metadata cache exposed a capture ownership bug in the shared C# binder. The binder has no Raven counterpart yet. A nested function can use its factory’s parameters and locals, while a reference from outside a static factory still fails. On .NET 11 all 99 focused tests and 4,883 C# parity tests passed. No native neoCLR execution was performed.

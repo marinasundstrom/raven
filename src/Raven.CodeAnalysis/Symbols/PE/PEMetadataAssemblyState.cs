@@ -31,12 +31,14 @@ internal sealed class PEMetadataAssemblyState
             LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
-    public static PEMetadataAssemblyState Create(Assembly assembly)
+    public static PEMetadataAssemblyState Create(Assembly assembly) => GetLazyState(assembly).Value;
+
+    internal static Lazy<PEMetadataAssemblyState> GetLazyState(Assembly assembly)
         => s_states.GetValue(
             assembly,
             static key => new Lazy<PEMetadataAssemblyState>(
                 () => CreateUncached(key),
-                LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+                LazyThreadSafetyMode.ExecutionAndPublication));
 
     public static ImmutableArray<Type> GetExtensionMethodContainers(
         Assembly assembly,

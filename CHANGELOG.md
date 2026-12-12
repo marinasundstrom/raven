@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: C# and Raven PE assembly symbols now retain the shared lazy metadata index, avoiding a weak-table lookup on each access.
+
 - 2026-12-12: Fixed false RAV2204 diagnostics when an ordinary nested function captures parameters or locals of its enclosing static function expression. The semantic model now attributes these captures to the nested function.
 
 - 2026-12-12: Port union Value, HasValue and TryGetValue synthesis, sharing the nullable payload guard and preserving output initialization on every failure path.

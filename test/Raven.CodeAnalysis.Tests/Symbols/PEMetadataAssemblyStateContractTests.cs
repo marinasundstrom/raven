@@ -9,6 +9,22 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 [Trait("Target", "DotNet")]
 public sealed class PEMetadataAssemblyStateContractTests
 {
+    [Fact]
+    public void AssemblySymbolsShareOneDeferredIndexAcrossConcurrentReaders()
+    {
+        var assembly = new FailingAssembly(new TypeLoadException());
+        var first = new PEAssemblySymbol(assembly, []);
+        var second = new PEAssemblySymbol(assembly, []);
+        Assert.Equal(0, assembly.LoadCount);
+
+        var results = new PEMetadataAssemblyState[16];
+        Parallel.For(0, results.Length, i => results[i] = (i % 2 == 0 ? first : second).MetadataState);
+
+        Assert.All(results, state => Assert.Same(first.MetadataState, state));
+        Assert.Same(first.MetadataState, PEMetadataAssemblyState.Create(assembly));
+        Assert.Equal(1, assembly.LoadCount);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
