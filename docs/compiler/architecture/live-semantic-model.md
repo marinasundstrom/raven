@@ -414,6 +414,14 @@ Source declarations normally take precedence over metadata declarations in the
 same namespace and with the same identifier. Lookup services should make that
 precedence explicit instead of relying on merged tree traversal.
 
+Namespace path and simple type name caches publish hits and misses only
+when source signatures were already declared at the start of the lookup.
+An earlier metadata hit may still be shadowed by a source type, and an
+earlier namespace may still acquire a source part. A lookup that triggers
+declaration work must not publish the result of its incomplete traversal.
+The simple name cache distinguishes arity. Metadata-only lookup continues
+to bypass source types through the selected metadata provider.
+
 Alias targets follow this rule during early declaration binding too. While
 declaration completion is suppressed, qualified non-generic type aliases consult
 the source declaration index before retaining a metadata candidate. Only the

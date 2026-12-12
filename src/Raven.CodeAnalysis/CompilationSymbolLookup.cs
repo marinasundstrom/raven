@@ -6,19 +6,25 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal sealed class CompilationSymbolLookup
+internal interface CompilationLookupServices
 {
-    private static readonly object s_missing = new();
+    void EnsureSetup();
+    NamespaceSymbol GlobalNamespace { get; }
+    SourceNamespaceSymbol? SourceGlobalNamespace { get; }
+    ImmutableArray<AssemblySymbol> ReferencedAssemblySymbols { get; }
+    bool SourceDeclarationsDeclared { get; }
+    bool IsSourceNamespaceLookupDeclarationCompletionSuppressed { get; }
+    void DeclareIndexedSourceNamespace(NamespaceSymbol? parent, string name);
+    NamedTypeSymbol? DeclareIndexedSourceType(NamespaceSymbol? parent, string name);
+    NamedTypeSymbol? GetTypeByMetadataName(string metadataName);
+    NamedTypeSymbol? TryGetMetadataReferenceTypeByMetadataName(string metadataName);
+}
 
-    private readonly Compilation _compilation;
-    private readonly ConcurrentDictionary<string, object> _namespaceCache = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<SimpleNamedTypeLookupKey, object> _simpleNamedTypeCache = new();
-    private readonly ConcurrentDictionary<SourceExtensionContainerLookupKey, ImmutableArray<NamedTypeSymbol>> _sourceExtensionContainerCache = new();
-
-    public CompilationSymbolLookup(Compilation compilation)
-    {
-        _compilation = compilation;
-    }
+internal sealed partial class CompilationSymbolLookup(CompilationLookupServices compilation)
+{
+    private readonly CompilationLookupServices _compilation = compilation;
+    private readonly ConcurrentDictionary<string, NamespaceSymbol?> _namespaceCache = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<SimpleNamedTypeLookupKey, NamedTypeSymbol?> _simpleNamedTypeCache = new();
 
     public NamespaceSymbol? GetNamespace(string? metadataName)
     {
@@ -28,87 +34,59 @@ internal sealed class CompilationSymbolLookup
             return _compilation.GlobalNamespace;
 
         if (_namespaceCache.TryGetValue(metadataName, out var cached))
-            return ReferenceEquals(cached, s_missing) ? null : (NamespaceSymbol)cached;
+            return cached;
 
+        // Even a successful metadata lookup can be superseded by a source declaration.
+        var cacheable = _compilation.SourceDeclarationsDeclared;
         var resolved = GetNamespaceUncached(metadataName);
-        if (resolved is null && !_compilation.AreSourceDeclarationsDeclared)
-            return null;
-
-        _namespaceCache.TryAdd(metadataName, resolved ?? s_missing);
+        if (cacheable)
+            _namespaceCache.TryAdd(metadataName, resolved);
         return resolved;
     }
 
     public IEnumerable<NamespaceSymbol> EnumerateGlobalNamespaceRoots()
     {
-        if (_compilation.SourceGlobalNamespace is not null)
-            yield return _compilation.SourceGlobalNamespace;
+        if (_compilation.SourceGlobalNamespace is { } source)
+            yield return source;
 
-        foreach (var assembly in _compilation.Module.ReferencedAssemblySymbols)
+        foreach (var assembly in _compilation.ReferencedAssemblySymbols)
             yield return assembly.GlobalNamespace;
     }
 
     public ImmutableArray<Symbol> GetGlobalMembers(string name)
-    {
-        if (string.IsNullOrEmpty(name))
-            return ImmutableArray<Symbol>.Empty;
-
-        var builder = ImmutableArray.CreateBuilder<Symbol>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var root in EnumerateGlobalNamespaceRoots())
-        {
-            foreach (var member in root.GetMembers(name))
-            {
-                var key = member.GetShallowLookupIdentityKey();
-                if (seen.Add(key))
-                    builder.Add(member);
-            }
-        }
-
-        return builder.ToImmutable();
-    }
+        => string.IsNullOrEmpty(name) ? ImmutableArray<Symbol>.Empty : CollectGlobalMembers(name, false);
 
     public ImmutableArray<Symbol> GetGlobalMembersSourceFirst(string name)
-    {
-        if (string.IsNullOrEmpty(name))
-            return ImmutableArray<Symbol>.Empty;
+        => string.IsNullOrEmpty(name) ? ImmutableArray<Symbol>.Empty : CollectGlobalMembers(name, true);
 
-        var sourceMembers = _compilation.SourceGlobalNamespace?.GetMembers(name) ?? ImmutableArray<Symbol>.Empty;
-        if (!sourceMembers.IsDefaultOrEmpty)
+    public ImmutableArray<Symbol> GetGlobalMembers() => CollectGlobalMembers(null, false);
+
+    private ImmutableArray<Symbol> CollectGlobalMembers(string? name, bool sourceFirst)
+    {
+        var source = _compilation.SourceGlobalNamespace;
+        var sourceMembers = source is null ? ImmutableArray<Symbol>.Empty :
+            name is null ? source.GetMembers() : source.GetMembers(name);
+        if (sourceFirst && !sourceMembers.IsDefaultOrEmpty)
             return sourceMembers;
 
         var builder = ImmutableArray.CreateBuilder<Symbol>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-
+        AddMembers(sourceMembers, builder, seen);
         foreach (var assembly in _compilation.ReferencedAssemblySymbols)
         {
-            foreach (var member in assembly.GlobalNamespace.GetMembers(name))
-            {
-                var key = member.GetShallowLookupIdentityKey();
-                if (seen.Add(key))
-                    builder.Add(member);
-            }
+            var root = assembly.GlobalNamespace;
+            AddMembers(name is null ? root.GetMembers() : root.GetMembers(name), builder, seen);
         }
-
         return builder.ToImmutable();
     }
 
-    public ImmutableArray<Symbol> GetGlobalMembers()
+    private static void AddMembers(ImmutableArray<Symbol> members, ImmutableArray<Symbol>.Builder builder, HashSet<string> seen)
     {
-        var builder = ImmutableArray.CreateBuilder<Symbol>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var root in EnumerateGlobalNamespaceRoots())
+        foreach (var member in members)
         {
-            foreach (var member in root.GetMembers())
-            {
-                var key = member.GetShallowLookupIdentityKey();
-                if (seen.Add(key))
-                    builder.Add(member);
-            }
+            if (seen.Add(member.GetShallowLookupIdentityKey()))
+                builder.Add(member);
         }
-
-        return builder.ToImmutable();
     }
 
     public IEnumerable<NamedTypeSymbol> GetAllGlobalTypes()
@@ -159,7 +137,7 @@ internal sealed class CompilationSymbolLookup
         if (_compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed || !includeGlobalFallback)
         {
             _compilation.DeclareIndexedSourceNamespace(currentNamespace, name);
-            if (includeGlobalFallback)
+            if (includeGlobalFallback && currentNamespace is not null)
                 _compilation.DeclareIndexedSourceNamespace(null, name);
         }
 
@@ -211,7 +189,7 @@ internal sealed class CompilationSymbolLookup
             return null;
 
         if ((_compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed || !includeGlobalFallback) &&
-            _compilation.TryDeclareIndexedSourceType(currentNamespace, name, out var indexedSourceType))
+            _compilation.DeclareIndexedSourceType(currentNamespace, name) is { } indexedSourceType)
         {
             return indexedSourceType;
         }
@@ -281,61 +259,33 @@ internal sealed class CompilationSymbolLookup
 
         var key = new SimpleNamedTypeLookupKey(name, arity);
         if (_simpleNamedTypeCache.TryGetValue(key, out var cached))
-            return ReferenceEquals(cached, s_missing) ? null : (NamedTypeSymbol)cached;
+            return cached;
 
-        var resolved = _compilation.SourceGlobalNamespace?
-            .GetAllTypesRecursive()
-            .FirstOrDefault(candidate =>
-                string.Equals(candidate.Name, name, StringComparison.Ordinal) &&
-                (candidate.Arity == arity || candidate.TypeParameters.Length == arity));
-        resolved ??= _compilation.ReferencedAssemblySymbols
-            .OfType<ImportedAssemblySymbol>()
-            .Select(assembly => assembly.GetTypeBySimpleName(name, arity))
-            .FirstOrDefault(static candidate => candidate is not null);
-
-        if (resolved is null && !_compilation.AreSourceDeclarationsDeclared)
-            return null;
-
-        _simpleNamedTypeCache.TryAdd(key, resolved ?? s_missing);
+        var cacheable = _compilation.SourceDeclarationsDeclared;
+        var resolved = GetTypeBySimpleNameUncached(name, arity);
+        if (cacheable)
+            _simpleNamedTypeCache.TryAdd(key, resolved);
         return resolved;
     }
 
-    public ImmutableArray<NamedTypeSymbol> GetExtensionContainers(
-        NamespaceSymbol namespaceSymbol,
-        string? memberName,
-        ExtensionMemberKinds kinds)
+    private NamedTypeSymbol? GetTypeBySimpleNameUncached(string name, int arity)
     {
-        if (namespaceSymbol is null || kinds == ExtensionMemberKinds.None)
-            return ImmutableArray<NamedTypeSymbol>.Empty;
-
-        var builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-
-        if (!_compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed ||
-            _compilation.SourceDeclarationsDeclared ||
-            namespaceSymbol is not SourceNamespaceSymbol)
+        if (_compilation.SourceGlobalNamespace is { } source)
         {
-            foreach (var container in GetSourceExtensionContainers(namespaceSymbol, memberName, kinds))
+            foreach (var type in source.GetAllTypesRecursive())
             {
-                if (seen.Add(container.GetShallowLookupIdentityKey()))
-                    builder.Add(container);
+                if (type.Name == name && (type.Arity == arity || type.TypeParameters.Length == arity))
+                    return type;
             }
         }
 
-        if (!string.IsNullOrEmpty(memberName) &&
-            kinds.HasFlag(ExtensionMemberKinds.InstanceMethods))
+        foreach (var assembly in _compilation.ReferencedAssemblySymbols)
         {
-            foreach (var metadataNamespace in GetMetadataNamespacesFor(namespaceSymbol).OfType<INamespaceExtensionLookup>())
-            {
-                foreach (var container in metadataNamespace.GetExtensionMethodContainers(memberName!))
-                {
-                    if (seen.Add(container.GetShallowLookupIdentityKey()))
-                        builder.Add(container);
-                }
-            }
+            if (assembly is ImportedAssemblySymbol imported && imported.GetTypeBySimpleName(name, arity) is { } type)
+                return type;
         }
 
-        return builder.ToImmutable();
+        return null;
     }
 
     private IEnumerable<NamespaceSymbol> GetMetadataNamespacesFor(NamespaceSymbol namespaceSymbol)
@@ -387,16 +337,16 @@ internal sealed class CompilationSymbolLookup
         return MergeNamespaceCandidates(namespaces);
     }
 
-    private static NamespaceSymbol? MergeNamespaceCandidates(IEnumerable<NamespaceSymbol> namespaces)
+    private static NamespaceSymbol? MergeNamespaceCandidates(ImmutableArray<NamespaceSymbol>.Builder namespaces)
     {
+        if (namespaces.Count == 0)
+            return null;
+        if (namespaces.Count == 1)
+            return namespaces[0];
+
         var unique = namespaces.Distinct().ToImmutableArray();
 
-        return unique.Length switch
-        {
-            0 => null,
-            1 => unique[0],
-            _ => new MergedNamespaceSymbol(unique, null!)
-        };
+        return unique.Length == 1 ? unique[0] : new MergedNamespaceSymbol(unique, null);
     }
 
     private static NamespaceSymbol? TryResolve(NamespaceSymbol? root, string[] parts)
@@ -418,112 +368,4 @@ internal sealed class CompilationSymbolLookup
 
         return current;
     }
-
-    private ImmutableArray<NamedTypeSymbol> GetSourceExtensionContainers(
-        NamespaceSymbol namespaceSymbol,
-        string? memberName,
-        ExtensionMemberKinds kinds)
-    {
-        if (!_compilation.SourceDeclarationsDeclared)
-            return GetSourceExtensionContainersUncached(namespaceSymbol, memberName, kinds);
-
-        var key = new SourceExtensionContainerLookupKey(namespaceSymbol.GetShallowLookupIdentityKey(), memberName, kinds);
-        return _sourceExtensionContainerCache.GetOrAdd(
-            key,
-            _ => GetSourceExtensionContainersUncached(namespaceSymbol, memberName, kinds));
-    }
-
-    private static ImmutableArray<NamedTypeSymbol> GetSourceExtensionContainersUncached(
-        NamespaceSymbol namespaceSymbol,
-        string? memberName,
-        ExtensionMemberKinds kinds)
-    {
-        var builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
-        CollectSourceExtensionContainers(namespaceSymbol, memberName, kinds, builder);
-        return builder.ToImmutable();
-    }
-
-    private static void CollectSourceExtensionContainers(
-        NamespaceSymbol namespaceSymbol,
-        string? memberName,
-        ExtensionMemberKinds kinds,
-        ImmutableArray<NamedTypeSymbol>.Builder builder)
-    {
-        foreach (var member in namespaceSymbol.GetMembers())
-        {
-            switch (member)
-            {
-                case SourceNamedTypeSymbol sourceType
-                    when SourceExtensionContainerHasRequestedMember(sourceType, memberName, kinds):
-                    builder.Add(sourceType);
-                    CollectSourceExtensionContainers(sourceType, memberName, kinds, builder);
-                    break;
-
-                case SourceNamedTypeSymbol sourceType:
-                    CollectSourceExtensionContainers(sourceType, memberName, kinds, builder);
-                    break;
-
-                    // Extension scopes are namespace-specific. A namespace import makes
-                    // extension containers declared in that namespace available, but it
-                    // does not import extension containers from nested namespaces.
-            }
-        }
-    }
-
-    private static void CollectSourceExtensionContainers(
-        SourceNamedTypeSymbol sourceType,
-        string? memberName,
-        ExtensionMemberKinds kinds,
-        ImmutableArray<NamedTypeSymbol>.Builder builder)
-    {
-        var members = string.IsNullOrEmpty(memberName)
-            ? sourceType.GetDeclaredMembersWithoutEnsuring()
-            : sourceType.GetDeclaredMembersWithoutEnsuring(memberName!);
-
-        foreach (var nested in members.OfType<SourceNamedTypeSymbol>())
-        {
-            if (SourceExtensionContainerHasRequestedMember(nested, memberName, kinds))
-                builder.Add(nested);
-
-            CollectSourceExtensionContainers(nested, memberName, kinds, builder);
-        }
-    }
-
-    private static bool SourceExtensionContainerHasRequestedMember(
-        SourceNamedTypeSymbol sourceType,
-        string? memberName,
-        ExtensionMemberKinds kinds)
-    {
-        var members = string.IsNullOrEmpty(memberName)
-            ? sourceType.GetDeclaredMembersWithoutEnsuring()
-            : sourceType.GetDeclaredMembersWithoutEnsuring(memberName!);
-
-        foreach (var member in members)
-        {
-            if (member is MethodSymbol method)
-            {
-                if (kinds.HasFlag(ExtensionMemberKinds.InstanceMethods) && method.IsInstanceExtensionMember)
-                    return true;
-
-                if (kinds.HasFlag(ExtensionMemberKinds.StaticMethods) && method.IsStaticExtensionMember)
-                    return true;
-            }
-
-            if (member is PropertySymbol property)
-            {
-                if (kinds.HasFlag(ExtensionMemberKinds.InstanceProperties) && property.IsExtensionProperty)
-                    return true;
-
-                if (kinds.HasFlag(ExtensionMemberKinds.StaticProperties) && property.IsStaticExtensionMember)
-                    return true;
-            }
-        }
-
-        return false;
-    }
-
-    private readonly record struct SourceExtensionContainerLookupKey(
-        string NamespaceIdentity,
-        string? MemberName,
-        ExtensionMemberKinds Kinds);
 }

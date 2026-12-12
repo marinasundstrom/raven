@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Compilation symbol lookup (2026-12-12)
+
+Both implementations now handle global member discovery, namespace merging, source-first and metadata-only lookup, simple type names and imported conversion containers through CompilationLookupServices. The C# host supplies setup, indexed declarations, canonical type selection and the module's typed assembly array. Shared code avoids repeated global declaration requests, skips deduplication for single namespace candidates and avoids a LINQ pipeline for simple type lookup. Member-specific extension container lookup remains in a separate C# partial for the next slice.
+
+A .NET 11 reproduction returned StringBuilder from System.Runtime before and after source declaration with the old compiler. The new compiler resolves it from the consumer assembly once declared. All 4,980 C# parity cases, 12 isolated Raven cases and 155 focused cases passed. ILVerify accepted the Raven assembly. The focused run includes neoCLR semantic coverage. Native execution remains untested. The integration build at `94c018234` predates this slice.
+
 ## Namespace member expansion (2026-12-12)
 
 The C# and Raven iterators share the same expansion rules for direct members, declaration macros and top-level expression statements. The semantic model supplies the typed expansion results. Enumeration preserves source order and distinguishes an explicit empty member list from an unavailable expansion.

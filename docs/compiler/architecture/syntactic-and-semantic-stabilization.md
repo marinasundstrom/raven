@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Source precedence after provisional metadata hits (2026-12-12)
+
+Simple type and namespace lookup previously cached successful metadata hits
+even while source declarations were incomplete. A later source type could
+remain hidden, or a merged namespace could lack the source part. Both
+implementations now sample readiness before traversing symbols and only
+cache complete results. A global indexed namespace lookup also avoids
+requesting the same scope twice. `CompilationLookupContractTests` covers
+the transition, stable negative results, arity and provider selection.
+
 ## Cancellation during namespace expansion (2026-12-12)
 
 A macro can produce many namespace members from one invocation. The previous

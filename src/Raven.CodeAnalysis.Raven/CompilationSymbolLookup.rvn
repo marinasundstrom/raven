@@ -1,0 +1,361 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface CompilationLookupServices {
+    func EnsureSetup() -> ()
+
+    val GlobalNamespace: NamespaceSymbol { get; }
+
+    val SourceGlobalNamespace: SourceNamespaceSymbol? { get; }
+
+    val ReferencedAssemblySymbols: ImmutableArray<AssemblySymbol> { get; }
+
+    val SourceDeclarationsDeclared: bool { get; }
+
+    val IsSourceNamespaceLookupDeclarationCompletionSuppressed: bool { get; }
+
+    func DeclareIndexedSourceNamespace(parent: NamespaceSymbol?, name: string) -> ()
+
+    func DeclareIndexedSourceType(parent: NamespaceSymbol?, name: string) -> NamedTypeSymbol?
+
+    func GetTypeByMetadataName(metadataName: string) -> NamedTypeSymbol?
+
+    func TryGetMetadataReferenceTypeByMetadataName(metadataName: string) -> NamedTypeSymbol?
+}
+
+internal partial class CompilationSymbolLookup(private val _compilation: CompilationLookupServices) {
+    private readonly record struct SimpleNamedTypeLookupKey(Name: string, Arity: int)
+
+    private readonly field _namespaceCache: ConcurrentDictionary<string, NamespaceSymbol?> =
+        ConcurrentDictionary<string, NamespaceSymbol?>(StringComparer.Ordinal)
+
+    private readonly field _simpleNamedTypeCache: ConcurrentDictionary<SimpleNamedTypeLookupKey, NamedTypeSymbol?> =
+        ConcurrentDictionary<SimpleNamedTypeLookupKey, NamedTypeSymbol?>()
+
+    func GetNamespace(metadataName: string?) -> NamespaceSymbol? {
+        _compilation.EnsureSetup()
+        let path: string = metadataName else {
+            return _compilation.GlobalNamespace
+        }
+        if path.Length == 0 {
+            return _compilation.GlobalNamespace
+        }
+
+        if _namespaceCache.TryGetValue(path, out let cached) {
+            return cached
+        }
+
+        // Even a successful metadata lookup can be superseded by a source declaration.
+        let cacheable = _compilation.SourceDeclarationsDeclared
+        let resolved = GetNamespaceUncached(path)
+        if cacheable {
+            _namespaceCache.TryAdd(path, resolved)
+        }
+        return resolved
+    }
+
+    func EnumerateGlobalNamespaceRoots() -> IEnumerable<NamespaceSymbol> {
+        if let source: SourceNamespaceSymbol = _compilation.SourceGlobalNamespace {
+            yield source
+        }
+
+        for assembly in _compilation.ReferencedAssemblySymbols {
+            yield assembly.GlobalNamespace
+        }
+    }
+
+    func GetGlobalMembers(name: string) -> ImmutableArray<Symbol> {
+        if string.IsNullOrEmpty(name) {
+            return ImmutableArray<Symbol>.Empty
+        }
+        return CollectGlobalMembers(name, false)
+    }
+
+    func GetGlobalMembersSourceFirst(name: string) -> ImmutableArray<Symbol> {
+        if string.IsNullOrEmpty(name) {
+            return ImmutableArray<Symbol>.Empty
+        }
+        return CollectGlobalMembers(name, true)
+    }
+
+    func GetGlobalMembers() -> ImmutableArray<Symbol> => CollectGlobalMembers(null, false)
+
+    private func CollectGlobalMembers(name: string?, sourceFirst: bool) -> ImmutableArray<Symbol> {
+        var sourceMembers = ImmutableArray<Symbol>.Empty
+        if let source: SourceNamespaceSymbol = _compilation.SourceGlobalNamespace {
+            sourceMembers = if let key: string = name {
+                source.GetMembers(key)
+            } else {
+                source.GetMembers()
+            }
+        }
+        if sourceFirst && !sourceMembers.IsDefaultOrEmpty {
+            return sourceMembers
+        }
+
+        let builder = ImmutableArray.CreateBuilder<Symbol>()
+        let seen = HashSet<string>(StringComparer.Ordinal)
+        AddMembers(sourceMembers, builder, seen)
+        for assembly in _compilation.ReferencedAssemblySymbols {
+            let root = assembly.GlobalNamespace
+            let members = if let key: string = name {
+                root.GetMembers(key)
+            } else {
+                root.GetMembers()
+            }
+            AddMembers(members, builder, seen)
+        }
+        return builder.ToImmutable()
+    }
+
+    private static func AddMembers(members: ImmutableArray<Symbol>, builder: ImmutableArray<Symbol>.Builder, seen: HashSet<string>) {
+        for member in members {
+            if seen.Add(member.GetShallowLookupIdentityKey()) {
+                builder.Add(member)
+            }
+        }
+    }
+
+    func GetAllGlobalTypes() -> IEnumerable<NamedTypeSymbol> {
+        let seen = HashSet<string>(StringComparer.Ordinal)
+        for root in EnumerateGlobalNamespaceRoots() {
+            for type in root.GetAllTypesRecursive() {
+                if seen.Add(type.GetShallowLookupIdentityKey()) {
+                    yield type
+                }
+            }
+        }
+    }
+
+    func GetExtensionConversionContainers() -> IEnumerable<NamedTypeSymbol> {
+        let seen = HashSet<string>(StringComparer.Ordinal)
+        if let source: SourceNamespaceSymbol = _compilation.SourceGlobalNamespace {
+            for type in source.GetAllTypesRecursive() {
+                if ExtensionMemberFacts.HasStaticExtensionMembers(type) && seen.Add(type.GetShallowLookupIdentityKey()) {
+                    yield type
+                }
+            }
+        }
+
+        for assembly in _compilation.ReferencedAssemblySymbols {
+            let imported: ImportedAssemblySymbol = assembly else {
+                continue
+            }
+            for type in imported.GetExtensionConversionContainers() {
+                if seen.Add(type.GetShallowLookupIdentityKey()) {
+                    yield type
+                }
+            }
+        }
+    }
+
+    func LookupNamespaceSourceFirst(currentNamespace: NamespaceSymbol?, name: string, includeGlobalFallback: bool = true) -> NamespaceSymbol? {
+        if string.IsNullOrEmpty(name) {
+            return null
+        }
+        if _compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed || !includeGlobalFallback {
+            _compilation.DeclareIndexedSourceNamespace(currentNamespace, name)
+            if includeGlobalFallback && currentNamespace is not null {
+                _compilation.DeclareIndexedSourceNamespace(null, name)
+            }
+        }
+
+        let candidates = ImmutableArray.CreateBuilder<NamespaceSymbol>()
+        if let current: NamespaceSymbol = currentNamespace {
+            if let child: NamespaceSymbol = current.LookupNamespace(name) {
+                candidates.Add(child)
+            }
+            if current is SourceNamespaceSymbol {
+                for sibling in GetMetadataNamespacesFor(current) {
+                    if let child: NamespaceSymbol = sibling.LookupNamespace(name) {
+                        candidates.Add(child)
+                    }
+                }
+            }
+        }
+        if let scoped: NamespaceSymbol = MergeNamespaceCandidates(candidates) {
+            return scoped
+        }
+        if !includeGlobalFallback {
+            return null
+        }
+
+        if let source: NamespaceSymbol = _compilation.SourceGlobalNamespace?.LookupNamespace(name) {
+            candidates.Add(source)
+        }
+        for assembly in _compilation.ReferencedAssemblySymbols {
+            if let child: NamespaceSymbol = assembly.GlobalNamespace.LookupNamespace(name) {
+                candidates.Add(child)
+            }
+        }
+        return MergeNamespaceCandidates(candidates)
+    }
+
+    func LookupTypeSourceFirst(currentNamespace: NamespaceSymbol?, name: string, includeGlobalFallback: bool = true) -> TypeSymbol? {
+        if string.IsNullOrEmpty(name) {
+            return null
+        }
+        if _compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed || !includeGlobalFallback {
+            if let indexed: NamedTypeSymbol = _compilation.DeclareIndexedSourceType(currentNamespace, name) {
+                return indexed
+            }
+        }
+
+        if let source: SourceNamespaceSymbol = currentNamespace {
+            if let declared: TypeSymbol = source.LookupTypeDeclared(name) {
+                return declared
+            }
+            for sibling in GetMetadataNamespacesFor(source) {
+                if let candidate: TypeSymbol = sibling.LookupType(name) {
+                    return CanonicalMetadataType(candidate)
+                }
+            }
+        } else if let candidate: TypeSymbol = currentNamespace?.LookupType(name) {
+            return CanonicalMetadataType(candidate)
+        }
+        if !includeGlobalFallback {
+            return null
+        }
+        if let declared: TypeSymbol = _compilation.SourceGlobalNamespace?.LookupTypeDeclared(name) {
+            return declared
+        }
+        for assembly in _compilation.ReferencedAssemblySymbols {
+            if let candidate: TypeSymbol = assembly.GlobalNamespace.LookupType(name) {
+                return CanonicalMetadataType(candidate)
+            }
+        }
+        return null
+    }
+
+    // Match ImportBinder's canonical selection for duplicate bridge and facade types.
+    private func CanonicalMetadataType(type: TypeSymbol) -> TypeSymbol {
+        let named: NamedTypeSymbol = type else {
+            return type
+        }
+        return _compilation.GetTypeByMetadataName(named.ToFullyQualifiedMetadataName()) ?? type
+    }
+
+    func GetTypeByMetadataNameSourceFirst(metadataName: string) -> NamedTypeSymbol? {
+        if string.IsNullOrEmpty(metadataName) {
+            return null
+        }
+        return _compilation.GetTypeByMetadataName(metadataName)
+    }
+
+    func GetTypeByMetadataNameMetadataOnly(metadataName: string) -> NamedTypeSymbol? {
+        if string.IsNullOrEmpty(metadataName) {
+            return null
+        }
+        return _compilation.TryGetMetadataReferenceTypeByMetadataName(metadataName)
+    }
+
+    func GetTypeBySimpleName(name: string, arity: int) -> NamedTypeSymbol? {
+        if string.IsNullOrEmpty(name) {
+            return null
+        }
+        let key = SimpleNamedTypeLookupKey(name, arity)
+        if _simpleNamedTypeCache.TryGetValue(key, out let cached) {
+            return cached
+        }
+
+        let cacheable = _compilation.SourceDeclarationsDeclared
+        let resolved = GetTypeBySimpleNameUncached(name, arity)
+        if cacheable {
+            _simpleNamedTypeCache.TryAdd(key, resolved)
+        }
+        return resolved
+    }
+
+    private func GetTypeBySimpleNameUncached(name: string, arity: int) -> NamedTypeSymbol? {
+        if let source: SourceNamespaceSymbol = _compilation.SourceGlobalNamespace {
+            for type in source.GetAllTypesRecursive() {
+                if type.Name == name && (type.Arity == arity || type.TypeParameters.Length == arity) {
+                    return type
+                }
+            }
+        }
+        for assembly in _compilation.ReferencedAssemblySymbols {
+            let imported: ImportedAssemblySymbol = assembly else {
+                continue
+            }
+            if let type: NamedTypeSymbol = imported.GetTypeBySimpleName(name, arity) {
+                return type
+            }
+        }
+        return null
+    }
+
+    private func GetMetadataNamespacesFor(namespaceSymbol: NamespaceSymbol) -> IEnumerable<NamespaceSymbol> {
+        if namespaceSymbol is INamespaceExtensionLookup {
+            yield namespaceSymbol
+            return
+        }
+
+        let metadataName = namespaceSymbol.MetadataName
+        if string.IsNullOrEmpty(metadataName) {
+            for assembly in _compilation.ReferencedAssemblySymbols {
+                yield assembly.GlobalNamespace
+            }
+            return
+        }
+        let parts = metadataName.Split('.', StringSplitOptions.RemoveEmptyEntries)
+        for assembly in _compilation.ReferencedAssemblySymbols {
+            if let candidate: NamespaceSymbol = TryResolve(assembly.GlobalNamespace, parts) {
+                yield candidate
+            }
+        }
+    }
+
+    private func GetNamespaceUncached(metadataName: string) -> NamespaceSymbol? {
+        let parts = metadataName.Split('.', StringSplitOptions.RemoveEmptyEntries)
+        if parts.Length == 0 {
+            return _compilation.GlobalNamespace
+        }
+
+        let candidates = ImmutableArray.CreateBuilder<NamespaceSymbol>()
+        if let source: NamespaceSymbol = TryResolve(_compilation.SourceGlobalNamespace, parts) {
+            candidates.Add(source)
+        }
+        for assembly in _compilation.ReferencedAssemblySymbols {
+            if let candidate: NamespaceSymbol = TryResolve(assembly.GlobalNamespace, parts) {
+                candidates.Add(candidate)
+            }
+        }
+        return MergeNamespaceCandidates(candidates)
+    }
+
+    private static func MergeNamespaceCandidates(namespaces: ImmutableArray<NamespaceSymbol>.Builder) -> NamespaceSymbol? {
+        if namespaces.Count == 0 {
+            return null
+        }
+        if namespaces.Count == 1 {
+            return namespaces[0]
+        }
+        let unique = namespaces.Distinct().ToImmutableArray()
+        if unique.Length == 1 {
+            return unique[0]
+        }
+        return MergedNamespaceSymbol(unique, null)
+    }
+
+    private static func TryResolve(root: NamespaceSymbol?, parts: string[]) -> NamespaceSymbol? {
+        let start: NamespaceSymbol = root else {
+            return null
+        }
+        var current = start
+        for part in parts {
+            let child: NamespaceSymbol = current.LookupNamespace(part) ?? current.GetMembers(part).OfType<NamespaceSymbol>().FirstOrDefault() else {
+                return null
+            }
+            current = child
+        }
+        return current
+    }
+}

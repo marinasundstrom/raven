@@ -379,6 +379,21 @@ namespace Shared {
         Assert.Null(importedAssembly.GetTypeBySimpleName("Nested", 1));
     }
 
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNetSimpleNameLookup_ReconsidersMetadataHitAfterSourceDeclarations()
+    {
+        var compilation = CreateCompilation(SyntaxTree.ParseText("class StringBuilder { }"));
+        compilation.EnsureSetup();
+
+        var early = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.SymbolLookup.GetTypeBySimpleName("StringBuilder", 0));
+        Assert.NotSame(compilation.Assembly, early.ContainingAssembly);
+        compilation.EnsureSourceDeclarationsDeclared();
+
+        var declared = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.SymbolLookup.GetTypeBySimpleName("StringBuilder", 0));
+        Assert.Same(compilation.Assembly, declared.ContainingAssembly);
+        Assert.Same(declared, compilation.SymbolLookup.GetTypeBySimpleName("StringBuilder", 0));
+    }
+
     [Fact]
     public void SimpleNameLookup_RespectsArityAcrossSourceAndImportedTypes()
     {
