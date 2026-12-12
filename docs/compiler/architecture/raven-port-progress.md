@@ -16,6 +16,10 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Generic calls on different source owners (2026-12-12)
+
+The candidate aggregation port exposed a CLI builder lookup that conflated the declaring type and method arguments. A reduced two-owner example reproduced the failure on the previous host. The fix uses the original source method to obtain the builder and projects it onto each owner. Both symbol implementations already expose the required definition. Carry the change into the future Raven port of the CLI resolver. Native neoCLR emission uses separate machinery.
+
 ## Scoped extension cache policy (2026-12-12)
 
 Receiver and name caches check declaration readiness on each enumeration. Missing or invalid input exits before reading scope state. The three new shared tests cover those guards, transitions between uncached and cached searches, and case-sensitive names. Candidate aggregation and parent ordering remain in the C# binders for the next slice.

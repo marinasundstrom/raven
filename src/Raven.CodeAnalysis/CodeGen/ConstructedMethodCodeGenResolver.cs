@@ -38,7 +38,9 @@ internal static class ConstructedMethodCodeGenResolver
             .ToArray();
         runtimeTypeArguments = NormalizeStateMachineRuntimeTypes(construction, runtimeTypeArguments, codeGen);
 
-        if (methodSearchType is TypeBuilder && construction.Definition is SourceMethodSymbol sourceMethod)
+        // A constructed owner can wrap the source method in a substituted symbol.
+        // Resolve its builder from the declaration before mapping it onto that owner.
+        if (methodSearchType is TypeBuilder && construction.OriginalDefinition is SourceMethodSymbol sourceMethod)
         {
             if (codeGen.GetMemberBuilder(sourceMethod) is not MethodBuilder methodBuilder)
                 throw new InvalidOperationException($"Method builder for '{sourceMethod.Name}' is unavailable.");

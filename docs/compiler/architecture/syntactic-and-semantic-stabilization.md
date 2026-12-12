@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Generic methods on distinct constructed owners (2026-12-12)
+
+The extension candidate builder calls AddImports with the same query tuple
+for method and property builders. In CLI emission a substituted source method
+could reuse a builder already projected onto a different owner. Projection
+then failed and the fallback tried to reflect over an unfinished type.
+The reduced failure calls Pick<string> on both Picker<string> and Picker<int>.
+Resolve the original source method builder and project it onto the requested
+owner before applying method arguments. The C# and Raven symbols already
+expose the same OriginalDefinition. The CLI resolver is still C# only.
+
 ## Non-generic enumeration inside generic classes (2026-12-12)
 
 The scoped extension cache exposed a difference between the two enumerable

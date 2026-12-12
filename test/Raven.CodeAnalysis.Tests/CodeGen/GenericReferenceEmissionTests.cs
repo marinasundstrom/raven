@@ -15,6 +15,36 @@ public sealed class GenericReferenceEmissionTests(ITestOutputHelper output)
     private readonly ITestOutputHelper _output = output;
 
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void SameMethodTypeArgumentOnDifferentSourceOwnersKeepsEachConstruction()
+    {
+        var tree = SyntaxTree.ParseText("""
+            public struct Picker<T> {
+                func Pick<U>(first: T, second: U) -> U {
+                    return second
+                }
+            }
+
+            public class Entry {
+                static func Run() -> string {
+                    let other = Picker<string>()
+                    other.Pick("x", "first")
+                    let picker = Picker<int>()
+                    return picker.Pick(42, "picked")
+                }
+            }
+            """);
+        var compilation = Compilation.Create("ConstructedSourceMethod", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var run = loaded.Assembly.GetType("Entry")!.GetMethod("Run")!;
+        Assert.Equal("picked", run.Invoke(null, null));
+    }
+
+    [Fact]
     public void RepeatedEmissionKeepsConstructedSourceAndImportedMembersInEachAssembly()
     {
         var compilation = Compilation.Create("RepeatedGenericEmission", [SyntaxTree.ParseText("""

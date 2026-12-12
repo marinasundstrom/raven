@@ -6220,6 +6220,15 @@ failed before this correction; all 76 operator and adjacent metadata/runtime
 cases pass with it. Validation covers modern .NET only, not native neoCLR,
 .NET Framework or NanoFramework.
 
+When a generic source method belongs to a constructed generic type, the .NET
+emitter resolves the original method builder first. It maps the builder to the
+specific declaring type before applying the method arguments. For example,
+`Picker<string>.Pick<string>` and `Picker<int>.Pick<string>` share a source
+declaration and method arguments but require distinct owners. Reusing the
+first constructed member could cause reflection over an unfinished type.
+This is a CLI emission detail. Native neoCLR method resolution and the
+metadata image format are unchanged.
+
 Imported generic method references preserve the CLI signature of the method
 definition. The .NET emitter writes primitive elements inside arrays and generic
 arguments using their CLI element types. For example, an imported method returning
