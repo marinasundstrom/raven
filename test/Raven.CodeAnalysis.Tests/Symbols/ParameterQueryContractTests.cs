@@ -12,6 +12,36 @@ public sealed class ParameterQueryContractTests
     internal interface Provider : MethodSymbol, IMethodParameterInfo, IParameterConversionClassifier { }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MissingSignatureIsDistinctFromEmptySignature(bool available)
+    {
+        var method = Make<MethodSymbol>(SymbolKind.Method, "Method");
+        Set(method, "get_Parameters", available ? ImmutableArray<ParameterSymbol>.Empty : default);
+        Assert.Equal(available, MethodParameterQueries.TryGetCount(method, out var count));
+        Assert.Equal(0, count);
+        Assert.False(MethodParameterQueries.TryGetType(method, 0, out var type));
+        Assert.Null(type);
+        Assert.Equal(available, MethodParameterQueries.TryGetRequiredCount(method, 0, out var required, out var variadic));
+        Assert.Equal(0, required);
+        Assert.False(variadic);
+    }
+
+    [Fact]
+    public void RequiredCountUsesSingleSignatureSnapshot()
+    {
+        var method = Make<MethodSymbol>(SymbolKind.Method, "Method");
+        var parameter = Make<ParameterSymbol>(SymbolKind.Parameter, "values");
+        Set(parameter, "get_IsVarParams", true);
+        ((IdentityProxy)(object)parameter).ReadOnce.Add("get_IsVarParams");
+        Set(method, "get_Parameters", ImmutableArray.Create(parameter));
+        ((IdentityProxy)(object)method).ReadOnce.Add("get_Parameters");
+        Assert.True(MethodParameterQueries.TryGetRequiredCount(method, 0, out var required, out var variadic));
+        Assert.Equal(0, required);
+        Assert.True(variadic);
+    }
+
+    [Theory]
     [InlineData(0, 1, true)]
     [InlineData(1, 0, true)]
     [InlineData(3, 0, false)]

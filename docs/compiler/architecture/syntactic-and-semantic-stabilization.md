@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Extension receiver applicability and missing signatures (2026-12-12)
+
+The previous property path read the entire parameter list even when the
+accessor supplied receiver facts directly. Sharing the method query exposed a
+second problem. A default immutable array threw when the query read its length.
+The isolated Raven regression reproduced this failure. Both implementations
+now reject an unavailable signature, accept an initialized empty signature for
+count queries and use one snapshot for required counts. A provider that rejects
+a query remains authoritative. Tests also exercise constraint order, ref-like
+arguments, cyclic type arguments and delegation of substituted bounds.
+
 ## Extension receiver substitutions (2026-12-12)
 
 Both the original binder and conversion lookup accepted a rank-two array

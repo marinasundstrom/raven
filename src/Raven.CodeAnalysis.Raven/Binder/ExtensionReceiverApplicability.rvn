@@ -1,0 +1,173 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface ExtensionConstraintServices : TypeInferenceServices, MethodConstraintServices {
+    func ResolveConstraints(parameters: ImmutableArray<TypeParameterSymbol>) -> ()
+
+    func SubstituteConstraint(constraint: TypeSymbol, substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> TypeSymbol
+}
+
+internal readonly struct ExtensionReceiverApplicability(services: ExtensionConstraintServices) {
+    internal func AcceptsProperty(property: PropertySymbol, receiver: TypeSymbol?, partialMatch: bool) -> bool {
+        let accessor: MethodSymbol = property.GetMethod ?? property.SetMethod else {
+            return false
+        }
+        return SymbolExtensions.GetExtensionMemberKind(accessor) == ExtensionMemberKind.Instance &&
+            AcceptsMethod(accessor, receiver, partialMatch)
+    }
+
+    internal func AcceptsMethod(method: MethodSymbol, receiver: TypeSymbol?, partialMatch: bool) -> bool {
+        let actual: TypeSymbol = receiver else {
+            return true
+        }
+        if partialMatch || actual.TypeKind == TypeKind.Error {
+            return true
+        }
+
+        return MethodParameterQueries.TryGetType(method, 0, out let parameter) &&
+            parameter is TypeSymbol expected && Accepts(method, expected, actual)
+    }
+
+    internal func AcceptsStatic(member: Symbol, receiver: TypeSymbol?, partialMatch: bool) -> bool {
+        let parameter: TypeSymbol = member.GetExtensionReceiverType() else {
+            return false
+        }
+        let actual: TypeSymbol = receiver else {
+            return true
+        }
+        return partialMatch || actual.TypeKind == TypeKind.Error || Accepts(member, parameter, actual)
+    }
+
+    private func Accepts(member: Symbol, parameter: TypeSymbol, receiver: TypeSymbol) -> bool {
+        if parameter.TypeKind == TypeKind.Error {
+            return true
+        }
+
+        if !ContainsTypeParameters(parameter, null) {
+            if SymbolEqualityComparer.Default.Equals(parameter, receiver) {
+                return true
+            }
+
+            let conversion = services.ClassifyConversion(receiver, parameter, false)
+            return conversion.Exists && conversion.IsImplicit
+        }
+
+        let substitutions = Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default)
+        if !ExtensionReceiverInference(services, true).TryUnify(parameter, receiver, substitutions) {
+            return false
+        }
+
+        return match member {
+            MethodSymbol method => SatisfiesConstraints(method, substitutions)
+            PropertySymbol property => SatisfiesConstraints(property.GetMethod ?? property.SetMethod, substitutions)
+            _ => false
+        }
+    }
+
+    internal func SatisfiesConstraints(method: MethodSymbol?, substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> bool {
+        let candidate: MethodSymbol = method else {
+            return true
+        }
+        if substitutions.Count == 0 {
+            return true
+        }
+
+        let definition = candidate.OriginalDefinition ?? candidate
+        if let container: NamedTypeSymbol = definition.ContainingType {
+            if !CheckParameters(container.TypeParameters, substitutions) {
+                return false
+            }
+        }
+        return CheckParameters(definition.TypeParameters, substitutions)
+    }
+
+    private func CheckParameters(parameters: ImmutableArray<TypeParameterSymbol>, substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> bool {
+        if parameters.IsDefaultOrEmpty {
+            return true
+        }
+
+        services.ResolveConstraints(parameters)
+        for parameter in parameters {
+            if !substitutions.TryGetValue(parameter, out let argument) {
+                continue
+            }
+
+            let kind = parameter.ConstraintKind
+            if SemanticFacts.MayBeRefLike(argument) && (kind & TypeParameterConstraintKind.AllowByRefLike) == 0 {
+                return false
+            }
+            if (kind & TypeParameterConstraintKind.FunctionType) != 0 && !SemanticFacts.SatisfiesFunctionTypeConstraint(argument) {
+                return false
+            }
+            if (kind & TypeParameterConstraintKind.ReferenceType) != 0 && !SemanticFacts.SatisfiesReferenceTypeConstraint(argument) {
+                return false
+            }
+            if (kind & TypeParameterConstraintKind.ValueType) != 0 && !SemanticFacts.SatisfiesValueTypeConstraint(argument) {
+                return false
+            }
+            if (kind & TypeParameterConstraintKind.NotNull) != 0 && !SemanticFacts.SatisfiesNotNullConstraint(argument) {
+                return false
+            }
+            if (kind & TypeParameterConstraintKind.Constructor) != 0 && !SemanticFacts.SatisfiesConstructorConstraint(argument) {
+                return false
+            }
+            if (kind & TypeParameterConstraintKind.TypeConstraint) == 0 {
+                continue
+            }
+
+            for constraint in parameter.ConstraintTypes {
+                let bound = services.SubstituteConstraint(constraint, substitutions)
+                if bound is TypeParameterSymbol pending && !substitutions.ContainsKey(pending) {
+                    continue
+                }
+                if bound is not ErrorTypeSymbol && !services.SatisfiesTypeConstraint(argument, bound) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    private static func ContainsTypeParameters(type: TypeSymbol, visited: HashSet<TypeSymbol>?) -> bool {
+        if type is TypeParameterSymbol {
+            return true
+        }
+
+        if let named: NamedTypeSymbol = type {
+            let arguments = if let constructed: ConstructedNamedTypeSymbol = named {
+                constructed.GetExplicitTypeArgumentsForInference()
+            } else {
+                named.TypeArguments
+            }
+            if arguments.IsDefaultOrEmpty {
+                return false
+            }
+
+            let seen = visited ?? HashSet<TypeSymbol>(ReferenceEqualityComparer.Instance)
+            if !seen.Add(type) {
+                return false
+            }
+            for argument in arguments {
+                if ContainsTypeParameters(argument, seen) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        let element: TypeSymbol? = match type {
+            ArrayTypeSymbol array => array.ElementType
+            NullableTypeSymbol nullable => nullable.UnderlyingType
+            _ => null
+        }
+        let nested: TypeSymbol = element else {
+            return false
+        }
+
+        let path = visited ?? HashSet<TypeSymbol>(ReferenceEqualityComparer.Instance)
+        return path.Add(type) && ContainsTypeParameters(nested, path)
+    }
+}

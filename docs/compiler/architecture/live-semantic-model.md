@@ -430,6 +430,15 @@ takes one snapshot per visited type, without forcing declarations. It filters
 the members by name while visiting nested types independently, and skips
 child namespaces. Receiver applicability remains a binder decision.
 
+ExtensionReceiverApplicability checks instance and static methods and
+properties. Partial lookup and error recovery defer receiver matching. A static
+candidate must still declare a receiver. Concrete matches allow identity and
+standard implicit conversions. Generic matches check inferred arguments against
+the original container parameters before the method parameters, leaving
+uninferred parameters for invocation binding. The binder provides constraint
+resolution and substitution through ExtensionConstraintServices. RuntimeSelfTypes
+retains responsibility for target-specific conformance.
+
 ExtensionReceiverInference matches a named receiver directly, then tries its
 interfaces and base classes in order. A failed candidate leaves the caller's
 substitutions unchanged, including bindings widened by implicit conversions.

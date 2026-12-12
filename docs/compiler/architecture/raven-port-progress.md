@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Extension receiver applicability (2026-12-12)
+
+ExtensionReceiverApplicability shares receiver matching and inferred constraint checks across instance and static methods and properties. The C# binder supplies source resolution, substitution, conversion and target conformance through ExtensionConstraintServices. Simple receivers avoid allocating a cycle guard. Required-count queries read the parameter list once. The next step is to share method and property construction and skip inference when neither the method nor its container is generic.
+
+On .NET 11, 5,054 C# parity cases and 105 isolated Raven cases passed, including 19 new shared cases. ILVerify accepted the isolated assembly. All 179 focused tests, 146 extension suite cases and 126 adjacent tests passed, including compiler checks for both .NET and neoCLR receivers, constraints and metadata. The integration build at `94c018234` predates this slice. Native neoCLR execution remains untested here.
+
 ## Extension receiver inference (2026-12-12)
 
 The binder and extension conversion lookup now share ExtensionReceiverInference. The Raven port uses explicit captures for nullable out arguments. Both implementations retain the conversion policy of each caller. Receiver eligibility and constraint checking remain in the C# binder. A follow-up can share those checks and avoid allocating a cycle guard for a simple receiver type.

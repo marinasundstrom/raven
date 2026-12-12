@@ -11,8 +11,9 @@ internal static class MethodParameterQueries
         if (method is IMethodParameterInfo info)
             return info.TryGetParameterCount(out count);
 
-        count = method.Parameters.Length;
-        return true;
+        var parameters = method.Parameters;
+        count = parameters.IsDefault ? 0 : parameters.Length;
+        return !parameters.IsDefault;
     }
 
     internal static bool TryGetType(MethodSymbol method, int index, [NotNullWhen(true)] out TypeSymbol? type)
@@ -21,7 +22,7 @@ internal static class MethodParameterQueries
             return info.TryGetParameterType(index, out type);
 
         var parameters = method.Parameters;
-        if (index < 0 || index >= parameters.Length)
+        if (parameters.IsDefault || index < 0 || index >= parameters.Length)
         {
             type = null;
             return false;
@@ -35,11 +36,14 @@ internal static class MethodParameterQueries
     {
         requiredCount = 0;
         hasParams = false;
-        if (!TryGetCount(method, out var parameterCount) || parameterOffset < 0 || parameterOffset > parameterCount)
+        if (parameterOffset < 0)
             return false;
 
         if (method is IMethodParameterInfo info)
         {
+            if (!info.TryGetParameterCount(out var parameterCount) || parameterOffset > parameterCount)
+                return false;
+
             for (var i = parameterOffset; i < parameterCount; i++)
             {
                 if (!info.TryGetParameterUsage(i, out var isOptional, out var isVariadic))
@@ -53,11 +57,15 @@ internal static class MethodParameterQueries
         }
 
         var parameters = method.Parameters;
+        if (parameters.IsDefault || parameterOffset > parameters.Length)
+            return false;
+
         for (var i = parameterOffset; i < parameters.Length; i++)
         {
             var parameter = parameters[i];
-            hasParams |= parameter.IsVarParams;
-            if (!parameter.HasExplicitDefaultValue && !parameter.IsVarParams)
+            var isVariadic = parameter.IsVarParams;
+            hasParams |= isVariadic;
+            if (!isVariadic && !parameter.HasExplicitDefaultValue)
                 requiredCount++;
         }
         return true;

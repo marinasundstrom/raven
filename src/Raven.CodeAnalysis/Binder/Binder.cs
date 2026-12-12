@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal abstract partial class Binder : ExtensionLookupServices, ExtensionScopeServices
+internal abstract partial class Binder : ExtensionLookupServices, ExtensionScopeServices, ExtensionConstraintServices
 {
     protected readonly DiagnosticBag _diagnostics;
 
@@ -601,7 +601,7 @@ internal abstract partial class Binder : ExtensionLookupServices, ExtensionScope
     {
         foreach (MethodSymbol method in ExtensionScopeDiscovery.Enumerate(this, scope, name, includePartialMatches, ExtensionMemberKinds.InstanceMethods))
         {
-            if (!IsExtensionCandidateForReceiver(method, receiverType, includePartialMatches))
+            if (!ReceiverApplicability.AcceptsMethod(method, receiverType, includePartialMatches))
                 continue;
 
             if (!IsSymbolAccessible(method))
@@ -632,7 +632,7 @@ internal abstract partial class Binder : ExtensionLookupServices, ExtensionScope
     {
         foreach (PropertySymbol property in ExtensionScopeDiscovery.Enumerate(this, scope, name, includePartialMatches, ExtensionMemberKinds.InstanceProperties))
         {
-            if (!IsExtensionPropertyCandidateForReceiver(property, receiverType, includePartialMatches))
+            if (!ReceiverApplicability.AcceptsProperty(property, receiverType, includePartialMatches))
                 continue;
 
             if (!IsSymbolAccessible(property))
@@ -653,7 +653,7 @@ internal abstract partial class Binder : ExtensionLookupServices, ExtensionScope
             if (FrameworkProjectionCatalog.IsProjectionAdapter(method))
                 continue;
 
-            if (!IsExtensionStaticCandidateForReceiver(method, receiverType, includePartialMatches))
+            if (!ReceiverApplicability.AcceptsStatic(method, receiverType, includePartialMatches))
                 continue;
 
             if (!IsSymbolAccessible(method))
@@ -671,7 +671,7 @@ internal abstract partial class Binder : ExtensionLookupServices, ExtensionScope
     {
         foreach (PropertySymbol property in ExtensionScopeDiscovery.Enumerate(this, scope, name, includePartialMatches, ExtensionMemberKinds.StaticProperties))
         {
-            if (!IsExtensionStaticCandidateForReceiver(property, receiverType, includePartialMatches))
+            if (!ReceiverApplicability.AcceptsStatic(property, receiverType, includePartialMatches))
                 continue;
 
             if (!IsSymbolAccessible(property))
@@ -789,7 +789,7 @@ internal abstract partial class Binder : ExtensionLookupServices, ExtensionScope
         if (!new ExtensionReceiverInference(Compilation, includeUserDefined: true).TryUnify(receiverParameterType, receiverType, substitutions))
             return false;
 
-        if (!SatisfiesInferredTypeParameterConstraints(methodDefinition, substitutions))
+        if (!ReceiverApplicability.SatisfiesConstraints(methodDefinition, substitutions))
             return false;
 
         if (!methodDefinition.TypeParameters.IsDefaultOrEmpty && methodDefinition.TypeParameters.Length > 0)
@@ -867,7 +867,7 @@ internal abstract partial class Binder : ExtensionLookupServices, ExtensionScope
         if (!new ExtensionReceiverInference(Compilation, includeUserDefined: true).TryUnify(extensionReceiverType, receiverType, substitutions))
             return false;
 
-        if (!SatisfiesInferredTypeParameterConstraints(methodDefinition, substitutions))
+        if (!ReceiverApplicability.SatisfiesConstraints(methodDefinition, substitutions))
             return false;
 
         if (!methodDefinition.TypeParameters.IsDefaultOrEmpty && methodDefinition.TypeParameters.Length > 0)
@@ -921,81 +921,6 @@ internal abstract partial class Binder : ExtensionLookupServices, ExtensionScope
         return false;
     }
 
-    private bool IsExtensionPropertyCandidateForReceiver(
-        PropertySymbol property,
-        TypeSymbol receiverType,
-        bool includePartialMatches)
-    {
-        var accessor = property.GetMethod ?? property.SetMethod;
-        if (accessor is null || !accessor.IsInstanceExtensionMember)
-            return false;
-
-        if (includePartialMatches)
-            return true;
-
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-            return true;
-
-        if (accessor.Parameters.IsDefaultOrEmpty || accessor.Parameters.Length == 0)
-            return false;
-
-        var parameterType = accessor.Parameters[0].Type;
-        if (parameterType is null || parameterType.TypeKind == TypeKind.Error)
-            return true;
-
-        if (ContainsTypeParameters(parameterType))
-        {
-            var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-            return new ExtensionReceiverInference(Compilation, includeUserDefined: true).TryUnify(parameterType, receiverType, substitutions) &&
-                   SatisfiesInferredTypeParameterConstraints(accessor, substitutions);
-        }
-
-        if (SymbolEqualityComparer.Default.Equals(parameterType, receiverType))
-            return true;
-
-        var conversion = Compilation.ClassifyConversion(receiverType, parameterType, includeUserDefined: false);
-        return conversion.Exists && conversion.IsImplicit;
-    }
-
-    private bool IsExtensionStaticCandidateForReceiver(
-        Symbol member,
-        TypeSymbol receiverType,
-        bool includePartialMatches)
-    {
-        var extensionReceiverType = member.GetExtensionReceiverType();
-        if (extensionReceiverType is null)
-            return false;
-
-        if (includePartialMatches)
-            return true;
-
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-            return true;
-
-        if (extensionReceiverType.TypeKind == TypeKind.Error)
-            return true;
-
-        if (ContainsTypeParameters(extensionReceiverType))
-        {
-            var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-            if (!new ExtensionReceiverInference(Compilation, includeUserDefined: true).TryUnify(extensionReceiverType, receiverType, substitutions))
-                return false;
-
-            return member switch
-            {
-                MethodSymbol method => SatisfiesInferredTypeParameterConstraints(method, substitutions),
-                PropertySymbol property => SatisfiesInferredTypeParameterConstraints(property.GetMethod ?? property.SetMethod, substitutions),
-                _ => false
-            };
-        }
-
-        if (SymbolEqualityComparer.Default.Equals(extensionReceiverType, receiverType))
-            return true;
-
-        var conversion = Compilation.ClassifyConversion(receiverType, extensionReceiverType, includeUserDefined: false);
-        return conversion.Exists && conversion.IsImplicit;
-    }
-
     bool ExtensionScopeServices.IsSourceNamespaceLookupDeclarationCompletionSuppressed
         => Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed;
 
@@ -1006,172 +931,19 @@ internal abstract partial class Binder : ExtensionLookupServices, ExtensionScope
         NamespaceSymbol scope, string name, ExtensionMemberKinds kind)
         => Compilation.SymbolLookup.GetExtensionContainers(scope, name, kind);
 
-    private bool IsExtensionCandidateForReceiver(
-        MethodSymbol method,
-        TypeSymbol receiverType,
-        bool includePartialMatches)
-    {
-        if (includePartialMatches)
-            return true;
+    private ExtensionReceiverApplicability ReceiverApplicability => new(this);
 
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-            return true;
+    Conversion TypeInferenceServices.ClassifyConversion(TypeSymbol source, TypeSymbol destination, bool includeUserDefined)
+        => Compilation.ClassifyConversion(source, destination, includeUserDefined);
 
-        if (!MethodParameterQueries.TryGetType(method, 0, out var parameterType))
-            return false;
+    bool MethodConstraintServices.SatisfiesTypeConstraint(TypeSymbol argument, TypeSymbol constraint)
+        => RuntimeSelfTypes.SatisfiesConstraint(Compilation, argument, constraint);
 
-        if (parameterType is null || parameterType.TypeKind == TypeKind.Error)
-            return true;
+    void ExtensionConstraintServices.ResolveConstraints(ImmutableArray<TypeParameterSymbol> parameters)
+        => EnsureTypeParameterConstraintTypesResolved(parameters);
 
-        if (ContainsTypeParameters(parameterType))
-        {
-            var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-            return new ExtensionReceiverInference(Compilation, includeUserDefined: true).TryUnify(parameterType, receiverType, substitutions) &&
-                   SatisfiesInferredTypeParameterConstraints(method, substitutions);
-        }
-
-        if (SymbolEqualityComparer.Default.Equals(parameterType, receiverType))
-            return true;
-
-        var conversion = Compilation.ClassifyConversion(receiverType, parameterType, includeUserDefined: false);
-        return conversion.Exists && conversion.IsImplicit;
-    }
-
-    private bool SatisfiesInferredTypeParameterConstraints(
-        MethodSymbol? method,
-        Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
-    {
-        if (method is null || substitutions.Count == 0)
-            return true;
-
-        var methodDefinition = method.OriginalDefinition ?? method;
-
-        if (methodDefinition.ContainingType is NamedTypeSymbol containingType &&
-            !SatisfiesInferredTypeParameterConstraints(containingType.TypeParameters, substitutions))
-        {
-            return false;
-        }
-
-        return SatisfiesInferredTypeParameterConstraints(methodDefinition.TypeParameters, substitutions);
-    }
-
-    private bool SatisfiesInferredTypeParameterConstraints(
-        ImmutableArray<TypeParameterSymbol> typeParameters,
-        Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
-    {
-        if (typeParameters.IsDefaultOrEmpty || substitutions.Count == 0)
-            return true;
-
-        EnsureTypeParameterConstraintTypesResolved(typeParameters);
-
-        foreach (var typeParameter in typeParameters)
-        {
-            if (!substitutions.TryGetValue(typeParameter, out var typeArgument))
-                continue;
-
-            var constraintKind = typeParameter.ConstraintKind;
-
-            if (SemanticFacts.MayBeRefLike(typeArgument) &&
-                (constraintKind & TypeParameterConstraintKind.AllowByRefLike) == 0)
-            {
-                return false;
-            }
-
-            if (constraintKind.HasFlag(TypeParameterConstraintKind.FunctionType) && !SemanticFacts.SatisfiesFunctionTypeConstraint(typeArgument))
-                return false;
-
-            if ((constraintKind & TypeParameterConstraintKind.ReferenceType) != 0 &&
-                !SemanticFacts.SatisfiesReferenceTypeConstraint(typeArgument))
-            {
-                return false;
-            }
-
-            if ((constraintKind & TypeParameterConstraintKind.ValueType) != 0 &&
-                !SemanticFacts.SatisfiesValueTypeConstraint(typeArgument))
-            {
-                return false;
-            }
-
-            if ((constraintKind & TypeParameterConstraintKind.NotNull) != 0 &&
-                !SemanticFacts.SatisfiesNotNullConstraint(typeArgument))
-            {
-                return false;
-            }
-
-            if ((constraintKind & TypeParameterConstraintKind.Constructor) != 0 &&
-                !SemanticFacts.SatisfiesConstructorConstraint(typeArgument))
-            {
-                return false;
-            }
-
-            if ((constraintKind & TypeParameterConstraintKind.TypeConstraint) == 0)
-                continue;
-
-            foreach (var constraintType in typeParameter.ConstraintTypes)
-            {
-                var substitutedConstraint = SubstituteConstraintType(constraintType, substitutions);
-
-                if (substitutedConstraint is TypeParameterSymbol unsubstituted &&
-                    !substitutions.ContainsKey(unsubstituted))
-                {
-                    continue;
-                }
-
-                if (substitutedConstraint is ErrorTypeSymbol)
-                    continue;
-
-                if (substitutedConstraint is NamedTypeSymbol namedConstraint)
-                {
-                    if (!RuntimeSelfTypes.SatisfiesConstraint(Compilation, typeArgument, namedConstraint))
-                        return false;
-
-                    continue;
-                }
-
-                if (!RuntimeSelfTypes.SatisfiesConstraint(Compilation, typeArgument, substitutedConstraint))
-                    return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool ContainsTypeParameters(TypeSymbol type)
-        => ContainsTypeParameters(type, new HashSet<TypeSymbol>(ReferenceEqualityComparer.Instance));
-
-    private static bool ContainsTypeParameters(TypeSymbol type, HashSet<TypeSymbol> visited)
-    {
-        if (!visited.Add(type))
-            return false;
-
-        switch (type)
-        {
-            case TypeParameterSymbol:
-                return true;
-            case ConstructedNamedTypeSymbol constructed:
-                foreach (var argument in constructed.GetExplicitTypeArgumentsForInference())
-                {
-                    if (ContainsTypeParameters(argument, visited))
-                        return true;
-                }
-
-                return false;
-            case NamedTypeSymbol named when !named.TypeArguments.IsDefaultOrEmpty:
-                foreach (var argument in named.TypeArguments)
-                {
-                    if (ContainsTypeParameters(argument, visited))
-                        return true;
-                }
-
-                return false;
-            case ArrayTypeSymbol array:
-                return ContainsTypeParameters(array.ElementType, visited);
-            case NullableTypeSymbol nullable:
-                return ContainsTypeParameters(nullable.UnderlyingType, visited);
-            default:
-                return false;
-        }
-    }
+    TypeSymbol ExtensionConstraintServices.SubstituteConstraint(TypeSymbol constraint, Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
+        => SubstituteConstraintType(constraint, substitutions);
 
     public virtual BoundExpression BindExpression(ExpressionSyntax expression)
     {

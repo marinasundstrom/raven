@@ -8,8 +8,9 @@ internal static class MethodParameterQueries {
         if let info: IMethodParameterInfo = method {
             return info.TryGetParameterCount(out count)
         }
-        count = method.Parameters.Length
-        return true
+        let parameters = method.Parameters
+        count = if parameters.IsDefault then 0 else parameters.Length
+        return !parameters.IsDefault
     }
 
     internal static func TryGetType(method: MethodSymbol, index: int, [NotNullWhen(true)] out type: TypeSymbol?) -> bool {
@@ -17,7 +18,7 @@ internal static class MethodParameterQueries {
             return info.TryGetParameterType(index, out type)
         }
         let parameters = method.Parameters
-        if index < 0 || index >= parameters.Length {
+        if parameters.IsDefault || index < 0 || index >= parameters.Length {
             type = null
             return false
         }
@@ -28,10 +29,13 @@ internal static class MethodParameterQueries {
     internal static func TryGetRequiredCount(method: MethodSymbol, parameterOffset: int, out requiredCount: int, out hasParams: bool) -> bool {
         requiredCount = 0
         hasParams = false
-        if !TryGetCount(method, out let parameterCount) || parameterOffset < 0 || parameterOffset > parameterCount {
+        if parameterOffset < 0 {
             return false
         }
         if let info: IMethodParameterInfo = method {
+            if !info.TryGetParameterCount(out let parameterCount) || parameterOffset > parameterCount {
+                return false
+            }
             for i in parameterOffset..parameterCount {
                 if !info.TryGetParameterUsage(i, out let isOptional, out let isVariadic) {
                     return false
@@ -44,10 +48,14 @@ internal static class MethodParameterQueries {
             return true
         }
         let parameters = method.Parameters
+        if parameters.IsDefault || parameterOffset > parameters.Length {
+            return false
+        }
         for i in parameterOffset..parameters.Length {
             let parameter = parameters[i]
-            hasParams |= parameter.IsVarParams
-            if !parameter.HasExplicitDefaultValue && !parameter.IsVarParams {
+            let variadic = parameter.IsVarParams
+            hasParams |= variadic
+            if !variadic && !parameter.HasExplicitDefaultValue {
                 requiredCount++
             }
         }

@@ -3201,6 +3201,11 @@ types and optional/variadic usage facts. `MethodParameterQueries` uses this
 internal capability for semantic-model count, required-count and type queries,
 with the existing full-symbol path for symbols without the capability. A failed
 provider query remains unavailable; it does not trigger full `Parameters` access.
+Instance extension applicability queries parameter zero through this contract
+for both methods and property accessors. For symbols without the capability,
+a default parameter array means the signature is unavailable. An initialized
+empty array represents a known zero-parameter signature. Required-count queries
+read the signature once and skip default-value lookup for variadic parameters.
 Source and constructed symbols retain their existing signature/substitution path.
 
 The PE adapter retains reflection-backed lazy loading, by-reference element-type
