@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Propagation in statement and declaration lowering (2026-12-12)
+
+Both statement passes append to the enclosing block. A declaration
+builder is created only after the first change. The ordinary declarator
+visitor handles non-propagating initializers once. The propagation path
+preserves the original fixed storage, using flag and cleanup boundary.
+Direct and parenthesized discards both retain the residual return.
+
+The same nine new cases run against both sources. On .NET 11, 5,225 C#
+parity cases and 72 isolated Raven cases passed. IL verification succeeded.
+All 128 propagation tests, 46 pointer and disposal tests and 84 adjacent
+cases passed. The neoCLR profile tests ran on .NET without native execution.
+The integration snapshot at `5f3302344` predates this slice.
+
 ## Propagation inside initializers (2026-12-12)
 
 Both sources rewrite propagating initializers before evaluating the

@@ -9,6 +9,93 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 [Trait("Target", "Shared")]
 public sealed class PropagationLoweringContractTests
 {
+    [Fact]
+    public void UnchangedStatementsVisitEachInitializerOnceAndReuseTheOriginalNodes()
+    {
+        var type = Named("Lib", "Value");
+        var value = new BoundDefaultValueExpression(type);
+        var declaration = new BoundLocalDeclarationStatement([new BoundVariableDeclarator(Local("x", type).Local, value)]);
+        var expression = new BoundExpressionStatement(value);
+        var host = new Host();
+        var pass = new PropagationStatements(host, host);
+        var statements = new List<BoundStatement>();
+        pass.AppendDeclaration(declaration, statements);
+        pass.AppendExpression(expression, statements, false);
+        Assert.Equal<BoundStatement>([declaration, expression], statements);
+        Assert.Equal<BoundExpression>([value, value], host.Visits);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PropagatedDeclarationKeepsFixedStorageAndStartsCleanupBeforeTheNextInitializer(bool use)
+    {
+        var type = Named("Lib", "Value");
+        var value = new BoundDefaultValueExpression(type);
+        var pinned = Local("pinned", type);
+        var address = new BoundAddressOfExpression(pinned);
+        var first = new BoundVariableDeclarator(Local("a", type).Local, value);
+        var second = new BoundVariableDeclarator(Local("b", type).Local, Propagate(value, type), address, pinned.Local);
+        var third = new BoundVariableDeclarator(Local("c", type).Local, value);
+        var declaration = new BoundLocalDeclarationStatement([first, second, third], use);
+        var host = new Host();
+        var statements = new List<BoundStatement>();
+        new PropagationStatements(host, host).AppendDeclaration(declaration, statements);
+
+        Assert.Equal(1, host.Propagations);
+        Assert.Equal<BoundExpression>([value, value], host.Visits);
+        var declarations = statements.OfType<BoundLocalDeclarationStatement>().ToArray();
+        Assert.All(declarations, item => Assert.Equal(use, item.IsUsing));
+        Assert.Same(first, Assert.Single(declarations[0].Declarators));
+        var rewritten = Assert.Single(declarations[1].Declarators);
+        Assert.Same(second.Local, rewritten.Local);
+        Assert.Same(value, rewritten.Initializer);
+        Assert.Same(address, rewritten.FixedAddressInitializer);
+        Assert.Same(pinned.Local, rewritten.FixedPinnedLocal);
+        Assert.Same(third, Assert.Single(declarations[2].Declarators));
+        Assert.True(statements.IndexOf(declarations[0]) < statements.IndexOf(Assert.Single(statements.OfType<BoundReturnStatement>())));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void ContractVoidOutputIsNotReadEvenWithParentheses(bool contract, bool grouped)
+    {
+        var type = Named("Lib", "Void");
+        Set(type, "get_SpecialType", SpecialType.System_Void);
+        var value = new BoundDefaultValueExpression(type);
+        var item = Propagate(value, type);
+        var expression = new BoundExpressionStatement(grouped ? new BoundParenthesizedExpression(item) : item);
+        var host = new Host();
+        var statements = new List<BoundStatement>();
+        new PropagationStatements(host, host).AppendExpression(expression, statements, contract);
+        Assert.Equal(1, host.Propagations);
+        Assert.Single(statements.OfType<BoundReturnStatement>());
+        var observer = new EvaluationOrder();
+        foreach (var statement in statements)
+            observer.VisitStatement(statement);
+        Assert.Equal(contract ? 0 : 1, observer.Values.Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GroupedDiscardKeepsTheResidualWithoutLoadingTheSuccessValue(bool assignment)
+    {
+        var type = Named("Lib", "Value");
+        var item = Propagate(new BoundDefaultValueExpression(type), type);
+        var discard = new BoundPatternAssignmentExpression(type, new BoundDiscardPattern(type),
+            new BoundParenthesizedExpression(item), type);
+        BoundStatement statement = assignment ? new BoundAssignmentStatement(discard) : new BoundExpressionStatement(discard);
+        var host = new Host();
+        var statements = new List<BoundStatement>();
+        Assert.True(new PropagationStatements(host, host).TryAppendDiscard(statement, statements));
+        Assert.Equal(1, host.Propagations);
+        Assert.IsType<BoundReturnStatement>(Assert.Single(statements));
+    }
+
     [Theory]
     [InlineData(-1)]
     [InlineData(0)]
@@ -319,6 +406,12 @@ public sealed class PropagationLoweringContractTests
         {
             Assert.Same(target, expression.Type);
             return expression;
+        }
+
+        public override BoundNode? VisitDefaultValueExpression(BoundDefaultValueExpression node)
+        {
+            Visits.Add(node);
+            return node;
         }
 
         public override BoundExpression? VisitExpression(BoundExpression? node)

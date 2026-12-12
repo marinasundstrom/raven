@@ -51,6 +51,13 @@ keep the return within the selected branch. The rewriter leaves
 address-sensitive calls and blocks that own disposal to their existing
 lowering paths.
 
+An expression statement that discards a propagated value still evaluates
+the carrier and exits on a residual. An explicit discard skips the
+success load. A contract with a logical `Void` output also skips that
+load for a standalone expression, including a parenthesized one. When
+a declaration splits around a propagation, fixed-address information
+and the declaration's disposal scope stay with the declared local.
+
 Conversions surrounding a propagated value apply only to the success
 result. The rewritten conversion retains its checked context and nullable
 suppression. For example, inside a `checked` block, `(byte)Read()?` must

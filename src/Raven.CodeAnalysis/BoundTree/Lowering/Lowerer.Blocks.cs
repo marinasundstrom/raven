@@ -13,21 +13,13 @@ internal sealed partial class Lowerer
     public override BoundNode? VisitBlockStatement(BoundBlockStatement node)
     {
         var statements = new List<BoundStatement>();
+        var propagation = new PropagationStatements(this, this);
+        var options = GetCompilation().Options;
 
         foreach (var statement in node.Statements)
         {
-            var discardedPropagation = statement switch
-            {
-                BoundAssignmentStatement { Expression: BoundPatternAssignmentExpression { Pattern: BoundDiscardPattern, Right: BoundPropagateExpression propagation } } => propagation,
-                BoundExpressionStatement { Expression: BoundPatternAssignmentExpression { Pattern: BoundDiscardPattern, Right: BoundPropagateExpression propagation } } => propagation,
-                _ => null
-            };
-            if (discardedPropagation is not null && RewritePropagateExpression(discardedPropagation) is { } discarded)
-            {
-                // Keep evaluation and the residual return, but do not load the unused success value.
-                statements.AddRange(discarded.Statements);
+            if (propagation.TryAppendDiscard(statement, statements))
                 continue;
-            }
 
             if (statement is BoundLocalDeclarationStatement localDeclarationWithInitializer
                 && TryRewriteObjectInitializerLocalDeclaration(localDeclarationWithInitializer, out var rewrittenObjectInitializerStatements))
@@ -36,17 +28,15 @@ internal sealed partial class Lowerer
                 continue;
             }
 
-            if (statement is BoundLocalDeclarationStatement localDeclaration
-                && TryRewritePropagateLocalDeclaration(localDeclaration, out var rewrittenLocalStatements))
+            if (statement is BoundLocalDeclarationStatement localDeclaration)
             {
-                statements.AddRange(rewrittenLocalStatements);
+                propagation.AppendDeclaration(localDeclaration, statements);
                 continue;
             }
 
-            if (statement is BoundExpressionStatement expressionStatement
-                && TryRewritePropagateExpressionStatement(expressionStatement, out var rewrittenExpressionStatements))
+            if (statement is BoundExpressionStatement expressionStatement)
             {
-                statements.AddRange(rewrittenExpressionStatements);
+                propagation.AppendExpression(expressionStatement, statements, options.RuntimePropagationContract is not null);
                 continue;
             }
 
@@ -54,7 +44,7 @@ internal sealed partial class Lowerer
         }
 
         var loweredStatements = statements.ToImmutableArray();
-        if (GetCompilation().Options.RuntimeDisposalContract is { UseExceptionHandling: false })
+        if (options.RuntimeDisposalContract is { UseExceptionHandling: false })
             return new BoundBlockStatement(loweredStatements, node.LocalsToDispose);
 
         var handledUsingLocals = new HashSet<LocalSymbol>(SymbolEqualityComparer.Default);

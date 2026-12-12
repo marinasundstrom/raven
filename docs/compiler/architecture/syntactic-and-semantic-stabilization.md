@@ -1,5 +1,20 @@
 # Syntactic and semantic stabilization
 
+## Propagation at statement boundaries (2026-12-12)
+
+The previous block visitor tried rewriting an initializer, then revisited
+the statement when the initializer was unchanged. Rebuilding a declarator
+from just its local and initializer also lost the fixed address and pinned
+local. The new pass appends directly to the owning block. It uses the
+ordinary declarator visitor or updates the success initializer with both
+fixed fields intact. A propagated declaration stays separate from later
+initializers so its cleanup scope starts at the same point.
+
+A standalone contract output of logical `Void` requires no storage load.
+The statement pass strips grouping parentheses before testing this rule
+or an explicit discarded propagation. A conversion around the output
+still runs on success.
+
 ## Checked conversions around propagation (2026-12-12)
 
 In a `checked` block, `let value = (byte)Read(fail)?` dropped the

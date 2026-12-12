@@ -1,0 +1,107 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+
+internal readonly struct PropagationStatements(visitor: BoundTreeRewriter, services: PropagationInitializerServices) {
+    internal func AppendDeclaration(node: BoundLocalDeclarationStatement, statements: List<BoundStatement>) -> () {
+        let items = node.Declarators.ToImmutableArray()
+        let initializers = PropagationInitializers(visitor, services)
+        var pending: ImmutableArray<BoundVariableDeclarator>.Builder? = null
+        for i in 0..items.Length {
+            let item = items[i]
+            let lowering = initializers.Rewrite(item.Initializer)
+            let rewritten = if let result: PropagateLowering = lowering {
+                item.Update(item.Local, result.SuccessExpression, item.FixedAddressInitializer, item.FixedPinnedLocal)
+            } else {
+                (visitor.VisitVariableDeclarator(item) as BoundVariableDeclarator) ?? item
+            }
+
+            if pending is null && lowering is null && object.ReferenceEquals(rewritten, item) {
+                continue
+            }
+            let builder = pending ?? ImmutableArray.CreateBuilder<BoundVariableDeclarator>(items.Length)
+            if pending is null {
+                for j in 0..i {
+                    builder.Add(items[j])
+                }
+                pending = builder
+            }
+
+            if let result: PropagateLowering = lowering {
+                if builder.Count != 0 {
+                    statements.Add(BoundLocalDeclarationStatement(builder.ToImmutable(), node.IsUsing))
+                    builder.Clear()
+                }
+                statements.AddRange(result.Statements)
+                // Open the cleanup scope before evaluating the next initializer.
+                statements.Add(BoundLocalDeclarationStatement(ImmutableArray.Create<BoundVariableDeclarator>(rewritten), node.IsUsing))
+                continue
+            }
+            builder.Add(rewritten)
+        }
+
+        if let builder: ImmutableArray<BoundVariableDeclarator>.Builder = pending {
+            if builder.Count != 0 {
+                statements.Add(BoundLocalDeclarationStatement(builder.ToImmutable(), node.IsUsing))
+            }
+        } else {
+            statements.Add(node)
+        }
+    }
+
+    internal func AppendExpression(node: BoundExpressionStatement, statements: List<BoundStatement>, usesContract: bool) -> () {
+        let expression = Unwrap(node.Expression)
+        let lowering: PropagateLowering = PropagationInitializers(visitor, services).Rewrite(expression) else {
+            let value = if expression is BoundPropagateExpression {
+                node.Expression
+            } else {
+                visitor.VisitExpression(node.Expression) ?? node.Expression
+            }
+            statements.Add(node.Update(value))
+            return
+        }
+
+        statements.AddRange(lowering.Statements)
+        // A contract's logical Void output has no runtime value to load.
+        if usesContract && expression is BoundPropagateExpression &&
+            lowering.SuccessExpression.Type?.SpecialType == SpecialType.System_Void {
+            return
+        }
+
+        statements.Add(BoundExpressionStatement(lowering.SuccessExpression))
+    }
+
+    internal func TryAppendDiscard(statement: BoundStatement, statements: List<BoundStatement>) -> bool {
+        let expression: BoundExpression? = match statement {
+            BoundExpressionStatement item => item.Expression
+            BoundAssignmentStatement assignment => assignment.Expression
+            _ => null
+        }
+        let discard: BoundPatternAssignmentExpression = expression else {
+            return false
+        }
+        if discard.Pattern is not BoundDiscardPattern {
+            return false
+        }
+        let node: BoundPropagateExpression = Unwrap(discard.Right) else {
+            return false
+        }
+        let lowering: PropagateLowering = services.RewritePropagation(node) else {
+            return false
+        }
+
+        statements.AddRange(lowering.Statements)
+        return true
+    }
+
+    private static func Unwrap(value: BoundExpression) -> BoundExpression {
+        var current = value
+        while let group: BoundParenthesizedExpression = current {
+            current = group.Expression
+        }
+        return current
+    }
+}

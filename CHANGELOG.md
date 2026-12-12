@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Preserved fixed-address and pinned-local information when rewriting propagated declarations. Avoided revisiting unchanged initializers and loading discarded logical `Void` outputs through parentheses.
+
 - 2026-12-12: Ported propagation through calls, branches, patterns and block tails. Grouping parentheses now preserve the same early-return handling as ungrouped arguments. Calls with indexed arguments avoid copying them to search for propagation.
 
 - 2026-12-12: Fixed a lost overflow check when casting a propagated success value inside a `checked` block. An out-of-range value now throws on .NET and a residual still returns before the cast.

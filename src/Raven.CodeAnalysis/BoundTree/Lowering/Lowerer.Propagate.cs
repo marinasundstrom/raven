@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Linq;
 
 using Raven.CodeAnalysis.Symbols;
@@ -42,48 +39,6 @@ internal sealed partial class Lowerer : PropagationInitializerServices
         return base.VisitAssignmentStatement(node);
     }
 
-    private bool TryRewritePropagateLocalDeclaration(BoundLocalDeclarationStatement node, out List<BoundStatement> statements)
-    {
-        statements = new List<BoundStatement>();
-        var changed = false;
-        var declarators = ImmutableArray.CreateBuilder<BoundVariableDeclarator>();
-
-        foreach (var declarator in node.Declarators)
-        {
-            if (RewritePropagatingInitializer(declarator.Initializer) is { } lowering)
-            {
-                if (declarators.Count > 0)
-                {
-                    statements.Add(new BoundLocalDeclarationStatement(declarators.ToImmutable(), node.IsUsing));
-                    declarators.Clear();
-                }
-
-                statements.AddRange(lowering.Statements);
-                statements.Add(new BoundLocalDeclarationStatement(
-                    ImmutableArray.Create(new BoundVariableDeclarator(declarator.Local, lowering.SuccessExpression)),
-                    node.IsUsing));
-                changed = true;
-                continue;
-            }
-
-            var initializer = VisitExpression(declarator.Initializer) ?? declarator.Initializer;
-            if (!ReferenceEquals(initializer, declarator.Initializer))
-                changed = true;
-
-            declarators.Add(ReferenceEquals(initializer, declarator.Initializer)
-                ? declarator
-                : new BoundVariableDeclarator(declarator.Local, initializer));
-        }
-
-        if (!changed)
-            return false;
-
-        if (declarators.Count > 0)
-            statements.Add(new BoundLocalDeclarationStatement(declarators.ToImmutable(), node.IsUsing));
-
-        return true;
-    }
-
     private PropagateLowering? RewritePropagatingInitializer(BoundExpression? expression)
         => new PropagationInitializers(this, this).Rewrite(expression);
 
@@ -91,39 +46,6 @@ internal sealed partial class Lowerer : PropagationInitializerServices
 
     PropagateLowering? PropagationInitializerServices.RewritePropagation(BoundPropagateExpression node)
         => RewritePropagateExpression(node);
-
-    private bool TryRewritePropagateExpressionStatement(BoundExpressionStatement node, out List<BoundStatement> statements)
-    {
-        statements = new List<BoundStatement>();
-
-        if (node.Expression is not BoundPropagateExpression propagate)
-        {
-            if (RewritePropagatingInitializer(node.Expression) is { } nested)
-            {
-                statements.AddRange(nested.Statements);
-                statements.Add(new BoundExpressionStatement(nested.SuccessExpression));
-                return true;
-            }
-            var expression = VisitExpression(node.Expression) ?? node.Expression;
-            if (ReferenceEquals(expression, node.Expression))
-                return false;
-
-            statements.Add(new BoundExpressionStatement(expression));
-            return true;
-        }
-
-        var lowering = RewritePropagateExpression(propagate);
-        if (lowering is null)
-            return false;
-
-        statements.AddRange(lowering.Statements);
-        // A target Void payload has a logical value, but an unused propagation result
-        // must not load storage when codegen treats its expression type as no-result.
-        if (GetCompilation().Options.RuntimePropagationContract is null
-            || lowering.SuccessExpression.Type?.SpecialType != SpecialType.System_Void)
-            statements.Add(new BoundExpressionStatement(lowering.SuccessExpression));
-        return true;
-    }
 
     private PropagateLowering? RewritePropagateExpression(BoundPropagateExpression propagate)
     {
