@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Union carrier and case storage (2026-12-12)
+
+Constructor synthesis initializes inactive instance fields, then assigns the selected tag and converted value. Lookup reuses the registered immutable payload fields, normalizes the requested type once and falls back to field discovery for incomplete declarations. Only a case owned by the carrier can supply its declared ordinal. TryGetValue uses the output element type for lookup. The shared body change does not change the native metadata format.
+
+The .NET 11 baseline passed 95 focused tests. Afterward 99 focused tests and 4,878 C# parity cases passed. The isolated Raven build passed IL verification and 181 shared cases. Native neoCLR execution remains unverified.
+
 ## Synthesized record and union method signatures (2026-12-12)
 
 Extracted the declaration check into SynthesizedMemberSignatures in C# and Raven. Ordinary generated methods require a non-generic signature with by-value inputs. Operator matching still strips nullable reference annotations. The binding and body paths share the inherited PrintMembers lookup. Review readonly metadata selection for overloaded PrintMembers on mutable structs separately.

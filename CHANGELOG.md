@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Port union construction, case backing fields and tag selection. Use the containing union’s payload position for a case originating in another union.
+
 - 2026-12-12: Fix record ToString emission when user-defined generic or by-reference PrintMembers overloads coexist with the generated method.
 
 - 2026-12-12: Port record ToString and PrintMembers, reusing the matching StringBuilder.Append(object) overload within each body.

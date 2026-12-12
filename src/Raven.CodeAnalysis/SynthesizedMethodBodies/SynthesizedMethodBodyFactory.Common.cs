@@ -131,9 +131,6 @@ internal static partial class SynthesizedMethodBodyFactory
     private static BoundLiteralExpression CreateIntLiteral(Compilation compilation, int value)
         => new(BoundLiteralExpressionKind.NumericLiteral, value, compilation.GetSpecialType(SpecialType.System_Int32)!);
 
-    private static BoundLiteralExpression CreateByteLiteral(Compilation compilation, byte value)
-        => new(BoundLiteralExpressionKind.NumericLiteral, value, compilation.GetSpecialType(SpecialType.System_Byte)!);
-
     private static BoundExpression ConcatSequence(Compilation compilation, IEnumerable<BoundExpression> expressions)
     {
         using var enumerator = expressions.GetEnumerator();

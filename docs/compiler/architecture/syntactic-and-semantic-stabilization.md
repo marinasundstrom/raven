@@ -1,5 +1,9 @@
 # Syntactic and semantic stabilization
 
+## Union storage identity (2026-12-12)
+
+A case in a different carrier can have a different slot from its own declaration ordinal. SynthesizedBodyUnionStorageTests covers that distinction, initialization of inactive fields, case backing-field reads and writes, and checked one-based byte tags. The initialized carrier and the output lookup now select the same payload.
+
 ## Overloads suppressing generated record methods (2026-12-12)
 
 A generic PrintMembers<T>(StringBuilder) or PrintMembers(ref StringBuilder) prevented synthesis of PrintMembers(StringBuilder), causing an emission exception. RecordDisplayParityTests now compares both records with Roslyn. SynthesizedBodyRecordDisplayTests covers the declaration check and base method selection against both implementations.

@@ -565,22 +565,6 @@ internal static partial class SynthesizedMethodBodyFactory
         statements.Add(new BoundIfStatement(hasNestedArgs, new BoundBlockStatement(nestedBlockStatements)));
     }
 
-    private static BoundExpression CreateUnionTagEquality(
-        Compilation compilation,
-        MethodSymbol method,
-        SourceUnionSymbol unionSymbol,
-        int ordinal)
-    {
-        var tagAccess = new BoundFieldAccess(new BoundSelfExpression(method.ContainingType!), unionSymbol.DiscriminatorField);
-        var tagType = unionSymbol.DiscriminatorField.Type;
-        var literal = new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, GetStoredUnionTag(ordinal), tagType);
-
-        if (!BoundBinaryOperator.TryLookup(compilation, SyntaxKind.EqualsEqualsToken, tagType, tagType, out var equals))
-            throw new InvalidOperationException("Failed to bind synthesized union discriminator comparison.");
-
-        return new BoundBinaryExpression(tagAccess, equals, literal);
-    }
-
     private static BoundExpression InvokeUnionDisplayNameHelper(MethodSymbol method)
     {
         var containingType = GetInvocationContainingType(method);
@@ -969,7 +953,7 @@ internal static partial class SynthesizedMethodBodyFactory
             new BoundAssignmentStatement(factory.CreateByRefAssignmentExpression(
                 parameterAccess, targetType, new BoundDefaultValueExpression(targetType)))
         };
-        if (!TryGetUnionPayloadSlot(unionSymbol, targetParameter.Type, out var ordinal, out var payloadFieldSymbol))
+        if (FindUnionPayload(unionSymbol, targetType, out var ordinal) is not { } payloadFieldSymbol)
         {
             statements.Add(new BoundReturnStatement(CreateBoolLiteral(compilation, false)));
             return new BoundBlockStatement(statements);
@@ -1010,91 +994,6 @@ internal static partial class SynthesizedMethodBodyFactory
         return new BoundBlockStatement(statements);
     }
 
-    private static BoundBlockStatement CreateUnionCarrierConstructorBody(
-        Compilation compilation,
-        MethodSymbol method,
-        SourceUnionSymbol unionSymbol)
-    {
-        var statements = new List<BoundStatement>();
-        var unitType = compilation.GetSpecialType(SpecialType.System_Unit)
-            ?? throw new InvalidOperationException("Failed to resolve System.Unit.");
-
-        // A union constructor initializes inactive payload storage as well as the
-        // selected case. This is semantic initialization shared by both targets.
-        foreach (var field in unionSymbol.GetMembers().OfType<FieldSymbol>().Where(field => !field.IsStatic))
-            statements.Add(new BoundAssignmentStatement(new BoundFieldAssignmentExpression(
-                new BoundSelfExpression(method.ContainingType!), field,
-                new BoundDefaultValueExpression(field.Type), unitType)));
-
-        if (method.Parameters.Length == 1 &&
-            TryGetUnionPayloadSlot(unionSymbol, method.Parameters[0].Type, out var ordinal, out var payloadField))
-        {
-            var self = new BoundSelfExpression(method.ContainingType!);
-            var tagAssignment = new BoundFieldAssignmentExpression(
-                self,
-                unionSymbol.DiscriminatorField,
-                CreateByteLiteral(compilation, GetStoredUnionTag(ordinal)),
-                unitType);
-            statements.Add(new BoundAssignmentStatement(tagAssignment));
-
-            var payloadAssignment = new BoundFieldAssignmentExpression(
-                self,
-                payloadField,
-                CreateConversion(compilation, new BoundParameterAccess(method.Parameters[0]), payloadField.Type),
-                unitType);
-            statements.Add(new BoundAssignmentStatement(payloadAssignment));
-        }
-
-        return WithImplicitUnitReturn(statements);
-    }
-
-    private static BoundBlockStatement CreateUnionCaseConstructorBody(
-        Compilation compilation,
-        MethodSymbol method,
-        UnionCaseTypeSymbol caseType)
-    {
-        var statements = new List<BoundStatement>();
-        var unitType = compilation.GetSpecialType(SpecialType.System_Unit)
-            ?? throw new InvalidOperationException("Failed to resolve System.Unit.");
-
-        foreach (var parameter in method.Parameters)
-        {
-            if (parameter.RefKind != RefKind.None)
-                continue;
-
-            var backingFieldName = $"<{parameter.Name}>k__BackingField";
-            var backingField = method.ContainingType?
-                .GetMembers(backingFieldName)
-                .OfType<FieldSymbol>()
-                .FirstOrDefault();
-
-            if (backingField is null)
-                continue;
-
-            var assignment = new BoundFieldAssignmentExpression(
-                new BoundSelfExpression(method.ContainingType!),
-                backingField,
-                CreateConversion(compilation, new BoundParameterAccess(parameter), backingField.Type),
-                unitType);
-            statements.Add(new BoundAssignmentStatement(assignment));
-        }
-
-        return WithImplicitUnitReturn(statements);
-    }
-
-    private static BoundBlockStatement CreateUnionCasePropertyGetterBody(
-        MethodSymbol method,
-        PropertySymbol property)
-    {
-        var backingField = ResolveUnionCaseBackingField(method.ContainingType, property);
-        if (backingField is null)
-            return CreateImplicitUnitReturnBody();
-
-        var receiver = property.IsStatic ? null : new BoundSelfExpression(method.ContainingType!);
-        var fieldAccess = new BoundFieldAccess(receiver, backingField);
-        return new BoundBlockStatement([new BoundReturnStatement(fieldAccess)]);
-    }
-
     private static List<(string Name, SourcePropertySymbol Property, TypeSymbol DeclaredType)> CollectUnionCaseParameters(
         NamedTypeSymbol? containingType,
         SourceUnionCaseTypeSymbol caseSymbol)
@@ -1120,106 +1019,5 @@ internal static partial class SynthesizedMethodBodyFactory
         }
 
         return parameters;
-    }
-
-    private static SourceUnionSymbol? TryGetSourceDiscriminatedUnionDefinition(NamedTypeSymbol? typeSymbol)
-    {
-        return typeSymbol switch
-        {
-            SourceUnionSymbol sourceUnion => sourceUnion,
-            ConstructedNamedTypeSymbol { OriginalDefinition: SourceUnionSymbol sourceUnion } => sourceUnion,
-            _ => null
-        };
-    }
-
-    private static UnionCaseTypeSymbol? TryGetUnionCaseType(NamedTypeSymbol? typeSymbol)
-    {
-        return typeSymbol switch
-        {
-            SourceUnionCaseTypeSymbol sourceCase => sourceCase,
-            ConstructedNamedTypeSymbol { OriginalDefinition: SourceUnionCaseTypeSymbol } constructedCase => constructedCase,
-            _ => null
-        };
-    }
-
-    private static PropertySymbol? TryGetSynthesizableUnionCaseProperty(MethodSymbol method)
-    {
-        if (method.ContainingType?.TryGetUnionCase() is null)
-            return null;
-
-        if (method.ContainingSymbol is not PropertySymbol property)
-            return null;
-
-        if (property.OriginalDefinition is PropertySymbol originalProperty)
-            property = originalProperty;
-
-        return property is SourcePropertySymbol { BackingField: SourceFieldSymbol } sourceProperty
-            ? sourceProperty
-            : null;
-    }
-
-    private static FieldSymbol? ResolveUnionCaseBackingField(NamedTypeSymbol? containingType, PropertySymbol property)
-    {
-        if (property is not SourcePropertySymbol { BackingField: SourceFieldSymbol sourceBackingField })
-            return null;
-
-        if (containingType is null)
-            return sourceBackingField;
-
-        return containingType.GetMembers(sourceBackingField.Name).OfType<FieldSymbol>().FirstOrDefault()
-            ?? sourceBackingField;
-    }
-
-    private static bool TryGetUnionPayloadSlot(
-        SourceUnionSymbol unionSymbol,
-        TypeSymbol memberType,
-        out int ordinal,
-        out SourceFieldSymbol payloadFieldSymbol)
-    {
-        if (memberType.TryGetUnionCase() is { } caseSymbol)
-        {
-            ordinal = caseSymbol.Ordinal;
-            payloadFieldSymbol = (SourceFieldSymbol)UnionFieldUtilities.GetRequiredPayloadField(unionSymbol, caseSymbol);
-            return true;
-        }
-
-        var payloadFields = GetUnionPayloadFields(unionSymbol);
-        for (var index = 0; index < payloadFields.Length; index++)
-        {
-            var payloadField = payloadFields[index];
-            var payloadMemberType = UnionContentNullability.GetNonNullContentType(payloadField.Type, out _);
-            var normalizedMemberType = UnionContentNullability.GetNonNullContentType(memberType, out _);
-
-            if (!SymbolEqualityComparer.Default.Equals(payloadMemberType, normalizedMemberType))
-                continue;
-
-            ordinal = index;
-            payloadFieldSymbol = payloadField;
-            return true;
-        }
-
-        ordinal = -1;
-        payloadFieldSymbol = null!;
-        return false;
-    }
-
-    private static SourceFieldSymbol[] GetUnionPayloadFields(SourceUnionSymbol unionSymbol)
-    {
-        var payloadFields = unionSymbol.PayloadFields.OfType<SourceFieldSymbol>().ToArray();
-        if (payloadFields.Length > 0)
-            return payloadFields;
-
-        return unionSymbol.GetMembers()
-            .OfType<SourceFieldSymbol>()
-            .Where(field => UnionFieldUtilities.IsPayloadFieldName(field.Name))
-            .ToArray();
-    }
-
-    private static byte GetStoredUnionTag(int ordinal)
-    {
-        checked
-        {
-            return (byte)(ordinal + 1);
-        }
     }
 }

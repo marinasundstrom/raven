@@ -109,9 +109,9 @@ internal static partial class SynthesizedMethodBodyFactory
         }
 
         if (method.MethodKind == MethodKind.Constructor &&
-            TryGetUnionCaseType(method.ContainingType) is { } caseType)
+            TryGetUnionCaseType(method.ContainingType) is not null)
         {
-            body = CreateUnionCaseConstructorBody(compilation, method, caseType);
+            body = CreateUnionCaseConstructorBody(compilation, method);
             return true;
         }
 
