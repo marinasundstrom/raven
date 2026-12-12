@@ -94,22 +94,36 @@ internal sealed class ExpressionTreeLowering(ExpressionTreeLoweringServices serv
         }
     }
 
-    private static string? BinaryFactory(BinaryOperatorKind kind) => kind switch
+    private static string? BinaryFactory(BinaryOperatorKind kind)
     {
-        BinaryOperatorKind.Addition => "Add",
-        BinaryOperatorKind.Subtraction => "Subtract",
-        BinaryOperatorKind.Multiplication => "Multiply",
-        BinaryOperatorKind.Division => "Divide",
-        BinaryOperatorKind.Equality => "Equal",
-        BinaryOperatorKind.Inequality => "NotEqual",
-        BinaryOperatorKind.GreaterThan => "GreaterThan",
-        BinaryOperatorKind.GreaterThanOrEqual => "GreaterThanOrEqual",
-        BinaryOperatorKind.LessThan => "LessThan",
-        BinaryOperatorKind.LessThanOrEqual => "LessThanOrEqual",
-        BinaryOperatorKind.LogicalAnd => "AndAlso",
-        BinaryOperatorKind.LogicalOr => "OrElse",
-        _ => null
-    };
+        if ((kind & BinaryOperatorKind.Checked) != 0)
+        {
+            return (kind & ~BinaryOperatorKind.Checked) switch
+            {
+                BinaryOperatorKind.Addition => "AddChecked",
+                BinaryOperatorKind.Subtraction => "SubtractChecked",
+                BinaryOperatorKind.Multiplication => "MultiplyChecked",
+                _ => null
+            };
+        }
+
+        return kind switch
+        {
+            BinaryOperatorKind.Addition => "Add",
+            BinaryOperatorKind.Subtraction => "Subtract",
+            BinaryOperatorKind.Multiplication => "Multiply",
+            BinaryOperatorKind.Division => "Divide",
+            BinaryOperatorKind.Equality => "Equal",
+            BinaryOperatorKind.Inequality => "NotEqual",
+            BinaryOperatorKind.GreaterThan => "GreaterThan",
+            BinaryOperatorKind.GreaterThanOrEqual => "GreaterThanOrEqual",
+            BinaryOperatorKind.LessThan => "LessThan",
+            BinaryOperatorKind.LessThanOrEqual => "LessThanOrEqual",
+            BinaryOperatorKind.LogicalAnd => "AndAlso",
+            BinaryOperatorKind.LogicalOr => "OrElse",
+            _ => null
+        };
+    }
 
     private BoundExpression? StaticCall(BoundInvocationExpression call, Dictionary<ParameterSymbol, LocalSymbol> locals)
     {

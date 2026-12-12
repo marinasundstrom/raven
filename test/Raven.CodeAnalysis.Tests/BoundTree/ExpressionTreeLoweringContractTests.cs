@@ -125,6 +125,9 @@ public sealed class ExpressionTreeLoweringContractTests
     }
 
     [Theory]
+    [InlineData((int)(BinaryOperatorKind.Addition | BinaryOperatorKind.Checked), "AddChecked")]
+    [InlineData((int)(BinaryOperatorKind.Subtraction | BinaryOperatorKind.Checked), "SubtractChecked")]
+    [InlineData((int)(BinaryOperatorKind.Multiplication | BinaryOperatorKind.Checked), "MultiplyChecked")]
     [InlineData((int)BinaryOperatorKind.Addition, "Add")]
     [InlineData((int)BinaryOperatorKind.Subtraction, "Subtract")]
     [InlineData((int)BinaryOperatorKind.LogicalAnd, "AndAlso")]
@@ -137,7 +140,8 @@ public sealed class ExpressionTreeLoweringContractTests
         var op = (BoundBinaryOperator)typeof(BoundBinaryOperator).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic)
             .Single().Invoke([(BinaryOperatorKind)kind, runtime.Number, runtime.Number, runtime.Number, null]);
         var body = new BoundBinaryExpression(new BoundParameterAccess(parameter), op, new BoundParameterAccess(parameter));
-        Assert.Same(runtime.Target, runtime.Lower(body, parameter)!.Type);
+        var tree = Assert.IsType<BoundBlockExpression>(runtime.Lower(body, parameter));
+        Assert.Same(runtime.Target, tree.Type);
         Assert.Single(runtime.Locals);
         Assert.Equal(new[] { "Parameter", name, "Lambda" }, runtime.Lookups);
     }

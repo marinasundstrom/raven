@@ -248,6 +248,35 @@ public class CheckedExpressionTests
         Assert.False(Assert.IsAssignableFrom<UnaryOperation>(compilation.GetSemanticModel(tree).GetOperation(syntax)).IsChecked);
     }
 
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("checked(a + b)", "AddChecked", int.MaxValue, 1, 9)]
+    [InlineData("checked(a - b)", "SubtractChecked", int.MinValue, 1, 3)]
+    [InlineData("checked(a * b)", "MultiplyChecked", int.MaxValue, 2, 18)]
+    [InlineData("unchecked(checked(a + b))", "AddChecked", int.MaxValue, 1, 9)]
+    [InlineData("checked(unchecked(a + b))", "Add", int.MaxValue, 1, 9)]
+    public void DotNet_BinaryExpressionTreesPreserveTheNearestOverflowContext(
+        string expression, string operation, int left, int right, int expected)
+    {
+        var compilation = Create($$"""
+            import System.Linq.Expressions.*
+            class Runner {
+                static func Run() -> Expression<System.Func<int, int, int>> => (a: int, b: int) => {{expression}}
+            }
+            """);
+        using var image = Emit(compilation);
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, TestMetadataReferences.Default);
+        var tree = Assert.IsAssignableFrom<System.Linq.Expressions.Expression<Func<int, int, int>>>(
+            loaded.Assembly.GetType("Runner")!.GetMethod("Run")!.Invoke(null, null));
+        Assert.Equal(operation, tree.Body.NodeType.ToString());
+        var function = tree.Compile();
+        Assert.Equal(expected, function(6, 3));
+        if (operation == "Add")
+            Assert.Equal(int.MinValue, function(left, right));
+        else
+            Assert.Throws<OverflowException>(() => function(left, right));
+    }
+
     [Fact]
     public void CheckedNegationInExpressionTreesPreservesOverflow()
     {

@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## Checked arithmetic in expression trees (2026-12-13)
+
+When the binder marks built-in integer addition, subtraction or
+multiplication as checked, expression tree lowering selects the matching
+`AddChecked`, `SubtractChecked` or `MultiplyChecked` factory. An inner
+unchecked context still selects the ordinary factory. A missing checked
+factory must never silently select an unchecked operation. No new
+runtime setting or syntax is required.
+
 ## Expression tree conversion (2026-12-13)
 
 For a conversion to `System.Linq.Expressions.Expression<TDelegate>`,
@@ -5702,8 +5711,8 @@ normal metadata signatures. There is no alternate carrier representation.
 
 RAV0373 rejects currently unimplemented checked nullable/pointer conversions,
 nullable/pointer mutations and lifted/pointer arithmetic. Broader constant-expression
-coverage and checked binary expression trees remain follow-up work. These are compiler
-gaps, not new runtime semantics. `CheckedExpressionTests` exercises overflow,
+coverage remains follow-up work. For checked binary expression trees see the
+December update above. `CheckedExpressionTests` exercises overflow,
 nested contexts, overload selection and rejection behavior; native qualification
 belongs to the separately validated neoCLR compiler line. Main validation passes
 73 focused checked-declaration/expression, ordinary operator, parser and operation

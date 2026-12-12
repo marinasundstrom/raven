@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Checked binary expression trees (2026-12-13)
+
+The existing operator flags now select the checked expression factories
+in both compiler sources. The public website reference describes the
+supported built-in operators. Native neoCLR expression trees remain
+unqualified. No syntax or metadata encoding changed.
+
+On .NET 11 all 126 focused tests and 5,335 C# parity cases passed.
+The isolated Raven assembly passed IL verification and all 12 shared
+cases, including the three previously failing factory selections.
+
 ## Expression tree lowering (2026-12-13)
 
 The shared component lowers parameters, captures, literals, members,

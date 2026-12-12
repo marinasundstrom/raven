@@ -326,8 +326,22 @@ instance operator. Receivers and indices are evaluated once before read/modify/w
 overflow prevents the built-in write-back. An inner context on the right operand
 does not change the compound operator's context. Built-in constant arithmetic follows the rules below.
 Lifted nullable and pointer arithmetic in checked contexts are also diagnosed.
-Checked binary arithmetic in expression trees is not yet supported. Neither target needs
-a new Runtime Contract setting; native emission is qualified separately.
+
+**.NET only — expression trees.** For built-in integer addition, subtraction and
+multiplication, `checked` selects `AddChecked`, `SubtractChecked` and
+`MultiplyChecked` respectively. The nearest context still wins. For example,
+the first tree below throws `OverflowException` when its compiled delegate
+adds one to `int.MaxValue`. The second wraps to `int.MinValue`.
+
+```raven
+import System.Linq.Expressions.*
+
+let increment: Expression<System.Func<int, int>> = (x: int) => checked(x + 1)
+let wrap: Expression<System.Func<int, int>> = (x: int) => checked(unchecked(x + 1))
+```
+
+This support covers the built-in operators. It does not extend checked
+user-defined operator selection inside expression trees.
 
 
 Checked unary `-` selects `op_CheckedUnaryNegation` when applicable, otherwise the

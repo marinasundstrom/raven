@@ -130,6 +130,15 @@ internal class ExpressionTreeLowering(services: ExpressionTreeLoweringServices,
     }
 
     private static func BinaryFactory(kind: BinaryOperatorKind) -> string? {
+        if (kind & BinaryOperatorKind.Checked) == BinaryOperatorKind.Checked {
+            return match (kind & ~BinaryOperatorKind.Checked) {
+                BinaryOperatorKind.Addition => "AddChecked"
+                BinaryOperatorKind.Subtraction => "SubtractChecked"
+                BinaryOperatorKind.Multiplication => "MultiplyChecked"
+                _ => null
+            }
+        }
+
         return match kind {
             BinaryOperatorKind.Addition => "Add"
             BinaryOperatorKind.Subtraction => "Subtract"

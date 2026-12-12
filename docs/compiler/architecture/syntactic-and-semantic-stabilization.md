@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Checked binary arithmetic in expression trees (2026-12-13)
+
+The binder already records checked integer arithmetic in the operator
+flags. Expression tree lowering matched only the unflagged values and
+could return no tree. Both implementations now select AddChecked,
+SubtractChecked and MultiplyChecked for the corresponding checked
+operators. They leave the existing handling of unsupported flags intact.
+The new shared factory tests failed on all three operations before the
+fix. The .NET regression cases inspect the public expression node kind
+and exercise the compiled delegate in nested overflow contexts.
+
 ## Unsupported lock operations (2026-12-13)
 
 Lowering used to throw when a profile omitted System.Threading.Monitor

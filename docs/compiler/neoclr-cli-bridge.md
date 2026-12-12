@@ -7,6 +7,16 @@
 
 # neoCLR CLI bridge and native metadata replacement
 
+## Checked expression tree factories (2026-12-13)
+
+The shared lowerer preserves overflow checking for built-in integer
+addition, subtraction and multiplication when constructing .NET
+expression trees. It selects standard checked factory methods from
+the referenced library. This affects library calls, with no change to
+direct arithmetic instructions or metadata persistence. Native neoCLR
+execution would require an expression tree API with equivalent overflow
+semantics. The .NET execution tests do not establish native support.
+
 ## Lock statements (2026-12-13)
 
 The language requires mutual exclusion on one evaluated gate and release
@@ -14531,7 +14541,7 @@ lookup is used; ambiguity is diagnosed rather than hidden by fallback.
 
 Nullable/pointer conversions and mutations, and lifted/pointer arithmetic
 are diagnosed until their lowering is implemented. Broader constant-expression
-coverage and checked binary expression trees remain gaps. This slice does
+coverage remains a gap. See the December update for .NET expression trees. This slice does
 not expand the backend's existing primitive/type admission profile or resume
 broader structural work. The Raven binder and backend adapter own the remaining
 compiler work; the runtime already provides checked arithmetic/conversion operations.
@@ -14560,8 +14570,8 @@ ordinary .NET uses OverflowException.
 `UnaryOperation.IsChecked` exposes built-in checked integer semantics. The .NET
 expression-tree path uses `Expression.NegateChecked`; this does not add native
 expression-tree APIs. Existing unsigned/native-integer unary admission is unchanged.
-Nullable/pointer checked conversions and mutations, broader constant-expression coverage
-and checked binary expression trees remain compiler gaps. Broader structural work stays parked.
+Nullable/pointer checked conversions and mutations and broader constant-expression coverage
+remain compiler gaps. See the December update for .NET expression trees. Broader structural work stays parked.
 
 Validation: 73 focused compiler tests pass on each compiler line. The expanded
 consumer returns 42 on .NET and native interpreter/JIT/AOT. Separate int/long
