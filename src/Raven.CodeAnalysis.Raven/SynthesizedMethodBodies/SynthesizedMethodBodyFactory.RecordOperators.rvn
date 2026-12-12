@@ -4,12 +4,12 @@ import System.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal interface RecordOperatorServices : BinaryOperatorServices {
+internal interface SynthesizedExpressionServices : BinaryOperatorServices {
     val NullTypeSymbol: TypeSymbol { get; }
 }
 
 internal static partial class SynthesizedMethodBodyFactory {
-    internal static func CreateRecordEqualityOperatorBody(services: RecordOperatorServices, method: MethodSymbol,
+    internal static func CreateRecordEqualityOperatorBody(services: SynthesizedExpressionServices, method: MethodSymbol,
         recordType: SourceNamedTypeSymbol) -> BoundBlockStatement {
         let owner = method.ContainingType ?? throw InvalidOperationException("Record equality requires a containing type.")
         let left = BoundParameterAccess(method.Parameters[0])
@@ -61,6 +61,6 @@ internal static partial class SynthesizedMethodBodyFactory {
         BoundLiteralExpression(if value then BoundLiteralExpressionKind.TrueLiteral else BoundLiteralExpressionKind.FalseLiteral,
             value, services.GetSpecialType(SpecialType.System_Boolean))
 
-    private static func CreateNullLiteral(services: RecordOperatorServices) -> BoundLiteralExpression =>
+    private static func CreateNullLiteral(services: SynthesizedExpressionServices) -> BoundLiteralExpression =>
         BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null!, services.NullTypeSymbol)
 }

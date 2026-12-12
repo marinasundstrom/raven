@@ -123,73 +123,6 @@ internal static partial class SynthesizedMethodBodyFactory
         return new BoundBlockStatement(statements);
     }
 
-    private static BoundBlockStatement CreateUnionValuePropertyGetterBody(
-        Compilation compilation,
-        MethodSymbol method,
-        SourceUnionSymbol unionSymbol)
-    {
-        var statements = new List<BoundStatement>();
-        var objectType = compilation.GetSpecialType(SpecialType.System_Object)
-            ?? throw new InvalidOperationException("Failed to resolve System.Object.");
-
-        var declaredCaseTypes = unionSymbol.DeclaredCaseTypes.OfType<SourceUnionCaseTypeSymbol>().ToArray();
-        if (declaredCaseTypes.Length > 0)
-        {
-            foreach (var caseType in declaredCaseTypes)
-            {
-                var payloadField = (SourceFieldSymbol)UnionFieldUtilities.GetRequiredPayloadField(unionSymbol, caseType);
-                var payloadAccess = new BoundFieldAccess(new BoundSelfExpression(method.ContainingType!), payloadField);
-                var boxedValue = CreateConversion(compilation, payloadAccess, objectType);
-                statements.Add(new BoundIfStatement(
-                    CreateUnionTagEquality(compilation, method, unionSymbol, caseType.Ordinal),
-                    new BoundReturnStatement(
-                        SymbolEqualityComparer.Default.Equals(method.ReturnType, objectType)
-                            ? boxedValue
-                            : CreateConversion(compilation, boxedValue, method.ReturnType))));
-            }
-        }
-        else
-        {
-            var payloadFields = GetUnionPayloadFields(unionSymbol);
-            for (var index = 0; index < payloadFields.Length; index++)
-            {
-                var payloadAccess = new BoundFieldAccess(new BoundSelfExpression(method.ContainingType!), payloadFields[index]);
-                var boxedValue = CreateConversion(compilation, payloadAccess, objectType);
-                statements.Add(new BoundIfStatement(
-                    CreateUnionTagEquality(compilation, method, unionSymbol, index),
-                    new BoundReturnStatement(
-                        SymbolEqualityComparer.Default.Equals(method.ReturnType, objectType)
-                            ? boxedValue
-                            : CreateConversion(compilation, boxedValue, method.ReturnType))));
-            }
-        }
-
-        statements.Add(new BoundReturnStatement(CreateNullLiteral(compilation)));
-        return new BoundBlockStatement(statements);
-    }
-
-    private static BoundBlockStatement CreateUnionHasValuePropertyGetterBody(
-        Compilation compilation,
-        MethodSymbol method,
-        SourceUnionSymbol unionSymbol)
-    {
-        var valueProperty = unionSymbol
-            .GetMembers("Value")
-            .OfType<PropertySymbol>()
-            .FirstOrDefault(static property => property.GetMethod is not null)
-            ?? throw new InvalidOperationException($"Union '{unionSymbol.Name}' is missing synthesized Value property.");
-        var valueAccess = CreateSelfPropertyGetterAccess(method, valueProperty);
-        var hasValue = CreateBinaryExpression(
-            compilation,
-            SyntaxKind.NotEqualsToken,
-            valueAccess,
-            CreateNullLiteral(compilation));
-
-        return new BoundBlockStatement([
-            new BoundReturnStatement(hasValue)
-        ]);
-    }
-
     private static BoundBlockStatement CreateUnionCaseToStringBody(
         Compilation compilation,
         MethodSymbol method,
@@ -937,61 +870,6 @@ internal static partial class SynthesizedMethodBodyFactory
             SpecialType.System_Unit => true,
             _ => false
         };
-    }
-
-    private static BoundBlockStatement CreateUnionTryGetValueBody(
-        Compilation compilation,
-        MethodSymbol method,
-        SourceUnionSymbol unionSymbol,
-        ParameterSymbol targetParameter)
-    {
-        var parameterAccess = new BoundParameterAccess(targetParameter);
-        var targetType = targetParameter.GetByRefElementType();
-        var factory = new BoundNodeFactory(compilation);
-        var statements = new List<BoundStatement>
-        {
-            new BoundAssignmentStatement(factory.CreateByRefAssignmentExpression(
-                parameterAccess, targetType, new BoundDefaultValueExpression(targetType)))
-        };
-        if (FindUnionPayload(unionSymbol, targetType, out var ordinal) is not { } payloadFieldSymbol)
-        {
-            statements.Add(new BoundReturnStatement(CreateBoolLiteral(compilation, false)));
-            return new BoundBlockStatement(statements);
-        }
-
-        var payloadAccess = new BoundFieldAccess(new BoundSelfExpression(method.ContainingType!), payloadFieldSymbol);
-        var convertedPayload = CreateConversion(compilation, payloadAccess, targetType);
-        var successStatements = new List<BoundStatement>
-        {
-            new BoundAssignmentStatement(
-                factory.CreateByRefAssignmentExpression(parameterAccess, targetType, convertedPayload)),
-            new BoundReturnStatement(CreateBoolLiteral(compilation, true))
-        };
-        BoundStatement successBody = new BoundBlockStatement(successStatements);
-
-        if (UnionContentNullability.IsNullableContentType(payloadFieldSymbol.Type))
-        {
-            var valueProperty = unionSymbol
-                .GetMembers("Value")
-                .OfType<PropertySymbol>()
-                .FirstOrDefault(static property => property.GetMethod is not null)
-                ?? throw new InvalidOperationException($"Union '{unionSymbol.Name}' is missing synthesized Value property.");
-
-            successBody = new BoundIfStatement(
-                CreateBinaryExpression(
-                    compilation,
-                    SyntaxKind.NotEqualsToken,
-                    CreateSelfPropertyGetterAccess(method, valueProperty),
-                    CreateNullLiteral(compilation)),
-                successBody);
-        }
-
-        statements.Add(new BoundIfStatement(
-            CreateUnionTagEquality(compilation, method, unionSymbol, ordinal),
-            successBody));
-
-        statements.Add(new BoundReturnStatement(CreateBoolLiteral(compilation, false)));
-        return new BoundBlockStatement(statements);
     }
 
     private static List<(string Name, SourcePropertySymbol Property, TypeSymbol DeclaredType)> CollectUnionCaseParameters(

@@ -12,12 +12,127 @@ public sealed class SynthesizedBodyUnionStorageTests
     private readonly Symbol _root = Make<Symbol>(SymbolKind.Namespace, "Root");
     private readonly NamedTypeSymbol _base = Make<NamedTypeSymbol>(SymbolKind.Type, "ValueType", TypeKind.Class);
     private readonly NamedTypeSymbol _unit = Make<NamedTypeSymbol>(SymbolKind.Type, "Unit", TypeKind.Struct);
-    private readonly BinaryOperatorServices _services = Make<BinaryOperatorServices>(SymbolKind.Namespace, "Services");
+    private readonly SynthesizedExpressionServices _services = Make<SynthesizedExpressionServices>(SymbolKind.Namespace, "Services");
 
     public SynthesizedBodyUnionStorageTests()
     {
-        Set(_services, "GetSpecialType", _unit);
+        var types = new Dictionary<SpecialType, NamedTypeSymbol> { [SpecialType.System_Unit] = _unit };
+        var nullType = Make<TypeSymbol>(SymbolKind.Type, "null", TypeKind.Null);
+        Set(nullType, "get_IsReferenceType", false);
+        Set(nullType, "get_IsValueType", false);
+        Set(nullType, "get_IsNullable", true);
+        Set(nullType, "GetMembers", ImmutableArray<Symbol>.Empty);
+        Set(nullType, "get_AllInterfaces", ImmutableArray<NamedTypeSymbol>.Empty);
+        Set(_services, "get_NullTypeSymbol", nullType);
+        Set(_services, "GetSpecialType", (Func<object?[]?, object?>)(args =>
+        {
+            var special = (SpecialType)args![0]!;
+            if (types.TryGetValue(special, out var type))
+                return type;
+            type = Named("Runtime", special.ToString());
+            Set(type, "get_SpecialType", special);
+            Set(type, "get_IsNullable", false);
+            Set(type, "get_IsUnionCase", false);
+            Set(type, "get_IsReferenceType", special == SpecialType.System_Object);
+            Set(type, "get_IsValueType", special != SpecialType.System_Object);
+            Set(type, "get_TypeKind", special == SpecialType.System_Object ? TypeKind.Class : TypeKind.Struct);
+            Set(type, "get_EnumUnderlyingType", null);
+            Set(type, "get_BaseType", null);
+            Set(type, "get_Interfaces", ImmutableArray<NamedTypeSymbol>.Empty);
+            Set(type, "get_AllInterfaces", ImmutableArray<NamedTypeSymbol>.Empty);
+            Set(type, "GetMembers", ImmutableArray<Symbol>.Empty);
+            types.Add(special, type);
+            return type;
+        }));
         Set(_services, "ClassifyConversion", new Conversion(isImplicit: true, isIdentity: true));
+    }
+
+    [Fact]
+    public void NullablePayloadRequiresValueToBeNonNullBeforeTryGetSucceeds()
+    {
+        var owner = Union("Choice");
+        var obj = _services.GetSpecialType(SpecialType.System_Object);
+        var getter = Method(owner);
+        Set(getter, "get_ReturnType", obj);
+        Set(getter, "GetReturnTypeAttributes", ImmutableArray<AttributeData>.Empty);
+        var property = new SourcePropertySymbol("Value", obj, owner, owner, null, [], []);
+        property.SetAccessors(getter, null);
+        var payload = Field(owner, "<ObjectPayload>", Annotated(obj));
+        owner.SetDiscriminatorField(Field(owner, "<Tag>", _services.GetSpecialType(SpecialType.System_Byte)));
+        owner.SetPayloadFields([payload]);
+        var output = Input("value", obj, RefKind.Out);
+
+        var hasValue = SynthesizedMethodBodyFactory.CreateUnionHasValuePropertyGetterBody(_services, Method(owner), owner);
+        Check(Assert.IsType<BoundReturnStatement>(Assert.Single(hasValue.Statements)).Expression);
+        var body = SynthesizedMethodBodyFactory.CreateUnionTryGetValueBody(_services, Method(owner, output), owner, output);
+        var tag = Assert.IsType<BoundIfStatement>(body.Statements.ElementAt(1));
+        var guard = Assert.IsType<BoundIfStatement>(tag.ThenNode);
+        Check(guard.Condition);
+        Assert.IsType<BoundBlockStatement>(guard.ThenNode);
+
+        void Check(BoundExpression? expression)
+        {
+            var comparison = Assert.IsType<BoundBinaryExpression>(expression);
+            Assert.Equal(BinaryOperatorKind.Inequality, comparison.Operator.OperatorKind);
+            Assert.Same(getter, Assert.IsType<BoundInvocationExpression>(comparison.Left).Method);
+            Assert.Null(Assert.IsType<BoundLiteralExpression>(comparison.Right).Value);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ValueUsesTheSelectedTagAndReturnsNullForAnUninitializedCarrier(bool declaredCase)
+    {
+        var owner = Union("Choice");
+        var item = Case(owner, "Item", 2);
+        var payload = Field(owner, "<ItemPayload>", item);
+        owner.SetDiscriminatorField(Field(owner, "<Tag>", _services.GetSpecialType(SpecialType.System_Byte)));
+        owner.SetPayloadFields([payload]);
+        if (declaredCase)
+            owner.SetCases([item]);
+        var method = Method(owner);
+        Set(method, "get_ReturnType", _services.GetSpecialType(SpecialType.System_Object));
+        var body = SynthesizedMethodBodyFactory.CreateUnionValuePropertyGetterBody(_services, method, owner);
+        var statements = body.Statements.ToArray();
+        var branch = Assert.IsType<BoundIfStatement>(statements[0]);
+        var condition = Assert.IsType<BoundBinaryExpression>(branch.Condition);
+        Assert.Equal((byte)(declaredCase ? 3 : 1), Assert.IsType<BoundLiteralExpression>(condition.Right).Value);
+        var selected = Assert.IsType<BoundConversionExpression>(Assert.IsType<BoundReturnStatement>(branch.ThenNode).Expression);
+        Assert.Same(payload, Assert.IsType<BoundFieldAccess>(selected.Expression).Field);
+        Assert.Null(Assert.IsType<BoundLiteralExpression>(Assert.IsType<BoundReturnStatement>(statements[1]).Expression).Value);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TryGetValueUsesTheByRefElementTypeAndInitializesItBeforeAnyBranch(bool available)
+    {
+        var owner = Union("Choice");
+        var content = new SourceNamedTypeSymbol("Content", null, TypeKind.Struct, _root, null, null, [], []);
+        var output = Input("value", new RefTypeSymbol(content), RefKind.Out);
+        var payload = Field(owner, "<ContentPayload>", available ? content : Union("Other"));
+        owner.SetDiscriminatorField(Field(owner, "<Tag>", _services.GetSpecialType(SpecialType.System_Byte)));
+        owner.SetPayloadFields([payload]);
+        var body = SynthesizedMethodBodyFactory.CreateUnionTryGetValueBody(_services, Method(owner, output), owner, output);
+        var statements = body.Statements.ToArray();
+        Assert.Equal(available ? 3 : 2, statements.Length);
+        var initialize = Write(statements[0]);
+        Assert.Same(content, initialize.ElementType);
+        Assert.Same(content, Assert.IsType<BoundDefaultValueExpression>(initialize.Right).Type);
+        Assert.Same(output, Assert.IsType<BoundParameterAccess>(initialize.Reference).Parameter);
+        Assert.Equal(false, Assert.IsType<BoundLiteralExpression>(Assert.IsType<BoundReturnStatement>(statements[^1]).Expression).Value);
+        if (available)
+        {
+            var branch = Assert.IsType<BoundIfStatement>(statements[1]);
+            var success = Assert.IsType<BoundBlockStatement>(branch.ThenNode).Statements.ToArray();
+            var value = Assert.IsType<BoundConversionExpression>(Write(success[0]).Right);
+            Assert.Same(payload, Assert.IsType<BoundFieldAccess>(value.Expression).Field);
+            Assert.Equal(true, Assert.IsType<BoundLiteralExpression>(Assert.IsType<BoundReturnStatement>(success[1]).Expression).Value);
+        }
+
+        static BoundByRefAssignmentExpression Write(BoundStatement statement)
+            => Assert.IsType<BoundByRefAssignmentExpression>(Assert.IsType<BoundAssignmentStatement>(statement).Expression);
     }
 
     [Fact]

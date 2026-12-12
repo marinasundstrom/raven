@@ -6,7 +6,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal interface RecordEqualityServices : RecordOperatorServices
+internal interface RecordEqualityServices : SynthesizedExpressionServices
 {
     NamedTypeSymbol RequireEqualityComparerDefinition();
 }

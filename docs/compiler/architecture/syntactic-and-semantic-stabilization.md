@@ -1,5 +1,9 @@
 # Syntactic and semantic stabilization
 
+## Union value access parity (2026-12-12)
+
+SynthesizedBodyUnionStorageTests exercises declared and positional tags, null fallback, successful and missing by-reference outputs, and the shared nullable payload guard. The generated success branch stores a converted payload only after the required checks.
+
 ## Union storage identity (2026-12-12)
 
 A case in a different carrier can have a different slot from its own declaration ordinal. SynthesizedBodyUnionStorageTests covers that distinction, initialization of inactive fields, case backing-field reads and writes, and checked one-based byte tags. The initialized carrier and the output lookup now select the same payload.

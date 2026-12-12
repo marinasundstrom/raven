@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Union value access and output initialization (2026-12-12)
+
+The shared expression service supplies null and built-in operator types. Value iterates declared cases directly and falls back to payload order for structural carriers. TryGetValue initializes the output before testing the tag and checks nullable payloads through the same Value comparison as HasValue. The existing neoCLR bridge contract for default output stores remains unchanged.
+
+On .NET 11, 104 focused tests and 4,883 C# parity cases passed. The isolated Raven build passed IL verification and 186 shared cases. Native neoCLR was not executed.
+
 ## Union carrier and case storage (2026-12-12)
 
 Constructor synthesis initializes inactive instance fields, then assigns the selected tag and converted value. Lookup reuses the registered immutable payload fields, normalizes the requested type once and falls back to field discovery for incomplete declarations. Only a case owned by the carrier can supply its declared ordinal. TryGetValue uses the output element type for lookup. The shared body change does not change the native metadata format.

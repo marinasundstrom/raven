@@ -5,7 +5,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal interface RecordOperatorServices : BinaryOperatorServices
+internal interface SynthesizedExpressionServices : BinaryOperatorServices
 {
     TypeSymbol NullTypeSymbol { get; }
 }
@@ -13,7 +13,7 @@ internal interface RecordOperatorServices : BinaryOperatorServices
 internal static partial class SynthesizedMethodBodyFactory
 {
     internal static BoundBlockStatement CreateRecordEqualityOperatorBody(
-        RecordOperatorServices services, MethodSymbol method, SourceNamedTypeSymbol recordType)
+        SynthesizedExpressionServices services, MethodSymbol method, SourceNamedTypeSymbol recordType)
     {
         var owner = method.ContainingType ?? throw new InvalidOperationException("Record equality requires a containing type.");
         var left = new BoundParameterAccess(method.Parameters[0]);
@@ -66,6 +66,6 @@ internal static partial class SynthesizedMethodBodyFactory
         => new(value ? BoundLiteralExpressionKind.TrueLiteral : BoundLiteralExpressionKind.FalseLiteral,
             value, services.GetSpecialType(SpecialType.System_Boolean));
 
-    private static BoundLiteralExpression CreateNullLiteral(RecordOperatorServices services)
+    private static BoundLiteralExpression CreateNullLiteral(SynthesizedExpressionServices services)
         => new(BoundLiteralExpressionKind.NullLiteral, null!, services.NullTypeSymbol);
 }

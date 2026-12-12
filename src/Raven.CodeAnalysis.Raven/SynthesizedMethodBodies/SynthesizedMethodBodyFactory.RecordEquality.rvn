@@ -5,7 +5,7 @@ import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal interface RecordEqualityServices : RecordOperatorServices {
+internal interface RecordEqualityServices : SynthesizedExpressionServices {
     func RequireEqualityComparerDefinition() -> NamedTypeSymbol
 }
 
