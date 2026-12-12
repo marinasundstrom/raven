@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Source declaration access (2026-12-12)
+
+The Raven compilation now coordinates cross-document declaration access, including caller-owned ambient scopes after asynchronous acquisition. Both implementations check completion after waiting, clear the outermost ambient depth and release the semaphore only once. The existing C# semantic model triggers completion. Porting the declaration phases themselves remains separate.
+
+On .NET 11, 26 focused tests, 4,922 C# parity tests and 224 isolated Raven tests passed. Four shared tests cover independent execution contexts, reentry, queued completion, repeated disposal and cancellation. Three additional runs of the four Raven cases passed. ILVerify accepted both the standalone implementation and the combined probe. The full integration build at `94c018234` predates this slice. Single-threaded browser workers and native neoCLR execution were not tested.
+
 ## Source-type classification and array shapes (2026-12-12)
 
 The C# host supplies the selected runtime and existing type-construction services. Both implementations bypass source projections on .NET and check neoCLR async ownership, namespace and metadata name without allocating a joined name. The array provider checks rank, generic class shape and assembly before constructing the element-specific type. Raven explicitly binds the nullable lookup result with `let … else`.

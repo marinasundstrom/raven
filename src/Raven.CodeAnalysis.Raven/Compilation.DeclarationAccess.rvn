@@ -1,0 +1,125 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Runtime.CompilerServices.*
+import System.Threading.*
+import System.Threading.Tasks.*
+
+public open partial class Compilation {
+    private readonly field _sourceDeclarationAccessGate: SemaphoreSlim = SemaphoreSlim(1, 1)
+
+    private readonly field _sourceDeclarationAccessDepth: AsyncLocal<int?> = AsyncLocal<int?>()
+
+    private field _activeSourceDeclarationAccessLease: SourceDeclarationAccessLease?
+
+    private field _sourceDeclarationsComplete: bool
+
+    internal val SourceDeclarationsComplete: bool => Volatile.Read(ref _sourceDeclarationsComplete)
+
+    internal func MarkSourceDeclarationsComplete() {
+        Volatile.Write(ref _sourceDeclarationsComplete, true)
+        // Wake queued requests before the initiating document finishes binding.
+        _activeSourceDeclarationAccessLease?.ReleaseGate()
+    }
+
+    private func CanSkipDeclarationGate(cancellationToken: CancellationToken) -> bool {
+        // Browser workers without threads cannot wait synchronously.
+        if !RuntimeFeature.IsMultithreadingSupported {
+            cancellationToken.ThrowIfCancellationRequested()
+            return true
+        }
+
+        return SourceDeclarationsComplete || (_sourceDeclarationAccessDepth.Value ?? 0) > 0
+    }
+
+    // Acquire before the document lease. Macro expansion can bind a different tree.
+    internal func EnterSourceDeclarationAccess(cancellationToken: CancellationToken, tryEnter: bool = false) -> IDisposable? {
+        if CanSkipDeclarationGate(cancellationToken) {
+            return SourceDeclarationAccessLease.Empty
+        }
+
+        if tryEnter {
+            if !_sourceDeclarationAccessGate.Wait(0, cancellationToken) {
+                return null
+            }
+        } else {
+            _sourceDeclarationAccessGate.Wait(cancellationToken)
+        }
+
+        return CreateDeclarationLease(true)
+    }
+
+    internal async func EnterSourceDeclarationAccessAsync(cancellationToken: CancellationToken, tryEnter: bool = false) -> ValueTask<IDisposable?> {
+        if CanSkipDeclarationGate(cancellationToken) {
+            return SourceDeclarationAccessLease.Empty
+        }
+
+        if tryEnter {
+            let entered = await _sourceDeclarationAccessGate.WaitAsync(0, cancellationToken).ConfigureAwait(false)
+            if !entered {
+                return null
+            }
+        } else {
+            await _sourceDeclarationAccessGate.WaitAsync(cancellationToken).ConfigureAwait(false)
+        }
+
+        // The caller establishes ownership in its own execution context.
+        return CreateDeclarationLease(false)
+    }
+
+    private func CreateDeclarationLease(enterAmbient: bool) -> IDisposable {
+        if SourceDeclarationsComplete {
+            _sourceDeclarationAccessGate.Release()
+            return SourceDeclarationAccessLease.Empty
+        }
+
+        if enterAmbient {
+            _sourceDeclarationAccessDepth.Value = 1
+        }
+
+        let lease = SourceDeclarationAccessLease(self, enterAmbient, true)
+        _activeSourceDeclarationAccessLease = lease
+        return lease
+    }
+
+    internal func EnterAmbientSourceDeclarationAccess() -> IDisposable {
+        _sourceDeclarationAccessDepth.Value = (_sourceDeclarationAccessDepth.Value ?? 0) + 1
+        return SourceDeclarationAccessLease(self, true, false)
+    }
+
+    private class SourceDeclarationAccessLease(compilation: Compilation?, releaseDepth: bool, releaseGate: bool) : IDisposable {
+        static readonly field Empty: IDisposable = SourceDeclarationAccessLease(null, false, false)
+
+        private field _compilation: Compilation? = compilation
+
+        private field _releaseGate: int = if releaseGate then 1 else 0
+
+        func ReleaseGate() {
+            if let owner: Compilation = Volatile.Read(ref _compilation) {
+                ReleaseGate(owner)
+            }
+        }
+
+        private func ReleaseGate(owner: Compilation) {
+            if Interlocked.Exchange(ref _releaseGate, 0) == 0 {
+                return
+            }
+
+            Interlocked.CompareExchange(ref owner._activeSourceDeclarationAccessLease, null, self)
+            owner._sourceDeclarationAccessGate.Release()
+        }
+
+        func Dispose() {
+            let owner: Compilation = Interlocked.Exchange(ref _compilation, null) else {
+                return
+            }
+
+            if releaseDepth {
+                let depth = owner._sourceDeclarationAccessDepth.Value ?? 0
+                owner._sourceDeclarationAccessDepth.Value = if depth > 1 then depth - 1 else null
+            }
+
+            ReleaseGate(owner)
+        }
+    }
+}

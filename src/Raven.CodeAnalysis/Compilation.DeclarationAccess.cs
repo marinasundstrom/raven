@@ -12,10 +12,14 @@ public partial class Compilation
     private readonly AsyncLocal<int?> _sourceDeclarationAccessDepth = new();
     private SourceDeclarationAccessLease? _activeSourceDeclarationAccessLease;
 
-    // Before shared declarations are complete, binding one tree can expand macros
-    // in another. Acquire this lease before any document semantic lease so those
-    // two paths cannot take the declaration and document locks in opposite orders.
-    internal IDisposable? EnterSourceDeclarationAccess(CancellationToken cancellationToken, bool tryEnter = false)
+    internal void MarkSourceDeclarationsComplete()
+    {
+        _sourceDeclarationsComplete = true;
+        // Wake queued requests before the initiating document finishes binding.
+        _activeSourceDeclarationAccessLease?.ReleaseGate();
+    }
+
+    private bool CanSkipDeclarationGate(CancellationToken cancellationToken)
     {
 #if NET11_0_OR_GREATER
         // Browser workers without threads cannot use synchronous semaphore waits,
@@ -23,10 +27,18 @@ public partial class Compilation
         if (!RuntimeFeature.IsMultithreadingSupported)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return SourceDeclarationAccessLease.Empty;
+            return true;
         }
 #endif
-        if (_sourceDeclarationsComplete || _sourceDeclarationAccessDepth.Value > 0)
+        return _sourceDeclarationsComplete || _sourceDeclarationAccessDepth.Value > 0;
+    }
+
+    // Before shared declarations are complete, binding one tree can expand macros
+    // in another. Acquire this lease before any document semantic lease so those
+    // two paths cannot take the declaration and document locks in opposite orders.
+    internal IDisposable? EnterSourceDeclarationAccess(CancellationToken cancellationToken, bool tryEnter = false)
+    {
+        if (CanSkipDeclarationGate(cancellationToken))
             return SourceDeclarationAccessLease.Empty;
 
         if (tryEnter)
@@ -39,27 +51,12 @@ public partial class Compilation
             _sourceDeclarationAccessGate.Wait(cancellationToken);
         }
 
-        if (_sourceDeclarationsComplete)
-        {
-            _sourceDeclarationAccessGate.Release();
-            return SourceDeclarationAccessLease.Empty;
-        }
-        _sourceDeclarationAccessDepth.Value = (_sourceDeclarationAccessDepth.Value ?? 0) + 1;
-        var lease = new SourceDeclarationAccessLease(this, releaseDepth: true, releaseGate: true);
-        _activeSourceDeclarationAccessLease = lease;
-        return lease;
+        return CreateDeclarationLease(enterAmbient: true);
     }
 
     internal async ValueTask<IDisposable?> EnterSourceDeclarationAccessAsync(CancellationToken cancellationToken, bool tryEnter = false)
     {
-#if NET11_0_OR_GREATER
-        if (!RuntimeFeature.IsMultithreadingSupported)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return SourceDeclarationAccessLease.Empty;
-        }
-#endif
-        if (_sourceDeclarationsComplete || _sourceDeclarationAccessDepth.Value > 0)
+        if (CanSkipDeclarationGate(cancellationToken))
             return SourceDeclarationAccessLease.Empty;
 
         if (tryEnter)
@@ -72,13 +69,22 @@ public partial class Compilation
             await _sourceDeclarationAccessGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        // The caller establishes ownership in its own execution context.
+        return CreateDeclarationLease(enterAmbient: false);
+    }
+
+    private IDisposable CreateDeclarationLease(bool enterAmbient)
+    {
         if (_sourceDeclarationsComplete)
         {
             _sourceDeclarationAccessGate.Release();
             return SourceDeclarationAccessLease.Empty;
         }
-        // The caller establishes ambient ownership in its own execution context.
-        var lease = new SourceDeclarationAccessLease(this, releaseDepth: false, releaseGate: true);
+
+        if (enterAmbient)
+            _sourceDeclarationAccessDepth.Value = 1;
+
+        var lease = new SourceDeclarationAccessLease(this, releaseDepth: enterAmbient, releaseGate: true);
         _activeSourceDeclarationAccessLease = lease;
         return lease;
     }
@@ -115,9 +121,11 @@ public partial class Compilation
             if (owner is null)
                 return;
             if (releaseDepth)
-                owner._sourceDeclarationAccessDepth.Value = owner._sourceDeclarationAccessDepth.Value is > 1
-                    ? owner._sourceDeclarationAccessDepth.Value - 1
-                    : null;
+            {
+                var depth = owner._sourceDeclarationAccessDepth.Value ?? 0;
+                owner._sourceDeclarationAccessDepth.Value = depth > 1 ? depth - 1 : null;
+            }
+
             ReleaseGate(owner);
         }
     }

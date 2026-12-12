@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Ported synchronous and asynchronous source declaration access to Raven. Both implementations share the same gate checks and release queued requests when declaration completion is published.
+
 - 2026-12-12: Ported source-type classification and array-shape projection to Raven. Both compilers now require an explicit neoCLR async provider before matching source declarations outside source-core classification.
 
 - 2026-12-12: Ported source Object selection and validation to Raven. Both compilers reuse one declaration snapshot and cache neoCLR source-core metadata names per compilation. .NET retains its imported root.

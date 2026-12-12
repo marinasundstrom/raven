@@ -99,6 +99,14 @@ union-symbol contract first: source union classification can bind attributes.
 This keeps formatting used by binder lifecycle snapshots from triggering unrelated
 declaration work, while preserving explicitly requested union display.
 
+Acquire source declaration access before document access because macro expansion
+can request another document. Synchronous acquisition establishes ambient ownership.
+After asynchronous acquisition, the caller enters its own ambient scope so nested
+queries see the correct execution context. Completion publishes the finished state
+before releasing the gate. Each queued waiter rechecks completion after acquiring
+the gate and releases it immediately if declarations are ready. The initiating
+document can continue binding while those requests proceed.
+
 Ambient semantic/declaration access and query-binding depths must clear their
 execution-context entries when the outermost scope exits. An inactive depth is
 absent (`null`), not a stored zero: keeping a value-type zero in each instance's
