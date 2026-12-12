@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 
 using Raven.CodeAnalysis.Syntax;
 
@@ -11,7 +12,7 @@ internal interface SourceDeclarationServices : AttributeValidationServices
     bool UsesDeferredSourceAttributes { get; }
     bool SourceDeclarationsComplete { get; }
     SourceAttributeDeclarationContext GetAttributeDeclarationContext(Symbol owner);
-    bool TryGetCurrentDeclaringSyntax(SyntaxReference reference, out SyntaxNode syntax);
+    bool TryGetCurrentDeclaringSyntax(SyntaxReference reference, [NotNullWhen(true)] out SyntaxNode? syntax);
     SourceAttributeBinding? BindAttribute(Symbol owner, AttributeSyntax syntax);
     void PublishAttributeDiagnostics(SourceAttributeBinding attribute);
 }

@@ -1,0 +1,134 @@
+using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
+
+using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
+
+namespace Raven.CodeAnalysis.Tests.Semantics;
+
+public sealed class SourceDeclarationLookupTests
+{
+    [Fact, Trait("Target", "Shared")]
+    public void RegisteredTreeWinsEvenWhenPathsCollide()
+    {
+        var reference = MethodReference();
+        var replacement = SyntaxTree.ParseText(Source, path: PathName);
+        var compilation = Compilation.Create("Test", [replacement]);
+        var lookup = new Lookup(reference.SyntaxTree, replacement);
+
+        Assert.True(compilation.TryResolveSourceDeclaration(lookup, reference, out var syntax, out var model));
+        Assert.Same(reference.GetSyntax(), syntax);
+        Assert.Same(reference.SyntaxTree, model);
+        Assert.Same(reference.SyntaxTree, Assert.Single(lookup.Requests));
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OnlyTheMatchingDocumentGetsAModel(bool reverse)
+    {
+        var reference = MethodReference();
+        var updated = SyntaxTree.ParseText(Source.Replace("old", "new"), path: "FILE.rvn");
+        var shorter = SyntaxTree.ParseText("class C {}", path: PathName);
+        var trees = reverse ? new[] { updated, shorter } : new[] { shorter, updated };
+        var lookup = new Lookup(trees);
+        var compilation = Compilation.Create("Test", trees);
+
+        Assert.True(compilation.TryResolveSourceDeclaration(lookup, reference, out var syntax, out var model));
+        Assert.Same(updated, model);
+        Assert.Same(updated, syntax.SyntaxTree);
+        Assert.Equal(reference.Span, syntax.Span);
+        Assert.Contains("new", syntax.ToString());
+        Assert.Equal(new[] { reference.SyntaxTree, updated }, lookup.Requests);
+    }
+
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("none")]
+    [InlineData("short")]
+    [InlineData("shifted")]
+    [InlineData("ambiguous")]
+    [InlineData("anonymous")]
+    public void UnmatchedReferencesDoNotMaterializeReplacementModels(string scenario)
+    {
+        var reference = MethodReference(scenario == "anonymous" ? "" : PathName);
+        SyntaxTree[] trees = scenario switch
+        {
+            "none" => [SyntaxTree.ParseText(Source, path: "other.rvn")],
+            "short" => [SyntaxTree.ParseText("class C {}", path: PathName)],
+            "shifted" => [SyntaxTree.ParseText("  " + Source, path: PathName)],
+            "ambiguous" => [SyntaxTree.ParseText(Source, path: PathName), SyntaxTree.ParseText(Source, path: PathName)],
+            _ => [SyntaxTree.ParseText(Source, path: "")]
+        };
+        var lookup = new Lookup(trees);
+        Assert.False(Compilation.Create("Test", trees).TryResolveSourceDeclaration(lookup, reference, out var syntax, out var model));
+        Assert.Null(syntax);
+        Assert.Null(model);
+        Assert.Same(reference.SyntaxTree, Assert.Single(lookup.Requests));
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void MatchingSpanWalksBackToTheRequestedKind()
+    {
+        var tree = SyntaxTree.ParseText("class C {}", path: PathName);
+        var reference = tree.GetRoot().GetReference();
+        var updated = SyntaxTree.ParseText("class C {}", path: PathName);
+        var compilation = Compilation.Create("Test", [updated]);
+        Assert.True(compilation.TryResolveSourceDeclaration(new Lookup(updated), reference, out var syntax, out _));
+        Assert.IsType<CompilationUnitSyntax>(syntax);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void UnavailableModelClearsBothOutputs()
+    {
+        var updated = SyntaxTree.ParseText(Source, path: PathName);
+        var compilation = Compilation.Create("Test", [updated]);
+        var lookup = new Lookup();
+        Assert.False(compilation.TryResolveSourceDeclaration(lookup, MethodReference(), out var syntax, out var model));
+        Assert.Null(syntax);
+        Assert.Null(model);
+        Assert.Equal(2, lookup.Requests.Count);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void SourceAttributeContextDistinguishesEventsPropertiesAndUnionCases()
+    {
+        var owner = Make<Symbol>(SymbolKind.Namespace, "Owner");
+        var type = Named("Core", "T");
+        var property = new SourcePropertySymbol("P", type, owner, null, null, [], []);
+        var @event = new SourceEventSymbol("E", type, owner, null, null, [], []);
+        var unionCase = Make<UnionCaseTypeSymbol>(SymbolKind.Type, "Case");
+        Assert.True(Compilation.GetSourceAttributeContext(property).IsSourceProperty);
+        Assert.True(Compilation.GetSourceAttributeContext(@event).IsSourceEvent);
+        Assert.True(Compilation.GetSourceAttributeContext(unionCase).IsSourceUnionCase);
+        Assert.Equal(default, Compilation.GetSourceAttributeContext(owner));
+    }
+
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNetDoesNotDeferSourceAttributes()
+        => Assert.False(Compilation.Create("Test").UsesDeferredSourceAttributes);
+
+    [Fact, Trait("Target", "NeoCLR")]
+    public void NeoClrDefersSourceAttributesOnlyForSourceCore()
+    {
+        var options = CompilationOptions.NeoCLR;
+        Assert.False(Compilation.Create("Test", options).UsesDeferredSourceAttributes);
+        var imports = new MetadataImportOptions("Core", null, null, true).WithNativeMetadata().WithSourceCore();
+        Assert.True(Compilation.Create("Core", options.WithMetadataImportOptions(imports)).UsesDeferredSourceAttributes);
+    }
+
+    private const string PathName = "file.rvn";
+    private const string Source = "class C { [Obsolete(\"old\")] func F() -> int => 1 }";
+
+    private static SyntaxReference MethodReference(string path = PathName)
+        => SyntaxTree.ParseText(Source, path: path).GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single().GetReference();
+
+    private sealed class Lookup(params SyntaxTree[] available) : SourceDeclarationLookup<SyntaxTree>
+    {
+        public List<SyntaxTree> Requests { get; } = [];
+
+        public SyntaxTree? GetDeclarationModel(SyntaxTree tree)
+        {
+            Requests.Add(tree);
+            return available.Contains(tree) ? tree : null;
+        }
+    }
+}

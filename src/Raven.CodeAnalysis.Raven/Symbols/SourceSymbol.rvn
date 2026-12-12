@@ -126,7 +126,10 @@ internal abstract class SourceSymbol : SymbolBase {
                 .ThenBy(static func(reference) => reference.Span.Start)
         }
         for syntaxReference in declaringSyntaxReferences {
-            if !compilation.TryGetCurrentDeclaringSyntax(syntaxReference, out let syntax) {
+            if !compilation.TryGetCurrentDeclaringSyntax(syntaxReference, out let current) {
+                continue
+            }
+            let syntax: SyntaxNode = current else {
                 continue
             }
             let attributeLists = GetAttributeListsForDeclaration(syntax)

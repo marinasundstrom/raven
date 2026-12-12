@@ -2,6 +2,7 @@ namespace Raven.CodeAnalysis
 
 import Raven.CodeAnalysis.Syntax.*
 import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
 
 internal interface SourceDeclarationServices : AttributeValidationServices {
     func GetFunctionContractMembers(owner: TypeSymbol) -> ImmutableArray<Symbol>
@@ -14,7 +15,7 @@ internal interface SourceDeclarationServices : AttributeValidationServices {
 
     func GetAttributeDeclarationContext(owner: Symbol) -> SourceAttributeDeclarationContext
 
-    func TryGetCurrentDeclaringSyntax(reference: SyntaxReference, out syntax: SyntaxNode) -> bool
+    func TryGetCurrentDeclaringSyntax(reference: SyntaxReference, [NotNullWhen(true)] out syntax: SyntaxNode?) -> bool
 
     func BindAttribute(owner: Symbol, syntax: AttributeSyntax) -> SourceAttributeBinding?
 

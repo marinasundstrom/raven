@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Source declaration lookup (2026-12-12)
+
+Both compilers resolve stale declarations by path, span and syntax kind. A registered tree still takes priority. The host supplies model lookup and attribute binding. Failed lookups return null for both outputs. The shared policy keeps attribute deferral limited to neoCLR source-core compilations.
+
+On .NET 11, 4,957 C# parity tests, 82 focused tests and 259 isolated Raven tests passed, including 13 new cases shared between the implementations. ILVerify accepted the lookup and attribute consumer assemblies. The full integration build at `94c018234` predates this slice. The neoCLR checks cover compiler options only. Native execution remains untested.
+
 ## Semantic model creation and tree ownership (2026-12-12)
 
 The generic store owns source snapshots, generated registrations, transient lookup, bulk creation and projection matching. Both implementations serialize model creation on cache misses and preserve successful entries across a failed setup. Entry point discovery now uses the existing source snapshot directly. The concrete SemanticModel factory and public API adapters remain in the C# host.

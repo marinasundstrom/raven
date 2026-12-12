@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Symbols;
@@ -16,6 +18,6 @@ internal abstract partial class SourceSymbol
     }
 
     protected bool TryGetCurrentDeclaringSyntax(Compilation compilation, SyntaxReference reference,
-        out SyntaxNode syntax, out SemanticModel semanticModel)
+        [NotNullWhen(true)] out SyntaxNode? syntax, [NotNullWhen(true)] out SemanticModel? semanticModel)
         => compilation.TryGetCurrentSourceDeclaration(reference, out syntax, out semanticModel);
 }

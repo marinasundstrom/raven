@@ -19,7 +19,10 @@ internal static class SourceMethodAttributeFacts {
         let defaultTarget = AttributeTargets.ReturnValue
 
         for syntaxReference in declarations {
-            if !availableServices.TryGetCurrentDeclaringSyntax(syntaxReference, out let syntax) {
+            if !availableServices.TryGetCurrentDeclaringSyntax(syntaxReference, out let current) {
+                continue
+            }
+            let syntax: SyntaxNode = current else {
                 continue
             }
             let declarationReturnTargetLists = syntax match {

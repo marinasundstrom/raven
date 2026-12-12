@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Stale source declaration references (2026-12-12)
+
+The previous fallback selected the first document with a matching path before
+checking its contents. A shorter document could hide the real declaration, and
+two matching declarations could bind attributes from the wrong document.
+Both implementations now check span and syntax kind before requesting a
+replacement model and reject ambiguous matches. Registered trees still win.
+`SourceDeclarationLookupTests` checks document order, model requests and null
+outputs on failed resolution.
+
 ## Generated syntax tree ownership in position queries (2026-12-12)
 
 A registered generated tree and an unrelated source tree can have the same

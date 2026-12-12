@@ -106,6 +106,13 @@ still checks the supplied tree's bounds. For a split authored document, it
 prefers the projection for the requested position, matching path and text
 before falling back to exact text alone.
 
+When a reused source symbol needs declaration attributes, the registered
+tree takes precedence. If its tree is stale, lookup requires a nonblank path
+(case-insensitive), the same span and the same syntax kind in exactly one
+current tree. A second matching tree makes the reference ambiguous. Lookup
+then returns no declaration or model, regardless of document order. Only
+the unique replacement needs a semantic model.
+
 The compilation keeps source and generated models separate. Declaration and
 entry point passes take source snapshots only. Transient source models do not
 replace cached ones. Concurrent creation and bulk setup share a lock on misses,

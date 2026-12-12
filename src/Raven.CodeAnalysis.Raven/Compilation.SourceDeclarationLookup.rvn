@@ -1,0 +1,88 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal interface SourceDeclarationLookup<TModel> where TModel: class {
+    func GetDeclarationModel(tree: SyntaxTree) -> TModel?
+}
+
+public open partial class Compilation {
+    internal val UsesDeferredSourceAttributes: bool
+        => Options.TargetPlatform == TargetPlatform.NeoCLR && Options.MetadataImportOptions?.UseSourceCore == true
+
+    internal static func GetSourceAttributeContext(owner: Symbol) -> SourceAttributeDeclarationContext
+        => SourceAttributeDeclarationContext(
+            owner is SynthesizedNamespaceMembersClassSymbol,
+            owner is SourceMethodSymbol { MethodKind: MethodKind.Constructor },
+            owner is UnionCaseTypeSymbol,
+            owner is SourcePropertySymbol,
+            owner is SourceEventSymbol,
+            owner is FieldSymbol { AssociatedSymbol: SourcePropertySymbol { EmitAsFieldOnly: true } })
+
+    internal func TryResolveSourceDeclaration<TModel>(
+        lookup: SourceDeclarationLookup<TModel>, reference: SyntaxReference,
+        [NotNullWhen(true)] out syntax: SyntaxNode?,
+        [NotNullWhen(true)] out model: TModel?) -> bool where TModel: class {
+        syntax = null
+        model = null
+        let tree = reference.SyntaxTree
+        if let current: TModel = lookup.GetDeclarationModel(tree) {
+            let node: SyntaxNode = reference.GetSyntax() else {
+                return false
+            }
+
+            syntax = node
+            model = current
+            return true
+        }
+
+        let path = tree.FilePath
+        if string.IsNullOrWhiteSpace(path) {
+            return false
+        }
+        let stale: SyntaxNode = reference.GetSyntax() else {
+            return false
+        }
+
+        // Only materialize a model after identifying a unique replacement declaration.
+        var found: SyntaxNode? = null
+        for candidate in SyntaxTrees {
+            if !string.Equals(candidate.FilePath, path, StringComparison.OrdinalIgnoreCase) {
+                continue
+            }
+
+            let root = candidate.GetRoot()
+            if !root.FullSpan.Contains(reference.Span) {
+                continue
+            }
+
+            var cursor: SyntaxNode? = root.FindNode(reference.Span, getInnermostNodeForTie: true)
+            while let node: SyntaxNode = cursor {
+                if node.Kind == stale.Kind && node.Span == reference.Span {
+                    if found is not null && !object.ReferenceEquals(found?.SyntaxTree, candidate) {
+                        return false
+                    }
+
+                    found = node
+                    break
+                }
+                cursor = node.Parent
+            }
+        }
+
+        let replacement: SyntaxTree = found?.SyntaxTree else {
+            return false
+        }
+        let resolved: TModel = lookup.GetDeclarationModel(replacement) else {
+            return false
+        }
+
+        syntax = found
+        model = resolved
+        return true
+    }
+}
