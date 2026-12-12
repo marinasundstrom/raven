@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Ported match statement and expression lowering to Raven. Both implementations now process arms in one pass and avoid a redundant fallback after a final unguarded discard.
+
 - 2026-12-12: Fixed `match` statements and expressions so a failing guard that reassigns the input variable cannot change the value tested by later arms.
 
 - 2026-12-12: Ported pattern rewriting for `is` and match arms to Raven. Both implementations reuse unchanged pattern nodes and share ten new C# test cases.

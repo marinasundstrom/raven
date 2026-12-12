@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Match arm control flow (2026-12-12)
+
+MatchLowering shares a single traversal between statement and expression
+forms. It eliminates the intermediate array of rewritten arms, creates a
+join label only when an arm needs one, and delegates abrupt exits to
+BoundNodeFacts. Lowerer supplies compilation-specific symbols, conversions
+and the non-exhaustive match failure. The runtime regression for a mutable
+input modified by a guard covers both forms.
+
+On .NET 11, 5,173 C# parity cases, 377 pattern tests and 82 focused cases passed. The focused
+set includes portable neoCLR planning and lowering with host references.
+The isolated Raven component passed 39 shared cases without warnings. The
+combined lookup, exhaustiveness and lowering assembly passed 311 shared
+cases with nine existing RAV0403 warnings in exhaustiveness analysis.
+Both assemblies passed IL verification. These checks cover components
+and do not establish native neoCLR execution or a self-hosted build.
+
 ## Match input evaluation (2026-12-12)
 
 A .NET execution regression passes the mutable input as an out argument

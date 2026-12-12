@@ -45,7 +45,7 @@ internal static class BoundNodeFacts {
     internal static func IsTerminalRuntimeFault(method: MethodSymbol) -> bool =>
         method is Symbols.SymbolBase { IsTerminalRuntimeCall: true } || Targets.NeoClrCliCompatibility.IsTerminalRuntimeFault(method)
 
-    private static func IsAbruptStatement(statement: BoundStatement) -> bool {
+    internal static func IsAbruptStatement(statement: BoundStatement) -> bool {
         return statement match {
             BoundReturnStatement or BoundThrowStatement or BoundGotoStatement or BoundBreakStatement or BoundContinueStatement => true
             BoundExpressionStatement expressionStatement => IsAbruptExpression(expressionStatement.Expression)
@@ -62,7 +62,6 @@ internal static class BoundNodeFacts {
         return value.Entries.Any(static func(entry) => entry match {
             BoundObjectInitializerAssignmentEntry assignment => IsAbruptExpression(assignment.Value)
             BoundObjectInitializerExpressionEntry expression => IsAbruptExpression(expression.Expression)
-            _ => false
         })
     }
 
@@ -80,7 +79,7 @@ internal static class BoundNodeFacts {
     }
 
     private class ControlTransferFinder : BoundTreeWalker {
-        var Found: bool { get; private set; }
+        val Found: bool { get; private set; }
 
         override func VisitStatement(statement: BoundStatement) {
             if !Found {

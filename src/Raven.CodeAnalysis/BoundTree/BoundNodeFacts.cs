@@ -74,7 +74,7 @@ internal static class BoundNodeFacts
         method is Symbols.SymbolBase { IsTerminalRuntimeCall: true } ||
         Targets.NeoClrCliCompatibility.IsTerminalRuntimeFault(method);
 
-    private static bool IsAbruptStatement(BoundStatement statement)
+    internal static bool IsAbruptStatement(BoundStatement statement)
     {
         return statement switch
         {

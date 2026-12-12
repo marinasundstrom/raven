@@ -1,0 +1,129 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+internal interface MatchLoweringServices {
+    val NullType: TypeSymbol { get; }
+
+    val ErrorType: TypeSymbol { get; }
+
+    val BooleanType: TypeSymbol { get; }
+
+    val UnitType: TypeSymbol { get; }
+
+    func CreateLocal(name: string, type: TypeSymbol, isMutable: bool) -> LocalSymbol
+
+    func CreateEndLabel() -> LabelSymbol
+
+    func ConvertResult(expression: BoundExpression, type: TypeSymbol) -> BoundExpression
+
+    func CreateFallback() -> BoundStatement
+}
+
+internal readonly struct MatchLowering(visitor: BoundTreeRewriter, services: MatchLoweringServices) {
+    internal func RewriteStatement(node: BoundMatchStatement) -> BoundBlockStatement {
+        return BoundBlockStatement(Rewrite(node.Expression, node.Arms, null))
+    }
+
+    internal func RewriteExpression(node: BoundMatchExpression) -> BoundBlockExpression {
+        return BoundBlockExpression(Rewrite(node.Expression, node.Arms, node.Type ?? services.ErrorType), services.UnitType)
+    }
+
+    private func Rewrite(input: BoundExpression, arms: ImmutableArray<BoundMatchArm>, resultType: TypeSymbol?) -> List<BoundStatement> {
+        let statements = List<BoundStatement>(arms.Length + (if resultType is null then 3 else 5))
+        let expression = visitor.VisitExpression(input) ?? input
+        // A failed guard can assign the source local before the next arm runs.
+        let source = if expression is BoundLocalAccess { Local.IsMutable: false } access {
+            access.Local
+        } else {
+            Declare(statements, "match_scrutinee", expression.Type ?? services.ErrorType, expression)
+        }
+        let result: LocalSymbol? = if let target: TypeSymbol = resultType {
+            Declare(statements, "match_result", target, null)
+        } else {
+            null
+        }
+        let patterns = PatternLowering(visitor, services.NullType)
+        let booleanType = services.BooleanType
+        var end: LabelSymbol? = null
+        var needsFallback = true
+        for i in 0..arms.Length {
+            let arm = arms[i]
+            let pattern = patterns.Rewrite(arm.Pattern, expression.Type)
+            let guard: BoundExpression? = if let test: BoundExpression = arm.Guard {
+                visitor.VisitExpression(test)
+            } else {
+                null
+            }
+            let value = visitor.VisitExpression(arm.Expression) ?? arm.Expression
+            var body = if let destination: LocalSymbol = result {
+                AssignResult(destination, value)
+            } else {
+                AsStatement(value)
+            }
+
+            if i == arms.Length - 1 && guard is null && pattern is BoundDiscardPattern {
+                statements.Add(body)
+                needsFallback = false
+                break
+            }
+
+            if !BoundNodeFacts.IsAbruptStatement(body) {
+                let label = end ?? services.CreateEndLabel()
+                end = label
+                body = BoundBlockStatement([body, BoundGotoStatement(label)])
+            }
+
+            if let condition: BoundExpression = guard {
+                body = BoundIfStatement(condition, body, null)
+            }
+
+            let testPattern = BoundIsPatternExpression(BoundLocalAccess(source), pattern, booleanType)
+            statements.Add(BoundIfStatement(testPattern, body, null))
+        }
+
+        if needsFallback {
+            statements.Add(services.CreateFallback())
+        }
+        if let label: LabelSymbol = end {
+            statements.Add(BoundLabeledStatement(label, BoundBlockStatement([])))
+        }
+        if let destination: LocalSymbol = result {
+            statements.Add(BoundExpressionStatement(BoundLocalAccess(destination)))
+        }
+
+        return statements
+    }
+
+    private func Declare(statements: List<BoundStatement>, name: string, type: TypeSymbol, initializer: BoundExpression?) -> LocalSymbol {
+        let local = services.CreateLocal(name, type, initializer is null)
+        statements.Add(BoundLocalDeclarationStatement([BoundVariableDeclarator(local, initializer)]))
+        return local
+    }
+
+    private func AssignResult(result: LocalSymbol, value: BoundExpression) -> BoundStatement {
+        let converted = services.ConvertResult(value, result.Type)
+        if BoundNodeFacts.IsAbruptExpression(converted) {
+            return BoundExpressionStatement(converted)
+        }
+
+        return BoundAssignmentStatement(BoundLocalAssignmentExpression(
+            result, BoundLocalAccess(result), converted, services.UnitType))
+    }
+
+    private static func AsStatement(expression: BoundExpression) -> BoundStatement {
+        return expression match {
+            BoundIfExpression branch => BoundIfStatement(branch.Condition, AsStatement(branch.ThenBranch),
+                if let alternative: BoundExpression = branch.ElseBranch then AsStatement(alternative) else null)
+            BoundBlockExpression block => BoundBlockStatement(block.Statements, block.LocalsToDispose, block.IntroduceILScope)
+            BoundReturnExpression returned => BoundReturnStatement(returned.Expression)
+            BoundThrowExpression thrown => BoundThrowStatement(thrown.Expression)
+            BoundBreakExpression exit => BoundBreakStatement(exit.TargetLabel)
+            BoundContinueExpression next => BoundContinueStatement(next.TargetLabel)
+            BoundYieldExpression yielded => BoundYieldStatement(yielded.Expression, yielded.ElementType, yielded.IteratorKind, yielded.Iteration)
+            BoundAssignmentExpression assignment => BoundAssignmentStatement(assignment)
+            _ => BoundExpressionStatement(expression)
+        }
+    }
+}

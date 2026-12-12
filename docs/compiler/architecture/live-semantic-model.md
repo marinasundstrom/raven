@@ -487,7 +487,16 @@ PatternLowering normalizes patterns for both `is` and match arms. It uses
 the rewritten input type and the host null type. Empty properties and null
 discards normalize before union extraction. Nested union patterns continue
 with the selected member type. The rewriter visits bounds in source order
-and reuses unchanged nodes. Match arm control flow stays in Lowerer.
+and reuses unchanged nodes.
+
+MatchLowering visits the input once, then visits each pattern, guard and
+body in order. It snapshots mutable inputs before any arm runs. A final
+unguarded discard can fall through directly. Otherwise unmatched inputs
+reach the host's compiler failure, including unnamed enum values. Normal
+arms share a join label when they need to skip later arms. Abrupt exits
+use BoundNodeFacts and keep their original destinations. Lowerer supplies
+types, symbols, conversions and fallback construction through
+MatchLoweringServices.
 
 ExtensionBinder dispatches live searches and cache probes through
 GetExtensionSource. Binders that introduce no extension scope forward both
