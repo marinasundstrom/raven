@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Union case existence and ambiguity (2026-12-12)
+
+The C# and Raven implementations now stop when an identifier or pattern has
+a matching case, or when an invocation has two distinct candidates. Lookup
+keeps those symbols directly, removing the hash set, builder and result array.
+Five invocation paths now report ambiguity through the same BlockBinder
+helper. The unused carrier scan was removed. The next comparison to share
+is the union member pattern identity check duplicated in binding and lowering.
+
+On .NET 11, all 5,139 C# parity cases and 206 isolated Raven cases passed.
+Three new shared tests verify early exits, definition reads and an alias that
+completes an ambiguity after arity filtering. ILVerify accepted the isolated
+assembly. All 288 focused, 141 adjacent, 191 union and 68 import and namespace
+tests passed. The full build at `573ce6dd2` predates this change. No native
+neoCLR execution or metadata format change was involved.
+
 ## Unqualified union case lookup (2026-12-12)
 
 UnionCaseLookup collects lexical and imported cases for BlockBinder calls and

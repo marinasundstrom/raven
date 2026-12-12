@@ -2214,7 +2214,7 @@ internal partial class BlockBinder
 
         var arguments = syntax.ArgumentList.Arguments.Select(argument => argument.Pattern).ToImmutableArray();
         var canUseUnqualifiedUnionCase = qualifierType is not null ||
-            IsUnqualifiedUnionCaseImported(caseName!, GetCasePatternTypeArgumentCount(syntax.Type)) ||
+            HasUnionCase(caseName!, GetCasePatternTypeArgumentCount(syntax.Type)) ||
             IsCaseOfContainingUnion(inputType, caseName!);
 
         if (!canUseUnqualifiedUnionCase &&
@@ -2248,9 +2248,6 @@ internal partial class BlockBinder
                 reportMissingCase: false,
                 out pattern);
     }
-
-    private bool IsUnqualifiedUnionCaseImported(string caseName, int? typeArgumentCount)
-        => LookupUnionCaseTypeCandidates(caseName, typeArgumentCount).Length > 0;
 
     private bool IsCaseOfContainingUnion(TypeSymbol? inputType, string caseName)
     {

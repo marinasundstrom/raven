@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Stop union case searches at the first match or first distinct pair in C# and Raven, preserving diagnostic order without allocating candidate collections.
+
 - 2026-12-12: Port unqualified union case lookup to Raven and preserve ambiguity between distinct cases with missing original definitions in both implementations.
 
 - 2026-12-12: Report invalid nested type declarations in unions without throwing during diagnostic binding.

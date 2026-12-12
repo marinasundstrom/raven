@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Symbols;
 
@@ -18,46 +17,65 @@ internal interface UnionCaseImports : UnionCaseScope
     TypeSymbol? ResolveTypeFromNamespaceName(NamespaceSymbol scope);
 }
 
-internal struct UnionCaseLookup(string name, int? typeArgumentCount)
+internal struct UnionCaseLookup(string name, int? typeArgumentCount, bool firstOnly)
 {
     private NamedTypeSymbol? _first;
-    private HashSet<TypeSymbol>? _seen;
-    private ImmutableArray<NamedTypeSymbol>.Builder? _members;
+    private TypeSymbol? _firstDefinition;
+    private NamedTypeSymbol? _second;
 
-    internal static ImmutableArray<NamedTypeSymbol> Find(UnionCaseScope scope, Symbol? containing, string name, int? typeArgumentCount)
+    internal static NamedTypeSymbol? FindFirst(UnionCaseScope scope, Symbol? containing, string name, int? typeArgumentCount)
     {
-        var candidates = new UnionCaseLookup(name, typeArgumentCount);
+        var lookup = new UnionCaseLookup(name, typeArgumentCount, firstOnly: true);
+        lookup.Search(scope, containing);
+        return lookup._first;
+    }
+
+    internal static (NamedTypeSymbol First, NamedTypeSymbol Second)? FindAmbiguity(
+        UnionCaseScope scope, Symbol? containing, string name, int? typeArgumentCount)
+    {
+        var lookup = new UnionCaseLookup(name, typeArgumentCount, firstOnly: false);
+        lookup.Search(scope, containing);
+        return lookup._second is { } second ? (lookup._first!, second) : null;
+    }
+
+    private void Search(UnionCaseScope scope, Symbol? containing)
+    {
         // Lexical cases precede imported bootstrap companions.
         for (var owner = containing as NamedTypeSymbol ?? containing?.ContainingType; owner is not null; owner = owner.ContainingType)
-            candidates.AddCarrier(owner);
+        {
+            if (SearchCarrier(owner))
+                return;
+        }
 
         for (UnionCaseScope? current = scope; current is not null; current = current.ParentScope)
         {
-            if (current is UnionCaseImports imports)
-                candidates.AddImports(imports);
+            if (current is UnionCaseImports imports && SearchImports(imports))
+                return;
         }
-
-        return candidates.ToImmutable();
     }
 
-    private void AddImports(UnionCaseImports imports)
+    private bool SearchImports(UnionCaseImports imports)
     {
         // Only wildcard imports open a carrier's cases.
         var scopes = imports.GetImportedNamespacesOrTypeScopes();
         for (var i = 0; i < scopes.Count; i++)
         {
-            var scope = scopes[i];
-            if (scope is NamedTypeSymbol carrier)
-                AddCarrier(carrier);
-            else if (scope is NamespaceSymbol ns && imports.ResolveTypeFromNamespaceName(ns) is NamedTypeSymbol resolved)
-                AddCarrier(resolved);
+            var carrier = scopes[i] switch
+            {
+                NamedTypeSymbol named => named,
+                NamespaceSymbol ns => imports.ResolveTypeFromNamespaceName(ns) as NamedTypeSymbol,
+                _ => null
+            };
+            if (carrier is not null && SearchCarrier(carrier))
+                return true;
         }
 
         var types = imports.GetImportedTypes();
         for (var i = 0; i < types.Count; i++)
         {
-            if (types[i] is NamedTypeSymbol direct && direct.Name == name && direct.TryGetUnionCase() is not null)
-                Add(direct);
+            if (types[i] is NamedTypeSymbol direct && direct.Name == name &&
+                direct.TryGetUnionCase() is not null && Accept(direct))
+                return true;
         }
 
         if (imports.GetAliases().TryGetValue(name, out var aliases))
@@ -65,48 +83,48 @@ internal struct UnionCaseLookup(string name, int? typeArgumentCount)
             for (var i = 0; i < aliases.Count; i++)
             {
                 var item = aliases[i];
-                if (item.Name == name && item.UnderlyingSymbol is NamedTypeSymbol target && target.TryGetUnionCase() is not null)
-                    Add(target);
+                if (item.Name == name && item.UnderlyingSymbol is NamedTypeSymbol target &&
+                    target.TryGetUnionCase() is not null && Accept(target))
+                    return true;
             }
         }
+
+        return false;
     }
 
-    private void AddCarrier(NamedTypeSymbol carrier)
+    private bool SearchCarrier(NamedTypeSymbol carrier)
     {
         if (carrier.TryGetUnion() is not { } union)
-            return;
+            return false;
 
         foreach (var item in union.DeclaredCaseTypes)
         {
-            if (item.Name == name)
-                Add(item);
+            if (item.Name == name && Accept(item))
+                return true;
         }
+        return false;
     }
 
-    private void Add(NamedTypeSymbol item)
+    // Stop at the first match for existence checks or the first distinct pair for diagnostics.
+    private bool Accept(NamedTypeSymbol item)
     {
         if (typeArgumentCount is int expected && item.Arity != expected)
-            return;
+            return false;
 
         if (_first is not { } first)
         {
             _first = item;
-            return;
+            return firstOnly;
         }
 
-        // Projections share a definition. A missing definition identifies only the instance itself.
-        _seen ??= new HashSet<TypeSymbol>(ReferenceEqualityComparer.Instance) { first.OriginalDefinition ?? first };
-        if (!_seen.Add(item.OriginalDefinition ?? item))
-            return;
+        if (ReferenceEquals(first, item))
+            return false;
 
-        if (_members is null)
-        {
-            _members = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
-            _members.Add(first);
-        }
-        _members.Add(item);
+        _firstDefinition ??= first.OriginalDefinition ?? first;
+        if (ReferenceEquals(_firstDefinition, item.OriginalDefinition ?? item))
+            return false;
+
+        _second = item;
+        return true;
     }
-
-    private readonly ImmutableArray<NamedTypeSymbol> ToImmutable()
-        => _members?.ToImmutable() ?? (_first is { } first ? [first] : []);
 }

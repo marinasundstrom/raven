@@ -461,6 +461,11 @@ the same name. Importing or aliasing a union by itself leaves its cases
 qualified. A case alias matches its alias name and the underlying case arity.
 Repeated projections of a definition keep the first candidate. When a symbol
 has no definition, only the same instance counts as a duplicate.
+Identifier and pattern checks stop at the first matching case. Invocation
+diagnostics stop at the first distinct pair and retain lookup order. The
+search holds at most two case symbols and reads the first definition only
+when comparing a different instance. BlockBinder formats the pair and
+attaches the diagnostic to the invocation.
 
 ExtensionBinder dispatches live searches and cache probes through
 GetExtensionSource. Binders that introduce no extension scope forward both

@@ -9191,7 +9191,7 @@ partial class BlockBinder : Binder
             if (contextualTargetType is not null && !isInvocationCallee)
             {
                 var unwrappedTargetType = UnwrapTaskLikeTargetType(contextualTargetType);
-                if (LookupUnionCaseTypeCandidates(name).Length > 0 &&
+                if (HasUnionCase(name) &&
                     TryBindDiscriminatedUnionCase(unwrappedTargetType, name, syntax.Identifier.GetLocation()) is BoundExpression contextualUnionCase)
                     return contextualUnionCase;
             }
@@ -9301,7 +9301,7 @@ partial class BlockBinder : Binder
                     if (contextualTargetType is not null && !isInvocationCallee)
                     {
                         var unwrappedTargetType = UnwrapTaskLikeTargetType(contextualTargetType);
-                        if (LookupUnionCaseTypeCandidates(name).Length > 0 &&
+                        if (HasUnionCase(name) &&
                             TryBindDiscriminatedUnionCase(unwrappedTargetType, name, syntax.Identifier.GetLocation()) is BoundExpression contextualUnionCase)
                             return contextualUnionCase;
                     }
@@ -9384,7 +9384,7 @@ partial class BlockBinder : Binder
     private bool IsUnimportedUnionCaseType(string name, TypeSymbol type)
         => type is NamedTypeSymbol namedType &&
            namedType.TryGetUnionCase() is not null &&
-           LookupUnionCaseTypeCandidates(name).Length == 0;
+           !HasUnionCase(name);
 
     private bool TryBindImplicitInstanceMember(string name, IdentifierNameSyntax syntax, bool allowEventAccess, out BoundExpression expr)
     {
@@ -11132,13 +11132,8 @@ partial class BlockBinder : Binder
             var boundIdentifier = BindIdentifierName(id, allowEventAccess: true);
             if (IsErrorExpression(boundIdentifier))
             {
-                var unionCaseCandidates = LookupUnionCaseTypeCandidates(id.Identifier.ValueText);
-                if (unionCaseCandidates.Length > 1)
-                {
-                    var (first, second) = GetAmbiguousCaseDisplayNames(unionCaseCandidates[0], unionCaseCandidates[1]);
-                    _diagnostics.ReportCallIsAmbiguous(first, second, syntax.GetLocation());
+                if (ReportAmbiguousUnionCase(syntax, id.Identifier.ValueText))
                     return ErrorExpression(reason: BoundExpressionReason.Ambiguous);
-                }
 
                 receiver = null;
                 methodName = id.Identifier.ValueText;
@@ -11160,13 +11155,8 @@ partial class BlockBinder : Binder
             }
             else if (boundIdentifier is BoundUnionCaseExpression unionCaseCallee)
             {
-                var caseCandidates = LookupUnionCaseTypeCandidates(id.Identifier.ValueText);
-                if (caseCandidates.Length > 1)
-                {
-                    var (first, second) = GetAmbiguousCaseDisplayNames(caseCandidates[0], caseCandidates[1]);
-                    _diagnostics.ReportCallIsAmbiguous(first, second, syntax.GetLocation());
+                if (ReportAmbiguousUnionCase(syntax, id.Identifier.ValueText))
                     return ErrorExpression(reason: BoundExpressionReason.Ambiguous);
-                }
 
                 if (invocationTargetType is not null)
                     return BindInvokedUnionCaseExpression(unionCaseCallee, syntax);
@@ -11192,13 +11182,8 @@ partial class BlockBinder : Binder
                 // But if the same case name exists in multiple unions in scope, report ambiguity.
                 if (namedType.TryGetUnionCase() is not null)
                 {
-                    var caseCandidates = LookupUnionCaseTypeCandidates(id.Identifier.ValueText);
-                    if (caseCandidates.Length > 1)
-                    {
-                        var (first, second) = GetAmbiguousCaseDisplayNames(caseCandidates[0], caseCandidates[1]);
-                        _diagnostics.ReportCallIsAmbiguous(first, second, syntax.GetLocation());
+                    if (ReportAmbiguousUnionCase(syntax, id.Identifier.ValueText))
                         return ErrorExpression(reason: BoundExpressionReason.Ambiguous);
-                    }
 
                     _diagnostics.ReportTheNameDoesNotExistInTheCurrentContext(id.Identifier.ValueText, id.Identifier.GetLocation());
                     return ErrorExpression(reason: BoundExpressionReason.MissingType);
@@ -11218,13 +11203,8 @@ partial class BlockBinder : Binder
             if (boundTypeArguments is null)
                 return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
 
-            var unionCaseCandidates = LookupUnionCaseTypeCandidates(generic.Identifier.ValueText, boundTypeArguments.Value.Length);
-            if (unionCaseCandidates.Length > 1)
-            {
-                var (first, second) = GetAmbiguousCaseDisplayNames(unionCaseCandidates[0], unionCaseCandidates[1]);
-                _diagnostics.ReportCallIsAmbiguous(first, second, syntax.GetLocation());
+            if (ReportAmbiguousUnionCase(syntax, generic.Identifier.ValueText, boundTypeArguments.Value.Length))
                 return ErrorExpression(reason: BoundExpressionReason.Ambiguous);
-            }
 
             var symbolCandidates = LookupSymbols(generic.Identifier.ValueText)
                 .OfType<MethodSymbol>()
@@ -12133,13 +12113,8 @@ partial class BlockBinder : Binder
             return ErrorExpression(reason: BoundExpressionReason.OverloadResolutionFailed);
         }
 
-        var unionCaseCandidates = LookupUnionCaseTypeCandidates(methodName);
-        if (unionCaseCandidates.Length > 1)
-        {
-            var (first, second) = GetAmbiguousCaseDisplayNames(unionCaseCandidates[0], unionCaseCandidates[1]);
-            _diagnostics.ReportCallIsAmbiguous(first, second, callSyntax.GetLocation());
+        if (ReportAmbiguousUnionCase(callSyntax, methodName))
             return ErrorExpression(reason: BoundExpressionReason.Ambiguous);
-        }
 
         if (LookupType(methodName) is NamedTypeSymbol { TypeKind: not TypeKind.Error } typeSymbol)
         {
@@ -12156,8 +12131,18 @@ partial class BlockBinder : Binder
         return ErrorExpression(reason: BoundExpressionReason.NotFound);
     }
 
-    private ImmutableArray<NamedTypeSymbol> LookupUnionCaseTypeCandidates(string name, int? typeArgumentCount = null)
-        => UnionCaseLookup.Find(this, _containingSymbol, name, typeArgumentCount);
+    private bool HasUnionCase(string name, int? typeArgumentCount = null)
+        => UnionCaseLookup.FindFirst(this, _containingSymbol, name, typeArgumentCount) is not null;
+
+    private bool ReportAmbiguousUnionCase(SyntaxNode call, string name, int? typeArgumentCount = null)
+    {
+        if (UnionCaseLookup.FindAmbiguity(this, _containingSymbol, name, typeArgumentCount) is not { } pair)
+            return false;
+
+        var (first, second) = UnionSymbolExtensions.FormatAmbiguousCasePair(pair.First, pair.Second);
+        _diagnostics.ReportCallIsAmbiguous(first, second, call.GetLocation());
+        return true;
+    }
 
     private static bool TryGetInvokedMemberName(SyntaxNode receiverSyntax, out string memberName)
     {
@@ -19134,94 +19119,5 @@ partial class BlockBinder : Binder
     {
         Debug.Fail($"Unexpected match syntax node kind for exhaustiveness diagnostics: {matchSyntax.Kind}");
         return Location.None;
-    }
-
-    private static (string First, string Second) GetAmbiguousCaseDisplayNames(
-        NamedTypeSymbol first, NamedTypeSymbol second)
-        => UnionSymbolExtensions.FormatAmbiguousCasePair(first, second);
-
-    private NamedTypeSymbol? TryGetUnionCarrierForCase(NamedTypeSymbol caseType)
-    {
-        // Fast path: UnionCaseTypeSymbol already holds a direct reference to its union.
-        if (caseType.TryGetUnionCase() is { Union: NamedTypeSymbol directUnion })
-            return directUnion;
-
-        // Fallback: for nested cases, ContainingType is the union.
-        if (caseType.ContainingType is NamedTypeSymbol containingType)
-            return containingType;
-
-        // Non-nested cases: find the union carrier that declares this case.
-        var key = caseType.OriginalDefinition;
-
-        // Scan visible symbols first.
-        foreach (var symbol in LookupAvailableSymbols())
-        {
-            if (symbol is not NamedTypeSymbol namedType)
-                continue;
-
-            var union = namedType.TryGetUnion();
-            if (union is null)
-                continue;
-
-            foreach (var c in union.Variants)
-            {
-                if (ReferenceEquals(c.OriginalDefinition, key))
-                    return namedType;
-            }
-        }
-
-        // Also scan import binders directly (explicit type imports / aliases may not surface via LookupAvailableSymbols).
-        for (Binder? current = this; current is not null; current = current.ParentBinder)
-        {
-            if (current is not ImportBinder importBinder)
-                continue;
-
-            foreach (var importedScope in importBinder.GetImportedNamespacesOrTypeScopes().OfType<NamedTypeSymbol>())
-            {
-                var union = importedScope.TryGetUnion();
-                if (union is not null)
-                {
-                    foreach (var c in union.Variants)
-                    {
-                        if (ReferenceEquals(c.OriginalDefinition, key))
-                            return importedScope;
-                    }
-                }
-            }
-
-            foreach (var importedType in importBinder.GetImportedTypes().OfType<NamedTypeSymbol>())
-            {
-                var union = importedType.TryGetUnion();
-                if (union is not null)
-                {
-                    foreach (var c in union.Variants)
-                    {
-                        if (ReferenceEquals(c.OriginalDefinition, key))
-                            return importedType;
-                    }
-                }
-            }
-
-            foreach (var aliasList in importBinder.GetAliases().Values)
-            {
-                foreach (var aliasSymbol in aliasList)
-                {
-                    if (aliasSymbol.UnderlyingSymbol is not NamedTypeSymbol aliasNamedType)
-                        continue;
-
-                    var union = aliasNamedType.TryGetUnion();
-                    if (union is null)
-                        continue;
-
-                    foreach (var c in union.Variants)
-                    {
-                        if (ReferenceEquals(c.OriginalDefinition, key))
-                            return aliasNamedType;
-                    }
-                }
-            }
-        }
-
-        return null;
     }
 }

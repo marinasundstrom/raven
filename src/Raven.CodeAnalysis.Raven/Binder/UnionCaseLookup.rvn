@@ -2,7 +2,6 @@ namespace Raven.CodeAnalysis
 
 import System.*
 import System.Collections.Generic.*
-import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Symbols.*
 
 internal interface UnionCaseScope {
@@ -19,110 +18,120 @@ internal interface UnionCaseImports : UnionCaseScope {
     func ResolveTypeFromNamespaceName(scope: NamespaceSymbol) -> TypeSymbol?
 }
 
-internal struct UnionCaseLookup(name: string, typeArgumentCount: int?) {
+internal struct UnionCaseLookup(name: string, typeArgumentCount: int?, firstOnly: bool) {
     private field _first: NamedTypeSymbol?
 
-    private field _seen: HashSet<TypeSymbol>?
+    private field _firstDefinition: TypeSymbol?
 
-    private field _members: ImmutableArray<NamedTypeSymbol>.Builder?
+    private field _second: NamedTypeSymbol?
 
-    internal static func Find(scope: UnionCaseScope, containing: Symbol?, name: string, typeArgumentCount: int?) -> ImmutableArray<NamedTypeSymbol> {
-        var candidates = UnionCaseLookup(name, typeArgumentCount)
+    internal static func FindFirst(scope: UnionCaseScope, containing: Symbol?, name: string, typeArgumentCount: int?) -> NamedTypeSymbol? {
+        var lookup = UnionCaseLookup(name, typeArgumentCount, firstOnly: true)
+        lookup.Search(scope, containing)
+        return lookup._first
+    }
+
+    internal static func FindAmbiguity(scope: UnionCaseScope, containing: Symbol?, name: string,
+        typeArgumentCount: int?) -> (First: NamedTypeSymbol, Second: NamedTypeSymbol)? {
+        var lookup = UnionCaseLookup(name, typeArgumentCount, firstOnly: false)
+        lookup.Search(scope, containing)
+        let second: NamedTypeSymbol = lookup._second else {
+            return null
+        }
+        let first: NamedTypeSymbol = lookup._first else {
+            return null
+        }
+        return (first, second)
+    }
+
+    private func Search(scope: UnionCaseScope, containing: Symbol?) {
         // Lexical cases precede imported bootstrap companions.
         var nextOwner: NamedTypeSymbol? = (containing as NamedTypeSymbol) ?? containing?.ContainingType
         while let owner: NamedTypeSymbol = nextOwner {
-            candidates.AddCarrier(owner)
+            if SearchCarrier(owner) {
+                return
+            }
             nextOwner = owner.ContainingType
         }
 
         var nextScope: UnionCaseScope? = scope
         while let current: UnionCaseScope = nextScope {
-            if let imports: UnionCaseImports = current {
-                candidates.AddImports(imports)
+            if current is UnionCaseImports imports && SearchImports(imports) {
+                return
             }
             nextScope = current.ParentScope
         }
-
-        return candidates.ToImmutable()
     }
 
-    private func AddImports(imports: UnionCaseImports) {
+    private func SearchImports(imports: UnionCaseImports) -> bool {
         // Only wildcard imports open a carrier's cases.
         let scopes = imports.GetImportedNamespacesOrTypeScopes()
         for i in 0..scopes.Count {
-            let scope = scopes[i]
-            if let carrier: NamedTypeSymbol = scope {
-                AddCarrier(carrier)
-            } else if scope is NamespaceSymbol ns && imports.ResolveTypeFromNamespaceName(ns) is NamedTypeSymbol resolved {
-                AddCarrier(resolved)
+            let carrier: NamedTypeSymbol? = scopes[i] match {
+                NamedTypeSymbol named => named
+                NamespaceSymbol ns => imports.ResolveTypeFromNamespaceName(ns) as NamedTypeSymbol
+                _ => null
+            }
+            if carrier is NamedTypeSymbol resolved && SearchCarrier(resolved) {
+                return true
             }
         }
 
         let types = imports.GetImportedTypes()
         for i in 0..types.Count {
-            if types[i] is NamedTypeSymbol direct && direct.Name == name && direct.TryGetUnionCase() is not null {
-                Add(direct)
+            if types[i] is NamedTypeSymbol direct && direct.Name == name &&
+                direct.TryGetUnionCase() is not null && Accept(direct) {
+                return true
             }
         }
 
         if imports.GetAliases().TryGetValue(name, out let aliases) {
             for i in 0..aliases.Count {
                 let item = aliases[i]
-                if item.Name == name && item.UnderlyingSymbol is NamedTypeSymbol target && target.TryGetUnionCase() is not null {
-                    Add(target)
+                if item.Name == name && item.UnderlyingSymbol is NamedTypeSymbol target &&
+                    target.TryGetUnionCase() is not null && Accept(target) {
+                    return true
                 }
             }
         }
+
+        return false
     }
 
-    private func AddCarrier(carrier: NamedTypeSymbol) {
+    private func SearchCarrier(carrier: NamedTypeSymbol) -> bool {
         let unionType: UnionSymbol = carrier.TryGetUnion() else {
-            return
+            return false
         }
 
         for item in unionType.DeclaredCaseTypes {
-            if item.Name == name {
-                Add(item)
+            if item.Name == name && Accept(item) {
+                return true
             }
         }
+        return false
     }
 
-    private func Add(item: NamedTypeSymbol) {
+    // Stop at the first match for existence checks or the first distinct pair for diagnostics.
+    private func Accept(item: NamedTypeSymbol) -> bool {
         if typeArgumentCount is int expected && item.Arity != expected {
-            return
+            return false
         }
 
         let first: NamedTypeSymbol = _first else {
             _first = item
-            return
+            return firstOnly
         }
 
-        // Projections share a definition. A missing definition identifies only the instance itself.
-        let seen = _seen ?? HashSet<TypeSymbol>(ReferenceEqualityComparer.Instance)
-        if _seen is null {
-            seen.Add(first.OriginalDefinition ?? first)
-            _seen = seen
-        }
-        if !seen.Add(item.OriginalDefinition ?? item) {
-            return
+        if object.ReferenceEquals(first, item) {
+            return false
         }
 
-        let members = _members ?? ImmutableArray.CreateBuilder<NamedTypeSymbol>()
-        if _members is null {
-            members.Add(first)
-            _members = members
+        _firstDefinition ??= first.OriginalDefinition ?? first
+        if object.ReferenceEquals(_firstDefinition, item.OriginalDefinition ?? item) {
+            return false
         }
-        members.Add(item)
-    }
 
-    private func ToImmutable() -> ImmutableArray<NamedTypeSymbol> {
-        if let members: ImmutableArray<NamedTypeSymbol>.Builder = _members {
-            return members.ToImmutable()
-        }
-        return if let first: NamedTypeSymbol = _first {
-            ImmutableArray.Create(first)
-        } else {
-            ImmutableArray<NamedTypeSymbol>.Empty
-        }
+        _second = item
+        return true
     }
 }

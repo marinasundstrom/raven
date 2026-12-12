@@ -59,10 +59,11 @@ public sealed class UnionCaseLookupTests
         var imports = new Imports(new Scope(parent)) { Scopes = [Carrier(projected, near)], Types = [near] };
         imports.Aliases["Ok"] = [AliasSymbolFactory.Create("Ok", projected)];
 
-        var found = UnionCaseLookup.Find(imports, method, "Ok", null);
-
-        Assert.Collection(found, x => Assert.Same(local, x), x => Assert.Same(outer, x),
-            x => Assert.Same(near, x), x => Assert.Same(far, x));
+        AssertPair(local, outer, UnionCaseLookup.FindAmbiguity(imports, method, "Ok", null));
+        Set(owner, "get_ContainingType", null);
+        AssertPair(local, near, UnionCaseLookup.FindAmbiguity(imports, owner, "Ok", null));
+        var direct = new Imports(new Scope(parent)) { Types = [near] };
+        AssertPair(near, far, UnionCaseLookup.FindAmbiguity(direct, null, "Ok", null));
     }
 
     [Fact]
@@ -72,10 +73,11 @@ public sealed class UnionCaseLookupTests
         var carrier = Carrier(item);
         var direct = new Imports { Types = [carrier] };
         direct.Aliases["Ok"] = [AliasSymbolFactory.Create("Ok", carrier)];
-        Assert.Empty(UnionCaseLookup.Find(direct, null, "Ok", null));
+        Assert.Null(UnionCaseLookup.FindFirst(direct, null, "Ok", null));
         var ns = Make<NamespaceSymbol>(SymbolKind.Namespace, "Choice");
         var wildcard = new Imports { Scopes = [ns], Resolved = carrier };
-        Assert.Same(item, Assert.Single(UnionCaseLookup.Find(wildcard, null, "Ok", null)));
+        Assert.Same(item, UnionCaseLookup.FindFirst(wildcard, null, "Ok", null));
+        Assert.Null(UnionCaseLookup.FindAmbiguity(wildcard, null, "Ok", null));
     }
 
     [Fact]
@@ -84,10 +86,11 @@ public sealed class UnionCaseLookupTests
         var item = Case("Success", 1);
         var imports = new Imports { Scopes = [Carrier(Case())], Types = [Case()] };
         imports.Aliases["Ok"] = [AliasSymbolFactory.Create("Ok", item)];
-        Assert.Same(item, Assert.Single(UnionCaseLookup.Find(imports, null, "Ok", 1)));
-        Assert.Empty(UnionCaseLookup.Find(imports, null, "Success", null));
-        Assert.Empty(UnionCaseLookup.Find(imports, null, "ok", null));
-        Assert.Empty(UnionCaseLookup.Find(imports, null, "Ok", 2));
+        Assert.Same(item, UnionCaseLookup.FindFirst(imports, null, "Ok", 1));
+        Assert.Null(UnionCaseLookup.FindAmbiguity(imports, null, "Ok", 1));
+        Assert.Null(UnionCaseLookup.FindFirst(imports, null, "Success", null));
+        Assert.Null(UnionCaseLookup.FindFirst(imports, null, "ok", null));
+        Assert.Null(UnionCaseLookup.FindFirst(imports, null, "Ok", 2));
     }
 
     [Fact]
@@ -97,9 +100,8 @@ public sealed class UnionCaseLookupTests
         var second = Case();
         Set(first, "get_OriginalDefinition", null);
         Set(second, "get_OriginalDefinition", null);
-        var imports = new Imports { Types = [first, second, first] };
-        Assert.Collection(UnionCaseLookup.Find(imports, null, "Ok", null),
-            x => Assert.Same(first, x), x => Assert.Same(second, x));
+        var imports = new Imports { Types = [first, first, second] };
+        AssertPair(first, second, UnionCaseLookup.FindAmbiguity(imports, null, "Ok", null));
     }
 
     [Fact]
@@ -108,6 +110,49 @@ public sealed class UnionCaseLookupTests
         var other = Make<NamedTypeSymbol>(SymbolKind.Type, "Other", TypeKind.Class);
         var imports = new Imports { Types = [other] };
         imports.Aliases["Other"] = [Make<AliasSymbol>(SymbolKind.Type, "Other")];
-        Assert.Empty(UnionCaseLookup.Find(imports, null, "Ok", null));
+        Assert.Null(UnionCaseLookup.FindFirst(imports, null, "Ok", null));
+    }
+
+    [Fact]
+    public void FirstMatchStopsInsideCarrierBeforeReadingDefinitionsOrImports()
+    {
+        var item = Case();
+        ((IdentityProxy)item).Values.Remove("get_OriginalDefinition");
+        var unread = Case();
+        ((IdentityProxy)unread).Values.Remove("get_Name");
+        var imports = new Imports { Types = [unread] };
+        Assert.Same(item, UnionCaseLookup.FindFirst(imports, Carrier(item, unread), "Ok", null));
+    }
+
+    [Fact]
+    public void AmbiguityStopsBeforeLaterImportsAndReadsFirstDefinitionOnce()
+    {
+        var first = Case();
+        ((IdentityProxy)first).ReadOnce.Add("get_OriginalDefinition");
+        var projected = Case();
+        Set(projected, "get_OriginalDefinition", first);
+        var second = Case();
+        var unread = Case();
+        ((IdentityProxy)unread).Values.Remove("get_Name");
+        var imports = new Imports { Types = [first, projected, second, unread] };
+        AssertPair(first, second, UnionCaseLookup.FindAmbiguity(imports, null, "Ok", null));
+    }
+
+    [Fact]
+    public void AliasCanCompleteAmbiguityAfterRepeatedImportsAndWrongArity()
+    {
+        var first = Case();
+        var renamed = Case("Other");
+        var imports = new Imports { Scopes = [Carrier(first)], Types = [first, Case(arity: 1)] };
+        imports.Aliases["Ok"] = [AliasSymbolFactory.Create("Ok", renamed)];
+        AssertPair(first, renamed, UnionCaseLookup.FindAmbiguity(imports, null, "Ok", 0));
+    }
+
+    private static void AssertPair(NamedTypeSymbol first, NamedTypeSymbol second,
+        (NamedTypeSymbol First, NamedTypeSymbol Second)? pair)
+    {
+        Assert.True(pair.HasValue);
+        Assert.Same(first, pair.Value.First);
+        Assert.Same(second, pair.Value.Second);
     }
 }
