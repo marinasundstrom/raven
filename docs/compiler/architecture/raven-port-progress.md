@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Record storage, cloning and copying (2026-12-12)
+
+Both factories share the field selection rules used by copying, hashing and
+equality. Only projected owners need another lookup. Base equality requires
+a non-generic instance method with a by-value parameter. The shared tests
+exercise private fields, constructed owners, clone construction, overloads
+and cyclic declarations.
+
+On .NET 11, 4,853 C# parity cases, 160 isolated Raven cases and 73 focused
+record cases passed. IL verification passed for the isolated assembly.
+
 ## Record and union deconstruction and automatic accessors (2026-12-12)
 
 Both factories build the bound assignments directly in an immutable array

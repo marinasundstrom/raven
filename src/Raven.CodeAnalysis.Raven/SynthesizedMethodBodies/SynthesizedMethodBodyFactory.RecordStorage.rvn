@@ -1,0 +1,134 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static partial class SynthesizedMethodBodyFactory {
+    internal static func CreateRecordCloneBody(type: NamedTypeSymbol) -> BoundBlockStatement {
+        let copy = type.Constructors.Single(constructor => constructor.Parameters.Length == 1 &&
+            SymbolEqualityComparer.Default.Equals(constructor.Parameters[0].Type, type))
+        return BoundBlockStatement([BoundReturnStatement(BoundObjectCreationExpression(
+            copy, [BoundSelfExpression(type)]))])
+    }
+
+    internal static func CreateRecordCopyConstructorBody(services: OperatorTypeProvider, method: MethodSymbol,
+        recordType: SourceNamedTypeSymbol) -> BoundBlockStatement {
+        let unit = services.GetSpecialType(SpecialType.System_Unit)
+        let source = BoundParameterAccess(method.Parameters[0])
+        let owner = method.ContainingType!
+        let statements = ImmutableArray.CreateBuilder<BoundStatement>()
+        for storage in GetRecordStorageFields(owner, recordType) {
+            let assignment = BoundFieldAssignmentExpression(
+                BoundSelfExpression(owner), storage, BoundFieldAccess(source, storage), unit)
+            statements.Add(BoundAssignmentStatement(assignment))
+        }
+
+        statements.Add(CreateImplicitUnitReturn())
+        return BoundBlockStatement(statements.DrainToImmutable())
+    }
+
+    internal static func GetRecordStorageFields(containingType: NamedTypeSymbol?,
+        recordType: SourceNamedTypeSymbol) -> IEnumerable<FieldSymbol> {
+        // Only a constructed owner needs the field with substituted types.
+        let project = containingType is not null && !object.ReferenceEquals(containingType, recordType)
+        for member in recordType.GetDeclaredMembersWithoutEnsuring() {
+            let storage: FieldSymbol = member else {
+                continue
+            }
+            if storage.IsStatic || storage.IsConst {
+                continue
+            }
+
+            yield if project { ProjectRecordField(containingType!, storage) } else { storage }
+        }
+    }
+
+    private static func ProjectRecordField(owner: NamedTypeSymbol, storage: FieldSymbol) -> FieldSymbol {
+        for member in owner.GetMembers(storage.Name) {
+            let candidate: FieldSymbol = member else {
+                continue
+            }
+            if let projected: SubstitutedFieldSymbol = candidate {
+                if !object.ReferenceEquals(projected.OriginalField, storage) {
+                    continue
+                }
+            }
+
+            return candidate
+        }
+
+        return storage
+    }
+
+    internal static func GetRecordBaseMethod(method: MethodSymbol, recordType: SourceNamedTypeSymbol,
+        name: string, parameterCount: int) -> MethodSymbol? {
+        if recordType.IsValueType || recordType.BaseType?.OriginalDefinition is not SourceNamedTypeSymbol { IsRecord: true } {
+            return null
+        }
+        let baseType: NamedTypeSymbol = method.ContainingType?.BaseType else {
+            return null
+        }
+
+        for member in baseType.GetMembers(name) {
+            let candidate: MethodSymbol = member else {
+                continue
+            }
+            if candidate.IsStatic || candidate.IsGenericMethod {
+                continue
+            }
+
+            let parameters = candidate.Parameters
+            if parameters.Length == parameterCount && (parameterCount == 0 ||
+                parameters[0].RefKind == RefKind.None &&
+                SymbolEqualityComparer.Default.Equals(parameters[0].Type.GetNonNullableType(), baseType)) {
+                return candidate
+            }
+        }
+
+        return null
+    }
+
+    private static func TryGetSourceNamedTypeDefinition(typeSymbol: NamedTypeSymbol?) -> SourceNamedTypeSymbol? =>
+        match typeSymbol {
+            SourceNamedTypeSymbol sourceType => sourceType
+            ConstructedNamedTypeSymbol { OriginalDefinition: SourceNamedTypeSymbol definition } => definition
+            _ => null
+        }
+
+    internal static func GetNominalDeconstructProperties(typeSymbol: SourceNamedTypeSymbol) -> ImmutableArray<SourcePropertySymbol> {
+        let declared = typeSymbol.DeconstructProperties
+        if !declared.IsDefaultOrEmpty {
+            return declared
+        }
+        if !typeSymbol.IsRecord {
+            return ImmutableArray<SourcePropertySymbol>.Empty
+        }
+
+        let hierarchy = Stack<SourceNamedTypeSymbol>()
+        let visited = HashSet<SourceNamedTypeSymbol>(ReferenceEqualityComparer.Instance)
+        var current: SourceNamedTypeSymbol? = typeSymbol
+        while let owner: SourceNamedTypeSymbol = current {
+            if !owner.IsRecord || !visited.Add(owner) {
+                break
+            }
+
+            hierarchy.Push(owner)
+            current = owner.BaseType?.OriginalDefinition as SourceNamedTypeSymbol
+        }
+
+        let properties = ImmutableArray.CreateBuilder<SourcePropertySymbol>()
+        let seen = HashSet<SourcePropertySymbol>(SymbolEqualityComparer.Default)
+        while hierarchy.TryPop(out var item) {
+            for property in item.RecordProperties {
+                if seen.Add(property) {
+                    properties.Add(property)
+                }
+            }
+        }
+
+        return properties.DrainToImmutable()
+    }
+}

@@ -1,5 +1,17 @@
 # Syntactic and semantic stabilization
 
+## Record storage and inherited properties (2026-12-12)
+
+Copying, hashing and equality enumerate declared instance fields in order.
+An unconstructed source record already owns the right field symbols.
+Constructed records still project each field and disambiguate substituted
+fields by original symbol identity. Static and constant fields are excluded.
+
+The fallback for inherited deconstruction properties now walks the base chain
+iteratively with a reference identity guard. This terminates on erroneous
+base cycles and retains base-first order. Explicit deconstruction lists take
+precedence. Base equality selection ignores generic and by-reference overloads.
+
 ## Deconstruction follows the generated outputs (2026-12-12)
 
 Union binding excludes by-reference constructor inputs when creating the

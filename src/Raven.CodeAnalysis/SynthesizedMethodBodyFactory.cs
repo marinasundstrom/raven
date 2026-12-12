@@ -94,10 +94,7 @@ internal static partial class SynthesizedMethodBodyFactory
             TryGetSourceNamedTypeDefinition(method.ContainingType) is { IsRecord: true } &&
             !method.ContainingType!.IsValueType)
         {
-            var copy = method.ContainingType.Constructors.Single(constructor => constructor.Parameters.Length == 1 &&
-                SymbolEqualityComparer.Default.Equals(constructor.Parameters[0].Type, method.ContainingType));
-            body = new BoundBlockStatement([new BoundReturnStatement(new BoundObjectCreationExpression(
-                copy, [new BoundSelfExpression(method.ContainingType)]))]);
+            body = CreateRecordCloneBody(method.ContainingType);
             return true;
         }
 
