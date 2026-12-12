@@ -347,50 +347,22 @@ class ImportBinder : Binder
         out ImmutableArray<PropertySymbol> properties)
         => _extensionStaticPropertyCache.TryGetCachedInScope(this, name, receiverType, includePartialMatches, out properties);
 
+    private ExtensionAggregation Extensions => new(this, ParentBinder, null, _namespaceOrTypeScopeImports, _typeImports);
+
     private ImmutableArray<MethodSymbol> LookupExtensionMethodsCore(string? name, TypeSymbol receiverType, bool includePartialMatches)
-    {
-        var candidates = new ExtensionCandidateBuilder<MethodSymbol>();
-        candidates.AddImports(_namespaceOrTypeScopeImports, _typeImports, (binder: this, name, receiverType, includePartialMatches),
-            static (state, scope) => ExtensionScopeLookup.Methods(state.binder, scope, state.name, state.receiverType, state.includePartialMatches, isStatic: false));
-        candidates.AddRange(base.LookupExtensionMethods(name, receiverType, includePartialMatches));
-        return candidates.ToImmutable();
-    }
+        => Extensions.Methods(name, receiverType, includePartialMatches, isStatic: false);
 
     private ImmutableArray<MethodSymbol> LookupExtensionMethodsByNameCore(string name)
-    {
-        var candidates = new ExtensionCandidateBuilder<MethodSymbol>();
-        candidates.AddImports(_namespaceOrTypeScopeImports, _typeImports, (binder: this, name),
-            static (state, scope) => ExtensionScopeLookup.MethodsByName(state.binder, scope, state.name));
-        candidates.AddRange(base.LookupExtensionMethodsByName(name));
-        return candidates.ToImmutable();
-    }
+        => Extensions.MethodsByName(name);
 
     private ImmutableArray<PropertySymbol> LookupExtensionPropertiesCore(string? name, TypeSymbol receiverType, bool includePartialMatches)
-    {
-        var candidates = new ExtensionCandidateBuilder<PropertySymbol>();
-        candidates.AddImports(_namespaceOrTypeScopeImports, _typeImports, (binder: this, name, receiverType, includePartialMatches),
-            static (state, scope) => ExtensionScopeLookup.Properties(state.binder, scope, state.name, state.receiverType, state.includePartialMatches, isStatic: false));
-        candidates.AddRange(base.LookupExtensionProperties(name, receiverType, includePartialMatches));
-        return candidates.ToImmutable();
-    }
+        => Extensions.Properties(name, receiverType, includePartialMatches, isStatic: false);
 
     private ImmutableArray<MethodSymbol> LookupExtensionStaticMethodsCore(string? name, TypeSymbol receiverType, bool includePartialMatches)
-    {
-        var candidates = new ExtensionCandidateBuilder<MethodSymbol>();
-        candidates.AddImports(_namespaceOrTypeScopeImports, _typeImports, (binder: this, name, receiverType, includePartialMatches),
-            static (state, scope) => ExtensionScopeLookup.Methods(state.binder, scope, state.name, state.receiverType, state.includePartialMatches, isStatic: true));
-        candidates.AddRange(base.LookupExtensionStaticMethods(name, receiverType, includePartialMatches));
-        return candidates.ToImmutable();
-    }
+        => Extensions.Methods(name, receiverType, includePartialMatches, isStatic: true);
 
     private ImmutableArray<PropertySymbol> LookupExtensionStaticPropertiesCore(string? name, TypeSymbol receiverType, bool includePartialMatches)
-    {
-        var candidates = new ExtensionCandidateBuilder<PropertySymbol>();
-        candidates.AddImports(_namespaceOrTypeScopeImports, _typeImports, (binder: this, name, receiverType, includePartialMatches),
-            static (state, scope) => ExtensionScopeLookup.Properties(state.binder, scope, state.name, state.receiverType, state.includePartialMatches, isStatic: true));
-        candidates.AddRange(base.LookupExtensionStaticProperties(name, receiverType, includePartialMatches));
-        return candidates.ToImmutable();
-    }
+        => Extensions.Properties(name, receiverType, includePartialMatches, isStatic: true);
 
     protected override void CollectImportedScopesForTypeResolution(List<NamespaceOrTypeSymbol> scopes)
     {

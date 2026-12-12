@@ -221,7 +221,7 @@ public sealed class ExtensionLookupContractTests
         Assert.Equal(1, calls);
     }
 
-    private static MethodSymbol Method(string name)
+    internal static MethodSymbol Method(string name)
     {
         var method = Make<MethodSymbol>(SymbolKind.Method, name);
         Set(method, "get_UnderlyingSymbol", method);
@@ -239,7 +239,7 @@ public sealed class ExtensionLookupContractTests
         return property;
     }
 
-    private sealed class Services : ExtensionLookupServices
+    internal class Services : ExtensionLookupServices
     {
         public TypeSymbol Receiver { get; } = Named("Reference", "Example.Receiver");
         public ExtensionMemberKinds Live { get; private set; }

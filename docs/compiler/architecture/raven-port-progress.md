@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Extension candidate aggregation (2026-12-12)
+
+Both implementations combine local and inherited candidates through a single builder. Import scopes precede direct type imports. The parent search uses the requested member kind and match mode. Seven new shared cases cover ordering, overloads, root lookup and parent dispatch. The next step is to connect the ported caches and aggregation behind the same binder contract.
+
+On .NET 11, 5,103 C# parity cases and 170 isolated Raven cases passed. ILVerify accepted the isolated assembly. All 228 focused tests, 146 extension suite cases, 141 adjacent cases and 45 generic code generation cases passed. The strengthened two-owner regression passed in a further eight-case run. The integration build at `573ce6dd2` predates this slice. Native neoCLR execution remains unverified.
+
 ## Generic calls on different source owners (2026-12-12)
 
 The candidate aggregation port exposed a CLI builder lookup that conflated the declaring type and method arguments. A reduced two-owner example reproduced the failure on the previous host. The fix uses the original source method to obtain the builder and projects it onto each owner. Both symbol implementations already expose the required definition. Carry the change into the future Raven port of the CLI resolver. Native neoCLR emission uses separate machinery.

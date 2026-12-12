@@ -439,6 +439,13 @@ lookups separate static and instance members, methods and properties, and
 partial and exact searches. Name-only method lookup creates its dictionary on
 first cacheable use and compares names case-sensitively.
 
+ExtensionAggregation combines a namespace or an ordered set of imports
+with the parent search. Imported namespace and type scopes precede direct
+type imports. Parent lookup starts after local enumeration finishes. A
+single candidate builder retains the first member for each shallow lookup
+identity across those boundaries. Name-only searches preserve open overloads.
+Receiver searches pass the static and partial-match choices to both levels.
+
 ExtensionScopeLookup streams candidates from a single namespace or imported
 type. The global, import and namespace binders use the same iterators. Lookup
 by name checks accessibility without matching a receiver or constructing a

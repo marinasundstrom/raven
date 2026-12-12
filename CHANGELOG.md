@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Shared ordered extension candidate aggregation between namespace and import binders and ported it to Raven. Local candidates retain precedence over inherited duplicates.
+
 - 2026-12-12: Fixed a .NET emission failure when different constructions of a generic source type call the same generic method with identical method type arguments.
 
 - 2026-12-12: Ported declaration-aware extension caching to Raven and shared the policy between namespace and import binders. Name-only lookup now allocates its dictionary on first cacheable use.

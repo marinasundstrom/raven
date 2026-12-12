@@ -144,43 +144,20 @@ class NamespaceBinder : Binder
         out ImmutableArray<PropertySymbol> properties)
         => _extensionStaticPropertyCache.TryGetCachedInScope(this, name, receiverType, includePartialMatches, out properties);
 
+    private ExtensionAggregation Extensions => new(this, ParentBinder, _namespaceSymbol, [], []);
+
     private ImmutableArray<MethodSymbol> LookupExtensionMethodsCore(string? name, TypeSymbol receiverType, bool includePartialMatches)
-    {
-        var candidates = new ExtensionCandidateBuilder<MethodSymbol>();
-        candidates.AddRange(ExtensionScopeLookup.Methods(this, _namespaceSymbol, name, receiverType, includePartialMatches, isStatic: false));
-        candidates.AddRange(base.LookupExtensionMethods(name, receiverType, includePartialMatches));
-        return candidates.ToImmutable();
-    }
+        => Extensions.Methods(name, receiverType, includePartialMatches, isStatic: false);
 
     private ImmutableArray<MethodSymbol> LookupExtensionMethodsByNameCore(string name)
-    {
-        var candidates = new ExtensionCandidateBuilder<MethodSymbol>();
-        candidates.AddRange(ExtensionScopeLookup.MethodsByName(this, _namespaceSymbol, name));
-        candidates.AddRange(base.LookupExtensionMethodsByName(name));
-        return candidates.ToImmutable();
-    }
+        => Extensions.MethodsByName(name);
 
     private ImmutableArray<PropertySymbol> LookupExtensionPropertiesCore(string? name, TypeSymbol receiverType, bool includePartialMatches)
-    {
-        var candidates = new ExtensionCandidateBuilder<PropertySymbol>();
-        candidates.AddRange(ExtensionScopeLookup.Properties(this, _namespaceSymbol, name, receiverType, includePartialMatches, isStatic: false));
-        candidates.AddRange(base.LookupExtensionProperties(name, receiverType, includePartialMatches));
-        return candidates.ToImmutable();
-    }
+        => Extensions.Properties(name, receiverType, includePartialMatches, isStatic: false);
 
     private ImmutableArray<MethodSymbol> LookupExtensionStaticMethodsCore(string? name, TypeSymbol receiverType, bool includePartialMatches)
-    {
-        var candidates = new ExtensionCandidateBuilder<MethodSymbol>();
-        candidates.AddRange(ExtensionScopeLookup.Methods(this, _namespaceSymbol, name, receiverType, includePartialMatches, isStatic: true));
-        candidates.AddRange(base.LookupExtensionStaticMethods(name, receiverType, includePartialMatches));
-        return candidates.ToImmutable();
-    }
+        => Extensions.Methods(name, receiverType, includePartialMatches, isStatic: true);
 
     private ImmutableArray<PropertySymbol> LookupExtensionStaticPropertiesCore(string? name, TypeSymbol receiverType, bool includePartialMatches)
-    {
-        var candidates = new ExtensionCandidateBuilder<PropertySymbol>();
-        candidates.AddRange(ExtensionScopeLookup.Properties(this, _namespaceSymbol, name, receiverType, includePartialMatches, isStatic: true));
-        candidates.AddRange(base.LookupExtensionStaticProperties(name, receiverType, includePartialMatches));
-        return candidates.ToImmutable();
-    }
+        => Extensions.Properties(name, receiverType, includePartialMatches, isStatic: true);
 }
