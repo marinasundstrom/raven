@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Port script options and runtime reference discovery to Raven and avoid constructing duplicate file references.
+
 - 2026-12-12: Port .NET target framework resolution to Raven, include user installations and skip repeated roots and unrelated folders during discovery.
 
 - 2026-12-12: Port .NET reference pack discovery and avoid regenerating version patterns for every directory.

@@ -7,7 +7,8 @@ internal static class RuntimeMetadataReferenceResolver
     internal static ImmutableArray<MetadataReference> CreateReferences(
         IEnumerable<MetadataReference>? additionalReferences = null)
     {
-        var references = new Dictionary<string, MetadataReference>(StringComparer.OrdinalIgnoreCase);
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var references = ImmutableArray.CreateBuilder<MetadataReference>();
 
         void AddPath(string? path)
         {
@@ -15,7 +16,8 @@ internal static class RuntimeMetadataReferenceResolver
                 return;
 
             var fullPath = Path.GetFullPath(path);
-            references.TryAdd(fullPath, MetadataReference.CreateFromFile(fullPath));
+            if (paths.Add(fullPath))
+                references.Add(MetadataReference.CreateFromFile(fullPath));
         }
 
         if (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") is string platformAssemblies)
@@ -40,6 +42,6 @@ internal static class RuntimeMetadataReferenceResolver
                 AddPath(reference.FilePath);
         }
 
-        return references.Values.ToImmutableArray();
+        return references.DrainToImmutable();
     }
 }

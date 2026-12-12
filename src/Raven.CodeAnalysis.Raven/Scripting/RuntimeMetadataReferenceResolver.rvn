@@ -1,0 +1,45 @@
+namespace Raven.CodeAnalysis.Scripting
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.IO.*
+import System.Linq.*
+
+internal static class RuntimeMetadataReferenceResolver {
+    internal static func CreateReferences(additionalReferences: IEnumerable<MetadataReference>? = null) -> ImmutableArray<MetadataReference> {
+        let paths = HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        let references = ImmutableArray.CreateBuilder<MetadataReference>()
+
+        func AddPath(path: string?) {
+            if string.IsNullOrWhiteSpace(path) || !File.Exists(path) {
+                return
+            }
+
+            let fullPath = Path.GetFullPath(path!)
+            if paths.Add(fullPath) {
+                references.Add(MetadataReference.CreateFromFile(fullPath))
+            }
+        }
+
+        if let platformAssemblies: string = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") {
+            for path in platformAssemblies.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries) {
+                AddPath(path)
+            }
+        }
+
+        for assembly in AppDomain.CurrentDomain.GetAssemblies() {
+            if !assembly.IsDynamic {
+                AddPath(assembly.Location)
+            }
+        }
+
+        if let additional: IEnumerable<MetadataReference> = additionalReferences {
+            for reference in additional.OfType<PortableExecutableReference>() {
+                AddPath(reference.FilePath)
+            }
+        }
+
+        return references.DrainToImmutable()
+    }
+}

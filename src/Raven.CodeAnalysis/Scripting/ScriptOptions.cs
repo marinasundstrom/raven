@@ -7,9 +7,6 @@ namespace Raven.CodeAnalysis.Scripting;
 /// </summary>
 public sealed class ScriptOptions
 {
-    private static readonly ScriptOptions s_default = new(
-        RuntimeMetadataReferenceResolver.CreateReferences());
-
     private ScriptOptions(ImmutableArray<MetadataReference> references)
     {
         MetadataReferences = references;
@@ -18,7 +15,7 @@ public sealed class ScriptOptions
     /// <summary>
     /// Gets the default script options, including platform and loaded assembly references.
     /// </summary>
-    public static ScriptOptions Default => s_default;
+    public static ScriptOptions Default { get; } = new(RuntimeMetadataReferenceResolver.CreateReferences());
 
     /// <summary>
     /// Gets the metadata references available to each submission.

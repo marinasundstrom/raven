@@ -11,6 +11,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/ReflectionEmitAdapterContractTests.cs" Link="CodeGen/ReflectionEmitAdapterContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/FrameworkMonikerContractTests.cs" Link="FrameworkMonikerContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/ReferencePackPathContractTests.cs" Link="ReferencePackPathContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Scripting/ScriptReferenceContractTests.cs" Link="Semantics/Scripting/ScriptReferenceContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Utilities/Framework/TargetFrameworkResolverTests.cs" Link="Utilities/Framework/TargetFrameworkResolverTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Syntax/Parser/MatchArmPredefinedTypeContractTests.cs" Link="Syntax/Parser/MatchArmPredefinedTypeContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/ConstructorDefaultMetadataParityTests.cs" Link="CodeGen/ConstructorDefaultMetadataParityTests.cs" />

@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Script reference discovery and options (2026-12-12)
+
+Both resolvers track full paths using the existing ordinal case-insensitive
+comparison and create a reference only on first insertion. Explicit appends
+preserve caller order and duplicates. ScriptOptions retains reference identity,
+a private constructor, and getter-only properties.
+
+Five shared contracts passed against the emitted Raven component and C#
+parity passed 4,670 tests. The .NET 11 component passed ILVerify. Inspection
+confirmed the explicit constructor avoids a redundant primary parameter field.
+The integration snapshot at 6050944de predates this slice. These .NET host
+paths do not change native metadata readers or writers.
+
 ## Target framework resolver and utilities (2026-12-12)
 
 TargetFrameworkResolver and TargetFrameworkUtil now use the ported reference

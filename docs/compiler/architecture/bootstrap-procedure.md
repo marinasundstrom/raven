@@ -483,6 +483,12 @@ visibility and construction behavior in modern C#. Keep explicit construction
 when positional member promotion would change the existing named-argument or
 property contract without a useful reason.
 
+Check the emitted accessors and storage when translating getter-only properties.
+A promoted Raven `val` has an init accessor. A plain primary parameter can also
+introduce captured storage alongside a separate auto-property. For example,
+`ScriptOptions` uses a private explicit constructor and a getter-only property
+to retain a single storage location and the C# accessor contract.
+
 For a record whose constructor only assigns its parameters to stored members,
 prefer positional primary-constructor members (`val` in Raven) and the equivalent
 C# positional record. Make the smallest safe adaptation as part of the slice.
