@@ -11,6 +11,24 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class CompoundOperatorTests
 {
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("index++", 0, 0, 1)]
+    [InlineData("++index", 0, 1, 1)]
+    [InlineData("index--", 1, 1, 0)]
+    public void DotNetArrayStoreUsesMutatingIndexExactlyOnce(string expression, int initialIndex, int slot, int finalIndex)
+    {
+        Run($$"""
+            class Runner {
+                static func Run() -> int {
+                    let values = int[](2)
+                    var index = {{initialIndex}}
+                    values[{{expression}}] = 42
+                    return values[{{slot}}] + 100 * index
+                }
+            }
+            """, 42 + 100 * finalIndex);
+    }
+
     [Theory]
     [InlineData("%=", "op_ModulusAssignment")]
     [InlineData("<<=", "op_LeftShiftAssignment")]

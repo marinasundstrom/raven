@@ -16,6 +16,16 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Array store index preservation (2026-12-12)
+
+Three .NET mutation regressions and the Raven parser attribute merge failed
+with InvalidProgramException before the fix. On .NET 11, 121 array and mutation
+tests and 4,683 C# parity cases now pass. All 68 expression contracts pass on
+the isolated Raven expression and pattern parsers rebuilt with this seed.
+ILVerify accepts the complete paired parser assembly, including ConcatSyntaxLists.
+The earlier full library requires a rebuild to pick up the corrected emission.
+The separate neoCLR portable path was inspected only.
+
 ## Parenthesized names at statement boundaries (2026-12-12)
 
 Both parser implementations use the same cast lookahead for lambda detection

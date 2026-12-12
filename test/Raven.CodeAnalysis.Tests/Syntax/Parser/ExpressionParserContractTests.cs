@@ -5,6 +5,17 @@ namespace Raven.CodeAnalysis.Syntax.Parser.Tests;
 [Trait("Target", "Shared")]
 public sealed class ExpressionParserContractTests
 {
+    [Fact]
+    public void LambdaMergesLeadingAndInlineParameterAttributesInSourceOrder()
+    {
+        var parser = Parser("[First]([Second] value: string) => value");
+        var lambda = Assert.IsType<ParenthesizedFunctionExpressionSyntax>(parser.ParseExpression().CreateRed());
+        Assert.Empty(parser.Diagnostics);
+        var parameter = Assert.Single(lambda.ParameterList.Parameters);
+        Assert.Equal(new[] { "First", "Second" }, parameter.AttributeLists.Select(list =>
+            Assert.IsType<IdentifierNameSyntax>(Assert.Single(list.Attributes).Name).Identifier.Text));
+    }
+
     [Theory]
     [InlineData("\nconst Next = 1", SyntaxKind.ConstKeyword)]
     [InlineData("\nlet next = 1", SyntaxKind.LetKeyword)]

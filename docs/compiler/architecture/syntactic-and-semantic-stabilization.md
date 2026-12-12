@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Array index evaluation in discarded assignments (2026-12-12)
+
+A statement such as `values[index++] = item` discards the assignment result.
+Its index must still yield the old value exactly once. The .NET emitter was
+discarding the result of the lowered increment block, causing invalid IL in
+the ported parser when merging two sets of lambda parameter attributes.
+The emitter now preserves index operands for vector and multidimensional
+accesses. It reuses the current generator for from-end indices as well.
+
+The Reflection.Emit expression generator remains in C#. The portable
+ArrayReceiverAndIndex path used by neoCLR already lowers the vector index as
+a value. No native image or reader/writer contract changes are involved.
+
 ## Cast lookahead at statement boundaries (2026-12-12)
 
 A parenthesized constant followed by a declaration was parsed as a cast.

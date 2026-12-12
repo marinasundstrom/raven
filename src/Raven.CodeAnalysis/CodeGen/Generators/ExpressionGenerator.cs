@@ -4615,12 +4615,12 @@ internal partial class ExpressionGenerator : Generator
                     ILGenerator.Emit(OpCodes.Ldloc, arrayLocal);
                     ILGenerator.Emit(OpCodes.Ldlen);
                     ILGenerator.Emit(OpCodes.Conv_I4);
-                    new ExpressionGenerator(this, indexExpression.Value).Emit();
+                    EmitPreservedValue(indexExpression.Value);
                     ILGenerator.Emit(OpCodes.Sub);
                 }
                 else
                 {
-                    new ExpressionGenerator(this, indexExpression.Value).Emit();
+                    EmitPreservedValue(indexExpression.Value);
                 }
             }
             else if (IsSystemIndexType(argument.Type))
@@ -4629,7 +4629,7 @@ internal partial class ExpressionGenerator : Generator
                     throw new InvalidOperationException("Array local is required for System.Index arguments.");
 
                 var indexLocal = ILGenerator.DeclareLocal(typeof(Index));
-                EmitExpression(argument);
+                EmitPreservedValue(argument);
                 ILGenerator.Emit(OpCodes.Stloc, indexLocal);
 
                 ILGenerator.Emit(OpCodes.Ldloca, indexLocal);
@@ -4640,7 +4640,7 @@ internal partial class ExpressionGenerator : Generator
             }
             else
             {
-                EmitExpression(argument);
+                EmitPreservedValue(argument);
             }
         }
     }
@@ -4688,7 +4688,7 @@ internal partial class ExpressionGenerator : Generator
             if (argument is BoundIndexExpression)
                 throw new NotSupportedException("Multidimensional arrays do not support System.Index operands.");
 
-            EmitExpression(argument);
+            EmitPreservedValue(argument);
         }
     }
 
