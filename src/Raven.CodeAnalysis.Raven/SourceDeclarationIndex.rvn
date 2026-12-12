@@ -1,0 +1,177 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class SourceDeclarationIndex {
+    private readonly field _namespaceDeclarations: Dictionary<string, ImmutableArray<BaseNamespaceDeclarationSyntax>>
+
+    private readonly field _namespaces: HashSet<string> = HashSet<string>(StringComparer.Ordinal)
+
+    private readonly field _namespaceFunctions: Dictionary<LookupKey, ImmutableArray<FunctionStatementSyntax>>
+
+    private readonly field _namespaceTypes: Dictionary<LookupKey, ImmutableArray<SyntaxNode>>
+
+    private readonly field _namespaceExtensionDeclarationTrees: Dictionary<string, ImmutableArray<SyntaxTree>>
+
+    init(
+        syntaxTrees: IEnumerable<SyntaxTree>,
+        getEffectiveMembers: (SyntaxNode) -> IEnumerable<SyntaxNode>,
+        isFileScopeLocalFunction: (GlobalStatementSyntax) -> bool) {
+        let declarations = Dictionary<string, ImmutableArray<BaseNamespaceDeclarationSyntax>.Builder>(StringComparer.Ordinal)
+        let functions = Dictionary<LookupKey, ImmutableArray<FunctionStatementSyntax>.Builder>()
+        let types = Dictionary<LookupKey, ImmutableArray<SyntaxNode>.Builder>()
+        let extensions = Dictionary<string, ImmutableArray<SyntaxTree>.Builder>(StringComparer.Ordinal)
+        let seen = HashSet<(string, SyntaxTree)>()
+
+        for tree in syntaxTrees {
+            let root = tree.GetRoot()
+            IndexContainer(root, GetCompilationUnitNamespace(root))
+        }
+
+        _namespaceDeclarations = Freeze<string, BaseNamespaceDeclarationSyntax>(declarations)
+        _namespaceFunctions = Freeze<LookupKey, FunctionStatementSyntax>(functions)
+        _namespaceTypes = Freeze<LookupKey, SyntaxNode>(types)
+        _namespaceExtensionDeclarationTrees = Freeze<string, SyntaxTree>(extensions)
+
+        func IndexContainer(container: SyntaxNode, ns: string) -> () {
+            if let declaration: BaseNamespaceDeclarationSyntax = container {
+                Add(declarations, ns, declaration)
+            }
+
+            var name = ns
+            while name.Length > 0 && _namespaces.Add(name) {
+                let separator = name.LastIndexOf('.')
+                if separator < 0 {
+                    break
+                }
+                name = name[..separator]
+            }
+
+            for member in getEffectiveMembers(container) {
+                member match {
+                    BaseNamespaceDeclarationSyntax nested => {
+                        IndexContainer(nested, GetNamespaceDeclarationMetadataName(ns, nested))
+                    }
+                    BaseTypeDeclarationSyntax type => {
+                        AddType(ns, type.Identifier.ValueText, type)
+                    }
+                    DelegateDeclarationSyntax callback => {
+                        AddType(ns, callback.Identifier.ValueText, callback)
+                    }
+                    ExtensionDeclarationSyntax ext => {
+                        AddType(ns, ext.Identifier.ValueText, ext)
+                    }
+                    GlobalStatementSyntax global when Compilation.IsTopLevelFunctionMember(global)
+                        && !isFileScopeLocalFunction(global) => {
+                        if let function: FunctionStatementSyntax = global.Statement {
+                            let identifier = function.Identifier.ValueText
+                            if !string.IsNullOrEmpty(identifier) {
+                                Add(functions, LookupKey(ns, identifier), function)
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        func AddType(ns: string, name: string, declaration: SyntaxNode) -> () {
+            // Anonymous extensions still contribute candidates for member lookup.
+            if MayDeclareExtensionMembers(declaration) && declaration.SyntaxTree is SyntaxTree tree && seen.Add((ns, tree)) {
+                Add(extensions, ns, tree)
+            }
+
+            if !string.IsNullOrEmpty(name) {
+                Add(types, LookupKey(ns, name), declaration)
+            }
+        }
+    }
+
+    private static func Add<TKey, T>(map: Dictionary<TKey, ImmutableArray<T>.Builder>, key: TKey, value: T) where TKey: notnull {
+        if !map.TryGetValue(key, out var builder) {
+            builder = ImmutableArray.CreateBuilder<T>(1)
+            map.Add(key, builder)
+        }
+
+        builder.Add(value)
+    }
+
+    private static func Freeze<TKey, T>(
+        map: Dictionary<TKey, ImmutableArray<T>.Builder>) -> Dictionary<TKey, ImmutableArray<T>> where TKey: notnull {
+        let result = Dictionary<TKey, ImmutableArray<T>>(map.Count, map.Comparer)
+        for let (key, value) in map {
+            result.Add(key, value.DrainToImmutable())
+        }
+        return result
+    }
+
+    func GetNamespaceDeclarations(metadataName: string) -> ImmutableArray<BaseNamespaceDeclarationSyntax>
+        => if _namespaceDeclarations.TryGetValue(metadataName, out var declarations) {
+            declarations
+        } else {
+            ImmutableArray<BaseNamespaceDeclarationSyntax>.Empty
+        }
+
+    func ContainsNamespace(metadataName: string) -> bool => _namespaces.Contains(metadataName)
+
+    func GetNamespaceFunctions(namespaceMetadataName: string?, name: string?) -> ImmutableArray<FunctionStatementSyntax> {
+        let identifier = name ?? string.Empty
+        if identifier.Length == 0 {
+            return ImmutableArray<FunctionStatementSyntax>.Empty
+        }
+
+        let key = LookupKey(namespaceMetadataName ?? string.Empty, identifier)
+        return if _namespaceFunctions.TryGetValue(key, out var functions) {
+            functions
+        } else {
+            ImmutableArray<FunctionStatementSyntax>.Empty
+        }
+    }
+
+    func GetNamespaceTypes(namespaceMetadataName: string?, name: string?) -> ImmutableArray<SyntaxNode> {
+        let identifier = name ?? string.Empty
+        if identifier.Length == 0 {
+            return ImmutableArray<SyntaxNode>.Empty
+        }
+
+        let key = LookupKey(namespaceMetadataName ?? string.Empty, identifier)
+        return if _namespaceTypes.TryGetValue(key, out var types) {
+            types
+        } else {
+            ImmutableArray<SyntaxNode>.Empty
+        }
+    }
+
+    func GetNamespaceExtensionDeclarationTrees(namespaceMetadataName: string) -> ImmutableArray<SyntaxTree>
+        => if _namespaceExtensionDeclarationTrees.TryGetValue(namespaceMetadataName, out var trees) {
+            trees
+        } else {
+            ImmutableArray<SyntaxTree>.Empty
+        }
+
+    private static func MayDeclareExtensionMembers(declaration: SyntaxNode) -> bool
+        => declaration match {
+            ExtensionDeclarationSyntax => true
+            TypeDeclarationSyntax type => type.AttributeLists.Count > 0 || type.Members.Any(MayDeclareExtensionMembers)
+            MethodDeclarationSyntax method => method.AttributeLists.Count > 0
+            _ => false
+        }
+
+    private static func GetCompilationUnitNamespace(unit: CompilationUnitSyntax) -> string
+        => unit.Members.OfType<FileScopedNamespaceDeclarationSyntax>().FirstOrDefault()?.Name.ToValueString() ?? string.Empty
+
+    private static func GetNamespaceDeclarationMetadataName(parentName: string, declaration: BaseNamespaceDeclarationSyntax) -> string {
+        let declaredName = declaration.Name.ToValueString()
+        if declaration is FileScopedNamespaceDeclarationSyntax || string.IsNullOrWhiteSpace(parentName) {
+            return declaredName
+        }
+
+        return parentName + "." + declaredName
+    }
+
+    private readonly record struct LookupKey(NamespaceMetadataName: string, Name: string)
+}

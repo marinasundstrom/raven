@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Port the source declaration index and build ordered declaration groups without repeatedly copying immutable arrays.
+
 - 2026-12-12: Initialize the .NET constructor receiver before copying it into a body closure. This fixes invalid IL when local functions capture instance state.
 
 - 2026-12-12: Preserve line breaks after formatted statements in both normalizers, including freestanding macro expansions.

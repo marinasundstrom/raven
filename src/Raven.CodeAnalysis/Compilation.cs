@@ -127,7 +127,8 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
 
     internal CompilationSymbolLookup SymbolLookup => _symbolLookup ??= new CompilationSymbolLookup(this);
 
-    internal SourceDeclarationIndex SourceDeclarationIndex => _sourceDeclarationIndex ??= new SourceDeclarationIndex(this, _syntaxTrees);
+    internal SourceDeclarationIndex SourceDeclarationIndex => _sourceDeclarationIndex ??= new SourceDeclarationIndex(
+        _syntaxTrees, node => GetEffectiveNamespaceMembers(node), IsFileScopeLocalFunction);
 
     public string AssemblyName { get; }
 

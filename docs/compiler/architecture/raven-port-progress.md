@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Source declaration index (2026-12-12)
+
+Both sources index nested and file-scoped namespaces, types, delegates,
+namespace functions and extension candidates. The compilation supplies
+effective members and the file-local function predicate during construction.
+The index retains neither callback. C# still owns semantic macro expansion
+and composition with the registry. A shared lookup key uses ordinal name
+equality, and extension trees are deduplicated per namespace in source order.
+
+The .NET 11 bootstrap passed 4,768 parity tests. The declaration and macro
+suite passed 108 cases. The isolated Raven assembly passed ILVerify and 44
+shared tests covering compilation inputs and declaration lookup. No target
+metadata contracts changed.
+
+Two differences surfaced during translation. Raven requires an explicit
+non-null value after string.IsNullOrEmpty, so lookups normalize a missing
+name to the empty string. Inference for T inside ImmutableArray<T>.Builder
+reported RAV1501 on Freeze. The port currently supplies both type arguments
+explicitly pending a focused inference regression.
+
 ## Constructor closure verification (2026-12-12)
 
 The source index port exposed an invalid receiver capture. The reduced
