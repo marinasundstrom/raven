@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Symbol declaration lookup (2026-12-12)
+
+Both implementations scan declaration references directly and stop at the first
+match. Syntax lookup compares nodes. Span lookup requires the same tree and span.
+Four shared tests pass against the emitted Raven component with the current Raven
+library, including equal offsets in distinct trees and span-backed references.
+ILVerify passed for the component.
+
+The preceding full integration at `046536379` passed 4,698 Raven tests and
+4,634 C# tests on .NET 11. The Raven build took 1:49:47 with 3,193 warnings
+and zero errors. The library and harness DLL hashes matched. This run predates
+the declaration helper and does not establish native neoCLR execution.
+
 ## Decimal value-contract port (2026-12-10)
 
 Translated DecimalValueContracts with the same literal, constant-local, unary,

@@ -1,0 +1,25 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class SymbolDeclarationUtilities {
+    static func HasDeclaringSyntax(symbol: Symbol, syntax: SyntaxNode) -> bool {
+        for reference in symbol.DeclaringSyntaxReferences {
+            if reference.GetSyntax() == syntax {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    static func HasDeclaringSpan(symbol: Symbol, syntax: SyntaxNode) -> bool {
+        for reference in symbol.DeclaringSyntaxReferences {
+            if reference.SyntaxTree == syntax.SyntaxTree && reference.Span == syntax.Span {
+                return true
+            }
+        }
+
+        return false
+    }
+}

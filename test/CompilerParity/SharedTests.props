@@ -155,6 +155,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/SimpleConstraintContractTests.cs" Link="SimpleConstraintContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/SymbolTypeQueryContractTests.cs" Link="SymbolTypeQueryContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/MetadataSymbolFixture.cs" Link="MetadataSymbolFixture.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/SymbolDeclarationUtilityContractTests.cs" Link="SymbolDeclarationUtilityContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/InterfaceConstraintContractTests.cs" Link="InterfaceConstraintContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/NestedUnionCoverageContractTests.cs" Link="Symbols/NestedUnionCoverageContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/MatchCaseDisplayContractTests.cs" Link="Symbols/MatchCaseDisplayContractTests.cs" />
