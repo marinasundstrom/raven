@@ -1,5 +1,9 @@
 # Syntactic and semantic stabilization
 
+## Record hash resolution and local identity (2026-12-12)
+
+Resolve the instance Add<T>(T) and parameterless integer ToHashCode members by signature. Ignore static lookalikes. Compiler-created hash and formatting locals are implicitly declared in the symbol model. SynthesizedBodyRecordHashTests checks the accumulator identity, prefixes and field inputs in both implementations.
+
 ## Record storage and inherited properties (2026-12-12)
 
 Copying, hashing and equality enumerate declared instance fields in order.

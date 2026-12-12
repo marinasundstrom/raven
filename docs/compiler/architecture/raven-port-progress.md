@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Record hash synthesis (2026-12-12)
+
+The host supplies System.HashCode through RecordHashServices. Both implementations add the base hash for a derived record, the equality contract for a root class, or no prefix for a struct, then add the projected instance fields in order. The mutable accumulator is passed by address. Native neoCLR uses its own Combine(int, int) path over record properties. Revisit stored-field coverage there independently of the .NET accumulator API.
+
+On .NET 11, 4,856 C# parity cases and 86 focused tests passed. The isolated Raven slice passed IL verification and 163 shared tests, including the three new record shapes. No native neoCLR execution was performed.
+
 ## Record storage, cloning and copying (2026-12-12)
 
 Both factories share the field selection rules used by copying, hashing and

@@ -107,22 +107,6 @@ internal static partial class SynthesizedMethodBodyFactory
             ]);
     }
 
-    private static SourceLocalSymbol CreateSynthesizedLocal(MethodSymbol method, TypeSymbol type, string name)
-    {
-        return new SourceLocalSymbol(
-            name,
-            type,
-            isMutable: true,
-            method,
-            method.ContainingType,
-            method.ContainingNamespace,
-            method.Locations.ToArray(),
-            method.DeclaringSyntaxReferences.ToArray());
-    }
-
-    private static BoundExpressionStatement CreateExpressionStatement(BoundExpression expression)
-        => new(expression);
-
     private static BoundAssignmentStatement CreateAssignmentStatement(
         Compilation compilation,
         LocalSymbol local,

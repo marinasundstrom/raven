@@ -1,0 +1,63 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface RecordHashServices : OperatorTypeProvider {
+    val RecordHashCodeType: NamedTypeSymbol? { get; }
+}
+
+internal static partial class SynthesizedMethodBodyFactory {
+    internal static func CreateRecordGetHashCodeBody(services: RecordHashServices, method: MethodSymbol,
+        recordType: SourceNamedTypeSymbol) -> BoundBlockStatement {
+        let hashCodeType = services.RecordHashCodeType ?? throw InvalidOperationException("Failed to resolve System.HashCode.")
+        let add = hashCodeType.GetMembers("Add").OfType<MethodSymbol>().First(static func(candidate) =>
+            !candidate.IsStatic && candidate.TypeParameters.Length == 1 &&
+            candidate.Parameters.Length == 1 && candidate.Parameters[0].RefKind == RefKind.None &&
+            SymbolEqualityComparer.Default.Equals(candidate.Parameters[0].Type.GetNonNullableType(), candidate.TypeParameters[0]))
+        let finish = hashCodeType.GetMembers("ToHashCode").OfType<MethodSymbol>().First(static func(candidate) =>
+            !candidate.IsStatic && !candidate.IsGenericMethod && candidate.Parameters.IsEmpty &&
+            candidate.ReturnType.SpecialType == SpecialType.System_Int32)
+
+        let owner = method.ContainingType ?? throw InvalidOperationException("Record hashing requires a containing type.")
+        let statements = ImmutableArray.CreateBuilder<BoundStatement>()
+        let hash = CreateSynthesizedLocal(method, hashCodeType, "hash")
+        statements.Add(BoundLocalDeclarationStatement([
+            BoundVariableDeclarator(hash, BoundDefaultValueExpression(hashCodeType))
+        ]))
+
+        if let baseHash: MethodSymbol = GetRecordBaseMethod(method, recordType, "GetHashCode", 0) {
+            let value = BoundInvocationExpression(baseHash, [], BoundBaseExpression(owner.BaseType!))
+            statements.Add(CreateHashAddition(hash, add, services.GetSpecialType(SpecialType.System_Int32), value))
+        } else if !recordType.IsValueType {
+            let contract = CreateRecordEqualityContractAccess(owner, BoundSelfExpression(owner))
+            statements.Add(CreateHashAddition(hash, add, services.GetSpecialType(SpecialType.System_Type), contract))
+        }
+
+        for storage in GetRecordStorageFields(owner, recordType) {
+            let value = BoundFieldAccess(BoundSelfExpression(owner), storage)
+            statements.Add(CreateHashAddition(hash, add, storage.Type, value))
+        }
+
+        statements.Add(BoundReturnStatement(BoundInvocationExpression(
+            finish, [], BoundLocalAccess(hash), requiresReceiverAddress: true)))
+        return BoundBlockStatement(statements.DrainToImmutable())
+    }
+
+    private static func CreateHashAddition(hash: SourceLocalSymbol, add: MethodSymbol, type: TypeSymbol,
+        value: BoundExpression) -> BoundExpressionStatement =>
+        CreateExpressionStatement(BoundInvocationExpression(
+            add.Construct(type), [value], BoundLocalAccess(hash), requiresReceiverAddress: true))
+
+    private static func CreateRecordEqualityContractAccess(type: NamedTypeSymbol, receiver: BoundExpression) -> BoundExpression =>
+        CreatePropertyGetterAccess(receiver, type.GetMembers("EqualityContract").OfType<PropertySymbol>().Single())
+
+    private static func CreateSynthesizedLocal(method: MethodSymbol, type: TypeSymbol, name: string) -> SourceLocalSymbol =>
+        SourceLocalSymbol(name, type, true, method, method.ContainingType, method.ContainingNamespace,
+            method.Locations.ToArray(), method.DeclaringSyntaxReferences.ToArray(), isImplicitlyDeclared: true)
+
+    private static func CreateExpressionStatement(expression: BoundExpression) -> BoundExpressionStatement =>
+        BoundExpressionStatement(expression)
+}

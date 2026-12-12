@@ -92,61 +92,6 @@ internal static partial class SynthesizedMethodBodyFactory
         return new BoundBlockStatement(statements);
     }
 
-    private static BoundBlockStatement CreateRecordGetHashCodeBody(
-        Compilation compilation,
-        MethodSymbol method,
-        SourceNamedTypeSymbol recordType)
-    {
-        var hashCodeType = compilation.GetTypeByMetadataName("System.HashCode")
-            ?? throw new InvalidOperationException("Failed to resolve System.HashCode.");
-        var addMethod = hashCodeType.GetMembers(nameof(HashCode.Add))
-            .OfType<MethodSymbol>()
-            .First(methodSymbol => methodSymbol.IsGenericMethod && methodSymbol.Parameters.Length == 1);
-        var toHashCodeMethod = hashCodeType.GetMembers(nameof(HashCode.ToHashCode))
-            .OfType<MethodSymbol>()
-            .First(methodSymbol => methodSymbol.Parameters.Length == 0 &&
-                                   methodSymbol.ReturnType.SpecialType == SpecialType.System_Int32);
-
-        var statements = new List<BoundStatement>();
-        var hashLocal = CreateSynthesizedLocal(method, hashCodeType, "hash");
-
-        statements.Add(new BoundLocalDeclarationStatement([
-            new BoundVariableDeclarator(hashLocal, new BoundDefaultValueExpression(hashCodeType))
-        ]));
-
-        if (GetRecordBaseMethod(method, recordType, nameof(object.GetHashCode), 0) is { } baseHash)
-        {
-            statements.Add(CreateExpressionStatement(new BoundInvocationExpression(
-                addMethod.Construct(compilation.GetSpecialType(SpecialType.System_Int32)),
-                [new BoundInvocationExpression(baseHash, [], new BoundBaseExpression(method.ContainingType!.BaseType!))],
-                new BoundLocalAccess(hashLocal), requiresReceiverAddress: true)));
-        }
-
-        else if (!recordType.IsValueType)
-        {
-            statements.Add(CreateExpressionStatement(new BoundInvocationExpression(
-                addMethod.Construct(compilation.GetSpecialType(SpecialType.System_Type)),
-                [CreateRecordEqualityContractAccess(method.ContainingType!, new BoundSelfExpression(method.ContainingType!))],
-                new BoundLocalAccess(hashLocal), requiresReceiverAddress: true)));
-        }
-
-        foreach (var field in GetRecordStorageFields(method.ContainingType, recordType))
-        {
-            statements.Add(CreateExpressionStatement(new BoundInvocationExpression(
-                addMethod.Construct(field.Type),
-                [new BoundFieldAccess(new BoundSelfExpression(method.ContainingType!), field)],
-                new BoundLocalAccess(hashLocal), requiresReceiverAddress: true)));
-        }
-
-        statements.Add(new BoundReturnStatement(
-            new BoundInvocationExpression(
-                toHashCodeMethod,
-                Array.Empty<BoundExpression>(),
-                new BoundLocalAccess(hashLocal),
-                requiresReceiverAddress: true)));
-        return new BoundBlockStatement(statements);
-    }
-
     private static BoundBlockStatement CreateRecordTypedEqualsBody(
         Compilation compilation,
         MethodSymbol method,
@@ -284,9 +229,6 @@ internal static partial class SynthesizedMethodBodyFactory
 
         return current ?? CreateBoolLiteral(compilation, true);
     }
-
-    private static BoundExpression CreateRecordEqualityContractAccess(NamedTypeSymbol type, BoundExpression receiver)
-        => CreatePropertyGetterAccess(receiver, type.GetMembers("EqualityContract").OfType<PropertySymbol>().Single());
 
     private static BoundExpression CreateEqualityComparerEqualsInvocation(
         Compilation compilation,

@@ -2,8 +2,10 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : SynthesizedMethodBodyServices
+public partial class Compilation : SynthesizedMethodBodyServices, RecordHashServices
 {
+    NamedTypeSymbol? RecordHashServices.RecordHashCodeType => GetTypeByMetadataName("System.HashCode");
+
     BoundBlockStatement? SynthesizedMethodBodyServices.CreateBody(MethodSymbol method)
         => SynthesizedMethodBodyFactory.TryCreate(this, method, out var body) ? body : null;
 

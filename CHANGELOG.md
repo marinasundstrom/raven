@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Port record hashing to Raven, select the matching .NET hash overloads and mark synthesized body temporaries as implicit.
+
 - 2026-12-12: Port record cloning and copying. Reuse declared storage for source records, preserve generic field substitution and terminate inherited deconstruction lookup on invalid cycles.
 
 - 2026-12-12: Fix missing union deconstruction assignments after by-reference inputs and keep record outputs aligned when a getter is absent. Port both body generators and automatic accessors to Raven.
