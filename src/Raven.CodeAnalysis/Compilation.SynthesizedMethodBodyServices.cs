@@ -2,9 +2,13 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : SynthesizedMethodBodyServices, RecordHashServices, RecordOperatorServices
+public partial class Compilation : SynthesizedMethodBodyServices, RecordHashServices, RecordEqualityServices
 {
     NamedTypeSymbol? RecordHashServices.RecordHashCodeType => GetTypeByMetadataName("System.HashCode");
+
+    NamedTypeSymbol RecordEqualityServices.RequireEqualityComparerDefinition()
+        => GetTypeByMetadataName("System.Collections.Generic.EqualityComparer`1")
+            ?? throw new System.InvalidOperationException("Failed to resolve EqualityComparer<T>.");
 
     BoundBlockStatement? SynthesizedMethodBodyServices.CreateBody(MethodSymbol method)
         => SynthesizedMethodBodyFactory.TryCreate(this, method, out var body) ? body : null;

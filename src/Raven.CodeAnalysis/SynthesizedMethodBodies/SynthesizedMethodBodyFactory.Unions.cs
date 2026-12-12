@@ -1122,18 +1122,6 @@ internal static partial class SynthesizedMethodBodyFactory
         return parameters;
     }
 
-    private static NamedTypeSymbol GetInvocationContainingType(MethodSymbol method)
-    {
-        var containingType = (NamedTypeSymbol)method.ContainingType!;
-        if (!containingType.IsGenericType || containingType is ConstructedNamedTypeSymbol)
-            return containingType;
-
-        if (containingType.TypeParameters.IsDefaultOrEmpty)
-            return containingType;
-
-        return (NamedTypeSymbol)containingType.Construct(containingType.TypeParameters.Cast<TypeSymbol>().ToArray());
-    }
-
     private static SourceUnionSymbol? TryGetSourceDiscriminatedUnionDefinition(NamedTypeSymbol? typeSymbol)
     {
         return typeSymbol switch

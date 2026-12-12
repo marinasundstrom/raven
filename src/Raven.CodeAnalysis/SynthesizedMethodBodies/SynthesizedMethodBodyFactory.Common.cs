@@ -128,18 +128,6 @@ internal static partial class SynthesizedMethodBodyFactory
             CreateStringConcat(compilation, new BoundLocalAccess(local), value),
             unitType);
 
-    private static BoundExpression CreateBinaryExpression(
-        Compilation compilation,
-        SyntaxKind operatorKind,
-        BoundExpression left,
-        BoundExpression right)
-    {
-        if (!BoundBinaryOperator.TryLookup(compilation, operatorKind, left.Type, right.Type, out var op))
-            throw new InvalidOperationException($"Failed to bind synthesized binary operator '{operatorKind}'.");
-
-        return new BoundBinaryExpression(left, op, right);
-    }
-
     private static BoundLiteralExpression CreateIntLiteral(Compilation compilation, int value)
         => new(BoundLiteralExpressionKind.NumericLiteral, value, compilation.GetSpecialType(SpecialType.System_Int32)!);
 

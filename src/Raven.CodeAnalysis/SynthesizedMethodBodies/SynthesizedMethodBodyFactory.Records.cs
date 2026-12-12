@@ -1,10 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Linq;
 
 using Raven.CodeAnalysis.Symbols;
-using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
@@ -90,112 +88,5 @@ internal static partial class SynthesizedMethodBodyFactory
         }
         statements.Add(new BoundReturnStatement(hasMembersAccess));
         return new BoundBlockStatement(statements);
-    }
-
-    private static BoundBlockStatement CreateRecordTypedEqualsBody(
-        Compilation compilation,
-        MethodSymbol method,
-        SourceNamedTypeSymbol recordType)
-    {
-        var otherAccess = new BoundParameterAccess(method.Parameters[0]);
-        var selfAccess = new BoundSelfExpression(method.ContainingType!);
-        var statements = new List<BoundStatement>();
-        if (!recordType.IsValueType)
-            statements.Add(CreateReferenceGuard(compilation, ResolveReferenceEquals(compilation), otherAccess, CreateNullLiteral(compilation), false));
-        statements.Add(new BoundReturnStatement(
-            CreateNominalValueEqualityExpression(compilation, method, recordType, selfAccess, otherAccess)));
-
-        return new BoundBlockStatement(statements);
-    }
-
-    private static BoundBlockStatement CreateRecordObjectEqualsBody(
-        Compilation compilation,
-        MethodSymbol method,
-        SourceNamedTypeSymbol recordType)
-    {
-        var factory = new BoundNodeFactory(compilation);
-        var invocationContainingType = GetInvocationContainingType(method);
-        var otherLocal = CreateSynthesizedLocal(method, invocationContainingType, "other");
-        var objectParameter = new BoundParameterAccess(method.Parameters[0]);
-        var selfAccess = new BoundSelfExpression(invocationContainingType);
-        if (recordType.IsValueType)
-        {
-            var typedPattern = new BoundDeclarationPattern(invocationContainingType, new BoundSingleVariableDesignator(otherLocal));
-            var matches = new BoundIsPatternExpression(objectParameter, typedPattern,
-                compilation.GetSpecialType(SpecialType.System_Boolean));
-            return new BoundBlockStatement([
-                new BoundIfStatement(matches,
-                    new BoundReturnStatement(CreateRecordTypedEqualsInvocation(compilation, method.ContainingType!,
-                        selfAccess, new BoundLocalAccess(otherLocal)))),
-                new BoundReturnStatement(CreateBoolLiteral(compilation, false))
-            ]);
-        }
-        var asConversion = compilation.ClassifyConversion(method.Parameters[0].Type, invocationContainingType, includeUserDefined: false);
-        var otherAccess = new BoundLocalAccess(otherLocal);
-
-        var statements = new List<BoundStatement>
-        {
-            new BoundLocalDeclarationStatement([
-                new BoundVariableDeclarator(otherLocal, factory.CreateAsExpression(objectParameter, invocationContainingType, asConversion))
-            ])
-        };
-        statements.Add(new BoundReturnStatement(CreateRecordTypedEqualsInvocation(compilation,
-            method.ContainingType!, selfAccess, otherAccess)));
-
-        return new BoundBlockStatement(statements);
-    }
-
-    private static BoundExpression CreateRecordVirtualEqualsInvocation(
-        Compilation compilation, BoundExpression left, BoundExpression right)
-    {
-        var objectType = compilation.GetSpecialType(SpecialType.System_Object);
-        var equals = objectType.GetMembers(nameof(object.Equals)).OfType<MethodSymbol>()
-            .Single(m => !m.IsStatic && m.Parameters.Length == 1);
-        return new BoundInvocationExpression(equals,
-            [CreateConversion(compilation, right, equals.Parameters[0].Type)],
-            CreateConversion(compilation, left, objectType));
-    }
-
-    private static BoundExpression CreateNominalValueEqualityExpression(
-        Compilation compilation,
-        MethodSymbol method,
-        SourceNamedTypeSymbol recordType,
-        BoundExpression leftReceiver,
-        BoundExpression rightReceiver)
-    {
-        BoundExpression? current = GetRecordBaseMethod(method, recordType, nameof(object.Equals), 1) is { } baseEquals
-            ? new BoundInvocationExpression(baseEquals,
-                [CreateConversion(compilation, rightReceiver, baseEquals.Parameters[0].Type)],
-                new BoundBaseExpression(method.ContainingType!.BaseType!))
-            : recordType.IsValueType ? null : CreateEqualityComparerEqualsInvocation(compilation,
-                compilation.GetSpecialType(SpecialType.System_Type),
-                CreateRecordEqualityContractAccess(method.ContainingType!, leftReceiver),
-                CreateRecordEqualityContractAccess(method.ContainingType!, rightReceiver));
-
-        foreach (var field in GetRecordStorageFields(method.ContainingType, recordType))
-        {
-            var equals = CreateEqualityComparerEqualsInvocation(compilation, field.Type,
-                new BoundFieldAccess(leftReceiver, field), new BoundFieldAccess(rightReceiver, field));
-            current = current is null
-                ? equals
-                : CreateBinaryExpression(compilation, SyntaxKind.AmpersandAmpersandToken, current, equals);
-        }
-
-        return current ?? CreateBoolLiteral(compilation, true);
-    }
-
-    private static BoundExpression CreateEqualityComparerEqualsInvocation(
-        Compilation compilation,
-        TypeSymbol valueType,
-        BoundExpression left,
-        BoundExpression right)
-    {
-        var comparerDefinition = compilation.GetTypeByMetadataName("System.Collections.Generic.EqualityComparer`1")
-            ?? throw new InvalidOperationException("Failed to resolve EqualityComparer<T>.");
-        var comparerType = (NamedTypeSymbol)comparerDefinition.Construct(valueType);
-        var defaultGetter = ResolvePropertyGetter(comparerType, "Default", isStatic: true);
-        var equalsMethod = ResolveInstanceMethod(comparerType, nameof(Equals), [valueType, valueType]);
-        var comparerInstance = new BoundInvocationExpression(defaultGetter, Array.Empty<BoundExpression>());
-        return new BoundInvocationExpression(equalsMethod, [left, right], comparerInstance);
     }
 }

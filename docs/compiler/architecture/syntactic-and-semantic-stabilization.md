@@ -1,5 +1,9 @@
 # Syntactic and semantic stabilization
 
+## Record Equals method selection (2026-12-12)
+
+Virtual dispatch now resolves Equals(object) with a by-value parameter instead of assuming exactly one single-argument instance method. SynthesizedBodyRecordOperatorsTests covers the by-reference lookalike, derived null guards, object and typed equality, field order and the number of comparer definition lookups.
+
 ## Synthesized value and by-reference overloads (2026-12-12)
 
 While testing record overload resolution, the source symbol table dropped the second synthesized overload before lookup. Compare RefKindFacts.IsByRef for each corresponding parameter alongside type equality. SourceNamedTypePortContractTests covers ref, out, in and readonly-reference parameters, duplicate suppression and insertion order. Source declarations with syntax keep their existing identity rules.

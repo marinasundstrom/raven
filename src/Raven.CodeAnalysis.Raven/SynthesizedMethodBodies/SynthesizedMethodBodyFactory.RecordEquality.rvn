@@ -1,0 +1,118 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface RecordEqualityServices : RecordOperatorServices {
+    func RequireEqualityComparerDefinition() -> NamedTypeSymbol
+}
+
+internal static partial class SynthesizedMethodBodyFactory {
+    internal static func CreateRecordTypedEqualsBody(services: RecordEqualityServices, method: MethodSymbol,
+        recordType: SourceNamedTypeSymbol) -> BoundBlockStatement {
+        let owner = method.ContainingType ?? throw InvalidOperationException("Record equality requires a containing type.")
+        let left = BoundSelfExpression(owner)
+        let right = BoundParameterAccess(method.Parameters[0])
+        var comparer: NamedTypeSymbol? = null
+        var current: BoundExpression? = null
+        if let baseEquals: MethodSymbol = GetRecordBaseMethod(method, recordType, "Equals", 1) {
+            let parent = owner.BaseType ?? throw InvalidOperationException("Missing base record type.")
+            current = BoundInvocationExpression(baseEquals,
+                [CreateConversion(services, right, baseEquals.Parameters[0].Type)], BoundBaseExpression(parent))
+        } else if !recordType.IsValueType {
+            let definition = services.RequireEqualityComparerDefinition()
+            comparer = definition
+            current = CreateEqualityComparerEqualsInvocation(definition, services.GetSpecialType(SpecialType.System_Type),
+                CreateRecordEqualityContractAccess(owner, left), CreateRecordEqualityContractAccess(owner, right))
+        }
+
+        for storage in GetRecordStorageFields(owner, recordType) {
+            let definition = comparer ?? services.RequireEqualityComparerDefinition()
+            comparer = definition
+            let equals = CreateEqualityComparerEqualsInvocation(definition, storage.Type,
+                BoundFieldAccess(left, storage), BoundFieldAccess(right, storage))
+            current = if let previous: BoundExpression = current {
+                CreateBinaryExpression(services, SyntaxKind.AmpersandAmpersandToken, previous, equals)
+            } else {
+                equals
+            }
+        }
+
+        let result = BoundReturnStatement(current ?? CreateBoolLiteral(services, true))
+        if recordType.IsValueType {
+            return BoundBlockStatement([result])
+        }
+
+        return BoundBlockStatement([
+            CreateReferenceGuard(services, ResolveReferenceEquals(services), right, CreateNullLiteral(services), false),
+            result
+        ])
+    }
+
+    internal static func CreateRecordObjectEqualsBody(services: BinaryOperatorServices, method: MethodSymbol,
+        recordType: SourceNamedTypeSymbol) -> BoundBlockStatement {
+        let owner = method.ContainingType ?? throw InvalidOperationException("Record equality requires a containing type.")
+        let type = GetInvocationContainingType(method)
+        let other = CreateSynthesizedLocal(method, type, "other")
+        let parameter = BoundParameterAccess(method.Parameters[0])
+        let result = BoundReturnStatement(CreateRecordTypedEqualsInvocation(services, owner,
+            BoundSelfExpression(type), BoundLocalAccess(other)))
+        if recordType.IsValueType {
+            let pattern = BoundDeclarationPattern(type, BoundSingleVariableDesignator(other))
+            let matches = BoundIsPatternExpression(parameter, pattern, services.GetSpecialType(SpecialType.System_Boolean))
+            return BoundBlockStatement([
+                BoundIfStatement(matches, result),
+                BoundReturnStatement(CreateBoolLiteral(services, false))
+            ])
+        }
+
+        let conversion = services.ClassifyConversion(method.Parameters[0].Type, type, includeUserDefined: false)
+        return BoundBlockStatement([
+            BoundLocalDeclarationStatement([BoundVariableDeclarator(other, BoundAsExpression(parameter, type, conversion))]),
+            result
+        ])
+    }
+
+    internal static func CreateRecordVirtualEqualsInvocation(services: BinaryOperatorServices,
+        left: BoundExpression, right: BoundExpression) -> BoundExpression {
+        let objectType = services.GetSpecialType(SpecialType.System_Object)
+        let equals = ResolveInstanceMethod(objectType, "Equals", [objectType])
+        return BoundInvocationExpression(equals, [CreateConversion(services, right, equals.Parameters[0].Type)],
+            CreateConversion(services, left, objectType))
+    }
+
+    private static func CreateEqualityComparerEqualsInvocation(definition: NamedTypeSymbol, valueType: TypeSymbol,
+        left: BoundExpression, right: BoundExpression) -> BoundExpression {
+        let comparer: NamedTypeSymbol = definition.Construct(valueType) else {
+            throw InvalidOperationException("Failed to construct EqualityComparer<T>.")
+        }
+        let getter = ResolvePropertyGetter(comparer, "Default", isStatic: true)
+        let equals = ResolveInstanceMethod(comparer, "Equals", [valueType, valueType])
+        return BoundInvocationExpression(equals, [left, right], BoundInvocationExpression(getter, []))
+    }
+
+    private static func CreateBinaryExpression(services: BinaryOperatorServices, kind: SyntaxKind,
+        left: BoundExpression, right: BoundExpression) -> BoundExpression {
+        let leftType = left.Type ?? throw InvalidOperationException("Missing left operand type.")
+        let rightType = right.Type ?? throw InvalidOperationException("Missing right operand type.")
+        if !BoundBinaryOperator.TryLookup(services, kind, leftType, rightType, out let op) {
+            throw InvalidOperationException("Failed to bind synthesized binary operator '${kind}'.")
+        }
+
+        return BoundBinaryExpression(left, op, right)
+    }
+
+    private static func GetInvocationContainingType(method: MethodSymbol) -> NamedTypeSymbol {
+        let owner = method.ContainingType ?? throw InvalidOperationException("Invocation requires a containing type.")
+        if !owner.IsGenericType || owner is ConstructedNamedTypeSymbol || owner.TypeParameters.IsDefaultOrEmpty {
+            return owner
+        }
+
+        let constructed: NamedTypeSymbol = owner.Construct(owner.TypeParameters.Cast<TypeSymbol>().ToArray()) else {
+            throw InvalidOperationException("Failed to construct the invocation owner.")
+        }
+        return constructed
+    }
+}

@@ -16,6 +16,14 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Record Equals synthesis (2026-12-12)
+
+Typed equality preserves the class null guard, base call or equality contract, followed by short-circuit field comparisons. Empty structs need no comparer. The host resolves the .NET comparer definition on demand. The generic invocation owner and binary operator helpers also serve union formatting.
+
+The native neoCLR path compares components directly. Revisit its object member selection by arity, particularly when the selected core gains overloads. No native image or runtime change was made.
+
+On .NET 11, 4,869 C# parity cases and 95 focused tests passed. The isolated Raven build passed IL verification and 172 shared cases, including six new equality cases.
+
 ## Synthesized method signature identity (2026-12-12)
 
 When methods have no declaring syntax, member insertion compares the passing mode as well as the parameter type. It keeps a value signature distinct from a by-reference signature and still deduplicates by-reference variants. This shared source-symbol fix leaves native image encoding unchanged. The neoCLR reader maps Value, Ref and Out separately. This check does not imply support for additional native parameter modes.
