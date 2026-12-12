@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Report invalid nested type declarations in unions without throwing during diagnostic binding.
+
 - 2026-12-12: Ported imported member lookup to Raven and removed intermediate filtering allocations. Empty import scopes now skip candidate collection when falling back to their parent.
 
 - 2026-12-12: Ported lexical type and namespace lookup to Raven. Direct generic imports now match simple names without allocating a metadata-name substring.

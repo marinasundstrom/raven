@@ -1,5 +1,12 @@
 # Syntactic and semantic stabilization
 
+## Invalid nested types in unions (2026-12-12)
+
+Union registration rejects nested types without creating symbols. The diagnostic
+walk must stop before requesting binders for those children. A nested class and
+a struct containing an unresolved name both produce just the member-kind
+diagnostic. This preserves the existing union rule.
+
 ## Generic methods on distinct constructed owners (2026-12-12)
 
 The extension candidate builder calls AddImports with the same query tuple

@@ -971,6 +971,11 @@ public partial class SemanticModel
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
+                // Union member registration already diagnosed these declarations and
+                // deliberately created no type symbol for a child binder to use.
+                if (node is UnionDeclarationSyntax && child is BaseTypeDeclarationSyntax or DelegateDeclarationSyntax)
+                    continue;
+
                 var childBinder = requireCompleteDeclarations
                     ? GetBinder(child, currentBinder)
                     : GetBinderForIncrementalSemanticQuery(child, currentBinder);

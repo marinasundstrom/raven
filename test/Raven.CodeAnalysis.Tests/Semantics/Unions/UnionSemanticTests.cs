@@ -177,6 +177,7 @@ union DataAccessError {
     [InlineData("init {}", "constructors")]
     [InlineData("static func +(left: Result, right: Result) -> Result => left", "operator declarations")]
     [InlineData("class Metadata {}", "nested type declarations")]
+    [InlineData("struct Payload { func Read() -> int => missing }", "nested type declarations")]
     public void Union_OnlyAllowsCasesPropertiesIndexersAndOrdinaryMethods(string member, string memberKind)
     {
         var source = $$"""

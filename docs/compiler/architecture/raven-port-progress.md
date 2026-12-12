@@ -16,6 +16,14 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Recover from rejected nested union types (2026-12-12)
+
+The unions baseline failed on a nested class. Diagnostic traversal now skips
+nested type and delegate declarations rejected during union member registration.
+The C# semantic model owns this walk for both targets. There is no Raven
+counterpart yet. The .NET 11 unions suite passed all 191 cases including a new
+nested struct with an invalid method body.
+
 ## Imported values and static members (2026-12-12)
 
 ImportMemberLookup preserves alias precedence, visible static factories beside local types, exact union case names, namespace members and same-named type imports. The host supplies configured namespace members and static extension lookup. The namespace-to-type helper now exposes a nullable result and the C# adapter annotates success. Both implementations defer sibling enumeration and avoid filtered enumerables on the type-scope path. Unqualified union case discovery in BlockBinder remains separate.
