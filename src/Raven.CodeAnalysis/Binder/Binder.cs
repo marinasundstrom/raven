@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal abstract partial class Binder : ExtensionLookupServices, ExtensionScopeServices, ExtensionConstraintServices
+internal abstract partial class Binder : ExtensionLookupServices, ExtensionScopeLookupServices
 {
     protected readonly DiagnosticBag _diagnostics;
 
@@ -593,94 +593,6 @@ internal abstract partial class Binder : ExtensionLookupServices, ExtensionScope
         return cache.TryGetCached(name, receiverType, includePartialMatches, out members);
     }
 
-    protected IEnumerable<MethodSymbol> GetExtensionMethodsFromScope(
-        NamespaceOrTypeSymbol scope,
-        string? name,
-        TypeSymbol receiverType,
-        bool includePartialMatches)
-    {
-        foreach (MethodSymbol method in ExtensionScopeDiscovery.Enumerate(this, scope, name, includePartialMatches, ExtensionMemberKinds.InstanceMethods))
-        {
-            if (ReceiverApplicability.MatchMethod(method, receiverType, includePartialMatches) is not { } construction)
-                continue;
-
-            if (!IsSymbolAccessible(method))
-                continue;
-
-            yield return construction.ConstructMethod(method);
-        }
-    }
-
-    protected IEnumerable<MethodSymbol> GetExtensionMethodsByNameFromScope(
-        NamespaceOrTypeSymbol scope,
-        string name)
-    {
-        foreach (MethodSymbol method in ExtensionScopeDiscovery.Enumerate(this, scope, name, includePartialMatches: false, ExtensionMemberKinds.InstanceMethods))
-        {
-            if (!IsSymbolAccessible(method))
-                continue;
-
-            yield return method;
-        }
-    }
-
-    protected IEnumerable<PropertySymbol> GetExtensionPropertiesFromScope(
-        NamespaceOrTypeSymbol scope,
-        string? name,
-        TypeSymbol receiverType,
-        bool includePartialMatches)
-    {
-        foreach (PropertySymbol property in ExtensionScopeDiscovery.Enumerate(this, scope, name, includePartialMatches, ExtensionMemberKinds.InstanceProperties))
-        {
-            if (ReceiverApplicability.MatchProperty(property, receiverType, includePartialMatches) is not { } construction)
-                continue;
-
-            if (!IsSymbolAccessible(property))
-                continue;
-
-            yield return construction.ConstructProperty(property);
-        }
-    }
-
-    protected IEnumerable<MethodSymbol> GetExtensionStaticMethodsFromScope(
-        NamespaceOrTypeSymbol scope,
-        string? name,
-        TypeSymbol receiverType,
-        bool includePartialMatches)
-    {
-        foreach (MethodSymbol method in ExtensionScopeDiscovery.Enumerate(this, scope, name, includePartialMatches, ExtensionMemberKinds.StaticMethods))
-        {
-            if (FrameworkProjectionCatalog.IsProjectionAdapter(method))
-                continue;
-
-            if (ReceiverApplicability.MatchStatic(method, receiverType, includePartialMatches) is not { } construction)
-                continue;
-
-            if (!IsSymbolAccessible(method))
-                continue;
-
-            yield return construction.ConstructMethod(method);
-        }
-    }
-
-    protected IEnumerable<PropertySymbol> GetExtensionStaticPropertiesFromScope(
-        NamespaceOrTypeSymbol scope,
-        string? name,
-        TypeSymbol receiverType,
-        bool includePartialMatches)
-    {
-        foreach (PropertySymbol property in ExtensionScopeDiscovery.Enumerate(this, scope, name, includePartialMatches, ExtensionMemberKinds.StaticProperties))
-        {
-            if (ReceiverApplicability.MatchStatic(property, receiverType, includePartialMatches) is not { } construction)
-                continue;
-
-            if (!IsSymbolAccessible(property))
-                continue;
-
-            yield return construction.ConstructProperty(property);
-        }
-    }
-
     bool ExtensionScopeServices.IsSourceNamespaceLookupDeclarationCompletionSuppressed
         => Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed;
 
@@ -691,7 +603,7 @@ internal abstract partial class Binder : ExtensionLookupServices, ExtensionScope
         NamespaceSymbol scope, string name, ExtensionMemberKinds kind)
         => Compilation.SymbolLookup.GetExtensionContainers(scope, name, kind);
 
-    private ExtensionReceiverApplicability ReceiverApplicability => new(this);
+    bool ExtensionScopeLookupServices.IsSymbolAccessible(Symbol symbol) => IsSymbolAccessible(symbol);
 
     Conversion TypeInferenceServices.ClassifyConversion(TypeSymbol source, TypeSymbol destination, bool includeUserDefined)
         => Compilation.ClassifyConversion(source, destination, includeUserDefined);

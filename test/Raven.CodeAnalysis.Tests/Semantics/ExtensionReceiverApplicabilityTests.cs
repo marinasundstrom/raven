@@ -168,7 +168,7 @@ public sealed class ExtensionReceiverApplicabilityTests
         return type;
     }
 
-    internal sealed class Services : ExtensionConstraintServices
+    internal class Services : ExtensionConstraintServices
     {
         public Conversion ConversionResult { get; init; }
         public bool Satisfies { get; init; }

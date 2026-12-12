@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Extension scope lookup (2026-12-12)
+
+The C# and Raven scope iterators combine discovery, receiver matching, accessibility and generic construction. Name-only searches leave methods open. Static method lookup filters framework projection adapters. Global lookup avoids a forwarding iterator for each of the five entry points. The next step is to remove repeated receiver resolution during classification and respect lazy metadata parameter providers there.
+
+On .NET 11, 5,075 C# parity cases and 126 isolated Raven cases passed. Seven new shared tests cover deferred lookup, early termination, invalid receivers, accessibility order, both property kinds and projection adapters. ILVerify accepted the isolated assembly. All 200 focused tests, 146 extension suite cases and 141 adjacent cases passed, including compiler checks for both .NET and neoCLR. The full integration result at `94c018234` predates this slice. Native neoCLR execution remains untested here.
+
 ## Full Raven library integration at `94c018234` (2026-12-12)
 
 The isolated .NET 11 build through synthesized method body dispatch finished

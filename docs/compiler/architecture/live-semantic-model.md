@@ -430,6 +430,14 @@ takes one snapshot per visited type, without forcing declarations. It filters
 the members by name while visiting nested types independently, and skips
 child namespaces. Receiver applicability remains a binder decision.
 
+ExtensionScopeLookup streams candidates from a single namespace or imported
+type. The global, import and namespace binders use the same iterators. Lookup
+by name checks accessibility without matching a receiver or constructing a
+generic member. Receiver-based lookup skips missing and error receivers before
+opening the scope, excludes framework projection adapters from static methods,
+then checks applicability and accessibility in that order. Only accessible
+matches reach construction. Stopping enumeration stops the underlying search.
+
 ExtensionReceiverApplicability checks instance and static methods and
 properties. Partial lookup and error recovery defer receiver matching. A static
 candidate must still declare a receiver. Concrete matches allow identity and

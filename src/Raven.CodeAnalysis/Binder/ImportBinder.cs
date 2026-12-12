@@ -407,7 +407,7 @@ class ImportBinder : Binder
     {
         var candidates = new ExtensionCandidateBuilder<MethodSymbol>();
         candidates.AddImports(_namespaceOrTypeScopeImports, _typeImports, (binder: this, name, receiverType, includePartialMatches),
-            static (state, scope) => state.binder.GetExtensionMethodsFromScope(scope, state.name, state.receiverType, state.includePartialMatches));
+            static (state, scope) => ExtensionScopeLookup.Methods(state.binder, scope, state.name, state.receiverType, state.includePartialMatches, isStatic: false));
         candidates.AddRange(base.LookupExtensionMethods(name, receiverType, includePartialMatches));
         return candidates.ToImmutable();
     }
@@ -416,7 +416,7 @@ class ImportBinder : Binder
     {
         var candidates = new ExtensionCandidateBuilder<MethodSymbol>();
         candidates.AddImports(_namespaceOrTypeScopeImports, _typeImports, (binder: this, name),
-            static (state, scope) => state.binder.GetExtensionMethodsByNameFromScope(scope, state.name));
+            static (state, scope) => ExtensionScopeLookup.MethodsByName(state.binder, scope, state.name));
         candidates.AddRange(base.LookupExtensionMethodsByName(name));
         return candidates.ToImmutable();
     }
@@ -425,7 +425,7 @@ class ImportBinder : Binder
     {
         var candidates = new ExtensionCandidateBuilder<PropertySymbol>();
         candidates.AddImports(_namespaceOrTypeScopeImports, _typeImports, (binder: this, name, receiverType, includePartialMatches),
-            static (state, scope) => state.binder.GetExtensionPropertiesFromScope(scope, state.name, state.receiverType, state.includePartialMatches));
+            static (state, scope) => ExtensionScopeLookup.Properties(state.binder, scope, state.name, state.receiverType, state.includePartialMatches, isStatic: false));
         candidates.AddRange(base.LookupExtensionProperties(name, receiverType, includePartialMatches));
         return candidates.ToImmutable();
     }
@@ -434,7 +434,7 @@ class ImportBinder : Binder
     {
         var candidates = new ExtensionCandidateBuilder<MethodSymbol>();
         candidates.AddImports(_namespaceOrTypeScopeImports, _typeImports, (binder: this, name, receiverType, includePartialMatches),
-            static (state, scope) => state.binder.GetExtensionStaticMethodsFromScope(scope, state.name, state.receiverType, state.includePartialMatches));
+            static (state, scope) => ExtensionScopeLookup.Methods(state.binder, scope, state.name, state.receiverType, state.includePartialMatches, isStatic: true));
         candidates.AddRange(base.LookupExtensionStaticMethods(name, receiverType, includePartialMatches));
         return candidates.ToImmutable();
     }
@@ -443,7 +443,7 @@ class ImportBinder : Binder
     {
         var candidates = new ExtensionCandidateBuilder<PropertySymbol>();
         candidates.AddImports(_namespaceOrTypeScopeImports, _typeImports, (binder: this, name, receiverType, includePartialMatches),
-            static (state, scope) => state.binder.GetExtensionStaticPropertiesFromScope(scope, state.name, state.receiverType, state.includePartialMatches));
+            static (state, scope) => ExtensionScopeLookup.Properties(state.binder, scope, state.name, state.receiverType, state.includePartialMatches, isStatic: true));
         candidates.AddRange(base.LookupExtensionStaticProperties(name, receiverType, includePartialMatches));
         return candidates.ToImmutable();
     }

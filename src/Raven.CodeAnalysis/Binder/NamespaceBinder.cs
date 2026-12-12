@@ -203,7 +203,7 @@ class NamespaceBinder : Binder
     private ImmutableArray<MethodSymbol> LookupExtensionMethodsCore(string? name, TypeSymbol receiverType, bool includePartialMatches)
     {
         var candidates = new ExtensionCandidateBuilder<MethodSymbol>();
-        candidates.AddRange(GetExtensionMethodsFromScope(_namespaceSymbol, name, receiverType, includePartialMatches));
+        candidates.AddRange(ExtensionScopeLookup.Methods(this, _namespaceSymbol, name, receiverType, includePartialMatches, isStatic: false));
         candidates.AddRange(base.LookupExtensionMethods(name, receiverType, includePartialMatches));
         return candidates.ToImmutable();
     }
@@ -211,7 +211,7 @@ class NamespaceBinder : Binder
     private ImmutableArray<MethodSymbol> LookupExtensionMethodsByNameCore(string name)
     {
         var candidates = new ExtensionCandidateBuilder<MethodSymbol>();
-        candidates.AddRange(GetExtensionMethodsByNameFromScope(_namespaceSymbol, name));
+        candidates.AddRange(ExtensionScopeLookup.MethodsByName(this, _namespaceSymbol, name));
         candidates.AddRange(base.LookupExtensionMethodsByName(name));
         return candidates.ToImmutable();
     }
@@ -219,7 +219,7 @@ class NamespaceBinder : Binder
     private ImmutableArray<PropertySymbol> LookupExtensionPropertiesCore(string? name, TypeSymbol receiverType, bool includePartialMatches)
     {
         var candidates = new ExtensionCandidateBuilder<PropertySymbol>();
-        candidates.AddRange(GetExtensionPropertiesFromScope(_namespaceSymbol, name, receiverType, includePartialMatches));
+        candidates.AddRange(ExtensionScopeLookup.Properties(this, _namespaceSymbol, name, receiverType, includePartialMatches, isStatic: false));
         candidates.AddRange(base.LookupExtensionProperties(name, receiverType, includePartialMatches));
         return candidates.ToImmutable();
     }
@@ -227,7 +227,7 @@ class NamespaceBinder : Binder
     private ImmutableArray<MethodSymbol> LookupExtensionStaticMethodsCore(string? name, TypeSymbol receiverType, bool includePartialMatches)
     {
         var candidates = new ExtensionCandidateBuilder<MethodSymbol>();
-        candidates.AddRange(GetExtensionStaticMethodsFromScope(_namespaceSymbol, name, receiverType, includePartialMatches));
+        candidates.AddRange(ExtensionScopeLookup.Methods(this, _namespaceSymbol, name, receiverType, includePartialMatches, isStatic: true));
         candidates.AddRange(base.LookupExtensionStaticMethods(name, receiverType, includePartialMatches));
         return candidates.ToImmutable();
     }
@@ -235,7 +235,7 @@ class NamespaceBinder : Binder
     private ImmutableArray<PropertySymbol> LookupExtensionStaticPropertiesCore(string? name, TypeSymbol receiverType, bool includePartialMatches)
     {
         var candidates = new ExtensionCandidateBuilder<PropertySymbol>();
-        candidates.AddRange(GetExtensionStaticPropertiesFromScope(_namespaceSymbol, name, receiverType, includePartialMatches));
+        candidates.AddRange(ExtensionScopeLookup.Properties(this, _namespaceSymbol, name, receiverType, includePartialMatches, isStatic: true));
         candidates.AddRange(base.LookupExtensionStaticProperties(name, receiverType, includePartialMatches));
         return candidates.ToImmutable();
     }

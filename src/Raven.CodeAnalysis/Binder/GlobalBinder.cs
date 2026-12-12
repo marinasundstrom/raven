@@ -35,47 +35,17 @@ sealed class GlobalBinder : Binder
     }
 
     public override IEnumerable<MethodSymbol> LookupExtensionMethods(string? name, TypeSymbol receiverType, bool includePartialMatches = false)
-    {
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-            yield break;
-
-        foreach (var method in GetExtensionMethodsFromScope(_currentNamespace, name, receiverType, includePartialMatches))
-            yield return method;
-    }
+        => ExtensionScopeLookup.Methods(this, _currentNamespace, name, receiverType, includePartialMatches, isStatic: false);
 
     public override IEnumerable<MethodSymbol> LookupExtensionMethodsByName(string name)
-    {
-        if (string.IsNullOrEmpty(name))
-            yield break;
-
-        foreach (var method in GetExtensionMethodsByNameFromScope(_currentNamespace, name))
-            yield return method;
-    }
+        => ExtensionScopeLookup.MethodsByName(this, _currentNamespace, name);
 
     public override IEnumerable<PropertySymbol> LookupExtensionProperties(string? name, TypeSymbol receiverType, bool includePartialMatches = false)
-    {
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-            yield break;
-
-        foreach (var property in GetExtensionPropertiesFromScope(_currentNamespace, name, receiverType, includePartialMatches))
-            yield return property;
-    }
+        => ExtensionScopeLookup.Properties(this, _currentNamespace, name, receiverType, includePartialMatches, isStatic: false);
 
     public override IEnumerable<MethodSymbol> LookupExtensionStaticMethods(string? name, TypeSymbol receiverType, bool includePartialMatches = false)
-    {
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-            yield break;
-
-        foreach (var method in GetExtensionStaticMethodsFromScope(_currentNamespace, name, receiverType, includePartialMatches))
-            yield return method;
-    }
+        => ExtensionScopeLookup.Methods(this, _currentNamespace, name, receiverType, includePartialMatches, isStatic: true);
 
     public override IEnumerable<PropertySymbol> LookupExtensionStaticProperties(string? name, TypeSymbol receiverType, bool includePartialMatches = false)
-    {
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-            yield break;
-
-        foreach (var property in GetExtensionStaticPropertiesFromScope(_currentNamespace, name, receiverType, includePartialMatches))
-            yield return property;
-    }
+        => ExtensionScopeLookup.Properties(this, _currentNamespace, name, receiverType, includePartialMatches, isStatic: true);
 }
