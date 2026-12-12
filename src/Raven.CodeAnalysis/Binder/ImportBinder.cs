@@ -1,13 +1,12 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
-
-using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-class ImportBinder : Binder
+class ImportBinder : Binder, ImportMemberServices
 {
     private readonly Lazy<ScopedExtensionSearch> _extensions;
     private readonly IReadOnlyList<NamespaceOrTypeSymbol> _namespaceOrTypeScopeImports;
@@ -52,173 +51,22 @@ class ImportBinder : Binder
     public IReadOnlyDictionary<string, IReadOnlyList<AliasSymbol>> GetAliases() => _aliases;
 
     public override IEnumerable<Symbol> LookupSymbols(string name)
+        => ImportMemberLookup.LookupSymbols(this, _namespaceOrTypeScopeImports, _typeImports, _aliases, name);
+
+    ImmutableArray<Symbol> ImportMemberServices.GetImportedNamespaceMembers(NamespaceSymbol scope, string name)
     {
-        if (_aliases.TryGetValue(name, out var symbols))
-            return symbols;
-
-        var imports = Imports;
-        // Local types hide imported types, but not imported static factories.
-        // Check only type-scope values before returning the local type family;
-        // unrelated namespace imports must not force declaration completion.
-        if (imports.LookupTypeInScope(CurrentNamespace, name) is { } declaredType)
-        {
-            var importedValues = new List<Symbol>();
-            foreach (var importedType in _namespaceOrTypeScopeImports.OfType<TypeSymbol>())
-            {
-                importedValues.AddRange(GetMembersByName(importedType, name)
-                    .Where(member => member is not NamespaceOrTypeSymbol));
-                importedValues.AddRange(LookupExtensionStaticMethods(name, importedType));
-                importedValues.AddRange(LookupExtensionStaticProperties(name, importedType));
-            }
-
-            if (importedValues.Count > 0)
-                return importedValues.Distinct(SymbolEqualityComparer.Default);
-
-            return new Symbol[] { declaredType }
-                .Concat(GetMembersByName(CurrentNamespace!, name).OfType<TypeSymbol>())
-                .Distinct(SymbolEqualityComparer.Default);
-        }
-
-        var results = new List<Symbol>();
-        var seen = new HashSet<Symbol>();
-
-        // Members from namespace or type-scope imports. Type-scope imports make
-        // static members and nested types/cases available, but never instance
-        // members; receiver-based lookup is responsible for instance members.
-        foreach (var ns in _namespaceOrTypeScopeImports)
-        {
-            foreach (var member in GetMembersByName(ns, name))
-                if (seen.Add(member))
-                    results.Add(member);
-
-            var t = imports.LookupTypeInScope(ns, name);
-            if (t != null && seen.Add(t))
-                results.Add(t);
-
-            if (ns is TypeSymbol importedType)
-            {
-                foreach (var method in LookupExtensionStaticMethods(name, importedType))
-                    if (seen.Add(method))
-                        results.Add(method);
-
-                foreach (var property in LookupExtensionStaticProperties(name, importedType))
-                    if (seen.Add(property))
-                        results.Add(property);
-            }
-            else if (ns is NamespaceSymbol namespaceSymbol &&
-                TryResolveTypeFromNamespaceName(namespaceSymbol, out var namespaceNamedType))
-            {
-                foreach (var member in GetMembersByName(namespaceNamedType, name))
-                    if (seen.Add(member))
-                        results.Add(member);
-
-                foreach (var method in LookupExtensionStaticMethods(name, namespaceNamedType))
-                    if (seen.Add(method))
-                        results.Add(method);
-
-                foreach (var property in LookupExtensionStaticProperties(name, namespaceNamedType))
-                    if (seen.Add(property))
-                        results.Add(property);
-            }
-        }
-
-        // Types explicitly imported
-        foreach (var type in _typeImports)
-            if (ImportScopeLookup.IsImportedTypeName(type, name) && seen.Add(type))
-                results.Add(type);
-
-        if (results.Count > 0)
-            return results;
-
-        return ParentBinder?.LookupSymbols(name) ?? Enumerable.Empty<Symbol>();
-    }
-
-    private IEnumerable<Symbol> GetMembersByName(NamespaceOrTypeSymbol symbol, string name)
-    {
-        IEnumerable<Symbol> members = symbol.GetMembers(name);
-        if (symbol is TypeSymbol)
-            members = members.Where(IsImportableTypeScopeMember);
-
-        foreach (var member in members)
-            if (CanonicalMember(member) is { } selected)
-                yield return selected;
-
-        if (symbol is NamedTypeSymbol typeSymbol &&
-            typeSymbol.TryGetUnion() is { } union)
-        {
-            foreach (var caseType in union.DeclaredCaseTypes)
-            {
-                if (string.Equals(caseType.Name, name, StringComparison.Ordinal))
-                    yield return caseType;
-            }
-        }
-
-        if (symbol is NamespaceSymbol namespaceSymbol)
-        {
-            var includeNamespaceMembers = Compilation.Options.AllowNamespaceMembers &&
-                                          Compilation.Options.AllowNamespaceMemberImports;
-            foreach (var member in Compilation.GetNamespaceMembers(namespaceSymbol, name, includeNamespaceMembers))
-                if (CanonicalMember(member) is { } selected)
-                    yield return selected;
-        }
-
-        yield break;
-
-        Symbol? CanonicalMember(Symbol member)
-            => symbol is NamespaceSymbol && member is NamedTypeSymbol type &&
-               !SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, Compilation.Assembly)
-                ? Compilation.GetTypeByMetadataName(type.ToFullyQualifiedMetadataName())
-                : member;
+        var compilation = Compilation;
+        var options = compilation.Options;
+        return compilation.GetNamespaceMembers(scope, name, options.AllowNamespaceMembers && options.AllowNamespaceMemberImports);
     }
 
     internal static bool IsImportableTypeScopeMember(Symbol member)
-        => member switch
-        {
-            NamespaceOrTypeSymbol => true,
-            FieldSymbol field => field.IsStatic || field.IsConst,
-            PropertySymbol property => property.IsStatic,
-            EventSymbol @event => @event.IsStatic,
-            MethodSymbol method => method.IsStatic && !method.IsConstructor,
-            _ => false
-        };
+        => ImportMemberLookup.IsImportableTypeScopeMember(member);
 
-    internal bool TryResolveTypeFromNamespaceName(NamespaceSymbol namespaceSymbol, out TypeSymbol type)
+    internal bool TryResolveTypeFromNamespaceName(NamespaceSymbol namespaceSymbol, [NotNullWhen(true)] out TypeSymbol? type)
     {
-        var namespaceName = namespaceSymbol.ToString();
-        if (string.IsNullOrEmpty(namespaceName))
-        {
-            type = null!;
-            return false;
-        }
-
-        type = ResolveMetadataType(namespaceName)
-            ?? ResolveTypeFromContainingNamespace(namespaceName);
-
-        if (type is UnionCompanionSymbol companion &&
-            companion.TryGetAssociatedUnion(out var union))
-        {
-            type = (TypeSymbol)union;
-        }
-
+        type = ImportMemberLookup.ResolveTypeFromNamespaceName(this, namespaceSymbol);
         return type is not null;
-    }
-
-    private NamedTypeSymbol? ResolveMetadataType(string name)
-        => Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed
-            ? Compilation.SymbolLookup.GetTypeByMetadataNameMetadataOnly(name)
-            : Compilation.SymbolLookup.GetTypeByMetadataNameSourceFirst(name);
-
-    private TypeSymbol? ResolveTypeFromContainingNamespace(string name)
-    {
-        var lastDot = name.LastIndexOf('.');
-        if (lastDot <= 0 || lastDot == name.Length - 1)
-            return null;
-
-        var namespaceName = name[..lastDot];
-        var typeName = name[(lastDot + 1)..];
-        var ns = Compilation.SymbolLookup.GetNamespace(namespaceName);
-        return (!Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed ? Compilation.SymbolLookup.LookupTypeSourceFirst(ns, typeName) : null)
-            ?? ns?.GetMembers(typeName).OfType<TypeSymbol>().FirstOrDefault();
     }
 
     protected override ExtensionSearch? GetExtensionSource(bool cachedOnly)

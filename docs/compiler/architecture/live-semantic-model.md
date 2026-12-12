@@ -444,6 +444,16 @@ source types and already declared source members remain available. Referenced
 types found through namespaces still pass through compilation metadata
 resolution. The metadata reader and writer formats are unchanged.
 
+ImportMemberLookup searches values and types together. A local type hides
+other imported types, while static factories from type imports remain visible.
+When no such value matches, lookup yields the local declaration before reading
+the rest of its type family. Open type scopes contribute nested types, union
+cases, constants and static members except constructors. A namespace can also
+resolve to a type of the same name. The binder supplies namespace members
+according to the compilation options and provides static extension searches.
+During declaration suppression the initial metadata lookup uses references
+only. A companion resolves to its associated union when available.
+
 ExtensionBinder dispatches live searches and cache probes through
 GetExtensionSource. Binders that introduce no extension scope forward both
 requests to their parent. ImportBinder and NamespaceBinder each own a lazy

@@ -1,0 +1,207 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface ImportMemberServices : BinderLookupServices {
+    func GetImportedNamespaceMembers(scope: NamespaceSymbol, name: string) -> ImmutableArray<Symbol>
+
+    func LookupExtensionStaticMethods(name: string?, receiverType: TypeSymbol, includePartialMatches: bool) -> IEnumerable<MethodSymbol>
+
+    func LookupExtensionStaticProperties(name: string?, receiverType: TypeSymbol, includePartialMatches: bool) -> IEnumerable<PropertySymbol>
+}
+
+internal static class ImportMemberLookup {
+    internal static func LookupSymbols(services: ImportMemberServices,
+        scopes: IReadOnlyList<NamespaceOrTypeSymbol>, types: IReadOnlyList<TypeSymbol>,
+        aliases: IReadOnlyDictionary<string, IReadOnlyList<AliasSymbol>>, name: string) -> IEnumerable<Symbol> {
+        if aliases.TryGetValue(name, out let symbols) {
+            return symbols
+        }
+
+        let imports = ImportScopeLookup(services, scopes, types, aliases)
+        // Local types hide imported types, but not imported static factories.
+        // Leave unrelated namespaces unopened and defer the rest of the local family.
+        if services.CurrentNamespace is NamespaceSymbol current && imports.LookupTypeInScope(current, name) is TypeSymbol declared {
+            var values: List<Symbol>? = null
+            for i in 0..scopes.Count {
+                let item: TypeSymbol = scopes[i] else {
+                    continue
+                }
+
+                let collected = values ?? List<Symbol>()
+                values = collected
+                for member in Members(services, item, name) {
+                    if member is not NamespaceOrTypeSymbol {
+                        collected.Add(member)
+                    }
+                }
+                collected.AddRange(services.LookupExtensionStaticMethods(name, item, false))
+                collected.AddRange(services.LookupExtensionStaticProperties(name, item, false))
+            }
+
+            return if values is List<Symbol> found && found.Count > 0 {
+                found.Distinct(SymbolEqualityComparer.Default)
+            } else {
+                LocalTypes(services, current, declared, name).Distinct(SymbolEqualityComparer.Default)
+            }
+        }
+
+        if scopes.Count == 0 && types.Count == 0 {
+            return services.ParentLookup?.LookupSymbols(name) ?? Enumerable.Empty<Symbol>()
+        }
+
+        let results = List<Symbol>()
+        let seen = HashSet<Symbol>()
+        for i in 0..scopes.Count {
+            let scope = scopes[i]
+            for member in Members(services, scope, name) {
+                if seen.Add(member) {
+                    results.Add(member)
+                }
+            }
+
+            if imports.LookupTypeInScope(scope, name) is TypeSymbol found && seen.Add(found) {
+                results.Add(found)
+            }
+
+            var receiver = scope as TypeSymbol
+            if receiver is null && scope is NamespaceSymbol ns {
+                receiver = ResolveTypeFromNamespaceName(services, ns)
+                if let resolved: TypeSymbol = receiver {
+                    for member in Members(services, resolved, name) {
+                        if seen.Add(member) {
+                            results.Add(member)
+                        }
+                    }
+                }
+            }
+
+            let actual: TypeSymbol = receiver else {
+                continue
+            }
+            for method in services.LookupExtensionStaticMethods(name, actual, false) {
+                if seen.Add(method) {
+                    results.Add(method)
+                }
+            }
+            for property in services.LookupExtensionStaticProperties(name, actual, false) {
+                if seen.Add(property) {
+                    results.Add(property)
+                }
+            }
+        }
+
+        for i in 0..types.Count {
+            let item = types[i]
+            if ImportScopeLookup.IsImportedTypeName(item, name) && seen.Add(item) {
+                results.Add(item)
+            }
+        }
+
+        if results.Count > 0 {
+            return results
+        }
+        return services.ParentLookup?.LookupSymbols(name) ?? Enumerable.Empty<Symbol>()
+    }
+
+    private static func LocalTypes(services: ImportMemberServices, scope: NamespaceSymbol, declared: TypeSymbol, name: string) -> IEnumerable<Symbol> {
+        yield declared
+        for member in Members(services, scope, name) {
+            if member is TypeSymbol {
+                yield member
+            }
+        }
+    }
+
+    private static func Members(services: ImportMemberServices, scope: NamespaceOrTypeSymbol, name: string) -> IEnumerable<Symbol> {
+        let typeScope = scope is TypeSymbol
+        for member in scope.GetMembers(name) {
+            if typeScope && !IsImportableTypeScopeMember(member) {
+                continue
+            }
+            if let selected: Symbol = CanonicalMember(services, scope, member) {
+                yield selected
+            }
+        }
+
+        if scope is NamedTypeSymbol named && named.TryGetUnion() is UnionSymbol unionSymbol {
+            for caseType in unionSymbol.DeclaredCaseTypes {
+                if caseType.Name == name {
+                    yield caseType
+                }
+            }
+        }
+
+        if let ns: NamespaceSymbol = scope {
+            for member in services.GetImportedNamespaceMembers(ns, name) {
+                if let selected: Symbol = CanonicalMember(services, ns, member) {
+                    yield selected
+                }
+            }
+        }
+    }
+
+    private static func CanonicalMember(services: ImportMemberServices, scope: NamespaceOrTypeSymbol, member: Symbol) -> Symbol? {
+        if scope is NamespaceSymbol && member is NamedTypeSymbol named &&
+            !SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, services.Assembly) {
+            return services.Compilation.GetTypeByMetadataName(named.ToFullyQualifiedMetadataName())
+        }
+        return member
+    }
+
+    internal static func IsImportableTypeScopeMember(member: Symbol) -> bool => match member {
+        NamespaceOrTypeSymbol => true
+        FieldSymbol fieldSymbol => fieldSymbol.IsStatic || fieldSymbol.IsConst
+        PropertySymbol property => property.IsStatic
+        EventSymbol eventSymbol => eventSymbol.IsStatic
+        MethodSymbol method => method.IsStatic && !method.IsConstructor
+        _ => false
+    }
+
+    internal static func ResolveTypeFromNamespaceName(services: BinderLookupServices, scope: NamespaceSymbol) -> TypeSymbol? {
+        let name: string = scope.ToString() else {
+            return null
+        }
+        if name.Length == 0 {
+            return null
+        }
+
+        let lookup = services.SymbolLookup
+        let suppressed = services.Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed
+        let named = if suppressed {
+            lookup.GetTypeByMetadataNameMetadataOnly(name)
+        } else {
+            lookup.GetTypeByMetadataNameSourceFirst(name)
+        }
+        let resolved: TypeSymbol? = named ?? ResolveContainingType(lookup, name, suppressed)
+        if resolved is UnionCompanionSymbol companion && companion.TryGetAssociatedUnion(out let associated) {
+            return associated
+        }
+        return resolved
+    }
+
+    private static func ResolveContainingType(lookup: CompilationSymbolLookup, name: string, suppressed: bool) -> TypeSymbol? {
+        let lastDot = name.LastIndexOf('.')
+        if lastDot <= 0 || lastDot == name.Length - 1 {
+            return null
+        }
+
+        let ns = lookup.GetNamespace(name[..lastDot])
+        let typeName = name[(lastDot + 1)..]
+        if !suppressed && lookup.LookupTypeSourceFirst(ns, typeName) is TypeSymbol found {
+            return found
+        }
+        if let current: NamespaceSymbol = ns {
+            for member in current.GetMembers(typeName) {
+                if let item: TypeSymbol = member {
+                    return item
+                }
+            }
+        }
+        return null
+    }
+}

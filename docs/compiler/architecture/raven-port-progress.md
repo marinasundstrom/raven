@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Imported values and static members (2026-12-12)
+
+ImportMemberLookup preserves alias precedence, visible static factories beside local types, exact union case names, namespace members and same-named type imports. The host supplies configured namespace members and static extension lookup. The namespace-to-type helper now exposes a nullable result and the C# adapter annotates success. Both implementations defer sibling enumeration and avoid filtered enumerables on the type-scope path. Unqualified union case discovery in BlockBinder remains separate.
+
+On .NET 11, 5,131 C# parity cases and 198 isolated Raven cases passed, including nine new shared cases. ILVerify accepted the isolated assembly. All 280 focused tests, 67 import and namespace cases, 146 extension cases and 141 adjacent tests passed. The full integration build at `573ce6dd2` predates the slice. Native neoCLR execution remains unverified.
+
 ## Namespace and import type lookup (2026-12-12)
 
 NamespaceScopeLookup searches dotted declarations through the parent namespace boundary, preserving the nearest type family. ImportScopeLookup resolves aliases, local declarations, explicit type imports and open scopes in order. Both implementations retain the compilation’s indexed source lookup and metadata resolution. General binder lookup reads the current namespace once. Indexed list traversal avoids capturing a predicate on each direct type search. Imported value and static member discovery remain in ImportBinder for the next slice.
