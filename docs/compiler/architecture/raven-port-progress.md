@@ -16,6 +16,15 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Analyzer execution options (2026-12-12)
+
+The Raven class stays open for existing subclasses. An explicit constructor
+preserves the named optional arguments and getter-only properties. The three
+shared C# tests pass against both implementations on .NET 11. ILVerify accepts
+the isolated Raven assembly. C# parity passes 4,686 cases and 39 adjacent
+diagnostic and workspace cases pass. These host settings do not change either
+target's metadata format. This slice follows the e8469fe4e integration snapshot.
+
 ## Array store index preservation (2026-12-12)
 
 Three .NET mutation regressions and the Raven parser attribute merge failed

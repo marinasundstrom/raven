@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Port CompilationWithAnalyzersOptions with shared constructor, immutable copy and .NET metadata contracts.
+
 - 2026-12-12: Preserve increment and decrement results used as array indices in .NET statement assignments. This fixes invalid IL in the ported parser when merging lambda parameter attributes.
 
 - 2026-12-12: Keep a grouped name before a line break or closing brace from consuming the following statement as a cast operand.

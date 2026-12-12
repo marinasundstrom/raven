@@ -12,6 +12,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/FrameworkMonikerContractTests.cs" Link="FrameworkMonikerContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/ReferencePackPathContractTests.cs" Link="ReferencePackPathContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/PreludeContractTests.cs" Link="PreludeContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/AnalyzerExecutionOptionsTests.cs" Link="AnalyzerExecutionOptionsTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Scripting/ScriptReferenceContractTests.cs" Link="Semantics/Scripting/ScriptReferenceContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/CodeGen/Scripting/SubmissionRuntimeContractTests.cs" Link="CodeGen/Scripting/SubmissionRuntimeContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Utilities/Framework/TargetFrameworkResolverTests.cs" Link="Utilities/Framework/TargetFrameworkResolverTests.cs" />

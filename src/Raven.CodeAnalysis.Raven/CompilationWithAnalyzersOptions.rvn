@@ -1,0 +1,27 @@
+namespace Raven.CodeAnalysis
+
+public open class CompilationWithAnalyzersOptions {
+    init(
+        reportSuppressedDiagnostics: bool = false,
+        logAnalyzerExecutionTime: bool = false,
+        concurrentAnalysis: bool = true) {
+        ReportSuppressedDiagnostics = reportSuppressedDiagnostics
+        LogAnalyzerExecutionTime = logAnalyzerExecutionTime
+        ConcurrentAnalysis = concurrentAnalysis
+    }
+
+    val ReportSuppressedDiagnostics: bool { get; }
+
+    val LogAnalyzerExecutionTime: bool { get; }
+
+    val ConcurrentAnalysis: bool { get; }
+
+    func WithReportSuppressedDiagnostics(value: bool) -> CompilationWithAnalyzersOptions
+        => CompilationWithAnalyzersOptions(value, LogAnalyzerExecutionTime, ConcurrentAnalysis)
+
+    func WithLogAnalyzerExecutionTime(value: bool) -> CompilationWithAnalyzersOptions
+        => CompilationWithAnalyzersOptions(ReportSuppressedDiagnostics, value, ConcurrentAnalysis)
+
+    func WithConcurrentAnalysis(value: bool) -> CompilationWithAnalyzersOptions
+        => CompilationWithAnalyzersOptions(ReportSuppressedDiagnostics, LogAnalyzerExecutionTime, value)
+}
