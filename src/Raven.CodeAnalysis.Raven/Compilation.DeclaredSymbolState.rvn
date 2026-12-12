@@ -1,0 +1,227 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Threading.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public open partial class Compilation {
+    private readonly record struct DeclaredSyntaxKey(SyntaxTree: SyntaxTree?, Span: TextSpan, Kind: SyntaxKind)
+
+    private readonly record struct DeclaredTypeLookupKey(Name: string, Arity: int)
+
+    private readonly field _declaredTypeSymbols: ConcurrentDictionary<DeclaredSyntaxKey, SourceNamedTypeSymbol> = ConcurrentDictionary<DeclaredSyntaxKey, SourceNamedTypeSymbol>()
+
+    private readonly field _declaredTypeSymbolsByName: ConcurrentDictionary<DeclaredTypeLookupKey, ConcurrentDictionary<DeclaredSyntaxKey, SourceNamedTypeSymbol>> =
+        ConcurrentDictionary<DeclaredTypeLookupKey, ConcurrentDictionary<DeclaredSyntaxKey, SourceNamedTypeSymbol>>()
+
+    private field _declaredTypeDeclarationsByName: Dictionary<DeclaredTypeLookupKey, SyntaxNode>?
+
+    private readonly field _declaredTypeDeclarationsGate: object = object()
+
+    private readonly field _classSymbols: ConcurrentDictionary<DeclaredSyntaxKey, SourceNamedTypeSymbol> = ConcurrentDictionary<DeclaredSyntaxKey, SourceNamedTypeSymbol>()
+
+    private readonly field _unionSymbols: ConcurrentDictionary<DeclaredSyntaxKey, SourceUnionSymbol> = ConcurrentDictionary<DeclaredSyntaxKey, SourceUnionSymbol>()
+
+    private readonly field _unionCaseSymbols: ConcurrentDictionary<DeclaredSyntaxKey, SourceUnionCaseTypeSymbol> = ConcurrentDictionary<DeclaredSyntaxKey, SourceUnionCaseTypeSymbol>()
+
+    private readonly field _methodSymbols: ConcurrentDictionary<DeclaredSyntaxKey, MethodSymbol> = ConcurrentDictionary<DeclaredSyntaxKey, MethodSymbol>()
+
+    private readonly field _macroSymbols: ConcurrentDictionary<DeclaredSyntaxKey, MacroDeclarationSymbol> = ConcurrentDictionary<DeclaredSyntaxKey, MacroDeclarationSymbol>()
+
+    private readonly field _propertySymbols: ConcurrentDictionary<DeclaredSyntaxKey, PropertySymbol> = ConcurrentDictionary<DeclaredSyntaxKey, PropertySymbol>()
+
+    private readonly field _eventSymbols: ConcurrentDictionary<DeclaredSyntaxKey, EventSymbol> = ConcurrentDictionary<DeclaredSyntaxKey, EventSymbol>()
+
+    internal func RegisterDeclaredTypeSymbol(node: SyntaxNode, symbol: SourceNamedTypeSymbol) {
+        let syntaxKey = CreateDeclaredSyntaxKey(node)
+        _declaredTypeSymbols[syntaxKey] = symbol
+
+        var arity = GetDeclaredTypeArity(node)
+        if arity < 0 {
+            arity = if symbol.TypeParameters.IsDefault then symbol.Arity else symbol.TypeParameters.Length
+        }
+
+        let lookupKey = DeclaredTypeLookupKey(symbol.Name, arity)
+        let candidates = _declaredTypeSymbolsByName.GetOrAdd(lookupKey,
+            static func(key) => ConcurrentDictionary<DeclaredSyntaxKey, SourceNamedTypeSymbol>())
+        candidates[syntaxKey] = symbol
+    }
+
+    internal func TryGetDeclaredTypeSymbol(node: SyntaxNode, [NotNullWhen(true)] out symbol: SourceNamedTypeSymbol?) -> bool =>
+        _declaredTypeSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol)
+
+    internal func TryGetDeclaredTypeDeclaration(name: string, arity: int, [NotNullWhen(true)] out declaration: SyntaxNode?) -> bool {
+        declaration = null
+        if string.IsNullOrEmpty(name) {
+            return false
+        }
+
+        return GetDeclaredTypeDeclarations().TryGetValue(DeclaredTypeLookupKey(name, arity), out declaration)
+    }
+
+    internal func TryGetDeclaredTypeSymbol(name: string, arity: int, [NotNullWhen(true)] out symbol: SourceNamedTypeSymbol?) -> bool {
+        symbol = null
+        if string.IsNullOrEmpty(name) ||
+            !_declaredTypeSymbolsByName.TryGetValue(DeclaredTypeLookupKey(name, arity), out let candidates) {
+            return false
+        }
+
+        var found: SourceNamedTypeSymbol? = null
+        for candidate in candidates.Values {
+            if !MatchesArity(candidate, arity) {
+                continue
+            }
+
+            if found is null {
+                found = candidate
+                continue
+            }
+
+            if !SymbolEqualityComparer.Default.Equals(found, candidate) {
+                return false
+            }
+        }
+
+        symbol = found
+        return found is not null
+    }
+
+    internal func RegisterClassSymbol(node: TypeDeclarationSyntax, symbol: SourceNamedTypeSymbol) {
+        _classSymbols[CreateDeclaredSyntaxKey(node)] = symbol
+    }
+
+    internal func GetClassSymbol(node: TypeDeclarationSyntax) -> SourceNamedTypeSymbol =>
+        _classSymbols[CreateDeclaredSyntaxKey(node)]
+
+    internal func TryGetClassSymbol(node: TypeDeclarationSyntax, [NotNullWhen(true)] out symbol: SourceNamedTypeSymbol?) -> bool =>
+        _classSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol)
+
+    internal func RegisterUnionSymbol(node: UnionDeclarationSyntax, symbol: SourceUnionSymbol) {
+        _unionSymbols[CreateDeclaredSyntaxKey(node)] = symbol
+    }
+
+    internal func GetUnionSymbol(node: UnionDeclarationSyntax) -> SourceUnionSymbol =>
+        _unionSymbols[CreateDeclaredSyntaxKey(node)]
+
+    internal func TryGetUnionSymbol(node: UnionDeclarationSyntax, [NotNullWhen(true)] out symbol: SourceUnionSymbol?) -> bool =>
+        _unionSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol)
+
+    internal func RegisterUnionCaseSymbol(node: CaseDeclarationSyntax, symbol: SourceUnionCaseTypeSymbol) {
+        _unionCaseSymbols[CreateDeclaredSyntaxKey(node)] = symbol
+    }
+
+    internal func GetUnionCaseSymbol(node: CaseDeclarationSyntax) -> SourceUnionCaseTypeSymbol =>
+        _unionCaseSymbols[CreateDeclaredSyntaxKey(node)]
+
+    internal func TryGetUnionCaseSymbol(node: CaseDeclarationSyntax, [NotNullWhen(true)] out symbol: SourceUnionCaseTypeSymbol?) -> bool =>
+        _unionCaseSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol)
+
+    internal func RegisterMethodSymbol(node: MethodDeclarationSyntax, symbol: MethodSymbol) {
+        _methodSymbols[CreateDeclaredSyntaxKey(node)] = symbol
+    }
+
+    internal func TryGetMethodSymbol(node: MethodDeclarationSyntax, [NotNullWhen(true)] out symbol: MethodSymbol?) -> bool =>
+        _methodSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol)
+
+    internal func RegisterMethodSymbol(node: ConstructorDeclarationSyntax, symbol: MethodSymbol) {
+        _methodSymbols[CreateDeclaredSyntaxKey(node)] = symbol
+    }
+
+    internal func TryGetMethodSymbol(node: ConstructorDeclarationSyntax, [NotNullWhen(true)] out symbol: MethodSymbol?) -> bool =>
+        _methodSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol)
+
+    internal func RegisterMethodSymbol(node: ParameterlessConstructorDeclarationSyntax, symbol: MethodSymbol) {
+        _methodSymbols[CreateDeclaredSyntaxKey(node)] = symbol
+    }
+
+    internal func TryGetMethodSymbol(node: ParameterlessConstructorDeclarationSyntax, [NotNullWhen(true)] out symbol: MethodSymbol?) -> bool =>
+        _methodSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol)
+
+    internal func RegisterMethodSymbol(node: FunctionStatementSyntax, symbol: MethodSymbol) {
+        _methodSymbols[CreateDeclaredSyntaxKey(node)] = symbol
+    }
+
+    internal func TryGetMethodSymbol(node: FunctionStatementSyntax, [NotNullWhen(true)] out symbol: MethodSymbol?) -> bool =>
+        _methodSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol)
+
+    internal func RegisterMacroDeclarationSymbol(node: MacroDeclarationSyntax, symbol: MacroDeclarationSymbol) {
+        _macroSymbols[CreateDeclaredSyntaxKey(node)] = symbol
+    }
+
+    internal func TryGetMacroSymbol(node: MacroDeclarationSyntax, [NotNullWhen(true)] out symbol: MacroDeclarationSymbol?) -> bool =>
+        _macroSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol)
+
+    internal func RegisterPropertySymbol(node: PropertyDeclarationSyntax, symbol: PropertySymbol) {
+        _propertySymbols[CreateDeclaredSyntaxKey(node)] = symbol
+    }
+
+    internal func TryGetPropertySymbol(node: PropertyDeclarationSyntax, [NotNullWhen(true)] out symbol: PropertySymbol?) -> bool =>
+        _propertySymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol)
+
+    internal func RegisterEventSymbol(node: EventDeclarationSyntax, symbol: EventSymbol) {
+        _eventSymbols[CreateDeclaredSyntaxKey(node)] = symbol
+    }
+
+    internal func TryGetEventSymbol(node: EventDeclarationSyntax, [NotNullWhen(true)] out symbol: EventSymbol?) -> bool =>
+        _eventSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol)
+
+    private static func CreateDeclaredSyntaxKey(node: SyntaxNode) -> DeclaredSyntaxKey =>
+        DeclaredSyntaxKey(node.SyntaxTree, node.Span, node.Kind)
+
+    private func GetDeclaredTypeDeclarations() -> Dictionary<DeclaredTypeLookupKey, SyntaxNode> {
+        if let published: Dictionary<DeclaredTypeLookupKey, SyntaxNode> = Volatile.Read(ref _declaredTypeDeclarationsByName) {
+            return published
+        }
+
+        lock _declaredTypeDeclarationsGate {
+            if let initialized: Dictionary<DeclaredTypeLookupKey, SyntaxNode> = _declaredTypeDeclarationsByName {
+                return initialized
+            }
+
+            let declarations = Dictionary<DeclaredTypeLookupKey, SyntaxNode>()
+            for tree in SyntaxTrees {
+                for declaration in tree.GetRoot().DescendantNodes() {
+                    if TryGetDeclaredTypeNameAndArity(declaration, out let name, out let arity) {
+                        declarations.TryAdd(DeclaredTypeLookupKey(name, arity), declaration)
+                    }
+                }
+            }
+
+            // Publish only the complete index for this compilation snapshot.
+            Volatile.Write(ref _declaredTypeDeclarationsByName, declarations)
+            return declarations
+        }
+    }
+
+    private static func GetDeclaredTypeArity(node: SyntaxNode) -> int =>
+        match node {
+            ClassDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0
+            RecordDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0
+            StructDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0
+            InterfaceDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0
+            ExtensionDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0
+            UnionDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0
+            DelegateDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0
+            EnumDeclarationSyntax => 0
+            _ => -1
+        }
+
+    private static func TryGetDeclaredTypeNameAndArity(node: SyntaxNode, out name: string, out arity: int) -> bool {
+        name = match node {
+            BaseTypeDeclarationSyntax declaration => declaration.Identifier.ValueText
+            DelegateDeclarationSyntax declaration => declaration.Identifier.ValueText
+            ExtensionDeclarationSyntax declaration => declaration.Identifier.ValueText
+            _ => string.Empty
+        }
+        arity = if string.IsNullOrEmpty(name) then -1 else Math.Max(0, GetDeclaredTypeArity(node))
+        return arity >= 0
+    }
+
+    private static func MatchesArity(symbol: SourceNamedTypeSymbol, arity: int) -> bool =>
+        symbol.Arity == arity || (!symbol.TypeParameters.IsDefault && symbol.TypeParameters.Length == arity)
+}

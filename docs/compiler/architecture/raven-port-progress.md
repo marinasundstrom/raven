@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Declared symbol registration and lookup (2026-12-12)
+
+The Raven compilation now registers types, union cases, methods, constructors, functions, macros, properties and events by syntax tree, span and kind. Simple-name lookup distinguishes arity and rejects ambiguous registered types. The syntax-only index preserves tree order and publishes only a completed snapshot. The shared nullable out contracts use `NotNullWhen(true)`.
+
+Seven declaration lookup tests run against both implementations, including concurrent cold queries, equal spans across distinct trees, overloaded members, snapshot isolation and generic registration before parameter initialization. On .NET 11 all 4,908 C# parity tests, 35 focused tests and 210 isolated Raven tests passed. ILVerify accepted the isolated assembly. The ongoing full library build at `94c018234` predates this slice. Native neoCLR execution was not tested.
+
 ## Synthesized method body dispatch (2026-12-12)
 
 Both source trees now use a nullable body result for methods that have no synthesized implementation. MethodBodyFactoryServices combines the narrow body-builder services and the target-defined clone method name. The C# Compilation adapter supplies the runtime contract and lowering services. Wiring the full Raven compiler host remains separate work.

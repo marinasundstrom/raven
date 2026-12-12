@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Ported compilation-scoped symbol registration and declaration lookup. Both implementations now annotate missing lookup results as nullable and use one syntax arity calculation.
+
 - 2026-12-12: Ported method body selection for records, auto-properties, deconstruction and unions. The dispatcher takes its clone name from the target contract.
 
 - 2026-12-12: Ported union and case `ToString()` synthesis to Raven, shared case formatting across both paths and removed unused reflection-based display generation.

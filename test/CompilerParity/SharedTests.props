@@ -288,6 +288,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/DeclarationTableTests.cs" Link="DeclarationTableTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/FileScopeContractTests.cs" Link="FileScopeContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/SourceDeclarationIndexTests.cs" Link="SourceDeclarationIndexTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/DeclaredTypeLookupTests.cs" Link="DeclaredTypeLookupTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Functions/Parameters/ParameterSyntaxUtilitiesTests.cs" Link="ParameterSyntaxUtilitiesTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IncrementalPlanContractTests.cs" Link="IncrementalPlanContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/DescriptorTransferTests.cs" Link="DescriptorTransferTests.cs" />

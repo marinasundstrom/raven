@@ -1,5 +1,5 @@
 using System.Collections.Concurrent;
-using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
@@ -25,28 +25,32 @@ public partial class Compilation
         var syntaxKey = CreateDeclaredSyntaxKey(node);
         _declaredTypeSymbols[syntaxKey] = symbol;
 
-        var lookupKey = CreateDeclaredTypeLookupKey(node, symbol);
+        var arity = GetDeclaredTypeArity(node);
+        if (arity < 0)
+            arity = symbol.TypeParameters.IsDefault ? symbol.Arity : symbol.TypeParameters.Length;
+
+        var lookupKey = new DeclaredTypeLookupKey(symbol.Name, arity);
         _declaredTypeSymbolsByName
             .GetOrAdd(lookupKey, static _ => new ConcurrentDictionary<DeclaredSyntaxKey, SourceNamedTypeSymbol>())
             [syntaxKey] = symbol;
     }
 
-    internal bool TryGetDeclaredTypeSymbol(SyntaxNode node, out SourceNamedTypeSymbol symbol)
-        => _declaredTypeSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol!);
+    internal bool TryGetDeclaredTypeSymbol(SyntaxNode node, [NotNullWhen(true)] out SourceNamedTypeSymbol? symbol)
+        => _declaredTypeSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol);
 
-    internal bool TryGetDeclaredTypeDeclaration(string name, int arity, out SyntaxNode declaration)
+    internal bool TryGetDeclaredTypeDeclaration(string name, int arity, [NotNullWhen(true)] out SyntaxNode? declaration)
     {
-        declaration = null!;
+        declaration = null;
 
         if (string.IsNullOrEmpty(name))
             return false;
 
-        return GetDeclaredTypeDeclarations().TryGetValue(new DeclaredTypeLookupKey(name, arity), out declaration!);
+        return GetDeclaredTypeDeclarations().TryGetValue(new DeclaredTypeLookupKey(name, arity), out declaration);
     }
 
-    internal bool TryGetDeclaredTypeSymbol(string name, int arity, out SourceNamedTypeSymbol symbol)
+    internal bool TryGetDeclaredTypeSymbol(string name, int arity, [NotNullWhen(true)] out SourceNamedTypeSymbol? symbol)
     {
-        symbol = null!;
+        symbol = null;
 
         if (string.IsNullOrEmpty(name) ||
             !_declaredTypeSymbolsByName.TryGetValue(new DeclaredTypeLookupKey(name, arity), out var candidates))
@@ -83,8 +87,8 @@ public partial class Compilation
     internal SourceNamedTypeSymbol GetClassSymbol(TypeDeclarationSyntax node)
         => _classSymbols[CreateDeclaredSyntaxKey(node)];
 
-    internal bool TryGetClassSymbol(TypeDeclarationSyntax node, out SourceNamedTypeSymbol symbol)
-        => _classSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol!);
+    internal bool TryGetClassSymbol(TypeDeclarationSyntax node, [NotNullWhen(true)] out SourceNamedTypeSymbol? symbol)
+        => _classSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol);
 
     internal void RegisterUnionSymbol(UnionDeclarationSyntax node, SourceUnionSymbol symbol)
         => _unionSymbols[CreateDeclaredSyntaxKey(node)] = symbol;
@@ -92,8 +96,8 @@ public partial class Compilation
     internal SourceUnionSymbol GetUnionSymbol(UnionDeclarationSyntax node)
         => _unionSymbols[CreateDeclaredSyntaxKey(node)];
 
-    internal bool TryGetUnionSymbol(UnionDeclarationSyntax node, out SourceUnionSymbol symbol)
-        => _unionSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol!);
+    internal bool TryGetUnionSymbol(UnionDeclarationSyntax node, [NotNullWhen(true)] out SourceUnionSymbol? symbol)
+        => _unionSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol);
 
     internal void RegisterUnionCaseSymbol(CaseDeclarationSyntax node, SourceUnionCaseTypeSymbol symbol)
         => _unionCaseSymbols[CreateDeclaredSyntaxKey(node)] = symbol;
@@ -101,50 +105,50 @@ public partial class Compilation
     internal SourceUnionCaseTypeSymbol GetUnionCaseSymbol(CaseDeclarationSyntax node)
         => _unionCaseSymbols[CreateDeclaredSyntaxKey(node)];
 
-    internal bool TryGetUnionCaseSymbol(CaseDeclarationSyntax node, out SourceUnionCaseTypeSymbol symbol)
-        => _unionCaseSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol!);
+    internal bool TryGetUnionCaseSymbol(CaseDeclarationSyntax node, [NotNullWhen(true)] out SourceUnionCaseTypeSymbol? symbol)
+        => _unionCaseSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol);
 
     internal void RegisterMethodSymbol(MethodDeclarationSyntax node, MethodSymbol symbol)
         => _methodSymbols[CreateDeclaredSyntaxKey(node)] = symbol;
 
-    internal bool TryGetMethodSymbol(MethodDeclarationSyntax node, out MethodSymbol symbol)
-        => _methodSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol!);
+    internal bool TryGetMethodSymbol(MethodDeclarationSyntax node, [NotNullWhen(true)] out MethodSymbol? symbol)
+        => _methodSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol);
 
     internal void RegisterMethodSymbol(ConstructorDeclarationSyntax node, MethodSymbol symbol)
         => _methodSymbols[CreateDeclaredSyntaxKey(node)] = symbol;
 
-    internal bool TryGetMethodSymbol(ConstructorDeclarationSyntax node, out MethodSymbol symbol)
-        => _methodSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol!);
+    internal bool TryGetMethodSymbol(ConstructorDeclarationSyntax node, [NotNullWhen(true)] out MethodSymbol? symbol)
+        => _methodSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol);
 
     internal void RegisterMethodSymbol(ParameterlessConstructorDeclarationSyntax node, MethodSymbol symbol)
         => _methodSymbols[CreateDeclaredSyntaxKey(node)] = symbol;
 
-    internal bool TryGetMethodSymbol(ParameterlessConstructorDeclarationSyntax node, out MethodSymbol symbol)
-        => _methodSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol!);
+    internal bool TryGetMethodSymbol(ParameterlessConstructorDeclarationSyntax node, [NotNullWhen(true)] out MethodSymbol? symbol)
+        => _methodSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol);
 
     internal void RegisterMethodSymbol(FunctionStatementSyntax node, MethodSymbol symbol)
         => _methodSymbols[CreateDeclaredSyntaxKey(node)] = symbol;
 
-    internal bool TryGetMethodSymbol(FunctionStatementSyntax node, out MethodSymbol symbol)
-        => _methodSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol!);
+    internal bool TryGetMethodSymbol(FunctionStatementSyntax node, [NotNullWhen(true)] out MethodSymbol? symbol)
+        => _methodSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol);
 
     internal void RegisterMacroDeclarationSymbol(MacroDeclarationSyntax node, MacroDeclarationSymbol symbol)
         => _macroSymbols[CreateDeclaredSyntaxKey(node)] = symbol;
 
-    internal bool TryGetMacroSymbol(MacroDeclarationSyntax node, out MacroDeclarationSymbol symbol)
-        => _macroSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol!);
+    internal bool TryGetMacroSymbol(MacroDeclarationSyntax node, [NotNullWhen(true)] out MacroDeclarationSymbol? symbol)
+        => _macroSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol);
 
     internal void RegisterPropertySymbol(PropertyDeclarationSyntax node, PropertySymbol symbol)
         => _propertySymbols[CreateDeclaredSyntaxKey(node)] = symbol;
 
-    internal bool TryGetPropertySymbol(PropertyDeclarationSyntax node, out PropertySymbol symbol)
-        => _propertySymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol!);
+    internal bool TryGetPropertySymbol(PropertyDeclarationSyntax node, [NotNullWhen(true)] out PropertySymbol? symbol)
+        => _propertySymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol);
 
     internal void RegisterEventSymbol(EventDeclarationSyntax node, EventSymbol symbol)
         => _eventSymbols[CreateDeclaredSyntaxKey(node)] = symbol;
 
-    internal bool TryGetEventSymbol(EventDeclarationSyntax node, out EventSymbol symbol)
-        => _eventSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol!);
+    internal bool TryGetEventSymbol(EventDeclarationSyntax node, [NotNullWhen(true)] out EventSymbol? symbol)
+        => _eventSymbols.TryGetValue(CreateDeclaredSyntaxKey(node), out symbol);
 
     private static DeclaredSyntaxKey CreateDeclaredSyntaxKey(SyntaxNode node)
         => new(node.SyntaxTree, node.Span, node.Kind);
@@ -176,17 +180,8 @@ public partial class Compilation
         }
     }
 
-    private static DeclaredTypeLookupKey CreateDeclaredTypeLookupKey(SyntaxNode node, SourceNamedTypeSymbol symbol)
-        => new(symbol.Name, GetDeclaredTypeArity(node, symbol));
-
-    private static int GetDeclaredTypeArity(SyntaxNode node, SourceNamedTypeSymbol symbol)
-        => TryGetDeclaredTypeArity(node, out var arity)
-            ? arity
-            : symbol.TypeParameters.IsDefault ? symbol.Arity : symbol.TypeParameters.Length;
-
-    private static bool TryGetDeclaredTypeArity(SyntaxNode node, out int arity)
-    {
-        arity = node switch
+    private static int GetDeclaredTypeArity(SyntaxNode node)
+        => node switch
         {
             ClassDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0,
             RecordDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0,
@@ -199,51 +194,24 @@ public partial class Compilation
             _ => -1
         };
 
-        return arity >= 0;
-    }
-
-    private static int GetDeclaredTypeArity(SyntaxNode node)
-        => node switch
-        {
-            ClassDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0,
-            RecordDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0,
-            StructDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0,
-            InterfaceDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0,
-            ExtensionDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0,
-            UnionDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0,
-            DelegateDeclarationSyntax declaration => declaration.TypeParameterList?.Parameters.Count ?? 0,
-            EnumDeclarationSyntax => 0,
-            _ => 0
-        };
-
     private static bool TryGetDeclaredTypeNameAndArity(SyntaxNode node, out string name, out int arity)
     {
-        switch (node)
+        name = node switch
         {
-            case BaseTypeDeclarationSyntax declaration:
-                name = declaration.Identifier.ValueText;
-                arity = GetDeclaredTypeArity(declaration);
-                return !string.IsNullOrEmpty(name);
-            case DelegateDeclarationSyntax declaration:
-                name = declaration.Identifier.ValueText;
-                arity = declaration.TypeParameterList?.Parameters.Count ?? 0;
-                return !string.IsNullOrEmpty(name);
-            case ExtensionDeclarationSyntax declaration:
-                name = declaration.Identifier.ValueText;
-                arity = declaration.TypeParameterList?.Parameters.Count ?? 0;
-                return !string.IsNullOrEmpty(name);
-            default:
-                name = string.Empty;
-                arity = 0;
-                return false;
-        }
+            BaseTypeDeclarationSyntax declaration => declaration.Identifier.ValueText,
+            DelegateDeclarationSyntax declaration => declaration.Identifier.ValueText,
+            ExtensionDeclarationSyntax declaration => declaration.Identifier.ValueText,
+            _ => string.Empty
+        };
+        arity = string.IsNullOrEmpty(name) ? -1 : Math.Max(0, GetDeclaredTypeArity(node));
+        return arity >= 0;
     }
 
     private static bool MatchesArity(SourceNamedTypeSymbol symbol, int arity)
         => symbol.Arity == arity ||
            (!symbol.TypeParameters.IsDefault && symbol.TypeParameters.Length == arity);
 
-    private readonly record struct DeclaredSyntaxKey(SyntaxTree SyntaxTree, Text.TextSpan Span, SyntaxKind Kind);
+    private readonly record struct DeclaredSyntaxKey(SyntaxTree? SyntaxTree, Text.TextSpan Span, SyntaxKind Kind);
 
     private readonly record struct DeclaredTypeLookupKey(string Name, int Arity);
 }
