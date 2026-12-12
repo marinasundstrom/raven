@@ -256,7 +256,7 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
 
     internal BinderFactory BinderFactory { get; private set; }
 
-    internal DeclarationTable DeclarationTable => _declarationTable ?? EnsureDeclarationTableCreated();
+    internal DeclarationTable DeclarationTable => Volatile.Read(ref _declarationTable) ?? EnsureDeclarationTableCreated();
 
     internal bool AreSourceDeclarationsDeclared => _sourceDeclarationsDeclared;
 
@@ -880,6 +880,12 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
 
     internal void AdoptIncrementalReuseFrom(Compilation previousCompilation)
     {
+        if (TryAdoptDeclarationReuseFrom(previousCompilation))
+            AdoptMetadataReuseFrom(previousCompilation);
+    }
+
+    internal bool TryAdoptDeclarationReuseFrom(Compilation previousCompilation)
+    {
         ArgumentNullException.ThrowIfNull(previousCompilation);
 
         if (ReferenceEquals(this, previousCompilation)
@@ -889,12 +895,19 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
             || Options.RuntimePropagationContract != previousCompilation.Options.RuntimePropagationContract
             || Options.RuntimeDisposalContract != previousCompilation.Options.RuntimeDisposalContract
             || Options.TargetCoreAssemblyName != previousCompilation.Options.TargetCoreAssemblyName)
-            return;
+            return false;
 
-        // Retain only reusable, compilation-independent state. Keeping the whole
-        // compilation here roots every earlier editor snapshot and its symbols.
-        _previousDeclarationTableForReuse = previousCompilation._declarationTable;
-        AdoptMetadataReuseFrom(previousCompilation);
+        // Never retain an earlier compilation or queue reuse after publication.
+        if (Volatile.Read(ref previousCompilation._declarationTable) is { } previous)
+        {
+            lock (_declarationTableGate)
+            {
+                if (_declarationTable is null)
+                    _previousDeclarationTableForReuse = previous;
+            }
+        }
+
+        return true;
     }
 
     private void AdoptMetadataReuseFrom(Compilation previousCompilation)
@@ -1018,14 +1031,15 @@ public partial class Compilation : BinaryOperatorServices, FunctionExpressionSer
 
     private DeclarationTable EnsureDeclarationTableCreated()
     {
-        if (_declarationTable is not null)
-            return _declarationTable;
-
         lock (_declarationTableGate)
         {
-            _declarationTable ??= new DeclarationTable(SyntaxTrees, _previousDeclarationTableForReuse);
+            if (_declarationTable is { } existing)
+                return existing;
+
+            var table = new DeclarationTable(SyntaxTrees, _previousDeclarationTableForReuse);
             _previousDeclarationTableForReuse = null;
-            return _declarationTable;
+            Volatile.Write(ref _declarationTable, table);
+            return table;
         }
     }
 

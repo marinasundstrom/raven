@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Port lazy declaration table publication and share completed per-tree declaration maps across compatible snapshots in both implementations.
+
 - 2026-12-12: Preserve earlier explicit macro references across chained Compilation.AddMacroReferences calls and port plugin discovery to Raven.
 
 - 2026-12-12: Port Compilation.AddSyntaxTreesWithLocalMacros and avoid repeated plugin checks, unnecessary declaration copies and helper searches in macro-free files in both compilers.

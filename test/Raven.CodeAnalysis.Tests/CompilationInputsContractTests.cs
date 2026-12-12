@@ -37,6 +37,19 @@ public sealed class CompilationInputsContractTests
         Assert.Equal(TargetPlatform.NeoCLR, compilation.WithAssemblyName("Renamed").Options.TargetPlatform);
     }
 
+    [Fact, Trait("Target", "NeoCLR")]
+    public void NeoClrTargetSwitchRejectsDotNetDeclarationReuse()
+    {
+        var tree = SyntaxTree.ParseText("class Item {}");
+        var node = tree.GetRoot().Members.Single();
+        var original = Compilation.Create("Original", [tree]);
+        var switched = Compilation.Create("Switched", [tree], original.Options.WithTargetPlatform(TargetPlatform.NeoCLR));
+        Assert.True(original.DeclarationTable.TryGetDeclKey(node, out var originalKey));
+        Assert.False(switched.TryAdoptDeclarationReuseFrom(original));
+        Assert.True(switched.DeclarationTable.TryGetDeclKey(node, out var targetKey));
+        Assert.NotSame(originalKey, targetKey);
+    }
+
     [Fact, Trait("Target", "Shared")]
     public void CopiesRetainInputsAndKeepMacroTreesSeparate()
     {

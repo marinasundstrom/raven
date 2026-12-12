@@ -11,38 +11,45 @@ namespace Raven.CodeAnalysis;
 /// </summary>
 internal sealed class DeclarationTable
 {
-    private readonly Dictionary<SyntaxNodeMapKey, DeclKey> _map = new();
+    // Each map is complete before publication and never mutated by a later snapshot.
+    private readonly Dictionary<SyntaxTree, Dictionary<SyntaxNodeMapKey, DeclKey>> _trees = new();
 
     public DeclarationTable(IEnumerable<SyntaxTree> syntaxTrees, DeclarationTable? previous = null)
     {
-        var treesToBuild = new HashSet<SyntaxTree>(syntaxTrees);
+        foreach (var tree in syntaxTrees)
+        {
+            if (_trees.ContainsKey(tree))
+                continue;
 
-        if (previous is not null)
-            previous.CopyEntriesForTrees(treesToBuild, _map);
+            if (previous is not null && previous._trees.TryGetValue(tree, out var reused))
+            {
+                _trees.Add(tree, reused);
+                continue;
+            }
 
-        foreach (var tree in treesToBuild)
-            Build(tree.GetRoot(), containing: null);
+            var declarations = new Dictionary<SyntaxNodeMapKey, DeclKey>();
+            Build(tree.GetRoot(), null, declarations);
+            _trees.Add(tree, declarations);
+        }
     }
 
-    private void Build(SyntaxNode node, DeclKey? containing)
+    private static void Build(SyntaxNode node, DeclKey? containing, Dictionary<SyntaxNodeMapKey, DeclKey> declarations)
     {
         var key = CreateDeclarationKey(node, containing);
         if (key is not null)
-            _map[GetKey(node)] = key;
+            declarations[new SyntaxNodeMapKey(node.Span, node.Kind)] = key;
 
         foreach (var child in node.ChildNodes())
-            Build(child, key ?? containing);
+            Build(child, key ?? containing, declarations);
     }
 
     public bool TryGetDeclKey(SyntaxNode node, [NotNullWhen(true)] out DeclKey? key)
     {
-        if (node.SyntaxTree is null)
-        {
-            key = null;
-            return false;
-        }
+        if (node.SyntaxTree is { } tree && _trees.TryGetValue(tree, out var declarations))
+            return declarations.TryGetValue(new SyntaxNodeMapKey(node.Span, node.Kind), out key);
 
-        return _map.TryGetValue(GetKey(node), out key);
+        key = null;
+        return false;
     }
 
     private static DeclKey? CreateDeclarationKey(SyntaxNode node, DeclKey? containing)
@@ -71,32 +78,5 @@ internal sealed class DeclarationTable
             new(kind, name.ValueText, arity, containing, ImmutableArray.Create(node.GetLocation()));
     }
 
-    private static SyntaxNodeMapKey GetKey(SyntaxNode node)
-        => new(
-            node.SyntaxTree ?? throw new InvalidOperationException("Detached syntax nodes cannot be declaration keys."),
-            node.Span,
-            node.Kind);
-
-    private void CopyEntriesForTrees(
-        HashSet<SyntaxTree> treesToReuse,
-        Dictionary<SyntaxNodeMapKey, DeclKey> destination)
-    {
-        if (treesToReuse.Count == 0)
-            return;
-
-        var reusedTrees = new HashSet<SyntaxTree>();
-
-        foreach (var (key, value) in _map)
-        {
-            if (!treesToReuse.Contains(key.SyntaxTree))
-                continue;
-
-            destination[key] = value;
-            reusedTrees.Add(key.SyntaxTree);
-        }
-
-        treesToReuse.ExceptWith(reusedTrees);
-    }
-
-    private readonly record struct SyntaxNodeMapKey(SyntaxTree SyntaxTree, TextSpan Span, SyntaxKind Kind);
+    private readonly record struct SyntaxNodeMapKey(TextSpan Span, SyntaxKind Kind);
 }

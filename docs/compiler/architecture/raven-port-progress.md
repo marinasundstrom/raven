@@ -16,6 +16,32 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Declaration table publication and incremental reuse (2026-12-12)
+
+Compilation publishes a single declaration table under a lock with a volatile
+read on the hot path. The shared eligibility check covers target, import,
+runtime contract and core identity settings. A late handoff cannot retain a
+previous table after the current table has been published. C# still owns the
+separate metadata-session handoff until target composition is ported.
+
+Each snapshot indexes trees by identity and shares completed maps for unchanged
+trees. The per-tree key contains only the span and syntax kind. A replacement
+with the same path and span receives its own declaration keys. This trades an
+extra dictionary lookup per query for avoiding an entry-by-entry copy of all
+unchanged declarations during a rebuild.
+
+A local .NET 11 allocation probe rebuilt a table 50 times from the same 20
+trees with 100 classes each, checking key identity on every iteration. Per-thread
+allocations over 50 rebuilds fell from about 17 MB in the previous C# version
+to 106,800 bytes in both implementations. This measures unchanged rebuilds only.
+Artifacts are in `artifacts/compiler-port/declarations-20261212`.
+
+All 4,744 C# parity cases and 82 declaration and workspace reuse tests passed.
+The isolated Raven assembly passed ILVerify and 22 shared C# tests, including
+concurrent first access, late reuse, edits and target changes. The neoCLR
+case checks rejection of .NET declaration reuse across a target change.
+It does not load native images or exercise a native runtime.
+
 ## Macro reference selection (2026-12-12)
 
 The original C# API replaced the entire explicit list with the latest batch.

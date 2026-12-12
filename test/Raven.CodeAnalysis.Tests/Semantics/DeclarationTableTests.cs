@@ -6,6 +6,58 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class DeclarationTableTests
 {
     [Fact]
+    public void CompilationPublishesOneTableAndReusesOnlyUnchangedTrees()
+    {
+        var stable = SyntaxTree.ParseText("class Stable {}");
+        var edited = SyntaxTree.ParseText("class Before {}", path: "edit.rvn");
+        var replacement = SyntaxTree.ParseText("class AfterX {}", path: "edit.rvn");
+        var previous = Compilation.Create("Before", [stable, edited], CompilationOptions.DotNet);
+        var current = Compilation.Create("After", [stable, replacement], CompilationOptions.DotNet);
+        var stableNode = stable.GetRoot().Members.Single();
+        var originalNode = edited.GetRoot().Members.Single();
+        var changedNode = replacement.GetRoot().Members.Single();
+        Assert.True(previous.DeclarationTable.TryGetDeclKey(stableNode, out var originalKey));
+        Assert.True(previous.DeclarationTable.TryGetDeclKey(originalNode, out _));
+        Assert.True(current.TryAdoptDeclarationReuseFrom(previous));
+
+        var tables = new DeclarationTable[16];
+        Parallel.For(0, tables.Length, index =>
+        {
+            var table = current.DeclarationTable;
+            Assert.True(table.TryGetDeclKey(stableNode, out var shared));
+            Assert.Same(originalKey, shared);
+            Assert.False(table.TryGetDeclKey(originalNode, out _));
+            Assert.True(table.TryGetDeclKey(changedNode, out var changed));
+            Assert.Equal("AfterX", changed!.Name);
+            tables[index] = table;
+        });
+        Assert.All(tables, table => Assert.Same(current.DeclarationTable, table));
+        Assert.False(previous.DeclarationTable.TryGetDeclKey(changedNode, out _));
+    }
+
+    [Fact]
+    public void ReuseRejectsDifferentCoreAndLeavesPublishedKeysAlone()
+    {
+        var tree = SyntaxTree.ParseText("class Item {}");
+        var node = tree.GetRoot().Members.Single();
+        var previous = Compilation.Create("Before", [tree]);
+        var current = Compilation.Create("Current", [tree]);
+        var other = Compilation.Create("Other", [tree], previous.Options.WithTargetCoreAssemblyName("DifferentCore"));
+        Assert.True(previous.DeclarationTable.TryGetDeclKey(node, out var key));
+        Assert.False(other.TryAdoptDeclarationReuseFrom(previous));
+        Assert.True(other.DeclarationTable.TryGetDeclKey(node, out var distinct));
+        Assert.NotSame(key, distinct);
+        Assert.False(current.TryAdoptDeclarationReuseFrom(current));
+        Assert.Throws<ArgumentNullException>("previousCompilation", () => current.TryAdoptDeclarationReuseFrom(null!));
+
+        var published = current.DeclarationTable;
+        current.TryAdoptDeclarationReuseFrom(previous);
+        Assert.Same(published, current.DeclarationTable);
+        Assert.True(current.DeclarationTable.TryGetDeclKey(node, out var retained));
+        Assert.NotSame(key, retained);
+    }
+
+    [Fact]
     public void DeclarationKeysUseRecordEqualityForDictionaryLookup()
     {
         var tree = SyntaxTree.ParseText("class Box<T> {}");
