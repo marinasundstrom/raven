@@ -514,7 +514,7 @@ internal partial class BlockBinder
                             ?? caseSymbol;
                     }
 
-                    var tryGetMethod = FindTryGetMethod(lookupType!, unionType, caseSymbol);
+                    var tryGetMethod = UnionPatternAccessors.ForBinding(lookupType!, unionType, caseSymbol);
                     if (tryGetMethod is not null)
                     {
                         var parameters = caseSymbol.ConstructorParameters;
@@ -1834,7 +1834,7 @@ internal partial class BlockBinder
         {
             var members = memberUnion.MemberTypes.OfType<NamedTypeSymbol>()
                 .Where(member => member.Name == syntax.Path.Identifier.ValueText).ToArray();
-            if (members is [var member] && FindTryGetMethod(inputType, memberUnion, member) is { } tryGet)
+            if (members is [var member] && UnionPatternAccessors.ForBinding(inputType, memberUnion, member) is { } tryGet)
             {
                 BoundPattern inner;
                 if (syntax.ArgumentList is null)
@@ -2395,7 +2395,7 @@ internal partial class BlockBinder
                 ?? caseSymbol;
         }
 
-        var tryGetMethod = FindTryGetMethod(lookupType, unionType, caseSymbol);
+        var tryGetMethod = UnionPatternAccessors.ForBinding(lookupType, unionType, caseSymbol);
         if (tryGetMethod is null)
         {
             pattern = new BoundDiscardPattern(Compilation.ErrorTypeSymbol, BoundExpressionReason.NotFound);
@@ -2617,94 +2617,6 @@ internal partial class BlockBinder
         return -1;
     }
 
-    private MethodSymbol? FindTryGetMethod(
-        TypeSymbol? lookupType,
-        UnionSymbol unionType,
-        UnionCaseTypeSymbol caseSymbol)
-        => FindTryGetMethod(lookupType, unionType, (TypeSymbol)caseSymbol);
-
-    private MethodSymbol? FindTryGetMethod(
-        TypeSymbol? lookupType,
-        UnionSymbol unionType,
-        TypeSymbol targetType)
-    {
-        var targetCaseType = targetType.GetNonNullableType();
-        var targetUnion = (NamedTypeSymbol)UnwrapAlias((NamedTypeSymbol)unionType);
-        var targetUnionCase = targetType.TryGetUnionCase();
-
-        bool MatchesTargetCase(MethodSymbol method)
-        {
-            if (method.IsStatic || method.Parameters.Length != 1)
-                return false;
-
-            var parameter = method.Parameters[0];
-            if (parameter.RefKind is not (RefKind.Out or RefKind.Ref))
-                return false;
-
-            var parameterType = parameter.GetByRefElementType().GetNonNullableType();
-            if (parameterType.MetadataIdentityEquals(targetCaseType))
-                return true;
-
-            if (parameterType is NamedTypeSymbol parameterNamed &&
-                targetCaseType is NamedTypeSymbol targetNamed &&
-                parameterNamed.OriginalDefinition.MetadataIdentityEquals(targetNamed.OriginalDefinition))
-            {
-                return true;
-            }
-
-            var parameterCase = parameterType.TryGetUnionCase();
-            if (parameterCase is not null)
-            {
-                var parameterUnion = (NamedTypeSymbol)UnwrapAlias((NamedTypeSymbol)parameterCase.Union);
-                return targetUnionCase is not null &&
-                    parameterCase.Ordinal == targetUnionCase.Ordinal
-                    && UnionPatternTargets.SameCarrier(parameterUnion, targetUnion);
-            }
-
-            return SymbolEqualityComparer.Default.Equals(parameterType, targetCaseType);
-        }
-
-        var candidateTypes = new List<NamedTypeSymbol>();
-
-        void AddCandidate(NamedTypeSymbol? candidate)
-        {
-            if (candidate is null)
-                return;
-
-            candidate = (NamedTypeSymbol)UnwrapAlias(candidate);
-
-            if (candidateTypes.Any(t => SymbolEqualityComparer.Default.Equals(t, candidate)))
-                return;
-
-            candidateTypes.Add(candidate);
-
-            if (candidate.ConstructedFrom is NamedTypeSymbol constructedFrom &&
-                !SymbolEqualityComparer.Default.Equals(constructedFrom, candidate))
-            {
-                AddCandidate(constructedFrom);
-            }
-        }
-
-        AddCandidate(unionType);
-        AddCandidate(targetType as NamedTypeSymbol);
-
-        if (lookupType is NamedTypeSymbol namedLookup)
-            AddCandidate(namedLookup);
-
-        foreach (var candidate in candidateTypes)
-        {
-            var method = candidate
-                .GetMembers("TryGetValue")
-                .OfType<MethodSymbol>()
-                .FirstOrDefault(MatchesTargetCase);
-
-            if (method is not null)
-                return method;
-        }
-
-        return null;
-    }
-
     private bool TryResolveUnionMemberPatternTarget(
         TypeSyntax memberTypeSyntax,
         TypeSymbol? inputType,
@@ -2729,7 +2641,7 @@ internal partial class BlockBinder
             var candidates = LookupNamedTypeCandidates(identifier.Identifier.ValueText).ToArray();
             var matches = unionType.MemberTypes.Where(member => candidates.Any(candidate =>
                 SymbolEqualityComparer.Default.Equals(member.OriginalDefinition ?? member, candidate.OriginalDefinition ?? candidate))).ToArray();
-            if (matches is [var inferredMember] && FindTryGetMethod(lookupInputType, unionType, inferredMember) is { } inferredTryGet)
+            if (matches is [var inferredMember] && UnionPatternAccessors.ForBinding(lookupInputType, unionType, inferredMember) is { } inferredTryGet)
             {
                 memberType = inferredMember;
                 tryGetMethod = inferredTryGet;
@@ -2748,7 +2660,7 @@ internal partial class BlockBinder
         if (projectedMemberType is null)
             return false;
 
-        var resolvedTryGetMethod = FindTryGetMethod(lookupInputType, unionType, projectedMemberType);
+        var resolvedTryGetMethod = UnionPatternAccessors.ForBinding(lookupInputType, unionType, projectedMemberType);
         if (resolvedTryGetMethod is null)
             return false;
 

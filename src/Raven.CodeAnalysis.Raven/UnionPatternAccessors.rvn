@@ -1,0 +1,111 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal struct UnionPatternAccessors(
+    carrier: NamedTypeSymbol, target: TypeSymbol, targetCase: UnionCaseTypeSymbol?, allowOpenDefinition: bool) {
+    private field _visited: List<NamedTypeSymbol>?
+
+    internal static func ForBinding(input: TypeSymbol?, unionType: UnionSymbol, member: TypeSymbol) -> MethodSymbol? {
+        return Find(input, unionType, member, allowOpenDefinition: true)
+    }
+
+    internal static func ForLowering(input: TypeSymbol?, unionType: UnionSymbol, member: TypeSymbol) -> MethodSymbol? {
+        // Provider patterns select their interface accessors during emission.
+        if input is NamedTypeSymbol named && UnionFacts.GetMemberProvider(named) is not null {
+            return null
+        }
+
+        return Find(input, unionType, member, allowOpenDefinition: false)
+    }
+
+    private static func Find(input: TypeSymbol?, unionType: UnionSymbol, member: TypeSymbol, allowOpenDefinition: bool) -> MethodSymbol? {
+        let owner = Unwrap(unionType)
+        var search = UnionPatternAccessors(owner, member.GetNonNullableType(), member.TryGetUnionCase(), allowOpenDefinition)
+        // The usual hit needs no candidate list or traversal of constructed definitions.
+        return search.OnType(owner)
+            ?? search.SearchChain(owner.ConstructedFrom as NamedTypeSymbol)
+            ?? search.SearchChain(member as NamedTypeSymbol)
+            ?? search.SearchChain(input as NamedTypeSymbol)
+    }
+
+    private func SearchChain(candidate: NamedTypeSymbol?) -> MethodSymbol? {
+        var current = candidate
+        while let named: NamedTypeSymbol = current {
+            let owner = Unwrap(named)
+            if SymbolEqualityComparer.Default.Equals(owner, carrier) {
+                return null
+            }
+
+            let visited = _visited ?? List<NamedTypeSymbol>()
+            for previous in visited {
+                if SymbolEqualityComparer.Default.Equals(owner, previous) {
+                    return null
+                }
+            }
+
+            if let method: MethodSymbol = OnType(owner) {
+                return method
+            }
+
+            visited.Add(owner)
+            _visited = visited
+            current = owner.ConstructedFrom as NamedTypeSymbol
+        }
+
+        return null
+    }
+
+    private func OnType(owner: NamedTypeSymbol) -> MethodSymbol? {
+        var fallback: MethodSymbol? = null
+        for symbol in owner.GetMembers("TryGetValue") {
+            let method: MethodSymbol = symbol else {
+                continue
+            }
+            if method.IsStatic || method.ReturnType.SpecialType != SpecialType.System_Boolean {
+                continue
+            }
+
+            let parameters = method.Parameters
+            if parameters.IsDefaultOrEmpty || parameters.Length != 1 {
+                continue
+            }
+
+            let parameter = parameters[0]
+            if parameter.RefKind is not (RefKind.Out or RefKind.Ref) {
+                continue
+            }
+
+            let output = parameter.GetByRefElementType().GetNonNullableType()
+            if output.MetadataIdentityEquals(target) {
+                return method
+            }
+
+            if fallback is null && CanProject(output) {
+                fallback = method
+            }
+        }
+
+        return fallback
+    }
+
+    private func CanProject(output: TypeSymbol) -> bool {
+        if targetCase is UnionCaseTypeSymbol expected && output.TryGetUnionCase() is UnionCaseTypeSymbol variant &&
+            variant.Ordinal == expected.Ordinal && UnionPatternTargets.SameCarrier(Unwrap(variant.Union), carrier) {
+            return true
+        }
+
+        return allowOpenDefinition && UnionPatternTargets.MatchesOpenDefinition(output, target)
+    }
+
+    private static func Unwrap(type: NamedTypeSymbol) -> NamedTypeSymbol {
+        var current = type
+        while current.IsAlias && current.UnderlyingSymbol is NamedTypeSymbol underlying {
+            current = underlying
+        }
+
+        return current
+    }
+}

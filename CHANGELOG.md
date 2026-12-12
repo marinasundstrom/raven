@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Fix type patterns that confused closed union members such as `List<int>` and `List<string>`. Share `TryGetValue` selection across binding and lowering and port it to Raven.
+
 - 2026-12-12: Share union pattern identity across binding, lowering and exhaustiveness analysis, port the matching rules to Raven and avoid temporary collections when lowering constant patterns.
 
 - 2026-12-12: Stop union case searches at the first match or first distinct pair in C# and Raven, preserving diagnostic order without allocating candidate collections.

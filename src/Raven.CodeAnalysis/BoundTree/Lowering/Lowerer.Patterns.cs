@@ -1,8 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Collections.Immutable;
-using System.Linq;
-
 using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
@@ -190,7 +185,7 @@ internal sealed partial class Lowerer
             if (!UnionPatternTargets.MatchesDeclaration(memberType, declaredType))
                 continue;
 
-            var tryGetMethod = FindTryGetMethod(inputType, unionType, memberType);
+            var tryGetMethod = UnionPatternAccessors.ForLowering(inputType, unionType, memberType);
             if (tryGetMethod is null)
                 continue;
 
@@ -228,7 +223,7 @@ internal sealed partial class Lowerer
             if (!UnionPatternTargets.MatchesConstant(memberType, patternType))
                 continue;
 
-            var tryGetMethod = FindTryGetMethod(inputType, unionType, memberType);
+            var tryGetMethod = UnionPatternAccessors.ForLowering(inputType, unionType, memberType);
             if (tryGetMethod is null)
                 continue;
 
@@ -252,92 +247,5 @@ internal sealed partial class Lowerer
             return constantPattern.LiteralType.UnderlyingType;
 
         return constantPattern.Expression?.Type;
-    }
-
-    private static MethodSymbol? FindTryGetMethod(
-        TypeSymbol? lookupType,
-        UnionSymbol unionType,
-        TypeSymbol targetType)
-    {
-        // Provider patterns select their interface accessors during emission.
-        if (lookupType is NamedTypeSymbol namedProvider && UnionFacts.GetMemberProvider(namedProvider) is not null)
-            return null;
-
-        var targetCaseType = targetType.GetNonNullableType();
-        var targetUnion = (NamedTypeSymbol)UnwrapAlias((NamedTypeSymbol)unionType);
-        var targetUnionCase = targetType.TryGetUnionCase();
-
-        bool MatchesTargetCase(MethodSymbol method)
-        {
-            if (method.IsStatic || method.Parameters.Length != 1)
-                return false;
-
-            var parameter = method.Parameters[0];
-            if (parameter.RefKind is not (RefKind.Out or RefKind.Ref))
-                return false;
-
-            var parameterType = parameter.GetByRefElementType().GetNonNullableType();
-            if (parameterType.MetadataIdentityEquals(targetCaseType))
-                return true;
-
-            var parameterCase = parameterType.TryGetUnionCase();
-            if (parameterCase is not null)
-            {
-                var parameterUnion = (NamedTypeSymbol)UnwrapAlias((NamedTypeSymbol)parameterCase.Union);
-                return targetUnionCase is not null &&
-                    parameterCase.Ordinal == targetUnionCase.Ordinal &&
-                    UnionPatternTargets.SameCarrier(parameterUnion, targetUnion);
-            }
-
-            return SymbolEqualityComparer.Default.Equals(parameterType, targetCaseType);
-        }
-
-        var candidateTypes = new List<NamedTypeSymbol>();
-
-        void AddCandidate(NamedTypeSymbol? candidate)
-        {
-            if (candidate is null)
-                return;
-
-            candidate = (NamedTypeSymbol)UnwrapAlias(candidate);
-
-            if (candidateTypes.Any(t => SymbolEqualityComparer.Default.Equals(t, candidate)))
-                return;
-
-            candidateTypes.Add(candidate);
-
-            if (candidate.ConstructedFrom is NamedTypeSymbol constructedFrom &&
-                !SymbolEqualityComparer.Default.Equals(constructedFrom, candidate))
-            {
-                AddCandidate(constructedFrom);
-            }
-        }
-
-        AddCandidate(unionType as NamedTypeSymbol);
-        AddCandidate(targetType as NamedTypeSymbol);
-
-        if (lookupType is NamedTypeSymbol namedLookup)
-            AddCandidate(namedLookup);
-
-        foreach (var candidate in candidateTypes)
-        {
-            var method = candidate
-                .GetMembers("TryGetValue")
-                .OfType<MethodSymbol>()
-                .FirstOrDefault(MatchesTargetCase);
-
-            if (method is not null)
-                return method;
-        }
-
-        return null;
-    }
-
-    private static TypeSymbol UnwrapAlias(TypeSymbol type)
-    {
-        while (type.IsAlias && type.UnderlyingSymbol is TypeSymbol alias)
-            type = alias;
-
-        return type;
     }
 }

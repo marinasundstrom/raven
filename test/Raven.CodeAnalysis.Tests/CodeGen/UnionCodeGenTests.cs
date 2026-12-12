@@ -1541,6 +1541,44 @@ union Either<T1, T2>(T1 | T2)
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_UnionTypePatternDistinguishesClosedMembersOfSameDefinition()
+    {
+        const string code = """
+import System.Collections.Generic.*
+
+union Choice(List<int> | List<string>)
+
+class Runner {
+    public static func IsText() -> bool {
+        let value: Choice = List<string>()
+        return value is List<string>
+    }
+
+    public static func IsNumber() -> bool {
+        let value: Choice = List<string>()
+        return value is List<int>
+    }
+}
+""";
+
+        var compilation = Compilation.Create(
+            "closed-union-member-pattern",
+            [SyntaxTree.ParseText(code)],
+            TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, TestMetadataReferences.Default);
+        var runner = loaded.Assembly.GetType("Runner", throwOnError: true)!;
+        Assert.Equal(true, runner.GetMethod("IsText")!.Invoke(null, null));
+        Assert.Equal(false, runner.GetMethod("IsNumber")!.Invoke(null, null));
+    }
+
+    [Fact]
     public void GenericParenthesizedUnion_TypePatternMatchExtractsMemberValue()
     {
         const string code = """

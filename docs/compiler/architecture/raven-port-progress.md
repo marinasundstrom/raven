@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Union pattern accessor selection (2026-12-12)
+
+UnionPatternAccessors now checks the carrier before allocating search state
+for secondary owners, follows constructed definitions with cycle detection
+and prefers exact signatures to projections on each owner. Binding retains
+open definition lookup. Lowering defers provider accessors to emission.
+The next port can move declaration and constant pattern rewriting out of
+Lowerer using these shared rules.
+
+The new .NET regression failed before the fix and passed afterward. On .NET
+11, all 5,154 C# parity cases, 254 isolated Raven cases, 303 focused cases,
+377 pattern cases, 191 union cases, 12 runtime cases and two C# interop
+cases passed. ILVerify accepted the isolated build. The nine existing
+evaluator null assertion warnings remain. Two neoCLR portable union property
+pattern checks passed on the .NET host. Native execution remains unverified.
+The full build at `573ce6dd2` predates the slice.
+
 ## Union pattern targets (2026-12-12)
 
 UnionPatternTargets now owns carrier and member comparisons, nullable constant

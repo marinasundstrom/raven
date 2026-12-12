@@ -47,9 +47,37 @@ internal static class UnionPatternTargets {
             return true
         }
 
-        let leftDefinition = left.OriginalDefinition ?? left
-        let rightDefinition = right.OriginalDefinition ?? right
-        return SymbolEqualityComparer.Default.Equals(leftDefinition, rightDefinition)
+        return MatchesOpenDefinition(leftPlain, rightPlain)
+    }
+
+    // An unprojected signature may stand for a constructed member. Two closed
+    // alternatives such as List<int> and List<string> must remain distinct.
+    internal static func MatchesOpenDefinition(left: TypeSymbol, right: TypeSymbol) -> bool {
+        let a: NamedTypeSymbol = left else {
+            return false
+        }
+        let b: NamedTypeSymbol = right else {
+            return false
+        }
+        let aDefinition: TypeSymbol = a.OriginalDefinition else {
+            return false
+        }
+        let bDefinition: TypeSymbol = b.OriginalDefinition else {
+            return false
+        }
+
+        return (object.ReferenceEquals(a, aDefinition) || object.ReferenceEquals(b, bDefinition) ||
+            HasTypeParameter(a) || HasTypeParameter(b)) && aDefinition.MetadataIdentityEquals(bDefinition)
+    }
+
+    private static func HasTypeParameter(type: NamedTypeSymbol) -> bool {
+        for argument in type.TypeArguments {
+            if argument is TypeParameterSymbol {
+                return true
+            }
+        }
+
+        return false
     }
 
     internal static func MatchesDeclaration(memberType: TypeSymbol, declaredType: TypeSymbol) -> bool {

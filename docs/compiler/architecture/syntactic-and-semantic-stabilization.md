@@ -1,5 +1,17 @@
 # Syntactic and semantic stabilization
 
+## Closed generic union alternatives (2026-12-12)
+
+In a union of `List<int>` and `List<string>`, a value constructed from `List<string>`
+failed its own type test. The binder and lowering could treat the first
+alternative as a match because both lists have the same generic definition.
+The pattern target and accessor searches now distinguish closed arguments.
+The binder retains open signature projection and ignores missing definitions
+as evidence of a match. Both implementations prefer an exact accessor on
+the same owner and require an instance method returning `bool` with a single
+`out` or `ref` parameter. The .NET runtime regression checks both the positive
+and negative result. Provider interface extraction stays in emission.
+
 ## Missing union case definitions (2026-12-12)
 
 Unqualified case lookup used the nullable original definition as a set key.

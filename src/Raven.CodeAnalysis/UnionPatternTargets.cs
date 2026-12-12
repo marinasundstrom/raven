@@ -44,9 +44,30 @@ internal static class UnionPatternTargets
         if (leftPlain.MetadataIdentityEquals(rightPlain))
             return true;
 
-        var leftDefinition = left.OriginalDefinition ?? left;
-        var rightDefinition = right.OriginalDefinition ?? right;
-        return SymbolEqualityComparer.Default.Equals(leftDefinition, rightDefinition);
+        return MatchesOpenDefinition(leftPlain, rightPlain);
+    }
+
+    // An unprojected signature may stand for a constructed member. Two closed
+    // alternatives such as List<int> and List<string> must remain distinct.
+    internal static bool MatchesOpenDefinition(TypeSymbol left, TypeSymbol right)
+    {
+        if (left is not NamedTypeSymbol a || right is not NamedTypeSymbol b ||
+            a.OriginalDefinition is not { } aDefinition || b.OriginalDefinition is not { } bDefinition)
+            return false;
+
+        return (ReferenceEquals(a, aDefinition) || ReferenceEquals(b, bDefinition) ||
+            HasTypeParameter(a) || HasTypeParameter(b)) && aDefinition.MetadataIdentityEquals(bDefinition);
+    }
+
+    private static bool HasTypeParameter(NamedTypeSymbol type)
+    {
+        foreach (var argument in type.TypeArguments)
+        {
+            if (argument is TypeParameterSymbol)
+                return true;
+        }
+
+        return false;
     }
 
     internal static bool MatchesDeclaration(TypeSymbol memberType, TypeSymbol declaredType)

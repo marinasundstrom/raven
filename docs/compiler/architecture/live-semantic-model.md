@@ -475,6 +475,14 @@ or nullable alternative. Reachability still compares complete types, since
 different constructions of the same generic type can cover different values.
 For a qualified case pattern only the rightmost name supplies case arguments.
 
+UnionPatternAccessors searches the carrier first, then its definition, the
+member and the input type. Each owner is searched once. A boolean instance
+`TryGetValue` with a single out or ref parameter of the exact member type
+takes precedence over a projection on the same owner. Binding can match an
+open definition, while two closed members with different arguments remain
+distinct. Lowering leaves interface provider extraction to emission. Both
+paths preserve the ordinal and carrier check for projected union cases.
+
 ExtensionBinder dispatches live searches and cache probes through
 GetExtensionSource. Binders that introduce no extension scope forward both
 requests to their parent. ImportBinder and NamespaceBinder each own a lazy

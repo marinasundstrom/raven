@@ -264,6 +264,9 @@ In pattern position:
 * `.Case(...)` remains available as target-typed shorthand when the scrutinee
   already determines the union.
 * Parenthesized unions use ordinary patterns over their declared variant types.
+  Type arguments participate in the match. For example, in a union of
+  `List<int>` and `List<string>`, a `List<string>` pattern selects only the
+  second alternative.
 
 The generated prelude imports the standard `Result` and `Optional` case types
 into scope. In ordinary Raven files, prefer the unqualified forms `Ok`,
