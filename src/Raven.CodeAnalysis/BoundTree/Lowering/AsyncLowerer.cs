@@ -680,14 +680,9 @@ internal static class AsyncLowerer
             ? new List<BoundStatement>(rewrittenBody.Statements)
             : new List<BoundStatement> { rewrittenBody };
         var completionStatements = new List<BoundStatement>();
-        if (!stateMachine.HoistedLocalsToDispose.IsDefaultOrEmpty)
-        {
-            var disposeStatements = CreateDisposeStatements(
-                stateMachine,
-                EnumerateReverse(stateMachine.HoistedLocalsToDispose));
-            completionStatements.AddRange(disposeStatements);
-        }
-
+        var cleanup = new AsyncCleanupLowering(context.Compilation, stateMachine);
+        var resources = ImmutableArray<FieldSymbol>.CastUp(stateMachine.HoistedLocalsToDispose);
+        cleanup.AppendResources(completionStatements, resources);
         completionStatements.AddRange(CreateCompletionStatements(
             context,
             awaitRewriter.CompletionResult is { } resultLocal ? new BoundLocalAccess(resultLocal) : null));
@@ -697,17 +692,10 @@ internal static class AsyncLowerer
             entryStatements.AddRange(completionStatements);
         if (awaitRewriter.CancellationLabel is { } cancellationLabel)
         {
-            var cancellationStatements = new List<BoundStatement>();
-            if (!stateMachine.HoistedLocalsToDispose.IsDefaultOrEmpty)
-                cancellationStatements.AddRange(CreateDisposeStatements(stateMachine,
-                    EnumerateReverse(stateMachine.HoistedLocalsToDispose)));
-            var setCancelled = AsyncCancellationProtocol.FindSetCancelled(context.BuilderMembers.BuilderField.Type)!;
-            var receiver = new BoundMemberAccessExpression(new BoundSelfExpression(stateMachine), context.BuilderMembers.BuilderField);
-            cancellationStatements.Add(CreateStateAssignment(stateMachine, -2));
-            cancellationStatements.Add(new BoundExpressionStatement(new BoundInvocationExpression(setCancelled, [], receiver,
-                requiresReceiverAddress: context.BuilderMembers.BuilderField.Type.IsValueType)));
-            cancellationStatements.Add(new BoundReturnStatement(null));
-            entryStatements.Add(new BoundLabeledStatement(cancellationLabel, new BoundBlockStatement(cancellationStatements)));
+            var builder = context.BuilderMembers.BuilderField;
+            var setCancelled = AsyncCancellationProtocol.FindSetCancelled(builder.Type)!;
+            var cancellation = cleanup.Cancel(stateMachine.StateField, builder, setCancelled, resources);
+            entryStatements.Add(new BoundLabeledStatement(cancellationLabel, cancellation));
         }
         var entryBlock = new BoundBlockStatement(
             entryStatements,
@@ -856,21 +844,9 @@ internal static class AsyncLowerer
             Array.Empty<Location>(),
             Array.Empty<SyntaxReference>());
 
-        var statements = new List<BoundStatement>
-        {
-            CreateStateAssignment(context.StateMachine, -2)
-        };
-
-        statements.AddRange(CreateDisposeStatements(context.StateMachine, EnumerateReverse(context.StateMachine.HoistedLocalsToDispose)));
-
-        var setException = CreateBuilderSetExceptionStatement(context.StateMachine, context.BuilderMembers, exceptionLocal);
-        if (setException is not null)
-            statements.Add(setException);
-
-        statements.Add(new BoundReturnStatement(null));
-
-        var catchBlock = new BoundBlockStatement(statements);
-        return new BoundCatchClause(exceptionType, exceptionLocal, pattern: null, guard: null, catchBlock);
+        var cleanup = new AsyncCleanupLowering(context.Compilation, context.StateMachine);
+        return cleanup.Catch(exceptionLocal, context.StateMachine.StateField, context.BuilderMembers.BuilderField,
+            context.BuilderMembers.SetException, ImmutableArray<FieldSymbol>.CastUp(context.StateMachine.HoistedLocalsToDispose));
     }
 
     private static IEnumerable<BoundStatement> CreateStateDispatchStatements(
@@ -1163,99 +1139,6 @@ internal static class AsyncLowerer
             value,
             stateMachine.Compilation.GetSpecialType(SpecialType.System_Unit),
             requiresReceiverAddress: stateMachine.IsValueType);
-    }
-
-    private static BoundStatement? CreateBuilderSetExceptionStatement(
-        SynthesizedAsyncStateMachineTypeSymbol stateMachine,
-        SynthesizedAsyncStateMachineTypeSymbol.BuilderMembers builderMembers,
-        LocalSymbol exceptionLocal)
-    {
-        var setExceptionMethod = builderMembers.SetException;
-        if (setExceptionMethod is null)
-            return null;
-
-        var builderAccess = new BoundMemberAccessExpression(new BoundSelfExpression(stateMachine), builderMembers.BuilderField);
-        var exceptionAccess = new BoundLocalAccess(exceptionLocal);
-
-        var invocation = new BoundInvocationExpression(
-            setExceptionMethod,
-            new BoundExpression[] { exceptionAccess },
-            builderAccess,
-            requiresReceiverAddress: builderMembers.BuilderField.Type.IsValueType);
-
-        return new BoundExpressionStatement(invocation);
-    }
-
-    private static IEnumerable<BoundStatement> CreateDisposeStatements(
-        SynthesizedAsyncStateMachineTypeSymbol stateMachine,
-        IEnumerable<SourceFieldSymbol> fields)
-    {
-        foreach (var field in fields)
-        {
-            if (!UseDisposalUtilities.TryResolveUseDisposeMethod(
-                    stateMachine.Compilation,
-                    field.Type,
-                    preferAsync: true,
-                    out var disposeMethod,
-                    out var useAwait) ||
-                disposeMethod is null)
-            {
-                continue;
-            }
-
-            yield return CreateDisposeStatement(stateMachine, field, disposeMethod, useAwait);
-        }
-    }
-
-    private static IEnumerable<SourceFieldSymbol> EnumerateReverse(ImmutableArray<SourceFieldSymbol> fields)
-    {
-        if (fields.IsDefaultOrEmpty)
-            yield break;
-
-        for (var i = fields.Length - 1; i >= 0; i--)
-            yield return fields[i];
-    }
-
-    private static BoundStatement CreateDisposeStatement(
-        SynthesizedAsyncStateMachineTypeSymbol stateMachine,
-        SourceFieldSymbol field,
-        MethodSymbol disposeMethod,
-        bool useAwait)
-    {
-        var compilation = stateMachine.Compilation;
-        var receiver = new BoundMemberAccessExpression(new BoundSelfExpression(stateMachine), field);
-        var disposeCall = new BoundExpressionStatement(
-            UseDisposalUtilities.CreateBlockingDisposeInvocationExpression(compilation, receiver, disposeMethod, useAwait));
-
-        BoundStatement? clearStatement = null;
-        var defaultValue = AsyncCompletionLowering.DefaultValue(field.Type);
-        if (defaultValue is not null)
-        {
-            var assignment = CreateStateMachineFieldAssignment(stateMachine, field, defaultValue);
-            clearStatement = new BoundAssignmentStatement(assignment);
-        }
-
-        if (field.Type.IsReferenceType)
-        {
-            var nullLiteral = new BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null!, field.Type);
-
-            if (BoundBinaryOperator.TryLookup(compilation, SyntaxKind.NotEqualsToken, field.Type, field.Type, out var notEquals))
-            {
-                var access = new BoundMemberAccessExpression(new BoundSelfExpression(stateMachine), field);
-                var condition = new BoundBinaryExpression(access, notEquals, nullLiteral);
-
-                var statements = clearStatement is null
-                    ? new BoundStatement[] { disposeCall }
-                    : new BoundStatement[] { disposeCall, clearStatement };
-
-                return new BoundIfStatement(condition, new BoundBlockStatement(statements));
-            }
-        }
-
-        if (clearStatement is null)
-            return disposeCall;
-
-        return new BoundBlockStatement(new BoundStatement[] { disposeCall, clearStatement });
     }
 
     private sealed class AsyncMethodExpressionSubstituter : BoundTreeRewriter
@@ -1706,7 +1589,6 @@ internal static class AsyncLowerer
             bool appendDisposeStatements)
         {
             var statements = new List<BoundStatement>();
-            var hoistedDisposables = CollectHoistedDisposables(node.LocalsToDispose);
             var disposalDepth = _activeDisposables.Count;
             _activeDisposables.AddRange(node.LocalsToDispose);
 
@@ -1724,14 +1606,8 @@ internal static class AsyncLowerer
                 }
             }
 
-            if (appendDisposeStatements && hoistedDisposables.Count > 0)
-            {
-                var disposeStatements = CreateDisposeStatements(
-                    _stateMachine,
-                    EnumerateReverse(hoistedDisposables));
-
-                statements.AddRange(disposeStatements);
-            }
+            if (appendDisposeStatements)
+                AppendScopeCleanup(statements, disposalDepth);
 
             _activeDisposables.RemoveRange(disposalDepth, _activeDisposables.Count - disposalDepth);
             var localsToDispose = FilterLocalsToDispose(node.LocalsToDispose);
@@ -1743,19 +1619,39 @@ internal static class AsyncLowerer
         // Hoisted resources no longer have an IL local scope. Dispose those whose
         // source scope is left by a jump, and clear their fields so completion or
         // cancellation cleanup cannot dispose them a second time.
-        private List<BoundStatement> LeavingDisposalScope(LabelSymbol target)
+        private void AppendScopeCleanup(List<BoundStatement> statements, int start,
+            ImmutableArray<LocalSymbol> retained = default)
         {
-            if (!_disposalScopes.Labels.TryGetValue(target, out var retained))
-                return [];
-            var leaving = _activeDisposables.Where(local => !retained.Contains(local)).ToImmutableArray();
-            return CreateDisposeStatements(_stateMachine,
-                EnumerateReverse(CollectHoistedDisposables(leaving))).ToList();
+            if (_hoistableLocals.Count == 0 || start == _activeDisposables.Count)
+                return;
+
+            var cleanup = new AsyncCleanupLowering(_stateMachine.Compilation, _stateMachine);
+            for (var i = _activeDisposables.Count - 1; i >= start; i--)
+            {
+                var local = _activeDisposables[i];
+                if (!retained.IsDefaultOrEmpty && retained.Contains(local))
+                    continue;
+
+                if (_hoistableLocals.TryGetValue(local, out var dispose) && dispose &&
+                    _hoistedLocals.TryGetValue(local, out var field))
+                    cleanup.AppendResource(statements, field);
+            }
+        }
+
+        private List<BoundStatement>? LeavingDisposalScope(LabelSymbol target)
+        {
+            if (_activeDisposables.Count == 0 || !_disposalScopes.Labels.TryGetValue(target, out var retained))
+                return null;
+
+            var statements = new List<BoundStatement>();
+            AppendScopeCleanup(statements, 0, retained);
+            return statements.Count == 0 ? null : statements;
         }
 
         public override BoundNode? VisitGotoStatement(BoundGotoStatement node)
         {
             var cleanup = LeavingDisposalScope(node.Target);
-            if (cleanup.Count == 0)
+            if (cleanup is null)
                 return node;
             cleanup.Add(node);
             return new BoundBlockStatement(cleanup);
@@ -1765,7 +1661,7 @@ internal static class AsyncLowerer
         {
             var condition = VisitExpression(node.Condition)!;
             var cleanup = LeavingDisposalScope(node.Target);
-            if (cleanup.Count == 0)
+            if (cleanup is null)
                 return new BoundConditionalGotoStatement(node.Target, condition, node.JumpIfTrue);
             cleanup.Add(new BoundGotoStatement(node.Target));
             var transfer = new BoundBlockStatement(cleanup);
@@ -1849,30 +1745,6 @@ internal static class AsyncLowerer
             var guards = _tryBlocks.ToArray();
             Array.Reverse(guards);
             return ImmutableArray.Create(guards);
-        }
-
-        private List<SourceFieldSymbol> CollectHoistedDisposables(ImmutableArray<LocalSymbol> locals)
-        {
-            var result = new List<SourceFieldSymbol>();
-            if (_hoistableLocals.Count == 0 || locals.IsDefaultOrEmpty)
-                return result;
-
-            foreach (var local in locals)
-            {
-                if (!_hoistableLocals.TryGetValue(local, out var requiresDispose) || !requiresDispose)
-                    continue;
-
-                if (_hoistedLocals.TryGetValue(local, out var field))
-                    result.Add(field);
-            }
-
-            return result;
-        }
-
-        private static IEnumerable<SourceFieldSymbol> EnumerateReverse(List<SourceFieldSymbol> fields)
-        {
-            for (var i = fields.Count - 1; i >= 0; i--)
-                yield return fields[i];
         }
 
         public override BoundNode? VisitLocalDeclarationStatement(BoundLocalDeclarationStatement node)

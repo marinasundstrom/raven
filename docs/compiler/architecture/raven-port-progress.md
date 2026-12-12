@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async exceptions, cancellation and resource cleanup (2026-12-13)
+
+Both lowerers now build exception handlers, cancellation blocks and
+reverse-order field cleanup through AsyncCleanupLowering. The C# adapter
+retains source scope tracking and target protocol selection. It shares
+the immutable field array and visits active locals directly for jumps.
+
+On .NET 11 all 129 existing async cases passed. The wider run passed
+151 of 152 cases before completing the mock metadata for the reference
+guard. All 23 cleanup and disposal cases then passed on both the bootstrap
+compiler and the isolated Raven assembly. IL verification passed and
+C# parity passed 5,348 cases. Native neoCLR execution remains untested.
+
 ## Async completion lowering (2026-12-13)
 
 Ported state assignment, builder result calls, empty result classification

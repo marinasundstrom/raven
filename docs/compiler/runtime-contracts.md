@@ -1146,6 +1146,16 @@ and pin cleanup. Async normalization marks lifetimes for the state machine.
 Targets selecting `UseExceptionHandling = false` keep their explicit scope-exit
 path and share only the individual cleanup operation.
 
+For resources hoisted into state-machine fields, `AsyncCleanupLowering`
+uses those services to resolve disposal and build the blocking call.
+Normal completion, cancellation and captured faults traverse fields in
+reverse acquisition order. Scope exits visit only the resources being
+left. Reference fields retain their null guard and the field is cleared
+after disposal. A captured fault marks the machine finished before
+cleanup and passes the caught exception to the selected builder. The
+cancellation path cleans up before marking the machine finished and
+invoking the cancellation method selected by the target protocol.
+
 Both maintained implementations preserve async preference and synchronous
 fallback, configured protocol validation, void-to-unit await results and
 receiver-address requirements for blocking cleanup. Shared C# contracts run

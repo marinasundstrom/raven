@@ -1,5 +1,20 @@
 # Syntactic and semantic stabilization
 
+## Hoisted resource cleanup and async exits (2026-12-13)
+
+C# and Raven now share the same exception and cancellation cleanup
+algorithm. The target still selects exception capture, cancellation
+and disposal protocols. The C# scope adapter walks active locals
+backwards, skips retained locals and appends cleanup directly. This
+removes intermediate lists and iterator chains for scope exits.
+
+The shared tests cover reverse disposal, field clearing, reference
+guards, exception identity and builder receiver kinds. Follow up on
+operator lookup for synthesized null checks. Both ordinary and hoisted
+cleanup currently search for user-defined inequality on the resource
+type. Verify that overloading inequality cannot suppress disposal or
+run user code during a null check.
+
 ## Async completion keeps task-valued results (2026-12-13)
 
 A suspended `Task<Task>` method returning `Task.CompletedTask` produced

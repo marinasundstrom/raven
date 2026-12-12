@@ -145,7 +145,7 @@ public sealed class UseDisposalContractTests
         Assert.Equal(valueType, blocking.RequiresReceiverAddress);
     }
 
-    private static (NamedTypeSymbol Type, MethodSymbol Method) Protocol(string name)
+    internal static (NamedTypeSymbol Type, MethodSymbol Method) Protocol(string name)
     {
         var type = Make<NamedTypeSymbol>(SymbolKind.Type, name, TypeKind.Interface);
         Set(type, "get_Arity", 0);
@@ -242,7 +242,7 @@ public sealed class UseDisposalContractTests
         return local;
     }
 
-    private sealed class Services : UseLoweringServices
+    internal sealed class Services : UseLoweringServices
     {
         public NamedTypeSymbol UnitTypeSymbol => Unit;
         public TypeSymbol NullTypeSymbol => throw new NotSupportedException();

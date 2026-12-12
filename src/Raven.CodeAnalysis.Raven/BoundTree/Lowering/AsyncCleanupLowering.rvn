@@ -1,0 +1,69 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly struct AsyncCleanupLowering(services: UseLoweringServices, machine: TypeSymbol) {
+    internal func Catch(exception: LocalSymbol, state: FieldSymbol, builder: FieldSymbol,
+        setException: MethodSymbol?, resources: ImmutableArray<FieldSymbol>) -> BoundCatchClause {
+        let statements = List<BoundStatement>(resources.Length + 3)
+        statements.Add(AsyncCompletionLowering.AssignState(machine, state, -2, services.UnitTypeSymbol))
+        AppendResources(statements, resources)
+        if let method: MethodSymbol = setException {
+            statements.Add(Invoke(builder, method, [BoundLocalAccess(exception)]))
+        }
+        statements.Add(BoundReturnStatement(null))
+        return BoundCatchClause(exception.Type, exception, null, null, BoundBlockStatement(statements))
+    }
+
+    internal func Cancel(state: FieldSymbol, builder: FieldSymbol, setCancelled: MethodSymbol,
+        resources: ImmutableArray<FieldSymbol>) -> BoundBlockStatement {
+        let statements = List<BoundStatement>(resources.Length + 3)
+        AppendResources(statements, resources)
+        statements.Add(AsyncCompletionLowering.AssignState(machine, state, -2, services.UnitTypeSymbol))
+        statements.Add(Invoke(builder, setCancelled, Array.Empty<BoundExpression>()))
+        statements.Add(BoundReturnStatement(null))
+        return BoundBlockStatement(statements)
+    }
+
+    private func Invoke(builder: FieldSymbol, method: MethodSymbol, arguments: BoundExpression[]) -> BoundExpressionStatement {
+        let receiver = BoundMemberAccessExpression(BoundSelfExpression(machine), builder)
+        return BoundExpressionStatement(BoundInvocationExpression(method, arguments, receiver,
+            requiresReceiverAddress: builder.Type.IsValueType))
+    }
+
+    internal func AppendResources(statements: List<BoundStatement>, resources: ImmutableArray<FieldSymbol>) {
+        var index = resources.Length
+        while index > 0 {
+            index -= 1
+            AppendResource(statements, resources[index])
+        }
+    }
+
+    internal func AppendResource(statements: List<BoundStatement>, resource: FieldSymbol) {
+        let type = resource.Type
+        if !UseDisposalUtilities.TryResolveUseDisposeMethod(services, type, true, out let selected, out let useAwait) {
+            return
+        }
+        let method: MethodSymbol = selected else {
+            return
+        }
+
+        let instance = BoundSelfExpression(machine)
+        let receiver = BoundMemberAccessExpression(instance, resource)
+        let call = BoundExpressionStatement(
+            UseDisposalUtilities.CreateBlockingDisposeInvocationExpression(services, receiver, method, useAwait))
+        let clear = BoundAssignmentStatement(BoundFieldAssignmentExpression(instance, resource,
+            BoundDefaultValueExpression(type), services.UnitTypeSymbol, requiresReceiverAddress: machine.IsValueType))
+        let block = BoundBlockStatement(ImmutableArray.Create<BoundStatement>(call, clear))
+        if type.IsReferenceType && BoundBinaryOperator.TryLookup(services, SyntaxKind.NotEqualsToken, type, type, out let notEquals) {
+            let literal = BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, type)
+            statements.Add(BoundIfStatement(BoundBinaryExpression(receiver, notEquals, literal), block))
+        } else {
+            statements.Add(block)
+        }
+    }
+}
