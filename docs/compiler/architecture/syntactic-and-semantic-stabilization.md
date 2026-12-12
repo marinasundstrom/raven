@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Method group inference with known inputs (2026-12-12)
+
+Porting reference pack discovery exposed an order-dependent failure in
+`paths.Select(Path.GetFileName)`. The first usable signature supplied
+`ReadOnlySpan<char>` as the LINQ result, causing generic construction to fail
+during .NET emission. Both implementations now compare candidate inputs against
+the delegate inputs after substituting existing bounds, ignoring reference
+annotations. An identity match takes precedence. The first successful inference
+remains available if no identity match exists. Each attempt keeps its own bounds.
+
+The rule applies to shared delegate inference. The neoCLR structural function
+path and metadata reader and writer contracts are unchanged.
+
 ## Null-valued block results across cleanup (2026-12-10)
 
 A statically null trailing block value was stored in an object-typed temporary,

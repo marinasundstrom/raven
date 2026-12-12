@@ -24,6 +24,7 @@ internal static class MethodGroupInference {
         if candidates.IsDefaultOrEmpty {
             return false
         }
+        var fallback: TypeInferenceBounds? = null
         for candidate in candidates {
             if candidate is null {
                 continue
@@ -39,6 +40,7 @@ internal static class MethodGroupInference {
             // Backtrackable inference: try candidate against a copy, then commit.
             let temp = TypeInferenceBounds(substitutions)
             var ok = true
+            var exactInputs = true
             for i in 0..invoke.Parameters.Length {
                 let expectedParam = invoke.Parameters[i]
                 let candidateParam = constructedCandidate.Parameters[i]
@@ -47,6 +49,12 @@ internal static class MethodGroupInference {
                 if expectedParam.RefKind != candidateParam.RefKind {
                     ok = false
                     break
+                }
+                // A known delegate input should select the identity overload before its
+                // return type contributes bounds (e.g. string vs span for Path.GetFileName).
+                if candidates.Length > 1 && exactInputs {
+                    let input = OverloadInferenceTypes.SubstituteType(expectedParam.Type, substitutions)
+                    exactInputs = SymbolEqualityComparer.IgnoringNullability.Equals(input, candidateParam.Type)
                 }
                 if !TypeInferenceMatcher.TryInferFromTypes(compilation, expectedParam.Type, candidateParam.Type, temp, inferenceMethod, TypeInferenceBounds.BoundKind.Upper) {
                     ok = false
@@ -69,13 +77,23 @@ internal static class MethodGroupInference {
             // the resulting delegate type.
             temp.PreserveExistingFrom(substitutions)
 
-            // Commit inferred substitutions and their bounds.
+            if !exactInputs {
+                fallback ??= temp
+                continue
+            }
+
             substitutions.ReplaceWith(temp)
+            constraintFailure = null
             return true
         }
 
-        // No candidate could be used to infer the delegate conversion.
-        return false
+        if fallback is null {
+            return false
+        }
+
+        substitutions.ReplaceWith(fallback!)
+        constraintFailure = null
+        return true
     }
 
     internal static func TryConstructCandidate(candidate: MethodSymbol, delegateInvoke: MethodSymbol, compilation: MethodGroupInferenceServices, knownTargetSubstitutions: IReadOnlyDictionary<TypeParameterSymbol, TypeSymbol>?, out constraintFailure: TypeArgumentConstraintFailure?) -> MethodSymbol? {

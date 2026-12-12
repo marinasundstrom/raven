@@ -36,6 +36,7 @@ internal static class MethodGroupInference
         if (candidates.IsDefaultOrEmpty)
             return false;
 
+        TypeInferenceBounds? fallback = null;
         foreach (var candidate in candidates)
         {
             if (candidate is null)
@@ -60,6 +61,7 @@ internal static class MethodGroupInference
             var temp = new TypeInferenceBounds(substitutions);
 
             var ok = true;
+            var exactInputs = true;
 
             for (int i = 0; i < invoke.Parameters.Length; i++)
             {
@@ -71,6 +73,14 @@ internal static class MethodGroupInference
                 {
                     ok = false;
                     break;
+                }
+
+                // A known delegate input should select the identity overload before its
+                // return type contributes bounds (e.g. string vs span for Path.GetFileName).
+                if (candidates.Length > 1 && exactInputs)
+                {
+                    var input = OverloadInferenceTypes.SubstituteType(expectedParam.Type, substitutions);
+                    exactInputs = SymbolEqualityComparer.IgnoringNullability.Equals(input, candidateParam.Type);
                 }
 
                 if (!TypeInferenceMatcher.TryInferFromTypes(compilation, expectedParam.Type, candidateParam.Type, temp, inferenceMethod, TypeInferenceBounds.BoundKind.Upper))
@@ -94,14 +104,23 @@ internal static class MethodGroupInference
             // the resulting delegate type.
             temp.PreserveExistingFrom(substitutions);
 
-            // Commit inferred substitutions and their bounds.
-            substitutions.ReplaceWith(temp);
+            if (!exactInputs)
+            {
+                fallback ??= temp;
+                continue;
+            }
 
+            substitutions.ReplaceWith(temp);
+            constraintFailure = null;
             return true;
         }
 
-        // No candidate could be used to infer the delegate conversion.
-        return false;
+        if (fallback is null)
+            return false;
+
+        substitutions.ReplaceWith(fallback);
+        constraintFailure = null;
+        return true;
     }
 
     internal static MethodSymbol? TryConstructCandidate(

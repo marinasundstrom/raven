@@ -9,6 +9,24 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 [Trait("Target", "Shared")]
 public sealed class MethodGroupInferenceContractTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void KnownInputPrefersIdentityOverConversionRegardlessOfOrder(bool conversionFirst)
+    {
+        var t = Parameter("T", 0);
+        var r = Parameter("R", 1);
+        var input = Type("Input");
+        var result = Type("Result");
+        var converted = Method(Type("OtherResult"), Type("OtherInput"));
+        var exact = Method(result, input);
+        var services = new Services();
+        var bounds = new TypeInferenceBounds();
+        bounds.AddBound(services, t, input, TypeInferenceBounds.BoundKind.Lower);
+        Assert.True(Infer(services, Method(r, t), conversionFirst ? [converted, exact] : [exact, converted], bounds, out _));
+        Assert.Same(result, bounds[r]);
+    }
+
     [Fact]
     public void SignatureInfersInputsAndResult()
     {

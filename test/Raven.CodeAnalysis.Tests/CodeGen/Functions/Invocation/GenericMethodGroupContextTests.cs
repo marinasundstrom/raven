@@ -8,6 +8,31 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class GenericMethodGroupContextTests
 {
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void SelectFileNameInfersStringInsteadOfReadOnlySpan()
+    {
+        const string source = """
+            import System.IO.*
+            import System.Linq.*
+            class Operations {
+                static func Run(paths: string[]) -> string[] {
+                    return paths.Select(Path.GetFileName).OfType<string>().ToArray()
+                }
+            }
+            """;
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("file_name_projection", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(source)).AddReferences(references);
+        using var stream = new MemoryStream();
+        var emitted = compilation.Emit(stream);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var run = loaded.Assembly.GetType("Operations", true)!.GetMethod("Run")!;
+        var paths = new[] { Path.Combine("dir", "first.txt"), "second.txt" };
+        Assert.Equal(new[] { "first.txt", "second.txt" }, Assert.IsType<string[]>(run.Invoke(null, [paths])));
+    }
+
     [Theory]
     [InlineData("let convert: Func<object, T> = Operations.Convert<T>\nreturn convert(value)")]
     [InlineData("return Operations.Apply<T>(value, Operations.Convert<T>)")]

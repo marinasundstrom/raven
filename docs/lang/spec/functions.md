@@ -530,6 +530,12 @@ context is needed to select the intended overload:
 let writeLine: (string) -> () = Console.WriteLine
 ```
 
+When a generic call has already established the delegate input types, method
+group inference prefers an overload matching those inputs by identity over one
+requiring a conversion. For example, with a `string[]` source,
+`paths.Select(Path.GetFileName)` infers the result from the string overload.
+The final delegate conversion still checks the complete signature.
+
 Function types also work as explicit generic arguments in expressions, including
 constructor calls such as `List<() -> ()>()`. Binding these expressions preserves
 the normal constructor operation and initialization; unknown types inside the

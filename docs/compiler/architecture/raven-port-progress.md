@@ -16,6 +16,16 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Method group input matching (2026-12-12)
+
+The C# and Raven implementations now retain a fallback while checking for an
+identity match on known inputs. The conversion-first regression and the .NET
+LINQ execution test both failed before the fix. All 24 focused tests now pass,
+along with 4,650 C# parity cases. The emitted Raven inference component passed
+18 shared tests and IL verification against a friend-access copy of the Raven
+library. The full reference pack resolver now emits and runs, with a separate
+value constructor verification issue tracked during the port.
+
 ## Code generation debug helpers (2026-12-12)
 
 CodeGenFlags reads both environment switches when initialized. DebugUtils keeps
