@@ -1,0 +1,32 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.IO.*
+
+public static class RavenFileExtensions {
+    const Raven: string = ".rvn"
+
+    const LegacyRaven: string = ".rav"
+
+    const Project: string = ".rvnproj"
+
+    static readonly field All: ImmutableArray<string> = ImmutableArray.Create(Raven, LegacyRaven)
+
+    static func HasRavenExtension(path: string) -> bool {
+        ArgumentNullException.ThrowIfNull(path, nameof(path))
+        let extension = Path.GetExtension(path.AsSpan())
+        for candidate in All {
+            if extension.Equals(candidate.AsSpan(), StringComparison.OrdinalIgnoreCase) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    static func HasProjectExtension(path: string) -> bool {
+        ArgumentNullException.ThrowIfNull(path, nameof(path))
+        return Path.GetExtension(path.AsSpan()).Equals(Project.AsSpan(), StringComparison.OrdinalIgnoreCase)
+    }
+}

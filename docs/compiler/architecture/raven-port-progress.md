@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Compiler file extensions (2026-12-12)
+
+Both sources compare the final extension as a span with ordinal case-insensitive
+matching. The source extension array retains .rvn and .rav in order. Project
+detection remains separate. Fourteen C# cases run against both versions,
+including null argument names and non-source paths. C# parity passes 4,710 tests
+and ILVerify accepts the isolated Raven assembly.
+
+On .NET 11 a local probe warmed up both methods and measured zero current-thread
+managed bytes for 100,000 pairs of successful legacy-source and project checks
+in each implementation. This measurement excludes initialization. This is a
+compiler host utility and does not change the target runtime contract.
+
 ## Analyzer selection by name and category (2026-12-12)
 
 Both paths read the simple type name once. Wildcards and category selectors

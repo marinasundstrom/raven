@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Port RavenFileExtensions and avoid allocating extension substrings and capturing predicates in both implementations.
+
 - 2026-12-12: Port analyzer selection and share name matching between enable and disable checks in both implementations.
 
 - 2026-12-12: Port CompilationWithAnalyzersOptions with shared constructor, immutable copy and .NET metadata contracts.
