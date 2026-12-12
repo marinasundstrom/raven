@@ -442,23 +442,20 @@ public partial class Compilation
     private static MetadataReference[] EnsureMacroContractsReference(
         MetadataReference[] references)
     {
-        var contractsAssemblyPath = typeof(IMacroDefinition).Assembly.Location;
-        if (!string.IsNullOrWhiteSpace(contractsAssemblyPath) &&
-            !references
-                .OfType<PortableExecutableReference>()
-                .Any(reference => string.Equals(
-                    reference.FilePath,
-                    contractsAssemblyPath,
-                    StringComparison.OrdinalIgnoreCase)))
+        var path = typeof(IMacroDefinition).Assembly.Location;
+        if (string.IsNullOrWhiteSpace(path))
+            return references;
+
+        foreach (var reference in references)
         {
-            references =
-            [
-                .. references,
-                MetadataReference.CreateFromFile(contractsAssemblyPath)
-            ];
+            if (reference is PortableExecutableReference file &&
+                string.Equals(file.FilePath, path, StringComparison.OrdinalIgnoreCase))
+            {
+                return references;
+            }
         }
 
-        return references;
+        return [.. references, MetadataReference.CreateFromFile(path)];
     }
 
     private sealed record LocalMacroPartitionArtifact(

@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Port Compilation.AddSyntaxTreesWithLocalMacros and avoid repeated plugin checks, unnecessary declaration copies and helper searches in macro-free files in both compilers.
+
 - 2026-12-12: Resolve constructor calls in static methods when a same-named instance property or field of that type has no receiver. Local and parameter shadowing is preserved.
 
 - 2026-12-12: Port regular and script compilation input construction, annotate nullable assembly names and centralize the existing reference fallback in both implementations.

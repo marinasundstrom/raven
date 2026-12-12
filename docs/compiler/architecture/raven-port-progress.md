@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Local macro inputs (2026-12-12)
+
+Compilation now routes whole files and mixed declarations through the Raven
+local macro classifier. The shared tests check tree order and identity, mixed
+projections, preservation of submission inputs and adding the .NET contracts
+assembly just once. Both classifiers reuse the declaration list, avoid scanning
+for transitive helpers without a macro and check the plugin marker only once.
+Both implementations scan references directly to avoid a capturing predicate.
+
+The isolated Raven assembly passed ILVerify and 33 shared C# tests covering
+classification and compilation inputs. All 4,739 .NET 11 bootstrap parity cases and 44 focused tests
+passed. This covers input partitioning. Macro signature compilation, activation
+and execution still require the remaining compilation services.
+
+The .NET host contracts assembly is a PE reference. Native neoCLR metadata
+requires semantic references exclusively. Before enabling mixed local macros
+there, separate host macro compilation references from target consumer inputs
+and test the full activation path. No new native image behavior is claimed.
+
 ## Optional parameter image checks (2026-12-12)
 
 Rechecked the shared binder fix in `d98a278e7`. All 16 focused compiler tests

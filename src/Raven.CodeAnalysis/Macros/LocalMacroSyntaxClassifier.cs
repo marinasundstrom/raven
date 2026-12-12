@@ -23,9 +23,11 @@ internal static class LocalMacroSyntaxClassifier
     {
         ArgumentNullException.ThrowIfNull(syntaxTree);
 
-        if (IsCompilerPluginTree(syntaxTree))
-            return false;
+        return !IsCompilerPluginTree(syntaxTree) && ContainsOnlyLocalMacros(syntaxTree);
+    }
 
+    private static bool ContainsOnlyLocalMacros(SyntaxTree syntaxTree)
+    {
         var members = syntaxTree.GetRoot().Members;
         return members.Count > 0 &&
             members.All(member =>
@@ -54,15 +56,11 @@ internal static class LocalMacroSyntaxClassifier
     {
         ArgumentNullException.ThrowIfNull(syntaxTree);
 
-        if (IsCompilerPluginTree(syntaxTree))
-            return new LocalMacroSyntaxPartition(ConsumerTree: null, syntaxTree);
-
-        if (IsLocalMacroTree(syntaxTree))
+        if (IsCompilerPluginTree(syntaxTree) || ContainsOnlyLocalMacros(syntaxTree))
             return new LocalMacroSyntaxPartition(null, syntaxTree);
 
-        var declarations = GetTopLevelMacroDeclarations(syntaxTree)
-            .ToArray();
-        if (declarations.Length == 0)
+        var declarations = GetTopLevelMacroDeclarations(syntaxTree);
+        if (declarations.Count == 0)
             return new LocalMacroSyntaxPartition(syntaxTree, null);
 
         return new LocalMacroSyntaxPartition(
@@ -98,7 +96,7 @@ internal static class LocalMacroSyntaxClassifier
             .OfType<TypeDeclarationSyntax>()
             .Where(static declaration => !declaration.Ancestors().OfType<TypeDeclarationSyntax>().Any());
 
-    private static IEnumerable<MemberDeclarationSyntax> GetTopLevelMacroDeclarations(SyntaxTree syntaxTree)
+    private static IReadOnlyList<MemberDeclarationSyntax> GetTopLevelMacroDeclarations(SyntaxTree syntaxTree)
     {
         var declarations = new List<MemberDeclarationSyntax>();
         foreach (var declaration in GetTopLevelTypeDeclarations(syntaxTree)
@@ -116,6 +114,9 @@ internal static class LocalMacroSyntaxClassifier
         {
             declarations.Add(declaration);
         }
+
+        if (declarations.Count == 0)
+            return declarations;
 
         var candidates = syntaxTree.GetRoot()
             .DescendantNodes()

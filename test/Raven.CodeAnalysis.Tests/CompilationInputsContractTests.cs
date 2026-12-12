@@ -1,3 +1,4 @@
+using Raven.CodeAnalysis.Macros;
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Tests;
@@ -54,6 +55,53 @@ public sealed class CompilationInputsContractTests
         Assert.Same(macro, Assert.Single(updated.MacroSyntaxTrees));
         Assert.Same(reference, Assert.Single(updated.References));
         Assert.Same(updated, Assert.IsType<CompilationReference>(updated.ToMetadataReference()).Compilation);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void WholeMacroFilesAndOrdinaryTreesKeepTheirOrderAndIdentity()
+    {
+        var first = SyntaxTree.ParseText("class First {}");
+        var second = SyntaxTree.ParseText("func Second() -> int => 2");
+        var marked = SyntaxTree.ParseText("[LocalMacro] class Helper {}");
+        var plugin = SyntaxTree.ParseText("[assembly: RavenCompilerPlugin]\nclass Plugin {}");
+        var original = Compilation.Create("Original", [first]).AddMacroSyntaxTrees(marked);
+        var updated = original.AddSyntaxTreesWithLocalMacros(plugin, second);
+
+        Assert.Equal(new[] { first, second }, updated.SyntaxTrees);
+        Assert.Equal(new[] { marked, plugin }, updated.MacroSyntaxTrees);
+        Assert.Empty(updated.References);
+        Assert.Same(first, Assert.Single(original.SyntaxTrees));
+        Assert.Same(marked, Assert.Single(original.MacroSyntaxTrees));
+    }
+
+    [Fact, Trait("Target", "DotNet")]
+    public void MixedFilesAddMacroContractsOnceAndPreserveSubmissionInputs()
+    {
+        var mixed = SyntaxTree.ParseText("[LocalMacro] class Helper {}\nclass Consumer {}", path: "mixed.rvn");
+        var original = Compilation.CreateScriptCompilation("Script", Submission(), options: CompilationOptions.DotNet);
+        var dependency = Compilation.Create("Dependency").ToMetadataReference();
+        var updated = original.AddReferences(dependency).AddSyntaxTreesWithLocalMacros(mixed);
+        Assert.Same(original.ScriptCompilationInfo, updated.ScriptCompilationInfo);
+        Assert.Same(original.Options, updated.Options);
+        Assert.Same(original.SyntaxTrees[0], updated.SyntaxTrees[0]);
+        Assert.Equal(2, updated.SyntaxTrees.Length);
+        var consumer = updated.SyntaxTrees[1];
+        var macro = Assert.Single(updated.MacroSyntaxTrees);
+        Assert.Equal(mixed.FilePath, macro.FilePath);
+        Assert.Equal(mixed.FilePath, consumer.FilePath);
+        Assert.Contains("class Helper", macro.GetText()!.ToString());
+        Assert.DoesNotContain("class Consumer", macro.GetText()!.ToString());
+        Assert.Contains("class Consumer", consumer.GetText()!.ToString());
+        Assert.DoesNotContain("class Helper", consumer.GetText()!.ToString());
+        var contracts = typeof(IMacroDefinition).Assembly.Location;
+        Assert.Collection(updated.References,
+            item => Assert.Same(dependency, item),
+            item => Assert.Equal(contracts, Assert.IsType<PortableExecutableReference>(item).FilePath));
+
+        var again = updated.AddSyntaxTreesWithLocalMacros(mixed);
+        Assert.Equal(updated.References.ToArray(), again.References.ToArray());
+        Assert.Equal(2, again.MacroSyntaxTrees.Length);
+        Assert.Empty(original.References);
     }
 
     [Theory, Trait("Target", "Shared")]

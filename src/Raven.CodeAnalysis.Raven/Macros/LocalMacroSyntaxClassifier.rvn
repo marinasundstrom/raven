@@ -20,9 +20,10 @@ internal static class LocalMacroSyntaxClassifier {
 
     static func IsLocalMacroTree(syntaxTree: SyntaxTree) -> bool {
         ArgumentNullException.ThrowIfNull(syntaxTree)
-        if IsCompilerPluginTree(syntaxTree) {
-            return false
-        }
+        return !IsCompilerPluginTree(syntaxTree) && ContainsOnlyLocalMacros(syntaxTree)
+    }
+
+    private static func ContainsOnlyLocalMacros(syntaxTree: SyntaxTree) -> bool {
         let members = syntaxTree.GetRoot().Members
         return members.Count > 0 && members.All((member) => member match {
             MacroDeclarationSyntax => true
@@ -41,14 +42,11 @@ internal static class LocalMacroSyntaxClassifier {
 
     static func Partition(syntaxTree: SyntaxTree) -> LocalMacroSyntaxPartition {
         ArgumentNullException.ThrowIfNull(syntaxTree)
-        if IsCompilerPluginTree(syntaxTree) {
+        if IsCompilerPluginTree(syntaxTree) || ContainsOnlyLocalMacros(syntaxTree) {
             return LocalMacroSyntaxPartition(null, syntaxTree)
         }
-        if IsLocalMacroTree(syntaxTree) {
-            return LocalMacroSyntaxPartition(null, syntaxTree)
-        }
-        let declarations = GetTopLevelMacroDeclarations(syntaxTree).ToArray()
-        if declarations.Length == 0 {
+        let declarations = GetTopLevelMacroDeclarations(syntaxTree)
+        if declarations.Count == 0 {
             return LocalMacroSyntaxPartition(syntaxTree, null)
         }
         return LocalMacroSyntaxPartition(CreateConsumerProjection(syntaxTree, declarations), CreateMacroProjection(syntaxTree, declarations))
@@ -72,7 +70,7 @@ internal static class LocalMacroSyntaxClassifier {
             .Where((declaration) => !declaration.Ancestors().OfType<TypeDeclarationSyntax>().Any())
     }
 
-    private static func GetTopLevelMacroDeclarations(syntaxTree: SyntaxTree) -> IEnumerable<MemberDeclarationSyntax> {
+    private static func GetTopLevelMacroDeclarations(syntaxTree: SyntaxTree) -> IReadOnlyList<MemberDeclarationSyntax> {
         let declarations = List<MemberDeclarationSyntax>()
         for declaration in GetTopLevelTypeDeclarations(syntaxTree)
             .Where((declaration) => declaration.Parent is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax)
@@ -83,6 +81,10 @@ internal static class LocalMacroSyntaxClassifier {
             .Where((declaration) => declaration.Parent is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax) {
             declarations.Add(declaration)
         }
+        if declarations.Count == 0 {
+            return declarations
+        }
+
         let candidates = syntaxTree.GetRoot().DescendantNodes().OfType<MemberDeclarationSyntax>()
             .Where((declaration) => declaration.Parent is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax)
             .OfType<GlobalStatementSyntax>().Where((declaration) => !declarations.Contains(declaration)).ToArray()

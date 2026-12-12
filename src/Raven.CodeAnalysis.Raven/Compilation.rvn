@@ -148,6 +148,47 @@ public open partial class Compilation {
         => Compilation(AssemblyName, SyntaxTrees.Concat(syntaxTrees).ToArray(), MacroSyntaxTrees,
             _references, _macroReferences, Options, GeneratorDiagnostics, ScriptCompilationInfo)
 
+    func AddSyntaxTreesWithLocalMacros(params syntaxTrees: SyntaxTree[]) -> Compilation {
+        let localMacroTrees = List<SyntaxTree>()
+        let consumerTrees = List<SyntaxTree>()
+        var hasDeclarationPartition = false
+        for syntaxTree in syntaxTrees {
+            let partition = LocalMacroSyntaxClassifier.Partition(syntaxTree)
+            if let consumer: SyntaxTree = partition.ConsumerTree {
+                consumerTrees.Add(consumer)
+            }
+            if let macroTree: SyntaxTree = partition.MacroTree {
+                localMacroTrees.Add(macroTree)
+                if partition.ConsumerTree is not null {
+                    hasDeclarationPartition = true
+                }
+            }
+        }
+
+        let references = if hasDeclarationPartition { EnsureMacroContractsReference(_references) } else { _references }
+        return Compilation(AssemblyName, SyntaxTrees.Concat(consumerTrees).ToArray(),
+            MacroSyntaxTrees.Concat(localMacroTrees).ToArray(), references, _macroReferences,
+            Options, GeneratorDiagnostics, ScriptCompilationInfo)
+    }
+
+    private static func EnsureMacroContractsReference(references: MetadataReference[]) -> MetadataReference[] {
+        let path = typeof(IMacroDefinition).Assembly.Location
+        if string.IsNullOrWhiteSpace(path) {
+            return references
+        }
+
+        for reference in references {
+            let file: PortableExecutableReference = reference else {
+                continue
+            }
+            if string.Equals(file.FilePath, path, StringComparison.OrdinalIgnoreCase) {
+                return references
+            }
+        }
+
+        return [...references, MetadataReference.CreateFromFile(path)]
+    }
+
     func AddMacroSyntaxTrees(params syntaxTrees: SyntaxTree[]) -> Compilation
         => Compilation(AssemblyName, SyntaxTrees, MacroSyntaxTrees.Concat(syntaxTrees).ToArray(),
             _references, _macroReferences, Options, GeneratorDiagnostics, ScriptCompilationInfo)
