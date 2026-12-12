@@ -1,0 +1,102 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface DefaultConstructorModel {
+    func GetDeclaredTypeSymbolForDeclaration(node: SyntaxNode) -> SourceNamedTypeSymbol
+}
+
+internal interface DefaultConstructorServices : IntrinsicTypeServices {
+    func GetConstructorModel(tree: SyntaxTree) -> DefaultConstructorModel?
+}
+
+public open partial class Compilation {
+    internal func EnsureDefaultConstructorsDeclared(services: DefaultConstructorServices) {
+        let hasInstanceConstructor = Dictionary<SourceNamedTypeSymbol, bool>(SymbolEqualityComparer.Default)
+        for tree in SyntaxTrees {
+            let model: DefaultConstructorModel = services.GetConstructorModel(tree) else {
+                continue
+            }
+            let root: CompilationUnitSyntax = tree.GetRoot() else {
+                continue
+            }
+
+            for node in root.DescendantNodes() {
+                let declaration: TypeDeclarationSyntax = node else {
+                    continue
+                }
+                if declaration is not (ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax) ||
+                    declaration.Parent is TypeDeclarationStatementSyntax ||
+                    declaration.FirstAncestorOrSelf<UnionDeclarationSyntax>() is not null {
+                    continue
+                }
+
+                let type = model.GetDeclaredTypeSymbolForDeclaration(declaration)
+                if type.IsStatic || type is UnionSymbol ||
+                    hasInstanceConstructor.TryGetValue(type, out let declared) && declared {
+                    continue
+                }
+
+                hasInstanceConstructor[type] = DeclaresInstanceConstructor(declaration)
+            }
+        }
+
+        var unitType: NamedTypeSymbol? = null
+        for entry in hasInstanceConstructor {
+            let type = entry.Key
+            if entry.Value && type.TypeKind != TypeKind.Struct {
+                continue
+            }
+
+            if type.GetDeclaredMembersWithoutEnsuring(".ctor").Any(static func(member) => member is MethodSymbol {
+                MethodKind: MethodKind.Constructor, IsStatic: false, Parameters: { Length: 0 }
+            }) {
+                continue
+            }
+
+            if entry.Value {
+                // Parameterized structs retain the zero-initializing value constructor.
+                SynthesizedDefaultValueTypeConstructorSymbol(type, services)
+                continue
+            }
+
+            let location = type.Locations.FirstOrDefault() ?? Location.None
+            let references: SyntaxReference[] = if let reference: SyntaxReference = type.DeclaringSyntaxReferences.FirstOrDefault() {
+                [reference]
+            } else {
+                []
+            }
+            let result = unitType ?? services.GetSpecialType(SpecialType.System_Unit)
+            unitType = result
+            SourceMethodSymbol(".ctor", result, ImmutableArray<SourceParameterSymbol>.Empty,
+                type, type, NamespaceSymbolExtensions.AsSourceNamespace(type.ContainingNamespace),
+                [location], references, isStatic: false, methodKind: MethodKind.Constructor,
+                declaredAccessibility: Accessibility.Public)
+        }
+    }
+
+    private static func DeclaresInstanceConstructor(declaration: TypeDeclarationSyntax) -> bool {
+        if declaration.ParameterList is not null {
+            return true
+        }
+
+        for member in declaration.Members {
+            member match {
+                ConstructorDeclarationSyntax constructor when !constructor.Modifiers.Any(static func(modifier) => modifier.Kind == SyntaxKind.StaticKeyword) => {
+                    return true
+                }
+                ParameterlessConstructorDeclarationSyntax initializer when !initializer.Modifiers.Any(static func(modifier) => modifier.Kind == SyntaxKind.StaticKeyword) => {
+                    return true
+                }
+                _ => {}
+            }
+        }
+
+        return false
+    }
+}

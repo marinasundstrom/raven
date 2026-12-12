@@ -12,7 +12,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : DeclarationPhaseServices
+public partial class Compilation : DeclarationPhaseServices, DefaultConstructorServices
 {
     private readonly ConcurrentDictionary<SyntaxTree, SemanticModel> _semanticModels = new();
     private readonly ConcurrentDictionary<SyntaxTree, SemanticModel> _generatedSemanticModels = new();
@@ -528,7 +528,10 @@ public partial class Compilation : DeclarationPhaseServices
 
     void DeclarationPhaseServices.SelectSourceObjectRoot() => SelectSourceObjectRoot();
 
-    void DeclarationPhaseServices.EnsureDefaultConstructorsDeclared() => EnsureDefaultConstructorsDeclared();
+    void DeclarationPhaseServices.EnsureDefaultConstructorsDeclared() => EnsureDefaultConstructorsDeclared(this);
+
+    DefaultConstructorModel? DefaultConstructorServices.GetConstructorModel(SyntaxTree tree)
+        => _semanticModels.TryGetValue(tree, out var model) ? model : null;
 
     private void EnsureSemanticModelsCreated()
     {
@@ -571,89 +574,13 @@ public partial class Compilation : DeclarationPhaseServices
             }
         }
     }
-
-    private void EnsureDefaultConstructorsDeclared()
-    {
-        var constructorFlags = new Dictionary<Symbol, ConstructorDeclarationFlags>(SymbolEqualityComparer.Default);
-
-        foreach (var syntaxTree in _syntaxTrees)
-        {
-            if (!_semanticModels.TryGetValue(syntaxTree, out var model))
-                continue;
-
-            if (syntaxTree.GetRoot() is not CompilationUnitSyntax root)
-                continue;
-
-            var typeDeclarations = root.DescendantNodes()
-                .OfType<TypeDeclarationSyntax>()
-                .Where(typeDecl => typeDecl.Parent is not TypeDeclarationStatementSyntax)
-                .Where(typeDecl => !typeDecl.Ancestors().OfType<UnionDeclarationSyntax>().Any())
-                .Where(typeDecl => typeDecl is ClassDeclarationSyntax or StructDeclarationSyntax or RecordDeclarationSyntax);
-
-            foreach (var classDecl in typeDeclarations)
-            {
-                var symbol = model.GetDeclaredTypeSymbolForDeclaration(classDecl);
-
-                constructorFlags.TryGetValue(symbol, out var flags);
-
-                if (classDecl is ClassDeclarationSyntax { ParameterList: not null } or RecordDeclarationSyntax { ParameterList: not null })
-                    flags.HasPrimaryConstructor = true;
-
-                if (classDecl.Members.OfType<ConstructorDeclarationSyntax>()
-                    .Any(c => !c.Modifiers.Any(m => m.Kind == SyntaxKind.StaticKeyword)))
-                {
-                    flags.HasExplicitInstanceConstructor = true;
-                }
-
-                constructorFlags[symbol] = flags;
-            }
-        }
-
-        foreach (var (symbol, flags) in constructorFlags)
-        {
-            if (symbol is not SourceNamedTypeSymbol sourceType)
-                continue;
-
-            if (sourceType is UnionSymbol)
-                continue;
-
-            if (sourceType.IsStatic)
-                continue;
-
-            if (flags.HasPrimaryConstructor || flags.HasExplicitInstanceConstructor)
-                continue;
-
-            if (sourceType.Constructors.Any(c => !c.IsStatic && c.Parameters.Length == 0))
-                continue;
-
-            var location = sourceType.Locations.FirstOrDefault() ?? Location.None;
-            var reference = sourceType.DeclaringSyntaxReferences.FirstOrDefault();
-            var references = reference is null ? Array.Empty<SyntaxReference>() : new[] { reference };
-
-            _ = new SourceMethodSymbol(
-                ".ctor",
-                GetSpecialType(SpecialType.System_Unit),
-                ImmutableArray<SourceParameterSymbol>.Empty,
-                sourceType,
-                sourceType,
-                sourceType.ContainingNamespace?.AsSourceNamespace(),
-                new[] { location },
-                references,
-                isStatic: false,
-                methodKind: MethodKind.Constructor,
-                declaredAccessibility: Accessibility.Public);
-        }
-    }
-
-    private struct ConstructorDeclarationFlags
-    {
-        public bool HasPrimaryConstructor;
-        public bool HasExplicitInstanceConstructor;
-    }
 }
 
-public partial class SemanticModel : SourceDeclarationModel
+public partial class SemanticModel : SourceDeclarationModel, DefaultConstructorModel
 {
+    SourceNamedTypeSymbol DefaultConstructorModel.GetDeclaredTypeSymbolForDeclaration(SyntaxNode node)
+        => GetDeclaredTypeSymbolForDeclaration(node);
+
     void SourceDeclarationModel.EnsureDeclarations() => EnsureDeclarations();
 
     void SourceDeclarationModel.EnsureSourceCoreNamespaceValuesDeclared() => EnsureSourceCoreNamespaceValuesDeclared();

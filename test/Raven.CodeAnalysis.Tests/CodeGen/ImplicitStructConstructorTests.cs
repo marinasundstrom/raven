@@ -6,6 +6,26 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class ImplicitStructConstructorTests
 {
     [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("struct Item(value: int) {}")]
+    [InlineData("record struct Item(Value: int) {}")]
+    [InlineData("struct Item { init(value: int) {} }")]
+    public void SignaturePassPublishesOneImplicitValueConstructor(string source)
+    {
+        var tree = SyntaxTree.ParseText(source);
+        var compilation = Compilation.Create("StructSignatures", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        compilation.EnsureSourceDeclarationsDeclared();
+        var declaration = Assert.Single(tree.GetRoot().DescendantNodes().OfType<TypeDeclarationSyntax>());
+        Assert.True(compilation.TryGetDeclaredTypeSymbol(declaration, out var type));
+        var constructor = Assert.Single(type.GetDeclaredMembersWithoutEnsuring(".ctor").OfType<MethodSymbol>(),
+            method => !method.IsStatic && method.Parameters.IsEmpty);
+        Assert.True(constructor.IsImplicitlyDeclared);
+        compilation.EnsureSourceDeclarationsComplete();
+        Assert.Same(constructor, Assert.Single(type.Constructors, method => !method.IsStatic && method.Parameters.IsEmpty));
+    }
+
+    [Theory]
     [Trait("Target", "DotNet")]
     [InlineData("struct", false)]
     [InlineData("record struct", false)]

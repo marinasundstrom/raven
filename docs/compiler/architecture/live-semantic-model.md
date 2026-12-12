@@ -106,6 +106,13 @@ document's member signatures before synthesizing default constructors. Completio
 uses a fresh snapshot of the models, creates all declaration binders, then
 completes sealed hierarchies. Only then can queued document requests proceed.
 
+After member signatures are available, default constructor synthesis combines
+instance constructor declarations across partial types. Static constructors do
+not suppress an instance default. The pass looks only at already-declared
+`.ctor` members to avoid forcing primary constructor completion. Parameterized
+structs and record structs retain a zero-initializing value constructor unless
+an explicit parameterless one exists. The binder reuses this symbol.
+
 The host supplies a stable snapshot for each pass through
 `DeclarationPhaseServices.GetDeclarationModels`. The C# host uses the snapshot
 returned by `ConcurrentDictionary.Values` directly. A recursive query on the

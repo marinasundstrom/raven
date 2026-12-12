@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Default constructor synthesis (2026-12-12)
+
+The compilation combines constructor declarations across partial types and ignores static initializers when deciding whether to supply an instance constructor. The host resolves declarations per tree and supplies the selected runtime's special types. Synthesis reuses the Unit symbol within the pass, checks only declared constructor members and avoids building a separate constructor array.
+
+Nine shared cases cover partial declarations in either order, initialization blocks, value types, repeated synthesis, Unit lookup and completion boundaries. Three integration cases check identity across signature binding and completion. On .NET 11, 4,938 C# parity tests, 240 isolated Raven tests and 113 focused tests passed. ILVerify accepted the Raven probe. Coverage includes .NET execution, portable lowering and neoCLR semantic binding. Native neoCLR execution remains untested. The full integration build at `94c018234` predates this slice.
+
 ## Source declaration phases (2026-12-12)
 
 Both implementations coordinate types, signatures, declaration binders and sealed hierarchy completion through the declaration access lease. The host provides stable model snapshots, setup, source root selection and default constructor synthesis. The compiler takes a fresh snapshot after signatures and publishes completion only after all hierarchy checks. Individual semantic model callbacks remain C# host work.

@@ -1,5 +1,20 @@
 # Syntactic and semantic stabilization
 
+## Constructor identity during signature declaration (2026-12-12)
+
+The compilation-wide constructor pass missed struct primary constructors and
+could publish an ordinary source constructor before binding selected the
+zero-initializing value constructor. Both implementations now use the same
+value-constructor symbol as the binder for parameterized structs and record
+structs. The pass also recognizes instance `init {}` declarations, combines
+partial declarations, and inspects declared constructors without triggering
+completion. The public construction rules are unchanged.
+
+`DefaultConstructorSynthesisTests` exercise the two implementations with
+shared symbols. `ImplicitStructConstructorTests` check that signature binding
+and completion expose the same constructor, plus .NET execution, neoCLR
+semantic binding and portable lowering.
+
 ## Explicit owner for neoCLR source async types (2026-12-12)
 
 The previous source classifier compared two nullable assembly names. A detached
