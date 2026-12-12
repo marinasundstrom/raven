@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Full Raven library integration at `573ce6dd2` (2026-12-12)
+
+The isolated .NET 11 build through lazy extension scope lookup finished
+in 1h43m10s with 3,262 warnings and zero errors. All 5,139 Raven parity
+cases passed without skips. The corresponding C# run passed 5,075 cases.
+The Raven harness includes 64 additional checks. SHA-256 verification
+matched the newly built assembly to the harness copy and the archived
+C# seed and driver to their manifest entries. The logs and preserved
+assemblies are under `artifacts/compiler-port/integration-573ce6dd2`.
+
+This snapshot still uses C# services. It predates the subsequent lookup
+and lowering ports and does not establish self-hosting or native execution.
+
 ## Match arm control flow (2026-12-12)
 
 MatchLowering shares a single traversal between statement and expression
