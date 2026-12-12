@@ -40,11 +40,7 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     private ErrorTypeSymbolImplementation _errorTypeSymbol;
     private NullTypeSymbol _nullTypeSymbol;
     private UnitTypeSymbol? _unitTypeSymbol;
-    private readonly object _semanticModelSetupGate = new();
-    private bool _sourceTypesInitialized;
-    private bool _isPopulatingSourceTypes;
     private int _sourceNamespaceLookupDeclarationCompletionSuppression;
-    private int _semanticModelSetupThreadId;
     private readonly object _declarationGate = new();
     private readonly object _declarationTableGate = new();
     private bool _sourceTypeDeclarationsDeclared;
@@ -108,6 +104,7 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
 
         AssemblyName = string.IsNullOrWhiteSpace(assemblyName) ? "assembly" : assemblyName;
         _syntaxTrees = syntaxTrees;
+        _semanticModels = new SemanticModelStore<SemanticModel>(syntaxTrees, tree => new SemanticModel(this, tree));
         _macroSyntaxTrees = macroSyntaxTrees;
         _references = references;
         _macroReferences = macroReferences;

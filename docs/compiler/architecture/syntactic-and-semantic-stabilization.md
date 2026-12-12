@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Generated syntax tree ownership in position queries (2026-12-12)
+
+A registered generated tree and an unrelated source tree can have the same
+text. The position overload of `GetSemanticModel` previously tried local macro
+projection first and could select the unrelated model. The regression reproduced
+this difference from the ordinary overload. Both overloads now check ownership
+before projection. `SemanticModelCachingTests` covers the start and end of the
+tree and the invalid-position guard. `SemanticModelStoreTests` covers registration,
+replacement, transient models, concurrency, retries and local macro projections.
+
 ## Constructor identity during signature declaration (2026-12-12)
 
 The compilation-wide constructor pass missed struct primary constructors and

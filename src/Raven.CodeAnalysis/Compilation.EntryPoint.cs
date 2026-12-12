@@ -43,7 +43,7 @@ public partial class Compilation
                 return;
 
             EnsureSemanticModelsCreated();
-            foreach (var model in _semanticModels.Values.ToArray())
+            foreach (var model in _semanticModels.SourceModels)
             {
                 if (model.SyntaxTree.GetRoot() is CompilationUnitSyntax compilationUnit)
                     model.EnsureTopLevelFunctionDeclarations(compilationUnit);

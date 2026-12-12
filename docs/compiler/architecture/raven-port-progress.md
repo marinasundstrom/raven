@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Semantic model creation and tree ownership (2026-12-12)
+
+The generic store owns source snapshots, generated registrations, transient lookup, bulk creation and projection matching. Both implementations serialize model creation on cache misses and preserve successful entries across a failed setup. Entry point discovery now uses the existing source snapshot directly. The concrete SemanticModel factory and public API adapters remain in the C# host.
+
+Six shared tests cover ownership, concurrent and recursive setup, recovery, snapshots and split local macros. A public API regression reproduced a generated tree selecting an unrelated document with matching text and passed after the fix. On .NET 11, 4,944 C# parity tests and 246 isolated Raven tests passed. ILVerify accepted the probe. The focused semantic and macro run passed 65 tests. A second run passed 30 tests including entry points and the repeated regression. The full integration build at `94c018234` predates the store. Native neoCLR execution remains untested.
+
 ## Default constructor synthesis (2026-12-12)
 
 The compilation combines constructor declarations across partial types and ignores static initializers when deciding whether to supply an instance constructor. The host resolves declarations per tree and supplies the selected runtime's special types. Synthesis reuses the Unit symbol within the pass, checks only declared constructor members and avoids building a separate constructor array.

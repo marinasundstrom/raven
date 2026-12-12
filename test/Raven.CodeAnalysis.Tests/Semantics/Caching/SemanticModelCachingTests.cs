@@ -9,6 +9,22 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class SemanticModelCachingTests : CompilationTestBase
 {
+    [Fact, Trait("Target", "Shared")]
+    public void GetSemanticModel_RegisteredGeneratedTreeKeepsOwnerBeforeTextProjection()
+    {
+        var owner = SyntaxTree.ParseText("class Owner {}");
+        var other = SyntaxTree.ParseText("class Other {}");
+        var generated = SyntaxTree.ParseText("class Other {}");
+        var compilation = CreateCompilation(owner).AddSyntaxTrees(other);
+        var model = compilation.GetSemanticModel(owner);
+        compilation.RegisterGeneratedSyntaxTree(generated, model);
+
+        Assert.Same(model, compilation.GetSemanticModel(generated));
+        Assert.Same(model, compilation.GetSemanticModel(generated, 0));
+        Assert.Same(model, compilation.GetSemanticModel(generated, generated.Length));
+        Assert.Throws<ArgumentOutOfRangeException>(() => compilation.GetSemanticModel(generated, generated.Length + 1));
+    }
+
     [Fact]
     public void GetSemanticModel_DistinguishesNullAndForeignSyntaxTrees()
     {

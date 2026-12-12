@@ -1,0 +1,130 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class SemanticModelStore<TModel>(trees: SyntaxTree[], create: (SyntaxTree) -> TModel) where TModel: class {
+    private readonly field _source: ConcurrentDictionary<SyntaxTree, TModel> = ConcurrentDictionary<SyntaxTree, TModel>()
+
+    private readonly field _generated: ConcurrentDictionary<SyntaxTree, TModel> = ConcurrentDictionary<SyntaxTree, TModel>()
+
+    private readonly field _gate: object = object()
+
+    private field _initialized: bool
+
+    private field _initializing: bool
+
+    internal val SourceModels: ICollection<TModel> => _source.Values
+
+    internal val GeneratedModels: ICollection<TModel> => _generated.Values
+
+    internal func GetSource(tree: SyntaxTree) -> TModel? {
+        return if _source.TryGetValue(tree, out let model) then model else null
+    }
+
+    internal func GetExisting(tree: SyntaxTree) -> TModel? {
+        if _source.TryGetValue(tree, out let model) {
+            return model
+        }
+
+        return if _generated.TryGetValue(tree, out let generated) then generated else null
+    }
+
+    internal func GetOrCreate(tree: SyntaxTree) -> TModel? {
+        if let existing: TModel = GetExisting(tree) {
+            return existing
+        }
+        if !trees.Contains(tree) {
+            return null
+        }
+
+        lock _gate {
+            return _source.GetOrAdd(tree, create)
+        }
+    }
+
+    internal func CreateTransient(tree: SyntaxTree) -> TModel? {
+        if _generated.TryGetValue(tree, out let generated) {
+            return generated
+        }
+
+        return if trees.Contains(tree) then create(tree) else null
+    }
+
+    internal func RegisterGenerated(tree: SyntaxTree, model: TModel) {
+        if !trees.Contains(tree) {
+            _generated[tree] = model
+        }
+    }
+
+    internal func EnsureCreated(setup: CompilerSetupInstrumentation) {
+        setup.RecordEnsureSemanticModelsCreatedCall()
+        if Volatile.Read(ref _initialized) {
+            return
+        }
+
+        lock _gate {
+            // Other threads wait on the lock. A recursive request must not restart the pass.
+            if _initialized || _initializing {
+                return
+            }
+
+            _initializing = true
+            try {
+                for tree in trees {
+                    if _source.ContainsKey(tree) {
+                        continue
+                    }
+
+                    setup.RecordSemanticModelCreated()
+                    _source[tree] = create(tree)
+                }
+
+                Volatile.Write(ref _initialized, true)
+            } finally {
+                _initializing = false
+            }
+        }
+    }
+
+    internal func FindProjection(authored: SyntaxTree, position: int, macroTrees: SyntaxTree[]) -> SyntaxTree? {
+        let preferMacro = LocalMacroSyntaxClassifier.IsLocalMacroPosition(authored, position)
+        let partition = LocalMacroSyntaxClassifier.Partition(authored)
+        let projected = if preferMacro {
+            partition.MacroTree ?? partition.ConsumerTree
+        } else {
+            partition.ConsumerTree ?? partition.MacroTree
+        }
+        let text: string = projected?.GetText()?.ToString() else {
+            return null
+        }
+
+        let first = if preferMacro then macroTrees else trees
+        let second = if preferMacro then trees else macroTrees
+        if !string.IsNullOrWhiteSpace(authored.FilePath) {
+            if let found: SyntaxTree = Find(first, text, authored.FilePath) ?? Find(second, text, authored.FilePath) {
+                return found
+            }
+        }
+
+        return Find(first, text, null) ?? Find(second, text, null)
+    }
+
+    private static func Find(candidates: SyntaxTree[], text: string, path: string?) -> SyntaxTree? {
+        for tree in candidates {
+            if path is not null && !string.Equals(tree.FilePath, path, StringComparison.OrdinalIgnoreCase) {
+                continue
+            }
+            if string.Equals(tree.GetText()?.ToString(), text, StringComparison.Ordinal) {
+                return tree
+            }
+        }
+
+        return null
+    }
+}

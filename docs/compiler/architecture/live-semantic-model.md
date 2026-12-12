@@ -99,6 +99,19 @@ union-symbol contract first: source union classification can bind attributes.
 This keeps formatting used by binder lifecycle snapshots from triggering unrelated
 declaration work, while preserving explicitly requested union display.
 
+Both `GetSemanticModel` overloads resolve tree identity before considering
+local macro projections. A generated tree keeps the model registered by its
+expansion, even if a different source file has identical text. Position lookup
+still checks the supplied tree's bounds. For a split authored document, it
+prefers the projection for the requested position, matching path and text
+before falling back to exact text alone.
+
+The compilation keeps source and generated models separate. Declaration and
+entry point passes take source snapshots only. Transient source models do not
+replace cached ones. Concurrent creation and bulk setup share a lock on misses,
+while an existing model can be returned without scanning the source tree array.
+A failed bulk pass retains published models and retries missing entries.
+
 Source declaration work proceeds in compilation-wide passes. A type request
 creates every document's type shells, selects the source Object root when enabled,
 then declares source-core namespace values. Signature requests also bind every
