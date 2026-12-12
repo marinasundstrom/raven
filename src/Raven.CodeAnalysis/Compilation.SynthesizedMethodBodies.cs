@@ -1,6 +1,14 @@
+using System;
 using System.Collections.Concurrent;
 
 namespace Raven.CodeAnalysis;
+
+internal interface SynthesizedMethodBodyServices
+{
+    BoundBlockStatement? CreateBody(MethodSymbol method);
+
+    BoundBlockStatement LowerBody(MethodSymbol method, BoundBlockStatement original);
+}
 
 public partial class Compilation
 {
@@ -9,38 +17,31 @@ public partial class Compilation
     private readonly ConcurrentDictionary<MethodSymbol, BoundBlockStatement> _loweredSynthesizedMethodBodies =
         new(SymbolEqualityComparer.Default);
 
-    internal bool TryGetSynthesizedMethodBody(
-        MethodSymbol method,
-        BoundTreeView view,
-        out BoundBlockStatement? body)
+    internal BoundBlockStatement? GetSynthesizedMethodBody(
+        SynthesizedMethodBodyServices services, MethodSymbol? method, BoundTreeView view)
     {
-        body = null;
+        if (view is not (BoundTreeView.Original or BoundTreeView.Lowered))
+            throw new ArgumentOutOfRangeException(nameof(view));
 
         if (method is null)
-            return false;
+            return null;
 
-        var cache = view == BoundTreeView.Lowered
-            ? _loweredSynthesizedMethodBodies
-            : _synthesizedMethodBodies;
+        if (view == BoundTreeView.Lowered && _loweredSynthesizedMethodBodies.TryGetValue(method, out var lowered))
+            return lowered;
 
-        if (cache.TryGetValue(method, out body))
-            return body is not null;
-
-        if (!_synthesizedMethodBodies.TryGetValue(method, out var originalBody))
+        if (!_synthesizedMethodBodies.TryGetValue(method, out var original))
         {
-            if (!SynthesizedMethodBodyFactory.TryCreate(this, method, out originalBody))
-                return false;
+            var created = services.CreateBody(method);
+            if (created is null)
+                return null;
 
-            _synthesizedMethodBodies[method] = originalBody;
+            // Concurrent readers must lower the same published original.
+            original = _synthesizedMethodBodies.GetOrAdd(method, created);
         }
 
         if (view == BoundTreeView.Original)
-        {
-            body = originalBody;
-            return true;
-        }
+            return original;
 
-        body = _loweredSynthesizedMethodBodies.GetOrAdd(method, static (m, original) => Lowerer.LowerBlock(m, original), originalBody);
-        return true;
+        return _loweredSynthesizedMethodBodies.GetOrAdd(method, services.LowerBody(method, original));
     }
 }

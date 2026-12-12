@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Synthesized method body views (2026-12-12)
+
+A single-body request for `BoundTreeView.Both` previously returned a lowered
+body on a cold lookup and an original body once the original was cached.
+Like SemanticModel.GetBoundNode, single-body lookup now rejects Both.
+It also rejects unknown view values. BoundTreePrinter still handles Both by
+requesting Original and Lowered separately.
+
+Creation can reenter lookup before the original is registered. Both compilers
+keep the first published original and lower that instance. A missing body
+remains retryable. The .NET emitter and the shared portable emitter continue
+to request Lowered.
+
 ## State-machine identity across rebinding (2026-12-12)
 
 Rebinding an async method or iterator under a different method key could

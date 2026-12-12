@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Synthesized method body lookup and lowering (2026-12-12)
+
+Both implementations cache original and lowered bodies by method identity.
+The SynthesizedMethodBodyServices contract separates body creation and
+lowering from lookup. The C# host currently supplies the full factory and
+lowerer. The new shared cases cover both request orders, missing bodies,
+reentrant creation and invalid views. Record deconstruction reproduced the
+invalid combined request before the fix with both cold and warm caches.
+
+On .NET 11, 4,837 C# parity cases, 144 isolated Raven cases and 63 adjacent
+cases passed, including record, union and portable declaration coverage.
+IL verification passed for the isolated assembly. Native execution remains
+untested.
+
 ## Entry-point resolution and bridge registration (2026-12-12)
 
 Compilation now filters the member stream once and reuses EntryPointSignature

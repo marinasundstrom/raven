@@ -168,6 +168,24 @@ public sealed class RecordClassSemanticTests : CompilationTestBase
         }
     }
 
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SingleSynthesizedBodyRejectsBothViewsEvenAfterCaching(bool warm)
+    {
+        var (compilation, tree) = CreateCompilation("record class Person(Name: string);");
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<RecordDeclarationSyntax>().Single();
+        var person = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        var method = person.GetMembers("Deconstruct").OfType<MethodSymbol>().Single();
+        if (warm)
+            Assert.True(compilation.TryGetSynthesizedMethodBody(method, BoundTreeView.Original, out _));
+
+        Assert.Throws<System.ArgumentOutOfRangeException>("view",
+            () => compilation.TryGetSynthesizedMethodBody(method, BoundTreeView.Both, out _));
+    }
+
     [Fact]
     public void RecordDeconstruct_HasSynthesizedBody()
     {
