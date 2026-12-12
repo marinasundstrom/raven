@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Compilation type construction (2026-12-12)
+
+Both implementations consume TypeConstructionServices for target-dependent
+construction. Structural functions skip nominal lookup, and nominal delegates
+allocate a single argument array after resolving the definition. Tuple storage
+uses the existing logical projection for wide tuples. The C# host still supplies
+setup, metadata lookup, runtime policy and synthesized delegate caching.
+
+On .NET 11, 4,818 C# parity cases, 154 adjacent tests and 47 tuple metadata
+tests passed. The isolated Raven assembly passed 120 tests and IL verification.
+The first-use empty tuple probe now returns System_Unit. Coverage includes
+neoCLR target semantics on the .NET host, without native execution.
+
 ## Source namespace creation and indexed functions (2026-12-12)
 
 SourceNamespaceServices supplies the source root and lazy declaration index.

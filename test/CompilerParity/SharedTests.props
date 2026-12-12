@@ -87,6 +87,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/MethodConstraintValidatorContractTests.cs" Link="Symbols/MethodConstraintValidatorContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/TypeInferenceMatcherContractTests.cs" Link="Symbols/TypeInferenceMatcherContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/OverloadInferenceTypesContractTests.cs" Link="Symbols/OverloadInferenceTypesContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/CompilationTypeConstructionTests.cs" Link="Symbols/CompilationTypeConstructionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/StructuralFunctionTypeContractTests.cs" Link="Symbols/StructuralFunctionTypeContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/OverloadSignatureComparisonContractTests.cs" Link="Symbols/OverloadSignatureComparisonContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Symbols/OverloadResolutionLogContractTests.cs" Link="Symbols/OverloadResolutionLogContractTests.cs" />

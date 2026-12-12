@@ -39,7 +39,7 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     private bool setup;
     private ErrorTypeSymbolImplementation _errorTypeSymbol;
     private NullTypeSymbol _nullTypeSymbol;
-    private UnitTypeSymbol _unitTypeSymbol;
+    private UnitTypeSymbol? _unitTypeSymbol;
     private readonly object _semanticModelSetupGate = new();
     private bool _sourceTypesInitialized;
     private bool _isPopulatingSourceTypes;
@@ -668,7 +668,18 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     }
 
     public TypeSymbol NullTypeSymbol => _nullTypeSymbol ??= new NullTypeSymbol(this);
-    public NamedTypeSymbol UnitTypeSymbol => _unitTypeSymbol ??= CreateUnitTypeSymbol();
+    public NamedTypeSymbol UnitTypeSymbol
+    {
+        get
+        {
+            if (_unitTypeSymbol is { } unit)
+                return unit;
+
+            // An empty tuple can be the first request. Setup may itself bind unit.
+            EnsureSetup();
+            return _unitTypeSymbol ??= CreateUnitTypeSymbol();
+        }
+    }
 
     public static Compilation Create(string? assemblyName, SyntaxTree[] syntaxTrees, CompilationOptions? options = null)
     {
@@ -1730,74 +1741,14 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     }
 
     public TypeSymbol CreateArrayTypeSymbol(TypeSymbol elementType, int rank = 1, int? fixedLength = null)
-    {
-        var ns = SymbolLookup.GetNamespace("System");
-        return new ArrayTypeSymbolImplementation(GetSpecialType(SpecialType.System_Array), elementType, ns, null, ns, [], rank, fixedLength);
-    }
+        => CreateArrayTypeSymbol(this, elementType, rank, fixedLength);
 
-    /// <summary>
-    /// Creates a normalized semantic intersection, or returns its sole remaining
-    /// constituent. This does not select a runtime representation.
-    /// </summary>
-    public TypeSymbol CreateIntersectionTypeSymbol(params TypeSymbol[] constituentTypes)
-        => IntersectionTypeSymbolImplementation.Create(constituentTypes);
-
-    /// <summary>Creates an experimental structural union without selecting a carrier representation.</summary>
-    public TypeSymbol CreateStructuralUnionTypeSymbol(params TypeSymbol[] constituentTypes)
-        => StructuralUnionTypeSymbolImplementation.Create(constituentTypes);
-
-    public TypeSymbol CreatePointerTypeSymbol(TypeSymbol pointedAtType)
-    {
-        return new PointerTypeSymbolImplementation(pointedAtType);
-    }
     public TypeSymbol CreateFunctionTypeSymbol(TypeSymbol[] parameterTypes, TypeSymbol returnType)
-        => CreateFunctionTypeSymbol(parameterTypes, returnType, applyRuntimeResultPolicy: true);
+        => CreateFunctionTypeSymbol(this, parameterTypes, returnType, applyRuntimeResultPolicy: true);
 
-    // Metadata no-result signatures must retain their ABI even when source unit
-    // callbacks use an inhabited result under the selected runtime contract.
+    // Imported no-result signatures must retain their ABI even for inhabited source results.
     internal TypeSymbol CreateNoResultFunctionTypeSymbol(TypeSymbol[] parameterTypes)
-        => CreateFunctionTypeSymbol(parameterTypes, GetSpecialType(SpecialType.System_Void), applyRuntimeResultPolicy: false);
-
-    private TypeSymbol CreateFunctionTypeSymbol(TypeSymbol[] parameterTypes, TypeSymbol returnType, bool applyRuntimeResultPolicy)
-    {
-        var systemNamespace = SymbolLookup.GetNamespace("System");
-
-        var allTypes = parameterTypes.ToList();
-        bool isAction = returnType.SpecialType == SpecialType.System_Void || returnType.SpecialType == SpecialType.System_Unit;
-        // The neoCLR nominal delegate ABI uses an inhabited unit result too.
-        // This transport rule does not introduce structural function semantics.
-        if (isAction && applyRuntimeResultPolicy && _target.RuntimeContract.UsesInhabitedDelegateResults)
-        {
-            returnType = GetSpecialType(SpecialType.System_Unit);
-            isAction = false;
-        }
-
-        if (_target.RuntimeContract.UsesStructuralFunctions)
-            return new StructuralFunctionTypeSymbol(parameterTypes.ToImmutableArray(),
-                ImmutableArray.CreateRange(Enumerable.Repeat(RefKind.None, parameterTypes.Length)), returnType,
-                (NamedTypeSymbol)GetSpecialType(SpecialType.System_Object), this);
-
-        if (!isAction)
-            allTypes.Add(returnType);
-
-        string delegateName = isAction ? "Action" : "Func";
-        NamedTypeSymbol? delegateType = systemNamespace?.GetMembers(delegateName)
-            .OfType<NamedTypeSymbol>()
-            .FirstOrDefault(t => t.Arity == allTypes.Count);
-
-        if (delegateType is null)
-        {
-            var metadataName = $"System.{delegateName}`{allTypes.Count}";
-            delegateType = GetTypeByMetadataName(metadataName);
-        }
-
-        if (delegateType is not null)
-            return delegateType.Construct(allTypes.ToArray());
-
-        var parameterImmutable = parameterTypes.ToImmutableArray();
-        var refKinds = ImmutableArray.CreateRange(Enumerable.Repeat(RefKind.None, parameterTypes.Length));
-        return GetOrAddSynthesizedDelegate(parameterImmutable, refKinds, returnType);
-    }
+        => CreateFunctionTypeSymbol(this, parameterTypes, GetSpecialType(SpecialType.System_Void), applyRuntimeResultPolicy: false);
 
     internal bool UsesInhabitedDelegateResults => _target.RuntimeContract.UsesInhabitedDelegateResults;
 
@@ -1818,30 +1769,22 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     internal string RuntimeTupleTypeName => _target.RuntimeContract.TupleTypeName;
 
     public TypeSymbol CreateTupleTypeSymbol(IEnumerable<(string? name, TypeSymbol type)> elements)
+        => CreateTupleTypeSymbol(this, elements);
+
+    NamespaceSymbol? TypeConstructionServices.SystemNamespace => SymbolLookup.GetNamespace("System");
+    bool TypeConstructionServices.UsesStructuralFunctions => UsesStructuralFunctions;
+    bool TypeConstructionServices.UsesStructuralTuples => UsesStructuralTuples;
+    bool TypeConstructionServices.UsesInhabitedDelegateResults => UsesInhabitedDelegateResults;
+
+    NamedTypeSymbol? TypeConstructionServices.ResolveTupleDefinition(int arity)
     {
-        var elementArray = elements.ToArray();
-        var arity = elementArray.Length;
-        if (arity == 0)
-            return GetSpecialType(SpecialType.System_Unit);
-
-        if (UsesStructuralTuples)
-            return new StructuralTupleTypeSymbol(elementArray);
-
-        NamedTypeSymbol? ResolveDefinition(int count)
-        {
-            var metadataName = $"{RuntimeTupleTypeName}`{count}";
-            return SymbolLookup.GetTypeByMetadataNameMetadataOnly(metadataName) ?? GetTypeByMetadataName(metadataName);
-        }
-
-        var storage = TupleStorageLayout.Construct(elementArray.Select(e => e.type).ToArray(), ResolveDefinition);
-        if (storage is null) return ErrorTypeSymbol;
-        return (TypeSymbol?)TupleStorageLayout.Project(storage, TupleStorageLayout.Describe(storage), elementArray) ?? ErrorTypeSymbol;
+        var metadataName = $"{RuntimeTupleTypeName}`{arity}";
+        return SymbolLookup.GetTypeByMetadataNameMetadataOnly(metadataName) ?? GetTypeByMetadataName(metadataName);
     }
 
-    public TypeSymbol ConstructGenericType(NamedTypeSymbol genericDefinition, TypeSymbol[] typeArgs)
-    {
-        return genericDefinition.Construct(typeArgs);
-    }
+    NamedTypeSymbol TypeConstructionServices.GetOrAddSynthesizedDelegate(
+        ImmutableArray<TypeSymbol> parameters, ImmutableArray<RefKind> refKinds, TypeSymbol result)
+        => GetOrAddSynthesizedDelegate(parameters, refKinds, result);
 
     private TypeSymbol ResolveTypeSyntax(TypeSyntax typeSyntax, Symbol container)
     {

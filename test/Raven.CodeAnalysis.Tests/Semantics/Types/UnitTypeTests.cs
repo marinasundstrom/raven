@@ -10,13 +10,18 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class UnitTypeTests : CompilationTestBase
 {
-    [Fact]
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     [Trait("Target", "DotNet")]
-    public void DotNetDefaultUnitIsRegisteredOnce()
+    public void DotNetDefaultUnitIsRegisteredOnce(bool requestEmptyTupleFirst)
     {
         var compilation = CreateCompilation(SyntaxTree.ParseText(""));
-        compilation.EnsureSetup();
-        var unit = compilation.UnitTypeSymbol;
+        var unit = requestEmptyTupleFirst
+            ? compilation.CreateTupleTypeSymbol([])
+            : compilation.UnitTypeSymbol;
+        Assert.Same(compilation.UnitTypeSymbol, unit);
+        Assert.Equal(SpecialType.System_Unit, unit.SpecialType);
         var system = Assert.Single(compilation.SourceGlobalNamespace.GetMembers("System").OfType<NamespaceSymbol>());
         Assert.Same(unit, Assert.Single(system.GetMembers("Unit")));
     }

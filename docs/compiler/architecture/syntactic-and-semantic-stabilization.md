@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Type factory first use and delegate fallback (2026-12-12)
+
+Calling `CreateTupleTypeSymbol([])` on a fresh .NET compilation reached unit
+construction before the source namespace existed and threw NullReferenceException.
+The host now ensures setup before creating the unit symbol and checks again for
+one created during setup. The shared factory requests the same symbol for an
+empty tuple in both implementations.
+
+The nominal delegate fallback previously appended a generic arity to every
+metadata name. Parameterless Action is non-generic. Both implementations now
+look up `System.Action` directly and return its definition. The shared regression
+exercises the fallback with no System namespace available.
+
 ## Repeated source namespace segments (2026-12-12)
 
 The same extra registration found in unit setup also occurred for ordinary

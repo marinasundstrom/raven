@@ -1,0 +1,125 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface TypeConstructionServices : IntrinsicTypeServices {
+    val SystemNamespace: NamespaceSymbol? { get; }
+
+    val ErrorTypeSymbol: TypeSymbol { get; }
+
+    val UsesStructuralFunctions: bool { get; }
+
+    val UsesStructuralTuples: bool { get; }
+
+    val UsesInhabitedDelegateResults: bool { get; }
+
+    func GetTypeByMetadataName(metadataName: string) -> NamedTypeSymbol?
+
+    func ResolveTupleDefinition(arity: int) -> NamedTypeSymbol?
+
+    func GetOrAddSynthesizedDelegate(parameters: ImmutableArray<TypeSymbol>, refKinds: ImmutableArray<RefKind>, result: TypeSymbol) -> NamedTypeSymbol
+}
+
+public open partial class Compilation {
+    /// <summary>Creates a normalized intersection without selecting a runtime representation.</summary>
+    func CreateIntersectionTypeSymbol(params constituentTypes: TypeSymbol[]) -> TypeSymbol
+        => IntersectionTypeSymbolImplementation.Create(constituentTypes)
+
+    /// <summary>Creates a structural union without selecting a carrier representation.</summary>
+    func CreateStructuralUnionTypeSymbol(params constituentTypes: TypeSymbol[]) -> TypeSymbol
+        => StructuralUnionTypeSymbolImplementation.Create(constituentTypes)
+
+    func CreatePointerTypeSymbol(pointedAtType: TypeSymbol) -> TypeSymbol
+        => PointerTypeSymbolImplementation(pointedAtType)
+
+    func ConstructGenericType(genericDefinition: NamedTypeSymbol, typeArgs: TypeSymbol[]) -> TypeSymbol
+        => genericDefinition.Construct(typeArgs)
+
+    internal static func CreateArrayTypeSymbol(services: TypeConstructionServices, elementType: TypeSymbol,
+        rank: int, fixedLength: int?) -> TypeSymbol {
+        let ns = services.SystemNamespace
+        return ArrayTypeSymbolImplementation(services.GetSpecialType(SpecialType.System_Array), elementType, ns, null, ns, [], rank, fixedLength)
+    }
+
+    internal static func CreateFunctionTypeSymbol(
+        services: TypeConstructionServices, parameterTypes: TypeSymbol[], returnType: TypeSymbol, applyRuntimeResultPolicy: bool) -> TypeSymbol {
+        var result = returnType
+        var isAction = result.SpecialType is SpecialType.System_Void or SpecialType.System_Unit
+        if isAction && applyRuntimeResultPolicy && services.UsesInhabitedDelegateResults {
+            result = services.GetSpecialType(SpecialType.System_Unit)
+            isAction = false
+        }
+
+        if services.UsesStructuralFunctions {
+            return StructuralFunctionTypeSymbol(parameterTypes.ToImmutableArray(), DefaultRefKinds(parameterTypes.Length),
+                result, services.GetSpecialType(SpecialType.System_Object), services as SourceDeclarationServices)
+        }
+
+        let name = if isAction { "Action" } else { "Func" }
+        let arity = parameterTypes.Length + (if isAction { 0 } else { 1 })
+        let definition: NamedTypeSymbol = ResolveDelegate(services, name, arity) else {
+            return services.GetOrAddSynthesizedDelegate(parameterTypes.ToImmutableArray(), DefaultRefKinds(parameterTypes.Length), result)
+        }
+
+        if arity == 0 {
+            return definition
+        }
+
+        let arguments = TypeSymbol[](arity)
+        Array.Copy(parameterTypes, arguments, parameterTypes.Length)
+        if !isAction {
+            arguments[^1] = result
+        }
+        return definition.Construct(arguments)
+    }
+
+    private static func ResolveDelegate(services: TypeConstructionServices, name: string, arity: int) -> NamedTypeSymbol? {
+        if let system: NamespaceSymbol = services.SystemNamespace {
+            for member in system.GetMembers(name) {
+                if let type: NamedTypeSymbol = member {
+                    if type.Arity == arity {
+                        return type
+                    }
+                }
+            }
+        }
+
+        let metadataName = if arity == 0 {
+            "System.${name}"
+        } else {
+            "System.${name}`${arity}"
+        }
+        return services.GetTypeByMetadataName(metadataName)
+    }
+
+    private static func DefaultRefKinds(count: int) -> ImmutableArray<RefKind>
+        => ImmutableArray.CreateRange(Enumerable.Repeat(RefKind.None, count))
+
+    internal static func CreateTupleTypeSymbol(services: TypeConstructionServices,
+        elements: IEnumerable<(name: string?, type: TypeSymbol)>) -> TypeSymbol {
+        let items = elements.ToArray()
+        if items.Length == 0 {
+            return services.GetSpecialType(SpecialType.System_Unit)
+        }
+
+        if services.UsesStructuralTuples {
+            return StructuralTupleTypeSymbol(items)
+        }
+
+        let types = TypeSymbol[](items.Length)
+        for i in 0..items.Length {
+            types[i] = items[i].type
+        }
+
+        let storage: NamedTypeSymbol = TupleStorageLayout.Construct(types, services.ResolveTupleDefinition) else {
+            return services.ErrorTypeSymbol
+        }
+
+        let projected: TypeSymbol? = TupleStorageLayout.Project(storage, TupleStorageLayout.Describe(storage), items)
+        return projected ?? services.ErrorTypeSymbol
+    }
+}

@@ -1,5 +1,21 @@
 # Runtime Contracts
 
+## Compilation type construction (2026-12-12)
+
+The shared factories use `TypeConstructionServices` to obtain the target's
+function and tuple policies, special types, storage definitions and synthesized
+delegates. The C# host supplies these services during bootstrap.
+
+* The default .NET path resolves the matching delegate arity in System before
+  trying the metadata name. A parameterless action uses `System.Action` without
+  a generic suffix. Missing definitions use the synthesized delegate path.
+* The structural function path skips nominal delegate lookup. The contract for
+  inhabited source results is independent of this choice. Imported no-result
+  signatures retain their original Void result.
+* An empty tuple requests the compilation's unit symbol, including on first use.
+  Structural tuples carry element names and types directly. Nominal tuples use
+  the target's storage definition and project logical elements across Rest fields.
+
 ## Callable declaration plan port (2026-12-03)
 
 SourceCallablePlan declaration admission, override classification and backend

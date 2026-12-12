@@ -10,6 +10,26 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 public sealed class TupleStorageContractTests
 {
     [Theory]
+    [InlineData(2)]
+    [InlineData(9)]
+    public void DotNetTupleFactoryResolvesStorageAndPreservesNames(int length)
+    {
+        var services = CompilationTypeConstructionTests.Services();
+        Set(services, "get_UsesStructuralTuples", false);
+        Set(services, "ResolveTupleDefinition", (Func<object?[]?, object?>)(args =>
+        {
+            var definition = Storage(new TypeSymbol[(int)args![0]!]);
+            Set(definition, "Construct", (Func<object?[]?, object?>)(values => Storage((TypeSymbol[])values![0]!)));
+            return definition;
+        }));
+        var element = Named("Types", "Example.Element");
+        var elements = Enumerable.Range(0, length).Select(i => ((string?)$"value{i}", (TypeSymbol)element));
+        var tuple = Assert.IsAssignableFrom<TupleTypeSymbol>(Compilation.CreateTupleTypeSymbol(services, elements));
+        Assert.Equal(elements.Select(item => item.Item1), tuple.TupleElements.Select(field => field.Name));
+        Assert.All(tuple.TupleElements, field => Assert.Same(element, field.Type));
+    }
+
+    [Theory]
     [InlineData(1)]
     [InlineData(7)]
     [InlineData(8)]
