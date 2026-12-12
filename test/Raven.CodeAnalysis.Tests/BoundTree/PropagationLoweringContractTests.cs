@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 using Raven.CodeAnalysis.Symbols;
 
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
@@ -7,6 +9,147 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 [Trait("Target", "Shared")]
 public sealed class PropagationLoweringContractTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EmptyErrorNeedsNoExceptionStorageOrResidualExtraction(bool capture)
+    {
+        var carrier = Named("Lib", "Carrier");
+        Set(carrier, "get_IsValueType", true);
+        Set(carrier, "get_IsNullable", false);
+        var value = Named("Lib", "Value");
+        Set(value, "get_IsValueType", true);
+        var output = Accessor("TryGetOutput", value, false);
+        SetParameter(output, value);
+        var empty = Accessor(".ctor", carrier, false);
+        Set(empty, "get_MethodKind", MethodKind.Constructor);
+        Set(empty, "get_ContainingType", carrier);
+        Set(empty, "get_Parameters", ImmutableArray<ParameterSymbol>.Empty);
+        var input = new BoundDefaultValueExpression(carrier);
+        var node = new BoundPropagateExpression(input, value, null, carrier, empty, "Some", "None", false,
+            null, null, null, null, default, tryGetOutputMethod: output);
+        var host = new Host();
+        var result = new PropagationRewriter(host, host, value, value, capture).Rewrite(node);
+        Assert.NotNull(result);
+        var observer = new Observer(input);
+        foreach (var statement in result.Statements)
+            observer.VisitStatement(statement);
+
+        Assert.Equal(2, host.Temporaries);
+        Assert.Equal(0, host.Classifications);
+        Assert.Equal(capture, observer.HandlerAtEvaluation is not null);
+        Assert.Null(observer.HandlerAtEvaluation?.Local);
+        Assert.Same(output, Assert.Single(observer.Calls).Method);
+        Assert.Equal(capture ? 2 : 1, observer.Returns.Count);
+        Assert.All(observer.Returns, expression =>
+        {
+            var creation = Assert.IsType<BoundObjectCreationExpression>(expression);
+            Assert.Same(empty, creation.Constructor);
+            Assert.Empty(creation.Arguments);
+        });
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void RewriterPreservesPayloadConversionAndSelectedErrorConstruction(bool factory, bool capture)
+    {
+        var carrier = Named("Lib", "Carrier");
+        Set(carrier, "get_IsValueType", true);
+        Set(carrier, "get_IsNullable", false);
+        var value = Named("Lib", "Value");
+        Set(value, "get_IsValueType", true);
+        var variant = Named("Lib", "Error");
+        var output = Accessor("TryGetOutput", value, false);
+        var residual = Accessor("TryGetResidual", value, false);
+        var create = Accessor(factory ? "FromResidual" : ".ctor", carrier, false);
+        Set(create, "get_MethodKind", factory ? MethodKind.Ordinary : MethodKind.Constructor);
+        Set(create, "get_ContainingType", variant);
+        SetParameter(output, value);
+        SetParameter(residual, value);
+        SetParameter(create, carrier);
+        var wrap = Accessor(".ctor", carrier, false);
+        Set(wrap, "get_IsStatic", false);
+        Set(wrap, "get_ContainingType", carrier);
+        SetParameter(wrap, variant);
+        Set(carrier, "get_Constructors", ImmutableArray.Create(wrap));
+
+        var input = new BoundDefaultValueExpression(carrier);
+        var conversion = new Conversion(isImplicit: true, isNumeric: true);
+        var node = new BoundPropagateExpression(input, value, value, carrier, create, "Ok", "Error", true,
+            null, null, null, null, conversion, tryGetOutputMethod: output, tryGetResidualMethod: residual);
+        var host = new Host();
+        var result = new PropagationRewriter(host, host, value, value, capture).Rewrite(node);
+        Assert.NotNull(result);
+        Assert.Same(value, result.SuccessExpression.Type);
+        Assert.Equal(capture ? 1 : 0, host.Classifications);
+        Assert.Equal(3, host.Temporaries);
+        Assert.Same(input, host.Visits.First());
+        var converted = Assert.IsType<BoundConversionExpression>(Assert.Single(host.Visits.Skip(1)));
+        Assert.Equal(conversion, converted.Conversion);
+        Assert.Same(carrier, converted.Type);
+
+        var observer = new Observer(input);
+        foreach (var statement in result.Statements)
+            observer.VisitStatement(statement);
+        var returned = Assert.Single(observer.Returns);
+        if (factory)
+        {
+            var call = Assert.IsType<BoundInvocationExpression>(returned);
+            Assert.Same(create, call.Method);
+            Assert.Same(converted, Assert.Single(call.Arguments));
+        }
+        else
+        {
+            var outer = Assert.IsType<BoundObjectCreationExpression>(returned);
+            Assert.Same(wrap, outer.Constructor);
+            var inner = Assert.IsType<BoundObjectCreationExpression>(Assert.Single(outer.Arguments));
+            Assert.Same(create, inner.Constructor);
+            Assert.Same(converted, Assert.Single(inner.Arguments));
+        }
+    }
+
+    private static void SetParameter(MethodSymbol method, TypeSymbol type)
+    {
+        var parameter = Make<ParameterSymbol>(SymbolKind.Parameter, "value");
+        Set(parameter, "get_Type", type);
+        Set(method, "get_Parameters", ImmutableArray.Create(parameter));
+    }
+
+    private sealed class Host : BoundTreeRewriter, PropagationServices
+    {
+        public int Classifications { get; private set; }
+        public int Temporaries { get; private set; }
+        public List<BoundExpression> Visits { get; } = [];
+
+        public LocalSymbol CreateLocal(string name, TypeSymbol type, bool isMutable)
+        {
+            Temporaries++;
+            return Local(name, type).Local;
+        }
+
+        public Conversion Classify(TypeSymbol source, TypeSymbol target, bool includeUserDefined)
+        {
+            Classifications++;
+            return Conversion.None;
+        }
+
+        public BoundExpression ConvertIfNeeded(BoundExpression expression, TypeSymbol target)
+        {
+            Assert.Same(target, expression.Type);
+            return expression;
+        }
+
+        public override BoundExpression? VisitExpression(BoundExpression? node)
+        {
+            if (node is not null)
+                Visits.Add(node);
+            return node;
+        }
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]

@@ -1,0 +1,202 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface PropagationServices {
+    func CreateLocal(name: string, type: TypeSymbol, isMutable: bool) -> LocalSymbol
+
+    func Classify(source: TypeSymbol, target: TypeSymbol, includeUserDefined: bool) -> Conversion
+
+    func ConvertIfNeeded(expression: BoundExpression, target: TypeSymbol) -> BoundExpression
+}
+
+internal record class PropagateLowering(val Statements: List<BoundStatement>, val SuccessExpression: BoundExpression)
+
+internal readonly struct PropagationRewriter(visitor: BoundTreeRewriter, services: PropagationServices,
+    unitType: TypeSymbol, exceptionType: TypeSymbol, captureExceptions: bool) {
+    internal func Rewrite(node: BoundPropagateExpression) -> PropagateLowering? {
+        let type: TypeSymbol = node.Operand.Type else {
+            return null
+        }
+        if type.TypeKind == TypeKind.Error {
+            return null
+        }
+        let carrier: NamedTypeSymbol = type.GetNonNullableType() else {
+            return null
+        }
+
+        var selected = node.TryGetOutputMethod
+        if selected is null {
+            if !UnionFacts.UsesCarrierRepresentation(carrier) {
+                return null
+            }
+            selected = PropagationAccessors.Find(carrier, node.OkCaseType, node.OkCaseName, node.OkType)
+        }
+        let method: MethodSymbol = selected else {
+            return null
+        }
+
+        let output = Temporary("propagateOk", method.Parameters[0].GetByRefElementType())
+        let operand = Temporary("propagateOperand", type)
+        let initializer = visitor.VisitExpression(node.Operand) ?? node.Operand
+        let handler: BoundCatchClause? = if captureExceptions then Catch(node) else null
+        let failure: BoundBlockStatement = Failure(node, operand, carrier) else {
+            return null
+        }
+        let success: BoundExpression = Success(node, output) else {
+            return null
+        }
+        if success.Type?.TypeKind == TypeKind.Error || success.Type is null {
+            return null
+        }
+
+        let statements = PropagationLowering.Build(operand, initializer, output, method, failure, unitType, handler)
+        return PropagateLowering(statements, success)
+    }
+
+    private func Temporary(name: string, type: TypeSymbol) -> BoundLocalAccess {
+        return BoundLocalAccess(services.CreateLocal(name, type, true))
+    }
+
+    private func Catch(node: BoundPropagateExpression) -> BoundCatchClause? {
+        let parameters = node.EnclosingErrorConstructor.Parameters
+        if parameters.Length > 1 {
+            return null
+        }
+
+        var payload: BoundExpression? = null
+        var local: LocalSymbol? = null
+        if parameters.Length == 1 {
+            let target = parameters[0].Type
+            let conversion = services.Classify(exceptionType, target, true)
+            if !conversion.Exists {
+                return null
+            }
+
+            let exception = services.CreateLocal("propagateException", exceptionType, false)
+            local = exception
+            payload = ConvertError(BoundLocalAccess(exception), target, conversion)
+        }
+
+        return BoundCatchClause(exceptionType, local, null, null, Return(Error(node, payload)))
+    }
+
+    private func Failure(node: BoundPropagateExpression, operand: BoundLocalAccess, carrier: NamedTypeSymbol) -> BoundBlockStatement? {
+        let parameters = node.EnclosingErrorConstructor.Parameters
+        var selected = node.TryGetResidualMethod
+        if selected is null && parameters.Length == 0 {
+            return Return(Error(node, null))
+        }
+        if parameters.Length != 1 {
+            return null
+        }
+
+        var property: PropertySymbol? = null
+        if selected is null {
+            let variant: NamedTypeSymbol = node.ErrorCaseType else {
+                return null
+            }
+            selected = PropagationAccessors.Find(carrier, variant, node.ErrorCaseName, null)
+            if selected is null {
+                return null
+            }
+            property = Property(variant, "Data") ?? Property(variant, "Error") ?? Property(variant, "Value")
+            if property is null {
+                return null
+            }
+        }
+
+        let method: MethodSymbol = selected else {
+            return null
+        }
+        let name = if property is null then "propagateResidual" else "propagateError"
+        let storage = Temporary(name, method.Parameters[0].GetByRefElementType())
+        let source: BoundExpression = if let member: PropertySymbol = property {
+            BoundMemberAccessExpression(storage, member)
+        } else {
+            storage
+        }
+        let payload = ConvertError(source, parameters[0].Type, node.ErrorConversion)
+        return PropagationLowering.Failure(operand, storage, method, Error(node, payload), exceptionType)
+    }
+
+    private static func Property(type: NamedTypeSymbol, name: string) -> PropertySymbol? {
+        for member in type.GetMembers(name) {
+            if let property: PropertySymbol = member {
+                return property
+            }
+        }
+
+        return null
+    }
+
+    private static func Return(result: BoundExpression) -> BoundBlockStatement {
+        return BoundBlockStatement(ImmutableArray.Create<BoundStatement>(BoundReturnStatement(result)))
+    }
+
+    private func ConvertError(source: BoundExpression, target: TypeSymbol, conversion: Conversion) -> BoundExpression {
+        let converted: BoundExpression = if conversion.Exists && !conversion.IsIdentity {
+            BoundConversionExpression(source, target, conversion)
+        } else {
+            services.ConvertIfNeeded(source, target)
+        }
+        // Synthesized conversions need the ordinary visitor to materialize union injections.
+        return visitor.VisitExpression(converted) ?? converted
+    }
+
+    private func Error(node: BoundPropagateExpression, payload: BoundExpression?) -> BoundExpression {
+        let constructor = node.EnclosingErrorConstructor
+        let arguments: BoundExpression[] = if let argument: BoundExpression = payload {
+            [argument]
+        } else {
+            Array.Empty<BoundExpression>()
+        }
+        var result: BoundExpression = if constructor.MethodKind == MethodKind.Constructor {
+            BoundObjectCreationExpression(constructor, arguments)
+        } else {
+            BoundInvocationExpression(constructor, arguments)
+        }
+        let target = node.EnclosingResultType
+        let source: TypeSymbol = result.Type else {
+            return result
+        }
+        if SymbolEqualityComparer.Default.Equals(source, target) {
+            return result
+        }
+
+        if !target.TryGetUnionCarrierConstructor(source, out let candidate) {
+            return services.ConvertIfNeeded(result, target)
+        }
+
+        let selected: MethodSymbol = candidate else {
+            return services.ConvertIfNeeded(result, target)
+        }
+        let parameter = selected.Parameters[0].Type
+        if !SymbolEqualityComparer.Default.Equals(source, parameter) {
+            let conversion = services.Classify(source, parameter, false)
+            if conversion.Exists && !conversion.IsIdentity {
+                result = BoundConversionExpression(result, parameter, conversion)
+            }
+        }
+
+        return BoundObjectCreationExpression(selected, [result])
+    }
+
+    private func Success(node: BoundPropagateExpression, output: BoundLocalAccess) -> BoundExpression? {
+        if node.OkCaseType is null || PropagationAccessors.CarriesPayload(output.Local.Type, node.OkType) {
+            return services.ConvertIfNeeded(output, node.OkType)
+        }
+
+        let variant: NamedTypeSymbol = node.OkCaseType else {
+            return null
+        }
+        let property: PropertySymbol = node.OkValueProperty ?? Property(variant, "Value") else {
+            return null
+        }
+        let receiver = services.ConvertIfNeeded(output, variant)
+        return services.ConvertIfNeeded(BoundMemberAccessExpression(receiver, property), node.OkType)
+    }
+}

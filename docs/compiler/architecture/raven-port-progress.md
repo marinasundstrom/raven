@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Propagation result construction and conversions (2026-12-12)
+
+The two rewriters use selected output and residual methods when available.
+For structural case extraction they look up the error property in Data,
+Error, Value order. Synthesized residual conversions go through the ordinary
+visitor so a union injection becomes a constructor call. A factory returning
+the enclosing type already supplies the result. A case constructor may
+require a further carrier constructor.
+
+The host owns temporary symbols and classification. Exception capture is
+selected at the host boundary. Empty errors do not require a catch local.
+Raven uses a plain record class for the result because explicit `sealed`
+would declare an abstract hierarchy. The nullable constructor returned via
+`out` uses an explicit binding.
+
+On .NET 11, 5,202 C# parity cases and 49 isolated Raven cases passed,
+including six new shared cases. IL verification succeeded. The 95 focused
+propagation tests and 40 adjacent cases passed on .NET, including neoCLR
+profile validation without native execution. The full
+integration snapshot at `5f3302344` predates this slice.
+
 ## Propagation control flow (2026-12-12)
 
 Both implementations build the carrier declaration, optional catch boundary,

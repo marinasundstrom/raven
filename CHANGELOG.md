@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Ported the postfix `?` expression rewriter and removed unused exception storage for empty error cases and incompatible exception conversions.
+
 - 2026-12-12: Ported postfix `?` control flow to Raven and removed redundant temporary assignments and exception locals from lowering when a runtime contract bypasses exception capture.
 
 - 2026-12-12: Fixed postfix `?` union propagation so lowering and fallback emission agree on compatible `TryGetValue` overloads and distinguish closed generic payloads.

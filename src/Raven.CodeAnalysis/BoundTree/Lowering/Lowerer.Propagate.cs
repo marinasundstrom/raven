@@ -7,7 +7,7 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal sealed partial class Lowerer
+internal sealed partial class Lowerer : PropagationServices
 {
     public override BoundNode? VisitPropagateExpression(BoundPropagateExpression node)
     {
@@ -246,217 +246,17 @@ internal sealed partial class Lowerer
     private PropagateLowering? RewritePropagateExpression(BoundPropagateExpression propagate)
     {
         var compilation = GetCompilation();
-        var operandType = propagate.Operand.Type;
-        var operandNamedType = operandType?.GetNonNullableType() as NamedTypeSymbol;
-        if (operandType is null || operandType.TypeKind == TypeKind.Error || operandNamedType is null)
-            return null;
-
-        var tryGetMethod = propagate.TryGetOutputMethod;
-        if (tryGetMethod is null)
-        {
-            if (!UnionFacts.UsesCarrierRepresentation(operandNamedType))
-                return null;
-
-            tryGetMethod = PropagationAccessors.Find(operandNamedType, propagate.OkCaseType, propagate.OkCaseName, propagate.OkType);
-        }
-        if (tryGetMethod is null)
-            return null;
-
-        var unitType = compilation.GetSpecialType(SpecialType.System_Unit);
-        var okLocalType = tryGetMethod.Parameters[0].GetByRefElementType();
-        var okLocal = CreateTempLocal("propagateOk", okLocalType, isMutable: true);
-        var operandLocal = CreateTempLocal("propagateOperand", operandType, isMutable: true);
-
-        var operandInitializer = VisitExpression(propagate.Operand) ?? propagate.Operand;
-        BoundCatchClause? handler = null;
-        if (compilation.Options.RuntimePropagationContract is null)
-        {
-            var exceptionType = compilation.GetSpecialType(SpecialType.System_Exception);
-            var exceptionLocal = CreateTempLocal("propagateException", exceptionType, isMutable: false);
-            var caughtError = CreatePropagateCaughtExceptionExpression(propagate, new BoundLocalAccess(exceptionLocal), compilation);
-            if (caughtError is not null)
-            {
-                handler = new BoundCatchClause(exceptionType, exceptionLocal, null, null,
-                    new BoundBlockStatement(ImmutableArray.Create<BoundStatement>(new BoundReturnStatement(caughtError))));
-            }
-        }
-
-        var operandAccess = new BoundLocalAccess(operandLocal);
-        var okAccess = new BoundLocalAccess(okLocal);
-        var failureBlock = CreatePropagateFailureBlock(propagate, operandAccess, operandType, compilation);
-        if (failureBlock is null)
-            return null;
-
-        var successExpression = CreatePropagateSuccessExpression(propagate, okAccess, compilation);
-        if (successExpression.Type is null || successExpression.Type.TypeKind == TypeKind.Error)
-            return null;
-
-        var statements = PropagationLowering.Build(operandAccess, operandInitializer, okAccess,
-            tryGetMethod, failureBlock, unitType, handler);
-        return new PropagateLowering(statements, successExpression);
+        return new PropagationRewriter(this, this, compilation.GetSpecialType(SpecialType.System_Unit),
+            compilation.GetSpecialType(SpecialType.System_Exception), compilation.Options.RuntimePropagationContract is null)
+            .Rewrite(propagate);
     }
 
-    private BoundExpression? CreatePropagateCaughtExceptionExpression(
-        BoundPropagateExpression propagate,
-        BoundExpression caughtException,
-        Compilation compilation)
-    {
-        var ctor = propagate.EnclosingErrorConstructor;
-        var arguments = new List<BoundExpression>();
+    LocalSymbol PropagationServices.CreateLocal(string name, TypeSymbol type, bool isMutable)
+        => CreateTempLocal(name, type, isMutable);
 
-        if (ctor.Parameters.Length == 1)
-        {
-            var targetType = ctor.Parameters[0].Type;
-            var sourceType = caughtException.Type ?? compilation.ErrorTypeSymbol;
-            var conversion = compilation.ClassifyConversion(sourceType, targetType);
-            if (!conversion.Exists)
-                return null;
+    Conversion PropagationServices.Classify(TypeSymbol source, TypeSymbol target, bool includeUserDefined)
+        => GetCompilation().ClassifyConversion(source, target, includeUserDefined);
 
-            var payload = ApplyErrorConversion(caughtException, targetType, conversion, compilation);
-            arguments.Add(payload);
-        }
-        else if (ctor.Parameters.Length != 0)
-        {
-            return null;
-        }
-
-        BoundExpression errorCaseExpression = ctor.MethodKind == MethodKind.Constructor
-            ? new BoundObjectCreationExpression(ctor, arguments)
-            : new BoundInvocationExpression(ctor, arguments);
-
-        return MaterializePropagateCaseCarrier(errorCaseExpression, propagate.EnclosingResultType, compilation);
-    }
-
-    private BoundBlockStatement? CreatePropagateFailureBlock(
-        BoundPropagateExpression propagate,
-        BoundLocalAccess operandAccess,
-        TypeSymbol operandType,
-        Compilation compilation)
-    {
-        var ctor = propagate.EnclosingErrorConstructor;
-
-        if (propagate.TryGetResidualMethod is { } tryGetResidualMethod)
-        {
-            if (ctor.Parameters.Length != 1)
-                return null;
-
-            var residualLocalType = tryGetResidualMethod.Parameters[0].GetByRefElementType();
-            var residualLocal = CreateTempLocal("propagateResidual", residualLocalType, isMutable: true);
-            var residualAccess = new BoundLocalAccess(residualLocal);
-            BoundExpression residual = ApplyErrorConversion(
-                residualAccess,
-                ctor.Parameters[0].Type,
-                propagate.ErrorConversion,
-                compilation);
-            var returnExpression = CreatePropagateErrorExpression(propagate, new[] { residual }, compilation);
-            return PropagationLowering.Failure(operandAccess, residualAccess, tryGetResidualMethod,
-                returnExpression, compilation.GetSpecialType(SpecialType.System_Exception));
-        }
-
-        if (ctor.Parameters.Length == 0)
-        {
-            var expression = CreatePropagateErrorExpression(propagate, Array.Empty<BoundExpression>(), compilation);
-            return new BoundBlockStatement(new BoundStatement[] { new BoundReturnStatement(expression) });
-        }
-
-        if (ctor.Parameters.Length != 1 || propagate.ErrorCaseType is not NamedTypeSymbol errorCaseType)
-            return null;
-
-        var operandNamedType = operandType.GetNonNullableType() as NamedTypeSymbol;
-        var tryGetErrorMethod = operandNamedType is null
-            ? null
-            : PropagationAccessors.Find(operandNamedType, errorCaseType, propagate.ErrorCaseName, null);
-        if (tryGetErrorMethod is null)
-            return null;
-
-        var errorLocalType = tryGetErrorMethod.Parameters[0].GetByRefElementType();
-        var errorLocal = CreateTempLocal("propagateError", errorLocalType, isMutable: true);
-        var errorAccess = new BoundLocalAccess(errorLocal);
-        var payloadProperty = errorCaseType.GetMembers("Data").OfType<PropertySymbol>().FirstOrDefault()
-            ?? errorCaseType.GetMembers("Error").OfType<PropertySymbol>().FirstOrDefault()
-            ?? errorCaseType.GetMembers("Value").OfType<PropertySymbol>().FirstOrDefault();
-        if (payloadProperty is null)
-            return null;
-
-        BoundExpression payload = new BoundMemberAccessExpression(errorAccess, payloadProperty);
-        payload = ApplyErrorConversion(payload, ctor.Parameters[0].Type, propagate.ErrorConversion, compilation);
-        var errorExpression = CreatePropagateErrorExpression(propagate, new[] { payload }, compilation);
-        return PropagationLowering.Failure(operandAccess, errorAccess, tryGetErrorMethod,
-            errorExpression, compilation.GetSpecialType(SpecialType.System_Exception));
-    }
-
-    private static BoundExpression CreatePropagateErrorExpression(
-        BoundPropagateExpression propagate,
-        IReadOnlyList<BoundExpression> arguments,
-        Compilation compilation)
-    {
-        var ctor = propagate.EnclosingErrorConstructor;
-        BoundExpression errorCaseExpression = ctor.MethodKind == MethodKind.Constructor
-            ? new BoundObjectCreationExpression(ctor, arguments)
-            : new BoundInvocationExpression(ctor, arguments);
-
-        return MaterializePropagateCaseCarrier(errorCaseExpression, propagate.EnclosingResultType, compilation);
-    }
-
-    private static BoundExpression MaterializePropagateCaseCarrier(
-        BoundExpression caseExpression,
-        NamedTypeSymbol enclosingResultType,
-        Compilation compilation)
-    {
-        var caseType = caseExpression.Type;
-        if (caseType is null || SymbolEqualityComparer.Default.Equals(caseType, enclosingResultType))
-            return caseExpression;
-
-        if (!enclosingResultType.TryGetUnionCarrierConstructor(caseType, out var carrierConstructor))
-            return ApplyConversionIfNeeded(caseExpression, enclosingResultType, compilation);
-
-        var parameterType = carrierConstructor.Parameters[0].Type;
-        var argument = caseExpression;
-        if (!SymbolEqualityComparer.Default.Equals(caseType, parameterType))
-        {
-            var conversion = compilation.ClassifyConversion(caseType, parameterType, includeUserDefined: false);
-            if (conversion is { Exists: true, IsIdentity: false })
-                argument = new BoundConversionExpression(caseExpression, parameterType, conversion);
-        }
-
-        return new BoundObjectCreationExpression(carrierConstructor, new[] { argument });
-    }
-
-    private BoundExpression ApplyErrorConversion(
-        BoundExpression payload,
-        TypeSymbol targetType,
-        Conversion conversion,
-        Compilation compilation)
-    {
-        var converted = conversion.Exists && !conversion.IsIdentity
-            ? new BoundConversionExpression(payload, targetType, conversion)
-            : ApplyConversionIfNeeded(payload, targetType, compilation);
-
-        // These expressions are synthesized after the ordinary visitor has run.
-        // Materialize union injections here so every backend sees the constructor,
-        // including residuals extracted through the propagation protocol.
-        return VisitExpression(converted) ?? converted;
-    }
-
-    private static BoundExpression CreatePropagateSuccessExpression(
-        BoundPropagateExpression propagate,
-        BoundLocalAccess okAccess,
-        Compilation compilation)
-    {
-        if (propagate.OkCaseType is null || PropagationAccessors.CarriesPayload(okAccess.Local.Type, propagate.OkType))
-            return ApplyConversionIfNeeded(okAccess, propagate.OkType, compilation);
-
-        var okCaseType = (NamedTypeSymbol)propagate.OkCaseType;
-        var valueProperty = propagate.OkValueProperty
-            ?? okCaseType.GetMembers("Value").OfType<PropertySymbol>().FirstOrDefault();
-
-        if (valueProperty is null)
-            return new BoundErrorExpression(compilation.ErrorTypeSymbol, null, BoundExpressionReason.UnsupportedOperation);
-
-        var caseAccess = ApplyConversionIfNeeded(okAccess, okCaseType, compilation);
-        var valueAccess = new BoundMemberAccessExpression(caseAccess, valueProperty);
-        return ApplyConversionIfNeeded(valueAccess, propagate.OkType, compilation);
-    }
-
-    private sealed record PropagateLowering(List<BoundStatement> Statements, BoundExpression SuccessExpression);
+    BoundExpression PropagationServices.ConvertIfNeeded(BoundExpression expression, TypeSymbol target)
+        => ApplyConversionIfNeeded(expression, target, GetCompilation());
 }
