@@ -483,6 +483,12 @@ open definition, while two closed members with different arguments remain
 distinct. Lowering leaves interface provider extraction to emission. Both
 paths preserve the ordinal and carrier check for projected union cases.
 
+PatternLowering normalizes patterns for both `is` and match arms. It uses
+the rewritten input type and the host null type. Empty properties and null
+discards normalize before union extraction. Nested union patterns continue
+with the selected member type. The rewriter visits bounds in source order
+and reuses unchanged nodes. Match arm control flow stays in Lowerer.
+
 ExtensionBinder dispatches live searches and cache probes through
 GetExtensionSource. Binders that introduce no extension scope forward both
 requests to their parent. ImportBinder and NamespaceBinder each own a lazy

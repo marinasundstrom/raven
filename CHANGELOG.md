@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Ported pattern rewriting for `is` and match arms to Raven. Both implementations reuse unchanged pattern nodes and share ten new C# test cases.
+
 - 2026-12-12: Fixed calls to imported covariant overrides that incorrectly selected an inherited method with a broader return type when the override accepted nullable references.
 
 - 2026-12-12: Fix type patterns that confused closed union members such as `List<int>` and `List<string>`. Share `TryGetValue` selection across binding and lowering and port it to Raven.

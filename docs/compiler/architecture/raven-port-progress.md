@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Pattern rewriting for is and match (2026-12-12)
+
+PatternLowering takes a bound tree visitor and the host null type. It handles
+guards, logical combinations, ranges, empty property patterns, constants and
+union extraction. The C# lowerer delegates both entry points to this component.
+The match arm loop constructs it once. Match control flow remains in C#.
+
+On .NET 11, 5,168 C# parity cases passed. The isolated Raven assembly passed
+IL verification and 282 shared tests, including the new override filter.
+The adjacent runs passed 377 pattern, 191 union, 443 overload and 27 runtime
+cases. Two portable neoCLR union pattern tests ran on the .NET host. No native
+execution or full bootstrap of this revision is claimed.
+
 ## Imported override identity (2026-12-12)
 
 The PE method classifier in both languages recognizes covariant overrides

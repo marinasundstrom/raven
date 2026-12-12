@@ -138,10 +138,11 @@ internal sealed partial class Lowerer
         Compilation compilation)
     {
         var rewrittenArms = ImmutableArray.CreateBuilder<RewrittenMatchArm>(arms.Length);
+        var patterns = new PatternLowering(this, compilation.NullTypeSymbol);
 
         foreach (var arm in arms)
         {
-            var pattern = RewritePatternForMatch(arm.Pattern, scrutineeType, compilation);
+            var pattern = patterns.Rewrite(arm.Pattern, scrutineeType);
             var guard = arm.Guard is null ? null : (BoundExpression?)VisitExpression(arm.Guard);
             var expression = (BoundExpression)VisitExpression(arm.Expression)!;
             rewrittenArms.Add(new RewrittenMatchArm(pattern, guard, expression));
