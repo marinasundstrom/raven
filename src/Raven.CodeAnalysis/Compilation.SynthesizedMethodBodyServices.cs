@@ -1,14 +1,24 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Linq;
 
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : SynthesizedMethodBodyServices, RecordHashServices, RecordEqualityServices
+public partial class Compilation : SynthesizedMethodBodyServices, RecordHashServices, RecordEqualityServices, RecordDisplayServices
 {
     NamedTypeSymbol? RecordHashServices.RecordHashCodeType => GetTypeByMetadataName("System.HashCode");
 
     NamedTypeSymbol RecordEqualityServices.RequireEqualityComparerDefinition()
         => GetTypeByMetadataName("System.Collections.Generic.EqualityComparer`1")
             ?? throw new System.InvalidOperationException("Failed to resolve EqualityComparer<T>.");
+
+    NamedTypeSymbol RecordDisplayServices.RequireRecordStringBuilder()
+        => GetTypeByMetadataName("System.Text.StringBuilder")
+            ?? throw new MissingSynthesizedRuntimeMemberException("System.Text.StringBuilder", 0);
+
+    MethodSymbol? RecordDisplayServices.RecordStackCheck
+        => GetTypeByMetadataName("System.Runtime.CompilerServices.RuntimeHelpers")?
+            .GetMembers("EnsureSufficientExecutionStack").OfType<MethodSymbol>()
+            .FirstOrDefault(static candidate => candidate.IsStatic && !candidate.IsGenericMethod && candidate.Parameters.IsEmpty);
 
     BoundBlockStatement? SynthesizedMethodBodyServices.CreateBody(MethodSymbol method)
         => SynthesizedMethodBodyFactory.TryCreate(this, method, out var body) ? body : null;

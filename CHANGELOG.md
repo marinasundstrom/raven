@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Port record ToString and PrintMembers, reusing the matching StringBuilder.Append(object) overload within each body.
+
 - 2026-12-12: Port typed, boxed and virtual record equality. Resolve the comparer definition once per body and select the by-value object overload.
 
 - 2026-12-12: Preserve synthesized value and by-reference overloads of the same parameter type in both compiler symbol tables.

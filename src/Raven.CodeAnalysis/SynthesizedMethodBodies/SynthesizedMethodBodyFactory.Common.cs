@@ -164,7 +164,4 @@ internal static partial class SynthesizedMethodBodyFactory
 
         return new BoundInvocationExpression(concat, [left, right]);
     }
-
-    private static BoundLiteralExpression CreateStringLiteral(Compilation compilation, string value)
-        => new(BoundLiteralExpressionKind.StringLiteral, value, compilation.GetSpecialType(SpecialType.System_String)!);
 }

@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Record display synthesis (2026-12-12)
+
+RecordDisplayServices supplies the selected builder type and optional execution stack check. Both implementations avoid re-resolving unprojected fields and properties. Constructed owners still project members. Only printable members trigger Append lookup in PrintMembers. Native neoCLR does not acquire a System.Text.StringBuilder dependency through this host service.
+
+On .NET 11, 4,872 C# parity cases and 98 focused tests passed. The isolated Raven build passed IL verification and 175 shared cases. Native execution was not tested.
+
 ## Record Equals synthesis (2026-12-12)
 
 Typed equality preserves the class null guard, base call or equality contract, followed by short-circuit field comparisons. Empty structs need no comparer. The host resolves the .NET comparer definition on demand. The generic invocation owner and binary operator helpers also serve union formatting.

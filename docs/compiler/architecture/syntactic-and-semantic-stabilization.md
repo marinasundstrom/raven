@@ -1,5 +1,9 @@
 # Syntactic and semantic stabilization
 
+## Record display member selection (2026-12-12)
+
+Use the by-value Append(object) overload even when a by-reference overload exists. SynthesizedBodyRecordDisplayTests covers the conditional space in ToString, member order and visibility, one Append lookup per nonempty body and the stack check for an empty record.
+
 ## Record Equals method selection (2026-12-12)
 
 Virtual dispatch now resolves Equals(object) with a by-value parameter instead of assuming exactly one single-argument instance method. SynthesizedBodyRecordOperatorsTests covers the by-reference lookalike, derived null guards, object and typed equality, field order and the number of comparer definition lookups.

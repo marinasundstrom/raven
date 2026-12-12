@@ -1,0 +1,108 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface RecordDisplayServices : BinaryOperatorServices {
+    func RequireRecordStringBuilder() -> NamedTypeSymbol
+
+    val RecordStackCheck: MethodSymbol? { get; }
+}
+
+internal static partial class SynthesizedMethodBodyFactory {
+    internal static func CreateRecordToStringBody(services: RecordDisplayServices, method: MethodSymbol,
+        recordType: SourceNamedTypeSymbol) -> BoundBlockStatement {
+        let owner = method.ContainingType ?? throw InvalidOperationException("Record display requires a containing type.")
+        let builderType = services.RequireRecordStringBuilder()
+        let builder = CreateSynthesizedLocal(method, builderType, "builder")
+        let access = BoundLocalAccess(builder)
+        let constructor = builderType.Constructors.Single(static func(candidate) => !candidate.IsStatic && candidate.Parameters.IsEmpty)
+        let printMembers = ResolveInstanceMethod(owner, "PrintMembers", [builderType])
+        let toString = ResolveInstanceMethod(builderType, "ToString", [])
+        let objectType = services.GetSpecialType(SpecialType.System_Object)
+        let append = ResolveInstanceMethod(builderType, "Append", [objectType])
+        return BoundBlockStatement([
+            BoundLocalDeclarationStatement([BoundVariableDeclarator(builder, BoundObjectCreationExpression(constructor, []))]),
+            CreateRecordBuilderAppend(services, objectType, append, access, CreateStringLiteral(services, recordType.Name + " { ")),
+            BoundIfStatement(BoundInvocationExpression(printMembers, [access], BoundSelfExpression(owner)),
+                CreateRecordBuilderAppend(services, objectType, append, access, CreateStringLiteral(services, " "))),
+            CreateRecordBuilderAppend(services, objectType, append, access, CreateStringLiteral(services, "}")),
+            BoundReturnStatement(BoundInvocationExpression(toString, [], access))
+        ])
+    }
+
+    private static func CreateRecordBuilderAppend(services: BinaryOperatorServices, objectType: TypeSymbol,
+        append: MethodSymbol,
+        builder: BoundExpression, value: BoundExpression) -> BoundStatement =>
+        CreateExpressionStatement(BoundInvocationExpression(append,
+            [CreateConversion(services, value, objectType)], builder))
+
+    internal static func CreateRecordPrintMembersBody(services: RecordDisplayServices, method: MethodSymbol,
+        recordType: SourceNamedTypeSymbol) -> BoundBlockStatement {
+        let owner = method.ContainingType ?? throw InvalidOperationException("Record display requires a containing type.")
+        let builderType: NamedTypeSymbol = method.Parameters[0].Type else {
+            throw InvalidOperationException("Expected a StringBuilder parameter.")
+        }
+        let statements = ImmutableArray.CreateBuilder<BoundStatement>()
+        let builder = BoundParameterAccess(method.Parameters[0])
+        let hasMembers = CreateSynthesizedLocal(method, services.GetSpecialType(SpecialType.System_Boolean), "hasMembers")
+        let access = BoundLocalAccess(hasMembers)
+        let baseType: NamedTypeSymbol? = if recordType.IsValueType then null else owner.BaseType
+        let basePrint = baseType?.GetMembers("PrintMembers").OfType<MethodSymbol>().FirstOrDefault(candidate =>
+            !candidate.IsStatic && !candidate.IsGenericMethod && candidate.Parameters.Length == 1 &&
+            candidate.Parameters[0].RefKind == RefKind.None &&
+            SymbolEqualityComparer.Default.Equals(candidate.Parameters[0].Type, builderType))
+        let initial: BoundExpression = if let inherited: MethodSymbol = basePrint {
+            BoundInvocationExpression(inherited, [builder], BoundBaseExpression(baseType!))
+        } else {
+            if let ensureStack: MethodSymbol = services.RecordStackCheck {
+                statements.Add(CreateExpressionStatement(BoundInvocationExpression(ensureStack, [])))
+            }
+            CreateBoolLiteral(services, false)
+        }
+        statements.Add(BoundLocalDeclarationStatement([BoundVariableDeclarator(hasMembers, initial)]))
+
+        let objectType = services.GetSpecialType(SpecialType.System_Object)
+        var append: MethodSymbol? = null
+        for member in recordType.GetDeclaredMembersWithoutEnsuring() {
+            if member.IsStatic || member.DeclaredAccessibility != Accessibility.Public {
+                continue
+            }
+            let value: BoundExpression = GetPrintableRecordValue(owner, recordType, member) else {
+                continue
+            }
+            let add = append ?? ResolveInstanceMethod(builderType, "Append", [objectType])
+            append = add
+            statements.Add(BoundIfStatement(access,
+                CreateRecordBuilderAppend(services, objectType, add, builder, CreateStringLiteral(services, ", "))))
+            statements.Add(CreateRecordBuilderAppend(services, objectType, add, builder, CreateStringLiteral(services, member.Name + " = ")))
+            statements.Add(CreateRecordBuilderAppend(services, objectType, add, builder, value))
+            statements.Add(BoundAssignmentStatement(BoundLocalAssignmentExpression(hasMembers, access,
+                CreateBoolLiteral(services, true), services.GetSpecialType(SpecialType.System_Unit))))
+        }
+
+        statements.Add(BoundReturnStatement(access))
+        return BoundBlockStatement(statements.DrainToImmutable())
+    }
+
+    private static func GetPrintableRecordValue(owner: NamedTypeSymbol, recordType: SourceNamedTypeSymbol,
+        member: Symbol) -> BoundExpression? {
+        let project = !object.ReferenceEquals(owner, recordType)
+        return match member {
+            PropertySymbol property when property.GetMethod?.DeclaredAccessibility == Accessibility.Public && property.Parameters.IsEmpty => {
+                let resolved = if project then owner.GetMembers(property.Name).OfType<PropertySymbol>().First() else property
+                CreatePropertyGetterAccess(BoundSelfExpression(owner), resolved)
+            }
+            FieldSymbol { IsConst: false } storage => {
+                let resolved = if project then ProjectRecordField(owner, storage) else storage
+                BoundFieldAccess(BoundSelfExpression(owner), resolved)
+            }
+            _ => null
+        }
+    }
+
+    private static func CreateStringLiteral(services: OperatorTypeProvider, value: string) -> BoundLiteralExpression =>
+        BoundLiteralExpression(BoundLiteralExpressionKind.StringLiteral, value, services.GetSpecialType(SpecialType.System_String))
+}
