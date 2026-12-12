@@ -83,7 +83,7 @@ public static class ReferenceAssemblyPaths
 
     // ----- helpers -----
 
-    private static IEnumerable<string> GetDotNetRoots()
+    internal static IEnumerable<string> GetDotNetRoots()
     {
         // Respect DOTNET_ROOT and DOTNET_ROOT(x86) first
         var envRoots = new[]
@@ -150,7 +150,7 @@ public static class ReferenceAssemblyPaths
         return best is null ? null : Path.Combine(refRoot, best);
     }
 
-    private static string WildcardToRegex(string pattern)
+    internal static string WildcardToRegex(string pattern)
     {
         // Convert simple glob (*, ?) into a regex that matches the entire string
         var escaped = Regex.Escape(pattern).Replace("\\*", ".*").Replace("\\?", ".");

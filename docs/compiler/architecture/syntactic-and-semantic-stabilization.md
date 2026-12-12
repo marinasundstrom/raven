@@ -1,5 +1,19 @@
 # Syntactic and semantic stabilization
 
+## Installed .NET framework discovery (2026-12-12)
+
+TargetFrameworkResolver and ReferenceAssemblyPaths now use the same search roots,
+including the user installation under `~/.dotnet`. Enumeration scans identical
+root strings once. It preserves entries from distinct pack directories, including
+multiple pack versions for one framework. Unknown folder names are skipped during
+discovery. Explicit malformed names still throw FormatException and missing
+requested frameworks still throw InvalidOperationException.
+
+Both implementations construct each wildcard filter once per scan. Discovery
+uses whole-name matching. Direct pack lookup retains its version prefix fallback.
+The existing net9.0 fallback for an empty scan is unchanged. Platform workload
+validation remains separate from reference pack discovery.
+
 ## Struct constructor verification (2026-12-12)
 
 The nested framework rank in ReferenceAssemblyPaths exposed invalid CLI base

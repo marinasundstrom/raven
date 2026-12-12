@@ -91,6 +91,66 @@ public sealed class ReferencePackPathContractTests
         Assert.Equal(expected, ReferenceAssemblyPaths.GetReferenceAssemblyDir(packId: pack.Name));
     }
 
+    [Fact]
+    public void DiscoverySkipsUnrecognizedFoldersAndKeepsValidFrameworks()
+    {
+        using var pack = new PackFixture();
+        pack.Add("9.0.2", "net9.0");
+        pack.Add("9.0.2", "unrelated");
+        var version = Assert.Single(TargetFrameworkResolver.GetInstalledVersions(packId: pack.Name));
+        Assert.Equal("net9.0", version.ToTfm());
+    }
+
+    [Fact]
+    public void DiscoveryScansEachExplicitRootOnce()
+    {
+        using var pack = new PackFixture();
+        pack.Add("9.0.2", "net9.0");
+        Environment.SetEnvironmentVariable("DOTNET_ROOT(x86)", Environment.GetEnvironmentVariable("DOTNET_ROOT"));
+        Assert.Single(TargetFrameworkResolver.GetInstalledVersions(packId: pack.Name));
+    }
+
+    [Fact]
+    public void DiscoveryFiltersBothRootsAndRanksVersionsBeforeNames()
+    {
+        using var pack = new PackFixture();
+        pack.Add("9.0.2", "net9.0");
+        pack.Add("9.0.3", "net10.0", secondary: true);
+        pack.Add("9.0.3", "net10.0-windows", secondary: true);
+        pack.Add("9.0.10", "net12.0");
+        var versions = TargetFrameworkResolver.GetInstalledVersions("9.0.?", "NET*.0", pack.Name);
+        Assert.Equal(new[] { "net10.0", "net9.0" }, versions.Select(v => v.ToTfm()).Order(StringComparer.Ordinal));
+        Assert.Equal("net10.0-windows", TargetFrameworkResolver.ResolveLatestInstalledVersion("9.0.?", "*", pack.Name).ToTfm());
+        Assert.Empty(TargetFrameworkResolver.GetInstalledVersions("9.0", packId: pack.Name));
+    }
+
+    [Fact]
+    public void MissingPackRetainsDefaultFrameworkFallback()
+    {
+        using var pack = new PackFixture();
+        Assert.Empty(TargetFrameworkResolver.GetInstalledVersions(packId: pack.Name));
+        Assert.Equal("net9.0", TargetFrameworkResolver.ResolveLatestInstalledVersion(packId: pack.Name).ToTfm());
+    }
+
+    [Fact]
+    public void ExplicitFrameworkResolvesPackPathsAndUtilityNames()
+    {
+        using var pack = new PackFixture();
+        var directory = pack.Add("89.0.1", "net89.0");
+        pack.Add("89.0.1", "net89.0", packId: "Microsoft.NETCore.App.Ref");
+        var runtime = Path.Combine(directory, "System.Runtime.dll");
+        File.WriteAllText(runtime, "");
+        var version = TargetFrameworkResolver.ResolveVersion(".NETCoreApp,Version=v89.0");
+        Assert.Equal(directory, TargetFrameworkResolver.GetDirectoryPath(version, packId: pack.Name));
+        Assert.Equal(runtime, TargetFrameworkResolver.GetRuntimeDll(version, packId: pack.Name));
+        Assert.Equal(runtime, Assert.Single(TargetFrameworkResolver.GetReferenceAssemblies(version, packId: pack.Name)));
+        TargetFrameworkUtil.EnsureInstalled("net89.0");
+        Assert.Equal(".NETCoreApp,Version=v89.0", TargetFrameworkUtil.Resolve("net89.0"));
+        Assert.Equal("net89.0", TargetFrameworkUtil.ToTfm(version.ToFrameworkString()));
+        Assert.Equal(version.ToFrameworkString(), TargetFrameworkUtil.ToFrameworkString("net89.0"));
+        Assert.Equal(".NET 89.0", TargetFrameworkUtil.GetDisplayName("net89.0"));
+    }
+
     private sealed class PackFixture : IDisposable
     {
         private readonly string? _previousRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT");
@@ -110,9 +170,9 @@ public sealed class ReferencePackPathContractTests
             Environment.SetEnvironmentVariable("DOTNET_ROOT(x86)", _secondary);
         }
 
-        public string Add(string version, string framework, bool secondary = false)
+        public string Add(string version, string framework, bool secondary = false, string? packId = null)
         {
-            var path = Path.Combine(secondary ? _secondary : _root, "packs", Name, version, "ref", framework);
+            var path = Path.Combine(secondary ? _secondary : _root, "packs", packId ?? Name, version, "ref", framework);
             Directory.CreateDirectory(path);
             return path;
         }

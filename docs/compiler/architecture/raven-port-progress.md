@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Target framework resolver and utilities (2026-12-12)
+
+TargetFrameworkResolver and TargetFrameworkUtil now use the ported reference
+pack paths and framework monikers. Discovery shares root selection and wildcard
+escaping with direct pack lookup. It streams directory names and builds each
+filter once. The shared tests exposed two failures in the original C# scan.
+
+On .NET 11, 30 framework tests and 4,665 C# parity cases passed. All 24 shared
+framework cases passed against a standalone assembly compiled from the six
+Raven framework sources using only framework references. ILVerify accepted
+the complete component. This is host discovery and leaves neoCLR image APIs
+unchanged.
+
 ## Reference pack discovery on .NET (2026-12-12)
 
 ReferenceAssemblyPaths preserves root priority, exact version precedence,

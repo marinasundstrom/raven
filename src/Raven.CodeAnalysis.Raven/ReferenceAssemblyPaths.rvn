@@ -69,7 +69,7 @@ public static class ReferenceAssemblyPaths {
         }
     }
 
-    private static func GetDotNetRoots() -> IEnumerable<string> {
+    internal static func GetDotNetRoots() -> IEnumerable<string> {
         let roots: string?[] = [
             Environment.GetEnvironmentVariable("DOTNET_ROOT"),
             Environment.GetEnvironmentVariable("DOTNET_ROOT(x86)")
@@ -127,7 +127,7 @@ public static class ReferenceAssemblyPaths {
         return Path.Combine(refRoot, best!)
     }
 
-    private static func WildcardToRegex(pattern: string) -> string {
+    internal static func WildcardToRegex(pattern: string) -> string {
         let escaped = Regex.Escape(pattern).Replace("\\*", ".*").Replace("\\?", ".")
         return "^" + escaped + "$"
     }
