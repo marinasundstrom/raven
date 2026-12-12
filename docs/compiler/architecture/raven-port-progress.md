@@ -16,6 +16,16 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Dictionary lowering (2026-12-13)
+
+Ported DictionaryLowering to Raven. Both sources preserve evaluation
+order and comprehension bindings. Indexed inputs reuse the original
+sequence when possible. Single-pass inputs are read once.
+
+On .NET 11, 136 focused tests and all 5,299 C# parity cases passed.
+The isolated Raven helper passed IL verification and the same seven
+dictionary contract cases.
+
 ## Copy expression lowering (2026-12-12)
 
 Both sources implement `WithExpressionLowering` with the construction

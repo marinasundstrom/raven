@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-13: Share dictionary traversal between ordinary and async lowering and reuse unchanged dictionary entries.
+
 - 2026-12-12: Port `with` lowering, reuse the value receiver copy and retain binding errors for unresolved convention calls.
 
 - 2026-12-12: Honor the documented `with` convention order for single-member updates. Valid `Update`, `With`, `Clone` and copy constructor calls no longer report a missing member method. Clone assignments require writable instance members.

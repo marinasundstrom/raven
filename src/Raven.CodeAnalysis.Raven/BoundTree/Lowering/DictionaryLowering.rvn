@@ -1,0 +1,78 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Linq.*
+
+internal readonly struct DictionaryLowering(visitor: BoundTreeRewriter) {
+    internal func Lower(node: BoundDictionaryExpression, visitSymbols: bool) -> BoundDictionaryExpression {
+        let type = if visitSymbols { (TypeSymbol)visitor.VisitSymbol(node.Type)! } else { node.Type! }
+        let elements = RewriteElements(node.Elements)
+        let collection = if visitSymbols { visitor.VisitSymbol(node.CollectionSymbol) } else { node.CollectionSymbol }
+        return node.Update(type, elements, collection, node.Reason)
+    }
+
+    private func RewriteElements(source: IEnumerable<DictionaryElementBinding>) -> IEnumerable<DictionaryElementBinding> {
+        // The binder supplies an immutable array. Snapshot a one-shot sequence only once.
+        let items: IReadOnlyList<DictionaryElementBinding> = source else {
+            let owned = source.ToArray()
+            for i in 0..owned.Length {
+                owned[i] = Rewrite(owned[i])
+            }
+            return owned
+        }
+
+        var changed: DictionaryElementBinding[]? = null
+        for i in 0..items.Count {
+            let original = items[i]
+            let rewritten = Rewrite(original)
+            if object.ReferenceEquals(original, rewritten) {
+                continue
+            }
+            let output = changed ?? items.ToArray()
+            output[i] = rewritten
+            changed = output
+        }
+        return changed ?? source
+    }
+
+    private func Input(expression: BoundExpression) -> BoundExpression => visitor.VisitExpression(expression) ?? expression
+
+    private func Rewrite(element: DictionaryElementBinding) -> DictionaryElementBinding {
+        return match element {
+            DictionaryEntryBinding entry => {
+                let key = Input(entry.Key)
+                let value = Input(entry.Value)
+                if object.ReferenceEquals(key, entry.Key) && object.ReferenceEquals(value, entry.Value) {
+                    entry
+                } else {
+                    DictionaryEntryBinding(key, value)
+                }
+            }
+            DictionarySpreadBinding spread => {
+                let expression = Input(spread.Expression)
+                if object.ReferenceEquals(expression, spread.Expression) {
+                    spread
+                } else {
+                    DictionarySpreadBinding(expression)
+                }
+            }
+            DictionaryComprehensionBinding comprehension => {
+                let source = Input(comprehension.Source)
+                let condition: BoundExpression? = if let test: BoundExpression = comprehension.Condition {
+                    Input(test)
+                } else {
+                    null
+                }
+                let keySelector = Input(comprehension.KeySelector)
+                let valueSelector = Input(comprehension.ValueSelector)
+                if object.ReferenceEquals(source, comprehension.Source) && object.ReferenceEquals(condition, comprehension.Condition) &&
+                    object.ReferenceEquals(keySelector, comprehension.KeySelector) && object.ReferenceEquals(valueSelector, comprehension.ValueSelector) {
+                    comprehension
+                } else {
+                    DictionaryComprehensionBinding(source, comprehension.IterationLocal, condition, keySelector,
+                        valueSelector, comprehension.KeyType, comprehension.ValueType)
+                }
+            }
+        }
+    }
+}

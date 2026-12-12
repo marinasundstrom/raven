@@ -1,5 +1,18 @@
 # Runtime Contracts
 
+## Dictionary rewriting (2026-12-12)
+
+Ordinary lowering and await rewriting share dictionary traversal. Both
+visit an entry key before its value and visit the comprehension source,
+optional filter, key selector and value selector in that order. The
+iteration local and inferred key and value types stay attached to the
+comprehension. Ordinary lowering visits the dictionary type and builder
+symbol. Await rewriting preserves those symbols.
+
+Rewriting leaves indexed inputs intact and copies the element sequence
+only when an element changes. A single-pass input is materialized once
+so subsequent compiler stages can read the same rewritten elements.
+
 ## Copy expression lowering (2026-12-12)
 
 The binder selects the copy strategy. Both lowerers evaluate the receiver
