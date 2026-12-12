@@ -1,0 +1,224 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.IO.*
+import System.Linq.*
+import System.Runtime.InteropServices.*
+import System.Text.RegularExpressions.*
+
+public static class ReferenceAssemblyPaths {
+    static func GetReferenceAssemblyPaths(sdkVersion: string? = null, targetFramework: string? = null, packId: string = "Microsoft.NETCore.App.Ref") -> string[] {
+        let dir = GetReferenceAssemblyDir(sdkVersion, targetFramework, packId)
+        if dir is null || !Directory.Exists(dir) {
+            return Array.Empty<string>()
+        }
+        return Directory.GetFiles(dir!, "*.dll")
+    }
+
+    static func GetReferenceAssemblyDir(sdkVersion: string? = null, targetFramework: string? = null, packId: string = "Microsoft.NETCore.App.Ref") -> string? {
+        for root in GetDotNetRoots() {
+            let packRoot = Path.Combine(root, "packs", packId)
+            if !Directory.Exists(packRoot) {
+                continue
+            }
+            for versionDir in EnumerateCandidateVersionDirs(packRoot, sdkVersion) {
+                let refRoot = Path.Combine(versionDir, "ref")
+                if !Directory.Exists(refRoot) {
+                    continue
+                }
+                let tfmDir = ResolveTfmDirectory(refRoot, targetFramework)
+                if tfmDir is not null {
+                    return tfmDir
+                }
+            }
+        }
+        return null
+    }
+
+    static func GetRuntimeDll(sdkVersion: string? = null, targetFramework: string? = null, packId: string = "Microsoft.NETCore.App.Ref") -> string {
+        let dir = GetReferenceAssemblyDir(sdkVersion, targetFramework, packId)
+        return Path.Combine(dir!, "System.Runtime.dll")
+    }
+
+    private static func EnumerateCandidateVersionDirs(packRoot: string, sdkVersion: string?) -> IEnumerable<string> {
+        let versions = Directory.GetDirectories(packRoot).Select(Path.GetFileName).OfType<string>().ToArray()
+        var candidates: IEnumerable<string> = versions
+        if !string.IsNullOrWhiteSpace(sdkVersion) && sdkVersion != "*" {
+            let filter = sdkVersion!
+            let wildcard = filter.IndexOf('*') >= 0 || filter.IndexOf('?') >= 0
+            if !wildcard && versions.Contains(filter, StringComparer.OrdinalIgnoreCase) {
+                candidates = versions.Where(v => string.Equals(v, filter, StringComparison.OrdinalIgnoreCase))
+            } else {
+                let pattern = if wildcard {
+                    filter
+                } else {
+                    filter + "*"
+                }
+                let re = WildcardToRegex(pattern)
+                candidates = versions.Where(v => Regex.IsMatch(v, re, RegexOptions.IgnoreCase))
+            }
+        }
+
+        // Try older packs when a newer one lacks the requested framework.
+        let sorted = candidates.Select(v => (name: v, sem: SemVer.TryParse(v)))
+            .Where(x => x.sem is not null)
+            .OrderByDescending(x => x.sem, SemVer.Comparer)
+        for candidate in sorted {
+            yield Path.Combine(packRoot, candidate.name)
+        }
+    }
+
+    private static func GetDotNetRoots() -> IEnumerable<string> {
+        let roots: string?[] = [
+            Environment.GetEnvironmentVariable("DOTNET_ROOT"),
+            Environment.GetEnvironmentVariable("DOTNET_ROOT(x86)")
+        ]
+        for root in roots {
+            if !string.IsNullOrWhiteSpace(root) && Directory.Exists(root) {
+                yield root!
+            }
+        }
+        let userDotNet = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".dotnet")
+        if Directory.Exists(userDotNet) {
+            yield userDotNet
+        }
+
+        if RuntimeInformation.IsOSPlatform(OSPlatform.Windows) {
+            let x64 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet")
+            let x86 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "dotnet")
+            if Directory.Exists(x64) {
+                yield x64
+            }
+            if Directory.Exists(x86) {
+                yield x86
+            }
+        } else if RuntimeInformation.IsOSPlatform(OSPlatform.OSX) {
+            let ms = "/usr/local/share/dotnet"
+            let brew = "/opt/homebrew/opt/dotnet/libexec"
+            if Directory.Exists(ms) {
+                yield ms
+            }
+            if Directory.Exists(brew) {
+                yield brew
+            }
+        } else {
+            let candidates: string[] = ["/usr/share/dotnet", "/usr/lib/dotnet", "/snap/dotnet-sdk/current"]
+            for candidate in candidates {
+                if Directory.Exists(candidate) {
+                    yield candidate
+                }
+            }
+        }
+    }
+
+    private static func ResolveTfmDirectory(refRoot: string, targetFramework: string?) -> string? {
+        var candidates: IEnumerable<string> = Directory.GetDirectories(refRoot).Select(Path.GetFileName).OfType<string>()
+        if !string.IsNullOrWhiteSpace(targetFramework) && targetFramework != "*" {
+            let re = WildcardToRegex(targetFramework!)
+            candidates = candidates.Where(t => Regex.IsMatch(t, re, RegexOptions.IgnoreCase))
+        }
+        let best = candidates.OrderByDescending(TfmRank.Parse)
+            .ThenByDescending(t => t, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault()
+        if best is null {
+            return null
+        }
+        return Path.Combine(refRoot, best!)
+    }
+
+    private static func WildcardToRegex(pattern: string) -> string {
+        let escaped = Regex.Escape(pattern).Replace("\\*", ".*").Replace("\\?", ".")
+        return "^" + escaped + "$"
+    }
+
+    private class SemVer(val Core: int[], val PreRelease: string?) {
+        static func TryParse(s: string) -> SemVer? {
+            let parts = s.Split('-', 2)
+            let num = parts[0].Split('.')
+            let core = int[](num.Length)
+            var i = 0
+            while i < num.Length {
+                if !int.TryParse(num[i], out let n) {
+                    return null
+                }
+                core[i] = n
+                i += 1
+            }
+            let pre: string? = if parts.Length > 1 {
+                parts[1]
+            } else {
+                null
+            }
+            return SemVer(core, pre)
+        }
+
+        static val Comparer: IComparer<SemVer?> { get; } = SemVerComparer()
+
+        private class SemVerComparer : IComparer<SemVer?> {
+            func Compare(x: SemVer?, y: SemVer?) -> int {
+                if ReferenceEquals(x, y) {
+                    return 0
+                }
+                if x is null {
+                    return -1
+                }
+                if y is null {
+                    return 1
+                }
+                let max = Math.Max(x!.Core.Length, y!.Core.Length)
+                var i = 0
+                while i < max {
+                    let xi = if i < x!.Core.Length {
+                        x!.Core[i]
+                    } else {
+                        0
+                    }
+                    let yi = if i < y!.Core.Length {
+                        y!.Core[i]
+                    } else {
+                        0
+                    }
+                    if xi != yi {
+                        return xi.CompareTo(yi)
+                    }
+                    i += 1
+                }
+
+                let xStable = string.IsNullOrEmpty(x!.PreRelease)
+                let yStable = string.IsNullOrEmpty(y!.PreRelease)
+                if xStable != yStable {
+                    return if xStable {
+                        1
+                    } else {
+                        -1
+                    }
+                }
+                if !xStable {
+                    return string.Compare(x!.PreRelease, y!.PreRelease, StringComparison.OrdinalIgnoreCase)
+                }
+                return 0
+            }
+        }
+    }
+
+    private readonly record struct TfmRank(val Major: int, val Minor: int) : IComparable<TfmRank> {
+        func CompareTo(other: TfmRank) -> int {
+            let c = Major.CompareTo(other.Major)
+            if c != 0 {
+                return c
+            }
+            return Minor.CompareTo(other.Minor)
+        }
+
+        static func Parse(tfm: string) -> TfmRank {
+            let m = Regex.Match(tfm, "\\bnet(?<maj>\\d+)(?:\\.(?<min>\\d+))?", RegexOptions.IgnoreCase)
+            if !m.Success {
+                return TfmRank(0, 0)
+            }
+            int.TryParse(m.Groups["maj"].Value, out let major)
+            int.TryParse(m.Groups["min"].Value, out let minor)
+            return TfmRank(major, minor)
+        }
+    }
+}

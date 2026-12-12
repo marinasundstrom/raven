@@ -50,41 +50,29 @@ public static class ReferenceAssemblyPaths
 
     private static IEnumerable<string> EnumerateCandidateVersionDirs(string packRoot, string? sdkVersion)
     {
-        var versions = Directory.GetDirectories(packRoot)
-                                .Select(Path.GetFileName)
-                                .Where(n => !string.IsNullOrEmpty(n))
-                                .Select(n => n!)
-                                .ToArray()!;
-        if (versions.Length == 0)
-            yield break;
-
-        // Apply version filter (supports exact, wildcard, or null/"*" = no filter)
+        var versions = Directory.GetDirectories(packRoot).Select(Path.GetFileName).OfType<string>().ToArray();
         IEnumerable<string> candidates = versions;
         if (!string.IsNullOrWhiteSpace(sdkVersion) && sdkVersion != "*")
         {
-            if (sdkVersion.IndexOf('*') >= 0 || sdkVersion.IndexOf('?') >= 0)
+            var wildcard = sdkVersion.IndexOf('*') >= 0 || sdkVersion.IndexOf('?') >= 0;
+            if (!wildcard && versions.Contains(sdkVersion, StringComparer.OrdinalIgnoreCase))
             {
-                var re = WildcardToRegex(sdkVersion!);
-                candidates = versions.Where(v => Regex.IsMatch(v, re, RegexOptions.IgnoreCase));
+                candidates = versions.Where(v => string.Equals(v, sdkVersion, StringComparison.OrdinalIgnoreCase));
             }
             else
             {
-                var exact = versions.Where(v => string.Equals(v, sdkVersion, StringComparison.OrdinalIgnoreCase)).ToArray();
-                candidates = exact.Length > 0
-                    ? exact
-                    : versions.Where(v => Regex.IsMatch(v, WildcardToRegex(sdkVersion + "*"), RegexOptions.IgnoreCase));
+                var pattern = wildcard ? sdkVersion : sdkVersion + "*";
+                var re = WildcardToRegex(pattern);
+                candidates = versions.Where(v => Regex.IsMatch(v, re, RegexOptions.IgnoreCase));
             }
         }
 
-        // Sort semver desc (stable > prerelease), then yield full paths newest-first
-        foreach (var v in candidates
-            .Select(v => (name: v, sem: SemVer.TryParse(v)))
+        // Try older packs when a newer one lacks the requested framework.
+        var sorted = candidates.Select(v => (name: v, sem: SemVer.TryParse(v)))
             .Where(x => x.sem is not null)
-            .OrderByDescending(x => x.sem, SemVer.Comparer)
-            .Select(x => x.name))
-        {
-            yield return Path.Combine(packRoot, v);
-        }
+            .OrderByDescending(x => x.sem, SemVer.Comparer);
+        foreach (var candidate in sorted)
+            yield return Path.Combine(packRoot, candidate.name);
     }
 
     public static string GetRuntimeDll(string? sdkVersion = null, string? targetFramework = null, string packId = "Microsoft.NETCore.App.Ref")
@@ -147,78 +135,19 @@ public static class ReferenceAssemblyPaths
         }
     }
 
-    private static string? ResolveVersionDirectory(string packRoot, string? sdkVersion)
-    {
-        var versions = Directory.GetDirectories(packRoot)
-                                .Select(Path.GetFileName)
-                                .OfType<string>()
-                                .Where(static name => name.Length > 0)
-                                .ToArray();
-
-        if (versions.Length == 0)
-            return null;
-
-        // Filter by wildcard/explicit if provided
-        IEnumerable<string> candidates = versions;
-        if (!string.IsNullOrWhiteSpace(sdkVersion) && sdkVersion != "*")
-        {
-            if (sdkVersion.IndexOf('*') >= 0 || sdkVersion.IndexOf('?') >= 0)
-            {
-                var re = WildcardToRegex(sdkVersion!);
-                candidates = versions.Where(v => Regex.IsMatch(v, re, RegexOptions.IgnoreCase));
-            }
-            else
-            {
-                var exact = versions.Where(v => string.Equals(v, sdkVersion, StringComparison.OrdinalIgnoreCase)).ToArray();
-                if (exact.Length > 0)
-                {
-                    candidates = exact;
-                }
-                else
-                {
-                    var re = WildcardToRegex(sdkVersion + "*");
-                    candidates = versions.Where(v => Regex.IsMatch(v, re, RegexOptions.IgnoreCase));
-                }
-            }
-        }
-
-        // Pick the highest semantic version (stable > prerelease)
-        var best = candidates
-            .Select(v => (v, sem: SemVer.TryParse(v)))
-            .Where(x => x.sem is not null)
-            .OrderByDescending(x => x.sem, SemVer.Comparer)
-            .FirstOrDefault();
-
-        return best.v is null ? null : Path.Combine(packRoot, best.v);
-    }
-
     private static string? ResolveTfmDirectory(string refRoot, string? targetFramework)
     {
-        var tfms = Directory.GetDirectories(refRoot)
-                            .Select(Path.GetFileName)
-                            .OfType<string>()
-                            .Where(static name => name.Length > 0)
-                            .ToArray();
-
-        if (tfms.Length == 0)
-            return null;
-
-        IEnumerable<string> candidates = tfms;
-
+        IEnumerable<string> candidates = Directory.GetDirectories(refRoot).Select(Path.GetFileName).OfType<string>();
         if (!string.IsNullOrWhiteSpace(targetFramework) && targetFramework != "*")
         {
-            var re = WildcardToRegex(targetFramework!);
+            var re = WildcardToRegex(targetFramework);
             candidates = candidates.Where(t => Regex.IsMatch(t, re, RegexOptions.IgnoreCase));
         }
 
-        // If still multiple, pick the "highest" TFM by netX.Y (ignores platform qualifiers for ranking)
-        var best = candidates
-            .Select(t => (t, rank: TfmRank.Parse(t)))
-            .OrderByDescending(x => x.rank)
-            .ThenByDescending(x => x.t, StringComparer.OrdinalIgnoreCase)
+        var best = candidates.OrderByDescending(TfmRank.Parse)
+            .ThenByDescending(t => t, StringComparer.OrdinalIgnoreCase)
             .FirstOrDefault();
-
-        return best.t is null ? null : Path.Combine(refRoot, best.t);
+        return best is null ? null : Path.Combine(refRoot, best);
     }
 
     private static string WildcardToRegex(string pattern)

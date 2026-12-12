@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reference pack discovery on .NET (2026-12-12)
+
+ReferenceAssemblyPaths preserves root priority, exact version precedence,
+prefix and wildcard filtering, stable version ranking and fallback to older
+packs containing the requested framework. Both implementations build the
+filter once per pack and rank framework names directly. The unused duplicate
+version selector was removed from C#.
+
+Eight shared C# filesystem tests passed against each implementation using
+temporary pack directories. C# parity passed 4,658 tests. The emitted Raven
+component passed ILVerify on .NET 11. Full library integration remains pending.
+This host helper does not change neoCLR metadata discovery or persistence.
+
 ## Struct constructor initialization (2026-12-12)
 
 The unported MethodBodyGenerator now shares the existing value initialization
