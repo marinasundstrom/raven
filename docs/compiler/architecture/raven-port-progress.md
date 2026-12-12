@@ -16,6 +16,14 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Union and case ToString synthesis (2026-12-12)
+
+Source binding creates only the one-parameter value formatter. The union semantic and runtime tests explicitly require the absence of the former display-name and friendly-type-name helpers. This resolves the reflection work listed below. Removed those unused bodies and the obsolete three-parameter formatter dispatch. The reserved metadata names remain available for recognition. No runtime reflection requirement was added to either target.
+
+Both implementations walk the declared cases directly, use payload field order for unnamed alternatives, and return `<Uninitialized>` for an invalid tag. The same formatter handles direct and stored cases. It combines constant text and avoids looking up a property twice on the original definition. Raven uses an explicit pattern binding for the projected owner because ordinary null tests preserve the nullable static type.
+
+On .NET 11, 117 focused tests, 4,893 C# parity tests and 195 isolated Raven tests passed. ILVerify accepted the isolated assembly. Three shared cases check payload order, labels, receiver selection, tags and fallback text. Native neoCLR execution remains unverified.
+
 ## Union payload display and quoting (2026-12-12)
 
 Both implementations build enum prefixes, quote strings and characters, and handle null and ordinary objects. The compiler host supplies the string member provider and resolves concatenation overloads through UnionDisplayServices. The formatter reuses delimiter and object conversion expressions and avoids materializing a candidate array. Removed the unused three-argument formatter invocation and its obsolete type classifier.

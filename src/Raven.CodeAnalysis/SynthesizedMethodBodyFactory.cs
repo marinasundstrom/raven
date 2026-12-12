@@ -9,38 +9,6 @@ internal static partial class SynthesizedMethodBodyFactory
 {
     public static bool TryCreate(Compilation compilation, MethodSymbol method, out BoundBlockStatement body)
     {
-        if (method.Name == SynthesizedUnionMethodNames.DisplayNameHelper &&
-            method.Parameters.Length == 0 &&
-            method.ReturnType.SpecialType == SpecialType.System_String)
-        {
-            switch (method.ContainingType)
-            {
-                case SourceUnionSymbol unionSymbol:
-                    body = CreateUnionDisplayNameHelperBody(compilation, unionSymbol);
-                    return true;
-
-                case SourceUnionCaseTypeSymbol caseSymbol:
-                    body = CreateUnionDisplayNameHelperBody(compilation, method, caseSymbol);
-                    return true;
-            }
-        }
-
-        if (method.Name == SynthesizedUnionMethodNames.FriendlyTypeNameHelper &&
-            method.IsStatic &&
-            method.Parameters.Length == 1 &&
-            method.Parameters[0].Type.SpecialType == SpecialType.System_Type &&
-            method.ReturnType.SpecialType == SpecialType.System_String)
-        {
-            switch (method.ContainingType)
-            {
-                case SourceUnionSymbol:
-                case SourceUnionCaseTypeSymbol:
-                case SourceNamedTypeSymbol { IsRecord: true }:
-                    body = CreateFriendlyTypeNameHelperBody(compilation, method);
-                    return true;
-            }
-        }
-
         if (method.Name == SynthesizedUnionMethodNames.FormatValueHelper &&
             method.IsStatic &&
             method.Parameters.Length == 1 &&
@@ -48,18 +16,6 @@ internal static partial class SynthesizedMethodBodyFactory
             method.ReturnType.SpecialType == SpecialType.System_String)
         {
             body = CreateReflectionFreeUnionFormatValueHelperBody(compilation, method);
-            return true;
-        }
-
-        if (method.Name == SynthesizedUnionMethodNames.FormatValueHelper &&
-            method.IsStatic &&
-            method.Parameters.Length == 3 &&
-            method.Parameters[0].Type.SpecialType == SpecialType.System_Object &&
-            method.Parameters[1].Type.SpecialType == SpecialType.System_Type &&
-            method.Parameters[2].Type.SpecialType == SpecialType.System_Boolean &&
-            method.ReturnType.SpecialType == SpecialType.System_String)
-        {
-            body = CreateUnionFormatValueHelperBody(compilation, method);
             return true;
         }
 

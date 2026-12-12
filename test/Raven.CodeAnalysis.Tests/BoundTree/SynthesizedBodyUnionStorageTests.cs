@@ -48,6 +48,82 @@ public sealed class SynthesizedBodyUnionStorageTests
     }
 
     [Theory]
+    [InlineData(0, "Choice.Item")]
+    [InlineData(1, "Choice.Item(?)")]
+    [InlineData(2, "Choice.Item(Left=?, Right=?)")]
+    public void DirectAndStoredCasesUseTheSameDisplayAndPayloadOrder(int count, string expected)
+    {
+        var owner = Union("Choice");
+        var item = Case(owner, "Item", 2);
+        var obj = _services.GetSpecialType(SpecialType.System_Object);
+        var text = _services.GetSpecialType(SpecialType.System_String);
+        var concat = DisplayMethod(text, text, true);
+        Set(_services, "ResolveStringConcat", concat);
+        owner.SetDiscriminatorField(Field(owner, "<Tag>", _services.GetSpecialType(SpecialType.System_Byte)));
+        var field = Field(owner, "<ItemPayload>", item);
+        owner.SetPayloadFields([field]);
+        owner.SetCases([item]);
+
+        var inputs = new List<SourceParameterSymbol>();
+        var getters = new List<MethodSymbol>();
+        foreach (var name in new[] { "left", "right" }.Take(count))
+        {
+            inputs.Add(new SourceParameterSymbol(name, obj, item, item, null, [], []));
+            var property = new SourcePropertySymbol(UnionFacts.GetCasePropertyName(name), obj, item, item, null, [], []);
+            var getter = DisplayMethod(item, obj, false);
+            property.SetAccessors(getter, null);
+            getters.Add(getter);
+        }
+        item.SetConstructorParameters(inputs);
+        var directHelper = AddFormatter(item);
+        var storedHelper = AddFormatter(owner);
+        var direct = SynthesizedMethodBodyFactory.CreateUnionCaseToStringBody(_services, Method(item), item);
+        Check(Assert.Single(direct.Statements), directHelper);
+
+        var stored = SynthesizedMethodBodyFactory.CreateUnionToStringBody(_services, Method(owner), owner);
+        var statements = stored.Statements.ToArray();
+        var branch = Assert.IsType<BoundIfStatement>(statements[0]);
+        Assert.Equal((byte)3, Assert.IsType<BoundLiteralExpression>(Assert.IsType<BoundBinaryExpression>(branch.Condition).Right).Value);
+        Check(branch.ThenNode, storedHelper);
+        var fallback = Assert.IsType<BoundReturnStatement>(statements[1]);
+        Assert.Equal("<Uninitialized>", Assert.IsType<BoundLiteralExpression>(fallback.Expression).Value);
+
+        MethodSymbol AddFormatter(SourceNamedTypeSymbol type)
+        {
+            var helper = new SourceMethodSymbol(SynthesizedUnionMethodNames.FormatValueHelper, text, [], type, type, null, [], []);
+            helper.SetParameters([new SourceParameterSymbol("value", obj, helper, type, null, [], [])]);
+            return helper;
+        }
+
+        void Check(BoundStatement statement, MethodSymbol helper)
+        {
+            var index = 0;
+            Assert.Equal(expected, Render(Assert.IsType<BoundReturnStatement>(statement).Expression!));
+            Assert.Equal(count, index);
+
+            string Render(BoundExpression expression)
+            {
+                if (expression is BoundLiteralExpression literal)
+                    return Assert.IsType<string>(literal.Value);
+
+                var call = Assert.IsType<BoundInvocationExpression>(expression);
+                if (ReferenceEquals(call.Method, concat))
+                    return string.Concat(call.Arguments.Select(Render));
+
+                Assert.Same(helper, call.Method);
+                var converted = Assert.IsType<BoundConversionExpression>(Assert.Single(call.Arguments));
+                var access = Assert.IsType<BoundInvocationExpression>(converted.Expression);
+                Assert.Same(getters[index++], access.Method);
+                if (ReferenceEquals(helper, directHelper))
+                    Assert.IsType<BoundSelfExpression>(access.Receiver);
+                else
+                    Assert.Same(field, Assert.IsType<BoundFieldAccess>(access.Receiver).Field);
+                return "?";
+            }
+        }
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void DeclaredEnumAddsItsNameBeforeTheFormattedPayload(bool useEnum)

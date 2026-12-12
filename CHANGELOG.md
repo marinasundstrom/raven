@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Ported union and case `ToString()` synthesis to Raven, shared case formatting across both paths and removed unused reflection-based display generation.
+
 - 2026-12-12: Ported union payload formatting and reflection-free display synthesis to Raven. C# and Raven check nullable runtime signatures when selecting string operations.
 
 - 2026-12-12: Fixed invalid CLI exception filter stack usage for typed and untyped guarded catches.
