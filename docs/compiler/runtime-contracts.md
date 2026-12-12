@@ -789,9 +789,21 @@ original-definition or current-owner providers, source-container parameter mappi
 and finally type-level receiver facts. Providers receive the actual member view;
 the shared layer does not reinterpret provider results by generic ordinal.
 
+During classification each method resolves its declared receiver once.
+Explicit extension and operator receiver queries use the first semantic
+parameter through `IMethodParameterInfo` when available. If the provider
+cannot supply that type, a successful zero count establishes an empty
+signature. A missing count or an unreadable first parameter in a nonempty
+signature leaves the receiver kind undetermined. Discovery excludes such
+candidates from static lookup. A method explicitly marked as an extension
+still has instance kind without needing to read its signature.
+
 Property lookup prefers getter, setter, explicit source-property receiver,
 container receiver and finally a property-aware provider. An explicit source
-property decision remains authoritative even when its receiver is absent. Symbol
+property decision remains authoritative even when its receiver is absent.
+Property classification reuses the preferred accessor classification. It
+consults the setter for a receiver when the getter has none. An unreadable
+accessor signature does not establish a static property. Symbol
 lookup dispatches to the appropriate member/type overload without member scans
 or attribute binding.
 

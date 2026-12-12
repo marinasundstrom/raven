@@ -128,21 +128,14 @@ internal static class ExtensionScopeDiscovery {
                 SymbolExtensions.GetExtensionMemberKind(method) == ExtensionMemberKind.Static
             ExtensionMemberKinds.InstanceProperties => member is PropertySymbol { IsExtensionProperty: true }
             ExtensionMemberKinds.StaticProperties => member is PropertySymbol { IsExtensionProperty: false, IsStatic: true } property &&
-                property.GetExtensionReceiverType() is not null
+                SymbolExtensions.GetExtensionMemberKind(property) == ExtensionMemberKind.Static
             _ => false
         }
     }
 
     private static func IsInstanceMethod(method: MethodSymbol) -> bool {
         try {
-            if method.IsExtensionMethod {
-                return true
-            }
-            let receiver: TypeSymbol = method.GetExtensionReceiverType() else {
-                return false
-            }
-            return MethodParameterQueries.TryGetType(method, 0, out let parameter) &&
-                SymbolEqualityComparer.Default.Equals(receiver, parameter)
+            return SymbolExtensions.GetExtensionMemberKind(method) == ExtensionMemberKind.Instance
         } catch (InvalidOperationException) {
             return false
         }

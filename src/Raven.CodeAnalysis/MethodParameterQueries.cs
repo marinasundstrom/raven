@@ -16,6 +16,23 @@ internal static class MethodParameterQueries
         return !parameters.IsDefault;
     }
 
+    // A successful null result means the signature is known to have no parameters.
+    internal static bool TryGetFirstType(MethodSymbol method, out TypeSymbol? type)
+    {
+        if (method is IMethodParameterInfo info)
+        {
+            if (info.TryGetParameterType(0, out type))
+                return true;
+
+            type = null;
+            return info.TryGetParameterCount(out var count) && count == 0;
+        }
+
+        var parameters = method.Parameters;
+        type = parameters.IsDefaultOrEmpty ? null : parameters[0].Type;
+        return !parameters.IsDefault;
+    }
+
     internal static bool TryGetType(MethodSymbol method, int index, [NotNullWhen(true)] out TypeSymbol? type)
     {
         if (method is IMethodParameterInfo info)

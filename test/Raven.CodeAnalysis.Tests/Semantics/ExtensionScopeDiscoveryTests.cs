@@ -11,6 +11,38 @@ namespace Raven.CodeAnalysis.Tests.Semantics;
 public sealed class ExtensionScopeDiscoveryTests
 {
     [Theory]
+    [InlineData(0, true)]
+    [InlineData(1, false)]
+    [InlineData(-1, false)]
+    public void StaticPropertyDiscoveryRequiresClassifiableAccessor(int parameterCount, bool expected)
+    {
+        var owner = Make<ExtensionType>(SymbolKind.Type, "Container", TypeKind.Class);
+        Set(owner, "get_ExtensionReceiverType", Named("Lib", "Example.Widget"));
+        var getter = Make<ExtensionReceiverApplicabilityTests.Provider>(SymbolKind.Method, "Getter");
+        Set(getter, "get_MethodKind", MethodKind.Ordinary);
+        Set(getter, "get_IsExtensionMethod", false);
+        Set(getter, "get_ContainingType", owner);
+        Set(getter, "TryGetParameterType", (Func<object?[]?, object?>)(args =>
+        {
+            args![1] = null;
+            return false;
+        }));
+        Set(getter, "TryGetParameterCount", (Func<object?[]?, object?>)(args =>
+        {
+            args![0] = parameterCount;
+            return parameterCount >= 0;
+        }));
+        var property = Member(owner, ExtensionMemberKinds.StaticProperties, "Read");
+        Set(property, "get_GetMethod", getter);
+        Set(owner, "GetMembers", ImmutableArray.Create(property));
+        var results = ExtensionScopeDiscovery.Enumerate(new Services(), owner, "Read", false, ExtensionMemberKinds.StaticProperties);
+        if (expected)
+            Assert.Same(property, Assert.Single(results));
+        else
+            Assert.Empty(results);
+    }
+
+    [Theory]
     [InlineData(ExtensionMemberKinds.InstanceMethods)]
     [InlineData(ExtensionMemberKinds.StaticMethods)]
     [InlineData(ExtensionMemberKinds.InstanceProperties)]

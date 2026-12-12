@@ -13,6 +13,22 @@ internal static class MethodParameterQueries {
         return !parameters.IsDefault
     }
 
+    // A successful null result means the signature is known to have no parameters.
+    internal static func TryGetFirstType(method: MethodSymbol, out type: TypeSymbol?) -> bool {
+        if let info: IMethodParameterInfo = method {
+            if info.TryGetParameterType(0, out type) {
+                return true
+            }
+
+            type = null
+            return info.TryGetParameterCount(out let count) && count == 0
+        }
+
+        let parameters = method.Parameters
+        type = if parameters.IsDefaultOrEmpty then null else parameters[0].Type
+        return !parameters.IsDefault
+    }
+
     internal static func TryGetType(method: MethodSymbol, index: int, [NotNullWhen(true)] out type: TypeSymbol?) -> bool {
         if let info: IMethodParameterInfo = method {
             return info.TryGetParameterType(index, out type)

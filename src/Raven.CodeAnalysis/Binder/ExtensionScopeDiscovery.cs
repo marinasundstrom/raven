@@ -115,7 +115,7 @@ internal static class ExtensionScopeDiscovery
             ExtensionMemberKinds.StaticMethods => member is MethodSymbol { IsStatic: true } method && method.IsStaticExtensionMember,
             ExtensionMemberKinds.InstanceProperties => member is PropertySymbol { IsExtensionProperty: true },
             ExtensionMemberKinds.StaticProperties => member is PropertySymbol { IsExtensionProperty: false, IsStatic: true } property &&
-                property.GetExtensionReceiverType() is not null,
+                SymbolExtensions.GetExtensionMemberKind(property) == ExtensionMemberKind.Static,
             _ => false
         };
 
@@ -123,12 +123,7 @@ internal static class ExtensionScopeDiscovery
     {
         try
         {
-            if (method.IsExtensionMethod)
-                return true;
-
-            var receiver = method.GetExtensionReceiverType();
-            return receiver is not null && MethodParameterQueries.TryGetType(method, 0, out var parameter) &&
-                SymbolEqualityComparer.Default.Equals(receiver, parameter);
+            return SymbolExtensions.GetExtensionMemberKind(method) == ExtensionMemberKind.Instance;
         }
         catch (InvalidOperationException)
         {

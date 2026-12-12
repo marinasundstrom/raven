@@ -13,13 +13,19 @@ public static partial class SymbolExtensions
         if (property.SetMethod?.GetExtensionReceiverType() is { } setterReceiver)
             return setterReceiver;
 
+        return ResolvePropertyReceiver(property);
+    }
+
+    private static TypeSymbol? ResolvePropertyReceiver(PropertySymbol property)
+    {
         if (property is SourcePropertySymbol sourceProperty && sourceProperty.IsDeclaredInExtension)
             return sourceProperty.ExtensionReceiverType;
 
-        if (property.ContainingType?.GetExtensionReceiverType() is { } containerReceiver)
+        var owner = property.ContainingType;
+        if (owner?.GetExtensionReceiverType() is { } containerReceiver)
             return containerReceiver;
 
-        return property.ContainingType is IExtensionReceiverResolver resolver
+        return owner is IExtensionReceiverResolver resolver
             ? resolver.GetExtensionReceiverType(property)
             : null;
     }
@@ -29,21 +35,29 @@ public static partial class SymbolExtensions
         if (method is ProjectedMethodSymbol)
             return null;
 
-        if (method.MethodKind is MethodKind.Conversion or MethodKind.UserDefinedOperator &&
-            !method.Parameters.IsDefaultOrEmpty)
+        if (method.MethodKind is MethodKind.Conversion or MethodKind.UserDefinedOperator || method.IsExtensionMethod)
         {
-            return method.Parameters[0].Type;
+            if (!MethodParameterQueries.TryGetFirstType(method, out var parameter))
+                return null;
+            if (parameter is not null)
+                return parameter;
         }
 
-        if (method.IsExtensionMethod && !method.Parameters.IsDefaultOrEmpty)
-            return method.Parameters[0].Type;
+        return ResolveDeclaredReceiver(method);
+    }
 
-        var resolver = method.OriginalDefinition?.ContainingType as IExtensionReceiverResolver
-            ?? method.ContainingType as IExtensionReceiverResolver;
+    private static TypeSymbol? ResolveDeclaredReceiver(MethodSymbol method)
+    {
+        var owner = method.ContainingType;
+        var definition = method.OriginalDefinition;
+        var resolver = definition is not null && !ReferenceEquals(definition, method)
+            ? definition.ContainingType as IExtensionReceiverResolver
+            : null;
+        resolver ??= owner as IExtensionReceiverResolver;
         if (resolver?.GetExtensionReceiverType(method) is { } providerReceiver)
             return providerReceiver;
 
-        if (method.ContainingType is SourceNamedTypeSymbol sourceType &&
+        if (owner is SourceNamedTypeSymbol sourceType &&
             sourceType.IsExtensionDeclaration &&
             sourceType.ExtensionReceiverType is { } extensionReceiverType)
         {
@@ -63,7 +77,7 @@ public static partial class SymbolExtensions
             return extensionReceiverType;
         }
 
-        return method.ContainingType?.GetExtensionReceiverType();
+        return owner?.GetExtensionReceiverType();
     }
 
     public static TypeSymbol? GetExtensionReceiverType(this NamedTypeSymbol type)
@@ -87,23 +101,55 @@ public static partial class SymbolExtensions
         };
     }
 
-    private static bool IsInstanceExtensionMemberCore(MethodSymbol method)
+    internal static ExtensionMemberKind GetExtensionMemberKind(MethodSymbol method)
+        => ClassifyMethod(method) ?? ExtensionMemberKind.None;
+
+    // An unavailable signature cannot establish either instance or static membership.
+    private static ExtensionMemberKind? ClassifyMethod(MethodSymbol method)
     {
+        if (method is ProjectedMethodSymbol)
+            return ExtensionMemberKind.None;
         if (method.IsExtensionMethod)
-            return true;
+            return ExtensionMemberKind.Instance;
 
-        var receiverType = method.GetExtensionReceiverType();
-        if (receiverType is null)
-            return false;
+        if (method.MethodKind is MethodKind.Conversion or MethodKind.UserDefinedOperator)
+        {
+            if (!MethodParameterQueries.TryGetFirstType(method, out var operand))
+                return null;
+            if (operand is not null)
+                return ExtensionMemberKind.Instance;
 
-        if (method.Parameters.IsDefaultOrEmpty || method.Parameters.Length == 0)
-            return false;
+            return ResolveDeclaredReceiver(method) is null ? ExtensionMemberKind.None : ExtensionMemberKind.Static;
+        }
 
-        return SymbolEqualityComparer.Default.Equals(receiverType, method.Parameters[0].Type);
+        var receiver = ResolveDeclaredReceiver(method);
+        if (receiver is null)
+            return ExtensionMemberKind.None;
+        if (!MethodParameterQueries.TryGetFirstType(method, out var parameter))
+            return null;
+
+        return parameter is not null && SymbolEqualityComparer.Default.Equals(receiver, parameter)
+            ? ExtensionMemberKind.Instance
+            : ExtensionMemberKind.Static;
     }
 
-    internal static ExtensionMemberKind GetExtensionMemberKind(MethodSymbol method)
-        => IsInstanceExtensionMemberCore(method) ? ExtensionMemberKind.Instance
-            : method.GetExtensionReceiverType() is not null ? ExtensionMemberKind.Static
-            : ExtensionMemberKind.None;
+    internal static ExtensionMemberKind GetExtensionMemberKind(PropertySymbol property)
+    {
+        if (property is SourcePropertySymbol { IsDeclaredInExtension: true })
+            return ExtensionMemberKind.Instance;
+
+        var getter = property.GetMethod;
+        var accessor = getter ?? property.SetMethod;
+        if (accessor is not null)
+        {
+            var kind = ClassifyMethod(accessor);
+            if (kind != ExtensionMemberKind.None)
+                return kind ?? ExtensionMemberKind.None;
+
+            if (getter is not null && property.SetMethod?.GetExtensionReceiverType() is not null)
+                return ExtensionMemberKind.Static;
+        }
+
+        return ResolvePropertyReceiver(property) is null ? ExtensionMemberKind.None : ExtensionMemberKind.Static;
+    }
 }

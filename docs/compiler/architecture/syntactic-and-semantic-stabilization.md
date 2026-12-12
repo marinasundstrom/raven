@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Lazy extension receiver classification (2026-12-12)
+
+Ten cases failed in both implementations before the correction. Eight attempted
+to load a complete parameter list despite a provider query, and two repeated a
+receiver lookup. Explicit extension and operator receiver queries now use the
+first parameter fact. Ordinary methods resolve their declared receiver once per
+classification. Accessor classification preserves the distinction between an
+absent receiver and unavailable signature information. Two additional Raven
+tests reproduced static property discovery bypassing this distinction.
+Discovery now checks the property kind before accepting static candidates.
+
 ## Extension receiver applicability and missing signatures (2026-12-12)
 
 The previous property path read the entire parameter list even when the

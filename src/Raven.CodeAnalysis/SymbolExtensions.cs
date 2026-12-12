@@ -97,7 +97,7 @@ public static partial class SymbolExtensions
         }
 
         public bool IsInstanceExtensionMember
-            => IsInstanceExtensionMemberCore(method);
+            => method.ExtensionMemberKind == Raven.CodeAnalysis.ExtensionMemberKind.Instance;
 
         public bool IsStaticExtensionMember
             => method.ExtensionMemberKind == Raven.CodeAnalysis.ExtensionMemberKind.Static;
@@ -105,22 +105,7 @@ public static partial class SymbolExtensions
 
     extension(PropertySymbol property)
     {
-        public ExtensionMemberKind ExtensionMemberKind
-        {
-            get
-            {
-                if (property is SourcePropertySymbol sourceProperty && sourceProperty.IsDeclaredInExtension)
-                    return Raven.CodeAnalysis.ExtensionMemberKind.Instance;
-
-                var accessor = property.GetMethod ?? property.SetMethod;
-                if (accessor?.IsInstanceExtensionMember == true)
-                    return Raven.CodeAnalysis.ExtensionMemberKind.Instance;
-
-                return property.GetExtensionReceiverType() is not null
-                    ? Raven.CodeAnalysis.ExtensionMemberKind.Static
-                    : Raven.CodeAnalysis.ExtensionMemberKind.None;
-            }
-        }
+        public ExtensionMemberKind ExtensionMemberKind => GetExtensionMemberKind(property);
 
         public bool IsExtensionProperty
             => property.ExtensionMemberKind == Raven.CodeAnalysis.ExtensionMemberKind.Instance;

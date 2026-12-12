@@ -12,6 +12,119 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 [Trait("Target", "Shared")]
 public sealed class ExtensionReceiverContractTests
 {
+    internal interface LazyMethod : MethodSymbol, IMethodParameterInfo { }
+
+    [Theory]
+    [InlineData(MethodKind.Ordinary, true)]
+    [InlineData(MethodKind.Conversion, false)]
+    [InlineData(MethodKind.UserDefinedOperator, false)]
+    public void ExplicitReceiverUsesOneProviderQuery(MethodKind kind, bool extension)
+    {
+        var receiver = Type("Receiver");
+        var method = Lazy(null, receiver);
+        Set(method, "get_MethodKind", kind);
+        Set(method, "get_IsExtensionMethod", extension);
+        Assert.Same(receiver, Extensions.GetExtensionReceiverType(method));
+    }
+
+    [Theory]
+    [InlineData(true, ExtensionMemberKind.Instance)]
+    [InlineData(false, ExtensionMemberKind.Static)]
+    public void ReceiverAndParameterAreReadOncePerClassification(bool same, ExtensionMemberKind expected)
+    {
+        var receiver = Type("Receiver");
+        var owner = Provider(receiver);
+        ((IdentityProxy)(object)owner).ReadOnce.Add("GetExtensionReceiverType");
+        var method = Lazy(owner, same ? receiver : Type("Other"));
+        Assert.Equal(expected, Extensions.GetExtensionMemberKind(method));
+    }
+
+    [Theory]
+    [InlineData(0, ExtensionMemberKind.Static)]
+    [InlineData(1, ExtensionMemberKind.None)]
+    [InlineData(-1, ExtensionMemberKind.None)]
+    public void UnknownParameterTypeIsNotEvidenceOfStaticMembership(int count, ExtensionMemberKind expected)
+    {
+        var method = Lazy(Provider(Type("Receiver")), null);
+        Set(method, "TryGetParameterCount", (Func<object?[]?, object?>)(args =>
+        {
+            args![0] = count;
+            return count >= 0;
+        }));
+        Assert.Equal(expected, Extensions.GetExtensionMemberKind(method));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OrdinaryMethodResolvesProviderOnceEvenWithoutReceiver(bool hasReceiver)
+    {
+        var owner = Provider(hasReceiver ? Type("Receiver") : null);
+        ((IdentityProxy)(object)owner).ReadOnce.Add("GetExtensionReceiverType");
+        Assert.Equal(hasReceiver ? ExtensionMemberKind.Static : ExtensionMemberKind.None,
+            Extensions.GetExtensionMemberKind(Method(owner)));
+    }
+
+    [Theory]
+    [InlineData(true, ExtensionMemberKind.Instance)]
+    [InlineData(false, ExtensionMemberKind.Static)]
+    public void PropertyReusesAccessorClassification(bool same, ExtensionMemberKind expected)
+    {
+        var receiver = Type("Receiver");
+        var owner = Provider(receiver);
+        ((IdentityProxy)(object)owner).ReadOnce.Add("GetExtensionReceiverType");
+        var accessor = Lazy(owner, same ? receiver : Type("Other"));
+        Assert.Equal(expected, Extensions.GetExtensionMemberKind(Property(owner, accessor)));
+    }
+
+    [Fact]
+    public void UnavailableAccessorSignatureDoesNotBecomeAStaticProperty()
+    {
+        var receiver = Type("Receiver");
+        var owner = Provider(receiver);
+        var accessor = Lazy(owner, null);
+        Set(accessor, "TryGetParameterCount", (Func<object?[]?, object?>)(args =>
+        {
+            args![0] = 1;
+            return true;
+        }));
+        Assert.Equal(ExtensionMemberKind.None, Extensions.GetExtensionMemberKind(Property(owner, accessor)));
+    }
+
+    [Fact]
+    public void PropertyStillChecksSetterWhenGetterHasNoReceiver()
+    {
+        var owner = Type("Owner");
+        var getter = Method(null);
+        var setter = Method(null, extension: true, receiver: Type("Receiver"));
+        Assert.Equal(ExtensionMemberKind.Static, Extensions.GetExtensionMemberKind(Property(owner, getter, setter)));
+    }
+
+    [Fact]
+    public void MaterializedSignatureIsReadOnce()
+    {
+        var receiver = Type("Receiver");
+        var method = Method(Provider(receiver), receiver: receiver);
+        ((IdentityProxy)(object)method).ReadOnce.Add("get_Parameters");
+        Assert.Equal(ExtensionMemberKind.Instance, Extensions.GetExtensionMemberKind(method));
+    }
+
+    private static LazyMethod Lazy(NamedTypeSymbol? owner, TypeSymbol? parameter)
+    {
+        var method = Make<LazyMethod>(SymbolKind.Method, "Method");
+        Set(method, "get_ContainingType", owner);
+        Set(method, "get_MethodKind", MethodKind.Ordinary);
+        Set(method, "get_IsExtensionMethod", false);
+        Set(method, "TryGetParameterType", (Func<object?[]?, object?>)(args =>
+        {
+            Assert.Equal(0, args![0]);
+            args[1] = parameter;
+            return parameter is not null;
+        }));
+        ((IdentityProxy)(object)method).ReadOnce.Add("TryGetParameterType");
+        return method;
+    }
+
     [Theory]
     [InlineData(MethodKind.Ordinary, true)]
     [InlineData(MethodKind.Conversion, false)]

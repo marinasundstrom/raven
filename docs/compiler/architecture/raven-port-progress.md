@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Lazy extension receiver facts (2026-12-12)
+
+Both compilers use the same classification rules for methods and property accessors. Each classification resolves a method receiver at most once. The shared first-parameter query distinguishes an empty signature from an unavailable one, including during discovery of static properties. This keeps provider decisions behind the existing metadata interfaces without changing the image format. A later pass can carry the receiver fact from discovery into applicability, where independent queries are still possible.
+
+On .NET 11, 5,093 C# parity cases and 160 isolated Raven cases passed, including 18 new shared tests. All 218 focused tests, 146 extension suite cases and 141 adjacent cases passed, including .NET and neoCLR compiler checks. ILVerify accepted the isolated assembly. The full integration run at `573ce6dd2` predates this slice. Native neoCLR execution remains untested here.
+
 ## Extension scope lookup (2026-12-12)
 
 The C# and Raven scope iterators combine discovery, receiver matching, accessibility and generic construction. Name-only searches leave methods open. Static method lookup filters framework projection adapters. Global lookup avoids a forwarding iterator for each of the five entry points. The next step is to remove repeated receiver resolution during classification and respect lazy metadata parameter providers there.

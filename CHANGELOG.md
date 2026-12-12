@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Extension classification now uses provider parameter facts without forcing a complete signature. Static lookup excludes members whose classification depends on an unreadable parameter.
+
 - 2026-12-12: Global, import and namespace binders now share lazy extension lookup. The global binder returns the scope iterator directly.
 
 - 2026-12-12: Extension member lookup reuses checked receiver substitutions for the matching method definition and avoids generic inference for non-generic members of non-generic types.

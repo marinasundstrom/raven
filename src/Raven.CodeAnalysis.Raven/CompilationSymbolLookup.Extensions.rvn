@@ -133,7 +133,7 @@ internal partial class CompilationSymbolLookup {
             if property.IsExtensionProperty && kinds.HasFlag(ExtensionMemberKinds.InstanceProperties) {
                 return true
             }
-            return ExtensionMemberFacts.GetExtensionMemberKind(property) match {
+            return SymbolExtensions.GetExtensionMemberKind(property) match {
                 ExtensionMemberKind.Instance => kinds.HasFlag(ExtensionMemberKinds.InstanceProperties)
                 ExtensionMemberKind.Static => kinds.HasFlag(ExtensionMemberKinds.StaticProperties)
                 _ => false
