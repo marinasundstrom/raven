@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
@@ -12,7 +10,7 @@ namespace Raven.CodeAnalysis;
 public partial class Compilation
 {
     private readonly object _entryPointGate = new();
-    private bool _entryPointComputed;
+    private volatile bool _entryPointComputed;
     private MethodSymbol? _entryPoint;
     private ImmutableArray<Diagnostic> _entryPointDiagnostics = ImmutableArray<Diagnostic>.Empty;
 
@@ -29,12 +27,7 @@ public partial class Compilation
     }
 
     internal bool IsEntryPointCandidate(MethodSymbol method)
-    {
-        if (method is SynthesizedMainMethodSymbol synthesizedMain && !synthesizedMain.ContainsExecutableCode)
-            return false;
-
-        return EntryPointSignature.Matches(method, this);
-    }
+        => IsEntryPointCandidate(this, method);
 
     private void EnsureEntryPointComputed()
     {
@@ -56,126 +49,8 @@ public partial class Compilation
                     model.EnsureTopLevelFunctionDeclarations(compilationUnit);
             }
 
-            var uniqueCandidates = new Dictionary<string, MethodSymbol>(StringComparer.Ordinal);
-            var diagnostics = ImmutableArray.CreateBuilder<Diagnostic>();
-            var allSourceMembers = SourceGlobalNamespace
-                .GetAllMembersRecursive()
-                .ToArray();
-            var hasTopLevelMainFunction = allSourceMembers
-                .OfType<MethodSymbol>()
-                .Any(static method =>
-                    method.Name == EntryPointSignature.EntryPointName &&
-                    method is not SynthesizedMainMethodSymbol &&
-                    method.DeclaringSyntaxReferences.Any(static reference =>
-                        reference.GetSyntax() is FunctionStatementSyntax { Parent: GlobalStatementSyntax global } &&
-                        IsTopLevelFunctionMember(global)));
-
-            foreach (var method in allSourceMembers.OfType<MethodSymbol>())
-            {
-                if (method.Name != EntryPointSignature.EntryPointName)
-                    continue;
-
-                if (method is SynthesizedMainMethodSymbol synthesizedMain && !synthesizedMain.ContainsExecutableCode)
-                    continue;
-
-                if (hasTopLevelMainFunction && method is SynthesizedMainMethodSymbol)
-                    continue;
-
-                var hasValidReturn = EntryPointSignature.HasValidReturnType(method.ReturnType, this);
-                var hasValidParameters = EntryPointSignature.HasValidParameters(method.Parameters, this);
-                var hasValidShape = method.IsStatic
-                    && !method.IsGenericMethod
-                    && method.TypeParameters.IsDefaultOrEmpty
-                    && hasValidReturn
-                    && hasValidParameters;
-
-                if (!hasValidShape)
-                {
-                    var location = GetEntryPointDiagnosticLocation(method);
-                    diagnostics.Add(Diagnostic.Create(CompilerDiagnostics.EntryPointHasInvalidSignature, location));
-                    continue;
-                }
-
-                var key = method.GetShallowLookupIdentityKey();
-                if (!uniqueCandidates.ContainsKey(key))
-                    uniqueCandidates.Add(key, method);
-            }
-
-            var candidates = uniqueCandidates.Values.ToImmutableArray();
-
-            if (candidates.Length == 1)
-            {
-                _entryPoint = TrySynthesizeEntryPointBridge(candidates[0]);
-                _entryPointDiagnostics = diagnostics.ToImmutable();
-            }
-            else if (candidates.Length > 1)
-            {
-                _entryPoint = null;
-                var builder = ImmutableArray.CreateBuilder<Diagnostic>(candidates.Length + diagnostics.Count);
-
-                builder.AddRange(diagnostics);
-
-                foreach (var candidate in candidates)
-                {
-                    var location = GetEntryPointDiagnosticLocation(candidate);
-                    builder.Add(Diagnostic.Create(CompilerDiagnostics.EntryPointIsAmbiguous, location));
-                }
-
-                _entryPointDiagnostics = builder.ToImmutable();
-            }
-            else
-            {
-                _entryPoint = null;
-                _entryPointDiagnostics = diagnostics.ToImmutable();
-            }
-
+            _entryPoint = ResolveEntryPoint(this, SourceGlobalNamespace.GetAllMembersRecursive(), out _entryPointDiagnostics);
             _entryPointComputed = true;
         }
-    }
-
-    private MethodSymbol TrySynthesizeEntryPointBridge(MethodSymbol entryPointCandidate)
-    {
-        if (!EntryPointSignature.RequiresEntryPointBridge(entryPointCandidate.ReturnType, this))
-            return entryPointCandidate;
-
-        if (entryPointCandidate is SynthesizedMainMethodSymbol { AsyncImplementation: not null })
-            return entryPointCandidate;
-
-        if (entryPointCandidate.ContainingSymbol is not SourceNamedTypeSymbol containingType)
-            return entryPointCandidate;
-
-        var existingBridge = containingType
-            .GetMembers("<Main>_EntryPoint")
-            .OfType<SynthesizedEntryPointBridgeMethodSymbol>()
-            .FirstOrDefault(b => SymbolEqualityComparer.Default.Equals(b.AsyncImplementation, entryPointCandidate));
-
-        if (existingBridge is not null)
-            return existingBridge;
-
-        var locations = entryPointCandidate.Locations.ToArray();
-        var syntaxReferences = entryPointCandidate.DeclaringSyntaxReferences.ToArray();
-
-        var bridge = new SynthesizedEntryPointBridgeMethodSymbol(
-            containingType,
-            locations,
-            syntaxReferences,
-            EntryPointSignature.ResolveBridgeReturnType(this, entryPointCandidate.ReturnType),
-            entryPointCandidate);
-
-        containingType.AddMember(bridge);
-
-        return bridge;
-    }
-
-    private static Location GetEntryPointDiagnosticLocation(MethodSymbol method)
-    {
-        var syntax = method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
-        if (syntax is MethodDeclarationSyntax methodSyntax)
-            return methodSyntax.Identifier.GetLocation();
-
-        if (syntax is FunctionStatementSyntax functionSyntax)
-            return functionSyntax.Identifier.GetLocation();
-
-        return method.Locations.FirstOrDefault() ?? Location.None;
     }
 }

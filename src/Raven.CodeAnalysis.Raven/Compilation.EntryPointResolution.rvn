@@ -1,0 +1,111 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Compilation {
+    internal static func IsEntryPointCandidate(services: EntryPointServices, method: MethodSymbol) -> bool =>
+        method is not SynthesizedMainMethodSymbol { ContainsExecutableCode: false } &&
+            EntryPointSignature.Matches(method, services)
+
+    internal static func ResolveEntryPoint(services: EntryPointServices, members: IEnumerable<Symbol>,
+        out diagnostics: ImmutableArray<Diagnostic>) -> MethodSymbol? {
+        // An explicit top-level Main can occur after the synthesized program.
+        let mains = List<MethodSymbol>()
+        var hasTopLevelMain = false
+        for member in members {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            if method.Name != EntryPointSignature.EntryPointName {
+                continue
+            }
+
+            mains.Add(method)
+            if !hasTopLevelMain && method is not SynthesizedMainMethodSymbol {
+                hasTopLevelMain = IsTopLevelMain(method)
+            }
+        }
+
+        if mains.Count == 0 {
+            diagnostics = ImmutableArray<Diagnostic>.Empty
+            return null
+        }
+
+        let candidates = Dictionary<string, MethodSymbol>(StringComparer.Ordinal)
+        let errors = ImmutableArray.CreateBuilder<Diagnostic>()
+        for method in mains {
+            if let main: SynthesizedMainMethodSymbol = method {
+                if hasTopLevelMain || !main.ContainsExecutableCode {
+                    continue
+                }
+            }
+
+            if !EntryPointSignature.Matches(method, services) {
+                errors.Add(Diagnostic.Create(CompilerDiagnostics.EntryPointHasInvalidSignature, GetEntryPointDiagnosticLocation(method)))
+                continue
+            }
+
+            candidates.TryAdd(method.GetShallowLookupIdentityKey(), method)
+        }
+
+        var entryPoint: MethodSymbol? = null
+        for candidate in candidates.Values {
+            if candidates.Count == 1 {
+                entryPoint = TrySynthesizeEntryPointBridge(services, candidate)
+            } else {
+                errors.Add(Diagnostic.Create(CompilerDiagnostics.EntryPointIsAmbiguous, GetEntryPointDiagnosticLocation(candidate)))
+            }
+        }
+
+        diagnostics = errors.DrainToImmutable()
+        return entryPoint
+    }
+
+    private static func IsTopLevelMain(method: MethodSymbol) -> bool {
+        for reference in method.DeclaringSyntaxReferences {
+            if reference.GetSyntax() is FunctionStatementSyntax { Parent: GlobalStatementSyntax global } &&
+                IsTopLevelFunctionMember(global) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private static func TrySynthesizeEntryPointBridge(services: EntryPointServices, candidate: MethodSymbol) -> MethodSymbol {
+        if !EntryPointSignature.RequiresEntryPointBridge(candidate.ReturnType, services) ||
+            candidate is SynthesizedMainMethodSymbol { AsyncImplementation: not null } {
+            return candidate
+        }
+
+        let containingType: SourceNamedTypeSymbol = candidate.ContainingSymbol else {
+            return candidate
+        }
+
+        for member in containingType.GetMembers("<Main>_EntryPoint") {
+            if let existing: SynthesizedEntryPointBridgeMethodSymbol = member {
+                if SymbolEqualityComparer.Default.Equals(existing.AsyncImplementation, candidate) {
+                    return existing
+                }
+            }
+        }
+
+        let bridge = SynthesizedEntryPointBridgeMethodSymbol(
+            containingType, candidate.Locations.ToArray(), candidate.DeclaringSyntaxReferences.ToArray(),
+            EntryPointSignature.ResolveBridgeReturnType(services, candidate.ReturnType), candidate)
+        containingType.AddMember(bridge)
+        return bridge
+    }
+
+    private static func GetEntryPointDiagnosticLocation(method: MethodSymbol) -> Location =>
+        match method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() {
+            MethodDeclarationSyntax declaration => declaration.Identifier.GetLocation()
+            FunctionStatementSyntax function => function.Identifier.GetLocation()
+            _ => method.Locations.FirstOrDefault() ?? Location.None
+        }
+}

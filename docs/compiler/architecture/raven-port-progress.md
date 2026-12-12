@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Entry-point resolution and bridge registration (2026-12-12)
+
+Compilation now filters the member stream once and reuses EntryPointSignature
+for validation. Top-level Main takes precedence over the synthesized program
+regardless of order. Distinct valid candidates receive ambiguity diagnostics
+after invalid signatures. Bridge lookup reuses the registered method. The
+target entry-point contract can select an async method directly. C# still
+owns semantic-model preparation and publishes the cached result and diagnostics
+through a volatile completion flag.
+
+On .NET 11, 4,831 C# parity cases, 138 isolated Raven cases and 117 entry-point
+and top-level tests passed. IL verification passed for the isolated assembly.
+The target-owned entry test exercises the service contract on .NET.
+
 ## Async and iterator state-machine reuse (2026-12-12)
 
 Both Compilation implementations now allocate each state-machine cache on
