@@ -6003,6 +6003,17 @@ must retain it when translated. Generated Raven red-node code exposed the gap in
 its constrained generic child-cache helper; native runtime execution is not claimed.
 
 
+### Generic arguments at CLI reference boundaries (.NET)
+
+A class constraint restricts valid type arguments. Passing a value of type
+`T` to an interface parameter still requires the CLI reference representation.
+The .NET emitter boxes the parameter for reference conversions to concrete
+reference types, preserving the original object for reference instantiations.
+This applies to both ordinary arguments and extension receivers. Portable
+lowering already handles type parameters explicitly for interface conversions
+when the target supports boxing and reference conversion. No metadata image
+format or constraint rules change.
+
 ### Generic null patterns in CLI emission
 
 Null tests on a generic type parameter use the CLI boxed representation before

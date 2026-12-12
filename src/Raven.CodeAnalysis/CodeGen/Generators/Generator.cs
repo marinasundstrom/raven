@@ -451,7 +451,11 @@ internal abstract class Generator
             return;
         }
 
-        if (conversion.IsReference && ShouldBoxForReferenceTarget(from, to))
+        // A class constraint restricts instantiations, but the CLI stack still holds T.
+        // Boxing T exposes the reference without changing the object's identity.
+        if (conversion.IsReference &&
+            (ShouldBoxForReferenceTarget(from, to) ||
+             (fromClrType.IsGenericParameter && !toClrType.IsGenericParameter && to.IsReferenceType)))
         {
             ILGenerator.Emit(OpCodes.Box, fromClrType);
             if (!fromClrType.Equals(toClrType) &&

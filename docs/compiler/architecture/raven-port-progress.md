@@ -16,6 +16,10 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Constrained generic argument emission (2026-12-12)
+
+ILVerify rejected two calls in the Raven extension lookup translation. A reduced test reproduced the verifier failure even though both calls preserved object identity. After correcting the .NET emitter, all 28 focused code generation tests passed with ILVerify enabled and the isolated lookup assembly verified. Portable lowering already handles generic interface arguments explicitly. No native neoCLR execution was performed.
+
 ## Extension container lookup (2026-12-12)
 
 Both compilation lookup implementations classify instance and static methods and properties, visit nested types without opening child namespaces and query imported method indexes without enumerating metadata namespaces. They reuse one declared-member snapshot per type during a search. Profile allocation costs of those snapshots on large source namespaces before introducing additional caches. The binder still owns receiver applicability and the public lookup result.

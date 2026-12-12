@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Generic arguments passed to interfaces (.NET, 2026-12-12)
+
+The extension lookup translation passed a class-constrained type parameter
+to a Symbol extension. The runtime returned the expected values, but ILVerify
+rejected two method bodies. A smaller regression passes a local and an indexed
+extension receiver to IDisposable and checks both object identity and assembly
+verification. The .NET emitter now converts the generic stack value to its CLI
+reference representation even when the constraint rules out value types.
+Portable interface lowering already handles type parameters explicitly.
+
 ## Extension lookup across source and metadata (2026-12-12)
 
 A named search previously filtered nested types by the member name, hiding
