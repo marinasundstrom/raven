@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Union pattern targets (2026-12-12)
+
+UnionPatternTargets now owns carrier and member comparisons, nullable constant
+and declaration matching, lexical case membership and case arity in both
+implementations. Carrier identity remains separate from reachability. C#
+lowering folds matching members into the same left-associated pattern directly.
+The next slice should compare TryGetValue selection in binding and lowering,
+preserving provider handling and investigating the binding-only fallback for
+original generic definitions.
+
+All 5,147 C# parity cases and 247 isolated Raven cases passed on .NET 11.
+The isolated build included the six exhaustiveness evaluator files and
+passed ILVerify. Nine existing null assertion warnings remain in the evaluator.
+Eight new shared tests cover these rules. All 377 pattern, 191 union, 296
+focused and 11 runtime cases passed. The full build at `573ce6dd2` predates
+this slice. Native neoCLR was not executed.
+
 ## Union case existence and ambiguity (2026-12-12)
 
 The C# and Raven implementations now stop when an identifier or pattern has

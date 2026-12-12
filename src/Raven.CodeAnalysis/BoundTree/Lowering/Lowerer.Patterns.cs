@@ -171,21 +171,23 @@ internal sealed partial class Lowerer
         if (declaredType.TypeKind is TypeKind.Error or TypeKind.Null)
             return false;
 
-        if (inputType.TryGetUnionCase() is not null &&
-            CanUnionMemberMatchDeclaration(inputType, declaredType))
+        var inputCase = inputType.TryGetUnionCase();
+        if (inputCase is not null &&
+            UnionPatternTargets.MatchesDeclaration(inputType, declaredType))
         {
             return false;
         }
 
         var unionType = inputType.TryGetUnion()
-            ?? inputType.TryGetUnionCase()?.Union;
+            ?? inputCase?.Union;
 
-        if (unionType is null || unionType.MemberTypes.IsDefaultOrEmpty)
+        var members = unionType?.MemberTypes ?? default;
+        if (unionType is null || members.IsDefaultOrEmpty)
             return false;
 
-        foreach (var memberType in unionType.MemberTypes)
+        foreach (var memberType in members)
         {
-            if (!CanUnionMemberMatchDeclaration(memberType, declaredType))
+            if (!UnionPatternTargets.MatchesDeclaration(memberType, declaredType))
                 continue;
 
             var tryGetMethod = FindTryGetMethod(inputType, unionType, memberType);
@@ -212,45 +214,33 @@ internal sealed partial class Lowerer
         var unionType = inputType.TryGetUnion()
             ?? inputType.TryGetUnionCase()?.Union;
 
-        if (unionType is null || unionType.MemberTypes.IsDefaultOrEmpty)
+        var members = unionType?.MemberTypes ?? default;
+        if (unionType is null || members.IsDefaultOrEmpty)
             return false;
 
         var patternType = GetConstantPatternComparisonType(constantPattern);
         if (patternType is null || patternType.TypeKind == TypeKind.Error)
             return false;
 
-        var matches = ImmutableArray.CreateBuilder<BoundPattern>();
-        foreach (var memberType in unionType.MemberTypes)
+        BoundPattern? matches = null;
+        foreach (var memberType in members)
         {
-            if (!CanUnionMemberMatchConstant(memberType, patternType))
+            if (!UnionPatternTargets.MatchesConstant(memberType, patternType))
                 continue;
 
             var tryGetMethod = FindTryGetMethod(inputType, unionType, memberType);
             if (tryGetMethod is null)
                 continue;
 
-            matches.Add(new BoundUnionMemberPattern(inputType, memberType, tryGetMethod, constantPattern));
+            var match = new BoundUnionMemberPattern(inputType, memberType, tryGetMethod, constantPattern);
+            matches = matches is null ? match : new BoundOrPattern(matches, match);
         }
 
-        if (matches.Count == 0)
+        if (matches is null)
             return false;
 
-        rewrittenPattern = matches[0];
-        for (var i = 1; i < matches.Count; i++)
-            rewrittenPattern = new BoundOrPattern(rewrittenPattern, matches[i]);
-
+        rewrittenPattern = matches;
         return true;
-    }
-
-    private static bool CanUnionMemberMatchDeclaration(TypeSymbol memberType, TypeSymbol declaredType)
-    {
-        if (AreSameUnionMemberPatternTarget(memberType, declaredType))
-            return true;
-
-        var memberContentType = UnionContentNullability.GetNonNullContentType(memberType, out _);
-        var declaredContentType = UnionContentNullability.GetNonNullContentType(declaredType, out _);
-
-        return AreSameUnionMemberPatternTarget(memberContentType, declaredContentType);
     }
 
     private static TypeSymbol? GetConstantPatternComparisonType(BoundConstantPattern constantPattern)
@@ -262,17 +252,6 @@ internal sealed partial class Lowerer
             return constantPattern.LiteralType.UnderlyingType;
 
         return constantPattern.Expression?.Type;
-    }
-
-    private static bool CanUnionMemberMatchConstant(TypeSymbol memberType, TypeSymbol patternType)
-    {
-        var memberContentType = UnionContentNullability.GetNonNullContentType(memberType, out var memberMayBeNull);
-        var patternContentType = UnionContentNullability.GetNonNullContentType(patternType, out _);
-
-        if (patternContentType.TypeKind == TypeKind.Null)
-            return memberMayBeNull || memberContentType.TypeKind == TypeKind.Null;
-
-        return AreSameUnionMemberPatternTarget(memberContentType, patternContentType);
     }
 
     private static MethodSymbol? FindTryGetMethod(
@@ -307,7 +286,7 @@ internal sealed partial class Lowerer
                 var parameterUnion = (NamedTypeSymbol)UnwrapAlias((NamedTypeSymbol)parameterCase.Union);
                 return targetUnionCase is not null &&
                     parameterCase.Ordinal == targetUnionCase.Ordinal &&
-                    AreSameUnionPatternTarget(parameterUnion, targetUnion);
+                    UnionPatternTargets.SameCarrier(parameterUnion, targetUnion);
             }
 
             return SymbolEqualityComparer.Default.Equals(parameterType, targetCaseType);
@@ -352,46 +331,6 @@ internal sealed partial class Lowerer
         }
 
         return null;
-    }
-
-    private static bool AreSameUnionMemberPatternTarget(TypeSymbol left, TypeSymbol right)
-    {
-        if (SymbolEqualityComparer.Default.Equals(left, right))
-            return true;
-
-        var leftPlain = left.GetNonNullableType();
-        var rightPlain = right.GetNonNullableType();
-        if (SymbolEqualityComparer.Default.Equals(leftPlain, rightPlain))
-            return true;
-
-        if (leftPlain.MetadataIdentityEquals(rightPlain))
-            return true;
-
-        var leftDefinition = left.OriginalDefinition ?? left;
-        var rightDefinition = right.OriginalDefinition ?? right;
-        return SymbolEqualityComparer.Default.Equals(leftDefinition, rightDefinition);
-    }
-
-    private static bool AreSameUnionPatternTarget(TypeSymbol left, TypeSymbol right)
-    {
-        if (ReferenceEquals(left, right))
-            return true;
-
-        if (left is not NamedTypeSymbol leftNamed || right is not NamedTypeSymbol rightNamed)
-            return false;
-
-        leftNamed = leftNamed.OriginalDefinition as NamedTypeSymbol ?? leftNamed;
-        rightNamed = rightNamed.OriginalDefinition as NamedTypeSymbol ?? rightNamed;
-
-        if (!string.Equals(leftNamed.Name, rightNamed.Name, StringComparison.Ordinal))
-            return false;
-
-        if (leftNamed.TypeParameters.Length != rightNamed.TypeParameters.Length)
-            return false;
-
-        var leftNs = leftNamed.ContainingNamespace?.ToDisplayString();
-        var rightNs = rightNamed.ContainingNamespace?.ToDisplayString();
-        return string.Equals(leftNs, rightNs, StringComparison.Ordinal);
     }
 
     private static TypeSymbol UnwrapAlias(TypeSymbol type)

@@ -507,7 +507,7 @@ internal sealed class MatchExhaustivenessEvaluator
         if (pattern is BoundCasePattern casePattern &&
             payloadType.TryGetUnionCase() is { } payloadCase &&
             payloadCase.Ordinal == casePattern.CaseSymbol.Ordinal &&
-            AreSameUnionPatternTarget(UnwrapAlias(payloadCase.Union), UnwrapAlias(casePattern.CaseSymbol.Union)))
+            UnionPatternTargets.SameCarrier(UnwrapAlias(payloadCase.Union), UnwrapAlias(casePattern.CaseSymbol.Union)))
         {
             return CasePatternCoversAllArguments(payloadCase, casePattern);
         }
@@ -1304,7 +1304,7 @@ internal sealed class MatchExhaustivenessEvaluator
                     }
 
                     if (declaredType.TryGetUnionCase() is { } declarationCase &&
-                        AreSameUnionPatternTarget(UnwrapAlias(declarationCase.Union), UnwrapAlias(union)))
+                        UnionPatternTargets.SameCarrier(UnwrapAlias(declarationCase.Union), UnwrapAlias(union)))
                     {
                         var matchedCase = declarationCase.OriginalDefinition as UnionCaseTypeSymbol ?? declarationCase;
                         remaining.RemoveWhere(candidate =>
@@ -1312,7 +1312,7 @@ internal sealed class MatchExhaustivenessEvaluator
                             SymbolEqualityComparer.Default.Equals(candidate, matchedCase));
                     }
                     else if (declaredType.TryGetUnion() is { } declarationUnion &&
-                        AreSameUnionPatternTarget(UnwrapAlias(declarationUnion), UnwrapAlias(union)))
+                        UnionPatternTargets.SameCarrier(UnwrapAlias(declarationUnion), UnwrapAlias(union)))
                     {
                         remaining.Clear();
                     }
@@ -1521,7 +1521,7 @@ internal sealed class MatchExhaustivenessEvaluator
             if (parameterCase is not null)
             {
                 var parameterUnion = UnwrapAlias((TypeSymbol)parameterCase.Union);
-                if (AreSameUnionPatternTarget(parameterUnion, UnwrapAlias((TypeSymbol)union)))
+                if (UnionPatternTargets.SameCarrier(parameterUnion, UnwrapAlias((TypeSymbol)union)))
                     return parameterCase.OriginalDefinition as UnionCaseTypeSymbol ?? parameterCase;
             }
 
@@ -1539,7 +1539,7 @@ internal sealed class MatchExhaustivenessEvaluator
         if (memberCase is not null)
         {
             var memberUnion = UnwrapAlias((TypeSymbol)memberCase.Union);
-            if (AreSameUnionPatternTarget(memberUnion, UnwrapAlias((TypeSymbol)union)))
+            if (UnionPatternTargets.SameCarrier(memberUnion, UnwrapAlias((TypeSymbol)union)))
                 return memberCase.OriginalDefinition as UnionCaseTypeSymbol ?? memberCase;
         }
 
@@ -1755,28 +1755,6 @@ internal sealed class MatchExhaustivenessEvaluator
         }
 
         return IsCatchAllPattern(pattern.Elements[0].Type, pattern.Elements[0]);
-    }
-
-    private static bool AreSameUnionPatternTarget(TypeSymbol left, TypeSymbol right)
-    {
-        if (ReferenceEquals(left, right))
-            return true;
-
-        if (left is not NamedTypeSymbol leftNamed || right is not NamedTypeSymbol rightNamed)
-            return false;
-
-        leftNamed = leftNamed.OriginalDefinition as NamedTypeSymbol ?? leftNamed;
-        rightNamed = rightNamed.OriginalDefinition as NamedTypeSymbol ?? rightNamed;
-
-        if (!string.Equals(leftNamed.Name, rightNamed.Name, StringComparison.Ordinal))
-            return false;
-
-        if (leftNamed.TypeParameters.Length != rightNamed.TypeParameters.Length)
-            return false;
-
-        var leftNs = leftNamed.ContainingNamespace?.ToDisplayString();
-        var rightNs = rightNamed.ContainingNamespace?.ToDisplayString();
-        return string.Equals(leftNs, rightNs, StringComparison.Ordinal);
     }
 
     private static bool ArePatternTypesEquivalent(TypeSymbol left, TypeSymbol right)

@@ -5517,7 +5517,7 @@ partial class BlockBinder : Binder
 
                     var caseUnion = UnwrapAlias(casePattern.CaseSymbol.Union);
 
-                    if (scrutineeUnion is null || !AreSameUnionPatternTarget(UnwrapAlias(scrutineeUnion), caseUnion))
+                    if (scrutineeUnion is null || !UnionPatternTargets.SameCarrier(UnwrapAlias(scrutineeUnion), caseUnion))
                     {
                         var patternDisplay = $"for case '{casePattern.CaseSymbol.Name}'";
                         _diagnostics.ReportMatchExpressionArmPatternInvalid(
@@ -5736,28 +5736,6 @@ partial class BlockBinder : Binder
         }
     }
 
-    private static bool AreSameUnionPatternTarget(TypeSymbol left, TypeSymbol right)
-    {
-        if (ReferenceEquals(left, right))
-            return true;
-
-        if (left is not NamedTypeSymbol leftNamed || right is not NamedTypeSymbol rightNamed)
-            return false;
-
-        leftNamed = leftNamed.OriginalDefinition as NamedTypeSymbol ?? leftNamed;
-        rightNamed = rightNamed.OriginalDefinition as NamedTypeSymbol ?? rightNamed;
-
-        if (!string.Equals(leftNamed.Name, rightNamed.Name, StringComparison.Ordinal))
-            return false;
-
-        if (leftNamed.TypeParameters.Length != rightNamed.TypeParameters.Length)
-            return false;
-
-        var leftNs = leftNamed.ContainingNamespace?.ToDisplayString();
-        var rightNs = rightNamed.ContainingNamespace?.ToDisplayString();
-        return string.Equals(leftNs, rightNs, StringComparison.Ordinal);
-    }
-
     private static bool ArePatternTypesEquivalent(TypeSymbol left, TypeSymbol right)
         // Reachability compares complete types, including generic arguments and
         // containing types. Sharing a generic definition does not imply coverage.
@@ -5808,7 +5786,7 @@ partial class BlockBinder : Binder
                 ?? scrutineeType.TryGetUnionCase()?.Union;
 
             if (targetUnion is not null &&
-                AreSameUnionPatternTarget(UnwrapAlias(targetUnion), UnwrapAlias(caseType.Union)))
+                UnionPatternTargets.SameCarrier(UnwrapAlias(targetUnion), UnwrapAlias(caseType.Union)))
             {
                 return true;
             }
@@ -6574,7 +6552,7 @@ partial class BlockBinder : Binder
                     }
 
                     if (declaredType.TryGetUnionCase() is { } declarationCase &&
-                        AreSameUnionPatternTarget(UnwrapAlias(declarationCase.Union), UnwrapAlias(union)))
+                        UnionPatternTargets.SameCarrier(UnwrapAlias(declarationCase.Union), UnwrapAlias(union)))
                     {
                         var matchedCase = declarationCase.OriginalDefinition as UnionCaseTypeSymbol ?? declarationCase;
                         remaining.RemoveWhere(candidate =>
@@ -6582,7 +6560,7 @@ partial class BlockBinder : Binder
                             SymbolEqualityComparer.Default.Equals(candidate, matchedCase));
                     }
                     else if (declaredType.TryGetUnion() is { } declarationUnion &&
-                        AreSameUnionPatternTarget(UnwrapAlias(declarationUnion), UnwrapAlias(union)))
+                        UnionPatternTargets.SameCarrier(UnwrapAlias(declarationUnion), UnwrapAlias(union)))
                     {
                         remaining.Clear();
                     }
@@ -6590,7 +6568,7 @@ partial class BlockBinder : Binder
                     break;
                 }
             case BoundCasePattern casePattern:
-                if (AreSameUnionPatternTarget(UnwrapAlias(casePattern.CaseSymbol.Union), UnwrapAlias(union)) &&
+                if (UnionPatternTargets.SameCarrier(UnwrapAlias(casePattern.CaseSymbol.Union), UnwrapAlias(union)) &&
                     CasePatternCoversAllArguments(casePattern))
                 {
                     var matchedCase = casePattern.CaseSymbol.OriginalDefinition as UnionCaseTypeSymbol ?? casePattern.CaseSymbol;

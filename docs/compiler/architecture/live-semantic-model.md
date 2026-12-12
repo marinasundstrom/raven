@@ -467,6 +467,14 @@ search holds at most two case symbols and reads the first definition only
 when comparing a different instance. BlockBinder formats the pair and
 attaches the diagnostic to the invocation.
 
+UnionPatternTargets shares carrier identity across binding, lowering and
+exhaustiveness analysis. Carrier comparisons use the original definition,
+name, generic arity and namespace. Member comparisons also account for
+nullable decoration and metadata identity. A null constant requires a null
+or nullable alternative. Reachability still compares complete types, since
+different constructions of the same generic type can cover different values.
+For a qualified case pattern only the rightmost name supplies case arguments.
+
 ExtensionBinder dispatches live searches and cache probes through
 GetExtensionSource. Binders that introduce no extension scope forward both
 requests to their parent. ImportBinder and NamespaceBinder each own a lazy

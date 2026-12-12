@@ -1,0 +1,104 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class UnionPatternTargets {
+    // Carrier identity is definition-based. Reachability still compares complete types.
+    internal static func SameCarrier(left: TypeSymbol, right: TypeSymbol) -> bool {
+        if object.ReferenceEquals(left, right) {
+            return true
+        }
+        let leftType: NamedTypeSymbol = left else {
+            return false
+        }
+        let rightType: NamedTypeSymbol = right else {
+            return false
+        }
+        let leftNamed = leftType.OriginalDefinition as NamedTypeSymbol ?? leftType
+        let rightNamed = rightType.OriginalDefinition as NamedTypeSymbol ?? rightType
+        if object.ReferenceEquals(leftNamed, rightNamed) {
+            return true
+        }
+
+        if leftNamed.Name != rightNamed.Name {
+            return false
+        }
+
+        if leftNamed.TypeParameters.Length != rightNamed.TypeParameters.Length {
+            return false
+        }
+
+        let leftNs = leftNamed.ContainingNamespace
+        let rightNs = rightNamed.ContainingNamespace
+        return object.ReferenceEquals(leftNs, rightNs) ||
+            string.Equals(leftNs?.ToDisplayString(), rightNs?.ToDisplayString(), StringComparison.Ordinal)
+    }
+
+    internal static func SameMember(left: TypeSymbol, right: TypeSymbol) -> bool {
+        if SymbolEqualityComparer.Default.Equals(left, right) {
+            return true
+        }
+
+        let leftPlain = left.GetNonNullableType()
+        let rightPlain = right.GetNonNullableType()
+        if leftPlain.MetadataIdentityEquals(rightPlain) {
+            return true
+        }
+
+        let leftDefinition = left.OriginalDefinition ?? left
+        let rightDefinition = right.OriginalDefinition ?? right
+        return SymbolEqualityComparer.Default.Equals(leftDefinition, rightDefinition)
+    }
+
+    internal static func MatchesDeclaration(memberType: TypeSymbol, declaredType: TypeSymbol) -> bool {
+        if SameMember(memberType, declaredType) {
+            return true
+        }
+
+        let memberContentType = UnionContentNullability.GetNonNullContentType(memberType, out _)
+        let declaredContentType = UnionContentNullability.GetNonNullContentType(declaredType, out _)
+        return SameMember(memberContentType, declaredContentType)
+    }
+
+    internal static func MatchesConstant(memberType: TypeSymbol, patternType: TypeSymbol) -> bool {
+        let memberContentType = UnionContentNullability.GetNonNullContentType(memberType, out let memberMayBeNull)
+        let patternContentType = UnionContentNullability.GetNonNullContentType(patternType, out _)
+        if patternContentType.TypeKind == TypeKind.Null {
+            return memberMayBeNull || memberContentType.TypeKind == TypeKind.Null
+        }
+
+        return SameMember(memberContentType, patternContentType)
+    }
+
+    internal static func IsContainingCase(containing: Symbol?, inputType: TypeSymbol?, caseName: string) -> bool {
+        let input: TypeSymbol = inputType?.GetNonNullableType() else {
+            return false
+        }
+        let inputUnion: UnionSymbol = input.TryGetUnion() ?? input.TryGetUnionCase()?.Union else {
+            return false
+        }
+
+        let owner = (containing as NamedTypeSymbol) ?? containing?.ContainingType
+        let ownerUnion: UnionSymbol = owner.TryGetUnion() ?? owner.TryGetUnionCase()?.Union else {
+            return false
+        }
+        if !SameMember(inputUnion, ownerUnion) {
+            return false
+        }
+
+        for item in inputUnion.DeclaredCaseTypes {
+            if item.Name == caseName {
+                return true
+            }
+        }
+        return false
+    }
+
+    internal static func GetTypeArgumentCount(syntax: TypeSyntax) -> int? => syntax match {
+        GenericNameSyntax generic => generic.TypeArgumentList.Arguments.Count
+        QualifiedNameSyntax { Right: GenericNameSyntax generic } => generic.TypeArgumentList.Arguments.Count
+        _ => null
+    }
+}

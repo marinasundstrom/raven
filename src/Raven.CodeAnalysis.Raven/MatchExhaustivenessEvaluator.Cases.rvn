@@ -25,14 +25,13 @@ internal partial class MatchExhaustivenessEvaluator {
                     remaining.Clear()
                     return
                 }
-                let declarationCase = declaredType.TryGetUnionCase()
-                if declarationCase is not null && AreSameUnionPatternTarget(UnwrapAlias(declarationCase!.Union), UnwrapAlias(unionSymbol)) {
-                    let matchedCase = declarationCase!.OriginalDefinition as UnionCaseTypeSymbol ?? declarationCase!
+                if declaredType.TryGetUnionCase() is UnionCaseTypeSymbol declarationCase &&
+                    UnionPatternTargets.SameCarrier(UnwrapAlias(declarationCase.Union), UnwrapAlias(unionSymbol)) {
+                    let matchedCase = declarationCase.OriginalDefinition as UnionCaseTypeSymbol ?? declarationCase
                     remaining.RemoveWhere(candidate => candidate.Ordinal == matchedCase.Ordinal || SymbolEqualityComparer.Default.Equals(candidate, matchedCase))
-                } else if let declarationUnion: UnionSymbol = declaredType.TryGetUnion() {
-                    if AreSameUnionPatternTarget(UnwrapAlias(declarationUnion), UnwrapAlias(unionSymbol)) {
-                        remaining.Clear()
-                    }
+                } else if declaredType.TryGetUnion() is UnionSymbol declarationUnion &&
+                    UnionPatternTargets.SameCarrier(UnwrapAlias(declarationUnion), UnwrapAlias(unionSymbol)) {
+                    remaining.Clear()
                 }
             }
             BoundCasePattern casePattern => {
@@ -168,7 +167,7 @@ internal partial class MatchExhaustivenessEvaluator {
             if method.Parameters.Length == 1 {
                 let parameterType = method.Parameters[0].GetByRefElementType()
                 if let parameterCase: UnionCaseTypeSymbol = parameterType.TryGetUnionCase() {
-                    if AreSameUnionPatternTarget(UnwrapAlias(parameterCase.Union), UnwrapAlias(unionSymbol)) {
+                    if UnionPatternTargets.SameCarrier(UnwrapAlias(parameterCase.Union), UnwrapAlias(unionSymbol)) {
                         return parameterCase.OriginalDefinition as UnionCaseTypeSymbol ?? parameterCase
                     }
                 }
@@ -181,7 +180,7 @@ internal partial class MatchExhaustivenessEvaluator {
         }
         let normalizedMemberType = UnwrapAlias(memberType)
         if let memberCase: UnionCaseTypeSymbol = normalizedMemberType.TryGetUnionCase() {
-            if AreSameUnionPatternTarget(UnwrapAlias(memberCase.Union), UnwrapAlias(unionSymbol)) {
+            if UnionPatternTargets.SameCarrier(UnwrapAlias(memberCase.Union), UnwrapAlias(unionSymbol)) {
                 return memberCase.OriginalDefinition as UnionCaseTypeSymbol ?? memberCase
             }
         }

@@ -819,7 +819,7 @@ internal partial class BlockBinder
         inputType ??= Compilation.GetSpecialType(SpecialType.System_Object);
 
         if (syntax.Expression is IdentifierNameSyntax identifier &&
-            IsCaseOfContainingUnion(inputType, identifier.Identifier.ValueText) &&
+            UnionPatternTargets.IsContainingCase(_containingSymbol, inputType, identifier.Identifier.ValueText) &&
             TryBindDiscriminatedUnionCasePattern(
                 caseName: identifier.Identifier.ValueText,
                 qualifierType: null,
@@ -2080,7 +2080,7 @@ internal partial class BlockBinder
             !string.IsNullOrEmpty(caseName))
         {
             var qualifierMatchesUnion = qualifierType is null ||
-                                        AreSameUnionMemberPatternTarget(qualifierType, union);
+                                        UnionPatternTargets.SameMember(qualifierType, union);
             if (qualifierMatchesUnion &&
                 union.DeclaredCaseTypes.Any(c => string.Equals(c.Name, caseName, StringComparison.Ordinal)))
             {
@@ -2094,7 +2094,7 @@ internal partial class BlockBinder
         inputType ??= Compilation.GetSpecialType(SpecialType.System_Object);
 
         if (memberType.TryGetUnionCase() is { ConstructorParameters.Length: 0 } &&
-            AreSameUnionMemberPatternTarget(inputType, memberType))
+            UnionPatternTargets.SameMember(inputType, memberType))
         {
             pattern = new BoundDeclarationPattern(
                 memberType,
@@ -2214,8 +2214,8 @@ internal partial class BlockBinder
 
         var arguments = syntax.ArgumentList.Arguments.Select(argument => argument.Pattern).ToImmutableArray();
         var canUseUnqualifiedUnionCase = qualifierType is not null ||
-            HasUnionCase(caseName!, GetCasePatternTypeArgumentCount(syntax.Type)) ||
-            IsCaseOfContainingUnion(inputType, caseName!);
+            HasUnionCase(caseName!, UnionPatternTargets.GetTypeArgumentCount(syntax.Type)) ||
+            UnionPatternTargets.IsContainingCase(_containingSymbol, inputType, caseName!);
 
         if (!canUseUnqualifiedUnionCase &&
             qualifierType is null &&
@@ -2247,31 +2247,6 @@ internal partial class BlockBinder
                 argumentListLocation: syntax.ArgumentList.GetLocation(),
                 reportMissingCase: false,
                 out pattern);
-    }
-
-    private bool IsCaseOfContainingUnion(TypeSymbol? inputType, string caseName)
-    {
-        var inputUnion = inputType?.GetNonNullableType().TryGetUnion()
-            ?? inputType?.GetNonNullableType().TryGetUnionCase()?.Union;
-        var containingType = _containingSymbol as NamedTypeSymbol
-            ?? _containingSymbol.ContainingType;
-        var containingUnion = containingType?.TryGetUnion()
-            ?? containingType?.TryGetUnionCase()?.Union;
-
-        return inputUnion is not null &&
-               containingUnion is not null &&
-               AreSameUnionMemberPatternTarget(inputUnion, containingUnion) &&
-               inputUnion.DeclaredCaseTypes.Any(@case => string.Equals(@case.Name, caseName, StringComparison.Ordinal));
-    }
-
-    private static int? GetCasePatternTypeArgumentCount(TypeSyntax typeSyntax)
-    {
-        return typeSyntax switch
-        {
-            GenericNameSyntax generic => generic.TypeArgumentList.Arguments.Count,
-            QualifiedNameSyntax { Right: GenericNameSyntax generic } => generic.TypeArgumentList.Arguments.Count,
-            _ => null
-        };
     }
 
     private bool TryBindSealedHierarchyCasePattern(
@@ -2683,7 +2658,7 @@ internal partial class BlockBinder
                 var parameterUnion = (NamedTypeSymbol)UnwrapAlias((NamedTypeSymbol)parameterCase.Union);
                 return targetUnionCase is not null &&
                     parameterCase.Ordinal == targetUnionCase.Ordinal
-                    && AreSameUnionPatternTarget(parameterUnion, targetUnion);
+                    && UnionPatternTargets.SameCarrier(parameterUnion, targetUnion);
             }
 
             return SymbolEqualityComparer.Default.Equals(parameterType, targetCaseType);
@@ -2768,7 +2743,7 @@ internal partial class BlockBinder
             return false;
 
         var projectedMemberType = unionType.MemberTypes.FirstOrDefault(member =>
-            AreSameUnionMemberPatternTarget(member, resolvedType));
+            UnionPatternTargets.SameMember(member, resolvedType));
 
         if (projectedMemberType is null)
             return false;
@@ -2780,24 +2755,6 @@ internal partial class BlockBinder
         memberType = projectedMemberType;
         tryGetMethod = resolvedTryGetMethod;
         return true;
-    }
-
-    private static bool AreSameUnionMemberPatternTarget(TypeSymbol left, TypeSymbol right)
-    {
-        if (SymbolEqualityComparer.Default.Equals(left, right))
-            return true;
-
-        var leftPlain = left.GetNonNullableType();
-        var rightPlain = right.GetNonNullableType();
-        if (SymbolEqualityComparer.Default.Equals(leftPlain, rightPlain))
-            return true;
-
-        if (leftPlain.MetadataIdentityEquals(rightPlain))
-            return true;
-
-        var leftDefinition = left.OriginalDefinition ?? left;
-        var rightDefinition = right.OriginalDefinition ?? right;
-        return SymbolEqualityComparer.Default.Equals(leftDefinition, rightDefinition);
     }
 
     private BoundPattern BindCasePatternArgument(PatternSyntax syntax, TypeSymbol parameterType)

@@ -133,7 +133,7 @@ internal partial class MatchExhaustivenessEvaluator {
         if let casePattern: BoundCasePattern = pattern {
             if let payloadCase: UnionCaseTypeSymbol = payloadType.TryGetUnionCase() {
                 if payloadCase.Ordinal == casePattern.CaseSymbol.Ordinal &&
-                    AreSameUnionPatternTarget(UnwrapAlias(payloadCase.Union), UnwrapAlias(casePattern.CaseSymbol.Union)) {
+                    UnionPatternTargets.SameCarrier(UnwrapAlias(payloadCase.Union), UnwrapAlias(casePattern.CaseSymbol.Union)) {
                     return CasePatternCoversAllArguments(payloadCase, casePattern)
                 }
             }

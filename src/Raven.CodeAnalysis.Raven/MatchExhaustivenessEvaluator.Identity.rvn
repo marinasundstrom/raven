@@ -59,29 +59,6 @@ internal partial class MatchExhaustivenessEvaluator {
         return IsCatchAllPattern(pattern.Elements[0].Type, pattern.Elements[0])
     }
 
-    private static func AreSameUnionPatternTarget(left: TypeSymbol, right: TypeSymbol) -> bool {
-        if ReferenceEquals(left, right) {
-            return true
-        }
-        let leftType: NamedTypeSymbol = left else {
-            return false
-        }
-        let rightType: NamedTypeSymbol = right else {
-            return false
-        }
-        let leftNamed = leftType.OriginalDefinition as NamedTypeSymbol ?? leftType
-        let rightNamed = rightType.OriginalDefinition as NamedTypeSymbol ?? rightType
-        if !string.Equals(leftNamed.Name, rightNamed.Name, StringComparison.Ordinal) {
-            return false
-        }
-        if leftNamed.TypeParameters.Length != rightNamed.TypeParameters.Length {
-            return false
-        }
-        let leftNs = leftNamed.ContainingNamespace?.ToDisplayString()
-        let rightNs = rightNamed.ContainingNamespace?.ToDisplayString()
-        return string.Equals(leftNs, rightNs, StringComparison.Ordinal)
-    }
-
     private static func ArePatternTypesEquivalent(sourceLeft: TypeSymbol, sourceRight: TypeSymbol) -> bool {
         if ReferenceEquals(sourceLeft, sourceRight) {
             return true
