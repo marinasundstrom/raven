@@ -6,7 +6,7 @@ using System.Linq;
 
 namespace Raven.CodeAnalysis;
 
-class ImportBinder : Binder, ImportMemberServices
+class ImportBinder : Binder, ImportMemberServices, UnionCaseImports
 {
     private readonly Lazy<ScopedExtensionSearch> _extensions;
     private readonly IReadOnlyList<NamespaceOrTypeSymbol> _namespaceOrTypeScopeImports;
@@ -38,12 +38,12 @@ class ImportBinder : Binder, ImportMemberServices
     /// <summary>
     /// Gets namespaces and types whose members are in scope.
     /// </summary>
-    public IEnumerable<NamespaceOrTypeSymbol> GetImportedNamespacesOrTypeScopes() => _namespaceOrTypeScopeImports;
+    public IReadOnlyList<NamespaceOrTypeSymbol> GetImportedNamespacesOrTypeScopes() => _namespaceOrTypeScopeImports;
 
     /// <summary>
     /// Get types that have been explicitly imported.
     /// </summary>
-    public IEnumerable<TypeSymbol> GetImportedTypes() => _typeImports;
+    public IReadOnlyList<TypeSymbol> GetImportedTypes() => _typeImports;
 
     /// <summary>
     /// Gets a dictionary with the mapping from alias to resolved symbols.
@@ -62,6 +62,9 @@ class ImportBinder : Binder, ImportMemberServices
 
     internal static bool IsImportableTypeScopeMember(Symbol member)
         => ImportMemberLookup.IsImportableTypeScopeMember(member);
+
+    TypeSymbol? UnionCaseImports.ResolveTypeFromNamespaceName(NamespaceSymbol scope)
+        => ImportMemberLookup.ResolveTypeFromNamespaceName(this, scope);
 
     internal bool TryResolveTypeFromNamespaceName(NamespaceSymbol namespaceSymbol, [NotNullWhen(true)] out TypeSymbol? type)
     {

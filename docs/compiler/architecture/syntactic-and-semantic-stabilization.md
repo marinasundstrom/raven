@@ -1,5 +1,13 @@
 # Syntactic and semantic stabilization
 
+## Missing union case definitions (2026-12-12)
+
+Unqualified case lookup used the nullable original definition as a set key.
+This collapsed distinct cases without definitions into one candidate and could
+hide ambiguity. Both implementations now use the case instance when its
+definition is absent. Shared tests cover that fallback, repeated projections,
+lexical order, wildcard scopes, renamed cases and generic arity.
+
 ## Invalid nested types in unions (2026-12-12)
 
 Union registration rejects nested types without creating symbols. The diagnostic

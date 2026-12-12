@@ -454,6 +454,14 @@ according to the compilation options and provides static extension searches.
 During declaration suppression the initial metadata lookup uses references
 only. A companion resolves to its associated union when available.
 
+UnionCaseLookup collects unqualified case candidates for calls and patterns.
+It walks enclosing types first, then import scopes from nearest to farthest.
+Wildcard imports open a union, including one resolved through a namespace of
+the same name. Importing or aliasing a union by itself leaves its cases
+qualified. A case alias matches its alias name and the underlying case arity.
+Repeated projections of a definition keep the first candidate. When a symbol
+has no definition, only the same instance counts as a duplicate.
+
 ExtensionBinder dispatches live searches and cache probes through
 GetExtensionSource. Binders that introduce no extension scope forward both
 requests to their parent. ImportBinder and NamespaceBinder each own a lazy

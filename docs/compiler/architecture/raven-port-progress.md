@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Unqualified union case lookup (2026-12-12)
+
+UnionCaseLookup collects lexical and imported cases for BlockBinder calls and
+patterns. Only wildcard imports open carriers. Aliases use the requested name
+as a dictionary key. Both implementations defer the identity set and result
+builder and preserve competing cases with missing original definitions.
+No caller enabled namespace-wide type lookup, so the unused private switch
+was removed. The next step is to review the repeated ambiguity checks and
+the existence-only pattern and identifier queries.
+
+On .NET 11, 5,136 C# parity cases and 203 isolated Raven cases passed, including
+five new shared tests. ILVerify accepted the isolated build. The compiler passed
+285 focused, 141 adjacent, 191 union and 67 import and namespace tests.
+The full build at `573ce6dd2` predates the slice. No metadata format changed.
+Native neoCLR execution remains unverified.
+
 ## Recover from rejected nested union types (2026-12-12)
 
 The unions baseline failed on a nested class. Diagnostic traversal now skips

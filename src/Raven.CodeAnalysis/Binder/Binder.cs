@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal abstract partial class Binder : ExtensionBinder, NameLookup, BinderLookupServices, ExtensionScopeLookupServices, ExtensionCacheScope
+internal abstract partial class Binder : ExtensionBinder, NameLookup, BinderLookupServices, ExtensionScopeLookupServices, ExtensionCacheScope, UnionCaseScope
 {
     protected readonly DiagnosticBag _diagnostics;
 
@@ -310,6 +310,8 @@ internal abstract partial class Binder : ExtensionBinder, NameLookup, BinderLook
     }
 
     NameLookup? BinderLookupServices.ParentLookup => ParentBinder;
+
+    UnionCaseScope? UnionCaseScope.ParentScope => ParentBinder;
     CompilationLookupServices BinderLookupServices.Compilation => Compilation;
     CompilationSymbolLookup BinderLookupServices.SymbolLookup => Compilation.SymbolLookup;
     AssemblySymbol BinderLookupServices.Assembly => Compilation.Assembly;
