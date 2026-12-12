@@ -1,0 +1,51 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class AsyncCompletionLowering {
+    internal static func AssignState(machine: TypeSymbol, stateField: FieldSymbol, state: int, unitType: TypeSymbol) -> BoundAssignmentStatement {
+        let value = BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, state, stateField.Type)
+        return BoundAssignmentStatement(BoundFieldAssignmentExpression(
+            BoundSelfExpression(machine), stateField, value, unitType, requiresReceiverAddress: machine.IsValueType))
+    }
+
+    internal static func DefaultValue(type: TypeSymbol) -> BoundExpression? => match type.SpecialType {
+        SpecialType.System_Void => null
+        SpecialType.System_Unit => BoundUnitExpression(type)
+        _ => BoundDefaultValueExpression(type)
+    }
+
+    internal static func IsEmpty(expression: BoundExpression?, acceptsResult: bool) -> bool => match expression {
+        null or BoundUnitExpression => true
+        BoundLiteralExpression literal => literal.Value is null
+        BoundConversionExpression conversion when conversion.Conversion.IsIdentity => IsEmpty(conversion.Expression, acceptsResult)
+        BoundAsExpression cast when cast.Conversion.IsIdentity => IsEmpty(cast.Expression, acceptsResult)
+        BoundMemberAccessExpression access when !acceptsResult =>
+            (access.Member is PropertySymbol or FieldSymbol) && access.Member.Name == "CompletedTask" &&
+            access.Member.ContainingType?.SpecialType == SpecialType.System_Threading_Tasks_Task
+        _ => false
+    }
+
+    internal static func SetResult(machine: TypeSymbol, builder: FieldSymbol,
+        method: MethodSymbol?, result: BoundExpression?) -> BoundExpressionStatement? {
+        let target: MethodSymbol = method else {
+            return null
+        }
+        let parameters = target.Parameters
+        let arguments: BoundExpression[] = if parameters.Length == 1 {
+            let value: BoundExpression = result ?? DefaultValue(parameters[0].Type) else {
+                return null
+            }
+            [value]
+        } else if parameters.Length == 0 && result is null {
+            Array.Empty<BoundExpression>()
+        } else {
+            return null
+        }
+
+        let receiver = BoundMemberAccessExpression(BoundSelfExpression(machine), builder)
+        return BoundExpressionStatement(BoundInvocationExpression(target, arguments, receiver,
+            requiresReceiverAddress: builder.Type.IsValueType))
+    }
+}

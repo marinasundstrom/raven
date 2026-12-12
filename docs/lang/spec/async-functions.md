@@ -197,6 +197,10 @@ Async declarations may use either block bodies or expression bodies. Within an
 `async Task<T>` function, each explicit return expression must be convertible to
 `T`. Within an `async Task` function, `return` cannot carry an expression.
 
+For example, in a method returning `Task<Task>`, the expression in
+`return Task.CompletedTask` supplies the inner task. Awaiting the outer
+task yields that value, including when the method suspended first.
+
 The same rules apply to async methods, top-level functions, and local
 functions.
 

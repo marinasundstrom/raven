@@ -1,5 +1,20 @@
 # Syntactic and semantic stabilization
 
+## Async completion keeps task-valued results (2026-12-13)
+
+A suspended `Task<Task>` method returning `Task.CompletedTask` produced
+a null inner task. The return rewriter classified the property as empty
+before consulting the builder. Both implementations now restrict that
+shortcut to resultless completion. The runtime regression suspends on a
+gate and checks the returned task after resumption.
+
+The two completion paths also disagreed on receiver addresses and used
+incomplete lists of primitive defaults. Shared lowering now selects each
+receiver's representation independently and constructs typed defaults
+for synthesized values, including custom structs and type parameters.
+Coverage lives in `AsyncCompletionLoweringContractTests` and
+`AsyncReturnExpressionTests`.
+
 ## Expression tree parameter recovery (2026-12-13)
 
 A malformed bound lambda can present the same parameter symbol twice.

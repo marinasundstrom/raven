@@ -155,13 +155,18 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
 
         var compilation = GetCompilation();
         var builderMembers = stateMachine.GetBuilderMembers(containingMethod);
-        var setResultStatement = CreateAsyncSetResultStatement(stateMachine, builderMembers, visited.Expression, compilation);
+        var method = builderMembers.SetResult;
+        var argument = visited.Expression is BoundUnitExpression ? null : visited.Expression;
+        if (argument is not null && method is { Parameters.Length: 1 })
+            argument = ApplyConversionIfNeeded(argument, method.Parameters[0].Type, compilation);
+
+        var setResultStatement = AsyncCompletionLowering.SetResult(stateMachine, builderMembers.BuilderField, method, argument);
         if (setResultStatement is null)
             return visited;
 
         var statements = new BoundStatement[]
         {
-            CreateAsyncStateAssignment(stateMachine, -2, compilation),
+            AsyncCompletionLowering.AssignState(stateMachine, stateMachine.StateField, -2, compilation.UnitTypeSymbol),
             setResultStatement,
             new BoundReturnStatement(null)
         };
@@ -194,108 +199,6 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
         }
 
         return false;
-    }
-
-    private static BoundAssignmentStatement CreateAsyncStateAssignment(
-        SynthesizedAsyncStateMachineTypeSymbol stateMachine,
-        int state,
-        Compilation compilation)
-    {
-        var literal = new BoundLiteralExpression(
-            BoundLiteralExpressionKind.NumericLiteral,
-            state,
-            stateMachine.StateField.Type);
-
-        var assignment = new BoundFieldAssignmentExpression(
-            new BoundSelfExpression(stateMachine),
-            stateMachine.StateField,
-            literal,
-            compilation.UnitTypeSymbol,
-            requiresReceiverAddress: true);
-
-        return new BoundAssignmentStatement(assignment);
-    }
-
-    private static BoundStatement? CreateAsyncSetResultStatement(
-        SynthesizedAsyncStateMachineTypeSymbol stateMachine,
-        SynthesizedAsyncStateMachineTypeSymbol.BuilderMembers builderMembers,
-        BoundExpression expression,
-        Compilation compilation)
-    {
-        var setResultMethod = builderMembers.SetResult;
-        if (setResultMethod is null)
-            return null;
-
-        BoundExpression? argument = expression;
-        if (setResultMethod.Parameters.Length == 1)
-        {
-            if (argument is BoundUnitExpression)
-                argument = null;
-
-            argument ??= CreateDefaultValueExpression(setResultMethod.Parameters[0].Type);
-            if (argument is null)
-                return null;
-
-            argument = ApplyConversionIfNeeded(argument, setResultMethod.Parameters[0].Type, compilation);
-        }
-        else if (setResultMethod.Parameters.Length != 0)
-        {
-            return null;
-        }
-        else if (argument is not BoundUnitExpression)
-        {
-            return null;
-        }
-
-        var receiver = new BoundMemberAccessExpression(new BoundSelfExpression(stateMachine), builderMembers.BuilderField);
-        var invocation = setResultMethod.Parameters.Length == 1
-            ? new BoundInvocationExpression(setResultMethod, new[] { argument! }, receiver, requiresReceiverAddress: true)
-            : new BoundInvocationExpression(setResultMethod, Array.Empty<BoundExpression>(), receiver, requiresReceiverAddress: true);
-        return new BoundExpressionStatement(invocation);
-    }
-
-    private static BoundExpression? CreateDefaultValueExpression(TypeSymbol type)
-    {
-        if (type.SpecialType == SpecialType.System_Void)
-            return null;
-
-        if (type.IsReferenceType)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null!, type);
-
-        if (type.SpecialType == SpecialType.System_Boolean)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.FalseLiteral, false, type);
-
-        if (type.SpecialType == SpecialType.System_Int32)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0, type);
-
-        if (type.SpecialType == SpecialType.System_Double)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0d, type);
-
-        if (type.SpecialType == SpecialType.System_Single)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0f, type);
-
-        if (type.SpecialType == SpecialType.System_Int64)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0L, type);
-
-        if (type.SpecialType == SpecialType.System_Decimal)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0m, type);
-
-        if (type.SpecialType == SpecialType.System_Int16)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, (short)0, type);
-
-        if (type.SpecialType == SpecialType.System_Byte)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, (byte)0, type);
-
-        if (type.SpecialType == SpecialType.System_UInt16)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, (ushort)0, type);
-
-        if (type.SpecialType == SpecialType.System_UInt32)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0u, type);
-
-        if (type.SpecialType == SpecialType.System_UInt64)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0ul, type);
-
-        return null;
     }
 
     private ObjectCreationLowering ObjectCreation => new(this, this, GetCompilation());

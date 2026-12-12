@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async completion lowering (2026-12-13)
+
+Ported state assignment, builder result calls, empty result classification
+and typed defaults to Raven. The two C# lowering paths share the same
+helper. Builder and machine receiver addresses follow their own types.
+The suspended nested task regression returned null before the fix.
+
+The .NET 11 bootstrap build passed 97 focused tests, 5,344 C# parity
+cases and 25 neoCLR profile tests. The isolated Raven implementation
+passed IL verification and all eight shared tests. The profile checks
+do not establish native neoCLR execution.
+
 ## Expression tree parameter recovery (2026-12-13)
 
 The initial port could throw ArgumentException when the same parameter

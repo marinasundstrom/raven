@@ -1,5 +1,19 @@
 # Runtime Contracts
 
+## Async state machine completion (2026-12-13)
+
+The builder's `SetResult` signature determines whether completion carries
+a value. A zero-argument builder can treat `Task.CompletedTask` as empty
+completion. A one-argument builder must preserve the task as a result,
+including through identity conversions. The state machine and builder
+independently require receiver addresses when represented by value types.
+
+For synthetic completion paths with no result, both compilers use the
+parameter's typed default, including user structs and type parameters.
+Unit keeps its own expression and void cannot supply a value. Cleanup
+uses the same default construction for hoisted disposable fields. This
+does not relax source return checking or add a runtime option.
+
 ## Checked arithmetic in expression trees (2026-12-13)
 
 When the binder marks built-in integer addition, subtraction or

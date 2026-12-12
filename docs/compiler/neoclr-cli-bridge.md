@@ -7,6 +7,19 @@
 
 # neoCLR CLI bridge and native metadata replacement
 
+## Async completion and receiver representation (2026-12-13)
+
+Shared completion lowering asks the selected builder whether completion
+takes a value. CLI projection uses the actual machine and builder types
+for receiver addressing, including heap machines with struct builders.
+Typed defaults use the existing portable default-value operation where
+the target admits the type. This adds no metadata rows or writer options.
+
+The shared tests exercise both receiver combinations. The suspended
+nested-task regression uses .NET. A native neoCLR backend must preserve
+the result across suspension using its own builder and storage contracts.
+These checks do not establish native async execution.
+
 ## Checked expression tree factories (2026-12-13)
 
 The shared lowerer preserves overflow checking for built-in integer

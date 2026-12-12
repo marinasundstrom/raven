@@ -927,7 +927,7 @@ internal static class AsyncLowerer
     {
         yield return CreateStateAssignment(context.StateMachine, -2);
 
-        var setResult = CreateBuilderSetResultStatement(context.StateMachine, context.BuilderMembers, result);
+        var setResult = AsyncCompletionLowering.SetResult(context.StateMachine, context.BuilderMembers.BuilderField, context.BuilderMembers.SetResult, result);
         if (setResult is not null)
             yield return setResult;
 
@@ -1138,133 +1138,6 @@ internal static class AsyncLowerer
         }
     }
 
-    private static BoundStatement? CreateBuilderSetResultStatement(
-        SynthesizedAsyncStateMachineTypeSymbol stateMachine,
-        SynthesizedAsyncStateMachineTypeSymbol.BuilderMembers builderMembers,
-        BoundExpression? expression)
-    {
-        var setResultMethod = builderMembers.SetResult;
-        if (setResultMethod is null)
-            return null;
-
-        var arguments = Array.Empty<BoundExpression>();
-
-        if (setResultMethod.Parameters.Length == 1)
-        {
-            BoundExpression? argument = expression;
-
-            if (IsEffectivelyVoidExpression(argument))
-                argument = null;
-
-            if (argument is null)
-            {
-                argument = CreateDefaultValueExpression(setResultMethod.Parameters[0].Type);
-                if (argument is null)
-                    return null;
-            }
-
-            arguments = new[] { argument };
-        }
-        else if (setResultMethod.Parameters.Length != 0)
-        {
-            return null;
-        }
-
-        if (setResultMethod.Parameters.Length == 0 && expression is not null && !IsEffectivelyVoidExpression(expression))
-            return null;
-
-        var receiver = new BoundMemberAccessExpression(new BoundSelfExpression(stateMachine), builderMembers.BuilderField);
-        var invocation = new BoundInvocationExpression(setResultMethod, arguments, receiver, requiresReceiverAddress: builderMembers.BuilderField.Type.IsValueType);
-        return new BoundExpressionStatement(invocation);
-    }
-
-    private static bool IsEffectivelyVoidExpression(BoundExpression? expression)
-    {
-        if (expression is null)
-            return true;
-
-        switch (expression)
-        {
-            case BoundUnitExpression:
-                return true;
-
-            case BoundLiteralExpression literal when literal.Value is null:
-                return true;
-
-            case BoundConversionExpression cast when cast.Conversion.IsIdentity && IsEffectivelyVoidExpression(cast.Expression):
-                return true;
-
-            case BoundAsExpression asExpression when asExpression.Conversion.IsIdentity && IsEffectivelyVoidExpression(asExpression.Expression):
-                return true;
-
-            case BoundMemberAccessExpression memberAccess when IsCompletedTaskAccess(memberAccess):
-                return true;
-        }
-
-        return false;
-    }
-
-    private static bool IsCompletedTaskAccess(BoundMemberAccessExpression memberAccess)
-    {
-        if (memberAccess.Member is not Symbol member)
-            return false;
-
-        if (member is not (PropertySymbol or FieldSymbol))
-            return false;
-
-        if (member.Name != "CompletedTask")
-            return false;
-
-        return member.ContainingType?.SpecialType == SpecialType.System_Threading_Tasks_Task;
-    }
-
-    private static BoundExpression? CreateDefaultValueExpression(TypeSymbol type)
-    {
-        if (type.SpecialType == SpecialType.System_Void)
-            return null;
-
-        if (type.SpecialType == SpecialType.System_Unit)
-            return new BoundUnitExpression(type);
-
-        if (type.IsReferenceType)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null!, type);
-
-        if (type.SpecialType == SpecialType.System_Boolean)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.FalseLiteral, false, type);
-
-        if (type.SpecialType == SpecialType.System_Int32)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0, type);
-
-        if (type.SpecialType == SpecialType.System_Double)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0d, type);
-
-        if (type.SpecialType == SpecialType.System_Single)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0f, type);
-
-        if (type.SpecialType == SpecialType.System_Int64)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0L, type);
-
-        if (type.SpecialType == SpecialType.System_Decimal)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0m, type);
-
-        if (type.SpecialType == SpecialType.System_Int16)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, (short)0, type);
-
-        if (type.SpecialType == SpecialType.System_Byte)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, (byte)0, type);
-
-        if (type.SpecialType == SpecialType.System_UInt16)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, (ushort)0, type);
-
-        if (type.SpecialType == SpecialType.System_UInt32)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0u, type);
-
-        if (type.SpecialType == SpecialType.System_UInt64)
-            return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0ul, type);
-
-        return null;
-    }
-
     private static LabelSymbolImplementation CreateLabel(SynthesizedAsyncStateMachineTypeSymbol stateMachine, string name)
     {
         return new LabelSymbolImplementation(
@@ -1276,16 +1149,8 @@ internal static class AsyncLowerer
             Array.Empty<SyntaxReference>());
     }
 
-    private static BoundAssignmentStatement CreateStateAssignment(SynthesizedAsyncStateMachineTypeSymbol stateMachine, int state)
-    {
-        var literal = new BoundLiteralExpression(
-            BoundLiteralExpressionKind.NumericLiteral,
-            state,
-            stateMachine.StateField.Type);
-
-        var assignment = CreateStateMachineFieldAssignment(stateMachine, stateMachine.StateField, literal);
-        return new BoundAssignmentStatement(assignment);
-    }
+    private static BoundAssignmentStatement CreateStateAssignment(SynthesizedAsyncStateMachineTypeSymbol stateMachine, int state) =>
+        AsyncCompletionLowering.AssignState(stateMachine, stateMachine.StateField, state, stateMachine.Compilation.UnitTypeSymbol);
 
     private static BoundFieldAssignmentExpression CreateStateMachineFieldAssignment(
         SynthesizedAsyncStateMachineTypeSymbol stateMachine,
@@ -1363,7 +1228,7 @@ internal static class AsyncLowerer
             UseDisposalUtilities.CreateBlockingDisposeInvocationExpression(compilation, receiver, disposeMethod, useAwait));
 
         BoundStatement? clearStatement = null;
-        var defaultValue = CreateDefaultValueExpression(field.Type);
+        var defaultValue = AsyncCompletionLowering.DefaultValue(field.Type);
         if (defaultValue is not null)
         {
             var assignment = CreateStateMachineFieldAssignment(stateMachine, field, defaultValue);
@@ -2291,7 +2156,7 @@ internal static class AsyncLowerer
                 }
             }
 
-            if (IsEffectivelyVoidExpression(resultExpression))
+            if (AsyncCompletionLowering.IsEmpty(resultExpression, _builderMembers.SetResult is { Parameters.Length: 1 }))
                 resultExpression = null;
 
             if (resultExpression is BoundMatchExpression matchExpression)
@@ -2354,7 +2219,7 @@ internal static class AsyncLowerer
 
             statements.Add(CreateStateAssignment(_stateMachine, -2));
 
-            var setResult = CreateBuilderSetResultStatement(_stateMachine, _builderMembers, resultExpression);
+            var setResult = AsyncCompletionLowering.SetResult(_stateMachine, _builderMembers.BuilderField, _builderMembers.SetResult, resultExpression);
             if (setResult is not null)
                 statements.Add(setResult);
 
@@ -4489,13 +4354,13 @@ internal static class AsyncLowerer
             {
                 var completedTask = _completedTask ?? (expression ?? CreateNullLiteral(_returnInfo.AsyncReturnType));
 
-                if (expression is null || IsEffectivelyVoidExpression(expression))
+                if (AsyncCompletionLowering.IsEmpty(expression, acceptsResult: false))
                     return completedTask;
 
                 return CreateSequencedExpression(expression, completedTask);
             }
 
-            var value = expression ?? CreateDefaultValueExpression(_returnInfo.ResultType);
+            var value = expression ?? AsyncCompletionLowering.DefaultValue(_returnInfo.ResultType);
             if (value is null)
                 return expression ?? CreateNullLiteral(_returnInfo.AsyncReturnType);
 
