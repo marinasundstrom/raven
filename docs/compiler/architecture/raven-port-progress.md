@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Code generation debug helpers (2026-12-12)
+
+CodeGenFlags reads both environment switches when initialized. DebugUtils keeps
+the DEBUG conditional attribute and void return on both CLI overloads. A disabled
+flag skips predicate evaluation. The tests isolate initialization in collectible
+load contexts and restore process state after each check.
+
+All ten .NET contracts passed against the emitted Raven component, which also
+passed ILVerify. C# parity rose from 4,638 after declaration lookup to 4,648.
+Both ports await the next full Raven library build.
+
 ## Symbol declaration lookup (2026-12-12)
 
 Both implementations scan declaration references directly and stop at the first

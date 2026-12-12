@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Port the code generation debug switches and conditional logging overloads to Raven.
+
 - 2026-12-12: Port declaration lookup to Raven and remove captured predicates in both compilers.
 
 - 2026-12-10: Port decimal value-contract rewriting to Raven and share its existing operator-services boundary with C#, preserving target-selected metadata contracts and exact decimal representation.
