@@ -114,11 +114,6 @@ internal sealed partial class Lowerer : BoundTreeRewriter, ObjectCreationLowerin
             [Location.None], Array.Empty<SyntaxReference>());
     }
 
-    private static BoundStatement CreateLabelStatement(LabelSymbol label)
-    {
-        return new BoundLabeledStatement(label, new BoundBlockStatement(Array.Empty<BoundStatement>()));
-    }
-
     private Compilation GetCompilation()
     {
         if (_containingSymbol.ContainingAssembly is SourceAssemblySymbol sourceAssembly)

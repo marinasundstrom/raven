@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-13: Port block and conditional lowering and reuse unchanged blocks while preserving resource cleanup.
+
 - 2026-12-13: Port lock lowering and diagnose missing or ambiguous runtime lock operations with RAVT008 before emission.
 
 - 2026-12-13: Align the Raven target contracts with the C# defaults for item and keyed collection literals.

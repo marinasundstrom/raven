@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Block and conditional lowering (2026-12-13)
+
+BlockLowering dispatches local declarations, discarded expressions and
+propagating conditions through the existing passes. Empty blocks keep
+their identity. An unchanged use declaration still triggers cleanup
+when the target uses exception handling. Explicit scope-exit cleanup
+retains its local ownership until the separate exit pass runs.
+
+The .NET 11 bootstrap build passed 116 focused tests and all 5,317
+C# parity cases. The Raven implementation compiled together with the
+propagation, object creation and disposal passes, passed IL verification
+and passed the same eight block contract tests.
+
 ## Lock lowering and runtime support (2026-12-13)
 
 The C# and Raven lowerers capture the reference gate once and release
