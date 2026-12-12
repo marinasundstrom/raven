@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Preserve synthesized value and by-reference overloads of the same parameter type in both compiler symbol tables.
+
 - 2026-12-12: Port record equality operators and bind generated inequality to the matching equality signature even when other overloads exist.
 
 - 2026-12-12: Port record hashing to Raven, select the matching .NET hash overloads and mark synthesized body temporaries as implicit.

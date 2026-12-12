@@ -405,7 +405,8 @@ internal partial class SourceNamedTypeSymbol : SourceSymbol, NamedTypeSymbol, So
 
         for (var i = 0; i < leftParameters.Length; i++)
         {
-            if (!SymbolEqualityComparer.Default.Equals(leftParameters[i].Type, rightParameters[i].Type))
+            if (RefKindFacts.IsByRef(leftParameters[i].RefKind) != RefKindFacts.IsByRef(rightParameters[i].RefKind) ||
+                !SymbolEqualityComparer.Default.Equals(leftParameters[i].Type, rightParameters[i].Type))
                 return false;
         }
 

@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Synthesized method signature identity (2026-12-12)
+
+When methods have no declaring syntax, member insertion compares the passing mode as well as the parameter type. It keeps a value signature distinct from a by-reference signature and still deduplicates by-reference variants. This shared source-symbol fix leaves native image encoding unchanged. The neoCLR reader maps Value, Ref and Out separately. This check does not imply support for additional native parameter modes.
+
+Four new cases failed before the fix on both implementations. All 10 isolated Raven source-type tests passed afterward, with IL verification. The .NET 11 bootstrap passed all 4,863 C# parity cases and 94 focused tests. No native neoCLR execution was performed.
+
 ## Record equality and inequality operators (2026-12-12)
 
 Both implementations share static and instance member matching. Record classes test reference identity and null before calling typed Equals, resolving ReferenceEquals once. Structs invoke typed Equals by address without either guard. Native neoCLR compares components directly and does not use this equality overload lookup.

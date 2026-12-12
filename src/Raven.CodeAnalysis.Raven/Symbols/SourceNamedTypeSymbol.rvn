@@ -368,7 +368,8 @@ internal open partial class SourceNamedTypeSymbol : SourceSymbol, NamedTypeSymbo
             return false
         }
         for i in 0..leftParameters.Length {
-            if !SymbolEqualityComparer.Default.Equals(leftParameters[i].Type, rightParameters[i].Type) {
+            if RefKindFacts.IsByRef(leftParameters[i].RefKind) != RefKindFacts.IsByRef(rightParameters[i].RefKind) ||
+                !SymbolEqualityComparer.Default.Equals(leftParameters[i].Type, rightParameters[i].Type) {
                 return false
             }
         }

@@ -42,6 +42,33 @@ public sealed class SourceNamedTypePortContractTests
         Assert.Throws<ArgumentException>(() => type.Construct());
     }
 
+    [Theory]
+    [InlineData(RefKind.Ref)]
+    [InlineData(RefKind.Out)]
+    [InlineData(RefKind.In)]
+    [InlineData(RefKind.RefReadOnlyParameter)]
+    public void SynthesizedOverloadsDistinguishValueFromByReference(RefKind kind)
+    {
+        var type = Create();
+        var value = Overload(RefKind.None);
+        var byReference = Overload(kind);
+        type.AddMember(value);
+        type.AddMember(byReference);
+        type.AddMember(Overload(RefKind.None));
+        type.AddMember(Overload(RefKind.Ref));
+        Assert.Equal(new Symbol[] { value, byReference }, type.GetMembers("F"));
+
+        MethodSymbol Overload(RefKind refKind)
+        {
+            var parameter = Make<ParameterSymbol>(SymbolKind.Parameter, "x");
+            Set(parameter, "get_Type", type);
+            Set(parameter, "get_RefKind", refKind);
+            var method = Method<MethodSymbol>(type, "F");
+            Set(method, "get_Parameters", ImmutableArray.Create(parameter));
+            return method;
+        }
+    }
+
     [Fact]
     public void MembersPreserveIdentityOrderAndRemoval()
     {

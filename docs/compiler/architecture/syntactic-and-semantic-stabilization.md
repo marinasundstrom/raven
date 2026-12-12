@@ -1,5 +1,9 @@
 # Syntactic and semantic stabilization
 
+## Synthesized value and by-reference overloads (2026-12-12)
+
+While testing record overload resolution, the source symbol table dropped the second synthesized overload before lookup. Compare RefKindFacts.IsByRef for each corresponding parameter alongside type equality. SourceNamedTypePortContractTests covers ref, out, in and readonly-reference parameters, duplicate suppression and insertion order. Source declarations with syntax keep their existing identity rules.
+
 ## Record operator overloads (2026-12-12)
 
 Generated inequality previously required exactly one static two-argument op_Equality. Match both operand types and passing modes before negating the result. SynthesizedBodyRecordOperatorsTests covers the unrelated overload, identity and null guards, and value-type receiver addressing.
