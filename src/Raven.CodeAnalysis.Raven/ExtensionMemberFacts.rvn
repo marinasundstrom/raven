@@ -8,4 +8,20 @@ internal static class ExtensionMemberFacts {
         return type.GetExtensionReceiverType() is not null ||
             type is IExtensionTypeInfo { HasMemberLevelExtensions: true }
     }
+
+    internal static func GetExtensionMemberKind(property: PropertySymbol) -> ExtensionMemberKind {
+        if property is SourcePropertySymbol { IsDeclaredInExtension: true } {
+            return ExtensionMemberKind.Instance
+        }
+        if let accessor: MethodSymbol = property.GetMethod ?? property.SetMethod {
+            if SymbolExtensions.GetExtensionMemberKind(accessor) == ExtensionMemberKind.Instance {
+                return ExtensionMemberKind.Instance
+            }
+        }
+        return if property.GetExtensionReceiverType() is not null {
+            ExtensionMemberKind.Static
+        } else {
+            ExtensionMemberKind.None
+        }
+    }
 }

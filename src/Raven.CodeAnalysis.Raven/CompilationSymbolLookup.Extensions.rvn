@@ -1,0 +1,144 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Metadata.*
+import Raven.CodeAnalysis.Symbols.*
+
+[Flags]
+public enum ExtensionMemberKinds {
+    None = 0,
+    InstanceMethods = 1 << 0,
+    InstanceProperties = 1 << 1,
+    StaticMethods = 1 << 2,
+    StaticProperties = 1 << 3,
+    All = InstanceMethods | InstanceProperties | StaticMethods | StaticProperties
+}
+
+internal partial class CompilationSymbolLookup {
+    private readonly record struct SourceExtensionContainerLookupKey(
+        Namespace: SourceNamespaceSymbol, MemberName: string?, Kinds: ExtensionMemberKinds)
+
+    private readonly field _sourceExtensionContainerCache: ConcurrentDictionary<SourceExtensionContainerLookupKey, ImmutableArray<NamedTypeSymbol>> =
+        ConcurrentDictionary<SourceExtensionContainerLookupKey, ImmutableArray<NamedTypeSymbol>>()
+
+    func GetExtensionContainers(namespaceSymbol: NamespaceSymbol?, memberName: string?, kinds: ExtensionMemberKinds) -> ImmutableArray<NamedTypeSymbol> {
+        let scope: NamespaceSymbol = namespaceSymbol else {
+            return ImmutableArray<NamedTypeSymbol>.Empty
+        }
+        if kinds == ExtensionMemberKinds.None {
+            return ImmutableArray<NamedTypeSymbol>.Empty
+        }
+        let current = scope match {
+            AliasNamespaceSymbol { UnderlyingSymbol: NamespaceSymbol target } => target
+            _ => scope
+        }
+
+        let builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
+        let seen = HashSet<string>(StringComparer.Ordinal)
+
+        // Query source parts separately. A metadata index need not enumerate its namespace.
+        if !_compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed || _compilation.SourceDeclarationsDeclared {
+            if let source: SourceNamespaceSymbol = current {
+                AddContainers(GetSourceExtensionContainers(source, memberName, kinds), builder, seen)
+            } else if let merged: MergedNamespaceSymbol = current {
+                for part in merged.GetMergedNamespaces() {
+                    if let sourcePart: SourceNamespaceSymbol = part {
+                        AddContainers(GetSourceExtensionContainers(sourcePart, memberName, kinds), builder, seen)
+                    }
+                }
+            }
+        }
+
+        if let name: string = memberName {
+            if name.Length > 0 && kinds.HasFlag(ExtensionMemberKinds.InstanceMethods) {
+                for candidate in GetMetadataNamespacesFor(current) {
+                    if let lookup: INamespaceExtensionLookup = candidate {
+                        AddContainers(lookup.GetExtensionMethodContainers(name), builder, seen)
+                    }
+                }
+            }
+        }
+
+        return builder.ToImmutable()
+    }
+
+    private static func AddContainers(containers: ImmutableArray<NamedTypeSymbol>,
+        builder: ImmutableArray<NamedTypeSymbol>.Builder, seen: HashSet<string>) {
+        for container in containers {
+            if seen.Add(container.GetShallowLookupIdentityKey()) {
+                builder.Add(container)
+            }
+        }
+    }
+
+    private func GetSourceExtensionContainers(
+        source: SourceNamespaceSymbol, memberName: string?, kinds: ExtensionMemberKinds) -> ImmutableArray<NamedTypeSymbol> {
+        let cacheable = _compilation.SourceDeclarationsDeclared
+        let key = SourceExtensionContainerLookupKey(source, memberName, kinds)
+        if cacheable && _sourceExtensionContainerCache.TryGetValue(key, out let cached) {
+            return cached
+        }
+
+        let builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>()
+        // An import includes nested types, but does not open child namespaces.
+        for member in source.GetMembers() {
+            if let type: SourceNamedTypeSymbol = member {
+                CollectSourceExtensionContainers(type, memberName, kinds, builder)
+            }
+        }
+
+        let result = builder.ToImmutable()
+        if cacheable {
+            _sourceExtensionContainerCache.TryAdd(key, result)
+        }
+        return result
+    }
+
+    private static func CollectSourceExtensionContainers(
+        type: SourceNamedTypeSymbol, memberName: string?, kinds: ExtensionMemberKinds,
+        builder: ImmutableArray<NamedTypeSymbol>.Builder) {
+        // Filter members by name, never the types that may contain them.
+        let members = type.GetDeclaredMembersWithoutEnsuring()
+        for member in members {
+            if !string.IsNullOrEmpty(memberName) && member.Name != memberName {
+                continue
+            }
+            if MatchesExtensionKind(member, kinds) {
+                builder.Add(type)
+                break
+            }
+        }
+        for member in members {
+            if let nested: SourceNamedTypeSymbol = member {
+                CollectSourceExtensionContainers(nested, memberName, kinds, builder)
+            }
+        }
+    }
+
+    private static func MatchesExtensionKind(member: Symbol, kinds: ExtensionMemberKinds) -> bool {
+        if member is MethodSymbol method &&
+            (kinds & (ExtensionMemberKinds.InstanceMethods | ExtensionMemberKinds.StaticMethods)) != ExtensionMemberKinds.None {
+            return SymbolExtensions.GetExtensionMemberKind(method) match {
+                ExtensionMemberKind.Instance => kinds.HasFlag(ExtensionMemberKinds.InstanceMethods)
+                ExtensionMemberKind.Static => kinds.HasFlag(ExtensionMemberKinds.StaticMethods)
+                _ => false
+            }
+        }
+
+        if member is PropertySymbol property &&
+            (kinds & (ExtensionMemberKinds.InstanceProperties | ExtensionMemberKinds.StaticProperties)) != ExtensionMemberKinds.None {
+            if property.IsExtensionProperty && kinds.HasFlag(ExtensionMemberKinds.InstanceProperties) {
+                return true
+            }
+            return ExtensionMemberFacts.GetExtensionMemberKind(property) match {
+                ExtensionMemberKind.Instance => kinds.HasFlag(ExtensionMemberKinds.InstanceProperties)
+                ExtensionMemberKind.Static => kinds.HasFlag(ExtensionMemberKinds.StaticProperties)
+                _ => false
+            }
+        }
+        return false
+    }
+}

@@ -165,6 +165,141 @@ public sealed class CompilationLookupContractTests
         Assert.Same(first, Assert.Single(lookup.GetExtensionConversionContainers()));
     }
 
+    [Theory]
+    [InlineData("Mark")]
+    [InlineData(null)]
+    [InlineData("")]
+    public void ExtensionSearchDescendsIntoTypesButNotChildNamespaces(string? name)
+    {
+        var services = new Services { SourceDeclarationsDeclared = true };
+        var lookup = new CompilationSymbolLookup(services);
+        var scope = services.SourceGlobalNamespace;
+        var outer = Container(scope, "Outer");
+        var inner = Container(scope, "Inner", outer);
+        var hidden = Container(Child(scope, "Child"), "Hidden");
+        AddMethod(outer, "Mark");
+        AddMethod(inner, "Mark");
+        AddMethod(hidden, "Mark");
+
+        Assert.Equal(new[] { outer, inner }, lookup.GetExtensionContainers(scope, name, ExtensionMemberKinds.InstanceMethods));
+        Assert.Empty(lookup.GetExtensionContainers(scope, "Other", ExtensionMemberKinds.InstanceMethods));
+        Assert.Empty(lookup.GetExtensionContainers(scope, "Mark", ExtensionMemberKinds.StaticMethods));
+    }
+
+    [Fact]
+    public void ExtensionPropertiesAreClassifiedPerMember()
+    {
+        var services = new Services { SourceDeclarationsDeclared = true };
+        var lookup = new CompilationSymbolLookup(services);
+        var scope = services.SourceGlobalNamespace;
+        var type = Container(scope, "Properties");
+        var receiver = Type("Receiver");
+        var property = new SourcePropertySymbol("Length", receiver, type, type, scope, [], []);
+        property.MarkDeclaredInExtension(receiver);
+        _ = new SourcePropertySymbol("Ordinary", receiver, type, type, scope, [], []);
+
+        Assert.Same(type, Assert.Single(lookup.GetExtensionContainers(scope, "Length", ExtensionMemberKinds.InstanceProperties)));
+        Assert.Same(type, Assert.Single(lookup.GetExtensionContainers(scope, "Length", ExtensionMemberKinds.All)));
+        Assert.Empty(lookup.GetExtensionContainers(scope, "Length", ExtensionMemberKinds.StaticProperties));
+        Assert.Empty(lookup.GetExtensionContainers(scope, "Ordinary", ExtensionMemberKinds.All));
+    }
+
+    [Fact]
+    public void StaticExtensionMembersDoNotEnterInstanceSearches()
+    {
+        var services = new Services();
+        var lookup = new CompilationSymbolLookup(services);
+        var scope = services.SourceGlobalNamespace;
+        var container = Container(scope, "StaticMembers");
+        var provider = Make<ReceiverProvider>(SymbolKind.Type, "Provider", TypeKind.Class);
+        Set(provider, "GetExtensionReceiverType", Type("Receiver"));
+        var method = Make<MethodSymbol>(SymbolKind.Method, "Create");
+        Set(method, "get_IsExtensionMethod", false);
+        Set(method, "get_MethodKind", MethodKind.Ordinary);
+        Set(method, "get_Parameters", ImmutableArray<ParameterSymbol>.Empty);
+        Set(method, "get_ContainingType", provider);
+        container.AddMember(method);
+        var property = Make<PropertySymbol>(SymbolKind.Property, "Default");
+        Set(property, "get_IsExtensionProperty", false);
+        Set(property, "get_GetMethod", method);
+        Set(property, "get_SetMethod", null);
+        container.AddMember(property);
+
+        Assert.Same(container, Assert.Single(lookup.GetExtensionContainers(scope, "Create", ExtensionMemberKinds.StaticMethods)));
+        Assert.Same(container, Assert.Single(lookup.GetExtensionContainers(scope, "Default", ExtensionMemberKinds.StaticProperties)));
+        Assert.Empty(lookup.GetExtensionContainers(scope, "Create", ExtensionMemberKinds.InstanceMethods));
+        Assert.Empty(lookup.GetExtensionContainers(scope, "Default", ExtensionMemberKinds.InstanceProperties));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MetadataOnlyLookupDoesNotMaskSourcePartOrRequireEnumeration(bool alias)
+    {
+        var services = new Services { SourceDeclarationsDeclared = true };
+        var lookup = new CompilationSymbolLookup(services);
+        var source = services.SourceGlobalNamespace;
+        var container = Container(source, "Extensions");
+        AddMethod(container, "Mark");
+        var provider = Make<IndexedNamespace>(SymbolKind.Namespace, "");
+        Set(provider, "get_IsGlobalNamespace", true);
+        Set(provider, "get_UnderlyingSymbol", provider);
+        Set(provider, "GetMembers", ImmutableArray<Symbol>.Empty);
+        Set(provider, "GetExtensionMethodContainers", ImmutableArray<NamedTypeSymbol>.Empty);
+        Assert.Empty(lookup.GetExtensionContainers(provider, "Mark", ExtensionMemberKinds.InstanceMethods));
+
+        NamespaceSymbol scope = new MergedNamespaceSymbol([provider, source], null);
+        if (alias)
+            scope = new AliasNamespaceSymbol("Alias", scope);
+        Assert.Same(container, Assert.Single(lookup.GetExtensionContainers(scope, "Mark", ExtensionMemberKinds.InstanceMethods)));
+        Assert.Same(container, Assert.Single(lookup.GetExtensionContainers(source, "Mark", ExtensionMemberKinds.InstanceMethods)));
+    }
+
+    [Fact]
+    public void IndexedMetadataKeepsProviderOrderAndFiltersDuplicateContainers()
+    {
+        var lookup = new CompilationSymbolLookup(new Services());
+        var provider = Make<IndexedNamespace>(SymbolKind.Namespace, "Library");
+        var first = Type("First");
+        var second = Type("Second");
+        Set(provider, "GetExtensionMethodContainers", ImmutableArray.Create(first, first, second));
+        Assert.Equal(new[] { first, second }, lookup.GetExtensionContainers(provider, "Call", ExtensionMemberKinds.InstanceMethods));
+        Assert.Empty(lookup.GetExtensionContainers(provider, "Call", ExtensionMemberKinds.StaticMethods));
+        Assert.Empty(lookup.GetExtensionContainers(provider, null, ExtensionMemberKinds.All));
+        Assert.Empty(lookup.GetExtensionContainers(null, "Call", ExtensionMemberKinds.All));
+        Assert.Empty(lookup.GetExtensionContainers(provider, "Call", ExtensionMemberKinds.None));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void IncompleteSourceResultsAreNeverCached(bool suppressed)
+    {
+        var services = new Services { IsSourceNamespaceLookupDeclarationCompletionSuppressed = suppressed };
+        var lookup = new CompilationSymbolLookup(services);
+        var source = services.SourceGlobalNamespace;
+        var scope = new MergedNamespaceSymbol([source], null);
+        var container = Container(source, "Extensions");
+        Assert.Empty(lookup.GetExtensionContainers(scope, "Mark", ExtensionMemberKinds.InstanceMethods));
+        AddMethod(container, "Mark");
+        Assert.Equal(suppressed, lookup.GetExtensionContainers(scope, "Mark", ExtensionMemberKinds.InstanceMethods).IsEmpty);
+        services.SourceDeclarationsDeclared = true;
+        Assert.Same(container, Assert.Single(lookup.GetExtensionContainers(scope, "Mark", ExtensionMemberKinds.InstanceMethods)));
+    }
+
+    internal interface IndexedNamespace : NamespaceSymbol, INamespaceExtensionLookup { }
+    internal interface ReceiverProvider : NamedTypeSymbol, IExtensionReceiverResolver { }
+
+    private static SourceNamedTypeSymbol Container(SourceNamespaceSymbol scope, string name, SourceNamedTypeSymbol? parent = null)
+        => new(name, null, TypeKind.Class, (Symbol?)parent ?? scope, parent, scope, [], [], isStatic: true);
+
+    private static void AddMethod(SourceNamedTypeSymbol type, string name)
+    {
+        var method = Make<MethodSymbol>(SymbolKind.Method, name);
+        Set(method, "get_IsExtensionMethod", true);
+        type.AddMember(method);
+    }
+
     private static SourceNamespaceSymbol Child(SourceNamespaceSymbol parent, string name)
         => new(name, parent, parent, [], []);
 

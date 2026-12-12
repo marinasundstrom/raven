@@ -1,5 +1,20 @@
 # Syntactic and semantic stabilization
 
+## Extension lookup across source and metadata (2026-12-12)
+
+A named search previously filtered nested types by the member name, hiding
+extensions in differently named containers. A metadata-only search could also
+cache an empty result under the same key as a later source or merged scope.
+Lookup now visits nested types independently, caches by source namespace,
+honors declaration suppression in merged scopes and queries the metadata
+index directly. Instance property discovery accepts both explicitly marked
+properties and the classification derived from the source declaration or
+accessors.
+
+Six shared cases failed against the previous C# compiler, including an
+indexed provider that cannot enumerate its members. The updated C# and Raven
+implementations passed all 22 compilation lookup cases.
+
 ## Source precedence after provisional metadata hits (2026-12-12)
 
 Simple type and namespace lookup previously cached successful metadata hits

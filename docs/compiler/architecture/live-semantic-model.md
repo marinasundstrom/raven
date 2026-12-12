@@ -422,6 +422,14 @@ declaration work must not publish the result of its incomplete traversal.
 The simple name cache distinguishes arity. Metadata-only lookup continues
 to bypass source types through the selected metadata provider.
 
+Extension container lookup caches each declared source namespace separately
+by member name and requested kinds. For a merged namespace, suppression
+applies to each source part. Indexed metadata providers receive exact method
+names directly, without enumerating their namespace members. Source traversal
+takes one snapshot per visited type, without forcing declarations. It filters
+the members by name while visiting nested types independently, and skips
+child namespaces. Receiver applicability remains a binder decision.
+
 Alias targets follow this rule during early declaration binding too. While
 declaration completion is suppressed, qualified non-generic type aliases consult
 the source declaration index before retaining a metadata candidate. Only the

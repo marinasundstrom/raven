@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Extension container lookup (2026-12-12)
+
+Both compilation lookup implementations classify instance and static methods and properties, visit nested types without opening child namespaces and query imported method indexes without enumerating metadata namespaces. They reuse one declared-member snapshot per type during a search. Profile allocation costs of those snapshots on large source namespaces before introducing additional caches. The binder still owns receiver applicability and the public lookup result.
+
+On .NET 11, 4,990 C# parity tests, 22 isolated Raven tests, 64 focused symbol and completion tests and all 146 extension suite tests passed. ILVerify accepted the Raven assembly. Six of the 22 shared lookup cases failed against the pre-change C# assembly. The integration build at `94c018234` predates this slice. Native neoCLR execution remains untested.
+
 ## Compilation symbol lookup (2026-12-12)
 
 Both implementations now handle global member discovery, namespace merging, source-first and metadata-only lookup, simple type names and imported conversion containers through CompilationLookupServices. The C# host supplies setup, indexed declarations, canonical type selection and the module's typed assembly array. Shared code avoids repeated global declaration requests, skips deduplication for single namespace candidates and avoids a LINQ pipeline for simple type lookup. Member-specific extension container lookup remains in a separate C# partial for the next slice.

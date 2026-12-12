@@ -153,7 +153,9 @@ If the supplied explicit type arguments do not match the method's trailing type 
 
 Extension methods participate in lookup through the same `import` mechanism used
 for types. Importing a namespace brings every extension method declared on the
-static types within that namespace into scope. Importing a specific static type
+static types within that namespace into scope. A child namespace requires its
+own import. A named lookup matches the extension member's name independently
+of its containing type's name. Importing a specific static type
 exposes only the extensions declared on that type. Metadata extensions contained
 in referenced assemblies, such as `System.Linq.Enumerable`, and Raven-authored
 extensions are surfaced uniformly by binding, so source and metadata callers see

@@ -11,148 +11,134 @@ internal sealed partial class CompilationSymbolLookup
     private readonly ConcurrentDictionary<SourceExtensionContainerLookupKey, ImmutableArray<NamedTypeSymbol>> _sourceExtensionContainerCache = new();
 
     public ImmutableArray<NamedTypeSymbol> GetExtensionContainers(
-        NamespaceSymbol namespaceSymbol,
+        NamespaceSymbol? namespaceSymbol,
         string? memberName,
         ExtensionMemberKinds kinds)
     {
         if (namespaceSymbol is null || kinds == ExtensionMemberKinds.None)
             return ImmutableArray<NamedTypeSymbol>.Empty;
 
+        if (namespaceSymbol is AliasNamespaceSymbol { UnderlyingSymbol: NamespaceSymbol target })
+            namespaceSymbol = target;
+
         var builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
-        if (!_compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed ||
-            _compilation.SourceDeclarationsDeclared ||
-            namespaceSymbol is not SourceNamespaceSymbol)
+        // Query source parts separately. A metadata index need not enumerate its namespace.
+        if (!_compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed || _compilation.SourceDeclarationsDeclared)
         {
-            foreach (var container in GetSourceExtensionContainers(namespaceSymbol, memberName, kinds))
+            if (namespaceSymbol is SourceNamespaceSymbol source)
+                AddContainers(GetSourceExtensionContainers(source, memberName, kinds), builder, seen);
+            else if (namespaceSymbol is MergedNamespaceSymbol merged)
             {
-                if (seen.Add(container.GetShallowLookupIdentityKey()))
-                    builder.Add(container);
-            }
-        }
-
-        if (!string.IsNullOrEmpty(memberName) &&
-            kinds.HasFlag(ExtensionMemberKinds.InstanceMethods))
-        {
-            foreach (var metadataNamespace in GetMetadataNamespacesFor(namespaceSymbol).OfType<INamespaceExtensionLookup>())
-            {
-                foreach (var container in metadataNamespace.GetExtensionMethodContainers(memberName!))
+                foreach (var part in merged.GetMergedNamespaces())
                 {
-                    if (seen.Add(container.GetShallowLookupIdentityKey()))
-                        builder.Add(container);
+                    if (part is SourceNamespaceSymbol sourcePart)
+                        AddContainers(GetSourceExtensionContainers(sourcePart, memberName, kinds), builder, seen);
                 }
             }
         }
 
+        if (!string.IsNullOrEmpty(memberName) && kinds.HasFlag(ExtensionMemberKinds.InstanceMethods))
+        {
+            foreach (var candidate in GetMetadataNamespacesFor(namespaceSymbol))
+            {
+                if (candidate is INamespaceExtensionLookup lookup)
+                    AddContainers(lookup.GetExtensionMethodContainers(memberName), builder, seen);
+            }
+        }
+
         return builder.ToImmutable();
+    }
+
+    private static void AddContainers(ImmutableArray<NamedTypeSymbol> containers,
+        ImmutableArray<NamedTypeSymbol>.Builder builder, HashSet<string> seen)
+    {
+        foreach (var container in containers)
+        {
+            if (seen.Add(container.GetShallowLookupIdentityKey()))
+                builder.Add(container);
+        }
     }
 
     private ImmutableArray<NamedTypeSymbol> GetSourceExtensionContainers(
-        NamespaceSymbol namespaceSymbol,
-        string? memberName,
-        ExtensionMemberKinds kinds)
+        SourceNamespaceSymbol source, string? memberName, ExtensionMemberKinds kinds)
     {
-        if (!_compilation.SourceDeclarationsDeclared)
-            return GetSourceExtensionContainersUncached(namespaceSymbol, memberName, kinds);
+        var cacheable = _compilation.SourceDeclarationsDeclared;
+        var key = new SourceExtensionContainerLookupKey(source, memberName, kinds);
+        if (cacheable && _sourceExtensionContainerCache.TryGetValue(key, out var cached))
+            return cached;
 
-        var key = new SourceExtensionContainerLookupKey(namespaceSymbol.GetShallowLookupIdentityKey(), memberName, kinds);
-        return _sourceExtensionContainerCache.GetOrAdd(
-            key,
-            _ => GetSourceExtensionContainersUncached(namespaceSymbol, memberName, kinds));
-    }
-
-    private static ImmutableArray<NamedTypeSymbol> GetSourceExtensionContainersUncached(
-        NamespaceSymbol namespaceSymbol,
-        string? memberName,
-        ExtensionMemberKinds kinds)
-    {
         var builder = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
-        CollectSourceExtensionContainers(namespaceSymbol, memberName, kinds, builder);
-        return builder.ToImmutable();
+        // An import includes nested types, but does not open child namespaces.
+        foreach (var member in source.GetMembers())
+        {
+            if (member is SourceNamedTypeSymbol type)
+                CollectSourceExtensionContainers(type, memberName, kinds, builder);
+        }
+
+        var result = builder.ToImmutable();
+        if (cacheable)
+            _sourceExtensionContainerCache.TryAdd(key, result);
+        return result;
     }
 
     private static void CollectSourceExtensionContainers(
-        NamespaceSymbol namespaceSymbol,
-        string? memberName,
-        ExtensionMemberKinds kinds,
+        SourceNamedTypeSymbol type, string? memberName, ExtensionMemberKinds kinds,
         ImmutableArray<NamedTypeSymbol>.Builder builder)
     {
-        foreach (var member in namespaceSymbol.GetMembers())
+        // Filter members by name, never the types that may contain them.
+        var members = type.GetDeclaredMembersWithoutEnsuring();
+        foreach (var member in members)
         {
-            switch (member)
+            if (!string.IsNullOrEmpty(memberName) && member.Name != memberName)
+                continue;
+            if (MatchesExtensionKind(member, kinds))
             {
-                case SourceNamedTypeSymbol sourceType
-                    when SourceExtensionContainerHasRequestedMember(sourceType, memberName, kinds):
-                    builder.Add(sourceType);
-                    CollectSourceExtensionContainers(sourceType, memberName, kinds, builder);
-                    break;
-
-                case SourceNamedTypeSymbol sourceType:
-                    CollectSourceExtensionContainers(sourceType, memberName, kinds, builder);
-                    break;
-
-                    // Extension scopes are namespace-specific. A namespace import makes
-                    // extension containers declared in that namespace available, but it
-                    // does not import extension containers from nested namespaces.
+                builder.Add(type);
+                break;
             }
         }
-    }
-
-    private static void CollectSourceExtensionContainers(
-        SourceNamedTypeSymbol sourceType,
-        string? memberName,
-        ExtensionMemberKinds kinds,
-        ImmutableArray<NamedTypeSymbol>.Builder builder)
-    {
-        var members = string.IsNullOrEmpty(memberName)
-            ? sourceType.GetDeclaredMembersWithoutEnsuring()
-            : sourceType.GetDeclaredMembersWithoutEnsuring(memberName!);
-
-        foreach (var nested in members.OfType<SourceNamedTypeSymbol>())
-        {
-            if (SourceExtensionContainerHasRequestedMember(nested, memberName, kinds))
-                builder.Add(nested);
-
-            CollectSourceExtensionContainers(nested, memberName, kinds, builder);
-        }
-    }
-
-    private static bool SourceExtensionContainerHasRequestedMember(
-        SourceNamedTypeSymbol sourceType,
-        string? memberName,
-        ExtensionMemberKinds kinds)
-    {
-        var members = string.IsNullOrEmpty(memberName)
-            ? sourceType.GetDeclaredMembersWithoutEnsuring()
-            : sourceType.GetDeclaredMembersWithoutEnsuring(memberName!);
 
         foreach (var member in members)
         {
-            if (member is MethodSymbol method)
+            if (member is SourceNamedTypeSymbol nested)
+                CollectSourceExtensionContainers(nested, memberName, kinds, builder);
+        }
+    }
+
+    private static bool MatchesExtensionKind(Symbol member, ExtensionMemberKinds kinds)
+    {
+        if (member is MethodSymbol method &&
+            (kinds & (ExtensionMemberKinds.InstanceMethods | ExtensionMemberKinds.StaticMethods)) != 0)
+        {
+            return method.ExtensionMemberKind switch
             {
-                if (kinds.HasFlag(ExtensionMemberKinds.InstanceMethods) && method.IsInstanceExtensionMember)
-                    return true;
+                ExtensionMemberKind.Instance => kinds.HasFlag(ExtensionMemberKinds.InstanceMethods),
+                ExtensionMemberKind.Static => kinds.HasFlag(ExtensionMemberKinds.StaticMethods),
+                _ => false
+            };
+        }
 
-                if (kinds.HasFlag(ExtensionMemberKinds.StaticMethods) && method.IsStaticExtensionMember)
-                    return true;
-            }
+        if (member is PropertySymbol property &&
+            (kinds & (ExtensionMemberKinds.InstanceProperties | ExtensionMemberKinds.StaticProperties)) != 0)
+        {
+            if (property.IsExtensionProperty && kinds.HasFlag(ExtensionMemberKinds.InstanceProperties))
+                return true;
 
-            if (member is PropertySymbol property)
+            return property.ExtensionMemberKind switch
             {
-                if (kinds.HasFlag(ExtensionMemberKinds.InstanceProperties) && property.IsExtensionProperty)
-                    return true;
-
-                if (kinds.HasFlag(ExtensionMemberKinds.StaticProperties) && property.IsStaticExtensionMember)
-                    return true;
-            }
+                ExtensionMemberKind.Instance => kinds.HasFlag(ExtensionMemberKinds.InstanceProperties),
+                ExtensionMemberKind.Static => kinds.HasFlag(ExtensionMemberKinds.StaticProperties),
+                _ => false
+            };
         }
 
         return false;
     }
 
     private readonly record struct SourceExtensionContainerLookupKey(
-        string NamespaceIdentity,
+        SourceNamespaceSymbol Namespace,
         string? MemberName,
         ExtensionMemberKinds Kinds);
 }
