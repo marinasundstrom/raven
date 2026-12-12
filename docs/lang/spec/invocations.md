@@ -37,10 +37,25 @@ class Probe {
 
 This follows the [C# identical-simple-name/type-name rule](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/language-specification/expressions#12872-identical-simple-names-and-type-names)
 for member invocations. Nullable reference annotations do not introduce a new
-underlying type; nullable value wrappers remain distinct. The rule concerns member
-access such as `Color.Pick(...)`, not unqualified constructor shorthand `Color(...)`.
-Method-group-to-function-value conversion is a separate binding path and is not
-covered by this invocation correction.
+underlying type; nullable value wrappers remain distinct. Method-group
+conversion to a function value is a separate binding path.
+
+For an unqualified call such as `Color(42)` inside a static method, an instance
+field or property named `Color` of type `Color` or annotated reference type
+`Color?` cannot supply a receiver. If the type is in scope, ordinary constructor
+lookup applies. A local or parameter named `Color` still takes precedence.
+
+```raven
+class Color(val Code: int) {}
+
+class Palette {
+    val Color: Color? { get; } = null
+
+    static func Create() -> Color => Color(42)
+
+    static func Apply(Color: (int) -> int) -> int => Color(42)
+}
+```
 
 ## Generic overload specificity
 

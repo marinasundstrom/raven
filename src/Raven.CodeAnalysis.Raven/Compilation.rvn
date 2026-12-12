@@ -108,7 +108,7 @@ public open partial class Compilation {
             resolved = AddPreviousReferences(resolved, previous, previousScriptCompilationReference)
         }
 
-        let info = Raven.CodeAnalysis.ScriptCompilationInfo(previousScriptCompilation, previousScriptCompilationReference)
+        let info = ScriptCompilationInfo(previousScriptCompilation, previousScriptCompilationReference)
         return Compilation(assemblyName, [syntaxTree], [], resolved, [], options, scriptCompilationInfo: info)
     }
 

@@ -1,5 +1,22 @@
 # Syntactic and semantic stabilization
 
+## Static factory lookup (2026-12-12)
+
+In the Raven port of Compilation.CreateScriptCompilation, the unqualified
+call `ScriptCompilationInfo(...)` bound to an instance property of type
+`ScriptCompilationInfo?` and reported RAV0402 and RAV1955. All five reduced
+regressions failed before the fix. The shared C# binder now considers the
+same-named type when a static method cannot use an implicit instance member
+as the callee. It reuses the member access type comparison and existing
+constructor binding. Locals, parameters and available receivers retain priority.
+
+The Raven factory now uses the unqualified call. The isolated compilation
+input assembly emits successfully, passes ILVerify and passes all six shared
+C# contracts. On .NET 11, 106 focused and adjacent tests and 4,737 bootstrap
+parity tests pass. The
+neoCLR case uses host references to check shared binding only. This change
+does not alter metadata persistence or the target default.
+
 ## Array index evaluation in discarded assignments (2026-12-12)
 
 A statement such as `values[index++] = item` discards the assignment result.

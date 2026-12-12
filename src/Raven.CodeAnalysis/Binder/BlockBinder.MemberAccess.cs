@@ -4106,7 +4106,13 @@ partial class BlockBinder
         }
 
         var name = identifier.Identifier.ValueText;
-        var valueType = LookupSymbol(name) switch
+        return TryGetSameNamedValueType(name, LookupSymbol(name), out namedType);
+    }
+
+    private bool TryGetSameNamedValueType(string name, Symbol? symbol, out NamedTypeSymbol namedType)
+    {
+        namedType = null!;
+        var valueType = symbol switch
         {
             LocalSymbol local => local.Type,
             ParameterSymbol parameter => parameter.Type,

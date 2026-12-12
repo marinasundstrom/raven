@@ -60,11 +60,9 @@ earlier Raven library. ILVerify passes. On .NET 11, 4,737 C# parity cases and
 41 focused script, configuration and routing tests pass. The neoCLR checks
 cover input policy and semantic provider routing only.
 
-Follow-up for invocation resolution. In the static factory, the unqualified
-ScriptCompilationInfo constructor call selected the same-named nullable
-instance property and produced RAV0402 and RAV1955. The port qualifies the
-type explicitly. Review static-context candidate filtering before removing
-that qualification, preserving callable value shadowing.
+The static factory now calls `ScriptCompilationInfo(...)` directly. The shared
+binder resolves the type despite the same-named nullable instance property.
+See [static factory lookup](syntactic-and-semantic-stabilization.md#static-factory-lookup-2026-12-12).
 
 ## EditorConfig diagnostic and generated-file options (2026-12-12)
 

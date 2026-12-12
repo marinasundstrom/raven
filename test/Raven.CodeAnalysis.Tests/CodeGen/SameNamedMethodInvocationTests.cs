@@ -17,6 +17,41 @@ public sealed class SameNamedMethodInvocationTests
 
     private static void NoErrors(Compilation compilation) => Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
 
+    [Theory]
+    [InlineData("val Payload: Payload? { get; } = null", false)]
+    [InlineData("val Payload: Payload? { get; } = null", true)]
+    [InlineData("field Payload: Payload? = null", false)]
+    [InlineData("field Payload: Payload? = null", true)]
+    public void StaticFactoryConstructsTypeDespiteInstanceMember(string member, bool diagnosticsFirst)
+    {
+        var (compilation, tree) = Create($$"""
+            class Payload(val Value: int) {}
+            class Factory {
+                {{member}}
+                static func Create() -> Payload => Payload(42)
+                static func Invoke(Payload: (int) -> int) -> int => Payload(42)
+            }
+            """);
+        if (diagnosticsFirst)
+            NoErrors(compilation);
+
+        var model = compilation.GetSemanticModel(tree);
+        var calls = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().ToArray();
+        var creation = Assert.IsAssignableFrom<Operations.ObjectCreationOperation>(model.GetOperation(calls[0]));
+        Assert.Equal("Payload", creation.Constructor?.ContainingType?.Name);
+        Assert.IsAssignableFrom<Operations.InvocationOperation>(model.GetOperation(calls[1]));
+        NoErrors(compilation);
+
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var factory = loaded.Assembly.GetType("Factory")!;
+        var value = factory.GetMethod("Create")!.Invoke(null, null)!;
+        Assert.Equal(42, value.GetType().GetProperty("Value")!.GetValue(value));
+        Assert.Equal(43, factory.GetMethod("Invoke")!.Invoke(null, [new Func<int, int>(x => x + 1)]));
+    }
+
     [Fact]
     public void StaticCallsUseTypeMeaningBeforeAndAfterDiagnostics()
     {
@@ -240,6 +275,24 @@ public sealed class SameNamedMethodInvocationTests
 [Trait("Target", "NeoCLR")]
 public sealed class NeoClrSameNamedMethodInvocationTests
 {
+    [Fact]
+    public void NeoClrStaticFactoryConstructsTypeDespiteInstanceProperty()
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Payload(val Value: int) {}
+            class Factory {
+                val Payload: Payload? { get; } = null
+                static func Create() -> Payload => Payload(42)
+            }
+            """);
+        var compilation = Compilation.Create("NeoClrFactory", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(TargetPlatform.NeoCLR));
+        var model = compilation.GetSemanticModel(tree);
+        Assert.DoesNotContain(model.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var call = tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        Assert.IsAssignableFrom<Operations.ObjectCreationOperation>(model.GetOperation(call));
+    }
+
     [Fact]
     public void NeoClrMixedOverloadsPreserveStaticAndInstanceMeaningsWithHostReferences()
     {

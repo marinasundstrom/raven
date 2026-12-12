@@ -9170,6 +9170,17 @@ partial class BlockBinder : Binder
         if (TryBindImplicitInstanceMember(name, syntax, allowEventAccess, out var memberExpr))
             return memberExpr;
 
+        // Without an implicit receiver, an instance member cannot supply the callee.
+        // Keep ordinary type accessibility and constructor overload resolution below.
+        if (symbol is (FieldSymbol or PropertySymbol) and { IsStatic: false } &&
+            _containingSymbol is MethodSymbol { IsStatic: true } &&
+            syntax.Parent is InvocationExpressionSyntax invocation &&
+            ReferenceEquals(invocation.Expression, syntax) &&
+            TryGetSameNamedValueType(name, symbol, out var constructorType))
+        {
+            symbol = constructorType;
+        }
+
         if (symbol is null)
         {
             var isInvocationCallee =
