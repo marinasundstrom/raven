@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-12: Fix duplicate state-machine emission entries after method rebinding and retain iterator machines for distinct captured receiver types in the C# and Raven implementations.
+
 - 2026-12-12: Port synthesized delegate reuse to Raven and collect method-reference parameter types and reference modes in one pass.
 
 - 2026-12-12: Port array, pointer, generic, intersection, union, tuple and function construction to Raven. Fix first-use unit initialization and parameterless Action metadata fallback.

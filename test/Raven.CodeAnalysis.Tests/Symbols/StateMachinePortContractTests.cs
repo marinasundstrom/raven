@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
 
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
@@ -9,6 +10,63 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 [Trait("Target", "Shared")]
 public sealed class StateMachinePortContractTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RebindingSharesOnlyTheSameDeclarationAndEmitsOnce(bool asyncMethod)
+    {
+        var compilation = Compilation.Create("Machines");
+        var services = Services(false);
+        var result = services.GetSpecialType(SpecialType.System_Int32);
+        var root = Make<Symbol>(SymbolKind.Namespace, "Root");
+        static SyntaxReference Declaration() => SyntaxTree.ParseText("func Run() {}").GetRoot().Members.Single().GetReference();
+        SourceMethodSymbol MethodFor(string name, SyntaxReference reference)
+            => new(name, result, [], root, null, null, [], [reference], isAsync: asyncMethod);
+
+        NamedTypeSymbol Create(MethodSymbol method) => asyncMethod
+            ? compilation.CreateAsyncStateMachine(services, method)
+            : compilation.CreateIteratorStateMachine(services, method, IteratorMethodKind.AsyncEnumerator, result);
+        IEnumerable<NamedTypeSymbol> Machines() => asyncMethod
+            ? compilation.GetSynthesizedAsyncStateMachineTypes()
+            : compilation.GetSynthesizedIteratorTypes();
+
+        Assert.Empty(Machines());
+        var declaration = Declaration();
+        var original = MethodFor("Run", declaration);
+        var rebound = MethodFor("Rebound", declaration);
+        var first = Create(original);
+        Assert.Same(first, Create(original));
+        Assert.Same(first, Create(rebound));
+        Assert.Same(first, Create(rebound));
+        Assert.Same(first, Assert.Single(Machines()));
+        var second = Create(MethodFor("Other", Declaration()));
+        Assert.NotSame(first, second);
+        Assert.NotEqual(first.Name, second.Name);
+        Assert.Collection(Machines(), item => Assert.Same(first, item), item => Assert.Same(second, item));
+    }
+
+    [Fact]
+    public void IteratorRetainsEachCapturedReceiverAcrossAlternatingRequests()
+    {
+        var compilation = Compilation.Create("Machines");
+        var services = Services(false);
+        var element = services.GetSpecialType(SpecialType.System_Int32);
+        var other = services.GetSpecialType(SpecialType.System_String);
+        var method = new SourceMethodSymbol("Run", element, [], Make<Symbol>(SymbolKind.Namespace, "Root"),
+            null, null, [], [], isStatic: false);
+        SynthesizedIteratorTypeSymbol Iterator(TypeSymbol receiver)
+            => compilation.CreateIteratorStateMachine(services, method, IteratorMethodKind.AsyncEnumerator, element, receiver);
+
+        var first = Iterator(element);
+        var second = Iterator(other);
+        Assert.Same(element, first.ThisField!.Type);
+        Assert.Same(other, second.ThisField!.Type);
+        Assert.Same(first, Iterator(element));
+        Assert.Same(second, Iterator(other));
+        Assert.Collection(compilation.GetSynthesizedIteratorTypes(),
+            item => Assert.Same(first, item), item => Assert.Same(second, item));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

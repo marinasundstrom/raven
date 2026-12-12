@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async and iterator state-machine reuse (2026-12-12)
+
+Both Compilation implementations now allocate each state-machine cache on
+first use. Method aliases point to an ordered set of creations held in a list.
+Fallback scans avoid capturing predicates and visit each created type once
+per pass. StateMachineServices continues to supply target policy.
+
+Two .NET regressions reproduced duplicate entries before the fix. On .NET 11,
+4,825 C# parity cases and 132 isolated Raven cases passed. IL verification
+passed for the isolated assembly. Another 72 focused compiler cases and 54
+code generation and neoCLR profile cases passed. The neoCLR emitter consumes
+the same async list. Native neoCLR execution was not tested.
+
 ## Method reference delegates and signature identity (2026-12-12)
 
 Compilation owns the nominal delegate cache in both implementations. The key

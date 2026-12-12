@@ -1,5 +1,17 @@
 # Syntactic and semantic stabilization
 
+## State-machine identity across rebinding (2026-12-12)
+
+Rebinding an async method or iterator under a different method key could
+register the same type twice for emission. Replacing an iterator lookup with
+a different captured receiver type could also drop the earlier type. Both
+compilers now enumerate creations in order, independently of method aliases.
+Lookup still prefers symbol equality, then matches syntax tree and span.
+Iterator reuse also checks the captured receiver when one is requested.
+
+The .NET emitter reads both lists. The neoCLR emitter reads the shared async
+list. Neither the persisted metadata layout nor target policy changes here.
+
 ## Type factory first use and delegate fallback (2026-12-12)
 
 Calling `CreateTupleTypeSymbol([])` on a fresh .NET compilation reached unit

@@ -1,0 +1,120 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+
+public open partial class Compilation {
+    // Rebinding can introduce several method keys for one emitted type.
+    private class StateMachineCache<T> {
+        internal readonly field ByMethod: Dictionary<MethodSymbol, T> = Dictionary<MethodSymbol, T>(SymbolEqualityComparer.Default)
+
+        internal readonly field Machines: List<T> = List<T>()
+
+        internal field NextOrdinal: int = 0
+    }
+
+    private static func SharesDeclaration(candidate: MethodSymbol, declaration: SyntaxReference) -> bool {
+        for reference in candidate.DeclaringSyntaxReferences {
+            if reference.SyntaxTree == declaration.SyntaxTree && reference.Span == declaration.Span {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private field _synthesizedAsyncStateMachines: StateMachineCache<SynthesizedAsyncStateMachineTypeSymbol>? = null
+
+    internal func GetSynthesizedAsyncStateMachineTypes() -> IEnumerable<SynthesizedAsyncStateMachineTypeSymbol> {
+        if let cache: StateMachineCache<SynthesizedAsyncStateMachineTypeSymbol> = _synthesizedAsyncStateMachines {
+            return cache.Machines
+        }
+
+        return Array.Empty<SynthesizedAsyncStateMachineTypeSymbol>()
+    }
+
+    internal func CreateAsyncStateMachine(services: StateMachineServices, method: MethodSymbol,
+        selfType: TypeSymbol? = null) -> SynthesizedAsyncStateMachineTypeSymbol {
+        let cache = _synthesizedAsyncStateMachines ?? StateMachineCache<SynthesizedAsyncStateMachineTypeSymbol>()
+        _synthesizedAsyncStateMachines = cache
+        if cache.ByMethod.TryGetValue(method, out var existing) {
+            return existing
+        }
+
+        for candidate in cache.Machines {
+            if SymbolEqualityComparer.Default.Equals(candidate.AsyncMethod, method) {
+                cache.ByMethod[method] = candidate
+                return candidate
+            }
+        }
+
+        let references = method.DeclaringSyntaxReferences
+        if !references.IsDefaultOrEmpty {
+            for candidate in cache.Machines {
+                if SharesDeclaration(candidate.AsyncMethod, references[0]) {
+                    cache.ByMethod[method] = candidate
+                    return candidate
+                }
+            }
+        }
+
+        let name = "<>c__AsyncStateMachine${cache.NextOrdinal}"
+        cache.NextOrdinal += 1
+        let machine = SynthesizedAsyncStateMachineTypeSymbol(services, method, name, selfType)
+        cache.ByMethod[method] = machine
+        cache.Machines.Add(machine)
+        return machine
+    }
+
+    private field _synthesizedIterators: StateMachineCache<SynthesizedIteratorTypeSymbol>? = null
+
+    internal func GetSynthesizedIteratorTypes() -> IEnumerable<SynthesizedIteratorTypeSymbol> {
+        if let cache: StateMachineCache<SynthesizedIteratorTypeSymbol> = _synthesizedIterators {
+            return cache.Machines
+        }
+
+        return Array.Empty<SynthesizedIteratorTypeSymbol>()
+    }
+
+    internal func CreateIteratorStateMachine(services: StateMachineServices, method: MethodSymbol,
+        iteratorKind: IteratorMethodKind, elementType: TypeSymbol, selfType: TypeSymbol? = null) -> SynthesizedIteratorTypeSymbol {
+        let cache = _synthesizedIterators ?? StateMachineCache<SynthesizedIteratorTypeSymbol>()
+        _synthesizedIterators = cache
+        if cache.ByMethod.TryGetValue(method, out var existing) && HasCompatibleIteratorSelfType(existing, selfType) {
+            return existing
+        }
+
+        for candidate in cache.Machines {
+            if SymbolEqualityComparer.Default.Equals(candidate.IteratorMethod, method) && HasCompatibleIteratorSelfType(candidate, selfType) {
+                cache.ByMethod[method] = candidate
+                return candidate
+            }
+        }
+
+        let references = method.DeclaringSyntaxReferences
+        if !references.IsDefaultOrEmpty {
+            for candidate in cache.Machines {
+                if SharesDeclaration(candidate.IteratorMethod, references[0]) && HasCompatibleIteratorSelfType(candidate, selfType) {
+                    cache.ByMethod[method] = candidate
+                    return candidate
+                }
+            }
+        }
+
+        let name = "<>c__Iterator${cache.NextOrdinal}"
+        cache.NextOrdinal += 1
+        let machine = SynthesizedIteratorTypeSymbol(services, method, name, iteratorKind, elementType, selfType)
+        cache.ByMethod[method] = machine
+        cache.Machines.Add(machine)
+        return machine
+    }
+
+    private static func HasCompatibleIteratorSelfType(iterator: SynthesizedIteratorTypeSymbol, selfType: TypeSymbol?) -> bool {
+        let receiver: SourceFieldSymbol = iterator.ThisField else {
+            return true
+        }
+
+        return selfType is null || SymbolEqualityComparer.Default.Equals(receiver.Type, selfType)
+    }
+}

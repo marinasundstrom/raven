@@ -1,4 +1,5 @@
 using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
 
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
@@ -7,6 +8,33 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 [Trait("Target", "DotNet")]
 public sealed class DotNetStateMachineServiceTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DotNetReboundMethodDoesNotDuplicateEmissionEntries(bool asyncMethod)
+    {
+        var compilation = CreateCompilation();
+        var result = compilation.GetSpecialType(SpecialType.System_Int32);
+        var reference = SyntaxTree.ParseText("func Run() {}").GetRoot().Members.Single().GetReference();
+        SourceMethodSymbol MethodFor(string name) => new(name, result, [], compilation.Assembly,
+            null, compilation.SourceGlobalNamespace, [], [reference], isAsync: asyncMethod);
+
+        var first = MethodFor("Run");
+        var rebound = MethodFor("Rebound");
+        if (asyncMethod)
+        {
+            var state = compilation.CreateAsyncStateMachine(first);
+            Assert.Same(state, compilation.CreateAsyncStateMachine(rebound));
+            Assert.Same(state, Assert.Single(compilation.GetSynthesizedAsyncStateMachineTypes()));
+        }
+        else
+        {
+            var state = compilation.CreateIteratorStateMachine(first, IteratorMethodKind.Enumerable, result);
+            Assert.Same(state, compilation.CreateIteratorStateMachine(rebound, IteratorMethodKind.Enumerable, result));
+            Assert.Same(state, Assert.Single(compilation.GetSynthesizedIteratorTypes()));
+        }
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
