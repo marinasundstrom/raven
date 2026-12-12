@@ -134,6 +134,16 @@ internal static class TypeInferenceMatcher {
             if paramArguments.Length != argArguments.Length {
                 return false
             }
+
+            // A nested type can carry all its type arguments on its owner,
+            // as in ImmutableArray<T>.Builder. Owner arguments are invariant.
+            if parameterNamed.ContainingType is NamedTypeSymbol parameterOwner &&
+                argumentNamed.ContainingType is NamedTypeSymbol argumentOwner &&
+                !TryInferFromTypes(compilation, parameterOwner, argumentOwner, substitutions,
+                    inferenceMethod, TypeInferenceBounds.BoundKind.Exact, allowIdentityInference) {
+                return false
+            }
+
             for i in 0..paramArguments.Length {
                 let variance = parameterDefinition.TypeParameters[i].Variance
                 let argumentBound = if boundKind == TypeInferenceBounds.BoundKind.Exact {

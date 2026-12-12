@@ -32,10 +32,10 @@ internal class SourceDeclarationIndex {
             IndexContainer(root, GetCompilationUnitNamespace(root))
         }
 
-        _namespaceDeclarations = Freeze<string, BaseNamespaceDeclarationSyntax>(declarations)
-        _namespaceFunctions = Freeze<LookupKey, FunctionStatementSyntax>(functions)
-        _namespaceTypes = Freeze<LookupKey, SyntaxNode>(types)
-        _namespaceExtensionDeclarationTrees = Freeze<string, SyntaxTree>(extensions)
+        _namespaceDeclarations = Freeze(declarations)
+        _namespaceFunctions = Freeze(functions)
+        _namespaceTypes = Freeze(types)
+        _namespaceExtensionDeclarationTrees = Freeze(extensions)
 
         func IndexContainer(container: SyntaxNode, ns: string) -> () {
             if let declaration: BaseNamespaceDeclarationSyntax = container {

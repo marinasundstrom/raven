@@ -99,6 +99,12 @@ reference-type array can prefer a base-element array parameter over an
 overload. Inheritance-distance comparisons include interfaces inherited through
 base classes as well as interfaces declared directly on the argument type.
 
+When a parameter and argument refer to the same nested type, method type
+inference also compares their containing types. For example, passing an
+`ImmutableArray<int>.Builder` to a parameter of type `ImmutableArray<T>.Builder`
+supplies an exact bound of `int` for `T`, even though `Builder` declares no
+type parameters of its own.
+
 Framework-specific conversion and inference rules use full type and namespace
 identity. At .NET API boundaries, unrelated types with short names such as
 `Delegate`, `Span`, or `IReadOnlyList` do not acquire the framework type's rules.

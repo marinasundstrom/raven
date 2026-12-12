@@ -10,6 +10,29 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 public sealed class TypeInferenceMatcherContractTests
 {
     [Fact]
+    public void NestedTypeInfersArgumentsFromConstructedOwner()
+    {
+        var owner = Type("Container");
+        var parameter = Parameter("T", 0);
+        Set(owner, "get_TypeParameters", ImmutableArray.Create(Parameter("U", 0)));
+        Set(owner, "get_Arity", 1);
+        var value = Type("Value");
+        var nested = Type("Builder");
+
+        NamedTypeSymbol Builder(TypeSymbol element)
+        {
+            var builder = Type("Builder");
+            Set(builder, "get_ConstructedFrom", nested);
+            Set(builder, "get_ContainingType", Constructed(owner, element));
+            return builder;
+        }
+
+        var bounds = new TypeInferenceBounds();
+        Assert.True(TypeInferenceMatcher.TryInferFromTypes(new Services(), Builder(parameter), Builder(value), bounds, null));
+        Assert.Same(value, bounds[parameter]);
+    }
+
+    [Fact]
     public void NonConstructedNamedParameterAndArrayDoNotCrashInference()
     {
         var parameter = Type("Plain");

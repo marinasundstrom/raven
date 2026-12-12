@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Generic inference through nested types (2026-12-12)
+
+The source index now calls Freeze without explicit type arguments.
+Both matchers collect exact bounds from the containing type as well as
+the nested type's own arguments. The change is shared by target binders
+and does not change metadata persistence.
+
+All 4,769 .NET 11 bootstrap parity cases and 52 focused tests passed.
+The isolated Raven matcher passed 16 contracts. Recompiling the index
+with inferred calls passed all 44 shared cases. Both isolated assemblies
+passed ILVerify. No native neoCLR execution was performed.
+
 ## Source declaration index (2026-12-12)
 
 Both sources index nested and file-scoped namespaces, types, delegates,

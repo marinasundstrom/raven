@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Generic inference from a nested type's owner (2026-12-12)
+
+The index port triggered RAV1501 on Freeze when the only evidence for a
+method type parameter came from the owner of a nested builder. Both
+matchers examined only the nested declaration's own arguments. They now
+infer exact bounds from matching constructed owners as well. A shared
+symbol contract and a .NET execution regression failed before this change.
+The latter now infers the integer element of an immutable array builder
+inside a dictionary and returns 42.
+
 ## Constructor closures and receiver initialization (2026-12-12)
 
 A local function in the source declaration index captured the constructor
