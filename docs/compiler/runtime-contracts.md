@@ -13,6 +13,13 @@ The argument vector follows the selected factory signature. For a bound
 extension call the collection occupies the first parameter slot. This
 does not extend source-level lookup to new factory patterns.
 
+Pattern and interface lookup bind omitted factory arguments once using
+ordinary optional-parameter conversions. ForIterationInfo retains them
+for both async iteration and delegation. A forwarded cancellation token
+only replaces matching parameters. The configured runtime iteration
+contract still requires parameterless acquisition. Neither target needs
+new metadata tables or a change to the reader or writer.
+
 ## Binary expressions across suspension (2026-12-13)
 
 Evaluate eager operands from left to right, exactly once. When the right

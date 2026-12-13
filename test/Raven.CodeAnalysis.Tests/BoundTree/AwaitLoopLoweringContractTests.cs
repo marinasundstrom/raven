@@ -121,6 +121,33 @@ public sealed class AwaitLoopLoweringContractTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ForwardedCancellationReplacesOnlyItsFactoryDefault(bool forward)
+    {
+        var host = new Host();
+        var type = Named("Core", "Cursor");
+        Set(type, "get_IsValueType", false);
+        var factory = Method("GetAsyncEnumerator", type, type);
+        Set(factory, "get_Parameters", ImmutableArray.Create(
+            Make<ParameterSymbol>(SymbolKind.Parameter, "option"),
+            Make<ParameterSymbol>(SymbolKind.Parameter, "token")));
+        var option = new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 41, type);
+        var fallback = new BoundDefaultValueExpression(host.UnitType);
+        var token = forward ? new BoundUnitExpression(host.UnitType) : null;
+        var iteration = ForIterationInfo.ForAsync(type, factory, Method("MoveNextAsync", type, host.BooleanType),
+            Method("Current", type, type), factoryArguments: [option, fallback]) with
+        { CancellationToken = token };
+        var loop = new BoundForStatement(null, iteration, new BoundUnitExpression(type), new BoundBreakStatement());
+        var result = Assert.IsType<BoundBlockStatement>(new AwaitLoopLowering(host).VisitStatement(loop));
+        var iterator = Assert.Single(Assert.IsType<BoundLocalDeclarationStatement>(result.Statements.First()).Declarators);
+        var arguments = Assert.IsType<BoundInvocationExpression>(iterator.Initializer).Arguments.ToArray();
+        Assert.Same(option, arguments[0]);
+        Assert.Same(forward ? token : fallback, arguments[1]);
+        Assert.Same(fallback, iteration.FactoryArguments[1]);
+    }
+
     [Fact]
     public void ParameterlessAcquisitionAndDiscardSkipCurrent()
     {

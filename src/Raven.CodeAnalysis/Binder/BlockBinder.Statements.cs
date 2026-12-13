@@ -1256,7 +1256,8 @@ partial class BlockBinder
                 getAsyncEnumerator,
                 moveNextAsyncMethod,
                 currentGetter,
-                disposeAsyncMethod);
+                disposeAsyncMethod,
+                BindAsyncFactoryArguments(getAsyncEnumerator));
             return true;
         }
 
@@ -1292,7 +1293,8 @@ partial class BlockBinder
                 getAsyncEnumeratorMethod,
                 moveNextAsyncMethod,
                 currentGetter,
-                disposeAsyncMethod);
+                disposeAsyncMethod,
+                BindAsyncFactoryArguments(getAsyncEnumeratorMethod));
             return true;
         }
 
@@ -1357,6 +1359,22 @@ partial class BlockBinder
             return false;
 
         return awaitable.GetResultMethod.ReturnType.SpecialType == SpecialType.System_Boolean;
+    }
+
+    private ImmutableArray<BoundExpression> BindAsyncFactoryArguments(MethodSymbol method)
+    {
+        var parameters = method.Parameters;
+        if (parameters.IsEmpty)
+            return default;
+
+        var arguments = ImmutableArray.CreateBuilder<BoundExpression>(parameters.Length);
+        foreach (var parameter in parameters)
+        {
+            arguments.Add(parameter.HasExplicitDefaultValue
+                ? CreateOptionalArgument(parameter)
+                : new BoundDefaultValueExpression(parameter.Type));
+        }
+        return arguments.MoveToImmutable();
     }
 
     private static bool CanInvokeAsyncEnumeratorFactoryWithoutArguments(MethodSymbol method)

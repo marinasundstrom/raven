@@ -42,7 +42,7 @@ internal sealed class AwaitLoopLowering(AwaitLoopLoweringServices services) : Bo
         var iteration = node.Iteration;
         var get = iteration.GetEnumeratorMethod!;
         var collection = VisitExpression(node.Collection)!;
-        var acquisition = Acquire(get, collection, iteration.CancellationToken);
+        var acquisition = Acquire(get, collection, iteration);
         var body = VisitStatement(node.Body)!;
         var iterator = services.Enumerator(get.ReturnType);
         var receiver = new BoundLocalAccess(iterator);
@@ -95,10 +95,16 @@ internal sealed class AwaitLoopLowering(AwaitLoopLoweringServices services) : Bo
         return loop;
     }
 
-    private BoundInvocationExpression Acquire(MethodSymbol get, BoundExpression collection, BoundExpression? token)
+    private BoundInvocationExpression Acquire(MethodSymbol get, BoundExpression collection, ForIterationInfo iteration)
     {
+        var token = iteration.CancellationToken;
+        var defaults = iteration.FactoryArguments;
         var parameters = get.Parameters;
         var extension = get.IsExtensionMethod;
+        var bound = !defaults.IsDefault && defaults.Length == parameters.Length;
+        if (bound && !extension && token is null)
+            return new BoundInvocationExpression(get, defaults, receiver: collection);
+
         var arguments = parameters.Length == 0 ? System.Array.Empty<BoundExpression>() : new BoundExpression[parameters.Length];
         if (extension)
             arguments[0] = collection;
@@ -107,7 +113,7 @@ internal sealed class AwaitLoopLowering(AwaitLoopLoweringServices services) : Bo
             var parameter = parameters[i];
             arguments[i] = token is not null && services.IsCancellationToken(parameter)
                 ? VisitExpression(token)!
-                : new BoundDefaultValueExpression(parameter.Type);
+                : bound ? defaults[i] : new BoundDefaultValueExpression(parameter.Type);
         }
         return extension
             ? new BoundInvocationExpression(get, arguments, extensionReceiver: collection)

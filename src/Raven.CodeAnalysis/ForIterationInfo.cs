@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
@@ -27,7 +29,8 @@ internal sealed record ForIterationInfo(
     BoundExpression? RangeEnd = null,
     BoundExpression? RangeStep = null,
     bool RangeUpperExclusive = false,
-    BoundExpression? CancellationToken = null)
+    BoundExpression? CancellationToken = null,
+    ImmutableArray<BoundExpression> FactoryArguments = default)
 {
     public static ForIterationInfo ForArray(ArrayTypeSymbol arrayType) =>
         new(ForIterationKind.Array, arrayType.ElementType, arrayType);
@@ -53,7 +56,8 @@ internal sealed record ForIterationInfo(
         MethodSymbol getAsyncEnumeratorMethod,
         MethodSymbol moveNextAsyncMethod,
         MethodSymbol currentGetter,
-        MethodSymbol? disposeAsyncMethod = null) =>
+        MethodSymbol? disposeAsyncMethod = null,
+        ImmutableArray<BoundExpression> factoryArguments = default) =>
         new(ForIterationKind.Async,
             elementType,
             null,
@@ -63,7 +67,8 @@ internal sealed record ForIterationInfo(
             null,
             moveNextAsyncMethod,
             currentGetter,
-            disposeAsyncMethod);
+            disposeAsyncMethod,
+            FactoryArguments: factoryArguments);
 
     public static ForIterationInfo ForNonGeneric(
         TypeSymbol elementType,

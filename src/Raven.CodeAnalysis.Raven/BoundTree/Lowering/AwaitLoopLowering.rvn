@@ -48,7 +48,7 @@ internal class AwaitLoopLowering(services: AwaitLoopLoweringServices) : BoundTre
         let iteration = node.Iteration
         let factory = iteration.GetEnumeratorMethod!
         let collection = VisitExpression(node.Collection)!
-        let acquisition = Acquire(factory, collection, iteration.CancellationToken)
+        let acquisition = Acquire(factory, collection, iteration)
         let body = VisitStatement(node.Body)!
         let iterator = services.Enumerator(factory.ReturnType)
         let receiver = BoundLocalAccess(iterator)
@@ -96,9 +96,16 @@ internal class AwaitLoopLowering(services: AwaitLoopLoweringServices) : BoundTre
         return result
     }
 
-    private func Acquire(factory: MethodSymbol, collection: BoundExpression, token: BoundExpression?) -> BoundInvocationExpression {
+    private func Acquire(factory: MethodSymbol, collection: BoundExpression, iteration: ForIterationInfo) -> BoundInvocationExpression {
+        let token = iteration.CancellationToken
+        let defaults = iteration.FactoryArguments
         let parameters = factory.Parameters
         let extension = factory.IsExtensionMethod
+        let bound = !defaults.IsDefault && defaults.Length == parameters.Length
+        if bound && !extension && token is null {
+            return BoundInvocationExpression(factory, defaults, receiver: collection)
+        }
+
         let arguments = if parameters.Length == 0 { Array.Empty<BoundExpression>() } else { BoundExpression[](parameters.Length) }
         if extension {
             arguments[0] = collection
@@ -108,6 +115,8 @@ internal class AwaitLoopLowering(services: AwaitLoopLoweringServices) : BoundTre
             let parameter = parameters[i]
             arguments[i] = if token is not null && services.IsCancellationToken(parameter) {
                 VisitExpression(token!)!
+            } else if bound {
+                defaults[i]
             } else {
                 BoundDefaultValueExpression(parameter.Type)
             }

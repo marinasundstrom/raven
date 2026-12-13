@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Declared async factory defaults (2026-12-13)
+
+The C# binder now binds omitted arguments on the selected pattern or
+interface method. Both iteration records and both loop lowerers retain
+the resulting expressions. The configured runtime contract still selects
+a parameterless factory.
+
+On .NET 11 all 150 focused cases and 5,372 C# parity cases passed,
+including execution and an emitted-library import regression in the
+focused set. The isolated Raven iteration record passed four factory
+tests. The Raven loop lowerer passed nine shared cases against the
+updated C# bound types. Both isolated assemblies passed IL verification.
+Full Raven integration and native neoCLR execution remain unverified.
+
 ## Async enumeration lowering (2026-12-13)
 
 The C# and Raven passes share the same service boundary for temporary

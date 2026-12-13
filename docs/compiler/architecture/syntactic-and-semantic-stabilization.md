@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Optional async enumerator factory arguments (2026-12-13)
+
+The binder accepted factories with optional parameters, but expansion
+supplied zero-initialized values even when the parameters declared other
+defaults. A factory with defaults 41 and true returned the wrong cursor.
+Bind omitted arguments through CreateOptionalArgument and carry the
+immutable argument vector on ForIterationInfo in both codebases. Reuse
+it directly for instance calls without forwarded cancellation. A forwarded
+token must leave all unrelated defaults unchanged. This corrects the
+implicit call without changing the persistence of parameter metadata.
+
 ## Async enumeration receivers (2026-12-13)
 
 AwaitLoopLowering builds the acquisition arguments in a single pass.

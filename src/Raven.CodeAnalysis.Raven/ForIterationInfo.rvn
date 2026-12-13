@@ -1,5 +1,7 @@
 namespace Raven.CodeAnalysis
 
+import System.Collections.Immutable.*
+
 internal enum ForIterationKind {
     Array,
     Generic,
@@ -24,15 +26,19 @@ internal record class ForIterationInfo(
     RangeEnd: BoundExpression? = null,
     RangeStep: BoundExpression? = null,
     RangeUpperExclusive: bool = false,
-    CancellationToken: BoundExpression? = null) {
+    CancellationToken: BoundExpression? = null,
+    FactoryArguments: ImmutableArray<BoundExpression> = default) {
     static func ForArray(arrayType: ArrayTypeSymbol) -> ForIterationInfo =>
         ForIterationInfo(ForIterationKind.Array, arrayType.ElementType, arrayType)
 
     static func ForGeneric(enumerableInterface: NamedTypeSymbol, enumeratorInterface: NamedTypeSymbol, getEnumeratorMethod: MethodSymbol, moveNextMethod: MethodSymbol, currentGetter: MethodSymbol) -> ForIterationInfo =>
         ForIterationInfo(ForIterationKind.Generic, enumerableInterface.TypeArguments[0], null, enumerableInterface, enumeratorInterface, getEnumeratorMethod, moveNextMethod, null, currentGetter)
 
-    static func ForAsync(elementType: TypeSymbol, getAsyncEnumeratorMethod: MethodSymbol, moveNextAsyncMethod: MethodSymbol, currentGetter: MethodSymbol, disposeAsyncMethod: MethodSymbol? = null) -> ForIterationInfo =>
-        ForIterationInfo(ForIterationKind.Async, elementType, null, null, null, getAsyncEnumeratorMethod, null, moveNextAsyncMethod, currentGetter, disposeAsyncMethod)
+    static func ForAsync(elementType: TypeSymbol, getAsyncEnumeratorMethod: MethodSymbol,
+        moveNextAsyncMethod: MethodSymbol, currentGetter: MethodSymbol, disposeAsyncMethod: MethodSymbol? = null,
+        factoryArguments: ImmutableArray<BoundExpression> = default) -> ForIterationInfo =>
+        ForIterationInfo(ForIterationKind.Async, elementType, null, null, null, getAsyncEnumeratorMethod,
+            null, moveNextAsyncMethod, currentGetter, disposeAsyncMethod, FactoryArguments: factoryArguments)
 
     static func ForNonGeneric(elementType: TypeSymbol, getEnumeratorMethod: MethodSymbol? = null, moveNextMethod: MethodSymbol? = null, currentGetter: MethodSymbol? = null) -> ForIterationInfo =>
         ForIterationInfo(ForIterationKind.NonGeneric, elementType, null, null, null, getEnumeratorMethod, moveNextMethod, null, currentGetter)

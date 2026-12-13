@@ -40,6 +40,11 @@ public sealed class BoundIterationTests
         var info = ForIterationInfo.ForAsync(type, get, move, current, dispose);
         Assert.Equal(ForIterationKind.Async, info.Kind);
         Assert.Same(type, info.ElementType);
+        Assert.True(info.FactoryArguments.IsDefault);
+        var argument = Literal(41, type);
+        var configured = ForIterationInfo.ForAsync(type, get, move, current, factoryArguments: [argument]);
+        Assert.Same(argument, Assert.Single(configured.FactoryArguments));
+        Assert.NotEqual(info, configured);
         Assert.Same(get, info.GetEnumeratorMethod);
         Assert.Same(move, info.MoveNextAsyncMethod);
         Assert.Same(current, info.CurrentGetter);

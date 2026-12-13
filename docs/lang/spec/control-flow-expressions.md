@@ -230,6 +230,11 @@ async func process(values: IAsyncEnumerable<int>) -> Task {
 }
 ```
 
+When the selected `GetAsyncEnumerator` has optional parameters, the
+implicit call uses their declared defaults just like an explicit call.
+For async `yield from`, a forwarded cancellation token replaces the
+corresponding argument and leaves the other defaults intact.
+
 ## Detailed flow rules
 
 Use `break` and `continue` to control loop execution, optionally targeting an
