@@ -1,5 +1,19 @@
 # Syntactic and semantic stabilization
 
+## Binary operands across await (2026-12-13)
+
+A method returning Read() + await gate produced invalid IL even with a
+completed task. IL verification found inconsistent evaluation stack depths
+on the resume path. Before capture analysis, materialize eager operands in
+source order if the right subtree awaits. Count awaits during the existing
+walk and keep nested functions independent. Short-circuit operators retain
+their conditional evaluation. The regression changes observable state
+while suspended and verifies that the left call runs exactly once.
+
+The bootstrap async entry point still needs a Raven translation. Native
+neoCLR lowers waits through runtime helpers instead of resuming MoveNext.
+Verify cancellation inside an operand when validating that path.
+
 ## Async loop cleanup policy (2026-12-13)
 
 The async method and lambda entry point expanded synchronous loops with

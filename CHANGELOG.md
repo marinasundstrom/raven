@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-13: Fix invalid .NET async state machines when the right operand of an eager binary expression awaits. Preserve left-to-right evaluation and short-circuit behavior.
+
 - 2026-12-13: Honor the runtime disposal contract when expanding synchronous loops inside async methods and lambdas.
 
 - 2026-12-13: Port synchronous loop expansion inside async methods to Raven, reuse scoped transfer destinations and retain incomplete iteration records for recovery.

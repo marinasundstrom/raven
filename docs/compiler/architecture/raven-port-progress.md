@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async binary operand evaluation (2026-12-13)
+
+The C# pre-capture pass records await visits during its existing
+traversal. Temporaries preserve eager operand values across suspension.
+Keep this rule when porting the remaining async entry point to Raven.
+
+The .NET 11 bootstrap compiler passed 168 focused cases and all 5,363
+C# parity tests. The focused set includes immediate and suspended tasks,
+short-circuiting and the original loop return under both cleanup policies.
+Native neoCLR was reviewed separately and was not executed.
+
 ## Async loop policy selection (2026-12-13)
 
 The C# async entry point now expands loops once with the selected

@@ -254,7 +254,7 @@ internal static class AsyncLowerer
         if (!compilation.IsRuntimeAsyncEnabled)
         {
             var stateMachineHasUsingDeclaration = ContainsUsingDeclaration(body);
-            var preStateMachineExpressionLowerer = new AsyncControlFlowExpressionLowerer(symbol);
+            var preStateMachineExpressionLowerer = new AsyncControlFlowExpressionLowerer(compilation, symbol);
             var preStateMachineExpressionsLowered = preStateMachineExpressionLowerer.Rewrite(body);
 
             // For state-machine async we must still preserve implicit returns (last expression in a block)
@@ -274,7 +274,7 @@ internal static class AsyncLowerer
         // rewriting so dispatch guards are computed against final protected regions.
         // Match and propagation expressions must expose their control flow before
         // async rewriting plans resume dispatch and completion cleanup.
-        var expressionLowerer = new AsyncControlFlowExpressionLowerer(symbol);
+        var expressionLowerer = new AsyncControlFlowExpressionLowerer(compilation, symbol);
         var withExpressionsLowered = expressionLowerer.Rewrite(normalizedUseDeclarations);
 
         // Lower propagate and other general block constructs after the async pre-normalization
@@ -406,32 +406,61 @@ internal static class AsyncLowerer
             requiresReceiverAddress: requiresReceiverAddress);
     }
 
-    private sealed class AsyncControlFlowExpressionLowerer : BoundTreeRewriter
+    private sealed class AsyncControlFlowExpressionLowerer(Compilation compilation, Symbol containingSymbol) : BoundTreeRewriter
     {
-        private readonly Symbol _containingSymbol;
         private int _rewriteOrdinal;
+        private int _awaitCount;
 
-        public AsyncControlFlowExpressionLowerer(Symbol containingSymbol)
-        {
-            _containingSymbol = containingSymbol ?? throw new ArgumentNullException(nameof(containingSymbol));
-        }
+        public override BoundNode? VisitFunctionExpression(BoundFunctionExpression node) => node;
 
         public BoundBlockStatement Rewrite(BoundBlockStatement body)
         {
             return (BoundBlockStatement)VisitStatement(body)!;
         }
 
+        public override BoundNode? VisitAwaitExpression(BoundAwaitExpression node)
+        {
+            _awaitCount++;
+            return base.VisitAwaitExpression(node);
+        }
+
+        public override BoundNode? VisitBinaryExpression(BoundBinaryExpression node)
+        {
+            var left = (BoundExpression)Visit(node.Left)!;
+            var beforeRight = _awaitCount;
+            var right = (BoundExpression)Visit(node.Right)!;
+            if (beforeRight == _awaitCount ||
+                node.Operator.OperatorKind is BinaryOperatorKind.LogicalAnd or BinaryOperatorKind.LogicalOr ||
+                left.Type is null || right.Type is null)
+                return node.Update(left, node.Operator, right);
+
+            // MoveNext resumes with an empty evaluation stack. Snapshot even local
+            // reads before the right side can mutate them, then let capture analysis
+            // hoist only the values that live across suspension.
+            var first = Temporary("left", left.Type);
+            var second = Temporary("right", right.Type);
+            return new BoundBlockExpression([
+                new BoundLocalDeclarationStatement([new BoundVariableDeclarator(first, left)]),
+                new BoundLocalDeclarationStatement([new BoundVariableDeclarator(second, right)]),
+                new BoundExpressionStatement(node.Update(new BoundLocalAccess(first), node.Operator, new BoundLocalAccess(second)))
+            ], compilation.GetSpecialType(SpecialType.System_Unit));
+
+            SourceLocalSymbol Temporary(string name, TypeSymbol type) => new(
+                $"<{name}>__async{_rewriteOrdinal++}", type, false, containingSymbol,
+                containingSymbol.ContainingType, containingSymbol.ContainingNamespace, [Location.None], []);
+        }
+
         public override BoundNode? VisitMatchStatement(BoundMatchStatement node)
         {
             var rewritten = (BoundMatchStatement?)base.VisitMatchStatement(node) ?? node;
-            var lowered = Lowerer.LowerStatement(_containingSymbol, rewritten);
+            var lowered = Lowerer.LowerStatement(containingSymbol, rewritten);
             return RewriteLoweredLabels(lowered);
         }
 
         public override BoundNode? VisitMatchExpression(BoundMatchExpression node)
         {
             var rewritten = (BoundMatchExpression?)base.VisitMatchExpression(node) ?? node;
-            var lowered = Lowerer.LowerExpression(_containingSymbol, rewritten);
+            var lowered = Lowerer.LowerExpression(containingSymbol, rewritten);
             return (BoundExpression)RewriteLoweredLabels(lowered);
         }
 
@@ -441,7 +470,7 @@ internal static class AsyncLowerer
             // them before await rewriting so suspension dispatch and resource
             // cleanup see the same control flow as explicit source returns.
             var rewritten = (BoundPropagateExpression?)base.VisitPropagateExpression(node) ?? node;
-            var lowered = Lowerer.LowerExpression(_containingSymbol, rewritten);
+            var lowered = Lowerer.LowerExpression(containingSymbol, rewritten);
             return (BoundExpression)RewriteLoweredLabels(lowered);
         }
 

@@ -43,8 +43,7 @@ public sealed class AsyncLoopCleanupPolicyTests
 
                 static async func Run(gate: Task<int>) -> Task<int> {
                     for item in Items() {
-                        let value = await gate
-                        return item + value
+                        return item + await gate
                     }
                     return 0
                 }

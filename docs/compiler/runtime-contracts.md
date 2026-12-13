@@ -1,5 +1,13 @@
 # Runtime Contracts
 
+## Binary expressions across suspension (2026-12-13)
+
+Evaluate eager operands from left to right, exactly once. When the right
+operand awaits, preserve the left value across suspension. The .NET state
+machine resumes with an empty evaluation stack, so capture analysis must
+see the left value as a local before rewriting awaits. Logical AND and OR
+keep their existing short-circuit branches. No metadata changes are needed.
+
 ## Synchronous loops in async methods (2026-12-13)
 
 Before capture analysis, `AsyncLoopLowering` exposes the array and index,
