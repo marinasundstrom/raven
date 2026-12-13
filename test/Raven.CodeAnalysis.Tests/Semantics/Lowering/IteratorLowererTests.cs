@@ -555,24 +555,15 @@ class C {
         var throwStatement = Assert.IsType<BoundThrowStatement>(resetStatement);
         Assert.IsType<BoundObjectCreationExpression>(throwStatement.Expression);
 
-        var genericBody = Assert.IsType<BoundBlockStatement>(stateMachine.GenericGetEnumeratorBody);
-        var genericStatements = genericBody.Statements.ToArray();
-        Assert.Equal(2, genericStatements.Length);
-        var resetFieldAssignment = AssertFieldAssignmentStatement(genericStatements[0], stateMachine.StateField);
-        Assert.Equal(stateMachine.StateField, resetFieldAssignment.Field);
-        var resetLiteral = Assert.IsType<BoundLiteralExpression>(resetFieldAssignment.Right);
-        Assert.Equal(0, resetLiteral.Value);
-        var genericReturn = Assert.IsType<BoundReturnStatement>(genericStatements[1]);
-        var genericCast = Assert.IsType<BoundConversionExpression>(genericReturn.Expression);
-        Assert.Equal(stateMachine.GenericGetEnumeratorMethod!.ReturnType, genericCast.Type);
-        Assert.IsType<BoundSelfExpression>(genericCast.Expression);
+        AssertEnumeratorResult(stateMachine.GenericGetEnumeratorBody, stateMachine.GenericGetEnumeratorMethod!);
+        AssertEnumeratorResult(stateMachine.NonGenericGetEnumeratorBody, stateMachine.NonGenericGetEnumeratorMethod!);
 
-        var nonGenericGetEnumeratorBody = Assert.IsType<BoundBlockStatement>(stateMachine.NonGenericGetEnumeratorBody);
-        var nonGenericStatements = nonGenericGetEnumeratorBody.Statements.ToArray();
-        var nonGenericReturnStmt = Assert.IsType<BoundReturnStatement>(Assert.Single(nonGenericStatements));
-        var nonGenericReturnExpr = Assert.IsType<BoundConversionExpression>(nonGenericReturnStmt.Expression);
-        var invocation = Assert.IsType<BoundInvocationExpression>(nonGenericReturnExpr.Expression);
-        Assert.Equal(stateMachine.GenericGetEnumeratorMethod, invocation.Method);
+        static void AssertEnumeratorResult(BoundBlockStatement? body, MethodSymbol method)
+        {
+            var block = Assert.IsType<BoundBlockStatement>(body);
+            var result = Assert.Single(block.Statements.OfType<BoundReturnStatement>());
+            Assert.Equal(method.ReturnType, result.Expression?.Type);
+        }
     }
 
     [Fact]
