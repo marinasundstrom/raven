@@ -16,6 +16,16 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async loop policy selection (2026-12-13)
+
+The C# async entry point now expands loops once with the selected
+policy and reuses the compilation for implicit returns. The matching
+C# and Raven loop helpers already supported both policies. Native
+neoCLR already selects explicit cleanup.
+
+On .NET 11 all 165 focused tests and 5,363 C# parity cases passed.
+Native neoCLR execution was not part of this check.
+
 ## Async loop expansion (2026-12-13)
 
 Both sources now use AsyncLoopLowering to expose iteration locals

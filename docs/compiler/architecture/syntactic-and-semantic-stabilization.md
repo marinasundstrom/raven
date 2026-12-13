@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Async loop cleanup policy (2026-12-13)
+
+The async method and lambda entry point expanded synchronous loops with
+unwinding before consulting the runtime disposal contract. The second pass
+could no longer find the loop. Require an explicit policy at every call and
+run conditional-call removal and loop lowering once. Native neoCLR already
+requests explicit cleanup. The .NET regression suspends inside the loop,
+returns the first item after resumption, checks one disposal and inspects
+exception regions when both unwinding and async exception capture are off.
+
 ## Async loop destinations and recovery (2026-12-13)
 
 The old async visitor walked each rewritten body again to redirect

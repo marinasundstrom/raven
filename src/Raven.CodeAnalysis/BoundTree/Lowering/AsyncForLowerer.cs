@@ -6,7 +6,7 @@ internal sealed class AsyncForLowerer(Symbol owner, Compilation compilation) : A
 {
     private int _ordinal;
 
-    internal static BoundBlockStatement Rewrite(Symbol owner, BoundBlockStatement body, bool useExceptionHandling = true)
+    internal static BoundBlockStatement Rewrite(Symbol owner, BoundBlockStatement body, bool useExceptionHandling)
     {
         var compilation = ((SourceAssemblySymbol)owner.ContainingAssembly).Compilation;
         var services = new AsyncForLowerer(owner, compilation);

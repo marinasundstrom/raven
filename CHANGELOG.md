@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-13: Honor the runtime disposal contract when expanding synchronous loops inside async methods and lambdas.
+
 - 2026-12-13: Port synchronous loop expansion inside async methods to Raven, reuse scoped transfer destinations and retain incomplete iteration records for recovery.
 
 - 2026-12-13: Prevent overloaded inequality from suppressing disposal of non-null resources, including after async suspension.

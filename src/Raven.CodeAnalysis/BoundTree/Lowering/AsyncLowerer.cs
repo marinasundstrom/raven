@@ -157,7 +157,7 @@ internal static class AsyncLowerer
         var compilation = GetCompilation(method);
         if (analysis.ContainsAwait)
         {
-            body = LowerBeforeAsyncRewrite(method, body);
+            body = LowerBeforeAsyncRewrite(compilation, method, body);
             body = AsyncProtectedRegionLowerer.Rewrite(method, body);
             if (compilation.IsRuntimeAsyncEnabled)
                 body = RuntimeAsyncLowerer.Rewrite(method, body);
@@ -183,7 +183,7 @@ internal static class AsyncLowerer
         var compilation = GetCompilation(lambda);
         if (analysis.ContainsAwait)
         {
-            body = LowerBeforeAsyncRewrite(lambda, body);
+            body = LowerBeforeAsyncRewrite(compilation, lambda, body);
             body = AsyncProtectedRegionLowerer.Rewrite(lambda, body);
             if (compilation.IsRuntimeAsyncEnabled)
                 body = RuntimeAsyncLowerer.Rewrite(lambda, body);
@@ -241,16 +241,13 @@ internal static class AsyncLowerer
         return new AsyncRewriteResult(rewrittenBody, stateMachine, analysis);
     }
 
-    private static BoundBlockStatement LowerBeforeAsyncRewrite(Symbol symbol, BoundBlockStatement body)
+    private static BoundBlockStatement LowerBeforeAsyncRewrite(Compilation compilation, Symbol symbol, BoundBlockStatement body)
     {
         if (symbol is null)
             throw new ArgumentNullException(nameof(symbol));
         if (body is null)
             throw new ArgumentNullException(nameof(body));
 
-        body = ConditionalCallRewriter.Rewrite(body);
-        body = AsyncForLowerer.Rewrite(symbol, body);
-        var compilation = GetCompilation(symbol);
         body = ConditionalCallRewriter.Rewrite(body);
         body = AsyncForLowerer.Rewrite(symbol, body,
             useExceptionHandling: compilation.Options.RuntimeDisposalContract is not { UseExceptionHandling: false });
@@ -262,7 +259,7 @@ internal static class AsyncLowerer
 
             // For state-machine async we must still preserve implicit returns (last expression in a block)
             // without lowering `use` declarations into try/finally (which would dispose too early on suspension).
-            var withImplicitReturn = RewriteImplicitReturnIfNeeded(symbol, preStateMachineExpressionsLowered);
+            var withImplicitReturn = RewriteImplicitReturnIfNeeded(compilation, symbol, preStateMachineExpressionsLowered);
             return stateMachineHasUsingDeclaration
                 ? withImplicitReturn
                 : Lowerer.LowerBlock(symbol, withImplicitReturn);
@@ -288,7 +285,7 @@ internal static class AsyncLowerer
         return Lowerer.LowerBlock(symbol, withExpressionsLowered);
     }
 
-    private static BoundBlockStatement RewriteImplicitReturnIfNeeded(Symbol symbol, BoundBlockStatement body)
+    private static BoundBlockStatement RewriteImplicitReturnIfNeeded(Compilation compilation, Symbol symbol, BoundBlockStatement body)
     {
         TypeSymbol? returnType = symbol switch
         {
@@ -299,7 +296,6 @@ internal static class AsyncLowerer
         if (returnType is null)
             return body;
 
-        var compilation = GetCompilation(symbol);
         var unitType = compilation.GetSpecialType(SpecialType.System_Unit);
 
         return ImplicitReturnRewriter.RewriteIfNeeded(returnType, unitType, body);

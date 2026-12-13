@@ -12,6 +12,9 @@ An instance acquisition has no arguments. An extension acquisition takes
 the collection as its only argument. Disposal follows the selected runtime
 protocol. With unwinding, acquisition precedes the protected region.
 Without it, the iterator is registered for explicit scope-exit cleanup.
+Methods and lambdas must select the policy before expanding loops.
+Running a preliminary pass with the default policy permanently inserts
+protected regions, even if a subsequent pass selects explicit cleanup.
 The host supplies temporary symbols, labels and conversions. This adds
 no new target option or metadata requirement.
 
