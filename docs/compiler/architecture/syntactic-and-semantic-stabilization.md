@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Iterator return type identity (2026-12-13)
+
+A nested type named `IAsyncEnumerable<T>` or `IAsyncEnumerator<T>`
+could pass a namespace-only test. Require a top-level definition in
+`System.Collections.Generic` for standard async iterators. Both ports
+share the same tests for lookalikes, malformed signatures and nested
+function yields. The configured runtime contract still governs native
+generator availability.
+
 ## Unchanged delegation blocks (2026-12-13)
 
 Both implementations rebuilt a statement block even if visiting its

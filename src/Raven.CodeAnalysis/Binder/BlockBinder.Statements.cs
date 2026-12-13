@@ -1936,25 +1936,8 @@ partial class BlockBinder
                IsInNamespace(definition.ContainingNamespace, "System.Collections.Generic");
     }
 
-    private static bool IsGenericIAsyncEnumerableType(NamedTypeSymbol type)
-    {
-        var definition = type.OriginalDefinition as NamedTypeSymbol
-            ?? type.ConstructedFrom as NamedTypeSymbol
-            ?? type;
-
-        return definition.MetadataName == "IAsyncEnumerable`1" &&
-               IsInNamespace(definition.ContainingNamespace, "System.Collections.Generic");
-    }
-
-    private static bool IsGenericIAsyncEnumeratorType(NamedTypeSymbol type)
-    {
-        var definition = type.OriginalDefinition as NamedTypeSymbol
-            ?? type.ConstructedFrom as NamedTypeSymbol
-            ?? type;
-
-        return definition.MetadataName == "IAsyncEnumerator`1" &&
-               IsInNamespace(definition.ContainingNamespace, "System.Collections.Generic");
-    }
+    private static bool IsGenericIAsyncEnumerableType(NamedTypeSymbol type) =>
+        IteratorAnalysis.Kind(type) == IteratorMethodKind.AsyncEnumerable;
 
     private static bool IsInNamespace(NamespaceSymbol? namespaceSymbol, string qualifiedNamespace)
     {
@@ -2865,55 +2848,12 @@ partial class BlockBinder
 
     private (IteratorMethodKind Kind, TypeSymbol ElementType) ResolveIteratorInfo(MethodSymbol method)
     {
-        var errorType = Compilation.ErrorTypeSymbol;
         var returnType = method.ReturnType;
         if (method.IsAsync && AsyncReturnTypeUtilities.TryGetRuntimeIterator(Compilation, returnType, out var selectedKind, out var selectedElement))
             return (selectedKind, selectedElement);
 
-        if (returnType.SpecialType == SpecialType.System_Collections_IEnumerable)
-        {
-            var objectType = Compilation.GetSpecialType(SpecialType.System_Object);
-            return (IteratorMethodKind.Enumerable, objectType);
-        }
-
-        if (returnType.SpecialType == SpecialType.System_Collections_IEnumerator)
-        {
-            var objectType = Compilation.GetSpecialType(SpecialType.System_Object);
-            return (IteratorMethodKind.Enumerator, objectType);
-        }
-
-        if (returnType is NamedTypeSymbol named)
-        {
-            var definition = named;
-            if (named.ConstructedFrom is NamedTypeSymbol constructedFrom)
-                definition = constructedFrom;
-
-            if (definition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)
-            {
-                var elementType = named.TypeArguments.Length > 0 ? named.TypeArguments[0] : errorType;
-                return (IteratorMethodKind.Enumerable, elementType);
-            }
-
-            if (definition.SpecialType == SpecialType.System_Collections_Generic_IEnumerator_T)
-            {
-                var elementType = named.TypeArguments.Length > 0 ? named.TypeArguments[0] : errorType;
-                return (IteratorMethodKind.Enumerator, elementType);
-            }
-
-            if (IsGenericIAsyncEnumerableType(definition))
-            {
-                var elementType = named.TypeArguments.Length > 0 ? named.TypeArguments[0] : errorType;
-                return (IteratorMethodKind.AsyncEnumerable, elementType);
-            }
-
-            if (IsGenericIAsyncEnumeratorType(definition))
-            {
-                var elementType = named.TypeArguments.Length > 0 ? named.TypeArguments[0] : errorType;
-                return (IteratorMethodKind.AsyncEnumerator, elementType);
-            }
-        }
-
-        return (IteratorMethodKind.None, errorType);
+        var signature = IteratorAnalysis.Classify(Compilation, returnType);
+        return (signature.Kind, signature.ElementType);
     }
 
     private LabelSymbol CreateLabelSymbol(string name, Location location, SyntaxReference reference)

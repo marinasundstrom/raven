@@ -65,12 +65,18 @@ let result = if ready value else { return fallback }
 
 ## Producing an iterator
 
-A callable containing `yield` produces a lazily evaluated sequence. It must
-return one of the following iterator shapes:
+A callable containing `yield` produces a lazily evaluated sequence. A
+`yield` inside a nested function belongs to that function alone.
 
-* `IEnumerable<T>` or `IEnumerator<T>`
-* `IAsyncEnumerable<T>` or `IAsyncEnumerator<T>`
-* Their non-generic counterparts
+Choose a standard .NET iterator return type according to how the sequence is consumed.
+
+* `IEnumerable<T>` or `IEnumerator<T>` for synchronous iteration
+* `IEnumerable` or `IEnumerator` for synchronous iteration with `object` elements
+* `IAsyncEnumerable<T>` or `IAsyncEnumerator<T>` for asynchronous iteration
+
+The async interfaces are top-level types in `System.Collections.Generic`.
+A nested type with the same name does not qualify as an async iterator
+return type.
 
 `yield value` publishes the next element, suspends execution, and resumes
 immediately after the yield when the consumer asks for another element.

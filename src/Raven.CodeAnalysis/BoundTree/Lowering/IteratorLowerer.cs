@@ -17,9 +17,7 @@ internal static class IteratorLowerer
         if (block is null)
             throw new ArgumentNullException(nameof(block));
 
-        var finder = new YieldStatementFinder();
-        finder.VisitBlockStatement(block);
-        return finder.FoundYield;
+        return IteratorAnalysis.ContainsYield(block);
     }
 
     public static bool ShouldRewrite(SourceLambdaSymbol lambda, BoundBlockStatement block)
@@ -29,9 +27,7 @@ internal static class IteratorLowerer
         if (block is null)
             throw new ArgumentNullException(nameof(block));
 
-        var finder = new YieldStatementFinder();
-        finder.VisitBlockStatement(block);
-        return finder.FoundYield;
+        return IteratorAnalysis.ContainsYield(block);
     }
 
     public static BoundBlockStatement Rewrite(SourceMethodSymbol method, BoundBlockStatement block)
@@ -43,7 +39,7 @@ internal static class IteratorLowerer
 
         var compilation = GetCompilation(method);
 
-        var signature = DetermineIteratorSignature(compilation, method.ReturnType);
+        var signature = IteratorAnalysis.Classify(compilation, method.ReturnType);
         if (signature.Kind == IteratorMethodKind.None)
             return block;
 
@@ -79,7 +75,7 @@ internal static class IteratorLowerer
 
         var compilation = GetCompilation(lambda);
 
-        var signature = DetermineIteratorSignature(compilation, lambda.ReturnType);
+        var signature = IteratorAnalysis.Classify(compilation, lambda.ReturnType);
         if (signature.Kind == IteratorMethodKind.None)
             return block;
 
@@ -499,74 +495,6 @@ internal static class IteratorLowerer
         throw new InvalidOperationException("Iterator lowering requires a source assembly method.");
     }
 
-    private static IteratorSignature DetermineIteratorSignature(Compilation compilation, TypeSymbol returnType)
-    {
-        if (returnType is null)
-            return new IteratorSignature(IteratorMethodKind.None, compilation.ErrorTypeSymbol);
-
-        var enumerableDefinition = compilation.GetSpecialType(SpecialType.System_Collections_Generic_IEnumerable_T);
-        var enumeratorDefinition = compilation.GetSpecialType(SpecialType.System_Collections_Generic_IEnumerator_T);
-        var enumerableType = compilation.GetSpecialType(SpecialType.System_Collections_IEnumerable);
-        var enumeratorType = compilation.GetSpecialType(SpecialType.System_Collections_IEnumerator);
-        var asyncEnumerableMetadata = compilation.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerable`1");
-        var asyncEnumeratorMetadata = compilation.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerator`1");
-
-        if (returnType is NamedTypeSymbol named)
-        {
-            var definition = named.ConstructedFrom as NamedTypeSymbol ?? named;
-
-            if (MatchesMetadata(definition, enumerableDefinition))
-            {
-                var element = named.TypeArguments.Length == 1
-                    ? named.TypeArguments[0]
-                    : compilation.GetSpecialType(SpecialType.System_Object);
-                return new IteratorSignature(IteratorMethodKind.Enumerable, element);
-            }
-
-            if (MatchesMetadata(definition, enumeratorDefinition))
-            {
-                var element = named.TypeArguments.Length == 1
-                    ? named.TypeArguments[0]
-                    : compilation.GetSpecialType(SpecialType.System_Object);
-                return new IteratorSignature(IteratorMethodKind.Enumerator, element);
-            }
-
-            if (asyncEnumerableMetadata is NamedTypeSymbol asyncEnumerableDefinition &&
-                MatchesMetadata(definition, asyncEnumerableDefinition))
-            {
-                var element = named.TypeArguments.Length == 1
-                    ? named.TypeArguments[0]
-                    : compilation.GetSpecialType(SpecialType.System_Object);
-                return new IteratorSignature(IteratorMethodKind.AsyncEnumerable, element);
-            }
-
-            if (asyncEnumeratorMetadata is NamedTypeSymbol asyncEnumeratorDefinition &&
-                MatchesMetadata(definition, asyncEnumeratorDefinition))
-            {
-                var element = named.TypeArguments.Length == 1
-                    ? named.TypeArguments[0]
-                    : compilation.GetSpecialType(SpecialType.System_Object);
-                return new IteratorSignature(IteratorMethodKind.AsyncEnumerator, element);
-            }
-
-            if (MatchesMetadata(definition, enumerableType))
-                return new IteratorSignature(IteratorMethodKind.Enumerable, compilation.GetSpecialType(SpecialType.System_Object));
-
-            if (MatchesMetadata(definition, enumeratorType))
-                return new IteratorSignature(IteratorMethodKind.Enumerator, compilation.GetSpecialType(SpecialType.System_Object));
-        }
-
-        if (returnType is NamedTypeSymbol namedEnumerable && MatchesMetadata(namedEnumerable, enumerableType))
-            return new IteratorSignature(IteratorMethodKind.Enumerable, compilation.GetSpecialType(SpecialType.System_Object));
-
-        if (returnType is NamedTypeSymbol namedEnumerator && MatchesMetadata(namedEnumerator, enumeratorType))
-            return new IteratorSignature(IteratorMethodKind.Enumerator, compilation.GetSpecialType(SpecialType.System_Object));
-
-        return new IteratorSignature(IteratorMethodKind.None, compilation.ErrorTypeSymbol);
-    }
-
-    private readonly record struct IteratorSignature(IteratorMethodKind Kind, TypeSymbol ElementType);
-
     private static IEnumerable<BoundStatement> CreateEnumeratorCancellationAssignments(
         Compilation compilation,
         SourceFieldSymbol originalCancellationField,
@@ -681,31 +609,6 @@ internal static class IteratorLowerer
         return statements;
     }
 
-    private static bool MatchesMetadata(NamedTypeSymbol candidate, NamedTypeSymbol target)
-    {
-        if (candidate.MetadataName != target.MetadataName)
-            return false;
-
-        return NamespaceEquals(candidate.ContainingNamespace, target.ContainingNamespace);
-    }
-
-    private static bool NamespaceEquals(NamespaceSymbol? left, NamespaceSymbol? right)
-    {
-        if (left is null && right is null)
-            return true;
-
-        if (left is null || right is null)
-            return false;
-
-        if (left.IsGlobalNamespace && right.IsGlobalNamespace)
-            return true;
-
-        if (left.MetadataName != right.MetadataName)
-            return false;
-
-        return NamespaceEquals(left.ContainingNamespace, right.ContainingNamespace);
-    }
-
     private static BoundExpression CreateCancellationTokenEquals(
         Compilation compilation,
         TypeSymbol receiverType,
@@ -742,42 +645,6 @@ internal static class IteratorLowerer
             return new BoundBinaryExpression(left, op, right);
 
         throw new InvalidOperationException($"Iterator lowering requires operator '{operatorKind}'.");
-    }
-
-    private sealed class YieldStatementFinder : BoundTreeWalker
-    {
-        public bool FoundYield { get; private set; }
-
-        public override void VisitStatement(BoundStatement statement)
-        {
-            if (FoundYield)
-                return;
-
-            base.VisitStatement(statement);
-        }
-
-        public override void VisitExpression(BoundExpression node)
-        {
-            if (FoundYield)
-                return;
-
-            base.VisitExpression(node);
-        }
-
-        public override void VisitYieldStatement(BoundYieldStatement node)
-        {
-            FoundYield = true;
-        }
-
-        public override void VisitYieldExpression(BoundYieldExpression node)
-        {
-            FoundYield = true;
-        }
-
-        public override void VisitFunctionExpression(BoundFunctionExpression node)
-        {
-            // Nested lambdas are lowered independently.
-        }
     }
 
     private sealed class MoveNextBuilder : BoundTreeRewriter

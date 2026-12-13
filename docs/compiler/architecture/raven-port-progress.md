@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Iterator analysis (2026-12-13)
+
+Ported yield detection and iterator classification to Raven. Binding and
+lowering reuse the same classifier in C#. Generic signatures supply their
+element directly, avoiding repeated framework type lookups. Runtime-selected
+async generators retain their separate contract.
+
+On .NET 11, 128 focused tests and 5,389 C# parity tests passed.
+The isolated Raven analysis and async return utilities passed IL
+verification and 27 shared tests. This run did not execute native neoCLR
+or rebuild the full Raven library at this revision.
+
 ## Yield delegation lowering (2026-12-13)
 
 Both sources use the existing conversion contract and source locals

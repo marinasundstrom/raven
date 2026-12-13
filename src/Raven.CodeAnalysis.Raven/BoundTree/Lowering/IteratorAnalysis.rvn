@@ -1,0 +1,110 @@
+namespace Raven.CodeAnalysis
+
+internal readonly record struct IteratorSignature(Kind: IteratorMethodKind, ElementType: TypeSymbol)
+
+internal static class IteratorAnalysis {
+    internal static func ContainsYield(body: BoundBlockStatement) -> bool {
+        let finder = YieldFinder()
+        finder.VisitBlockStatement(body)
+        return finder.Found
+    }
+
+    internal static func Classify(services: AsyncReturnTypeServices, type: TypeSymbol?) -> IteratorSignature {
+        let candidate: TypeSymbol = type else {
+            return IteratorSignature(IteratorMethodKind.None, services.ErrorTypeSymbol)
+        }
+        let kind = Kind(candidate)
+        if kind == IteratorMethodKind.None {
+            return IteratorSignature(kind, services.ErrorTypeSymbol)
+        }
+        if candidate.SpecialType is SpecialType.System_Collections_IEnumerable or SpecialType.System_Collections_IEnumerator {
+            return IteratorSignature(kind, services.GetSpecialType(SpecialType.System_Object))
+        }
+
+        let arguments = ((NamedTypeSymbol)candidate).TypeArguments
+        let element = if arguments.Length == 1 { arguments[0] } else { services.ErrorTypeSymbol }
+        return IteratorSignature(kind, element)
+    }
+
+    internal static func Kind(type: TypeSymbol?) -> IteratorMethodKind {
+        let candidate: TypeSymbol = type else {
+            return IteratorMethodKind.None
+        }
+        if candidate.TypeKind == TypeKind.Error {
+            return IteratorMethodKind.None
+        }
+        match candidate.SpecialType {
+            SpecialType.System_Collections_IEnumerable => {
+                return IteratorMethodKind.Enumerable
+            }
+            SpecialType.System_Collections_IEnumerator => {
+                return IteratorMethodKind.Enumerator
+            }
+            _ => {}
+        }
+        let named: NamedTypeSymbol = candidate else {
+            return IteratorMethodKind.None
+        }
+        let definition = named.OriginalDefinition as NamedTypeSymbol ?? named.ConstructedFrom as NamedTypeSymbol ?? named
+        return definition.SpecialType match {
+            SpecialType.System_Collections_Generic_IEnumerable_T => IteratorMethodKind.Enumerable
+            SpecialType.System_Collections_Generic_IEnumerator_T => IteratorMethodKind.Enumerator
+            _ => AsyncKind(definition)
+        }
+    }
+
+    internal static func AsyncKind(definition: NamedTypeSymbol) -> IteratorMethodKind {
+        let kind = definition.MetadataName match {
+            "IAsyncEnumerable`1" => IteratorMethodKind.AsyncEnumerable
+            "IAsyncEnumerator`1" => IteratorMethodKind.AsyncEnumerator
+            _ => IteratorMethodKind.None
+        }
+        return if kind != IteratorMethodKind.None && definition.ContainingType is null &&
+            definition.ContainingNamespace is {
+                Name: "Generic",
+                ContainingNamespace: { Name: "Collections", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } }
+            } {
+            kind
+        } else {
+            IteratorMethodKind.None
+        }
+    }
+
+    private class YieldFinder : BoundTreeWalker {
+        internal val Found: bool { get; private set; }
+
+        override func VisitBlockStatement(node: BoundBlockStatement) {
+            for statement in node.Statements {
+                VisitStatement(statement)
+                if Found {
+                    break
+                }
+            }
+        }
+
+        override func VisitStatement(statement: BoundStatement) {
+            if !Found {
+                base.VisitStatement(statement)
+            }
+        }
+
+        override func VisitExpression(node: BoundExpression) {
+            if !Found {
+                base.VisitExpression(node)
+            }
+        }
+
+        override func VisitYieldStatement(node: BoundYieldStatement) {
+            Found = true
+        }
+
+        override func VisitYieldExpression(node: BoundYieldExpression) {
+            Found = true
+        }
+
+        // A nested function owns its yields.
+        override func VisitFunctionExpression(node: BoundFunctionExpression) { }
+
+        override func VisitFunctionStatement(node: BoundFunctionStatement) { }
+    }
+}

@@ -1,5 +1,19 @@
 # Runtime Contracts
 
+## Iterator recognition (2026-12-13)
+
+Binding, lambda target checking and .NET lowering use `IteratorAnalysis`
+to recognize standard iterator return types. Synchronous interfaces use
+the compiler's special type identities. The two generic async interfaces
+must be top-level types in `System.Collections.Generic`. A constructed
+interface supplies its element type directly. Only non-generic synchronous
+interfaces need a lookup for `System.Object`.
+
+Configured async generator bodies still require the runtime iteration
+contract to enable them and identify the correct assembly and interface.
+The binder checks this capability before standard classification. The
+native neoCLR generator path retains its own runtime operations.
+
 ## Iterator delegation (2026-12-13)
 
 `YieldFromLowerer` rewrites a delegation into a loop over the original

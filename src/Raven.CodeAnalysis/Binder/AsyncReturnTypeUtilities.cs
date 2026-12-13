@@ -63,24 +63,7 @@ internal static class AsyncReturnTypeUtilities
                 ?? namedType.ConstructedFrom as NamedTypeSymbol
                 ?? namedType;
 
-            if ((definition.MetadataName == "IAsyncEnumerable`1" ||
-                 definition.MetadataName == "IAsyncEnumerator`1") &&
-                definition.ContainingNamespace is
-                {
-                    Name: "Generic",
-                    ContainingNamespace:
-                    {
-                        Name: "Collections",
-                        ContainingNamespace:
-                        {
-                            Name: "System",
-                            ContainingNamespace.IsGlobalNamespace: true
-                        }
-                    }
-                })
-            {
-                return true;
-            }
+            return IteratorAnalysis.AsyncKind(definition) != IteratorMethodKind.None;
         }
 
         return false;

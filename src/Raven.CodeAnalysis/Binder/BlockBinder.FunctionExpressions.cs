@@ -741,25 +741,7 @@ partial class BlockBinder
         if (targetReturn is not null && targetReturn.TypeKind == TypeKind.Error)
             targetReturn = null;
 
-        bool IsIteratorReturnType(TypeSymbol? type)
-        {
-            if (type is null || type.TypeKind == TypeKind.Error)
-                return false;
-
-            if (type.SpecialType is SpecialType.System_Collections_IEnumerable or SpecialType.System_Collections_IEnumerator)
-                return true;
-
-            if (type is not NamedTypeSymbol namedType)
-                return false;
-
-            var definition = namedType.OriginalDefinition as NamedTypeSymbol
-                ?? namedType.ConstructedFrom as NamedTypeSymbol
-                ?? namedType;
-
-            return definition.SpecialType is SpecialType.System_Collections_Generic_IEnumerable_T or SpecialType.System_Collections_Generic_IEnumerator_T ||
-                   IsGenericIAsyncEnumerableType(definition) ||
-                   IsGenericIAsyncEnumeratorType(definition);
-        }
+        static bool IsIteratorReturnType(TypeSymbol? type) => IteratorAnalysis.Kind(type) != IteratorMethodKind.None;
 
         TypeSymbol returnType;
         bool IsAsyncReturnCompatibleWithLambda(TypeSymbol? candidateReturn)
