@@ -20,7 +20,8 @@ public sealed class BlockLoweringContractTests
         {
             var runtime = Make<UseLoweringServices>(SymbolKind.Type, "runtime");
             Set(runtime, "get_UnitTypeSymbol", UnitType);
-            var creation = new ObjectCreationLowering(this, Make<ObjectCreationLoweringServices>(SymbolKind.Type, "creation"), runtime);
+            var creation = new ObjectCreationLowering(this, Make<ObjectCreationLoweringServices>(SymbolKind.Type, "creation"),
+                Make<BinaryOperatorServices>(SymbolKind.Type, "operators"));
             var disposal = new UseDeclarationLowering(runtime, UseDisposalMode.Synchronous);
             return Pass.Lower(block, creation, disposal, false, exceptionHandling);
         }

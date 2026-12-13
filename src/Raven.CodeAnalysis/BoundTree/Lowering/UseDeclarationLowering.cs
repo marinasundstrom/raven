@@ -2,11 +2,9 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 
-using Raven.CodeAnalysis.Syntax;
-
 namespace Raven.CodeAnalysis;
 
-internal interface UseLoweringServices : UseDisposalServices, BinaryOperatorServices, BoundNodeTypeProvider
+internal interface UseLoweringServices : UseDisposalServices, BoundNodeTypeProvider
 {
 }
 
@@ -114,22 +112,15 @@ internal readonly struct UseDeclarationLowering(UseLoweringServices services, Us
         if (!type.IsReferenceType && type.TypeKind != TypeKind.Null)
             return call;
 
-        BoundExpression condition;
-        if (BoundBinaryOperator.TryLookup(services, SyntaxKind.NotEqualsToken, type, type, out var notEquals))
-        {
-            var literal = new BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, type);
-            condition = new BoundBinaryExpression(receiver, notEquals, literal);
-        }
-        else
-        {
-            UseDisposalServices types = services;
-            var boolean = types.GetSpecialType(SpecialType.System_Boolean);
-            if (boolean.TypeKind == TypeKind.Error || types.GetSpecialType(SpecialType.System_Object).TypeKind == TypeKind.Error)
-                return call;
+        return new BoundIfStatement(HasResource(services, receiver),
+            new BoundBlockStatement(ImmutableArray.Create<BoundStatement>(call)));
+    }
 
-            var literal = new BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, services.NullTypeSymbol);
-            condition = new BoundIsPatternExpression(receiver, new BoundNotPattern(new BoundConstantPattern(literal)), boolean);
-        }
-        return new BoundIfStatement(condition, new BoundBlockStatement(ImmutableArray.Create<BoundStatement>(call)));
+    // Disposal tests reference identity even if the resource overloads inequality.
+    internal static BoundIsPatternExpression HasResource(UseLoweringServices services, BoundExpression receiver)
+    {
+        var literal = new BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, services.NullTypeSymbol);
+        return new BoundIsPatternExpression(receiver, new BoundNotPattern(new BoundConstantPattern(literal)),
+            services.GetSpecialType(SpecialType.System_Boolean));
     }
 }

@@ -9,11 +9,16 @@ backwards, skips retained locals and appends cleanup directly. This
 removes intermediate lists and iterator chains for scope exits.
 
 The shared tests cover reverse disposal, field clearing, reference
-guards, exception identity and builder receiver kinds. Follow up on
-operator lookup for synthesized null checks. Both ordinary and hoisted
-cleanup currently search for user-defined inequality on the resource
-type. Verify that overloading inequality cannot suppress disposal or
-run user code during a null check.
+guards, exception identity and builder receiver kinds. The follow-up below
+confirmed that user-defined inequality could run during disposal.
+
+## Disposal guards bypass user-defined operators (2026-12-13)
+
+A disposable class whose inequality operator increments a counter and
+returns false exposed the same defect before and after suspension.
+Both versions now construct a null pattern without resolving operators.
+The same check protects lifted enumerators and combined cancellation
+tokens. Ordinary source comparisons retain overload resolution.
 
 ## Async completion keeps task-valued results (2026-12-13)
 

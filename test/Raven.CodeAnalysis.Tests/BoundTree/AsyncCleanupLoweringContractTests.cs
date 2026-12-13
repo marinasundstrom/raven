@@ -96,27 +96,17 @@ public sealed class AsyncCleanupLoweringContractTests
     {
         Set(_machine, "get_IsValueType", false);
         var (type, dispose) = Protocol("IDisposable");
-        Set(dispose, "get_DeclaringSyntaxReferences", ImmutableArray<SyntaxReference>.Empty);
-        Set(dispose, "get_TypeArguments", ImmutableArray<TypeSymbol>.Empty);
-        Set(dispose, "get_Arity", 0);
-        Set(dispose, "get_MethodKind", MethodKind.Ordinary);
-        Set(dispose, "get_ContainingType", type);
-        Set(dispose, "get_ContainingSymbol", type);
         Set(type, "get_IsReferenceType", true);
-        Set(type, "get_EnumUnderlyingType", null);
-        Set(type, "get_BaseType", null);
-        Set(type, "get_IsNullable", false);
-        Set(type, "get_AllInterfaces", ImmutableArray<NamedTypeSymbol>.Empty);
-        Set(type, "get_Interfaces", ImmutableArray<NamedTypeSymbol>.Empty);
         Set(type, "get_IsValueType", false);
         _services.Types[("System.IDisposable", null)] = type;
         var resource = Field("resource", type);
         var statements = new List<BoundStatement>();
         new AsyncCleanupLowering(_services, _machine).AppendResource(statements, resource);
         var guard = Assert.IsType<BoundIfStatement>(Assert.Single(statements));
-        var test = Assert.IsType<BoundBinaryExpression>(guard.Condition);
-        Assert.Same(resource, Assert.IsType<BoundMemberAccessExpression>(test.Left).Member);
-        Assert.Null(Assert.IsType<BoundLiteralExpression>(test.Right).Value);
+        var test = Assert.IsType<BoundIsPatternExpression>(guard.Condition);
+        Assert.Same(resource, Assert.IsType<BoundMemberAccessExpression>(test.Expression).Member);
+        var constant = Assert.IsType<BoundConstantPattern>(Assert.IsType<BoundNotPattern>(test.Pattern).Pattern);
+        Assert.Same(_services.NullTypeSymbol, Assert.IsType<BoundLiteralExpression>(constant.Expression).Type);
         var body = Assert.IsType<BoundBlockStatement>(guard.ThenNode);
         Assert.Collection(body.Statements, s => Assert.Same(dispose, Call(s).Method),
             s => Assert.Same(resource, Write(s).Field));

@@ -195,16 +195,7 @@ internal static class IteratorLowerer
 
             if (disposeMethod is not null)
             {
-                var nullLiteral = new BoundLiteralExpression(
-                    BoundLiteralExpressionKind.NullLiteral,
-                    null!,
-                    combinedTokensField.Type);
-                var hasCombinedTokens = CreateBinaryExpression(
-                    stateMachine.Compilation,
-                    SyntaxKind.NotEqualsToken,
-                    combinedTokensAccess,
-                    nullLiteral);
-
+                var hasCombinedTokens = UseDeclarationLowering.HasResource(stateMachine.Compilation, combinedTokensAccess);
                 var disposeInvocation = new BoundInvocationExpression(
                     disposeMethod,
                     Array.Empty<BoundExpression>(),

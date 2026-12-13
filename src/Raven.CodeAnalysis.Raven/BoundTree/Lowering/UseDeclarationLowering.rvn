@@ -5,9 +5,8 @@ import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
-import Raven.CodeAnalysis.Syntax.*
 
-internal interface UseLoweringServices : UseDisposalServices, BinaryOperatorServices, BoundNodeTypeProvider {
+internal interface UseLoweringServices : UseDisposalServices, BoundNodeTypeProvider {
 }
 
 internal enum UseDisposalMode {
@@ -145,19 +144,14 @@ internal readonly struct UseDeclarationLowering(services: UseLoweringServices, m
             return call
         }
 
-        let condition: BoundExpression = if BoundBinaryOperator.TryLookup(services, SyntaxKind.NotEqualsToken, type, type, out let notEquals) {
-            let literal = BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, type)
-            BoundBinaryExpression(receiver, notEquals, literal)
-        } else {
-            let types: UseDisposalServices = services
-            let boolean = types.GetSpecialType(SpecialType.System_Boolean)
-            if boolean.TypeKind == TypeKind.Error || types.GetSpecialType(SpecialType.System_Object).TypeKind == TypeKind.Error {
-                return call
-            }
+        return BoundIfStatement(HasResource(services, receiver),
+            BoundBlockStatement(ImmutableArray.Create<BoundStatement>(call)))
+    }
 
-            let literal = BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, services.NullTypeSymbol)
-            BoundIsPatternExpression(receiver, BoundNotPattern(BoundConstantPattern(literal)), boolean)
-        }
-        return BoundIfStatement(condition, BoundBlockStatement(ImmutableArray.Create<BoundStatement>(call)))
+    // Disposal tests reference identity even if the resource overloads inequality.
+    internal static func HasResource(services: UseLoweringServices, receiver: BoundExpression) -> BoundIsPatternExpression {
+        let literal = BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, services.NullTypeSymbol)
+        return BoundIsPatternExpression(receiver, BoundNotPattern(BoundConstantPattern(literal)),
+            services.GetSpecialType(SpecialType.System_Boolean))
     }
 }

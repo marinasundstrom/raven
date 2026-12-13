@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Resource identity guards (2026-12-13)
+
+The original .NET regressions called user inequality once on both
+synchronous and suspended exits. Cleanup now tests reference identity
+through a null pattern. The portable planner admits this branch with
+reference null checks even if general case patterns are unavailable.
+Async enumeration also resolves the disposal method once.
+
+On .NET 11 the bootstrap compiler passed 151 focused cases and all
+5,351 C# parity cases. The combined isolated Raven assembly passed IL
+verification and all 34 cleanup and block tests. The portable admission
+tests exercise capability selection, without native neoCLR execution.
+
 ## Async exceptions, cancellation and resource cleanup (2026-12-13)
 
 Both lowerers now build exception handlers, cancellation blocks and

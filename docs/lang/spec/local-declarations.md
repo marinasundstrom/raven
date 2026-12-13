@@ -323,6 +323,10 @@ conversions.
 
 Resources created with `use` behave like ordinary locals: they remain in scope for the enclosing block and participate in definite-assignment rules. When control leaves the block, the resource is **automatically disposed**. Disposal occurs in **reverse declaration order**, ensuring that later resources observe earlier ones still alive.
 
+For a reference resource, cleanup tests whether the reference is null.
+It skips a null reference and never invokes an overloaded `==` or `!=`
+to decide whether to dispose. This also applies after an `await`.
+
 Each resource starts its lifetime after its initializer succeeds, including
 when a single `use` declaration contains multiple bindings. On targets with
 exception unwinding, earlier resources are still disposed if a later

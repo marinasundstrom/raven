@@ -119,19 +119,19 @@ internal static class AsyncForLowerer
                     var acquire = get.IsExtensionMethod
                         ? new BoundInvocationExpression(get, new[] { collection }.Concat(optional), extensionReceiver: collection)
                         : new BoundInvocationExpression(get, optional, receiver: collection);
-                    bool dispose = UseDisposalUtilities.SupportsUseDisposal(compilation, iterator.Type, preferAsync: false);
+                    var dispose = UseDisposalUtilities.TryResolveUseDisposeMethod(
+                        compilation, iterator.Type, preferAsync: false, out var disposeMethod, out var useAwait);
                     prefix.Add(Declare(iterator, acquire, dispose && !useExceptionHandling));
                     if (dispose && !useExceptionHandling)
                         disposables = [iterator];
-                    if (dispose && useExceptionHandling && UseDisposalUtilities.TryResolveUseDisposeMethod(
-                            compilation, iterator.Type, preferAsync: false, out var disposeMethod, out var useAwait))
+                    if (dispose && useExceptionHandling && disposeMethod is not null)
                     {
+                        var receiver = Read(iterator);
                         cleanup = new BoundBlockStatement([new BoundExpressionStatement(
-                            UseDisposalUtilities.CreateDisposeInvocationExpression(compilation, Read(iterator), disposeMethod!, useAwait))]);
+                            UseDisposalUtilities.CreateDisposeInvocationExpression(compilation, receiver, disposeMethod, useAwait))]);
                         if (iterator.Type.IsReferenceType)
                             cleanup = new BoundBlockStatement([new BoundIfStatement(
-                                Binary(SyntaxKind.NotEqualsToken, Read(iterator), new BoundLiteralExpression(
-                                    BoundLiteralExpressionKind.NullLiteral, null!, iterator.Type)), cleanup)]);
+                                UseDeclarationLowering.HasResource(compilation, receiver), cleanup)]);
                     }
                     condition = new BoundInvocationExpression(node.Iteration.MoveNextMethod!, [], receiver: Read(iterator), requiresReceiverAddress: iterator.Type.IsValueType);
                     current = new BoundInvocationExpression(node.Iteration.CurrentGetter!, [], receiver: Read(iterator), requiresReceiverAddress: iterator.Type.IsValueType);

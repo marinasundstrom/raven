@@ -4,7 +4,6 @@ import System.*
 import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Symbols.*
-import Raven.CodeAnalysis.Syntax.*
 
 internal readonly struct AsyncCleanupLowering(services: UseLoweringServices, machine: TypeSymbol) {
     internal func Catch(exception: LocalSymbol, state: FieldSymbol, builder: FieldSymbol,
@@ -59,9 +58,8 @@ internal readonly struct AsyncCleanupLowering(services: UseLoweringServices, mac
         let clear = BoundAssignmentStatement(BoundFieldAssignmentExpression(instance, resource,
             BoundDefaultValueExpression(type), services.UnitTypeSymbol, requiresReceiverAddress: machine.IsValueType))
         let block = BoundBlockStatement(ImmutableArray.Create<BoundStatement>(call, clear))
-        if type.IsReferenceType && BoundBinaryOperator.TryLookup(services, SyntaxKind.NotEqualsToken, type, type, out let notEquals) {
-            let literal = BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, type)
-            statements.Add(BoundIfStatement(BoundBinaryExpression(receiver, notEquals, literal), block))
+        if type.IsReferenceType {
+            statements.Add(BoundIfStatement(UseDeclarationLowering.HasResource(services, receiver), block))
         } else {
             statements.Add(block)
         }

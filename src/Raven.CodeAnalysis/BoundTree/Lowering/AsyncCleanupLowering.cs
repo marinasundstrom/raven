@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Symbols;
-using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
@@ -60,14 +59,8 @@ internal readonly struct AsyncCleanupLowering(UseLoweringServices services, Type
         var clear = new BoundAssignmentStatement(new BoundFieldAssignmentExpression(self, resource,
             new BoundDefaultValueExpression(type), services.UnitTypeSymbol, requiresReceiverAddress: machine.IsValueType));
         var block = new BoundBlockStatement(ImmutableArray.Create<BoundStatement>(call, clear));
-        if (type.IsReferenceType && BoundBinaryOperator.TryLookup(services, SyntaxKind.NotEqualsToken, type, type, out var notEquals))
-        {
-            var literal = new BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, type);
-            statements.Add(new BoundIfStatement(new BoundBinaryExpression(receiver, notEquals, literal), block));
-        }
-        else
-        {
-            statements.Add(block);
-        }
+        statements.Add(type.IsReferenceType
+            ? new BoundIfStatement(UseDeclarationLowering.HasResource(services, receiver), block)
+            : block);
     }
 }

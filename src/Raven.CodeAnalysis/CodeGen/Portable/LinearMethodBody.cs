@@ -377,6 +377,25 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                 Add(LinearInstructionKind.Label, syntax, skipped);
                 return true;
             }
+            // Resource guards need only a reference null test, even on profiles
+            // without general case patterns. Invert the branch for "is not null".
+            if (condition is BoundIsPatternExpression nullTest &&
+                nullTest.Pattern is BoundNotPattern
+                {
+                    Pattern: BoundConstantPattern
+                    {
+                        Designator: null,
+                        Expression: BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NullLiteral }
+                    }
+                } &&
+                nullTest.Expression.Type.IsReferenceType && capabilities?.Allows(LinearInstructionKind.ReferenceIsNull) == true &&
+                TryType(nullTest.Expression.Type, false, out var referenceType) && capabilities.Allows(referenceType))
+            {
+                if (!LowerValue(nullTest.Expression, atStatementBoundary: atStatementBoundary)) return false;
+                Add(LinearInstructionKind.ReferenceIsNull, syntax);
+                Add(jumpIfTrue ? LinearInstructionKind.BranchFalse : LinearInstructionKind.BranchTrue, syntax, target);
+                return true;
+            }
             if (condition is BoundIsPatternExpression pattern && capabilities?.AllowsCasePatterns == true)
             {
                 if (!jumpIfTrue) return LowerPattern(pattern.Expression, pattern.Pattern, target, syntax, atStatementBoundary);

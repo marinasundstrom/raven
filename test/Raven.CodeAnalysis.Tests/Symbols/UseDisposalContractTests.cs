@@ -208,6 +208,30 @@ public sealed class UseDisposalContractTests
         }
     }
 
+    [Theory]
+    [InlineData((int)UseDisposalMode.Synchronous)]
+    [InlineData((int)UseDisposalMode.Await)]
+    [InlineData((int)UseDisposalMode.Blocking)]
+    public void ReferenceCleanupTestsNullWithoutBindingAnOperator(int mode)
+    {
+        var services = new Services();
+        var (type, method) = Protocol("IDisposable");
+        services.Types[("System.IDisposable", null)] = type;
+        Set(type, "get_IsReferenceType", true);
+        Set(type, "get_IsValueType", false);
+        var local = Local("resource", type);
+        var cleanup = new UseDeclarationLowering(services, (UseDisposalMode)mode)
+            .Cleanup(new BoundVariableDeclarator(local, null));
+        var guard = Assert.IsType<BoundIfStatement>(cleanup);
+        var test = Assert.IsType<BoundIsPatternExpression>(guard.Condition);
+        Assert.Same(local, Assert.IsType<BoundLocalAccess>(test.Expression).Local);
+        var constant = Assert.IsType<BoundConstantPattern>(Assert.IsType<BoundNotPattern>(test.Pattern).Pattern);
+        Assert.Same(services.NullTypeSymbol, Assert.IsType<BoundLiteralExpression>(constant.Expression).Type);
+        var body = Assert.IsType<BoundBlockStatement>(guard.ThenNode);
+        var call = Assert.IsType<BoundExpressionStatement>(Assert.Single(body.Statements));
+        Assert.Same(method, Assert.IsType<BoundInvocationExpression>(call.Expression).Method);
+    }
+
     [Fact]
     public void OrdinaryDeclarationsReuseTheOriginalScope()
     {
@@ -245,14 +269,8 @@ public sealed class UseDisposalContractTests
     internal sealed class Services : UseLoweringServices
     {
         public NamedTypeSymbol UnitTypeSymbol => Unit;
-        public TypeSymbol NullTypeSymbol => throw new NotSupportedException();
+        public TypeSymbol NullTypeSymbol { get; } = Make<TypeSymbol>(SymbolKind.Type, "null", TypeKind.Null);
         public TypeSymbol ErrorTypeSymbol => throw new NotSupportedException();
-        public bool HasRuntimeSelfContract => false;
-        public TypeSymbol CreateNullableType(TypeSymbol type) => throw new NotSupportedException();
-        public Conversion ClassifyConversion(TypeSymbol source, TypeSymbol destination, bool includeUserDefined)
-            => new(isIdentity: ReferenceEquals(source, destination));
-        public MethodSymbol? ProjectRuntimeSelfOperator(TypeSymbol receiver, MethodSymbol method) => null;
-
         public RuntimeDisposalContract? DisposalContract { get; init; }
         internal Dictionary<(string Name, string? Assembly), NamedTypeSymbol> Types { get; } = new();
         internal List<(string Name, string? Assembly)> Lookups { get; } = new();
@@ -263,6 +281,11 @@ public sealed class UseDisposalContractTests
         }
         internal NamedTypeSymbol Unit { get; } = Make<NamedTypeSymbol>(SymbolKind.Type, "unit", TypeKind.Struct);
         public NamedTypeSymbol GetSpecialType(SpecialType specialType)
-            => specialType == SpecialType.System_Unit ? Unit : Make<NamedTypeSymbol>(SymbolKind.Type, "missing", TypeKind.Error);
+            => specialType switch
+            {
+                SpecialType.System_Unit => Unit,
+                SpecialType.System_Boolean => Make<NamedTypeSymbol>(SymbolKind.Type, "bool", TypeKind.Struct),
+                _ => Make<NamedTypeSymbol>(SymbolKind.Type, "missing", TypeKind.Error)
+            };
     }
 }

@@ -1141,8 +1141,10 @@ an exception model or infer the compiler host from the output target.
 On targets with exception unwinding, `UseDeclarationLowering` builds one
 protected scope per acquired resource, including comma-separated declarators.
 The synchronous lowerer and async normalization share this algorithm.
-`UseLoweringServices` adds operator lookup and bound node types for null guards
-and pin cleanup. Async normalization marks lifetimes for the state machine.
+`UseLoweringServices` adds bound node types for null guards and pin cleanup.
+Reference cleanup uses an `is not null` pattern, so a resource cannot
+override the guard with its own comparison operators. Async normalization
+marks lifetimes for the state machine.
 Targets selecting `UseExceptionHandling = false` keep their explicit scope-exit
 path and share only the individual cleanup operation.
 

@@ -7,6 +7,21 @@
 
 # neoCLR CLI bridge and native metadata replacement
 
+## Resource identity checks (2026-12-13)
+
+Scope exit must skip null references and dispose acquired resources
+without invoking a user comparison. Both lowerers use the same null
+pattern for locals and hoisted fields. The portable body planner can
+branch on the reference null test directly, without requiring general
+case patterns. The neoCLR adapter already supports this operation
+through `IsNull`. The CLI bridge uses the corresponding .NET null test.
+No new metadata encoding or runtime service is required.
+
+The shared cleanup contracts and portable planner tests cover the
+generated guards. The overloaded comparison regression executes on
+.NET. Native execution still needs verification with a resource whose
+inequality operator has an observable side effect.
+
 ## Async completion and receiver representation (2026-12-13)
 
 Shared completion lowering asks the selected builder whether completion

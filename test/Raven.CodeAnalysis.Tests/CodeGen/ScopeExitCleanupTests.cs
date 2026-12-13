@@ -257,8 +257,11 @@ public sealed class ScopeExitCleanupTests
         => Assert.Contains(Create("public static func Run() { use a = Resource(1) }", "Missing").GetDiagnostics(),
             d => d.Severity == DiagnosticSeverity.Error);
 
-    [Fact]
-    public void PortableBodyPlannerAcceptsCleanupWithoutExceptionRegions()
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void PortableBodyPlannerRequiresReferenceNullChecksForCleanup(bool supportsNullCheck, bool supportsPatterns)
     {
         var compilation = Create("""
             public static func Run() -> int {
@@ -270,11 +273,15 @@ public sealed class ScopeExitCleanupTests
         var tree = compilation.SyntaxTrees.Single();
         var syntax = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single(method => method.Identifier.ValueText == "Run");
         var symbol = (MethodSymbol)compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax)!;
-        var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>(),
+        var instructions = Enum.GetValues<LinearInstructionKind>()
+            .Where(kind => supportsNullCheck || kind != LinearInstructionKind.ReferenceIsNull);
+        var capabilities = new EmissionCapabilities(Enum.GetValues<EmissionPrimitiveType>(), instructions,
             Enum.GetValues<EmissionDeclarationKind>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(), Enum.GetValues<Accessibility>(),
-            allowsRootClassLocals: true, allowsRootClassSignatures: true, allowsInterfaceSignatures: true, allowsInterfaceDispatch: true);
+            allowsRootClassLocals: true, allowsRootClassSignatures: true, allowsInterfaceSignatures: true, allowsInterfaceDispatch: true,
+            allowsCasePatterns: supportsPatterns);
         Assert.True(SourceCallablePlan.TryCreate(symbol, out var plan, capabilities));
-        Assert.True(plan!.TryLowerBody(compilation, _ => false, out _, out var failure, capabilities), failure?.Detail);
+        var admitted = plan!.TryLowerBody(compilation, _ => false, out _, out var failure, capabilities);
+        Assert.True(admitted == supportsNullCheck, failure?.Detail);
     }
 
     [Fact]

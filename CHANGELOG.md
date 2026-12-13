@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-13: Prevent overloaded inequality from suppressing disposal of non-null resources, including after async suspension.
+
 - 2026-12-13: Port async fault and cancellation handling to Raven and remove temporary collections from hoisted resource cleanup.
 
 - 2026-12-13: Preserve `Task.CompletedTask` as a result in suspended `Task<Task>` methods and use typed defaults for synthetic async completion.
