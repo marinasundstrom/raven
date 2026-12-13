@@ -139,44 +139,6 @@ internal static class IteratorLowerer
         return moveNext;
     }
 
-    private static BoundBlockStatement CreateCurrentGetterBody(SynthesizedIteratorTypeSymbol stateMachine)
-    {
-        var currentAccess = new BoundFieldAccess(stateMachine.CurrentField);
-        var returnStatement = new BoundReturnStatement(currentAccess);
-        return new BoundBlockStatement(new[] { returnStatement });
-    }
-
-    private static BoundBlockStatement CreateNonGenericCurrentGetterBody(
-        Compilation compilation,
-        SynthesizedIteratorTypeSymbol stateMachine)
-    {
-        var currentAccess = new BoundFieldAccess(stateMachine.CurrentField);
-        var objectType = compilation.GetSpecialType(SpecialType.System_Object);
-        var result = ConvertIfNeeded(compilation, currentAccess, objectType);
-
-        var returnStatement = new BoundReturnStatement(result);
-        return new BoundBlockStatement(new[] { returnStatement });
-    }
-
-    private static BoundBlockStatement CreateDisposeBody(SynthesizedIteratorTypeSymbol stateMachine)
-    {
-        var statements = new List<BoundStatement>();
-
-        var literal = new BoundLiteralExpression(
-            BoundLiteralExpressionKind.NumericLiteral,
-            -1,
-            stateMachine.StateField.Type);
-        var assignment = new BoundFieldAssignmentExpression(
-            null,
-            stateMachine.StateField,
-            literal,
-            stateMachine.Compilation.GetSpecialType(SpecialType.System_Unit));
-        statements.Add(new BoundAssignmentStatement(assignment));
-
-        statements.Add(new BoundReturnStatement(null));
-        return new BoundBlockStatement(statements);
-    }
-
     private static BoundBlockStatement CreateAsyncDisposeBody(SynthesizedIteratorTypeSymbol stateMachine)
     {
         var statements = new List<BoundStatement>();
@@ -202,16 +164,8 @@ internal static class IteratorLowerer
             }
         }
 
-        var literal = new BoundLiteralExpression(
-            BoundLiteralExpressionKind.NumericLiteral,
-            -1,
-            stateMachine.StateField.Type);
-        var assignment = new BoundFieldAssignmentExpression(
-            null,
-            stateMachine.StateField,
-            literal,
-            stateMachine.Compilation.GetSpecialType(SpecialType.System_Unit));
-        statements.Add(new BoundAssignmentStatement(assignment));
+        statements.Add(IteratorHelperLowering.SetState(stateMachine.StateField,
+            stateMachine.Compilation.GetSpecialType(SpecialType.System_Unit), -1));
 
         var cleanup = new BoundBlockStatement(statements);
         var pendingCleanup = stateMachine.DisposeBody ?? new BoundBlockStatement([]);
@@ -222,138 +176,47 @@ internal static class IteratorLowerer
         return AsyncLowerer.Rewrite(stateMachine.AsyncDisposeMethod!, body);
     }
 
-    private static BoundBlockStatement CreateResetBody(
-        Compilation compilation,
-        SynthesizedIteratorTypeSymbol stateMachine)
-    {
-        var notSupportedType = compilation.GetTypeByMetadataName("System.NotSupportedException") as NamedTypeSymbol;
-        var constructor = notSupportedType?
-            .Constructors
-            .FirstOrDefault(static ctor => !ctor.IsStatic && ctor.Parameters.Length == 0);
-
-        if (constructor is null)
-            return new BoundBlockStatement(new[] { new BoundReturnStatement(null) });
-
-        var creation = new BoundObjectCreationExpression(constructor, Array.Empty<BoundExpression>());
-        var throwStatement = new BoundThrowStatement(creation);
-        return new BoundBlockStatement(new BoundStatement[] { throwStatement });
-    }
-
-    // Both interfaces restart the same machine. Returning self directly also keeps
-    // a generic enclosing type bound without calling through its open definition.
-    private static BoundBlockStatement CreateGetEnumeratorBody(
-        Compilation compilation,
-        SynthesizedIteratorTypeSymbol stateMachine,
-        MethodSymbol method)
-    {
-        var initialState = new BoundLiteralExpression(
-            BoundLiteralExpressionKind.NumericLiteral,
-            0,
-            stateMachine.StateField.Type);
-        var assignment = new BoundFieldAssignmentExpression(
-            null,
-            stateMachine.StateField,
-            initialState,
-            compilation.GetSpecialType(SpecialType.System_Unit));
-        var result = ConvertIfNeeded(compilation, new BoundSelfExpression(stateMachine), method.ReturnType);
-
-        return new BoundBlockStatement([
-            new BoundAssignmentStatement(assignment),
-            new BoundReturnStatement(result),
-        ]);
-    }
-
-    private static BoundBlockStatement CreateAsyncMoveNextBody(
-        Compilation compilation,
-        SynthesizedIteratorTypeSymbol stateMachine)
-    {
-        var method = stateMachine.AsyncMoveNextMethod!;
-        var moveNextInvocation = new BoundInvocationExpression(
-            stateMachine.MoveNextMethod,
-            Array.Empty<BoundExpression>(),
-            receiver: new BoundSelfExpression(stateMachine));
-
-        BoundExpression result = moveNextInvocation;
-        if (method.ReturnType is NamedTypeSymbol valueTaskOfBoolType)
-        {
-            var constructor = valueTaskOfBoolType.Constructors
-                .FirstOrDefault(candidate =>
-                    !candidate.IsStatic &&
-                    candidate.Parameters.Length == 1 &&
-                    candidate.Parameters[0].Type.SpecialType == SpecialType.System_Boolean);
-
-            if (constructor is not null)
-            {
-                result = new BoundObjectCreationExpression(constructor, new[] { moveNextInvocation });
-            }
-            else
-            {
-                result = ConvertIfNeeded(compilation, result, method.ReturnType);
-            }
-        }
-        else
-        {
-            result = ConvertIfNeeded(compilation, result, method.ReturnType);
-        }
-
-        return new BoundBlockStatement(new[] { new BoundReturnStatement(result) });
-    }
-
     private static BoundBlockStatement CreateAsyncGetEnumeratorBody(
         Compilation compilation,
         SynthesizedIteratorTypeSymbol stateMachine)
     {
-        var statements = new List<BoundStatement>();
-
-        var literal = new BoundLiteralExpression(
-            BoundLiteralExpressionKind.NumericLiteral,
-            0,
-            stateMachine.StateField.Type);
-        var assignment = new BoundFieldAssignmentExpression(
-            null,
-            stateMachine.StateField,
-            literal,
-            compilation.GetSpecialType(SpecialType.System_Unit));
-        statements.Add(new BoundAssignmentStatement(assignment));
-
+        var method = stateMachine.AsyncGetEnumeratorMethod!;
+        IEnumerable<BoundStatement>? cancellation = null;
         if (stateMachine.EnumeratorCancellationParameter is { } cancellationParameter &&
             stateMachine.EnumeratorCancellationOriginalParameterField is { } originalCancellationField &&
             stateMachine.ParameterFieldMap.TryGetValue(cancellationParameter, out var effectiveCancellationField))
         {
-            var enumeratorCancellationToken = stateMachine.AsyncGetEnumeratorMethod!.Parameters[0];
-            statements.AddRange(CreateEnumeratorCancellationAssignments(
+            var enumeratorCancellationToken = method.Parameters[0];
+            cancellation = CreateEnumeratorCancellationAssignments(
                 compilation,
                 originalCancellationField,
                 effectiveCancellationField,
                 stateMachine.CombinedTokensField,
-                enumeratorCancellationToken));
+                enumeratorCancellationToken);
         }
 
-        BoundExpression result = new BoundSelfExpression(stateMachine);
-        var method = stateMachine.AsyncGetEnumeratorMethod!;
-        result = ConvertIfNeeded(compilation, result, method.ReturnType);
-        statements.Add(new BoundReturnStatement(result));
-
-        return new BoundBlockStatement(statements);
+        return IteratorHelperLowering.GetEnumerator(compilation, stateMachine, stateMachine.StateField,
+            method.ReturnType, cancellation);
     }
 
     private static void EnsureIteratorHelpers(Compilation compilation, SynthesizedIteratorTypeSymbol stateMachine)
     {
         if (stateMachine.CurrentGetterBody is null)
         {
-            var body = CreateCurrentGetterBody(stateMachine);
+            var body = IteratorHelperLowering.Current(compilation, stateMachine.CurrentField, stateMachine.CurrentField.Type);
             stateMachine.SetCurrentGetterBody(body);
         }
 
         if (stateMachine.NonGenericCurrentGetterBody is null)
         {
-            var body = CreateNonGenericCurrentGetterBody(compilation, stateMachine);
+            var body = IteratorHelperLowering.Current(compilation, stateMachine.CurrentField,
+                compilation.GetSpecialType(SpecialType.System_Object));
             stateMachine.SetNonGenericCurrentGetterBody(body);
         }
 
         if (stateMachine.DisposeMethod is not null && stateMachine.DisposeBody is null)
         {
-            var body = CreateDisposeBody(stateMachine);
+            var body = IteratorHelperLowering.Dispose(stateMachine.StateField, compilation.GetSpecialType(SpecialType.System_Unit));
             stateMachine.SetDisposeBody(body);
         }
 
@@ -365,25 +228,28 @@ internal static class IteratorLowerer
 
         if (stateMachine.ResetMethod is not null && stateMachine.ResetBody is null)
         {
-            var body = CreateResetBody(compilation, stateMachine);
+            var body = IteratorHelperLowering.Reset(compilation.GetTypeByMetadataName("System.NotSupportedException") as NamedTypeSymbol);
             stateMachine.SetResetBody(body);
         }
 
         if (stateMachine.GenericGetEnumeratorMethod is not null && stateMachine.GenericGetEnumeratorBody is null)
         {
-            var body = CreateGetEnumeratorBody(compilation, stateMachine, stateMachine.GenericGetEnumeratorMethod);
+            var body = IteratorHelperLowering.GetEnumerator(compilation, stateMachine, stateMachine.StateField,
+                stateMachine.GenericGetEnumeratorMethod.ReturnType);
             stateMachine.SetGenericGetEnumeratorBody(body);
         }
 
         if (stateMachine.NonGenericGetEnumeratorMethod is not null && stateMachine.NonGenericGetEnumeratorBody is null)
         {
-            var body = CreateGetEnumeratorBody(compilation, stateMachine, stateMachine.NonGenericGetEnumeratorMethod);
+            var body = IteratorHelperLowering.GetEnumerator(compilation, stateMachine, stateMachine.StateField,
+                stateMachine.NonGenericGetEnumeratorMethod.ReturnType);
             stateMachine.SetNonGenericGetEnumeratorBody(body);
         }
 
         if (stateMachine.AsyncMoveNextMethod is not null && stateMachine.AsyncMoveNextBody is null)
         {
-            var body = CreateAsyncMoveNextBody(compilation, stateMachine);
+            var body = IteratorHelperLowering.MoveNextAsync(compilation, stateMachine,
+                stateMachine.MoveNextMethod, stateMachine.AsyncMoveNextMethod.ReturnType);
             stateMachine.SetAsyncMoveNextBody(body);
         }
 
@@ -392,26 +258,6 @@ internal static class IteratorLowerer
             var body = CreateAsyncGetEnumeratorBody(compilation, stateMachine);
             stateMachine.SetAsyncGetEnumeratorBody(body);
         }
-    }
-
-    private static BoundExpression ConvertIfNeeded(
-        Compilation compilation,
-        BoundExpression expression,
-        TypeSymbol targetType)
-    {
-        if (SymbolEqualityComparer.Default.Equals(expression.Type, targetType))
-            return expression;
-
-        var conversion = compilation.ClassifyConversion(expression.Type, targetType);
-        if (!conversion.Exists)
-        {
-            var fromType = expression.Type;
-            var isReference = !fromType.IsValueType && targetType.IsReferenceType;
-            var isBoxing = fromType.IsValueType && targetType.IsReferenceType;
-            conversion = new Conversion(isImplicit: true, isReference: isReference, isBoxing: isBoxing);
-        }
-
-        return new BoundConversionExpression(expression, targetType, conversion);
     }
 
     private static BoundBlockStatement RewriteIteratorMethodBody(
@@ -480,7 +326,7 @@ internal static class IteratorLowerer
 
         BoundExpression returnExpression = new BoundLocalAccess(stateMachineLocal);
         var returnType = method.ReturnType;
-        returnExpression = ConvertIfNeeded(compilation, returnExpression, returnType);
+        returnExpression = IteratorHelperLowering.ConvertIfNeeded(compilation, returnExpression, returnType);
 
         statements.Add(new BoundReturnStatement(returnExpression));
 
@@ -1322,7 +1168,7 @@ internal static class IteratorLowerer
                 throw new InvalidOperationException("Return infrastructure not initialized.");
 
             var value = expression ?? CreateBoolLiteral(false);
-            value = ConvertIfNeeded(_compilation, value, _boolType);
+            value = IteratorHelperLowering.ConvertIfNeeded(_compilation, value, _boolType);
 
             var localAccess = new BoundLocalAccess(_resultLocal);
 
@@ -1657,7 +1503,7 @@ internal static class IteratorLowerer
                 new BoundLabeledStatement(beginLabel, new BoundBlockStatement(Array.Empty<BoundStatement>())),
                 new BoundConditionalGotoStatement(
                     breakLabel,
-                    ConvertIfNeeded(
+                    IteratorHelperLowering.ConvertIfNeeded(
                         _compilation,
                         new BoundInvocationExpression(
                             moveNextMethod,
@@ -1753,7 +1599,7 @@ internal static class IteratorLowerer
         {
             if (loopLocal is not null)
             {
-                var convertedValue = ConvertIfNeeded(_compilation, valueExpression, loopLocal.Type);
+                var convertedValue = IteratorHelperLowering.ConvertIfNeeded(_compilation, valueExpression, loopLocal.Type);
                 yield return CreateHoistedAssignment(loopLocal, convertedValue);
             }
 

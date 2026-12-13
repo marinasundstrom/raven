@@ -1,0 +1,80 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+internal static class IteratorHelperLowering {
+    internal static func Current(services: TypeInferenceServices, current: FieldSymbol, returnType: TypeSymbol) -> BoundBlockStatement =>
+        Return(ConvertIfNeeded(services, BoundFieldAccess(current), returnType))
+
+    internal static func Dispose(state: FieldSymbol, unitType: TypeSymbol) -> BoundBlockStatement =>
+        BoundBlockStatement(ImmutableArray.Create<BoundStatement>(SetState(state, unitType, -1), BoundReturnStatement(null)))
+
+    internal static func SetState(state: FieldSymbol, unitType: TypeSymbol, value: int) -> BoundAssignmentStatement {
+        let literal = BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, value, state.Type)
+        return BoundAssignmentStatement(BoundFieldAssignmentExpression(null, state, literal, unitType))
+    }
+
+    internal static func Reset(notSupported: NamedTypeSymbol?) -> BoundBlockStatement {
+        if let exceptionType: NamedTypeSymbol = notSupported {
+            for constructor in exceptionType.Constructors {
+                if !constructor.IsStatic && constructor.Parameters.Length == 0 {
+                    let error = BoundObjectCreationExpression(constructor, ImmutableArray<BoundExpression>.Empty)
+                    return BoundBlockStatement(ImmutableArray.Create<BoundStatement>(BoundThrowStatement(error)))
+                }
+            }
+        }
+
+        return Return(null)
+    }
+
+    // Return self directly to preserve the enclosing generic instantiation.
+    internal static func GetEnumerator(services: TypeInferenceMatchingServices, machine: TypeSymbol,
+        state: FieldSymbol, returnType: TypeSymbol, cancellation: IEnumerable<BoundStatement>? = null) -> BoundBlockStatement {
+        let start = SetState(state, services.GetSpecialType(SpecialType.System_Unit), 0)
+        let result = BoundReturnStatement(ConvertIfNeeded(services, BoundSelfExpression(machine), returnType))
+        let setup: IEnumerable<BoundStatement> = cancellation else {
+            return BoundBlockStatement(ImmutableArray.Create<BoundStatement>(start, result))
+        }
+
+        let statements = ImmutableArray.CreateBuilder<BoundStatement>()
+        statements.Add(start)
+        statements.AddRange(setup)
+        statements.Add(result)
+        return BoundBlockStatement(statements.DrainToImmutable())
+    }
+
+    internal static func MoveNextAsync(services: TypeInferenceServices, machine: TypeSymbol,
+        moveNext: MethodSymbol, returnType: TypeSymbol) -> BoundBlockStatement {
+        let call = BoundInvocationExpression(moveNext, ImmutableArray<BoundExpression>.Empty, BoundSelfExpression(machine))
+        if let task: NamedTypeSymbol = returnType {
+            for constructor in task.Constructors {
+                let parameters = constructor.Parameters
+                if !constructor.IsStatic && parameters.Length == 1 && parameters[0].Type.SpecialType == SpecialType.System_Boolean {
+                    return Return(BoundObjectCreationExpression(constructor, [call]))
+                }
+            }
+        }
+
+        return Return(ConvertIfNeeded(services, call, returnType))
+    }
+
+    private static func Return(expression: BoundExpression?) -> BoundBlockStatement =>
+        BoundBlockStatement(ImmutableArray.Create<BoundStatement>(BoundReturnStatement(expression)))
+
+    internal static func ConvertIfNeeded(services: TypeInferenceServices, expression: BoundExpression, targetType: TypeSymbol) -> BoundExpression {
+        let source = expression.Type!
+        if SymbolEqualityComparer.Default.Equals(source, targetType) {
+            return expression
+        }
+
+        var conversion = services.ClassifyConversion(source, targetType, true)
+        if !conversion.Exists {
+            let isValue = source.IsValueType
+            let toReference = targetType.IsReferenceType
+            conversion = Conversion(isImplicit: true, isReference: !isValue && toReference, isBoxing: isValue && toReference)
+        }
+
+        return BoundConversionExpression(expression, targetType, conversion)
+    }
+}

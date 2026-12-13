@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Iterator state machine helpers (2026-12-13)
+
+Both sources build Current, Dispose, Reset, enumerator restart and
+MoveNextAsync bodies from bound symbols. The C# adapter still owns
+machine creation, cancellation token selection and async disposal.
+The tests target the .NET representation and run against both sources.
+
+On .NET 11, 112 focused tests and 5,397 C# parity tests passed.
+The isolated Raven helpers passed IL verification and all eight new
+tests. The typed expression invariant uses an explicit null assertion
+in both sources, producing RAV0403 in the Raven probe. Full-library
+Raven integration and native neoCLR execution remain unverified here.
+
 ## Iterator analysis (2026-12-13)
 
 Ported yield detection and iterator classification to Raven. Binding and

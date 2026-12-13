@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Iterator helper allocations (2026-12-13)
+
+The original .NET iterator helpers copied short arrays and temporary
+lists into immutable blocks. Both implementations now construct the
+fixed-size blocks with immutable arrays. The runtime adapter supplies
+cancellation setup only for async enumerators that need it. Its current
+implementation creates a list containing a single conditional. When
+porting the cancellation logic, pass that statement directly and reuse
+the token equality lookup for identical receiver and argument types.
+
 ## Iterator return type identity (2026-12-13)
 
 A nested type named `IAsyncEnumerable<T>` or `IAsyncEnumerator<T>`

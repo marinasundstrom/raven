@@ -1,5 +1,19 @@
 # Runtime Contracts
 
+## Iterator state machine helpers (.NET only, 2026-12-13)
+
+`IteratorHelperLowering` builds the standard enumerator members from
+the selected fields, methods and conversion services. Generic and
+non-generic enumeration restart the same machine, preserving the
+constructed enclosing type. Async enumeration runs any cancellation
+setup after the restart and before returning the machine.
+
+The .NET adapter resolves `System.NotSupportedException` for `Reset`.
+If the runtime lacks a parameterless instance constructor, the existing
+fallback returns without resetting. The async adapter wraps a synchronous
+boolean result when the return type provides a matching constructor.
+Native neoCLR generators retain their own calling convention.
+
 ## Iterator recognition (2026-12-13)
 
 Binding, lambda target checking and .NET lowering use `IteratorAnalysis`

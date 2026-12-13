@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-13: Ported .NET iterator helper lowering to Raven and removed intermediate collections from fixed-size helper bodies in both implementations.
+
 - 2026-12-13: Binding and lowering now agree on standard iterator signatures. Nested types named `IAsyncEnumerable<T>` or `IAsyncEnumerator<T>` no longer qualify as standard async iterator interfaces.
 
 - 2026-12-13: Port yield-from lowering to Raven and reuse unchanged blocks in both implementations.
