@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Yield delegation lowering (2026-12-13)
+
+Both sources use the existing conversion contract and source locals
+directly. The statement and expression forms preserve the iteration
+descriptor. Nested functions remain independent. Blocks copy statements
+only after a change and retain scope and disposal information.
+
+On .NET 11 the bootstrap compiler passed 53 focused tests and 5,379
+C# parity cases. All seven shared cases passed against the isolated
+Raven lowerer. IL verification succeeded with two compiler warnings
+for explicit null suppression. The .NET 10 core and neoCLR adapter
+built successfully. Native execution and full Raven integration
+remain unverified for this commit.
+
 ## Declared async factory defaults (2026-12-13)
 
 The C# binder now binds omitted arguments on the selected pattern or

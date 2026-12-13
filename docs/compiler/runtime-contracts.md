@@ -1,5 +1,18 @@
 # Runtime Contracts
 
+## Iterator delegation (2026-12-13)
+
+`YieldFromLowerer` rewrites a delegation into a loop over the original
+source. A fresh immutable local holds each element. The compiler applies
+the selected conversion at the yield site. Expression-form delegation
+ends with unit. Nested functions own their own delegations.
+
+The loop carries the existing iteration information, including any
+cancellation token and bound factory arguments. Both the .NET iterator
+state machine and native neoCLR generator preparation run this pass
+before async enumeration lowering. Each backend retains ownership of
+suspension and disposal. No new runtime or metadata format is required.
+
 ## Async enumeration (2026-12-13)
 
 Before state-machine analysis, AwaitLoopLowering acquires one cursor,

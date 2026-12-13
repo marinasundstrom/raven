@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-13: Port yield-from lowering to Raven and reuse unchanged blocks in both implementations.
+
 - 2026-12-13: Honor declared optional GetAsyncEnumerator arguments during async iteration and preserve unrelated defaults when forwarding cancellation.
 
 - 2026-12-13: Port await-for expansion to Raven, preserve addressable value-type cursors and place a bound extension receiver in its declared slot.

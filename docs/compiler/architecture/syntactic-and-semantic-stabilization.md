@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Unchanged delegation blocks (2026-12-13)
+
+Both implementations rebuilt a statement block even if visiting its
+children made no changes. The generic list visitor yields a fresh
+sequence. The delegation pass now uses the immutable statements already
+held by the block and allocates a builder only on the first replacement.
+Rebuilt blocks keep the original disposal locals and IL scope flag.
+The shared test originally failed on both implementations. The generic
+visitor contract remains unchanged.
+
 ## Optional async enumerator factory arguments (2026-12-13)
 
 The binder accepted factories with optional parameters, but expansion

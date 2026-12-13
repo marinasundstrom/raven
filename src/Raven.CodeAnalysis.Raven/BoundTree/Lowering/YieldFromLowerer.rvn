@@ -1,0 +1,62 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal class YieldFromLowerer(owner: MethodSymbol, conversions: TypeInferenceServices) : BoundTreeRewriter {
+    private var _localCounter: int = 0
+
+    internal static func Rewrite(method: MethodSymbol, services: TypeInferenceServices, body: BoundBlockStatement) -> BoundBlockStatement =>
+        (BoundBlockStatement)YieldFromLowerer(method, services).VisitStatement(body)!
+
+    override func VisitFunctionExpression(node: BoundFunctionExpression) -> BoundNode? => node
+
+    // Blocks already store immutable statements. Copy only on the first change.
+    override func VisitBlockStatement(node: BoundBlockStatement) -> BoundNode? {
+        let statements = node.Statements.ToImmutableArray()
+        var changes: ImmutableArray<BoundStatement>.Builder? = null
+        for i in 0..statements.Length {
+            let statement = statements[i]
+            let rewritten = VisitStatement(statement)
+            if !object.ReferenceEquals(statement, rewritten) {
+                let builder = changes ?? statements.ToBuilder()
+                builder[i] = rewritten
+                changes = builder
+            }
+        }
+        let result: ImmutableArray<BoundStatement>.Builder = changes else {
+            return node
+        }
+        return BoundBlockStatement(result.MoveToImmutable(), node.LocalsToDispose, node.IntroduceILScope)
+    }
+
+    override func VisitYieldStatement(node: BoundYieldStatement) -> BoundNode? {
+        return if let iteration: ForIterationInfo = node.Iteration {
+            CreateLoop(node.Expression, iteration, node.ElementType, node.IteratorKind)
+        } else {
+            base.VisitYieldStatement(node)
+        }
+    }
+
+    override func VisitYieldExpression(node: BoundYieldExpression) -> BoundNode? {
+        let iteration: ForIterationInfo = node.Iteration else {
+            return base.VisitYieldExpression(node)
+        }
+        let expanded = CreateLoop(node.Expression, iteration, node.ElementType, node.IteratorKind)
+        let unitType = node.Type!
+        return BoundBlockExpression([expanded, BoundExpressionStatement(BoundUnitExpression(unitType))], unitType)
+    }
+
+    private func CreateLoop(collection: BoundExpression, iteration: ForIterationInfo, elementType: TypeSymbol, kind: IteratorMethodKind) -> BoundForStatement {
+        let source = iteration.ElementType
+        let local = SourceLocalSymbol("<yieldFromElement>${_localCounter}", source, false, owner,
+            owner.ContainingType, owner.ContainingNamespace, [Location.None], [])
+        _localCounter += 1
+        var value: BoundExpression = BoundLocalAccess(local)
+        if !SymbolEqualityComparer.Default.Equals(source, elementType) {
+            value = BoundConversionExpression(value, elementType, conversions.ClassifyConversion(source, elementType, true))
+        }
+
+        return BoundForStatement(local, iteration, VisitExpression(collection)!, BoundYieldStatement(value, elementType, kind))
+    }
+}
