@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Async enumeration receivers (2026-12-13)
+
+AwaitLoopLowering builds the acquisition arguments in a single pass.
+The extension receiver already occupies parameter zero. Prepending it
+to a full vector of defaults supplied one argument too many. Forward
+cancellation only to matching parameters. Reuse an addressable cursor
+for advance, current and disposal when the enumerator is a value type.
+Keep labels around the loop and preserve incomplete bound nodes during
+recovery. The shared tests cover already-bound extension calls independently
+of source lookup.
+
 ## Binary operands across await (2026-12-13)
 
 A method returning Read() + await gate produced invalid IL even with a

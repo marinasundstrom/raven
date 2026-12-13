@@ -1,226 +1,51 @@
 using System;
-using System.Collections.Generic;
-using System.Linq;
 
 using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal static class AwaitForLowerer
+internal sealed class AwaitForLowerer(Symbol owner, Compilation compilation) : AwaitLoopLoweringServices
 {
+    private int _ordinal;
+
     public static BoundBlockStatement Rewrite(Symbol symbol, BoundBlockStatement body)
     {
         if (symbol is null)
             throw new ArgumentNullException(nameof(symbol));
         if (body is null)
             throw new ArgumentNullException(nameof(body));
+        if (symbol.ContainingAssembly is not SourceAssemblySymbol source)
+            throw new InvalidOperationException("Await-for lowering requires a source assembly containing symbol.");
 
-        var compilation = GetCompilation(symbol);
-        var rewriter = new Rewriter(symbol, compilation);
-        return (BoundBlockStatement)rewriter.VisitStatement(body)!;
+        var services = new AwaitForLowerer(symbol, source.Compilation);
+        return (BoundBlockStatement)new AwaitLoopLowering(services).VisitStatement(body)!;
     }
 
-    private static Compilation GetCompilation(Symbol symbol)
-    {
-        if (symbol.ContainingAssembly is SourceAssemblySymbol sourceAssembly)
-            return sourceAssembly.Compilation;
+    public TypeSymbol UnitType { get; } = compilation.GetSpecialType(SpecialType.System_Unit);
+    public TypeSymbol BooleanType => compilation.GetSpecialType(SpecialType.System_Boolean);
 
-        throw new InvalidOperationException("Await-for lowering requires a source assembly containing symbol.");
+    public LocalSymbol Enumerator(TypeSymbol type) => new SourceLocalSymbol(
+        $"<asyncEnumerator>__awaitfor_{_ordinal++}", type, true, owner, owner.ContainingType,
+        owner.ContainingNamespace, [Location.None], []);
+
+    public bool IsCancellationToken(ParameterSymbol parameter) =>
+        AsyncIteratorCancellationUtilities.IsCancellationTokenParameter(compilation, parameter);
+
+    public BoundExpression Await(BoundExpression operand)
+    {
+        if (!AwaitablePattern.TryFind(operand.Type ?? compilation.ErrorTypeSymbol, null, out var awaitable, out _, out _))
+            return operand;
+
+        var result = awaitable.GetResultMethod.ReturnType;
+        return new BoundAwaitExpression(operand, result.SpecialType == SpecialType.System_Void ? UnitType : result,
+            awaitable.AwaiterType, awaitable.GetAwaiterMethod, awaitable.GetResultMethod, awaitable.IsCompletedProperty);
     }
 
-    private sealed class Rewriter : BoundTreeRewriter
+    public BoundExpression Convert(BoundExpression value, TypeSymbol type)
     {
-        private readonly Symbol _containingSymbol;
-        private readonly Compilation _compilation;
-        private readonly TypeSymbol _unitType;
-        private int _tempCounter;
-
-        public Rewriter(Symbol containingSymbol, Compilation compilation)
-        {
-            _containingSymbol = containingSymbol;
-            _compilation = compilation;
-            _unitType = compilation.GetSpecialType(SpecialType.System_Unit);
-        }
-
-        public override BoundNode? VisitFunctionExpression(BoundFunctionExpression node) => node;
-
-        public override BoundNode? VisitLabeledStatement(BoundLabeledStatement node)
-        {
-            var labels = new List<LabelSymbol>();
-            BoundStatement current = node;
-            while (current is BoundLabeledStatement labeled)
-            {
-                labels.Add(labeled.Label);
-                current = labeled.Statement;
-            }
-            return current is BoundForStatement loop && loop.Iteration.Kind == ForIterationKind.Async
-                ? RewriteFor(loop, labels)
-                : base.VisitLabeledStatement(node);
-        }
-
-        public override BoundNode? VisitForStatement(BoundForStatement node) => RewriteFor(node, []);
-
-        private BoundNode? RewriteFor(BoundForStatement node, List<LabelSymbol> labels)
-        {
-            if (node.Iteration.Kind != ForIterationKind.Async ||
-                node.Iteration.GetEnumeratorMethod is not MethodSymbol getAsyncEnumeratorMethod ||
-                node.Iteration.MoveNextAsyncMethod is not MethodSymbol moveNextAsyncMethod ||
-                node.Iteration.CurrentGetter is not MethodSymbol currentGetter)
-            {
-                return base.VisitForStatement(node);
-            }
-
-            var collection = VisitExpression(node.Collection) ?? node.Collection;
-            var body = VisitStatement(node.Body) ?? node.Body;
-
-            var statements = new List<BoundStatement>();
-
-            if (node.Local is not null)
-            {
-                statements.Add(new BoundLocalDeclarationStatement(
-                    new[] { new BoundVariableDeclarator(node.Local, initializer: null) }));
-            }
-
-            var enumeratorType = getAsyncEnumeratorMethod.ReturnType;
-            var enumeratorLocal = CreateTempLocal("asyncEnumerator", enumeratorType);
-
-            BoundExpression getEnumeratorInvocation;
-            var optionalArguments = getAsyncEnumeratorMethod.Parameters
-                .Select(static parameter => (BoundExpression)new BoundDefaultValueExpression(parameter.Type))
-                .ToArray();
-
-            if (node.Iteration.CancellationToken is { } cancellationToken)
-            {
-                for (var index = 0; index < getAsyncEnumeratorMethod.Parameters.Length; index++)
-                {
-                    if (AsyncIteratorCancellationUtilities.IsCancellationTokenParameter(_compilation, getAsyncEnumeratorMethod.Parameters[index]))
-                        optionalArguments[index] = VisitExpression(cancellationToken)!;
-                }
-            }
-
-            if (getAsyncEnumeratorMethod.IsExtensionMethod)
-            {
-                var extensionArguments = new List<BoundExpression>(optionalArguments.Length + 1) { collection };
-                extensionArguments.AddRange(optionalArguments);
-
-                getEnumeratorInvocation = new BoundInvocationExpression(
-                    getAsyncEnumeratorMethod,
-                    extensionArguments,
-                    receiver: null,
-                    extensionReceiver: collection);
-            }
-            else
-            {
-                getEnumeratorInvocation = new BoundInvocationExpression(
-                    getAsyncEnumeratorMethod,
-                    optionalArguments,
-                    receiver: collection);
-            }
-
-            statements.Add(new BoundLocalDeclarationStatement(
-                new[] { new BoundVariableDeclarator(enumeratorLocal, getEnumeratorInvocation) }));
-
-            var moveNextInvocation = new BoundInvocationExpression(
-                moveNextAsyncMethod,
-                Array.Empty<BoundExpression>(),
-                receiver: new BoundLocalAccess(enumeratorLocal));
-            var moveNextAwait = ConvertToBoolIfNeeded(CreateAwaitExpression(moveNextInvocation));
-            var loopBodyStatements = new List<BoundStatement>();
-
-            if (node.Local is not null)
-            {
-                var currentInvocation = new BoundInvocationExpression(
-                    currentGetter,
-                    Array.Empty<BoundExpression>(),
-                    receiver: new BoundLocalAccess(enumeratorLocal));
-
-                BoundExpression currentValue = currentInvocation;
-                if (!SymbolEqualityComparer.Default.Equals(currentValue.Type, node.Local.Type))
-                    currentValue = ConvertIfNeeded(currentValue, node.Local.Type);
-
-                var assignment = new BoundLocalAssignmentExpression(
-                    node.Local,
-                    new BoundLocalAccess(node.Local),
-                    currentValue,
-                    _unitType);
-                loopBodyStatements.Add(new BoundAssignmentStatement(assignment));
-            }
-
-            loopBodyStatements.Add(body);
-            BoundStatement iterationLoop = new BoundWhileStatement(moveNextAwait, new BoundBlockStatement(loopBodyStatements));
-            // The source labels name the iteration loop, not the acquisition/
-            // disposal block. Preserve that target through both async lowerings.
-            for (int index = labels.Count - 1; index >= 0; --index)
-                iterationLoop = new BoundLabeledStatement(labels[index], iterationLoop);
-            var loop = new BoundBlockStatement([iterationLoop]);
-
-            if (node.Iteration.DisposeAsyncMethod is { } disposeAsyncMethod)
-            {
-                var dispose = new BoundInvocationExpression(disposeAsyncMethod, [], receiver: new BoundLocalAccess(enumeratorLocal));
-                var cleanup = new BoundBlockStatement([new BoundExpressionStatement(CreateAwaitExpression(dispose))]);
-                statements.Add(new BoundTryStatement(loop, [], cleanup));
-            }
-            else
-            {
-                statements.Add(loop);
-            }
-            return new BoundBlockStatement(statements);
-        }
-
-        private SourceLocalSymbol CreateTempLocal(string nameHint, TypeSymbol type)
-        {
-            var containingType = _containingSymbol.ContainingType as NamedTypeSymbol;
-            var containingNamespace = _containingSymbol.ContainingNamespace;
-            var name = $"<{nameHint}>__awaitfor_{_tempCounter++}";
-            return new SourceLocalSymbol(
-                name,
-                type,
-                isMutable: true,
-                _containingSymbol,
-                containingType,
-                containingNamespace,
-                [Location.None],
-                Array.Empty<SyntaxReference>());
-        }
-
-        private BoundExpression CreateAwaitExpression(BoundExpression operand)
-        {
-            var operandType = operand.Type ?? _compilation.ErrorTypeSymbol;
-            if (!AwaitablePattern.TryFind(operandType, isAccessible: null, out var awaitable, out _, out _))
-                return operand;
-
-            var resultType = awaitable.GetResultMethod.ReturnType;
-            if (resultType.SpecialType == SpecialType.System_Void)
-                resultType = _unitType;
-
-            return new BoundAwaitExpression(
-                operand,
-                resultType,
-                awaitable.AwaiterType,
-                awaitable.GetAwaiterMethod,
-                awaitable.GetResultMethod,
-                awaitable.IsCompletedProperty);
-        }
-
-        private BoundExpression ConvertToBoolIfNeeded(BoundExpression expression)
-        {
-            var boolType = _compilation.GetSpecialType(SpecialType.System_Boolean);
-            if (SymbolEqualityComparer.Default.Equals(expression.Type, boolType))
-                return expression;
-
-            return ConvertIfNeeded(expression, boolType);
-        }
-
-        private BoundExpression ConvertIfNeeded(BoundExpression expression, TypeSymbol targetType)
-        {
-            if (SymbolEqualityComparer.Default.Equals(expression.Type, targetType))
-                return expression;
-
-            var conversion = _compilation.ClassifyConversion(expression.Type, targetType);
-            if (!conversion.Exists)
-                return expression;
-
-            return new BoundConversionExpression(expression, targetType, conversion);
-        }
+        if (SymbolEqualityComparer.Default.Equals(value.Type, type))
+            return value;
+        var conversion = compilation.ClassifyConversion(value.Type, type);
+        return conversion.Exists ? new BoundConversionExpression(value, type, conversion) : value;
     }
 }

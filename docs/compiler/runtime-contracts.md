@@ -1,5 +1,18 @@
 # Runtime Contracts
 
+## Async enumeration (2026-12-13)
+
+Before state-machine analysis, AwaitLoopLowering acquires one cursor,
+awaits each advance, reads Current for a bound item and awaits optional
+disposal on exit. Source labels belong to the loop inside the protected
+region. Value-type cursors need an addressable receiver for all three
+member calls. The host resolves awaiters, conversions, cancellation
+parameter identity and temporary symbols.
+
+The argument vector follows the selected factory signature. For a bound
+extension call the collection occupies the first parameter slot. This
+does not extend source-level lookup to new factory patterns.
+
 ## Binary expressions across suspension (2026-12-13)
 
 Evaluate eager operands from left to right, exactly once. When the right

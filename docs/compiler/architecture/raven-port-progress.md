@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async enumeration lowering (2026-12-13)
+
+The C# and Raven passes share the same service boundary for temporary
+symbols, awaitable discovery, conversions and cancellation. The bootstrap
+adapter is also used by native neoCLR preparation. The tests cover label
+ownership, disposal, cancellation, extension receivers and recovery.
+
+The .NET 11 bootstrap passed 141 focused cases and 5,370 parity tests.
+The isolated Raven component passed IL verification and all seven shared
+cases with null-suppression warnings. Native neoCLR was not executed.
+A separate regression exposed lost nonzero optional factory arguments.
+
 ## Async binary operand evaluation (2026-12-13)
 
 The C# pre-capture pass records await visits during its existing

@@ -1,0 +1,122 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+internal interface AwaitLoopLoweringServices {
+    val UnitType: TypeSymbol { get; }
+
+    val BooleanType: TypeSymbol { get; }
+
+    func Enumerator(type: TypeSymbol) -> LocalSymbol
+
+    func IsCancellationToken(parameter: ParameterSymbol) -> bool
+
+    func Await(operand: BoundExpression) -> BoundExpression
+
+    func Convert(value: BoundExpression, type: TypeSymbol) -> BoundExpression
+}
+
+internal class AwaitLoopLowering(services: AwaitLoopLoweringServices) : BoundTreeRewriter {
+    override func VisitFunctionExpression(node: BoundFunctionExpression) -> BoundNode? => node
+
+    override func VisitLabeledStatement(node: BoundLabeledStatement) -> BoundNode? {
+        var current: BoundStatement = node
+        while let labeled: BoundLabeledStatement = current {
+            current = labeled.Statement
+        }
+        if current is BoundForStatement iteration && CanExpand(iteration) {
+            return Expand(iteration, node)
+        }
+        return base.VisitLabeledStatement(node)
+    }
+
+    override func VisitForStatement(node: BoundForStatement) -> BoundNode? =>
+        if CanExpand(node) { Expand(node, null) } else { base.VisitForStatement(node) }
+
+    private static func CanExpand(node: BoundForStatement) -> bool {
+        let iteration = node.Iteration
+        let factory: MethodSymbol = iteration.GetEnumeratorMethod else {
+            return false
+        }
+        return iteration.Kind == ForIterationKind.Async && iteration.MoveNextAsyncMethod is not null &&
+            iteration.CurrentGetter is not null && (!factory.IsExtensionMethod || factory.Parameters.Length != 0)
+    }
+
+    private func Expand(node: BoundForStatement, labels: BoundLabeledStatement?) -> BoundStatement {
+        let iteration = node.Iteration
+        let factory = iteration.GetEnumeratorMethod!
+        let collection = VisitExpression(node.Collection)!
+        let acquisition = Acquire(factory, collection, iteration.CancellationToken)
+        let body = VisitStatement(node.Body)!
+        let iterator = services.Enumerator(factory.ReturnType)
+        let receiver = BoundLocalAccess(iterator)
+        let address = iterator.Type.IsValueType
+        let advance = BoundInvocationExpression(iteration.MoveNextAsyncMethod!, [], receiver, requiresReceiverAddress: address)
+        let condition = services.Convert(services.Await(advance), services.BooleanType)
+        let statements = List<BoundStatement>(3)
+        let loopBody = if let item: LocalSymbol = node.Local {
+            statements.Add(BoundLocalDeclarationStatement([BoundVariableDeclarator(item, null)]))
+            let current = BoundInvocationExpression(iteration.CurrentGetter!, [], receiver, requiresReceiverAddress: address)
+            let assignment = BoundLocalAssignmentExpression(item, BoundLocalAccess(item),
+                services.Convert(current, item.Type), services.UnitType)
+            BoundBlockStatement([BoundAssignmentStatement(assignment), body])
+        } else {
+            BoundBlockStatement([body])
+        }
+
+        statements.Add(BoundLocalDeclarationStatement([BoundVariableDeclarator(iterator, acquisition)]))
+        // Labels name the iteration loop, never acquisition or cleanup.
+        let expanded = BoundBlockStatement([WithLabels(labels, BoundWhileStatement(condition, loopBody))])
+        if let dispose: MethodSymbol = iteration.DisposeAsyncMethod {
+            let call = BoundInvocationExpression(dispose, [], receiver, requiresReceiverAddress: address)
+            let cleanup = BoundBlockStatement([BoundExpressionStatement(services.Await(call))])
+            statements.Add(BoundTryStatement(expanded, ImmutableArray<BoundCatchClause>.Empty, cleanup))
+        } else {
+            statements.Add(expanded)
+        }
+        return BoundBlockStatement(statements)
+    }
+
+    private static func WithLabels(labels: BoundLabeledStatement?, body: BoundStatement) -> BoundStatement {
+        if labels is null {
+            return body
+        }
+        let stack = Stack<LabelSymbol>()
+        var current: BoundStatement = labels!
+        while let labeled: BoundLabeledStatement = current {
+            stack.Push(labeled.Label)
+            current = labeled.Statement
+        }
+        var result = body
+        for label in stack {
+            result = BoundLabeledStatement(label, result)
+        }
+        return result
+    }
+
+    private func Acquire(factory: MethodSymbol, collection: BoundExpression, token: BoundExpression?) -> BoundInvocationExpression {
+        let parameters = factory.Parameters
+        let extension = factory.IsExtensionMethod
+        let arguments = if parameters.Length == 0 { Array.Empty<BoundExpression>() } else { BoundExpression[](parameters.Length) }
+        if extension {
+            arguments[0] = collection
+        }
+        var i = if extension { 1 } else { 0 }
+        while i < parameters.Length {
+            let parameter = parameters[i]
+            arguments[i] = if token is not null && services.IsCancellationToken(parameter) {
+                VisitExpression(token!)!
+            } else {
+                BoundDefaultValueExpression(parameter.Type)
+            }
+            i += 1
+        }
+        return if extension {
+            BoundInvocationExpression(factory, arguments, extensionReceiver: collection)
+        } else {
+            BoundInvocationExpression(factory, arguments, receiver: collection)
+        }
+    }
+}
