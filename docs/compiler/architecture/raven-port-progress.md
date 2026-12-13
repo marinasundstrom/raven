@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async loop expansion (2026-12-13)
+
+Both sources now use AsyncLoopLowering to expose iteration locals
+before capture analysis. LoopLowering owns scoped destinations. This
+removes the second traversal of each loop body and avoids constructing
+deferred argument sequences for enumerator acquisition. The C# adapter
+provides symbols and conversions. Configured cleanup policy selection
+at the async entry point requires a separate correction.
+
+On .NET 11 the bootstrap compiler passed all 144 focused cases and
+5,363 parity tests. The isolated Raven build passed IL verification
+and 53 shared tests, including 12 new async loop cases. Native neoCLR
+execution and whole-library bootstrap remain unverified for this slice.
+
 ## Resource identity guards (2026-12-13)
 
 The original .NET regressions called user inequality once on both

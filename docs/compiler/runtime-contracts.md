@@ -1,5 +1,20 @@
 # Runtime Contracts
 
+## Synchronous loops in async methods (2026-12-13)
+
+Before capture analysis, `AsyncLoopLowering` exposes the array and index,
+range bounds and increment, or enumerator as locals that can survive
+suspension. Loop transfers use the same destination tracking as ordinary
+lowering. Nested functions have their own destinations. The separate
+async enumeration pass owns `await for`.
+
+An instance acquisition has no arguments. An extension acquisition takes
+the collection as its only argument. Disposal follows the selected runtime
+protocol. With unwinding, acquisition precedes the protected region.
+Without it, the iterator is registered for explicit scope-exit cleanup.
+The host supplies temporary symbols, labels and conversions. This adds
+no new target option or metadata requirement.
+
 ## Async state machine completion (2026-12-13)
 
 The builder's `SetResult` signature determines whether completion carries

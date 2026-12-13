@@ -7,7 +7,7 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 [Trait("Target", "Shared")]
 public sealed class PortableLoopLoweringContractTests
 {
-    private sealed class Services : PortableLoopLoweringServices, BinaryOperatorServices
+    internal sealed class Services : PortableLoopLoweringServices, BinaryOperatorServices
     {
         private readonly Dictionary<SpecialType, NamedTypeSymbol> _types = [];
         internal List<BoundExpression> Inputs { get; } = [];
@@ -186,7 +186,7 @@ public sealed class PortableLoopLoweringContractTests
             Assert.Empty(walker.Resources);
     }
 
-    private static MethodSymbol Method(string name, NamedTypeSymbol owner, TypeSymbol result)
+    internal static MethodSymbol Method(string name, NamedTypeSymbol owner, TypeSymbol result)
     {
         var method = Make<MethodSymbol>(SymbolKind.Method, name);
         Set(method, "get_ContainingType", owner);

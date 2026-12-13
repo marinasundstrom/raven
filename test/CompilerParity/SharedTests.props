@@ -126,6 +126,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/ScopeExitCleanupContractTests.cs" Link="ScopeExitCleanupContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/StorageAccessLoweringContractTests.cs" Link="StorageAccessLoweringContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/LoopLoweringContractTests.cs" Link="LoopLoweringContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/AsyncLoopLoweringContractTests.cs" Link="AsyncLoopLoweringContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/PortableLoopLoweringContractTests.cs" Link="PortableLoopLoweringContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/InvocationLoweringContractTests.cs" Link="InvocationLoweringContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/ObjectCreationLoweringContractTests.cs" Link="ObjectCreationLoweringContractTests.cs" />

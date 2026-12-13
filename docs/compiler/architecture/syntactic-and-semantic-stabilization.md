@@ -1,5 +1,21 @@
 # Syntactic and semantic stabilization
 
+## Async loop destinations and recovery (2026-12-13)
+
+The old async visitor walked each rewritten body again to redirect
+transfers. Both implementations now use the scoped loop destinations
+while visiting the body, including break and continue expressions.
+A retained loop shields its own unlabelled transfers. Incomplete bound
+iteration records, such as a non-generic iteration without an acquisition
+method, remain available for recovery instead of dereferencing a missing
+symbol. A valid instance acquisition has zero parameters and an extension
+acquisition has one. No optional arguments are synthesized.
+
+The shared tests cover nested labels, range overflow, array temporaries,
+both acquisition styles and both cleanup policies. Revisit lazy allocation
+of the label map for methods with no named loops when profiling the
+complete bootstrap.
+
 ## Hoisted resource cleanup and async exits (2026-12-13)
 
 C# and Raven now share the same exception and cancellation cleanup
