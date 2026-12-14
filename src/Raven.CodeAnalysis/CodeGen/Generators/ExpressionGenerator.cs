@@ -8848,53 +8848,39 @@ internal partial class ExpressionGenerator : Generator
             ? ResolveClrType(ifStatement.Type)
             : null;
 
-        new ExpressionGenerator(scope, ifStatement.ThenBranch).Emit();
+        // A stack join of different implementations can erase the selected
+        // interface to object. Store each reachable arm before joining.
+        var result = ifStatement.ElseBranch is not null && resultClrType is { IsInterface: true }
+            ? ILGenerator.DeclareLocal(resultClrType)
+            : null;
 
-        var thenType = ifStatement.ThenBranch.Type;
-
-        var thenRequiresBox =
-            resultClrType is { IsValueType: false }
-            && (thenType?.IsValueType ?? false);
-
-        if (thenRequiresBox)
+        void EmitArm(Scope branchScope, BoundExpression branch)
         {
-            ILGenerator.Emit(OpCodes.Box, ResolveClrType(thenType));
+            new ExpressionGenerator(branchScope, branch).Emit();
+            if (result is not null && BoundNodeFacts.IsAbruptExpression(branch))
+                return;
+
+            if (resultClrType is { IsValueType: false } && branch.Type is { IsValueType: true } valueType)
+                ILGenerator.Emit(OpCodes.Box, ResolveClrType(valueType));
+
+            if (result is not null)
+                ILGenerator.Emit(OpCodes.Stloc, result);
         }
 
-        if (ifStatement.ElseBranch is not null)
+        EmitArm(scope, ifStatement.ThenBranch);
+        if (ifStatement.ElseBranch is not { } alternative)
         {
-            // Define a label for the end of the 'if' statement
-            var endIfLabel = ILGenerator.DefineLabel();
-
-            // Branch to end of 'if' after the 'if' block
-            ILGenerator.Emit(OpCodes.Br, endIfLabel);
-
-            // Mark the 'else' label
             ILGenerator.MarkLabel(elseLabel);
-
-            // Emit the 'else' block
-            var scope2 = new Scope(this);
-            new ExpressionGenerator(scope2, ifStatement.ElseBranch).Emit();
-
-            var elseType = ifStatement.ElseBranch.Type;
-
-            var elseRequiresBox =
-                resultClrType is { IsValueType: false }
-                && (elseType?.IsValueType ?? false);
-
-            if (elseRequiresBox)
-            {
-                ILGenerator.Emit(OpCodes.Box, ResolveClrType(elseType));
-            }
-
-            // Mark the end of the 'if' statement
-            ILGenerator.MarkLabel(endIfLabel);
+            return;
         }
-        else
-        {
-            // If no 'else' block, mark the 'else' label
-            ILGenerator.MarkLabel(elseLabel);
-        }
+
+        var endIfLabel = ILGenerator.DefineLabel();
+        ILGenerator.Emit(OpCodes.Br, endIfLabel);
+        ILGenerator.MarkLabel(elseLabel);
+        EmitArm(new Scope(this), alternative);
+        ILGenerator.MarkLabel(endIfLabel);
+        if (result is not null)
+            ILGenerator.Emit(OpCodes.Ldloc, result);
     }
 
     internal void EmitBranchOpForCondition(BoundExpression expression, ILLabel end)

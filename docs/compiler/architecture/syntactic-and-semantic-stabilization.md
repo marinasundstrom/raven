@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Interface-valued conditional branches (2026-12-15)
+
+IL verification rejected the Raven iterator constructor even though its
+four contracts ran correctly. The source and substituted constructors
+both implement MethodSymbol, but the CLI stack merged them to object.
+The reduced source test reproduced the failure. Store each reachable
+branch in an interface-typed local before the join, as described in
+[interface result emission](interface-coalescing-emission.md).
+The emitter is still C# code. No source rule or target selection changed.
+
 ## State machine capture collisions (2026-12-15)
 
 The bootstrap compiler yielded `[0, 0, 42]` instead of `[17, 23, 42]`

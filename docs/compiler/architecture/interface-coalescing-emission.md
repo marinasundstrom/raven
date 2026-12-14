@@ -18,3 +18,20 @@ fallback, a throwing fallback, observable evaluation counts and IL verification.
 The translated Reflection.Emit adapter is the imported-interface integration case.
 Its C# contracts and full component IL verification must both pass before the port
 slice is committed. Evidence: `artifacts/compiler-port/interface-coalesce-20261210`.
+
+## Interface-valued conditional expressions (2026-12-15)
+
+The same verifier constraint applies to `if` expressions. Two concrete
+classes can both implement the selected interface while the verifier
+merges their stack types to `object`. A conversion after the join is
+too late. The CLI expression emitter stores each completing branch in
+one local of the interface type, then reads it after the join. A branch
+that transfers control produces no value to store. The condition and
+the selected branch each execute once.
+
+The Raven iterator constructor selects a source or substituted method
+through `MethodSymbol`. Its tests ran successfully even before the fix,
+but IL verification detected the invalid join. Verify the translated
+assembly as well as running its tests. Carry the typed result into the
+future Raven emitter port. The portable linear path separately requires
+matching branch and result types.
