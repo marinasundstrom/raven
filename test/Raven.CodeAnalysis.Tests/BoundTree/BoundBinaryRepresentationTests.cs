@@ -313,7 +313,7 @@ public sealed class BoundBinaryRepresentationTests
     internal interface LiteralInfo : TypeSymbol, ILiteralTypeInfo { }
     internal interface NullableInfo : TypeSymbol, INullableTypeIdentity { }
 
-    private sealed class Services : BinaryOperatorServices
+    internal sealed class Services : BinaryOperatorServices
     {
         private readonly Dictionary<SpecialType, NamedTypeSymbol> _types = new();
         public TypeSymbol ErrorTypeSymbol { get; } = Make<TypeSymbol>(SymbolKind.Type, "error", TypeKind.Error);

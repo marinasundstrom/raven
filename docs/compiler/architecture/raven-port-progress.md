@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Iterator state dispatch (2026-12-15)
+
+Both implementations of `IteratorStateDispatch` allocate resume labels,
+route through nested protected regions and guard cleanup during suspension.
+The C# MoveNext visitor now uses the helper. Result storage, the shared
+return path and yield rewriting remain in the visitor for the next slice.
+
+On .NET 11, 5,411 C# parity cases and 119 focused tests passed, including
+disposal at all five suspension points around nested finally blocks. The
+isolated Raven dispatch assembly passed IL verification and both shared
+dispatch tests. This did not rebuild the full Raven library or execute
+native neoCLR.
+
 ## Iterator construction (2026-12-15)
 
 The C# visitor delegates method and lambda construction to

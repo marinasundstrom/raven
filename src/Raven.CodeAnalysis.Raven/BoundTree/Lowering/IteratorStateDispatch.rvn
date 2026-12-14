@@ -1,0 +1,83 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly record struct IteratorState(Value: int, Label: LabelSymbol)
+
+internal class IteratorStateDispatch(services: BinaryOperatorServices, owner: MethodSymbol, state: FieldSymbol) {
+    private val _targets = List<LabelSymbol>()
+
+    private var _equality: BoundBinaryOperator? = null
+
+    private var _lessThan: BoundBinaryOperator? = null
+
+    internal val Count: int => _targets.Count
+
+    internal func Allocate() -> IteratorState {
+        let value = Count
+        let label = CreateLabel("<>State_${value}")
+        _targets.Add(label)
+        return IteratorState(value, label)
+    }
+
+    internal func AppendTo(statements: List<BoundStatement>) -> unit {
+        for i in 0..Count {
+            statements.Add(BoundConditionalGotoStatement(_targets[i], IsState(i), true))
+        }
+    }
+
+    internal func Protect(region: BoundTryStatement, firstState: int) -> BoundStatement {
+        if firstState == Count {
+            return region
+        }
+
+        // Only the dispatch inside a protected region may jump to its resume
+        // labels. Each enclosing region sees the entry of the next inner one.
+        let entry = CreateLabel("iterator_try_entry")
+        let body = region.TryBlock
+        let original = body.Statements.ToImmutableArray()
+        let statements = ImmutableArray.CreateBuilder<BoundStatement>(Count - firstState + original.Length)
+        for i in firstState..Count {
+            statements.Add(BoundConditionalGotoStatement(_targets[i], IsState(i), true))
+            _targets[i] = entry
+        }
+
+        statements.AddRange(original)
+        let block = BoundBlockStatement(statements.MoveToImmutable(), body.LocalsToDispose, body.IntroduceILScope)
+        let rewritten = BoundTryStatement(block, region.CatchClauses, region.FinallyBlock, region.Kind)
+        let marker = BoundLabeledStatement(entry, BoundBlockStatement(ImmutableArray<BoundStatement>.Empty))
+        return BoundBlockStatement(ImmutableArray.Create<BoundStatement>(marker, rewritten))
+    }
+
+    internal func IsState(value: int) -> BoundBinaryExpression {
+        let equality = _equality ?? Lookup(SyntaxKind.EqualsEqualsToken)
+        _equality = equality
+        return Compare(equality, value)
+    }
+
+    internal func GuardFinally(block: BoundBlockStatement) -> BoundBlockStatement {
+        let lessThan = _lessThan ?? Lookup(SyntaxKind.LessThanToken)
+        _lessThan = lessThan
+        let guard = BoundIfStatement(Compare(lessThan, 0), block)
+        return BoundBlockStatement(ImmutableArray.Create<BoundStatement>(guard))
+    }
+
+    private func Compare(op: BoundBinaryOperator, value: int) -> BoundBinaryExpression =>
+        BoundBinaryExpression(BoundFieldAccess(state), op, BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, value, state.Type))
+
+    private func Lookup(kind: SyntaxKind) -> BoundBinaryOperator {
+        let type = state.Type
+        if BoundBinaryOperator.TryLookup(services, kind, type, type, out let op) {
+            return op
+        }
+
+        throw InvalidOperationException("Iterator lowering requires operator '${kind}'.")
+    }
+
+    private func CreateLabel(name: string) -> LabelSymbol =>
+        LabelSymbolImplementation(name, owner, owner.ContainingType, owner.ContainingNamespace, [Location.None], [])
+}

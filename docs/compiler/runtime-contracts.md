@@ -1,5 +1,17 @@
 # Runtime Contracts
 
+## Iterator resumption through protected regions (2026-12-15)
+
+An iterator enters each enclosing try in order before resuming at a
+yield. The dispatch table starts with one label per state. As the visitor
+leaves each protected region, its local dispatch takes the previous targets
+and the enclosing dispatch receives the region entry. Suspension skips
+cleanup. Exiting a region or disposing the iterator runs the active
+finally blocks from innermost to outermost.
+
+This routing adds no catch clauses. It is suitable for a target with
+try/finally alone. Native neoCLR execution still requires backend support.
+
 ## Iterator construction (2026-12-15)
 
 The source method and its synthesized iterator own the same ordered

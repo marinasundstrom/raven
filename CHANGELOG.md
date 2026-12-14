@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Ported iterator resume dispatch to Raven. Both implementations reuse integer comparisons per state machine and preserve the original protected region and local scope during resumption.
+
 - 2026-12-15: Ported iterator construction to Raven. Generic iterators now bind their known constructor and captured fields directly without looking them up by name.
 
 - 2026-12-15: Fixed a spurious RAV1503 when both branches of a conditional return explicitly inside a final `match` arm.

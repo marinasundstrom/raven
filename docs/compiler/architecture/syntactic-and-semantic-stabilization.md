@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Iterator resume labels and scope lifetime (2026-12-15)
+
+The visitor previously rebuilt every try as user-authored and dispatch
+reconstruction reset the block scope flag. Preserve the region kind,
+scope flag and disposable locals. Record each state's current target in
+one indexed list and reuse equality and ordering operators within that
+machine. The shared tests cover nested routing and operator lookup reuse.
+The .NET runtime regression disposes at each yield before, within and
+after a nested try/finally.
+
 ## Explicit returns in a final match arm (2026-12-15)
 
 A statement-context conditional appended a synthetic unit value after

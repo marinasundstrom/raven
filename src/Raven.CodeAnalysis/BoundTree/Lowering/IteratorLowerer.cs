@@ -249,8 +249,7 @@ internal static class IteratorLowerer
         private readonly Compilation _compilation;
         private readonly SynthesizedIteratorTypeSymbol _stateMachine;
         private readonly SourceMethodSymbol _moveNextMethod;
-        private readonly List<StateEntry> _states = new();
-        private readonly Dictionary<int, LabelSymbol> _protectedStateTargets = new();
+        private readonly IteratorStateDispatch _dispatch;
         private readonly Dictionary<LocalSymbol, SourceFieldSymbol> _hoistedLocals = new(SymbolEqualityComparer.Default);
         private readonly HashSet<string> _hoistedFieldNames = new(StringComparer.Ordinal);
         private IteratorFinallyFrame? _currentFinally;
@@ -261,7 +260,7 @@ internal static class IteratorLowerer
         private readonly TypeSymbol _unitType;
         private ImmutableArray<LabelSymbol> _pendingSourceLoopLabels = ImmutableArray<LabelSymbol>.Empty;
         private bool _isTopLevelBlock = true;
-        private StateEntry _startState;
+        private IteratorState _startState;
         private LabelSymbolImplementation? _returnLabel;
         private SourceLocalSymbol? _resultLocal;
         private int _nextHoistedLocalId;
@@ -276,6 +275,7 @@ internal static class IteratorLowerer
             _compilation = compilation ?? throw new ArgumentNullException(nameof(compilation));
             _stateMachine = stateMachine ?? throw new ArgumentNullException(nameof(stateMachine));
             _moveNextMethod = moveNextMethod ?? throw new ArgumentNullException(nameof(moveNextMethod));
+            _dispatch = new IteratorStateDispatch(compilation, moveNextMethod, stateMachine.StateField);
             _boolType = compilation.GetSpecialType(SpecialType.System_Boolean);
             _unitType = compilation.GetSpecialType(SpecialType.System_Unit);
         }
@@ -286,7 +286,7 @@ internal static class IteratorLowerer
                 throw new ArgumentNullException(nameof(block));
 
             HoistLocals(block);
-            _startState = AllocateState();
+            _startState = _dispatch.Allocate();
             _returnLabel = new AsyncProtectedRegionExitLabelSymbol("<>Return", _moveNextMethod, _stateMachine, _stateMachine.ContainingNamespace, [Location.None], []);
             _resultLocal = CreateResultLocal();
 
@@ -297,7 +297,7 @@ internal static class IteratorLowerer
             var resultDeclarator = new BoundVariableDeclarator(resultLocal, CreateBoolLiteral(false));
             statements.Add(new BoundLocalDeclarationStatement(new[] { resultDeclarator }));
 
-            statements.AddRange(CreateStateDispatch());
+            _dispatch.AppendTo(statements);
             statements.Add(CreateReturnStatement(CreateBoolLiteral(false)));
             statements.AddRange(rewrittenBody.Statements);
             statements.Add(CreateStateAssignment(-1));
@@ -549,7 +549,7 @@ internal static class IteratorLowerer
             if (node is null)
                 return null;
 
-            var firstState = _states.Count;
+            var firstState = _dispatch.Count;
             IteratorFinallyFrame? frame = null;
             if (node.FinallyBlock is not null)
             {
@@ -572,13 +572,13 @@ internal static class IteratorLowerer
                 if (node.FinallyBlock is not null)
                 {
                     var rewrittenFinally = (BoundBlockStatement)VisitBlockStatement(node.FinallyBlock);
-                    finallyBlock = WrapFinallyBlock(rewrittenFinally);
+                    finallyBlock = _dispatch.GuardFinally(rewrittenFinally);
 
                     if (frame is not null)
                         frame.FinallyBlock = finallyBlock;
                 }
 
-                return ProtectIteratorRegion(new BoundTryStatement(tryBlock, catchBuilder.ToImmutable(), finallyBlock), firstState);
+                return _dispatch.Protect(new BoundTryStatement(tryBlock, catchBuilder.MoveToImmutable(), finallyBlock, node.Kind), firstState);
             }
             finally
             {
@@ -592,7 +592,7 @@ internal static class IteratorLowerer
             if (node is null)
                 return null;
 
-            var resumeState = AllocateState();
+            var resumeState = _dispatch.Allocate();
             var expression = VisitExpression(node.Expression) ?? node.Expression;
             var currentValue = ApplyElementConversion(expression);
 
@@ -611,7 +611,7 @@ internal static class IteratorLowerer
             if (_currentFinally is not null)
             {
                 _pendingCleanup ??= [];
-                _pendingCleanup.Add(new IteratorPendingCleanup(CreateStateEquals(resumeState.Value), _currentFinally));
+                _pendingCleanup.Add(new IteratorPendingCleanup(_dispatch.IsState(resumeState.Value), _currentFinally));
             }
 
             return new BoundBlockStatement(new BoundStatement[]
@@ -891,65 +891,6 @@ internal static class IteratorLowerer
             });
         }
 
-        private IEnumerable<BoundStatement> CreateStateDispatch()
-        {
-            foreach (var state in _states)
-            {
-                var condition = CreateStateEquals(state.Value);
-                var thenBlock = new BoundBlockStatement(new BoundStatement[]
-                {
-                    new BoundGotoStatement(_protectedStateTargets.GetValueOrDefault(state.Value, state.Label)),
-                });
-
-                yield return new BoundIfStatement(condition, thenBlock);
-            }
-        }
-
-        private BoundStatement ProtectIteratorRegion(BoundTryStatement region, int firstState)
-        {
-            if (firstState == _states.Count)
-                return region;
-
-            // CLR branches cannot enter a protected region. Resume through its entry,
-            // then dispatch from inside the try, preserving nested region boundaries.
-            var entry = CreateLabel("iterator_try_entry");
-            var dispatch = new List<BoundStatement>();
-            foreach (var state in _states.Skip(firstState))
-            {
-                var target = _protectedStateTargets.GetValueOrDefault(state.Value, state.Label);
-                dispatch.Add(new BoundConditionalGotoStatement(target, CreateStateEquals(state.Value), jumpIfTrue: true));
-                _protectedStateTargets[state.Value] = entry;
-            }
-            dispatch.AddRange(region.TryBlock.Statements);
-            var rewritten = new BoundTryStatement(new BoundBlockStatement(dispatch, region.TryBlock.LocalsToDispose), region.CatchClauses, region.FinallyBlock, region.Kind);
-            return new BoundBlockStatement([new BoundLabeledStatement(entry, new BoundBlockStatement([])), rewritten]);
-        }
-
-        private BoundExpression CreateStateEquals(int value)
-        {
-            var stateAccess = new BoundFieldAccess(_stateMachine.StateField);
-            var literal = CreateIntLiteral(value);
-
-            if (!BoundBinaryOperator.TryLookup(_compilation, SyntaxKind.EqualsEqualsToken, stateAccess.Type, literal.Type, out var op))
-                throw new InvalidOperationException("Iterator lowering requires integer equality operator.");
-
-            return new BoundBinaryExpression(stateAccess, op, literal);
-        }
-
-        private BoundBlockStatement WrapFinallyBlock(BoundBlockStatement block)
-        {
-            var stateAccess = new BoundFieldAccess(_stateMachine.StateField);
-            var zero = CreateIntLiteral(0);
-
-            if (!BoundBinaryOperator.TryLookup(_compilation, SyntaxKind.LessThanToken, stateAccess.Type, zero.Type, out var op))
-                throw new InvalidOperationException("Iterator lowering requires integer comparison operator.");
-
-            var condition = new BoundBinaryExpression(stateAccess, op, zero);
-            var guard = new BoundIfStatement(condition, block);
-
-            return new BoundBlockStatement(new BoundStatement[] { guard });
-        }
-
         private BoundAssignmentStatement CreateStateAssignment(int value)
         {
             var literal = CreateIntLiteral(value);
@@ -1014,22 +955,6 @@ internal static class IteratorLowerer
                 return expression;
 
             return new BoundConversionExpression(expression, targetType, conversion);
-        }
-
-        private StateEntry AllocateState()
-        {
-            var value = _states.Count;
-            var label = new LabelSymbolImplementation(
-                $"<>State_{value}",
-                _moveNextMethod,
-                _stateMachine,
-                _stateMachine.ContainingNamespace,
-                new[] { Location.None },
-                Array.Empty<SyntaxReference>());
-
-            var entry = new StateEntry(value, label);
-            _states.Add(entry);
-            return entry;
         }
 
         private BoundBlockStatement RewriteRangeForStatement(BoundForStatement node)
@@ -1179,13 +1104,13 @@ internal static class IteratorLowerer
             var collection = VisitExpression(node.Collection) ?? node.Collection;
             var enumeratorLocal = CreateHoistedTempLocal("forEnumerator", getEnumeratorMethod.ReturnType);
 
-            var firstState = _states.Count;
+            var firstState = _dispatch.Count;
             BoundBlockStatement? finallyBlock = null;
             IteratorFinallyFrame? frame = null;
             if (UseDisposalUtilities.TryResolveUseDisposeMethod(_compilation, getEnumeratorMethod.ReturnType, preferAsync: false, out var disposeMethod, out var useAwait) && disposeMethod is not null)
             {
                 var dispose = UseDisposalUtilities.CreateDisposeInvocationExpression(_compilation, CreateHoistedAccess(enumeratorLocal), disposeMethod, useAwait);
-                finallyBlock = WrapFinallyBlock(new BoundBlockStatement([new BoundExpressionStatement(dispose)]));
+                finallyBlock = _dispatch.GuardFinally(new BoundBlockStatement([new BoundExpressionStatement(dispose)]));
                 frame = new IteratorFinallyFrame(_currentFinally) { FinallyBlock = finallyBlock };
                 _currentFinally = frame;
             }
@@ -1234,11 +1159,9 @@ internal static class IteratorLowerer
 
             return new BoundBlockStatement([
                 statements[0],
-                ProtectIteratorRegion(new BoundTryStatement(new BoundBlockStatement(statements.Skip(1)), [], finallyBlock), firstState),
+                _dispatch.Protect(new BoundTryStatement(new BoundBlockStatement(statements.Skip(1)), [], finallyBlock), firstState),
             ]);
         }
-
-        private readonly record struct StateEntry(int Value, LabelSymbol Label);
 
         private void HoistLocals(BoundBlockStatement body)
         {

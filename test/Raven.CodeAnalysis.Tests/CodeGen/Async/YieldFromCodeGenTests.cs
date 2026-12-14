@@ -245,6 +245,49 @@ public sealed class YieldFromCodeGenTests
         Assert.Equal(1, finished);
     }
 
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    public void DotNet_NestedFinallyRunsOncePerEnteredRegion(int stopAfter)
+    {
+        var method = Compile("""
+            import System.*
+            class Counter {
+                func Values(note: Action<int>) -> IEnumerable<int> {
+                    try {
+                        yield 1
+                        try {
+                            yield 2
+                            yield 3
+                        } finally {
+                            note(20)
+                        }
+                        yield 4
+                    } finally {
+                        note(10)
+                    }
+                    yield 5
+                }
+            }
+            """);
+        var events = new List<int>();
+        var values = (IEnumerable<int>)method.Invoke(Activator.CreateInstance(method.DeclaringType!), [(Action<int>)events.Add])!;
+        using (var iterator = values.GetEnumerator())
+        {
+            for (var i = 1; i <= stopAfter; i++)
+            {
+                Assert.True(iterator.MoveNext());
+                Assert.Equal(i, iterator.Current);
+                Assert.Equal<int>(i switch { 4 => [20], 5 => [20, 10], _ => [] }, events);
+            }
+        }
+        Assert.Equal<int>(stopAfter == 1 ? [10] : [20, 10], events);
+    }
+
     [Fact]
     public async Task Async_CanDelegateSynchronousSequence()
     {
