@@ -181,6 +181,9 @@ async func numbers(
 ```
 
 Without the attribute, the token supplied during enumeration is ignored and
-Raven warns when no `CancellationToken` parameter is marked. When the marked
-parameter receives both a direct argument and an enumerator token, Raven
-combines them so cancellation from either source is observed.
+Raven warns when no `CancellationToken` parameter is marked.
+
+With the attribute, Raven uses the other token if one token is default.
+When both are equal, Raven preserves the original token. For distinct
+non-default tokens, Raven links them so cancellation from either source
+is observed.

@@ -12,6 +12,7 @@ using Xunit;
 
 namespace Raven.CodeAnalysis.Tests.CodeGen.Async;
 
+[Trait("Target", "DotNet")]
 public sealed class AsyncIteratorCancellationCodeGenTests
 {
     [Fact]
@@ -139,7 +140,33 @@ class Counter {
     }
 
     [Fact]
-    public async Task AsyncIterator_EnumeratorCancellationAttribute_LinksMethodAndEnumeratorTokens()
+    public async Task DotNetEqualTokensPreserveOriginalIdentity()
+    {
+        const string code = """
+import System.Collections.Generic.*
+import System.Runtime.CompilerServices.*
+import System.Threading.*
+
+class Counter {
+    async func Values([EnumeratorCancellation] cancellationToken: CancellationToken) -> IAsyncEnumerable<CancellationToken> {
+        yield cancellationToken
+    }
+}
+""";
+
+        var method = CompileValuesMethod(code);
+        var instance = Activator.CreateInstance(method.DeclaringType!)!;
+        using var source = new CancellationTokenSource();
+        var values = (IAsyncEnumerable<CancellationToken>)method.Invoke(instance, [source.Token])!;
+        await using var enumerator = values.GetAsyncEnumerator(source.Token);
+        Assert.True(await enumerator.MoveNextAsync());
+        Assert.Equal(source.Token, enumerator.Current);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DotNetLinkedTokensObserveEitherCancellationSource(bool cancelMethodToken)
     {
         const string code = """
 import System.Collections.Generic.*
@@ -168,7 +195,7 @@ class Counter {
         Assert.True(await enumerator.MoveNextAsync());
         Assert.Equal(1, enumerator.Current);
 
-        enumeratorCts.Cancel();
+        (cancelMethodToken ? methodCts : enumeratorCts).Cancel();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => _ = await enumerator.MoveNextAsync());
     }

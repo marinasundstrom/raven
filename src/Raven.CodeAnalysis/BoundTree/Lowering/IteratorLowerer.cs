@@ -181,13 +181,13 @@ internal static class IteratorLowerer
         SynthesizedIteratorTypeSymbol stateMachine)
     {
         var method = stateMachine.AsyncGetEnumeratorMethod!;
-        IEnumerable<BoundStatement>? cancellation = null;
+        BoundStatement? cancellation = null;
         if (stateMachine.EnumeratorCancellationParameter is { } cancellationParameter &&
             stateMachine.EnumeratorCancellationOriginalParameterField is { } originalCancellationField &&
             stateMachine.ParameterFieldMap.TryGetValue(cancellationParameter, out var effectiveCancellationField))
         {
             var enumeratorCancellationToken = method.Parameters[0];
-            cancellation = CreateEnumeratorCancellationAssignments(
+            cancellation = IteratorCancellationLowering.Create(
                 compilation,
                 originalCancellationField,
                 effectiveCancellationField,
@@ -339,146 +339,6 @@ internal static class IteratorLowerer
             return sourceAssembly.Compilation;
 
         throw new InvalidOperationException("Iterator lowering requires a source assembly method.");
-    }
-
-    private static IEnumerable<BoundStatement> CreateEnumeratorCancellationAssignments(
-        Compilation compilation,
-        SourceFieldSymbol originalCancellationField,
-        SourceFieldSymbol effectiveCancellationField,
-        SourceFieldSymbol? combinedTokensField,
-        ParameterSymbol enumeratorCancellationParameter)
-    {
-        var statements = new List<BoundStatement>();
-        var unitType = compilation.GetSpecialType(SpecialType.System_Unit);
-        var originalToken = new BoundFieldAccess(originalCancellationField);
-        var effectiveToken = new BoundFieldAccess(effectiveCancellationField);
-        var enumeratorToken = new BoundParameterAccess(enumeratorCancellationParameter);
-        var defaultToken = new BoundDefaultValueExpression(originalCancellationField.Type);
-
-        var assignEffectiveToEnumerator = new BoundAssignmentStatement(
-            new BoundFieldAssignmentExpression(
-                null,
-                effectiveCancellationField,
-                enumeratorToken,
-                unitType));
-
-        var assignEffectiveToOriginal = new BoundAssignmentStatement(
-            new BoundFieldAssignmentExpression(
-                null,
-                effectiveCancellationField,
-                originalToken,
-                unitType));
-
-        var originalIsDefault = CreateCancellationTokenEquals(
-            compilation,
-            originalCancellationField.Type,
-            originalToken,
-            defaultToken);
-
-        var enumeratorIsDefault = CreateCancellationTokenEquals(
-            compilation,
-            enumeratorCancellationParameter.Type,
-            enumeratorToken,
-            defaultToken);
-
-        var enumeratorEqualsOriginal = CreateCancellationTokenEquals(
-            compilation,
-            enumeratorCancellationParameter.Type,
-            enumeratorToken,
-            originalToken);
-
-        BoundStatement combinedAssignment = assignEffectiveToOriginal;
-        if (combinedTokensField is not null)
-        {
-            var cancellationTokenSourceType = combinedTokensField.Type as NamedTypeSymbol;
-            if (cancellationTokenSourceType is not null)
-            {
-                var createLinkedTokenSource = cancellationTokenSourceType
-                    .GetMembers("CreateLinkedTokenSource")
-                    .OfType<MethodSymbol>()
-                    .FirstOrDefault(method =>
-                        method.IsStatic &&
-                        method.Parameters.Length == 2 &&
-                        SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, originalCancellationField.Type) &&
-                        SymbolEqualityComparer.Default.Equals(method.Parameters[1].Type, enumeratorCancellationParameter.Type));
-                var tokenProperty = cancellationTokenSourceType
-                    .GetMembers("Token")
-                    .OfType<PropertySymbol>()
-                    .FirstOrDefault(property =>
-                        !property.IsStatic &&
-                        SymbolEqualityComparer.Default.Equals(property.Type, originalCancellationField.Type) &&
-                        property.GetMethod is not null);
-
-                if (createLinkedTokenSource is not null && tokenProperty?.GetMethod is not null)
-                {
-                    var createLinkedInvocation = new BoundInvocationExpression(
-                        createLinkedTokenSource,
-                        new BoundExpression[] { originalToken, enumeratorToken });
-                    var assignCombinedTokens = new BoundAssignmentStatement(
-                        new BoundFieldAssignmentExpression(
-                            null,
-                            combinedTokensField,
-                            createLinkedInvocation,
-                            unitType));
-                    var combinedTokenAccess = new BoundFieldAccess(combinedTokensField);
-                    var getCombinedToken = new BoundInvocationExpression(
-                        tokenProperty.GetMethod,
-                        Array.Empty<BoundExpression>(),
-                        receiver: combinedTokenAccess);
-                    var assignEffectiveToCombined = new BoundAssignmentStatement(
-                        new BoundFieldAssignmentExpression(
-                            null,
-                            effectiveCancellationField,
-                            getCombinedToken,
-                            unitType));
-
-                    combinedAssignment = new BoundBlockStatement(new BoundStatement[]
-                    {
-                        assignCombinedTokens,
-                        assignEffectiveToCombined,
-                    });
-                }
-            }
-        }
-
-        statements.Add(new BoundIfStatement(
-            originalIsDefault,
-            assignEffectiveToEnumerator,
-            new BoundIfStatement(
-                enumeratorIsDefault,
-                assignEffectiveToOriginal,
-                new BoundIfStatement(
-                    enumeratorEqualsOriginal,
-                    assignEffectiveToOriginal,
-                    combinedAssignment))));
-
-        return statements;
-    }
-
-    private static BoundExpression CreateCancellationTokenEquals(
-        Compilation compilation,
-        TypeSymbol receiverType,
-        BoundExpression receiver,
-        BoundExpression argument)
-    {
-        var equalsMethod = (receiverType as NamedTypeSymbol)?
-            .GetMembers("Equals")
-            .OfType<MethodSymbol>()
-            .FirstOrDefault(method =>
-                !method.IsStatic &&
-                method.Parameters.Length == 1 &&
-                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, argument.Type) &&
-                method.ReturnType.SpecialType == SpecialType.System_Boolean);
-
-        if (equalsMethod is not null)
-        {
-            return new BoundInvocationExpression(
-                equalsMethod,
-                new[] { argument },
-                receiver: receiver);
-        }
-
-        return CreateBinaryExpression(compilation, SyntaxKind.EqualsEqualsToken, receiver, argument);
     }
 
     private static BoundExpression CreateBinaryExpression(

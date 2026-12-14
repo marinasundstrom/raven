@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Async iterator cancellation lookup (2026-12-14)
+
+The cancellation setup previously wrapped one conditional in a list.
+Both versions pass it directly into the immutable restart block. They
+resolve typed equality once for the same token type and skip the
+getter lookup if the link factory is missing. The shared fixture
+rejects repeated equality lookup. The existing fallback to the method
+token on incomplete runtimes is documented in the runtime contracts.
+
 ## Iterator helper allocations (2026-12-13)
 
 The original .NET iterator helpers copied short arrays and temporary

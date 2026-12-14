@@ -1,5 +1,19 @@
 # Runtime Contracts
 
+## Async iterator cancellation (.NET only, 2026-12-14)
+
+For a parameter marked with `EnumeratorCancellation`, the enumerator
+uses the supplied token when the method token is default. It keeps the
+method token when the supplied token is default or equal. Two distinct
+non-default tokens require a linked source. The state machine retains
+that source for disposal and reads its token into the effective field.
+
+`IteratorCancellationLowering` selects the two-argument factory and
+instance token getter. If storage or either member is unavailable, the
+existing fallback retains the method token. In that case a distinct
+enumerator token cannot cancel the operation. This is a limitation of
+the .NET adapter, not a rule for native neoCLR generators.
+
 ## Iterator state machine helpers (.NET only, 2026-12-13)
 
 `IteratorHelperLowering` builds the standard enumerator members from

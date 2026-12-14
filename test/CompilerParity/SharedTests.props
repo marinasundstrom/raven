@@ -131,6 +131,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/YieldFromLowererContractTests.cs" Link="YieldFromLowererContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/IteratorAnalysisContractTests.cs" Link="IteratorAnalysisContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/IteratorHelperLoweringContractTests.cs" Link="IteratorHelperLoweringContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/IteratorCancellationLoweringContractTests.cs" Link="IteratorCancellationLoweringContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/PortableLoopLoweringContractTests.cs" Link="PortableLoopLoweringContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/InvocationLoweringContractTests.cs" Link="InvocationLoweringContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/ObjectCreationLoweringContractTests.cs" Link="ObjectCreationLoweringContractTests.cs" />

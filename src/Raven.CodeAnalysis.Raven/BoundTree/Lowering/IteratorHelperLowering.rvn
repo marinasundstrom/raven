@@ -1,6 +1,5 @@
 namespace Raven.CodeAnalysis
 
-import System.Collections.Generic.*
 import System.Collections.Immutable.*
 
 internal static class IteratorHelperLowering {
@@ -30,18 +29,14 @@ internal static class IteratorHelperLowering {
 
     // Return self directly to preserve the enclosing generic instantiation.
     internal static func GetEnumerator(services: TypeInferenceMatchingServices, machine: TypeSymbol,
-        state: FieldSymbol, returnType: TypeSymbol, cancellation: IEnumerable<BoundStatement>? = null) -> BoundBlockStatement {
+        state: FieldSymbol, returnType: TypeSymbol, cancellation: BoundStatement? = null) -> BoundBlockStatement {
         let start = SetState(state, services.GetSpecialType(SpecialType.System_Unit), 0)
         let result = BoundReturnStatement(ConvertIfNeeded(services, BoundSelfExpression(machine), returnType))
-        let setup: IEnumerable<BoundStatement> = cancellation else {
-            return BoundBlockStatement(ImmutableArray.Create<BoundStatement>(start, result))
+        return if let setup: BoundStatement = cancellation {
+            BoundBlockStatement(ImmutableArray.Create<BoundStatement>(start, setup, result))
+        } else {
+            BoundBlockStatement(ImmutableArray.Create<BoundStatement>(start, result))
         }
-
-        let statements = ImmutableArray.CreateBuilder<BoundStatement>()
-        statements.Add(start)
-        statements.AddRange(setup)
-        statements.Add(result)
-        return BoundBlockStatement(statements.DrainToImmutable())
     }
 
     internal static func MoveNextAsync(services: TypeInferenceServices, machine: TypeSymbol,

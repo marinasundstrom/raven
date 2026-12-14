@@ -58,7 +58,7 @@ public sealed class IteratorHelperLoweringContractTests
         var setup = new BoundExpressionStatement(new BoundUnitExpression(services.Unit));
         var state = Field(Named("Core", "Int32"));
         var body = IteratorHelperLowering.GetEnumerator(services, machine, state, target,
-            withCancellation ? [setup] : null);
+            withCancellation ? setup : null);
         var statements = body.Statements.ToArray();
         Assert.Equal(withCancellation ? 3 : 2, statements.Length);
         AssertState(statements[0], state, 0);

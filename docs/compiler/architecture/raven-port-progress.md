@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async iterator cancellation selection (2026-12-14)
+
+The C# adapter supplies the fields and enumerator parameter to
+`IteratorCancellationLowering`. Both versions use one conditional for
+token selection. The adapter still owns disposal of the linked source.
+This is a .NET state machine contract. Native neoCLR generation is unchanged.
+
+On .NET 11, 79 focused tests and 5,400 C# parity cases passed. The two
+isolated Raven helpers passed IL verification and all 11 shared tests,
+with RAV0403 warnings for typed expression assertions. Runtime tests
+exercise equal token identity and cancellation by either linked source
+using the C# compiler. The earlier full Raven build predates this slice.
+
 ## Full Raven library integration at `5f3302344` (2026-12-14)
 
 The frozen .NET 11 bootstrap driver built the Raven library in 4h15m31s
