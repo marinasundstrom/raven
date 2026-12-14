@@ -247,6 +247,70 @@ public sealed class YieldFromCodeGenTests
 
     [Theory]
     [Trait("Target", "DotNet")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DotNet_IteratorEnumeratorDisposesRuntimeResource(bool stopEarly)
+    {
+        var method = Compile("""
+            class Counter {
+                func Values(source: System.Collections.IEnumerable) -> IEnumerable<int> {
+                    for item in source {
+                        yield 1
+                        break
+                    }
+                    yield 2
+                }
+            }
+            """);
+        var disposals = 0;
+        IEnumerable<int> Source()
+        {
+            try
+            {
+                yield return 7;
+                yield return 8;
+            }
+            finally
+            {
+                disposals++;
+            }
+        }
+
+        var values = (IEnumerable<int>)method.Invoke(Activator.CreateInstance(method.DeclaringType!), [Source()])!;
+        using (var iterator = values.GetEnumerator())
+        {
+            Assert.True(iterator.MoveNext());
+            Assert.Equal(1, iterator.Current);
+            Assert.Equal(0, disposals);
+            if (!stopEarly)
+            {
+                Assert.True(iterator.MoveNext());
+                Assert.Equal(2, iterator.Current);
+                Assert.Equal(1, disposals);
+            }
+        }
+        Assert.Equal(1, disposals);
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_IteratorEnumeratorAdvancesStructInPlace()
+    {
+        var method = Compile("""
+            class Counter {
+                func Values(source: List<int>) -> IEnumerable<int> {
+                    for item in source {
+                        yield item
+                    }
+                }
+            }
+            """);
+        var values = (IEnumerable<int>)method.Invoke(Activator.CreateInstance(method.DeclaringType!), [new List<int> { 1, 2 }])!;
+        Assert.Equal<int>([1, 2], values.Take(3));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
     [InlineData("int", int.MaxValue - 1, int.MaxValue, 1, 2)]
     [InlineData("int", int.MaxValue - 1, int.MaxValue, 2, 1)]
     [InlineData("int", int.MinValue + 1, int.MinValue, -1, 2)]

@@ -1,5 +1,21 @@
 # Runtime Contracts
 
+## Enumerator lifetime across suspension (2026-12-15)
+
+Synchronous enumerator acquisition precedes the protected region. The
+binder supplies a parameterless instance method or an extension taking
+only the collection. A value-type enumerator receives calls by address.
+A suspended iterator keeps its enumerator alive until execution exits the
+loop or the consumer disposes the iterator. Cleanup uses try/finally
+without adding catch clauses.
+
+On .NET, when the static reference type is open and has no disposal
+method, the generated cleanup checks for IDisposable at runtime. A null
+or non-disposable receiver needs no cleanup. A configured disposal
+contract does not probe for System.IDisposable. Async loops configured
+for explicit scope cleanup keep their existing registration path.
+This adds no native neoCLR exception-handling capability.
+
 ## Async completion after cleanup (2026-12-15)
 
 An async return evaluates its result before exiting the source scope.

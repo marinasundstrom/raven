@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Enumerator acquisition and cleanup (2026-12-15)
+
+Both sources now implement `IteratorLoopLowering`, including field storage
+for ranges, arrays and enumerators. Async and iterator paths share acquisition,
+receiver addressing and disposal checks. The C# MoveNext visitor still
+owns the rewrite of individual expressions, try statements and yields.
+
+On .NET 11, 5,424 C# parity cases and 278 focused tests passed. A final
+30-case run included the three new shared tests and an additional async
+non-generic disposal case. The combined isolated Raven assembly passed
+IL verification and 56 tests, including both instance and extension
+acquisition. The probe reported 32 RAV0403 null-assertion warnings.
+This did not rebuild the full Raven library or run native neoCLR.
+
 ## Async cleanup analysis (2026-12-15)
 
 Both sources detect finally regions independently of use declarations,

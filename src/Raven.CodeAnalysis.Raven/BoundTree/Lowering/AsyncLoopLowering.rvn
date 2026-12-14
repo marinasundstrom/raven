@@ -72,20 +72,20 @@ internal class AsyncLoopLowering : StateMachineLoopRewriter {
         let method = iteration.GetEnumeratorMethod!
         let iterator = services.Temporary("iterator", method.ReturnType)
         let collection = VisitExpression(node.Collection)!
-        let acquire = if method.IsExtensionMethod {
-            BoundInvocationExpression(method, [collection], extensionReceiver: collection)
-        } else {
-            BoundInvocationExpression(method, [], receiver: collection)
-        }
-        let dispose = UseDisposalUtilities.TryResolveUseDisposeMethod(disposal, iterator.Type, false, out let selected, out let useAwait)
-        let scoped = dispose && !useExceptionHandling
-        let declaration = Declare(iterator, acquire, scoped)
+        let acquire = EnumeratorLowering.Acquire(method, collection)
         let receiver = BoundLocalAccess(iterator)
-        let address = iterator.Type.IsValueType
-        let condition = BoundInvocationExpression(iteration.MoveNextMethod!, [], receiver, requiresReceiverAddress: address)
-        let current = BoundInvocationExpression(iteration.CurrentGetter!, [], receiver, requiresReceiverAddress: address)
+        let scoped = !useExceptionHandling &&
+            UseDisposalUtilities.TryResolveUseDisposeMethod(disposal, iterator.Type, false, out _, out _)
+        let cleanup: BoundBlockStatement? = if useExceptionHandling {
+            EnumeratorLowering.Cleanup(disposal, receiver)
+        } else {
+            null
+        }
+        let declaration = Declare(iterator, acquire, scoped)
+        let condition = EnumeratorLowering.Call(iteration.MoveNextMethod!, receiver)
+        let current = EnumeratorLowering.Call(iteration.CurrentGetter!, receiver)
         let statements = List<BoundStatement>(7)
-        if !dispose || !useExceptionHandling || selected is null {
+        let action: BoundBlockStatement = cleanup else {
             statements.Add(declaration)
             let resources = if scoped {
                 ImmutableArray.Create<LocalSymbol>(iterator)
@@ -95,12 +95,7 @@ internal class AsyncLoopLowering : StateMachineLoopRewriter {
             return Finish(statements, node.Local, body, end, next, condition, current, disposables: resources)
         }
 
-        var cleanup = BoundBlockStatement([BoundExpressionStatement(
-            UseDisposalUtilities.CreateDisposeInvocationExpression(disposal, receiver, selected!, useAwait))])
-        if iterator.Type.IsReferenceType {
-            cleanup = BoundBlockStatement([BoundIfStatement(UseDeclarationLowering.HasResource(disposal, receiver), cleanup)])
-        }
         let expanded = Finish(statements, node.Local, body, end, next, condition, current)
-        return BoundBlockStatement([declaration, BoundTryStatement(expanded, ImmutableArray<BoundCatchClause>.Empty, cleanup)])
+        return BoundBlockStatement([declaration, BoundTryStatement(expanded, ImmutableArray<BoundCatchClause>.Empty, action)])
     }
 }

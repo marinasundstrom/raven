@@ -232,14 +232,11 @@ internal static class IteratorLowerer
         throw new InvalidOperationException("Iterator lowering requires a source assembly method.");
     }
 
-    private sealed class MoveNextBuilder : StateMachineLoopRewriter
+    private sealed class MoveNextBuilder : IteratorLoopLowering
     {
         private readonly Compilation _compilation;
         private readonly SynthesizedIteratorTypeSymbol _stateMachine;
         private readonly SourceMethodSymbol _moveNextMethod;
-        private readonly IteratorStateDispatch _dispatch;
-        private readonly IteratorLocalStorage _storage;
-        private IteratorFinallyFrame? _currentFinally;
         private List<IteratorPendingCleanup>? _pendingCleanup;
         private readonly TypeSymbol _boolType;
         private readonly TypeSymbol _unitType;
@@ -250,16 +247,14 @@ internal static class IteratorLowerer
         public MoveNextBuilder(
             Compilation compilation,
             SynthesizedIteratorTypeSymbol stateMachine,
-            SourceMethodSymbol moveNextMethod) : base(compilation)
+            SourceMethodSymbol moveNextMethod) : base(compilation, compilation, compilation, stateMachine, moveNextMethod)
         {
             _compilation = compilation ?? throw new ArgumentNullException(nameof(compilation));
             _stateMachine = stateMachine ?? throw new ArgumentNullException(nameof(stateMachine));
             _moveNextMethod = moveNextMethod ?? throw new ArgumentNullException(nameof(moveNextMethod));
-            _dispatch = new IteratorStateDispatch(compilation, moveNextMethod, stateMachine.StateField);
             _boolType = compilation.GetSpecialType(SpecialType.System_Boolean);
             _unitType = compilation.GetSpecialType(SpecialType.System_Unit);
-            _storage = new IteratorLocalStorage(stateMachine, moveNextMethod, _unitType);
-            _body = new IteratorMoveNextBody(_dispatch, moveNextMethod, stateMachine, stateMachine.StateField,
+            _body = new IteratorMoveNextBody(Dispatch, moveNextMethod, stateMachine, stateMachine.StateField,
                 stateMachine.CurrentField, _boolType, _unitType);
         }
 
@@ -268,7 +263,7 @@ internal static class IteratorLowerer
             if (block is null)
                 throw new ArgumentNullException(nameof(block));
 
-            _storage.VisitBlockStatement(block);
+            Storage.VisitBlockStatement(block);
             var rewrittenBody = (BoundBlockStatement)VisitBlockStatement(block);
 
             if (_pendingCleanup is not null)
@@ -492,12 +487,12 @@ internal static class IteratorLowerer
             if (node is null)
                 return null;
 
-            var firstState = _dispatch.Count;
+            var firstState = Dispatch.Count;
             IteratorFinallyFrame? frame = null;
             if (node.FinallyBlock is not null)
             {
-                frame = new IteratorFinallyFrame(_currentFinally);
-                _currentFinally = frame;
+                frame = new IteratorFinallyFrame(CurrentFinally);
+                CurrentFinally = frame;
             }
 
             try
@@ -515,18 +510,18 @@ internal static class IteratorLowerer
                 if (node.FinallyBlock is not null)
                 {
                     var rewrittenFinally = (BoundBlockStatement)VisitBlockStatement(node.FinallyBlock);
-                    finallyBlock = _dispatch.GuardFinally(rewrittenFinally);
+                    finallyBlock = Dispatch.GuardFinally(rewrittenFinally);
 
                     if (frame is not null)
                         frame.FinallyBlock = finallyBlock;
                 }
 
-                return _dispatch.Protect(new BoundTryStatement(tryBlock, catchBuilder.MoveToImmutable(), finallyBlock, node.Kind), firstState);
+                return Dispatch.Protect(new BoundTryStatement(tryBlock, catchBuilder.MoveToImmutable(), finallyBlock, node.Kind), firstState);
             }
             finally
             {
                 if (frame is not null)
-                    _currentFinally = frame.Parent;
+                    CurrentFinally = frame.Parent;
             }
         }
 
@@ -535,14 +530,14 @@ internal static class IteratorLowerer
             if (node is null)
                 return null;
 
-            var resumeState = _dispatch.Allocate();
+            var resumeState = Dispatch.Allocate();
             var expression = VisitExpression(node.Expression) ?? node.Expression;
             var currentValue = ApplyElementConversion(expression);
 
-            if (_currentFinally is not null)
+            if (CurrentFinally is not null)
             {
                 _pendingCleanup ??= [];
-                _pendingCleanup.Add(new IteratorPendingCleanup(_dispatch.IsState(resumeState.Value), _currentFinally));
+                _pendingCleanup.Add(new IteratorPendingCleanup(Dispatch.IsState(resumeState.Value), CurrentFinally));
             }
 
             return _body.Suspend(resumeState, currentValue);
@@ -594,28 +589,6 @@ internal static class IteratorLowerer
             return rewritten.MoveToImmutable();
         }
 
-        public override bool CanExpand(BoundForStatement node) =>
-            node.Iteration.Kind is ForIterationKind.Range or ForIterationKind.Array
-                or ForIterationKind.Generic or ForIterationKind.NonGeneric;
-
-        protected override LocalSymbol Temporary(string name, TypeSymbol type) => _storage.CreateTemp(name, type);
-        protected override BoundExpression Read(LocalSymbol local) => _storage.Access(local);
-        protected override BoundExpression ConvertValue(BoundExpression value, TypeSymbol type) =>
-            IteratorHelperLowering.ConvertIfNeeded(_compilation, value, type);
-        protected override BoundStatement Initialize(LocalSymbol local, BoundExpression value) => _storage.Assign(local, value);
-        protected override BoundStatement Assign(LocalSymbol local, BoundExpression value) => _storage.Assign(local, value);
-
-        public override LabelSymbol CreateLoopLabel(string name)
-        {
-            return new LabelSymbolImplementation(
-                name,
-                _moveNextMethod,
-                _stateMachine,
-                _stateMachine.ContainingNamespace,
-                new[] { Location.None },
-                Array.Empty<SyntaxReference>());
-        }
-
         private BoundExpression ApplyElementConversion(BoundExpression expression)
         {
             var targetType = _stateMachine.ElementType ?? _compilation.ErrorTypeSymbol;
@@ -629,103 +602,6 @@ internal static class IteratorLowerer
                 return expression;
 
             return new BoundConversionExpression(expression, targetType, conversion);
-        }
-
-        protected override BoundStatement Enumeration(BoundForStatement node, LabelSymbol breakLabel, LabelSymbol continueLabel)
-        {
-            var getEnumeratorMethod = node.Iteration.GetEnumeratorMethod
-                ?? throw new InvalidOperationException("Enumerator for-loop rewrite requires GetEnumerator.");
-            var moveNextMethod = node.Iteration.MoveNextMethod
-                ?? throw new InvalidOperationException("Enumerator for-loop rewrite requires MoveNext.");
-            var currentGetter = node.Iteration.CurrentGetter
-                ?? throw new InvalidOperationException("Enumerator for-loop rewrite requires Current getter.");
-
-            var beginLabel = CreateLoopLabel("for_begin");
-
-            var collection = VisitExpression(node.Collection) ?? node.Collection;
-            var enumeratorLocal = _storage.CreateTemp("forEnumerator", getEnumeratorMethod.ReturnType);
-
-            var firstState = _dispatch.Count;
-            BoundBlockStatement? finallyBlock = null;
-            IteratorFinallyFrame? frame = null;
-            if (UseDisposalUtilities.TryResolveUseDisposeMethod(_compilation, getEnumeratorMethod.ReturnType, preferAsync: false, out var disposeMethod, out var useAwait) && disposeMethod is not null)
-            {
-                var dispose = UseDisposalUtilities.CreateDisposeInvocationExpression(_compilation, _storage.Access(enumeratorLocal), disposeMethod, useAwait);
-                finallyBlock = _dispatch.GuardFinally(new BoundBlockStatement([new BoundExpressionStatement(dispose)]));
-                frame = new IteratorFinallyFrame(_currentFinally) { FinallyBlock = finallyBlock };
-                _currentFinally = frame;
-            }
-            BoundStatement body;
-            try
-            {
-                body = VisitLoopBody(node.Body, breakLabel, continueLabel);
-            }
-            finally
-            {
-                if (frame is not null)
-                    _currentFinally = frame.Parent;
-            }
-
-            var currentValue = new BoundInvocationExpression(
-                currentGetter,
-                Array.Empty<BoundExpression>(),
-                receiver: _storage.Access(enumeratorLocal));
-
-            var statements = new List<BoundStatement>
-            {
-                _storage.Assign(enumeratorLocal, CreateGetEnumeratorInvocation(collection, getEnumeratorMethod)),
-                new BoundLabeledStatement(beginLabel, new BoundBlockStatement(Array.Empty<BoundStatement>())),
-                new BoundConditionalGotoStatement(
-                    breakLabel,
-                    IteratorHelperLowering.ConvertIfNeeded(
-                        _compilation,
-                        new BoundInvocationExpression(
-                            moveNextMethod,
-                            Array.Empty<BoundExpression>(),
-                            receiver: _storage.Access(enumeratorLocal)),
-                        _boolType),
-                    jumpIfTrue: false),
-                new BoundBlockStatement(CreateLoopBodyStatements(node.Local, currentValue, body)),
-                new BoundLabeledStatement(
-                    continueLabel,
-                    new BoundBlockStatement(new BoundStatement[]
-                    {
-                        new BoundGotoStatement(beginLabel, isBackward: true),
-                    })),
-                new BoundLabeledStatement(breakLabel, new BoundBlockStatement(Array.Empty<BoundStatement>())),
-            };
-
-            if (finallyBlock is null)
-                return new BoundBlockStatement(statements);
-
-            return new BoundBlockStatement([
-                statements[0],
-                _dispatch.Protect(new BoundTryStatement(new BoundBlockStatement(statements.Skip(1)), [], finallyBlock), firstState),
-            ]);
-        }
-
-        private IEnumerable<BoundStatement> CreateLoopBodyStatements(LocalSymbol? loopLocal, BoundExpression valueExpression, BoundStatement body)
-        {
-            if (loopLocal is not null)
-            {
-                var convertedValue = IteratorHelperLowering.ConvertIfNeeded(_compilation, valueExpression, loopLocal.Type);
-                yield return _storage.Assign(loopLocal, convertedValue);
-            }
-
-            yield return body;
-        }
-
-        private BoundInvocationExpression CreateGetEnumeratorInvocation(BoundExpression collection, MethodSymbol getEnumeratorMethod)
-        {
-            if (getEnumeratorMethod.IsExtensionMethod)
-            {
-                var arguments = new List<BoundExpression> { collection };
-                arguments.AddRange(getEnumeratorMethod.Parameters.Skip(1).Select(parameter => (BoundExpression)new BoundDefaultValueExpression(parameter.Type)));
-                return new BoundInvocationExpression(getEnumeratorMethod, arguments, receiver: null, extensionReceiver: collection);
-            }
-
-            var optionalArguments = getEnumeratorMethod.Parameters.Select(parameter => (BoundExpression)new BoundDefaultValueExpression(parameter.Type));
-            return new BoundInvocationExpression(getEnumeratorMethod, optionalArguments, receiver: collection);
         }
     }
 }

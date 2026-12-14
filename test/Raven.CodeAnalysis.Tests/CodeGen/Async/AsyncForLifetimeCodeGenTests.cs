@@ -248,6 +248,39 @@ class Program {
         Assert.Equal(1, values.Disposals);
     }
 
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public async Task DotNet_NonGenericEnumeratorDisposesRuntimeResourceAfterAwait()
+    {
+        const string source = """
+            import System.Threading.Tasks.*
+            class Program {
+                static async func Run(values: System.Collections.IEnumerable, gate: Task<int>) -> Task<int> {
+                    for item in values {
+                        return await gate
+                    }
+                    return 0
+                }
+            }
+            """;
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("async-runtime-disposal", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(source)).AddReferences(references);
+        using var stream = new MemoryStream();
+        var emitted = compilation.Emit(stream);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var gate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var values = new Probe();
+        var task = Assert.IsAssignableFrom<Task<int>>(loaded.Assembly.GetType("Program")!.GetMethod("Run")!
+            .Invoke(null, [values, gate.Task]));
+        Assert.False(task.IsCompleted);
+        Assert.Equal(0, values.Disposals);
+        gate.SetResult(42);
+        Assert.Equal(42, await task.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(1, values.Disposals);
+    }
+
     private sealed class Probe : IEnumerable<int>, IEnumerator<int>
     {
         public int Acquisitions, Disposals, Reads;

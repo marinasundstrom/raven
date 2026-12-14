@@ -57,28 +57,22 @@ internal sealed class AsyncLoopLowering : StateMachineLoopRewriter
         var get = iteration.GetEnumeratorMethod!;
         var iterator = services.Temporary("iterator", get.ReturnType);
         var collection = VisitExpression(node.Collection)!;
-        var acquire = get.IsExtensionMethod
-            ? new BoundInvocationExpression(get, [collection], extensionReceiver: collection)
-            : new BoundInvocationExpression(get, [], receiver: collection);
-        var dispose = UseDisposalUtilities.TryResolveUseDisposeMethod(disposal, iterator.Type, false, out var method, out var useAwait);
-        var scoped = dispose && !useExceptionHandling;
-        var declaration = Declare(iterator, acquire, scoped);
+        var acquire = EnumeratorLowering.Acquire(get, collection);
         var receiver = new BoundLocalAccess(iterator);
-        var address = iterator.Type.IsValueType;
-        var condition = new BoundInvocationExpression(iteration.MoveNextMethod!, [], receiver, requiresReceiverAddress: address);
-        var current = new BoundInvocationExpression(iteration.CurrentGetter!, [], receiver, requiresReceiverAddress: address);
+        var scoped = !useExceptionHandling &&
+            UseDisposalUtilities.TryResolveUseDisposeMethod(disposal, iterator.Type, false, out _, out _);
+        var cleanup = useExceptionHandling ? EnumeratorLowering.Cleanup(disposal, receiver) : null;
+        var declaration = Declare(iterator, acquire, scoped);
+        var condition = EnumeratorLowering.Call(iteration.MoveNextMethod!, receiver);
+        var current = EnumeratorLowering.Call(iteration.CurrentGetter!, receiver);
         var statements = new List<BoundStatement>(7);
-        if (!dispose || !useExceptionHandling || method is null)
+        if (cleanup is null)
         {
             statements.Add(declaration);
             return Finish(statements, node.Local, body, end, next, condition, current,
                 disposables: scoped ? ImmutableArray.Create(iterator) : ImmutableArray<LocalSymbol>.Empty);
         }
 
-        var cleanup = new BoundBlockStatement([new BoundExpressionStatement(
-            UseDisposalUtilities.CreateDisposeInvocationExpression(disposal, receiver, method, useAwait))]);
-        if (iterator.Type.IsReferenceType)
-            cleanup = new BoundBlockStatement([new BoundIfStatement(UseDeclarationLowering.HasResource(disposal, receiver), cleanup)]);
         var loop = Finish(statements, node.Local, body, end, next, condition, current);
         return new BoundBlockStatement([declaration, new BoundTryStatement(loop, [], cleanup)]);
     }

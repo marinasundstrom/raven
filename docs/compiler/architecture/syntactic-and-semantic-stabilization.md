@@ -1,5 +1,19 @@
 # Syntactic and semantic stabilization
 
+## Enumerator cleanup across suspension (2026-12-15)
+
+A .NET IEnumerator can own resources even though the interface does not
+declare Dispose. Both early consumer disposal and breaking out after a
+yield reproduced a leak. State-machine loops now follow the ordinary
+for-loop runtime check on open .NET reference types. Statically resolved
+value-type calls use the enumerator address. Tests exercise a List<int>
+cursor, an IEnumerator backed by a disposable iterator and a configured
+disposal protocol that must never probe for System.IDisposable.
+
+The shared loop builder also replaces the iterator’s deferred statement
+sequence and extra list for acquisition. Pattern binding admits only a
+parameterless instance GetEnumerator or a single-receiver extension.
+
 ## Async return racing enumerator disposal (2026-12-15)
 
 The baseline intermittently observed zero disposals after awaiting a
