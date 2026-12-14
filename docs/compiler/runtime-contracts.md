@@ -1,5 +1,19 @@
 # Runtime Contracts
 
+## Iterator MoveNext results (2026-12-15)
+
+Both compiler implementations give each MoveNext method one Boolean
+result local and one return label outside the body scope. A yield saves
+the converted current value and its resume state before returning true.
+On resumption the machine returns to the running state (-1). Completion
+returns false. A subsequent call with no matching resume state also
+returns false.
+
+The visitor converts explicit return values before handing them to the
+body builder. Synthesized Boolean results already have the required type.
+The exit label is shared with the async protected-region machinery.
+Using that label does not add a catch handler.
+
 ## Iterator resumption through protected regions (2026-12-15)
 
 An iterator enters each enclosing try in order before resuming at a

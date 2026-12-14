@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Iterator MoveNext body (2026-12-15)
+
+`IteratorMoveNextBody` owns the initial state, result local, protected exit,
+suspension and completion in both implementations. The C# visitor still
+converts elements and explicit returns, tracks cleanup frames and rewrites
+local storage. The next step is hoisting locals across suspension points.
+Reuse the existing Raven protected exit symbol when porting async lowering.
+
+On .NET 11, 5,413 C# parity cases and 121 focused iterator cases passed.
+The isolated Raven assembly containing dispatch and MoveNext passed IL
+verification and all four shared tests for these helpers. This did not
+rebuild the full Raven library or run native neoCLR.
+
 ## Iterator state dispatch (2026-12-15)
 
 Both implementations of `IteratorStateDispatch` allocate resume labels,

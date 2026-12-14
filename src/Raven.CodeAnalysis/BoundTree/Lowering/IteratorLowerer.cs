@@ -259,10 +259,7 @@ internal static class IteratorLowerer
         private readonly TypeSymbol _boolType;
         private readonly TypeSymbol _unitType;
         private ImmutableArray<LabelSymbol> _pendingSourceLoopLabels = ImmutableArray<LabelSymbol>.Empty;
-        private bool _isTopLevelBlock = true;
-        private IteratorState _startState;
-        private LabelSymbolImplementation? _returnLabel;
-        private SourceLocalSymbol? _resultLocal;
+        private readonly IteratorMoveNextBody _body;
         private int _nextHoistedLocalId;
 
         public BoundBlockStatement? DisposeBody { get; private set; }
@@ -278,6 +275,8 @@ internal static class IteratorLowerer
             _dispatch = new IteratorStateDispatch(compilation, moveNextMethod, stateMachine.StateField);
             _boolType = compilation.GetSpecialType(SpecialType.System_Boolean);
             _unitType = compilation.GetSpecialType(SpecialType.System_Unit);
+            _body = new IteratorMoveNextBody(_dispatch, moveNextMethod, stateMachine, stateMachine.StateField,
+                stateMachine.CurrentField, _boolType, _unitType);
         }
 
         public BoundBlockStatement Rewrite(BoundBlockStatement block)
@@ -286,34 +285,12 @@ internal static class IteratorLowerer
                 throw new ArgumentNullException(nameof(block));
 
             HoistLocals(block);
-            _startState = _dispatch.Allocate();
-            _returnLabel = new AsyncProtectedRegionExitLabelSymbol("<>Return", _moveNextMethod, _stateMachine, _stateMachine.ContainingNamespace, [Location.None], []);
-            _resultLocal = CreateResultLocal();
-
             var rewrittenBody = (BoundBlockStatement)VisitBlockStatement(block);
-
-            var statements = new List<BoundStatement>();
-            var resultLocal = _resultLocal ?? throw new InvalidOperationException("Result local not created.");
-            var resultDeclarator = new BoundVariableDeclarator(resultLocal, CreateBoolLiteral(false));
-            statements.Add(new BoundLocalDeclarationStatement(new[] { resultDeclarator }));
-
-            _dispatch.AppendTo(statements);
-            statements.Add(CreateReturnStatement(CreateBoolLiteral(false)));
-            statements.AddRange(rewrittenBody.Statements);
-            statements.Add(CreateStateAssignment(-1));
-            statements.Add(CreateReturnStatement(CreateBoolLiteral(false)));
-
-            var returnLabel = _returnLabel ?? throw new InvalidOperationException("Return label not created.");
-            var returnBlock = new BoundBlockStatement(new BoundStatement[]
-            {
-                new BoundReturnStatement(new BoundLocalAccess(resultLocal)),
-            });
-            statements.Add(new BoundLabeledStatement(returnLabel, returnBlock));
 
             if (_pendingCleanup is not null)
                 DisposeBody = IteratorDisposalLowering.Build(_pendingCleanup, _stateMachine, _stateMachine.StateField, _unitType);
 
-            return new BoundBlockStatement(statements);
+            return _body.Build(rewrittenBody);
         }
 
         // Nested callable bodies are lowered independently, with their own returns
@@ -485,7 +462,7 @@ internal static class IteratorLowerer
                 ? null
                 : VisitExpression(node.Expression) ?? node.Expression;
 
-            return CreateReturnStatement(expression);
+            return _body.Return(expression is null ? null : IteratorHelperLowering.ConvertIfNeeded(_compilation, expression, _boolType));
         }
 
         public override BoundNode? VisitLocalAssignmentExpression(BoundLocalAssignmentExpression node)
@@ -515,9 +492,6 @@ internal static class IteratorLowerer
             if (node is null)
                 return null;
 
-            var wasTopLevel = _isTopLevelBlock;
-            _isTopLevelBlock = false;
-
             var statements = new List<BoundStatement>();
             foreach (var statement in node.Statements)
             {
@@ -532,16 +506,7 @@ internal static class IteratorLowerer
                 statements.Add(rewritten);
             }
 
-            _isTopLevelBlock = wasTopLevel;
-
-            if (wasTopLevel)
-            {
-                var inner = new BoundBlockStatement(new[] { CreateStateAssignment(-1) }.Cast<BoundStatement>().Concat(statements), node.LocalsToDispose);
-                var labeled = new BoundLabeledStatement(_startState.Label, inner);
-                return new BoundBlockStatement(new BoundStatement[] { labeled });
-            }
-
-            return new BoundBlockStatement(statements, node.LocalsToDispose);
+            return new BoundBlockStatement(statements, node.LocalsToDispose, node.IntroduceILScope);
         }
 
         public override BoundNode? VisitTryStatement(BoundTryStatement node)
@@ -596,31 +561,13 @@ internal static class IteratorLowerer
             var expression = VisitExpression(node.Expression) ?? node.Expression;
             var currentValue = ApplyElementConversion(expression);
 
-            var assignCurrent = new BoundAssignmentStatement(
-                new BoundFieldAssignmentExpression(
-                    new BoundSelfExpression(_stateMachine),
-                    _stateMachine.CurrentField,
-                    currentValue,
-                    _unitType));
-
-            var assignState = CreateStateAssignment(resumeState.Value);
-
-            var returnTrue = CreateReturnStatement(CreateBoolLiteral(true));
-            var resumeLabel = new BoundLabeledStatement(resumeState.Label, new BoundBlockStatement([CreateStateAssignment(-1)]));
-
             if (_currentFinally is not null)
             {
                 _pendingCleanup ??= [];
                 _pendingCleanup.Add(new IteratorPendingCleanup(_dispatch.IsState(resumeState.Value), _currentFinally));
             }
 
-            return new BoundBlockStatement(new BoundStatement[]
-            {
-                assignCurrent,
-                assignState,
-                returnTrue,
-                resumeLabel,
-            });
+            return _body.Suspend(resumeState, currentValue);
         }
 
         public override BoundNode? VisitYieldExpression(BoundYieldExpression node)
@@ -870,55 +817,10 @@ internal static class IteratorLowerer
             return statement;
         }
 
-        private BoundStatement CreateReturnStatement(BoundExpression? expression)
-        {
-            if (_resultLocal is null || _returnLabel is null)
-                throw new InvalidOperationException("Return infrastructure not initialized.");
-
-            var value = expression ?? CreateBoolLiteral(false);
-            value = IteratorHelperLowering.ConvertIfNeeded(_compilation, value, _boolType);
-
-            var localAccess = new BoundLocalAccess(_resultLocal);
-
-            var assignment = new BoundLocalAssignmentExpression(_resultLocal, localAccess, value, _unitType);
-            var assignStatement = new BoundAssignmentStatement(assignment);
-            var gotoStatement = new BoundGotoStatement(_returnLabel);
-
-            return new BoundBlockStatement(new BoundStatement[]
-            {
-                assignStatement,
-                gotoStatement,
-            });
-        }
-
-        private BoundAssignmentStatement CreateStateAssignment(int value)
-        {
-            var literal = CreateIntLiteral(value);
-            var assignment = new BoundFieldAssignmentExpression(
-                new BoundSelfExpression(_stateMachine),
-                _stateMachine.StateField,
-                literal,
-                _unitType);
-            return new BoundAssignmentStatement(assignment);
-        }
-
         private LabelSymbolImplementation CreateLabel(string name)
         {
             return new LabelSymbolImplementation(
                 name,
-                _moveNextMethod,
-                _stateMachine,
-                _stateMachine.ContainingNamespace,
-                new[] { Location.None },
-                Array.Empty<SyntaxReference>());
-        }
-
-        private SourceLocalSymbol CreateResultLocal()
-        {
-            return new SourceLocalSymbol(
-                "<>result",
-                _boolType,
-                isMutable: true,
                 _moveNextMethod,
                 _stateMachine,
                 _stateMachine.ContainingNamespace,
@@ -932,14 +834,6 @@ internal static class IteratorLowerer
                 BoundLiteralExpressionKind.NumericLiteral,
                 value,
                 _stateMachine.StateField.Type);
-        }
-
-        private BoundLiteralExpression CreateBoolLiteral(bool value)
-        {
-            return new BoundLiteralExpression(
-                value ? BoundLiteralExpressionKind.TrueLiteral : BoundLiteralExpressionKind.FalseLiteral,
-                value,
-                _boolType);
         }
 
         private BoundExpression ApplyElementConversion(BoundExpression expression)

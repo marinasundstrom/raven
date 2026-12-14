@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Iterator body scope and result lifetime (2026-12-15)
+
+The MoveNext visitor used to default every rewritten block to a fresh
+IL scope. Keep the source scope flag and disposable locals together,
+including when prepending the initial state reset. Construct the result
+local and protected exit once alongside the initial state. This removes
+the visitor's top-level flag, nullable result setup and repeated conversions
+of compiler-created Boolean literals.
+
 ## Iterator resume labels and scope lifetime (2026-12-15)
 
 The visitor previously rebuilt every try as user-authored and dispatch
