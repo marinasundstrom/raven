@@ -15,6 +15,32 @@ namespace Raven.CodeAnalysis.Tests.CodeGen.Async;
 public sealed class YieldFromCodeGenTests
 {
     [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(true, 1)]
+    [InlineData(false, 2)]
+    public void DotNet_IteratorCatchFilterReadsCapturedParameterAfterYield(bool enabled, int expected)
+    {
+        var method = Compile("""
+            class Counter {
+                func Values(enabled: bool) -> IEnumerable<int> {
+                    yield 0
+                    var result = 0
+                    try {
+                        throw System.Exception()
+                    } catch when enabled {
+                        result = 1
+                    } catch {
+                        result = 2
+                    }
+                    yield result
+                }
+            }
+            """);
+        var values = (IEnumerable<int>)method.Invoke(Activator.CreateInstance(method.DeclaringType!), [enabled])!;
+        Assert.Equal<int>([0, expected], values);
+    }
+
+    [Theory]
     [InlineData("yield from source")]
     [InlineData("let done = (yield from source)")]
     public void Sync_DelegatesLazilyAndDisposes(string delegation)

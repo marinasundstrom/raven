@@ -1,5 +1,13 @@
 # Syntactic and semantic stabilization
 
+## Iterator catch guards after suspension (2026-12-15)
+
+The visitor copied catch guards verbatim while rewriting the body. A
+guard reading a source parameter failed emission because MoveNext has
+no corresponding parameter. Delegate to the generated catch-clause
+visitor. Both true and false .NET filter cases failed before the fix.
+All 56 focused iterator and exception tests passed afterward.
+
 ## Enumerator cleanup across suspension (2026-12-15)
 
 A .NET IEnumerator can own resources even though the interface does not

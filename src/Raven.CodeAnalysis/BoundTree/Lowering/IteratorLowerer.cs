@@ -501,10 +501,7 @@ internal static class IteratorLowerer
 
                 var catchBuilder = ImmutableArray.CreateBuilder<BoundCatchClause>(node.CatchClauses.Length);
                 foreach (var catchClause in node.CatchClauses)
-                {
-                    var catchBlock = (BoundBlockStatement)VisitBlockStatement(catchClause.Block);
-                    catchBuilder.Add(new BoundCatchClause(catchClause.ExceptionType, catchClause.Local, catchClause.Pattern, catchClause.Guard, catchBlock));
-                }
+                    catchBuilder.Add((BoundCatchClause)VisitCatchClause(catchClause)!);
 
                 BoundBlockStatement? finallyBlock = null;
                 if (node.FinallyBlock is not null)

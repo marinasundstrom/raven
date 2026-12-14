@@ -1,5 +1,13 @@
 # Runtime Contracts
 
+## Iterator catch filters (2026-12-15)
+
+After suspension the filter executes in MoveNext. The visitor now
+rewrites the complete catch clause, including its guard, so parameter
+reads use the same captured fields as the handler body. This applies to
+targets supporting catch filters and adds no catch requirement to
+try/finally-only targets.
+
 ## Enumerator lifetime across suspension (2026-12-15)
 
 Synchronous enumerator acquisition precedes the protected region. The
