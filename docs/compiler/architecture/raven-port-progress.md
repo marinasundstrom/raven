@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Iterator construction (2026-12-15)
+
+The C# visitor delegates method and lambda construction to
+`IteratorConstructionLowering`. Both versions bind generic members
+directly and use the ordered capture fields. A single fixed-capacity
+builder transfers its storage to the result block. The C# visitor still
+owns the MoveNext rewrite and helper orchestration.
+
+On .NET 11, 5,409 C# parity cases, 160 focused cases and 73 more flow
+and compiler regressions passed. The latter include neoCLR fault-flow
+checks hosted on .NET. The Raven construction probe, including the
+iterator symbol and helper source, passed IL verification and all four
+shared construction tests after the conditional emission fix. The
+existing helper warning RAV0403 remains. This did not rebuild the
+entire Raven library or run native neoCLR.
+
 ## Parameter field collision fix (2026-12-15)
 
 The C# and Raven async and iterator symbols now reserve distinct names

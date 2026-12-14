@@ -1,5 +1,15 @@
 # Runtime Contracts
 
+## Iterator construction (2026-12-15)
+
+The source method and its synthesized iterator own the same ordered
+parameter list. Both compilers initialize the receiver, parameter fields
+and initial state in one immutable block. A marked cancellation parameter
+initializes the original token field. The enumerator selects its effective
+token later. Generic machines substitute the original constructor and
+fields against the constructed owner, preserving their identities even
+when other members have similar names.
+
 ## State machine parameter storage (2026-12-15)
 
 Async and iterator state machines use a dedicated `<>param_` prefix for captured arguments. Internal fields for the resume state, current value, builder, receiver, original cancellation token and hoisted locals stay separate. This changes generated field names only. Consumers should use the parameter map instead of reconstructing field names. The rule applies wherever the compiler synthesizes these machines.

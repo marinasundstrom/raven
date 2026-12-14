@@ -194,7 +194,7 @@ public sealed class StateMachinePortContractTests
     private static SourceMethodSymbol Method()
         => new("Run", Named("Test", "Result"), [], Make<Symbol>(SymbolKind.Namespace, "Root"), null, null, [], [], isAsync: true);
 
-    private static StateMachineServices Services(bool heap)
+    internal static StateMachineServices Services(bool heap)
     {
         var services = Make<StateMachineServices>(SymbolKind.Namespace, "Services");
         var types = new Dictionary<SpecialType, NamedTypeSymbol>();

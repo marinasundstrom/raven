@@ -1,0 +1,61 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class IteratorConstructionLowering {
+    internal static func Rewrite(services: TypeInferenceMatchingServices, method: MethodSymbol,
+        machine: SynthesizedIteratorTypeSymbol) -> BoundBlockStatement {
+        let type = machine.GetConstructedStateMachine(method)
+        let constructed = type as ConstructedNamedTypeSymbol
+        let constructor: MethodSymbol = if let owner: ConstructedNamedTypeSymbol = constructed {
+            SubstitutedMethodSymbol(machine.Constructor, owner)
+        } else {
+            machine.Constructor
+        }
+        let local = SourceLocalSymbol("<>iter", type, true, method, method.ContainingType,
+            method.ContainingNamespace, [], [])
+        let creation = BoundObjectCreationExpression(constructor, ImmutableArray<BoundExpression>.Empty)
+        let parameters = method.Parameters
+        let receiver = machine.ThisField
+        let fixedCount = if receiver is null { 3 } else { 4 }
+        let statements = ImmutableArray.CreateBuilder<BoundStatement>(parameters.Length + fixedCount)
+        statements.Add(BoundLocalDeclarationStatement(ImmutableArray.Create<BoundVariableDeclarator>(BoundVariableDeclarator(local, creation))))
+        let unitType = services.GetSpecialType(SpecialType.System_Unit)
+
+        if let captured: FieldSymbol = receiver {
+            let storage = Bind(captured, constructed)
+            statements.Add(Assign(local, storage, BoundSelfExpression(storage.Type), unitType))
+        }
+
+        // ParameterFields follows declaration order. Cancellation keeps a separate original token.
+        let fields = machine.ParameterFields
+        let cancellation = machine.EnumeratorCancellationParameter
+        for i in 0..parameters.Length {
+            let parameter = parameters[i]
+            let storage = if cancellation is not null && SymbolEqualityComparer.Default.Equals(parameter, cancellation) {
+                machine.EnumeratorCancellationOriginalParameterField ?? fields[i]
+            } else {
+                fields[i]
+            }
+            statements.Add(Assign(local, Bind(storage, constructed), BoundParameterAccess(parameter), unitType))
+        }
+
+        let state = Bind(machine.StateField, constructed)
+        statements.Add(Assign(local, state, BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0, state.Type), unitType))
+        statements.Add(BoundReturnStatement(IteratorHelperLowering.ConvertIfNeeded(services,
+            BoundLocalAccess(local), method.ReturnType)))
+        return BoundBlockStatement(statements.MoveToImmutable())
+    }
+
+    private static func Bind(storage: FieldSymbol, constructed: ConstructedNamedTypeSymbol?) -> FieldSymbol {
+        return if let owner: ConstructedNamedTypeSymbol = constructed {
+            SubstitutedFieldSymbol(storage, owner)
+        } else {
+            storage
+        }
+    }
+
+    private static func Assign(local: LocalSymbol, storage: FieldSymbol, value: BoundExpression, unitType: TypeSymbol) -> BoundAssignmentStatement =>
+        BoundAssignmentStatement(BoundFieldAssignmentExpression(BoundLocalAccess(local), storage, value, unitType))
+}

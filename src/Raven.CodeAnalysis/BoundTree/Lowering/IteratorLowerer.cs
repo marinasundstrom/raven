@@ -63,7 +63,7 @@ internal static class IteratorLowerer
 
         EnsureIteratorHelpers(compilation, iteratorType);
 
-        return RewriteIteratorMethodBody(compilation, method, iteratorType);
+        return IteratorConstructionLowering.Rewrite(compilation, method, iteratorType);
     }
 
     public static BoundBlockStatement Rewrite(SourceLambdaSymbol lambda, BoundBlockStatement block, TypeSymbol? selfType = null)
@@ -102,7 +102,7 @@ internal static class IteratorLowerer
 
         EnsureIteratorHelpers(compilation, iteratorType);
 
-        return RewriteIteratorMethodBody(compilation, lambda, iteratorType);
+        return IteratorConstructionLowering.Rewrite(compilation, lambda, iteratorType);
     }
 
     private static BoundBlockStatement CreateMoveNextBody(
@@ -222,79 +222,6 @@ internal static class IteratorLowerer
             var body = CreateAsyncGetEnumeratorBody(compilation, stateMachine);
             stateMachine.SetAsyncGetEnumeratorBody(body);
         }
-    }
-
-    private static BoundBlockStatement RewriteIteratorMethodBody(
-        Compilation compilation,
-        MethodSymbol method,
-        SynthesizedIteratorTypeSymbol stateMachine)
-    {
-        var statements = new List<BoundStatement>();
-        var unitType = compilation.GetSpecialType(SpecialType.System_Unit);
-        var constructedType = stateMachine.GetConstructedStateMachine(method);
-        FieldSymbol ConstructField(FieldSymbol field) => ReferenceEquals(constructedType, stateMachine)
-            ? field
-            : constructedType.GetMembers(field.Name).OfType<FieldSymbol>().Single();
-        var constructor = ReferenceEquals(constructedType, stateMachine)
-            ? stateMachine.Constructor
-            : constructedType.Constructors.Single(candidate => candidate.Parameters.IsEmpty);
-
-        var stateMachineLocal = new SourceLocalSymbol(
-            "<>iter",
-            constructedType,
-            isMutable: true,
-            method,
-            method.ContainingType,
-            method.ContainingNamespace,
-            Array.Empty<Location>(),
-            Array.Empty<SyntaxReference>());
-
-        var creation = new BoundObjectCreationExpression(constructor, Array.Empty<BoundExpression>());
-        var declarator = new BoundVariableDeclarator(stateMachineLocal, creation);
-        statements.Add(new BoundLocalDeclarationStatement(new[] { declarator }));
-
-        if (stateMachine.ThisField is not null)
-        {
-            var receiver = new BoundLocalAccess(stateMachineLocal);
-            var field = ConstructField(stateMachine.ThisField);
-            var value = new BoundSelfExpression(field.Type);
-            var assignment = new BoundFieldAssignmentExpression(receiver, field, value, unitType);
-            statements.Add(new BoundAssignmentStatement(assignment));
-        }
-
-        foreach (var parameter in method.Parameters)
-        {
-            SourceFieldSymbol? field = null;
-            if (stateMachine.EnumeratorCancellationParameter is not null &&
-                SymbolEqualityComparer.Default.Equals(parameter, stateMachine.EnumeratorCancellationParameter))
-            {
-                field = stateMachine.EnumeratorCancellationOriginalParameterField;
-            }
-
-            if (field is null && !stateMachine.ParameterFieldMap.TryGetValue(parameter, out field))
-                continue;
-
-            var receiver = new BoundLocalAccess(stateMachineLocal);
-            var value = new BoundParameterAccess(parameter);
-            var assignment = new BoundFieldAssignmentExpression(receiver, ConstructField(field), value, unitType);
-            statements.Add(new BoundAssignmentStatement(assignment));
-        }
-
-        var stateReceiver = new BoundLocalAccess(stateMachineLocal);
-        var initialState = new BoundLiteralExpression(
-            BoundLiteralExpressionKind.NumericLiteral,
-            0,
-            stateMachine.StateField.Type);
-        var stateAssignment = new BoundFieldAssignmentExpression(stateReceiver, ConstructField(stateMachine.StateField), initialState, unitType);
-        statements.Add(new BoundAssignmentStatement(stateAssignment));
-
-        BoundExpression returnExpression = new BoundLocalAccess(stateMachineLocal);
-        var returnType = method.ReturnType;
-        returnExpression = IteratorHelperLowering.ConvertIfNeeded(compilation, returnExpression, returnType);
-
-        statements.Add(new BoundReturnStatement(returnExpression));
-
-        return new BoundBlockStatement(statements);
     }
 
     private static Compilation GetCompilation(MethodSymbol method)
