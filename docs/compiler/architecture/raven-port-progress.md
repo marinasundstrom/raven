@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Full Raven library integration at `5f3302344` (2026-12-14)
+
+The frozen .NET 11 bootstrap driver built the Raven library in 4h15m31s
+with 3,264 warnings and zero errors. All 5,251 Raven parity tests passed
+without skips, including 64 cases beyond the 5,187 C# tests at that
+revision. The SHA-256 hashes of the driver, C# seed, emitted library
+and library loaded by the parity harness match the manifest under
+`artifacts/compiler-port/integration-5f3302344`.
+
+This snapshot predates the subsequent iterator work. It exercises the
+ported library with C# services and does not establish self-hosting or
+native neoCLR execution.
+
 ## Iterator state machine helpers (2026-12-13)
 
 Both sources build Current, Dispose, Reset, enumerator restart and
