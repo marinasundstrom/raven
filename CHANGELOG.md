@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Preserve out-argument flags and fixed-local information when rewriting iterator storage.
+
 - 2026-12-15: Fixed .NET iterator emission when a catch filter reads a captured parameter after a yield.
 
 - 2026-12-15: Fixed a leak when an iterator exits a loop over a non-generic .NET enumerator that implements IDisposable at runtime. Async and iterator lowering now use the same acquisition and cleanup rules.

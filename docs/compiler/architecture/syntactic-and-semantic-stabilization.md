@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Iterator storage and constructor order (2026-12-15)
+
+Preserve address flags and fixed-local information when the iterator
+visitor rebuilds bound nodes. Allocate the retained-declarator list only
+for locals that remain on the stack. Skip the catch builder for try/finally.
+
+The isolated Raven visitor initially failed all three new tests because
+its field initializer read the inherited `Dispatch` before base construction.
+Both implementations now build the body helper in the constructor body.
+Keep class initialization order unchanged. Review whether Raven should
+diagnose inherited instance reads in field initializers, which C# rejects.
+The current compiler accepts this unsafe read.
+
 ## Iterator catch guards after suspension (2026-12-15)
 
 The visitor copied catch guards verbatim while rewriting the body. A

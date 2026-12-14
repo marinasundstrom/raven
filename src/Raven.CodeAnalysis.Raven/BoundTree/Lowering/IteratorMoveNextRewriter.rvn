@@ -1,0 +1,311 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal abstract class IteratorMoveNextRewriter : IteratorLoopLowering {
+    private val conversions: TypeInferenceServices
+
+    private val machine: SynthesizedIteratorTypeSymbol
+
+    private val _boolType: TypeSymbol
+
+    private val _unitType: TypeSymbol
+
+    private val _body: IteratorMoveNextBody
+
+    private var _pendingCleanup: List<IteratorPendingCleanup>? = null
+
+    protected init(operators: BinaryOperatorServices, disposal: UseLoweringServices, conversions: TypeInferenceServices,
+        machine: SynthesizedIteratorTypeSymbol, owner: MethodSymbol)
+        : base(operators, disposal, conversions, machine, owner) {
+        self.conversions = conversions
+        self.machine = machine
+        _boolType = operators.GetSpecialType(SpecialType.System_Boolean)
+        _unitType = disposal.UnitTypeSymbol
+        // Dispatch is initialized by the base constructor.
+        _body = IteratorMoveNextBody(Dispatch, owner, machine, machine.StateField, machine.CurrentField,
+            _boolType, _unitType)
+    }
+
+    internal val DisposeBody: BoundBlockStatement? { get; private set; }
+
+    protected abstract func LowerMatchExpression(expression: BoundMatchExpression) -> BoundExpression
+
+    protected abstract func LowerMatchStatement(statement: BoundMatchStatement) -> BoundStatement
+
+    internal func Rewrite(block: BoundBlockStatement) -> BoundBlockStatement {
+        if block is null {
+            throw ArgumentNullException(nameof(block))
+        }
+
+        Storage.VisitBlockStatement(block)
+        let rewrittenBody = (BoundBlockStatement)VisitBlockStatement(block)!
+        if let pending: List<IteratorPendingCleanup> = _pendingCleanup {
+            DisposeBody = IteratorDisposalLowering.Build(pending, machine, machine.StateField, _unitType)
+        }
+
+        return _body.Build(rewrittenBody)
+    }
+
+    override func VisitLocalDeclarationStatement(node: BoundLocalDeclarationStatement) -> BoundNode? {
+        let hoisted = List<BoundStatement>()
+        var remaining: List<BoundVariableDeclarator>? = null
+        for declarator in node.Declarators {
+            var initializer = VisitExpression(declarator.Initializer) ?? declarator.Initializer
+            if let value: BoundExpression = initializer {
+                if value.Type?.SpecialType == SpecialType.System_Unit && BoundNodeFacts.ContainsControlTransfer(value) {
+                    // Finish suspension before loading the assignment receiver.
+                    hoisted.Add(BoundExpressionStatement(value))
+                    initializer = BoundUnitExpression(_unitType)
+                }
+            }
+
+            if machine.TryGetHoistedLocalField(declarator.Local, out let target) {
+                if let value: BoundExpression = initializer {
+                    let assignment = BoundFieldAssignmentExpression(BoundSelfExpression(machine), target, value, _unitType)
+                    hoisted.Add(BoundAssignmentStatement(assignment))
+                }
+            } else {
+                let items = remaining ?? List<BoundVariableDeclarator>()
+                remaining = items
+                if !Object.ReferenceEquals(initializer, declarator.Initializer) {
+                    items.Add(BoundVariableDeclarator(declarator.Local, initializer,
+                        declarator.FixedAddressInitializer, declarator.FixedPinnedLocal))
+                } else {
+                    items.Add(declarator)
+                }
+            }
+        }
+
+        let items: List<BoundVariableDeclarator> = remaining else {
+            return match hoisted.Count {
+                0 => BoundBlockStatement(ImmutableArray<BoundStatement>.Empty)
+                1 => hoisted[0]
+                _ => BoundBlockStatement(hoisted)
+            }
+        }
+
+        let declaration = BoundLocalDeclarationStatement(items, node.IsUsing)
+        if hoisted.Count == 0 {
+            return declaration
+        }
+        hoisted.Add(declaration)
+        return BoundBlockStatement(hoisted)
+    }
+
+    override func VisitLocalAccess(node: BoundLocalAccess) -> BoundNode? {
+        if machine.TryGetHoistedLocalField(node.Local, out let target) {
+            return BoundFieldAccess(target, node.Reason)
+        }
+        return node
+    }
+
+    override func VisitAddressOfExpression(node: BoundAddressOfExpression) -> BoundNode? {
+        var target: SourceFieldSymbol? = null
+        match node.Symbol {
+            LocalSymbol local => {
+                if machine.TryGetHoistedLocalField(local, out let captured) {
+                    target = captured
+                }
+            }
+            ParameterSymbol parameter => {
+                if machine.ParameterFieldMap.TryGetValue(parameter, out let captured) {
+                    target = captured
+                }
+            }
+            _ => {}
+        }
+
+        if let captured: SourceFieldSymbol = target {
+            let receiver = BoundSelfExpression(machine)
+            return BoundAddressOfExpression(captured, captured.Type, receiver,
+                BoundMemberAccessExpression(receiver, captured), node.IsOutDiscard, node.IsUntypedOutDeclaration)
+        }
+        return base.VisitAddressOfExpression(node)
+    }
+
+    override func VisitVariableExpression(node: BoundVariableExpression) -> BoundNode? {
+        if machine.TryGetHoistedLocalField(node.Variable, out let target) {
+            return BoundFieldAccess(target, node.Reason)
+        }
+        return node
+    }
+
+    override func VisitSelfExpression(node: BoundSelfExpression) -> BoundNode? {
+        if !SymbolEqualityComparer.Default.Equals(node.Type, machine) {
+            if let captured: SourceFieldSymbol = machine.ThisField {
+                return BoundMemberAccessExpression(BoundSelfExpression(machine), captured)
+            }
+        }
+        return node
+    }
+
+    override func VisitBaseExpression(node: BoundBaseExpression) -> BoundNode? {
+        if node.Receiver is not null {
+            return base.VisitBaseExpression(node)
+        }
+        if let captured: SourceFieldSymbol = machine.ThisField {
+            return BoundBaseExpression(node.Type!, node.Reason, BoundMemberAccessExpression(BoundSelfExpression(machine), captured))
+        }
+        return node
+    }
+
+    private func RewriteInstanceReceiver(receiver: BoundExpression?, member: FieldSymbol) -> BoundExpression? {
+        if receiver is not null {
+            return VisitExpression(receiver) ?? receiver
+        }
+        if !member.IsStatic && !SymbolEqualityComparer.Default.Equals(member.ContainingType, machine) {
+            if let captured: SourceFieldSymbol = machine.ThisField {
+                return BoundMemberAccessExpression(BoundSelfExpression(machine), captured)
+            }
+        }
+        return null
+    }
+
+    override func VisitFieldAccess(node: BoundFieldAccess) -> BoundNode? {
+        let receiver = RewriteInstanceReceiver(node.Receiver, node.Field)
+        return node.Update(receiver, node.Field, node.Reason)
+    }
+
+    override func VisitFieldAssignmentExpression(node: BoundFieldAssignmentExpression) -> BoundNode? {
+        let receiver = RewriteInstanceReceiver(node.Receiver, node.Field)
+        let right = VisitExpression(node.Right) ?? node.Right
+        return node.Update(receiver, node.Field, right, node.UnitType, node.RequiresReceiverAddress)
+    }
+
+    override func VisitParameterAccess(node: BoundParameterAccess) -> BoundNode? {
+        if machine.ParameterFieldMap.TryGetValue(node.Parameter, out let target) {
+            return BoundFieldAccess(target, node.Reason)
+        }
+        return node
+    }
+
+    override func VisitReturnStatement(node: BoundReturnStatement) -> BoundNode? {
+        let expression = VisitExpression(node.Expression) ?? node.Expression
+        return if let value: BoundExpression = expression {
+            _body.Return(ConvertValue(value, _boolType))
+        } else {
+            _body.Return(null)
+        }
+    }
+
+    override func VisitLocalAssignmentExpression(node: BoundLocalAssignmentExpression) -> BoundNode? {
+        let right = VisitExpression(node.Right) ?? node.Right
+        if machine.TryGetHoistedLocalField(node.Local, out let target) {
+            return BoundFieldAssignmentExpression(BoundSelfExpression(machine), target, right, _unitType)
+        }
+        if !Object.ReferenceEquals(right, node.Right) {
+            return BoundLocalAssignmentExpression(node.Local, node.LocalAccess, right, _unitType)
+        }
+        return node
+    }
+
+    override func VisitBlockStatement(node: BoundBlockStatement) -> BoundNode? {
+        let statements = List<BoundStatement>()
+        for statement in node.Statements {
+            let rewritten = VisitStatement(statement)
+            if let block: BoundBlockStatement = rewritten {
+                if !block.Statements.Any() && block.LocalsToDispose.IsEmpty {
+                    continue
+                }
+            }
+            statements.Add(rewritten)
+        }
+        return BoundBlockStatement(statements, node.LocalsToDispose, node.IntroduceILScope)
+    }
+
+    override func VisitTryStatement(node: BoundTryStatement) -> BoundNode? {
+        let firstState = Dispatch.Count
+        let outer = CurrentFinally
+        if node.FinallyBlock is not null {
+            CurrentFinally = IteratorFinallyFrame(outer)
+        }
+
+        try {
+            let rewritten = (BoundBlockStatement)VisitBlockStatement(node.TryBlock)!
+            var catches = node.CatchClauses
+            if !catches.IsEmpty {
+                let builder = ImmutableArray.CreateBuilder<BoundCatchClause>(catches.Length)
+                for clause in catches {
+                    builder.Add((BoundCatchClause)VisitCatchClause(clause)!)
+                }
+                catches = builder.MoveToImmutable()
+            }
+
+            var cleanup: BoundBlockStatement? = null
+            if let original: BoundBlockStatement = node.FinallyBlock {
+                cleanup = Dispatch.GuardFinally((BoundBlockStatement)VisitBlockStatement(original)!)
+                if let frame: IteratorFinallyFrame = CurrentFinally {
+                    frame.FinallyBlock = cleanup
+                }
+            }
+
+            return Dispatch.Protect(BoundTryStatement(rewritten, catches, cleanup, node.Kind), firstState)
+        } finally {
+            CurrentFinally = outer
+        }
+    }
+
+    override func VisitYieldStatement(node: BoundYieldStatement) -> BoundNode? {
+        let resume = Dispatch.Allocate()
+        let expression = VisitExpression(node.Expression) ?? node.Expression
+        let value = ApplyElementConversion(expression)
+        if let frame: IteratorFinallyFrame = CurrentFinally {
+            let pending = _pendingCleanup ?? List<IteratorPendingCleanup>()
+            _pendingCleanup = pending
+            pending.Add(IteratorPendingCleanup(Dispatch.IsState(resume.Value), frame))
+        }
+        return _body.Suspend(resume, value)
+    }
+
+    override func VisitYieldExpression(node: BoundYieldExpression) -> BoundNode? {
+        let rewritten = (BoundStatement)VisitYieldStatement(
+            BoundYieldStatement(node.Expression, node.ElementType, node.IteratorKind))!
+        return BoundBlockExpression([rewritten, BoundExpressionStatement(BoundUnitExpression(_unitType))],
+            _unitType, ImmutableArray<LocalSymbol>.Empty)
+    }
+
+    override func VisitReturnExpression(node: BoundReturnExpression) -> BoundNode? {
+        let rewritten = (BoundBlockStatement)VisitReturnStatement(BoundReturnStatement(node.Expression))!
+        return BoundBlockExpression(rewritten.Statements, node.Type!, rewritten.LocalsToDispose)
+    }
+
+    override func VisitMatchExpression(node: BoundMatchExpression) -> BoundNode? {
+        let expression = VisitExpression(node.Expression) ?? node.Expression
+        let arms = RewriteMatchArms(node.Arms)
+        return LowerMatchExpression(node.Update(expression, arms, node.Type!))
+    }
+
+    override func VisitMatchStatement(node: BoundMatchStatement) -> BoundNode? {
+        let expression = VisitExpression(node.Expression) ?? node.Expression
+        let arms = RewriteMatchArms(node.Arms)
+        return LowerMatchStatement(node.Update(expression, arms))
+    }
+
+    private func RewriteMatchArms(arms: ImmutableArray<BoundMatchArm>) -> ImmutableArray<BoundMatchArm> {
+        let rewritten = ImmutableArray.CreateBuilder<BoundMatchArm>(arms.Length)
+        for arm in arms {
+            let guard = VisitExpression(arm.Guard) ?? arm.Guard
+            let expression = VisitExpression(arm.Expression) ?? arm.Expression
+            rewritten.Add(BoundMatchArm(arm.Pattern, guard, expression))
+        }
+        return rewritten.MoveToImmutable()
+    }
+
+    private func ApplyElementConversion(expression: BoundExpression) -> BoundExpression {
+        let target = machine.ElementType
+        let source = expression.Type ?? machine.Services.ErrorTypeSymbol
+        if SymbolEqualityComparer.Default.Equals(source, target) {
+            return expression
+        }
+        let conversion = conversions.ClassifyConversion(source, target, true)
+        if !conversion.Exists || conversion.IsIdentity {
+            return expression
+        }
+        return BoundConversionExpression(expression, target, conversion)
+    }
+}

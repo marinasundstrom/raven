@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Iterator MoveNext visitor (2026-12-15)
+
+Both sources implement `IteratorMoveNextRewriter` for captured storage,
+yields, returns, protected regions and match operands. Two hooks delegate
+final match lowering to the C# lowerer. Iterator helper coordination
+and async rewriting remain in the C# driver.
+
+On .NET 11, 5,427 C# parity cases and 294 focused tests passed.
+The isolated Raven assembly passed IL verification and 59 shared tests,
+including the three new storage and suspension cases. This run used
+a prior Raven dependency assembly. Full Raven bootstrap and native
+neoCLR execution were outside this check.
+
 ## Enumerator acquisition and cleanup (2026-12-15)
 
 Both sources now implement `IteratorLoopLowering`, including field storage

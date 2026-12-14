@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## Iterator storage during suspension (2026-12-15)
+
+Iterator lowering redirects accesses and addresses of captured parameters
+and locals to state machine fields. Rebuilding an address preserves the
+out-discard and untyped-out flags. A retained local whose initializer
+changes keeps its fixed-address initializer and pinned local. Cleanup
+for a suspended try/finally region requires no catch clause. The shared
+visitor only rewrites handlers already present in the input.
+
 ## Iterator catch filters (2026-12-15)
 
 After suspension the filter executes in MoveNext. The visitor now

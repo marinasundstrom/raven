@@ -29,10 +29,15 @@ public sealed class IteratorLoopLoweringContractTests
         }
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void SuspensionInsideEnumerationTracksCleanupOnlyAfterAcquisition(bool extension)
+    private sealed class MoveNext(PortableLoopLoweringContractTests.Services operators,
+        UseDisposalContractTests.Services disposal, SynthesizedIteratorTypeSymbol machine)
+        : IteratorMoveNextRewriter(operators, disposal, new Conversions(), machine, machine.MoveNextMethod)
+    {
+        protected override BoundExpression LowerMatchExpression(BoundMatchExpression expression) => expression;
+        protected override BoundStatement LowerMatchStatement(BoundMatchStatement statement) => statement;
+    }
+
+    private static StateMachineServices IteratorServices()
     {
         var services = StateMachinePortContractTests.Services(false);
         var generic = services.GetSpecialType(SpecialType.System_Collections_Generic_IEnumerator_T);
@@ -45,6 +50,61 @@ public sealed class IteratorLoopLoweringContractTests
         var property = Make<PropertySymbol>(SymbolKind.Property, "Current");
         Set(property, "get_GetMethod", Make<MethodSymbol>(SymbolKind.Method, "get_Current"));
         Set(enumerator, "GetMembers", System.Collections.Immutable.ImmutableArray.Create<Symbol>(property));
+        return services;
+    }
+
+    private static (MoveNext Visitor, SynthesizedIteratorTypeSymbol Machine, SourceParameterSymbol Parameter) CreateVisitor()
+    {
+        var operators = new PortableLoopLoweringContractTests.Services();
+        var item = operators.GetSpecialType(SpecialType.System_Boolean);
+        var method = new SourceMethodSymbol("Values", item, [], Make<Symbol>(SymbolKind.Namespace, "Root"),
+            null, null, [], [], isStatic: true);
+        var parameter = new SourceParameterSymbol("enabled", item, method, null, null, [], []);
+        method.SetParameters([parameter]);
+        var machine = new SynthesizedIteratorTypeSymbol(IteratorServices(), method, "Iterator", IteratorMethodKind.Enumerator, item);
+        return (new MoveNext(operators, new UseDisposalContractTests.Services(), machine), machine, parameter);
+    }
+
+    [Fact]
+    public void FilterAndAddressUseTheCapturedParameter()
+    {
+        var (visitor, machine, parameter) = CreateVisitor();
+        var handler = new BoundCatchClause(parameter.Type, null, null, new BoundParameterAccess(parameter), new BoundBlockStatement([]));
+        var region = new BoundTryStatement(new BoundBlockStatement([]), [handler], null);
+        var rewritten = Assert.IsType<BoundTryStatement>(visitor.VisitTryStatement(region));
+        var guard = Assert.IsType<BoundFieldAccess>(Assert.Single(rewritten.CatchClauses).Guard);
+        Assert.Same(machine.ParameterFieldMap[parameter], guard.Field);
+
+        var address = new BoundAddressOfExpression(parameter, parameter.Type, isUntypedOutDeclaration: true);
+        var captured = Assert.IsType<BoundAddressOfExpression>(visitor.VisitAddressOfExpression(address));
+        Assert.Same(guard.Field, captured.Symbol);
+        Assert.True(captured.IsUntypedOutDeclaration);
+        Assert.False(captured.IsOutDiscard);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OnlySuspensionWithPendingCleanupBuildsDispose(bool cleanup)
+    {
+        var (visitor, machine, parameter) = CreateVisitor();
+        var yieldValue = new BoundYieldStatement(new BoundParameterAccess(parameter), parameter.Type, IteratorMethodKind.Enumerator);
+        var body = new BoundBlockStatement([yieldValue]);
+        if (cleanup)
+            body = new BoundBlockStatement([new BoundTryStatement(body, [], new BoundBlockStatement([new BoundExpressionStatement(new BoundParameterAccess(parameter))]))]);
+
+        var rewritten = visitor.Rewrite(body);
+        Assert.False(IteratorAnalysis.ContainsYield(rewritten));
+        Assert.Equal(cleanup, visitor.DisposeBody is not null);
+        Assert.Empty(machine.HoistedLocals);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SuspensionInsideEnumerationTracksCleanupOnlyAfterAcquisition(bool extension)
+    {
+        var services = IteratorServices();
         var operators = new PortableLoopLoweringContractTests.Services();
         var disposal = new UseDisposalContractTests.Services();
         var item = operators.GetSpecialType(SpecialType.System_Int32);
