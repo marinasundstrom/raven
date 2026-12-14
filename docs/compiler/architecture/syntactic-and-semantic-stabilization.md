@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Signed iterator ranges at integer limits (2026-12-15)
+
+Eight .NET cases reproduced wraparound on the next MoveNext after yield
+and continue. The old iterator visitor added the step without checking
+the signed domain. Both compiler sources now share the async range
+algorithm with iterators. Test the positive branch against MaxValue minus
+the step and the negative branch against MinValue minus the step. Only
+the applicable subtraction is evaluated. This covers the minimum step
+without negating it. All eight cases now terminate with the expected values.
+The tests cap enumeration to catch future wraparound without hanging.
+
 ## Loop control in state machines (2026-12-15)
 
 The iterator visitor duplicated the label stack and transfer resolution

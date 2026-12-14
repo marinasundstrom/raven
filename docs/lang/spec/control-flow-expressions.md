@@ -213,6 +213,10 @@ positive step proceeds toward a larger end; a negative step proceeds toward a
 smaller end. Inclusive ranges compare with `<=` or `>=`, while exclusive ranges
 use `<` or `>`.
 
+For `int` and `long`, iteration stops if the next step would exceed the
+type’s limits. This also applies after `yield`, `await`, or `continue`.
+For example, `2147483646..=2147483647 by 2` visits only `2147483646`.
+
 Range-loop diagnostics identify each invalid shape: a missing end reports
 `RAV2602`, a from-end bound reports `RAV2603`, a zero step reports `RAV2604`,
 and a `by` clause on a non-range collection reports `RAV2605`.

@@ -1,9 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Linq;
-
-using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
@@ -19,15 +16,13 @@ internal interface AsyncLoopLoweringServices
 internal sealed class AsyncLoopLowering : StateMachineLoopRewriter
 {
     private readonly AsyncLoopLoweringServices services;
-    private readonly BinaryOperatorServices operators;
     private readonly UseLoweringServices disposal;
     private readonly bool useExceptionHandling;
 
     internal AsyncLoopLowering(AsyncLoopLoweringServices services, BinaryOperatorServices operators,
-        UseLoweringServices disposal, bool useExceptionHandling)
+        UseLoweringServices disposal, bool useExceptionHandling) : base(operators)
     {
         this.services = services;
-        this.operators = operators;
         this.disposal = disposal;
         this.useExceptionHandling = useExceptionHandling;
     }
@@ -45,56 +40,19 @@ internal sealed class AsyncLoopLowering : StateMachineLoopRewriter
         _ => false
     };
 
-    public override BoundStatement ExpandFor(BoundForStatement node, LabelSymbol end, LabelSymbol next)
-    {
-        var body = VisitLoopBody(node.Body, end, next);
-        return node.Iteration.Kind switch
-        {
-            ForIterationKind.Array => ArrayLoop(node, body, end, next),
-            ForIterationKind.Range => RangeLoop(node, body, end, next),
-            _ => Enumeration(node, body, end, next)
-        };
-    }
-
-    private static BoundStatement Mark(LabelSymbol label)
-        => new BoundLabeledStatement(label, new BoundBlockStatement(ImmutableArray<BoundStatement>.Empty));
-
     private static BoundStatement Declare(LocalSymbol local, BoundExpression value, bool dispose = false)
         => new BoundLocalDeclarationStatement(ImmutableArray.Create(new BoundVariableDeclarator(local, value)), dispose);
 
-    private BoundExpression Binary(SyntaxKind kind, BoundExpression left, BoundExpression right)
-    {
-        if (!BoundBinaryOperator.TryLookup(operators, kind, left.Type!, right.Type!, out var op))
-            throw new InvalidOperationException("Missing bound async iteration operator.");
-        return new BoundBinaryExpression(left, op, right);
-    }
+    protected override LocalSymbol Temporary(string name, TypeSymbol type) => services.Temporary(name, type);
+    protected override BoundExpression Read(LocalSymbol local) => new BoundLocalAccess(local);
+    protected override BoundExpression ConvertValue(BoundExpression value, TypeSymbol type) => services.Convert(value, type);
+    protected override BoundStatement Initialize(LocalSymbol local, BoundExpression value) => Declare(local, value);
+    protected override BoundStatement Assign(LocalSymbol local, BoundExpression value) =>
+        new BoundAssignmentStatement(new BoundLocalAssignmentExpression(local, new BoundLocalAccess(local), value, disposal.UnitTypeSymbol));
 
-    private BoundStatement Advance(BoundLocalAccess local, BoundExpression step)
-        => new BoundAssignmentStatement(new BoundLocalAssignmentExpression(local.Local, local,
-            Binary(SyntaxKind.PlusToken, local, step), disposal.UnitTypeSymbol));
-
-    private BoundBlockStatement Finish(List<BoundStatement> statements, LocalSymbol? local, BoundStatement body,
-        LabelSymbol end, LabelSymbol next, BoundExpression condition, BoundExpression current,
-        BoundStatement? advance = null, BoundExpression? overflow = null, ImmutableArray<LocalSymbol> disposables = default)
+    protected override BoundStatement Enumeration(BoundForStatement node, LabelSymbol end, LabelSymbol next)
     {
-        var begin = services.Label("for_begin");
-        statements.Add(Mark(begin));
-        statements.Add(new BoundConditionalGotoStatement(end, condition, false));
-        var iteration = local is null ? ImmutableArray.Create(body)
-            : ImmutableArray.Create(Declare(local, services.Convert(current, local.Type)), body);
-        statements.Add(new BoundBlockStatement(iteration));
-        statements.Add(Mark(next));
-        if (overflow is not null)
-            statements.Add(new BoundConditionalGotoStatement(end, overflow, true));
-        if (advance is not null)
-            statements.Add(advance);
-        statements.Add(new BoundGotoStatement(begin, isBackward: true));
-        statements.Add(Mark(end));
-        return new BoundBlockStatement(statements, disposables);
-    }
-
-    private BoundStatement Enumeration(BoundForStatement node, BoundStatement body, LabelSymbol end, LabelSymbol next)
-    {
+        var body = VisitLoopBody(node.Body, end, next);
         var iteration = node.Iteration;
         var get = iteration.GetEnumeratorMethod!;
         var iterator = services.Temporary("iterator", get.ReturnType);
@@ -123,61 +81,5 @@ internal sealed class AsyncLoopLowering : StateMachineLoopRewriter
             cleanup = new BoundBlockStatement([new BoundIfStatement(UseDeclarationLowering.HasResource(disposal, receiver), cleanup)]);
         var loop = Finish(statements, node.Local, body, end, next, condition, current);
         return new BoundBlockStatement([declaration, new BoundTryStatement(loop, [], cleanup)]);
-    }
-
-    private BoundStatement ArrayLoop(BoundForStatement node, BoundStatement body, LabelSymbol end, LabelSymbol next)
-    {
-        var array = services.Temporary("array", node.Iteration.ArrayType!);
-        var index = services.Temporary("index", operators.GetSpecialType(SpecialType.System_Int32));
-        var statements = new List<BoundStatement>(9)
-        {
-            Declare(array, VisitExpression(node.Collection)!),
-            Declare(index, Number(0, index.Type))
-        };
-        var length = array.Type.GetMembers("Length").OfType<PropertySymbol>().FirstOrDefault()
-            ?? array.Type.BaseType!.GetMembers("Length").OfType<PropertySymbol>().First();
-        var input = new BoundLocalAccess(array);
-        var offset = new BoundLocalAccess(index);
-        var condition = Binary(SyntaxKind.LessThanToken, offset, new BoundMemberAccessExpression(input, length));
-        var current = new BoundArrayAccessExpression(input, [offset], node.Iteration.ElementType);
-        return Finish(statements, node.Local, body, end, next, condition, current, Advance(offset, Number(1, index.Type)));
-    }
-
-    private static BoundExpression Number(object value, TypeSymbol type)
-        => new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, value, type);
-
-    private BoundStatement RangeLoop(BoundForStatement node, BoundStatement body, LabelSymbol end, LabelSymbol next)
-    {
-        var iteration = node.Iteration;
-        var type = iteration.ElementType;
-        var current = new BoundLocalAccess(services.Temporary("current", type));
-        var limit = new BoundLocalAccess(services.Temporary("end", type));
-        var increment = new BoundLocalAccess(services.Temporary("step", type));
-        var statements = new List<BoundStatement>(11)
-        {
-            Declare(current.Local, VisitExpression(iteration.RangeStart!)!),
-            Declare(limit.Local, VisitExpression(iteration.RangeEnd!)!),
-            Declare(increment.Local, VisitExpression(iteration.RangeStep!)!)
-        };
-        var wide = type.SpecialType == SpecialType.System_Int64;
-        var zero = services.Convert(Number(0, operators.GetSpecialType(SpecialType.System_Int32)), type);
-        var positive = Binary(SyntaxKind.GreaterThanToken, increment, zero);
-        var negative = Binary(SyntaxKind.LessThanToken, increment, zero);
-        var exclusive = iteration.RangeUpperExclusive;
-        var ascending = Binary(exclusive ? SyntaxKind.LessThanToken : SyntaxKind.LessThanOrEqualsToken, current, limit);
-        var descending = Binary(exclusive ? SyntaxKind.GreaterThanToken : SyntaxKind.GreaterThanOrEqualsToken, current, limit);
-        var condition = Binary(SyntaxKind.BarBarToken,
-            Binary(SyntaxKind.AmpersandAmpersandToken, positive, ascending),
-            Binary(SyntaxKind.AmpersandAmpersandToken, negative, descending));
-        BoundExpression? overflow = null;
-        if (wide || type.SpecialType == SpecialType.System_Int32)
-        {
-            var max = Number(wide ? (object)long.MaxValue : int.MaxValue, type);
-            var min = Number(wide ? (object)long.MinValue : int.MinValue, type);
-            overflow = new BoundIfExpression(positive,
-                Binary(SyntaxKind.GreaterThanToken, current, Binary(SyntaxKind.MinusToken, max, increment)),
-                Binary(SyntaxKind.LessThanToken, current, Binary(SyntaxKind.MinusToken, min, increment)));
-        }
-        return Finish(statements, node.Local, body, end, next, condition, current, Advance(current, increment), overflow);
     }
 }

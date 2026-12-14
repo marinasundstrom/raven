@@ -232,18 +232,6 @@ internal static class IteratorLowerer
         throw new InvalidOperationException("Iterator lowering requires a source assembly method.");
     }
 
-    private static BoundExpression CreateBinaryExpression(
-        Compilation compilation,
-        SyntaxKind operatorKind,
-        BoundExpression left,
-        BoundExpression right)
-    {
-        if (BoundBinaryOperator.TryLookup(compilation, operatorKind, left.Type, right.Type, out var op))
-            return new BoundBinaryExpression(left, op, right);
-
-        throw new InvalidOperationException($"Iterator lowering requires operator '{operatorKind}'.");
-    }
-
     private sealed class MoveNextBuilder : StateMachineLoopRewriter
     {
         private readonly Compilation _compilation;
@@ -262,7 +250,7 @@ internal static class IteratorLowerer
         public MoveNextBuilder(
             Compilation compilation,
             SynthesizedIteratorTypeSymbol stateMachine,
-            SourceMethodSymbol moveNextMethod)
+            SourceMethodSymbol moveNextMethod) : base(compilation)
         {
             _compilation = compilation ?? throw new ArgumentNullException(nameof(compilation));
             _stateMachine = stateMachine ?? throw new ArgumentNullException(nameof(stateMachine));
@@ -610,14 +598,12 @@ internal static class IteratorLowerer
             node.Iteration.Kind is ForIterationKind.Range or ForIterationKind.Array
                 or ForIterationKind.Generic or ForIterationKind.NonGeneric;
 
-        public override BoundStatement ExpandFor(BoundForStatement node, LabelSymbol end, LabelSymbol next) =>
-            node.Iteration.Kind switch
-            {
-                ForIterationKind.Range => RewriteRangeForStatement(node, end, next),
-                ForIterationKind.Array => RewriteArrayForStatement(node, end, next),
-                ForIterationKind.Generic or ForIterationKind.NonGeneric => RewriteEnumeratorForStatement(node, end, next),
-                _ => VisitRetainedFor(node)
-            };
+        protected override LocalSymbol Temporary(string name, TypeSymbol type) => _storage.CreateTemp(name, type);
+        protected override BoundExpression Read(LocalSymbol local) => _storage.Access(local);
+        protected override BoundExpression ConvertValue(BoundExpression value, TypeSymbol type) =>
+            IteratorHelperLowering.ConvertIfNeeded(_compilation, value, type);
+        protected override BoundStatement Initialize(LocalSymbol local, BoundExpression value) => _storage.Assign(local, value);
+        protected override BoundStatement Assign(LocalSymbol local, BoundExpression value) => _storage.Assign(local, value);
 
         public override LabelSymbol CreateLoopLabel(string name)
         {
@@ -628,14 +614,6 @@ internal static class IteratorLowerer
                 _stateMachine.ContainingNamespace,
                 new[] { Location.None },
                 Array.Empty<SyntaxReference>());
-        }
-
-        private BoundLiteralExpression CreateIntLiteral(int value)
-        {
-            return new BoundLiteralExpression(
-                BoundLiteralExpressionKind.NumericLiteral,
-                value,
-                _stateMachine.StateField.Type);
         }
 
         private BoundExpression ApplyElementConversion(BoundExpression expression)
@@ -653,131 +631,7 @@ internal static class IteratorLowerer
             return new BoundConversionExpression(expression, targetType, conversion);
         }
 
-        private BoundBlockStatement RewriteRangeForStatement(BoundForStatement node, LabelSymbol breakLabel, LabelSymbol continueLabel)
-        {
-            var beginLabel = CreateLoopLabel("for_begin");
-            var positiveStepLabel = CreateLoopLabel("for_positive");
-            var negativeStepLabel = CreateLoopLabel("for_negative");
-            var bodyLabel = CreateLoopLabel("for_body");
-
-            var currentLocal = _storage.CreateTemp("forCurrent", node.Iteration.ElementType);
-            var endLocal = _storage.CreateTemp("forEnd", node.Iteration.ElementType);
-            var stepLocal = _storage.CreateTemp("forStep", node.Iteration.ElementType);
-
-            var start = VisitExpression(node.Iteration.RangeStart!) ?? node.Iteration.RangeStart!;
-            var end = VisitExpression(node.Iteration.RangeEnd!) ?? node.Iteration.RangeEnd!;
-            var step = VisitExpression(node.Iteration.RangeStep!) ?? node.Iteration.RangeStep!;
-
-            var body = VisitLoopBody(node.Body, breakLabel, continueLabel);
-
-            var statements = new List<BoundStatement>
-            {
-                _storage.Assign(currentLocal, start),
-                _storage.Assign(endLocal, end),
-                _storage.Assign(stepLocal, step),
-                new BoundConditionalGotoStatement(
-                    breakLabel,
-                    CreateBinaryExpression(_compilation, SyntaxKind.EqualsEqualsToken, _storage.Access(stepLocal), CreateZeroLiteral(node.Iteration.ElementType)),
-                    jumpIfTrue: true),
-                new BoundLabeledStatement(beginLabel, new BoundBlockStatement(Array.Empty<BoundStatement>())),
-                new BoundConditionalGotoStatement(
-                    positiveStepLabel,
-                    CreateBinaryExpression(_compilation, SyntaxKind.GreaterThanToken, _storage.Access(stepLocal), CreateZeroLiteral(node.Iteration.ElementType)),
-                    jumpIfTrue: true),
-                new BoundConditionalGotoStatement(
-                    negativeStepLabel,
-                    CreateBinaryExpression(_compilation, SyntaxKind.LessThanToken, _storage.Access(stepLocal), CreateZeroLiteral(node.Iteration.ElementType)),
-                    jumpIfTrue: true),
-                new BoundGotoStatement(breakLabel),
-                new BoundLabeledStatement(
-                    positiveStepLabel,
-                    new BoundBlockStatement(new BoundStatement[]
-                    {
-                        new BoundConditionalGotoStatement(
-                            breakLabel,
-                            CreateRangeBreakCondition(_storage.Access(currentLocal), _storage.Access(endLocal), positiveStep: true, node.Iteration.RangeUpperExclusive),
-                            jumpIfTrue: true),
-                        new BoundGotoStatement(bodyLabel),
-                    })),
-                new BoundLabeledStatement(
-                    negativeStepLabel,
-                    new BoundBlockStatement(new BoundStatement[]
-                    {
-                        new BoundConditionalGotoStatement(
-                            breakLabel,
-                            CreateRangeBreakCondition(_storage.Access(currentLocal), _storage.Access(endLocal), positiveStep: false, node.Iteration.RangeUpperExclusive),
-                            jumpIfTrue: true),
-                    })),
-                new BoundLabeledStatement(
-                    bodyLabel,
-                    new BoundBlockStatement(CreateLoopBodyStatements(node.Local, _storage.Access(currentLocal), body))),
-                new BoundLabeledStatement(
-                    continueLabel,
-                    new BoundBlockStatement(new BoundStatement[]
-                    {
-                        _storage.Assign(
-                            currentLocal,
-                            CreateBinaryExpression(_compilation, SyntaxKind.PlusToken, _storage.Access(currentLocal), _storage.Access(stepLocal))),
-                        new BoundGotoStatement(beginLabel, isBackward: true),
-                    })),
-                new BoundLabeledStatement(breakLabel, new BoundBlockStatement(Array.Empty<BoundStatement>())),
-            };
-
-            return new BoundBlockStatement(statements);
-        }
-
-        private BoundBlockStatement RewriteArrayForStatement(BoundForStatement node, LabelSymbol breakLabel, LabelSymbol continueLabel)
-        {
-            var arrayType = node.Iteration.ArrayType
-                ?? throw new InvalidOperationException("Array for-loop rewrite requires array type.");
-
-            var beginLabel = CreateLoopLabel("for_begin");
-
-            var collection = VisitExpression(node.Collection) ?? node.Collection;
-            var collectionLocal = _storage.CreateTemp("forArray", arrayType);
-            var indexLocal = _storage.CreateTemp("forIndex", _compilation.GetSpecialType(SpecialType.System_Int32));
-
-            var lengthProperty = arrayType.GetMembers("Length").OfType<PropertySymbol>().FirstOrDefault()
-                ?? arrayType.BaseType?.GetMembers("Length").OfType<PropertySymbol>().FirstOrDefault()
-                ?? throw new InvalidOperationException("Array for-loop rewrite requires Length property.");
-
-            var body = VisitLoopBody(node.Body, breakLabel, continueLabel);
-
-            var arrayAccess = new BoundArrayAccessExpression(
-                _storage.Access(collectionLocal),
-                new[] { (BoundExpression)_storage.Access(indexLocal) },
-                node.Iteration.ElementType);
-
-            var statements = new List<BoundStatement>
-            {
-                _storage.Assign(collectionLocal, collection),
-                _storage.Assign(indexLocal, CreateIntLiteral(0)),
-                new BoundLabeledStatement(beginLabel, new BoundBlockStatement(Array.Empty<BoundStatement>())),
-                new BoundConditionalGotoStatement(
-                    breakLabel,
-                    CreateBinaryExpression(
-                        _compilation,
-                        SyntaxKind.GreaterThanOrEqualsToken,
-                        _storage.Access(indexLocal),
-                        new BoundMemberAccessExpression(_storage.Access(collectionLocal), lengthProperty)),
-                    jumpIfTrue: true),
-                new BoundBlockStatement(CreateLoopBodyStatements(node.Local, arrayAccess, body)),
-                new BoundLabeledStatement(
-                    continueLabel,
-                    new BoundBlockStatement(new BoundStatement[]
-                    {
-                        _storage.Assign(
-                            indexLocal,
-                            CreateBinaryExpression(_compilation, SyntaxKind.PlusToken, _storage.Access(indexLocal), CreateIntLiteral(1))),
-                        new BoundGotoStatement(beginLabel, isBackward: true),
-                    })),
-                new BoundLabeledStatement(breakLabel, new BoundBlockStatement(Array.Empty<BoundStatement>())),
-            };
-
-            return new BoundBlockStatement(statements);
-        }
-
-        private BoundBlockStatement RewriteEnumeratorForStatement(BoundForStatement node, LabelSymbol breakLabel, LabelSymbol continueLabel)
+        protected override BoundStatement Enumeration(BoundForStatement node, LabelSymbol breakLabel, LabelSymbol continueLabel)
         {
             var getEnumeratorMethod = node.Iteration.GetEnumeratorMethod
                 ?? throw new InvalidOperationException("Enumerator for-loop rewrite requires GetEnumerator.");
@@ -859,28 +713,6 @@ internal static class IteratorLowerer
             }
 
             yield return body;
-        }
-
-        private BoundExpression CreateRangeBreakCondition(BoundExpression current, BoundExpression end, bool positiveStep, bool upperExclusive)
-        {
-            var operatorKind = positiveStep
-                ? upperExclusive ? SyntaxKind.GreaterThanOrEqualsToken : SyntaxKind.GreaterThanToken
-                : upperExclusive ? SyntaxKind.LessThanOrEqualsToken : SyntaxKind.LessThanToken;
-
-            return CreateBinaryExpression(_compilation, operatorKind, current, end);
-        }
-
-        private BoundExpression CreateZeroLiteral(TypeSymbol type)
-        {
-            var targetType = type.UnwrapLiteralType() ?? type;
-            return targetType.SpecialType switch
-            {
-                SpecialType.System_Int64 or SpecialType.System_UInt64 => new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0L, targetType),
-                SpecialType.System_Single => new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0f, targetType),
-                SpecialType.System_Double => new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0d, targetType),
-                SpecialType.System_Decimal => new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0m, targetType),
-                _ => new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0, targetType),
-            };
         }
 
         private BoundInvocationExpression CreateGetEnumeratorInvocation(BoundExpression collection, MethodSymbol getEnumeratorMethod)

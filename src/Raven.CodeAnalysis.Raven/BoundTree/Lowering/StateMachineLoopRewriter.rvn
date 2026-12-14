@@ -1,11 +1,20 @@
 namespace Raven.CodeAnalysis
 
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
 // Nested callables own their transfers. Both state machines use the same
 // scoped targets, but each chooses how to store and clean up for-loop state.
 internal abstract class StateMachineLoopRewriter : BoundTreeRewriter, LoopLoweringServices {
     private val loops: LoopLowering
 
-    protected init() {
+    private val operators: BinaryOperatorServices
+
+    protected init(operators: BinaryOperatorServices) {
+        self.operators = operators
         loops = LoopLowering(self, self)
     }
 
@@ -13,7 +22,24 @@ internal abstract class StateMachineLoopRewriter : BoundTreeRewriter, LoopLoweri
 
     abstract func CanExpand(node: BoundForStatement) -> bool
 
-    abstract func ExpandFor(node: BoundForStatement, end: LabelSymbol, next: LabelSymbol) -> BoundStatement
+    protected abstract func Temporary(name: string, type: TypeSymbol) -> LocalSymbol
+
+    protected abstract func Initialize(local: LocalSymbol, value: BoundExpression) -> BoundStatement
+
+    protected abstract func Read(local: LocalSymbol) -> BoundExpression
+
+    protected abstract func Assign(local: LocalSymbol, value: BoundExpression) -> BoundStatement
+
+    protected abstract func ConvertValue(value: BoundExpression, type: TypeSymbol) -> BoundExpression
+
+    protected abstract func Enumeration(node: BoundForStatement, end: LabelSymbol, next: LabelSymbol) -> BoundStatement
+
+    func ExpandFor(node: BoundForStatement, end: LabelSymbol, next: LabelSymbol) -> BoundStatement =>
+        match node.Iteration.Kind {
+            ForIterationKind.Array => ArrayLoop(node, end, next)
+            ForIterationKind.Range => RangeLoop(node, end, next)
+            _ => Enumeration(node, end, next)
+        }
 
     protected func VisitLoopBody(body: BoundStatement, end: LabelSymbol, next: LabelSymbol) -> BoundStatement =>
         loops.VisitBody(body, end, next)
@@ -44,4 +70,93 @@ internal abstract class StateMachineLoopRewriter : BoundTreeRewriter, LoopLoweri
 
     override func VisitContinueExpression(node: BoundContinueExpression) -> BoundNode? =>
         loops.TransferExpression(node.TargetLabel, true, node.Type!) ?? base.VisitContinueExpression(node)
+
+    private static func Mark(label: LabelSymbol) -> BoundStatement =>
+        BoundLabeledStatement(label, BoundBlockStatement(ImmutableArray<BoundStatement>.Empty))
+
+    private func Binary(kind: SyntaxKind, left: BoundExpression, right: BoundExpression) -> BoundExpression {
+        if !BoundBinaryOperator.TryLookup(operators, kind, left.Type!, right.Type!, out let op) {
+            throw InvalidOperationException("Missing bound state-machine iteration operator.")
+        }
+        return BoundBinaryExpression(left, op, right)
+    }
+
+    protected func Finish(statements: List<BoundStatement>, local: LocalSymbol?, body: BoundStatement,
+        end: LabelSymbol, next: LabelSymbol, condition: BoundExpression, current: BoundExpression,
+        advance: BoundStatement? = null, overflow: BoundExpression? = null,
+        disposables: ImmutableArray<LocalSymbol> = default) -> BoundBlockStatement {
+        let begin = CreateLoopLabel("for_begin")
+        statements.Add(Mark(begin))
+        statements.Add(BoundConditionalGotoStatement(end, condition, false))
+        let iteration = if let item: LocalSymbol = local {
+            ImmutableArray.Create<BoundStatement>(Initialize(item, ConvertValue(current, item.Type)), body)
+        } else {
+            ImmutableArray.Create<BoundStatement>(body)
+        }
+        statements.Add(BoundBlockStatement(iteration))
+        statements.Add(Mark(next))
+        if let test: BoundExpression = overflow {
+            statements.Add(BoundConditionalGotoStatement(end, test, true))
+        }
+        if let update: BoundStatement = advance {
+            statements.Add(update)
+        }
+        statements.Add(BoundGotoStatement(begin, isBackward: true))
+        statements.Add(Mark(end))
+        return BoundBlockStatement(statements, disposables)
+    }
+
+    private func ArrayLoop(node: BoundForStatement, end: LabelSymbol, next: LabelSymbol) -> BoundStatement {
+        let array = Temporary("array", node.Iteration.ArrayType!)
+        let index = Temporary("index", operators.GetSpecialType(SpecialType.System_Int32))
+        let statements = List<BoundStatement>(9)
+        statements.Add(Initialize(array, VisitExpression(node.Collection)!))
+        statements.Add(Initialize(index, Number(0, index.Type)))
+        let length = array.Type.GetMembers("Length").OfType<PropertySymbol>().FirstOrDefault() ??
+            array.Type.BaseType!.GetMembers("Length").OfType<PropertySymbol>().First()
+        let input = Read(array)
+        let offset = Read(index)
+        let condition = Binary(SyntaxKind.LessThanToken, offset, BoundMemberAccessExpression(input, length))
+        let current = BoundArrayAccessExpression(input, [offset], node.Iteration.ElementType)
+        let body = VisitLoopBody(node.Body, end, next)
+        return Finish(statements, node.Local, body, end, next, condition, current, Assign(index, Binary(SyntaxKind.PlusToken, offset, Number(1, index.Type))))
+    }
+
+    private static func Number(value: object, type: TypeSymbol) -> BoundExpression =>
+        BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, value, type)
+
+    private func RangeLoop(node: BoundForStatement, end: LabelSymbol, next: LabelSymbol) -> BoundStatement {
+        let iteration = node.Iteration
+        let type = iteration.ElementType
+        let currentLocal = Temporary("current", type)
+        let limitLocal = Temporary("end", type)
+        let incrementLocal = Temporary("step", type)
+        let current = Read(currentLocal)
+        let limit = Read(limitLocal)
+        let increment = Read(incrementLocal)
+        let statements = List<BoundStatement>(11)
+        statements.Add(Initialize(currentLocal, VisitExpression(iteration.RangeStart!)!))
+        statements.Add(Initialize(limitLocal, VisitExpression(iteration.RangeEnd!)!))
+        statements.Add(Initialize(incrementLocal, VisitExpression(iteration.RangeStep!)!))
+        let wide = type.SpecialType == SpecialType.System_Int64
+        let zero = ConvertValue(Number(0, operators.GetSpecialType(SpecialType.System_Int32)), type)
+        let positive = Binary(SyntaxKind.GreaterThanToken, increment, zero)
+        let negative = Binary(SyntaxKind.LessThanToken, increment, zero)
+        let exclusive = iteration.RangeUpperExclusive
+        let ascending = Binary(if exclusive { SyntaxKind.LessThanToken } else { SyntaxKind.LessThanOrEqualsToken }, current, limit)
+        let descending = Binary(if exclusive { SyntaxKind.GreaterThanToken } else { SyntaxKind.GreaterThanOrEqualsToken }, current, limit)
+        let condition = Binary(SyntaxKind.BarBarToken,
+            Binary(SyntaxKind.AmpersandAmpersandToken, positive, ascending),
+            Binary(SyntaxKind.AmpersandAmpersandToken, negative, descending))
+        var overflow: BoundExpression? = null
+        if wide || type.SpecialType == SpecialType.System_Int32 {
+            let max = if wide { Number(Int64.MaxValue, type) } else { Number(Int32.MaxValue, type) }
+            let min = if wide { Number(Int64.MinValue, type) } else { Number(Int32.MinValue, type) }
+            overflow = BoundIfExpression(positive,
+                Binary(SyntaxKind.GreaterThanToken, current, Binary(SyntaxKind.MinusToken, max, increment)),
+                Binary(SyntaxKind.LessThanToken, current, Binary(SyntaxKind.MinusToken, min, increment)))
+        }
+        let body = VisitLoopBody(node.Body, end, next)
+        return Finish(statements, node.Local, body, end, next, condition, current, Assign(currentLocal, Binary(SyntaxKind.PlusToken, current, increment)), overflow)
+    }
 }

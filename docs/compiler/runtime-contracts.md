@@ -1,5 +1,17 @@
 # Runtime Contracts
 
+## Range and array loops across suspension (2026-12-15)
+
+Range loops evaluate the start, limit and step once in that order. On
+resumption, continuing the loop reaches the same [signed advancement
+guard](range-endpoints.md#signed-integer-iteration-domain-2026-10-15)
+as normal fallthrough. Breaking out skips the guard and the update.
+
+The common rewriter also captures an array input once and advances its
+index at the continue target. Async methods declare locals for subsequent
+capture analysis. Iterators read and write fields on their state machine.
+Enumerator acquisition and cleanup stay with each visitor.
+
 ## Loop transfers in state machines (2026-12-15)
 
 Both state-machine visitors use `StateMachineLoopRewriter` to resolve

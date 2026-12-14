@@ -247,28 +247,56 @@ public sealed class YieldFromCodeGenTests
 
     [Theory]
     [Trait("Target", "DotNet")]
-    [InlineData("for item in source")]
-    [InlineData("for item in 1..5")]
-    public void DotNet_LabeledTransfersAfterYieldLeaveInnerCleanupOnce(string loop)
+    [InlineData("int", int.MaxValue - 1, int.MaxValue, 1, 2)]
+    [InlineData("int", int.MaxValue - 1, int.MaxValue, 2, 1)]
+    [InlineData("int", int.MinValue + 1, int.MinValue, -1, 2)]
+    [InlineData("int", 0, int.MinValue, int.MinValue, 2)]
+    [InlineData("long", long.MaxValue - 1, long.MaxValue, 1L, 2)]
+    [InlineData("long", long.MaxValue - 1, long.MaxValue, 2L, 1)]
+    [InlineData("long", long.MinValue + 1, long.MinValue, -1L, 2)]
+    [InlineData("long", 0L, long.MinValue, long.MinValue, 2)]
+    public void DotNet_IteratorRangeStopsBeforeOverflowAfterContinue(string type, object start, object limit, object step, int count)
+    {
+        var method = Compile($$"""
+            class Counter {
+                func Values(first: {{type}}, last: {{type}}, stride: {{type}}) -> IEnumerable<{{type}}> {
+                    for value in first..=last by stride {
+                        yield value
+                        continue
+                    }
+                }
+            }
+            """);
+        var values = (System.Collections.IEnumerable)method.Invoke(Activator.CreateInstance(method.DeclaringType!), [start, limit, step])!;
+        // Bound enumeration even if the counter wraps to the opposite limit.
+        Assert.Equal<object>(count == 1 ? [start] : [start, limit], values.Cast<object>().Take(count + 1));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("IEnumerable<int>", "source")]
+    [InlineData("int[]", "source")]
+    [InlineData("int[]", "1..5")]
+    public void DotNet_LabeledTransfersAfterYieldLeaveInnerCleanupOnce(string sourceType, string collection)
     {
         var method = Compile($$"""
             import System.*
             class Counter {
-                func Values(source: IEnumerable<int>, note: Action<int>) -> IEnumerable<int> {
-                outer: {{loop}} {
-                    for inner in 1..3 {
-                        try {
-                            yield item
-                            if item == 1 {
-                                continue outer
+                func Values(source: {{sourceType}}, note: Action<int>) -> IEnumerable<int> {
+                    outer: for item in {{collection}} {
+                        for inner in 1..3 {
+                            try {
+                                yield item
+                                if item == 1 {
+                                    continue outer
+                                }
+                                break outer
+                            } finally {
+                                note(item)
                             }
-                            break outer
-                        } finally {
-                            note(item)
                         }
+                        yield 99
                     }
-                    yield 99
-                }
                     yield 42
                 }
             }

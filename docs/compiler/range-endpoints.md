@@ -110,8 +110,9 @@ before an advancement would leave their signed domain. The scalar guard checks
 current > MaxValue-step for a nonnegative step, or current < MinValue-step for a
 negative step, before adding. Each subtraction is representable in its sign branch,
 including a minimum-valued step. The endpoint test then governs whether the next
-representable value is visited. Async loop lowering uses the same guard before
-advancement, preserving state across suspension and the continue target.
+representable value is visited. Async methods and iterators share the advancement
+guard. After a yield or await, both fallthrough and continue reach that
+guard before updating the counter.
 
 Start, end and step retain their existing evaluation order. Break skips advancement;
 continue advances once. This change does not add stored Interval enumeration or
