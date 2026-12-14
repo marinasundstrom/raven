@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async cleanup analysis (2026-12-15)
+
+Both sources detect finally regions independently of use declarations,
+including inside block expressions and excluding nested functions. The C#
+async visitor uses this analysis to defer task completion until after
+cleanup. The Raven async visitor remains to be ported.
+
+On .NET 11, 5,421 C# parity cases, 96 focused tests and 82 additional
+async cases passed. The isolated Raven analysis passed IL verification
+and all five shared tests. This did not rebuild the full Raven library
+or run native neoCLR.
+
 ## State-machine range and array loops (2026-12-15)
 
 The shared visitor in both languages now expands range and array loops.

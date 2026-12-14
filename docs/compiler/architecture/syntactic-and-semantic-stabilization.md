@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Async return racing enumerator disposal (2026-12-15)
+
+The baseline intermittently observed zero disposals after awaiting a
+return from a for-loop. Observing the task inside Dispose reproduced the
+premature completion deterministically. Async cleanup analysis now detects
+finally blocks as well as use declarations. Both select the existing
+protected completion exit. The test records the task state inside Dispose
+so scheduling of the awaiting test cannot hide a regression.
+
 ## Signed iterator ranges at integer limits (2026-12-15)
 
 Eight .NET cases reproduced wraparound on the next MoveNext after yield

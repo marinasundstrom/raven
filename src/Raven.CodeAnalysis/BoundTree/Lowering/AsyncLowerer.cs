@@ -253,7 +253,7 @@ internal static class AsyncLowerer
             useExceptionHandling: compilation.Options.RuntimeDisposalContract is not { UseExceptionHandling: false });
         if (!compilation.IsRuntimeAsyncEnabled)
         {
-            var stateMachineHasUsingDeclaration = ContainsUsingDeclaration(body);
+            var stateMachineHasUsingDeclaration = AsyncCleanupAnalysis.Inspect(body).HasUsingDeclaration;
             var preStateMachineExpressionLowerer = new AsyncControlFlowExpressionLowerer(compilation, symbol);
             var preStateMachineExpressionsLowered = preStateMachineExpressionLowerer.Rewrite(body);
 
@@ -265,7 +265,7 @@ internal static class AsyncLowerer
                 : Lowerer.LowerBlock(symbol, withImplicitReturn);
         }
 
-        var hadUsingDeclaration = ContainsUsingDeclaration(body);
+        var hadUsingDeclaration = AsyncCleanupAnalysis.Inspect(body).HasUsingDeclaration;
         var normalizedUseDeclarations = hadUsingDeclaration
             ? new AsyncUseDeclarationLowerer(compilation).Rewrite(body)
             : body;
@@ -299,45 +299,6 @@ internal static class AsyncLowerer
         var unitType = compilation.GetSpecialType(SpecialType.System_Unit);
 
         return ImplicitReturnRewriter.RewriteIfNeeded(returnType, unitType, body);
-    }
-
-    private static bool ContainsUsingDeclaration(BoundBlockStatement block)
-    {
-        if (block is null)
-            return false;
-
-        static bool Contains(BoundStatement statement)
-        {
-            switch (statement)
-            {
-                case BoundLocalDeclarationStatement localDeclaration when localDeclaration.IsUsing:
-                    return true;
-                case BoundBlockStatement nestedBlock:
-                    return nestedBlock.Statements.Any(Contains);
-                case BoundTryStatement tryStatement:
-                    if (tryStatement.TryBlock.Statements.Any(Contains))
-                        return true;
-                    if (tryStatement.CatchClauses.Any(catchClause => catchClause.Block.Statements.Any(Contains)))
-                        return true;
-                    return tryStatement.FinallyBlock?.Statements.Any(Contains) == true;
-                case BoundWhileStatement loop:
-                    return Contains(loop.Body);
-                case BoundLoopStatement loop:
-                    return Contains(loop.Body);
-                case BoundForStatement loop:
-                    return Contains(loop.Body);
-                case BoundIfStatement ifStatement:
-                    if (Contains(ifStatement.ThenNode))
-                        return true;
-                    return ifStatement.ElseNode is not null && Contains(ifStatement.ElseNode);
-                case BoundLabeledStatement labeledStatement:
-                    return Contains(labeledStatement.Statement);
-                default:
-                    return false;
-            }
-        }
-
-        return block.Statements.Any(Contains);
     }
 
     private static BoundInvocationExpression NormalizeInvocationForLowering(
@@ -673,8 +634,8 @@ internal static class AsyncLowerer
 
         var entryLabel = CreateLabel(stateMachine, "state");
 
-        var lowerAfterAwaitRewrite = ContainsUsingDeclaration(originalBody);
-        var awaitRewriter = new AwaitLoweringRewriter(stateMachine, context.BuilderMembers, lowerAfterAwaitRewrite);
+        var cleanupAnalysis = AsyncCleanupAnalysis.Inspect(originalBody);
+        var awaitRewriter = new AwaitLoweringRewriter(stateMachine, context.BuilderMembers, cleanupAnalysis.DeferCompletion);
         var rewrittenBody = awaitRewriter.Rewrite(originalBody);
 
         // Await rewriting can expose propagation and other general constructs whose
@@ -682,7 +643,7 @@ internal static class AsyncLowerer
         // dispatch injection so resume guards are computed from the final try shape.
         // Bodies without `use` were fully lowered before await rewriting. Bodies with
         // `use` must defer general lowering so disposal remains suspension-aware.
-        if (lowerAfterAwaitRewrite)
+        if (cleanupAnalysis.HasUsingDeclaration)
             rewrittenBody = Lowerer.LowerBlock(stateMachine.MoveNextMethod, rewrittenBody);
 
         rewrittenBody = StateDispatchInjector.Inject(

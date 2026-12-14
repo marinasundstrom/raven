@@ -1,5 +1,18 @@
 # Runtime Contracts
 
+## Async completion after cleanup (2026-12-15)
+
+An async return evaluates its result before exiting the source scope.
+The generated state machine leaves protected regions and releases active
+resources before calling the builder’s SetResult. A suspension still keeps
+resources alive. This applies to explicit finally blocks and those generated
+for enumerator disposal.
+
+The compiler distinguishes declarations awaiting use lowering from
+already expanded protected regions. Both defer completion. Only a use
+declaration requires deferring general lowering until after await rewriting.
+A nested callable owns its own cleanup.
+
 ## Range and array loops across suspension (2026-12-15)
 
 Range loops evaluate the start, limit and step once in that order. On
