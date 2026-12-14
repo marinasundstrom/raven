@@ -139,43 +139,6 @@ internal static class IteratorLowerer
         return moveNext;
     }
 
-    private static BoundBlockStatement CreateAsyncDisposeBody(SynthesizedIteratorTypeSymbol stateMachine)
-    {
-        var statements = new List<BoundStatement>();
-
-        if (stateMachine.CombinedTokensField is { } combinedTokensField)
-        {
-            var combinedTokensAccess = new BoundFieldAccess(combinedTokensField);
-            var disposeMethod = (combinedTokensField.Type as NamedTypeSymbol)?
-                .GetMembers("Dispose")
-                .OfType<MethodSymbol>()
-                .FirstOrDefault(method => !method.IsStatic && method.Parameters.Length == 0);
-
-            if (disposeMethod is not null)
-            {
-                var hasCombinedTokens = UseDeclarationLowering.HasResource(stateMachine.Compilation, combinedTokensAccess);
-                var disposeInvocation = new BoundInvocationExpression(
-                    disposeMethod,
-                    Array.Empty<BoundExpression>(),
-                    receiver: combinedTokensAccess);
-                var disposeStatement = new BoundExpressionStatement(disposeInvocation);
-
-                statements.Add(new BoundIfStatement(hasCombinedTokens, disposeStatement));
-            }
-        }
-
-        statements.Add(IteratorHelperLowering.SetState(stateMachine.StateField,
-            stateMachine.Compilation.GetSpecialType(SpecialType.System_Unit), -1));
-
-        var cleanup = new BoundBlockStatement(statements);
-        var pendingCleanup = stateMachine.DisposeBody ?? new BoundBlockStatement([]);
-        var body = new BoundBlockStatement([
-            new BoundTryStatement(pendingCleanup, [], cleanup),
-            new BoundReturnStatement(null),
-        ]);
-        return AsyncLowerer.Rewrite(stateMachine.AsyncDisposeMethod!, body);
-    }
-
     private static BoundBlockStatement CreateAsyncGetEnumeratorBody(
         Compilation compilation,
         SynthesizedIteratorTypeSymbol stateMachine)
@@ -222,8 +185,9 @@ internal static class IteratorLowerer
 
         if (stateMachine.AsyncDisposeMethod is not null && stateMachine.AsyncDisposeBody is null)
         {
-            var body = CreateAsyncDisposeBody(stateMachine);
-            stateMachine.SetAsyncDisposeBody(body);
+            var body = IteratorDisposalLowering.BuildAsync(compilation, stateMachine.StateField,
+                stateMachine.CombinedTokensField, stateMachine.DisposeBody);
+            stateMachine.SetAsyncDisposeBody(AsyncLowerer.Rewrite(stateMachine.AsyncDisposeMethod, body));
         }
 
         if (stateMachine.ResetMethod is not null && stateMachine.ResetBody is null)
@@ -362,10 +326,10 @@ internal static class IteratorLowerer
         private readonly Dictionary<int, LabelSymbol> _protectedStateTargets = new();
         private readonly Dictionary<LocalSymbol, SourceFieldSymbol> _hoistedLocals = new(SymbolEqualityComparer.Default);
         private readonly HashSet<string> _hoistedFieldNames = new(StringComparer.Ordinal);
-        private readonly Stack<FinallyFrame> _finallyStack = new();
+        private IteratorFinallyFrame? _currentFinally;
         private readonly Stack<(LabelSymbol BreakLabel, LabelSymbol ContinueLabel)> _loopLabels = new();
         private readonly Dictionary<LabelSymbol, (LabelSymbol BreakLabel, LabelSymbol ContinueLabel)> _labeledLoopTargets = new(SymbolEqualityComparer.Default);
-        private readonly Dictionary<int, ImmutableArray<FinallyFrame>> _pendingFinallyStates = new();
+        private List<IteratorPendingCleanup>? _pendingCleanup;
         private readonly TypeSymbol _boolType;
         private readonly TypeSymbol _unitType;
         private ImmutableArray<LabelSymbol> _pendingSourceLoopLabels = ImmutableArray<LabelSymbol>.Empty;
@@ -419,7 +383,8 @@ internal static class IteratorLowerer
             });
             statements.Add(new BoundLabeledStatement(returnLabel, returnBlock));
 
-            DisposeBody = BuildDisposeBody();
+            if (_pendingCleanup is not null)
+                DisposeBody = IteratorDisposalLowering.Build(_pendingCleanup, _stateMachine, _stateMachine.StateField, _unitType);
 
             return new BoundBlockStatement(statements);
         }
@@ -658,11 +623,11 @@ internal static class IteratorLowerer
                 return null;
 
             var firstState = _states.Count;
-            FinallyFrame? frame = null;
+            IteratorFinallyFrame? frame = null;
             if (node.FinallyBlock is not null)
             {
-                frame = new FinallyFrame();
-                _finallyStack.Push(frame);
+                frame = new IteratorFinallyFrame(_currentFinally);
+                _currentFinally = frame;
             }
 
             try
@@ -690,8 +655,8 @@ internal static class IteratorLowerer
             }
             finally
             {
-                if (frame is not null && _finallyStack.Count > 0 && ReferenceEquals(_finallyStack.Peek(), frame))
-                    _finallyStack.Pop();
+                if (frame is not null)
+                    _currentFinally = frame.Parent;
             }
         }
 
@@ -716,13 +681,10 @@ internal static class IteratorLowerer
             var returnTrue = CreateReturnStatement(CreateBoolLiteral(true));
             var resumeLabel = new BoundLabeledStatement(resumeState.Label, new BoundBlockStatement([CreateStateAssignment(-1)]));
 
-            if (_finallyStack.Count > 0)
+            if (_currentFinally is not null)
             {
-                var builder = ImmutableArray.CreateBuilder<FinallyFrame>(_finallyStack.Count);
-                foreach (var frame in _finallyStack)
-                    builder.Add(frame);
-
-                _pendingFinallyStates[resumeState.Value] = builder.ToImmutable();
+                _pendingCleanup ??= [];
+                _pendingCleanup.Add(new IteratorPendingCleanup(CreateStateEquals(resumeState.Value), _currentFinally));
             }
 
             return new BoundBlockStatement(new BoundStatement[]
@@ -979,47 +941,6 @@ internal static class IteratorLowerer
                 statement = new BoundLabeledStatement(labels[i], statement);
 
             return statement;
-        }
-
-        private BoundBlockStatement? BuildDisposeBody()
-        {
-            if (_pendingFinallyStates.Count == 0)
-                return null;
-
-            var statements = new List<BoundStatement>();
-
-            foreach (var entry in _pendingFinallyStates.OrderBy(static pair => pair.Key))
-            {
-                var condition = CreateStateEquals(entry.Key);
-                var thenStatements = new List<BoundStatement>
-                {
-                    CreateStateAssignment(-1),
-                };
-
-                BoundBlockStatement? cleanup = null;
-                foreach (var frame in entry.Value)
-                {
-                    if (frame.FinallyBlock is null)
-                        continue;
-
-                    // Outer finally blocks must still execute when inner cleanup throws.
-                    cleanup = cleanup is null
-                        ? frame.FinallyBlock
-                        : new BoundBlockStatement([new BoundTryStatement(cleanup, [], frame.FinallyBlock)]);
-                }
-                if (cleanup is not null)
-                    thenStatements.Add(cleanup);
-
-                thenStatements.Add(new BoundReturnStatement(null));
-
-                var thenBlock = new BoundBlockStatement(thenStatements);
-                statements.Add(new BoundIfStatement(condition, thenBlock));
-            }
-
-            statements.Add(CreateStateAssignment(-1));
-            statements.Add(new BoundReturnStatement(null));
-
-            return new BoundBlockStatement(statements);
         }
 
         private BoundStatement CreateReturnStatement(BoundExpression? expression)
@@ -1333,13 +1254,13 @@ internal static class IteratorLowerer
 
             var firstState = _states.Count;
             BoundBlockStatement? finallyBlock = null;
-            FinallyFrame? frame = null;
+            IteratorFinallyFrame? frame = null;
             if (UseDisposalUtilities.TryResolveUseDisposeMethod(_compilation, getEnumeratorMethod.ReturnType, preferAsync: false, out var disposeMethod, out var useAwait) && disposeMethod is not null)
             {
                 var dispose = UseDisposalUtilities.CreateDisposeInvocationExpression(_compilation, CreateHoistedAccess(enumeratorLocal), disposeMethod, useAwait);
                 finallyBlock = WrapFinallyBlock(new BoundBlockStatement([new BoundExpressionStatement(dispose)]));
-                frame = new FinallyFrame { FinallyBlock = finallyBlock };
-                _finallyStack.Push(frame);
+                frame = new IteratorFinallyFrame(_currentFinally) { FinallyBlock = finallyBlock };
+                _currentFinally = frame;
             }
             BoundStatement body;
             try
@@ -1349,7 +1270,7 @@ internal static class IteratorLowerer
             finally
             {
                 if (frame is not null)
-                    _finallyStack.Pop();
+                    _currentFinally = frame.Parent;
             }
 
             var currentValue = new BoundInvocationExpression(
@@ -1544,11 +1465,6 @@ internal static class IteratorLowerer
 
                 base.VisitForStatement(node);
             }
-        }
-
-        private sealed class FinallyFrame
-        {
-            public BoundBlockStatement? FinallyBlock { get; set; }
         }
     }
 }

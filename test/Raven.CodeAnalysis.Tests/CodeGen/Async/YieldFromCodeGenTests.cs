@@ -159,6 +159,42 @@ public sealed class YieldFromCodeGenTests
         Assert.Equal(1, source.Disposed);
     }
 
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DotNetLinkedTokenDetachesAfterDelegatedCleanup(bool throwOnDispose)
+    {
+        var method = Compile("""
+            class Counter {
+                async func Values(source: IAsyncEnumerable<int>, [EnumeratorCancellation] token: CancellationToken) -> IAsyncEnumerable<int> {
+                    yield from source
+                }
+            }
+            """);
+        var source = new TrackingAsyncEnumerable { ThrowOnDispose = throwOnDispose };
+        using var original = new CancellationTokenSource();
+        using var supplied = new CancellationTokenSource();
+        var values = (IAsyncEnumerable<int>)method.Invoke(Activator.CreateInstance(method.DeclaringType!), [source, original.Token])!;
+        var iterator = values.GetAsyncEnumerator(supplied.Token);
+        Assert.True(await iterator.MoveNextAsync());
+        Assert.True(source.Token.CanBeCanceled);
+        Assert.NotEqual(original.Token, source.Token);
+        Assert.NotEqual(supplied.Token, source.Token);
+        var disposal = iterator.DisposeAsync();
+        Assert.False(disposal.IsCompleted);
+        source.ReleaseDisposal();
+        if (throwOnDispose)
+            await Assert.ThrowsAsync<InvalidOperationException>(async () => await disposal);
+        else
+            await disposal;
+
+        original.Cancel();
+        supplied.Cancel();
+        Assert.False(source.Token.IsCancellationRequested);
+        Assert.Equal(1, source.Disposed);
+    }
+
     [Fact]
     public async Task Async_OuterFinallyRunsWhenDelegatedDisposalThrows()
     {

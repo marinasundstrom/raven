@@ -25048,3 +25048,19 @@ value-block path does not use this emitter and still explicitly rejects scoped
 value-block disposal; that admission gap is not a permanent neoCLR language rule.
 Validation covers modern .NET ordinary/captured functions, reference returns,
 effect/disposal order and IL verification, not native execution or native cleanup.
+
+## Iterator cleanup and planned finally support (2026-12-15)
+
+The native direction is try/finally without catch. The shared
+`IteratorDisposalLowering` composes pending cleanup with empty handler
+lists. The .NET cancellation-source wrapper and async exception capture
+are separate concerns. Neither is required by that composition.
+
+The qualified CLI subset above covers a bounded normal-exit region.
+`NeoClrCliProfile` continues to select explicit scope-exit cleanup.
+When the native writer and reader can round-trip nested finally regions
+with cleanup calls, verify execution on early return, loop exits and
+iterator disposal before enabling them in the target policy. An
+exceptional exit or suspension inside cleanup requires its own evidence.
+The shared compiler tests check catch-free composition. Native execution
+was not exercised by this port.

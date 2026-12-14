@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Pending iterator cleanup (2026-12-15)
+
+Each suspension previously copied the entire active finally stack into
+an immutable array, then disposal sorted the state dictionary. A yield
+now retains one frame linked to its enclosing scopes. The frame holds
+the rewritten finally block once the visitor reaches it. The list is
+allocated only for protected yields. Its conditions compare distinct
+resume states, so lookup does not depend on numeric order.
+
+The tests cover two suspensions with different active scopes and a
+delegated asynchronous cleanup that throws. Keep catch-free finally
+composition separate from target-specific cancellation and fault handling.
+
 ## Async iterator cancellation lookup (2026-12-14)
 
 The cancellation setup previously wrapped one conditional in a list.

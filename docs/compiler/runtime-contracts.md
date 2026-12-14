@@ -1,5 +1,28 @@
 # Runtime Contracts
 
+## Iterator cleanup and target capabilities (2026-12-15)
+
+A suspension retains its innermost active cleanup frame. Parent links
+describe the enclosing scopes. The compiler finishes visiting the body
+before reading these frames because a yield can precede its finally
+block. Disposal marks the machine finished before running the selected
+cleanup. It nests each inner cleanup in a try with the enclosing cleanup
+as its finally. This step creates no catch clauses.
+
+The .NET async adapter releases a linked cancellation source in a
+separate finally around pending cleanup. Async rewriting can require
+additional target support for faults and suspension. The presence of
+a finally region alone does not imply exception capture.
+
+**neoCLR only, planned.** The target is adding try/finally without
+catch. Keep cleanup region support independent of handler support.
+The current CLI preset still selects explicit scope exits with
+`UseExceptionHandling = false` and disables async exception capture.
+Before moving scoped cleanup to finally, verify nested regions, early
+exits and calls inside cleanup against the selected metadata writer,
+reader and runtime. Qualify suspension and terminal fault behavior
+separately. Do not infer either guarantee from normal exits.
+
 ## Async iterator cancellation (.NET only, 2026-12-14)
 
 For a parameter marked with `EnumeratorCancellation`, the enumerator

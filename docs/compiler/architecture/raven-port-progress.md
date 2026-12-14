@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Iterator disposal (2026-12-15)
+
+Both implementations compose pending finally blocks and build async
+disposal bodies. The C# visitor records the active frame at each yield
+and still owns state allocation and the final async rewrite. Cleanup
+composition requires no catch clauses. The planned neoCLR finally
+capability and current limits are recorded in the runtime contracts.
+
+On .NET 11, 96 focused iterator and runtime cases, 37 scope-exit and
+contract cases, and 5,403 C# parity cases passed. The isolated Raven
+disposal, helper and use-declaration sources passed IL verification
+and 33 shared tests. The existing helper null assertion produced
+RAV0403. This run did not exercise the full Raven library or native
+neoCLR. Runtime coverage checks that a linked token detaches even if
+the delegated asynchronous disposal fails.
+
 ## Async iterator cancellation selection (2026-12-14)
 
 The C# adapter supplies the fields and enumerator parameter to
