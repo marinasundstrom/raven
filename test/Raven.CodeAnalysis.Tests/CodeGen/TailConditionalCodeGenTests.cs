@@ -5,6 +5,32 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "DotNet")]
 public sealed class TailConditionalCodeGenTests
 {
+    [Fact]
+    public void DotNetTailMatchPreservesReturnInsidePatternConditional()
+    {
+        var tree = SyntaxTree.ParseText("""
+            public class Probe {
+                static func Run(value: int?) -> int {
+                    match 1 {
+                        1 => {
+                            if let item: int = value { return item } else { return 22 }
+                        }
+                        _ => { return 33 }
+                    }
+                }
+            }
+            """);
+        var compilation = Compilation.Create("TailPatternReturn", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var run = loaded.Assembly.GetType("Probe")!.GetMethod("Run")!;
+        Assert.Equal(17, run.Invoke(null, [17]));
+        Assert.Equal(22, run.Invoke(null, [null]));
+    }
+
     [Theory]
     [InlineData(true, true, 11)]
     [InlineData(true, false, 22)]

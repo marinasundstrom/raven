@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Fixed a spurious RAV1503 when both branches of a conditional return explicitly inside a final `match` arm.
+
 - 2026-12-15: Fixed invalid CLI output when the branches of an interface-valued `if` expression produce different concrete implementations.
 
 - 2026-12-15: Fixed incorrect parameter values after `await` and `yield` when parameter names collided with generated state machine fields.

@@ -50,6 +50,10 @@ change this behavior:
 let result = if ready value else { return fallback }
 ```
 
+When a callable ends with a `match`, an arm that returns from both
+branches of an `if` or `if let` contributes no value to the match.
+The compiler checks each explicit return against the callable's result type.
+
 ### Return rules
 
 * A return value must be assignable to the enclosing callable's return type.

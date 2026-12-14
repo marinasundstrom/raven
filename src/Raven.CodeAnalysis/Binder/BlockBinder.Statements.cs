@@ -114,14 +114,15 @@ partial class BlockBinder
         // Discarding a value changes the enclosing control flow, not the
         // intrinsic type reported for the original invocation or expression.
         CacheBoundNode(syntax, expression);
-        var unitType = Compilation.GetSpecialType(SpecialType.System_Unit);
-        if (expression.Type?.SpecialType is not SpecialType.System_Unit and not SpecialType.System_Void)
-        {
-            expression = new BoundBlockExpression(
-                [ExpressionToStatement(expression), new BoundExpressionStatement(BoundFactory.UnitExpression())],
-                unitType);
-        }
-        return expression;
+        // A terminal branch has no value to discard. Appending unit would
+        // hide the exit from enclosing match and implicit-return analysis.
+        if (expression.Type?.SpecialType is SpecialType.System_Unit or SpecialType.System_Void ||
+            BoundNodeFacts.IsAbruptExpression(expression))
+            return expression;
+
+        return new BoundBlockExpression(
+            [ExpressionToStatement(expression), new BoundExpressionStatement(BoundFactory.UnitExpression())],
+            Compilation.GetSpecialType(SpecialType.System_Unit));
     }
 
     private BoundStatement BindIfStatement(IfStatementSyntax ifStmt)

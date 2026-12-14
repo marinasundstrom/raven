@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Explicit returns in a final match arm (2026-12-15)
+
+A statement-context conditional appended a synthetic unit value after
+a return. Endpoint analysis already handled these branches, but a
+trailing match still tried to convert the unreachable unit to the
+method result and reported RAV1503. The binder now checks the existing
+abrupt-expression facts before discarding a value. A completing branch
+still discards its result. Both ordinary and pattern conditionals are
+covered. Carry this rule into the future Raven binder port.
+
 ## Interface-valued conditional branches (2026-12-15)
 
 IL verification rejected the Raven iterator constructor even though its
