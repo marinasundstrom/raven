@@ -250,8 +250,7 @@ internal static class IteratorLowerer
         private readonly SynthesizedIteratorTypeSymbol _stateMachine;
         private readonly SourceMethodSymbol _moveNextMethod;
         private readonly IteratorStateDispatch _dispatch;
-        private readonly Dictionary<LocalSymbol, SourceFieldSymbol> _hoistedLocals = new(SymbolEqualityComparer.Default);
-        private readonly HashSet<string> _hoistedFieldNames = new(StringComparer.Ordinal);
+        private readonly IteratorLocalStorage _storage;
         private IteratorFinallyFrame? _currentFinally;
         private readonly Stack<(LabelSymbol BreakLabel, LabelSymbol ContinueLabel)> _loopLabels = new();
         private readonly Dictionary<LabelSymbol, (LabelSymbol BreakLabel, LabelSymbol ContinueLabel)> _labeledLoopTargets = new(SymbolEqualityComparer.Default);
@@ -260,7 +259,6 @@ internal static class IteratorLowerer
         private readonly TypeSymbol _unitType;
         private ImmutableArray<LabelSymbol> _pendingSourceLoopLabels = ImmutableArray<LabelSymbol>.Empty;
         private readonly IteratorMoveNextBody _body;
-        private int _nextHoistedLocalId;
 
         public BoundBlockStatement? DisposeBody { get; private set; }
 
@@ -275,6 +273,7 @@ internal static class IteratorLowerer
             _dispatch = new IteratorStateDispatch(compilation, moveNextMethod, stateMachine.StateField);
             _boolType = compilation.GetSpecialType(SpecialType.System_Boolean);
             _unitType = compilation.GetSpecialType(SpecialType.System_Unit);
+            _storage = new IteratorLocalStorage(stateMachine, moveNextMethod, _unitType);
             _body = new IteratorMoveNextBody(_dispatch, moveNextMethod, stateMachine, stateMachine.StateField,
                 stateMachine.CurrentField, _boolType, _unitType);
         }
@@ -284,7 +283,7 @@ internal static class IteratorLowerer
             if (block is null)
                 throw new ArgumentNullException(nameof(block));
 
-            HoistLocals(block);
+            _storage.VisitBlockStatement(block);
             var rewrittenBody = (BoundBlockStatement)VisitBlockStatement(block);
 
             if (_pendingCleanup is not null)
@@ -319,7 +318,7 @@ internal static class IteratorLowerer
                     initializer = new BoundUnitExpression(_unitType);
                 }
 
-                if (_hoistedLocals.TryGetValue(declarator.Local, out var field))
+                if (_stateMachine.TryGetHoistedLocalField(declarator.Local, out var field))
                 {
                     if (initializer is not null)
                     {
@@ -363,7 +362,7 @@ internal static class IteratorLowerer
             if (node is null)
                 return null;
 
-            if (_hoistedLocals.TryGetValue(node.Local, out var field))
+            if (_stateMachine.TryGetHoistedLocalField(node.Local, out var field))
                 return new BoundFieldAccess(field, node.Reason);
 
             return node;
@@ -373,7 +372,7 @@ internal static class IteratorLowerer
         {
             SourceFieldSymbol? field = null;
             if (node.Symbol is LocalSymbol local)
-                _hoistedLocals.TryGetValue(local, out field);
+                _stateMachine.TryGetHoistedLocalField(local, out field);
             else if (node.Symbol is ParameterSymbol parameter &&
                 _stateMachine.ParameterFieldMap.TryGetValue(parameter, out var parameterField))
                 field = parameterField;
@@ -393,7 +392,7 @@ internal static class IteratorLowerer
             if (node is null)
                 return null;
 
-            if (_hoistedLocals.TryGetValue(node.Variable, out var field))
+            if (_stateMachine.TryGetHoistedLocalField(node.Variable, out var field))
                 return new BoundFieldAccess(field, node.Reason);
 
             return node;
@@ -472,7 +471,7 @@ internal static class IteratorLowerer
 
             var right = VisitExpression(node.Right) ?? node.Right;
 
-            if (_hoistedLocals.TryGetValue(node.Local, out var field))
+            if (_stateMachine.TryGetHoistedLocalField(node.Local, out var field))
                 return new BoundFieldAssignmentExpression(
                     new BoundSelfExpression(_stateMachine),
                     field,
@@ -861,9 +860,9 @@ internal static class IteratorLowerer
             var negativeStepLabel = CreateLabel("for_negative");
             var bodyLabel = CreateLabel("for_body");
 
-            var currentLocal = CreateHoistedTempLocal("forCurrent", node.Iteration.ElementType);
-            var endLocal = CreateHoistedTempLocal("forEnd", node.Iteration.ElementType);
-            var stepLocal = CreateHoistedTempLocal("forStep", node.Iteration.ElementType);
+            var currentLocal = _storage.CreateTemp("forCurrent", node.Iteration.ElementType);
+            var endLocal = _storage.CreateTemp("forEnd", node.Iteration.ElementType);
+            var stepLocal = _storage.CreateTemp("forStep", node.Iteration.ElementType);
 
             var start = VisitExpression(node.Iteration.RangeStart!) ?? node.Iteration.RangeStart!;
             var end = VisitExpression(node.Iteration.RangeEnd!) ?? node.Iteration.RangeEnd!;
@@ -873,21 +872,21 @@ internal static class IteratorLowerer
 
             var statements = new List<BoundStatement>
             {
-                CreateHoistedAssignment(currentLocal, start),
-                CreateHoistedAssignment(endLocal, end),
-                CreateHoistedAssignment(stepLocal, step),
+                _storage.Assign(currentLocal, start),
+                _storage.Assign(endLocal, end),
+                _storage.Assign(stepLocal, step),
                 new BoundConditionalGotoStatement(
                     breakLabel,
-                    CreateBinaryExpression(_compilation, SyntaxKind.EqualsEqualsToken, CreateHoistedAccess(stepLocal), CreateZeroLiteral(node.Iteration.ElementType)),
+                    CreateBinaryExpression(_compilation, SyntaxKind.EqualsEqualsToken, _storage.Access(stepLocal), CreateZeroLiteral(node.Iteration.ElementType)),
                     jumpIfTrue: true),
                 new BoundLabeledStatement(beginLabel, new BoundBlockStatement(Array.Empty<BoundStatement>())),
                 new BoundConditionalGotoStatement(
                     positiveStepLabel,
-                    CreateBinaryExpression(_compilation, SyntaxKind.GreaterThanToken, CreateHoistedAccess(stepLocal), CreateZeroLiteral(node.Iteration.ElementType)),
+                    CreateBinaryExpression(_compilation, SyntaxKind.GreaterThanToken, _storage.Access(stepLocal), CreateZeroLiteral(node.Iteration.ElementType)),
                     jumpIfTrue: true),
                 new BoundConditionalGotoStatement(
                     negativeStepLabel,
-                    CreateBinaryExpression(_compilation, SyntaxKind.LessThanToken, CreateHoistedAccess(stepLocal), CreateZeroLiteral(node.Iteration.ElementType)),
+                    CreateBinaryExpression(_compilation, SyntaxKind.LessThanToken, _storage.Access(stepLocal), CreateZeroLiteral(node.Iteration.ElementType)),
                     jumpIfTrue: true),
                 new BoundGotoStatement(breakLabel),
                 new BoundLabeledStatement(
@@ -896,7 +895,7 @@ internal static class IteratorLowerer
                     {
                         new BoundConditionalGotoStatement(
                             breakLabel,
-                            CreateRangeBreakCondition(CreateHoistedAccess(currentLocal), CreateHoistedAccess(endLocal), positiveStep: true, node.Iteration.RangeUpperExclusive),
+                            CreateRangeBreakCondition(_storage.Access(currentLocal), _storage.Access(endLocal), positiveStep: true, node.Iteration.RangeUpperExclusive),
                             jumpIfTrue: true),
                         new BoundGotoStatement(bodyLabel),
                     })),
@@ -906,19 +905,19 @@ internal static class IteratorLowerer
                     {
                         new BoundConditionalGotoStatement(
                             breakLabel,
-                            CreateRangeBreakCondition(CreateHoistedAccess(currentLocal), CreateHoistedAccess(endLocal), positiveStep: false, node.Iteration.RangeUpperExclusive),
+                            CreateRangeBreakCondition(_storage.Access(currentLocal), _storage.Access(endLocal), positiveStep: false, node.Iteration.RangeUpperExclusive),
                             jumpIfTrue: true),
                     })),
                 new BoundLabeledStatement(
                     bodyLabel,
-                    new BoundBlockStatement(CreateLoopBodyStatements(node.Local, CreateHoistedAccess(currentLocal), body))),
+                    new BoundBlockStatement(CreateLoopBodyStatements(node.Local, _storage.Access(currentLocal), body))),
                 new BoundLabeledStatement(
                     continueLabel,
                     new BoundBlockStatement(new BoundStatement[]
                     {
-                        CreateHoistedAssignment(
+                        _storage.Assign(
                             currentLocal,
-                            CreateBinaryExpression(_compilation, SyntaxKind.PlusToken, CreateHoistedAccess(currentLocal), CreateHoistedAccess(stepLocal))),
+                            CreateBinaryExpression(_compilation, SyntaxKind.PlusToken, _storage.Access(currentLocal), _storage.Access(stepLocal))),
                         new BoundGotoStatement(beginLabel, isBackward: true),
                     })),
                 new BoundLabeledStatement(breakLabel, new BoundBlockStatement(Array.Empty<BoundStatement>())),
@@ -938,8 +937,8 @@ internal static class IteratorLowerer
             var beginLabel = CreateLabel("for_begin");
 
             var collection = VisitExpression(node.Collection) ?? node.Collection;
-            var collectionLocal = CreateHoistedTempLocal("forArray", arrayType);
-            var indexLocal = CreateHoistedTempLocal("forIndex", _compilation.GetSpecialType(SpecialType.System_Int32));
+            var collectionLocal = _storage.CreateTemp("forArray", arrayType);
+            var indexLocal = _storage.CreateTemp("forIndex", _compilation.GetSpecialType(SpecialType.System_Int32));
 
             var lengthProperty = arrayType.GetMembers("Length").OfType<PropertySymbol>().FirstOrDefault()
                 ?? arrayType.BaseType?.GetMembers("Length").OfType<PropertySymbol>().FirstOrDefault()
@@ -948,31 +947,31 @@ internal static class IteratorLowerer
             var body = VisitLoopBody(node.Body, breakLabel, continueLabel, sourceLabels);
 
             var arrayAccess = new BoundArrayAccessExpression(
-                CreateHoistedAccess(collectionLocal),
-                new[] { (BoundExpression)CreateHoistedAccess(indexLocal) },
+                _storage.Access(collectionLocal),
+                new[] { (BoundExpression)_storage.Access(indexLocal) },
                 node.Iteration.ElementType);
 
             var statements = new List<BoundStatement>
             {
-                CreateHoistedAssignment(collectionLocal, collection),
-                CreateHoistedAssignment(indexLocal, CreateIntLiteral(0)),
+                _storage.Assign(collectionLocal, collection),
+                _storage.Assign(indexLocal, CreateIntLiteral(0)),
                 new BoundLabeledStatement(beginLabel, new BoundBlockStatement(Array.Empty<BoundStatement>())),
                 new BoundConditionalGotoStatement(
                     breakLabel,
                     CreateBinaryExpression(
                         _compilation,
                         SyntaxKind.GreaterThanOrEqualsToken,
-                        CreateHoistedAccess(indexLocal),
-                        new BoundMemberAccessExpression(CreateHoistedAccess(collectionLocal), lengthProperty)),
+                        _storage.Access(indexLocal),
+                        new BoundMemberAccessExpression(_storage.Access(collectionLocal), lengthProperty)),
                     jumpIfTrue: true),
                 new BoundBlockStatement(CreateLoopBodyStatements(node.Local, arrayAccess, body)),
                 new BoundLabeledStatement(
                     continueLabel,
                     new BoundBlockStatement(new BoundStatement[]
                     {
-                        CreateHoistedAssignment(
+                        _storage.Assign(
                             indexLocal,
-                            CreateBinaryExpression(_compilation, SyntaxKind.PlusToken, CreateHoistedAccess(indexLocal), CreateIntLiteral(1))),
+                            CreateBinaryExpression(_compilation, SyntaxKind.PlusToken, _storage.Access(indexLocal), CreateIntLiteral(1))),
                         new BoundGotoStatement(beginLabel, isBackward: true),
                     })),
                 new BoundLabeledStatement(breakLabel, new BoundBlockStatement(Array.Empty<BoundStatement>())),
@@ -996,14 +995,14 @@ internal static class IteratorLowerer
             var beginLabel = CreateLabel("for_begin");
 
             var collection = VisitExpression(node.Collection) ?? node.Collection;
-            var enumeratorLocal = CreateHoistedTempLocal("forEnumerator", getEnumeratorMethod.ReturnType);
+            var enumeratorLocal = _storage.CreateTemp("forEnumerator", getEnumeratorMethod.ReturnType);
 
             var firstState = _dispatch.Count;
             BoundBlockStatement? finallyBlock = null;
             IteratorFinallyFrame? frame = null;
             if (UseDisposalUtilities.TryResolveUseDisposeMethod(_compilation, getEnumeratorMethod.ReturnType, preferAsync: false, out var disposeMethod, out var useAwait) && disposeMethod is not null)
             {
-                var dispose = UseDisposalUtilities.CreateDisposeInvocationExpression(_compilation, CreateHoistedAccess(enumeratorLocal), disposeMethod, useAwait);
+                var dispose = UseDisposalUtilities.CreateDisposeInvocationExpression(_compilation, _storage.Access(enumeratorLocal), disposeMethod, useAwait);
                 finallyBlock = _dispatch.GuardFinally(new BoundBlockStatement([new BoundExpressionStatement(dispose)]));
                 frame = new IteratorFinallyFrame(_currentFinally) { FinallyBlock = finallyBlock };
                 _currentFinally = frame;
@@ -1022,11 +1021,11 @@ internal static class IteratorLowerer
             var currentValue = new BoundInvocationExpression(
                 currentGetter,
                 Array.Empty<BoundExpression>(),
-                receiver: CreateHoistedAccess(enumeratorLocal));
+                receiver: _storage.Access(enumeratorLocal));
 
             var statements = new List<BoundStatement>
             {
-                CreateHoistedAssignment(enumeratorLocal, CreateGetEnumeratorInvocation(collection, getEnumeratorMethod)),
+                _storage.Assign(enumeratorLocal, CreateGetEnumeratorInvocation(collection, getEnumeratorMethod)),
                 new BoundLabeledStatement(beginLabel, new BoundBlockStatement(Array.Empty<BoundStatement>())),
                 new BoundConditionalGotoStatement(
                     breakLabel,
@@ -1035,7 +1034,7 @@ internal static class IteratorLowerer
                         new BoundInvocationExpression(
                             moveNextMethod,
                             Array.Empty<BoundExpression>(),
-                            receiver: CreateHoistedAccess(enumeratorLocal)),
+                            receiver: _storage.Access(enumeratorLocal)),
                         _boolType),
                     jumpIfTrue: false),
                 new BoundBlockStatement(CreateLoopBodyStatements(node.Local, currentValue, body)),
@@ -1057,75 +1056,12 @@ internal static class IteratorLowerer
             ]);
         }
 
-        private void HoistLocals(BoundBlockStatement body)
-        {
-            var collector = new HoistableLocalCollector();
-            collector.VisitBlockStatement(body);
-
-            foreach (var local in collector.Locals)
-                EnsureHoistedLocal(local);
-        }
-
-        private string CreateHoistedLocalFieldName()
-        {
-            string candidate;
-            do
-            {
-                candidate = $"_local{_nextHoistedLocalId++}";
-            } while (!_hoistedFieldNames.Add(candidate));
-
-            return candidate;
-        }
-
-        private SourceLocalSymbol CreateHoistedTempLocal(string nameHint, TypeSymbol type)
-        {
-            var local = new SourceLocalSymbol(
-                $"<{nameHint}>__iterator_{_nextHoistedLocalId}",
-                type,
-                isMutable: true,
-                _moveNextMethod,
-                _stateMachine,
-                _stateMachine.ContainingNamespace,
-                new[] { Location.None },
-                Array.Empty<SyntaxReference>());
-
-            EnsureHoistedLocal(local);
-            return local;
-        }
-
-        private void EnsureHoistedLocal(LocalSymbol local)
-        {
-            if (_hoistedLocals.ContainsKey(local))
-                return;
-
-            var type = local.Type ?? _compilation.ErrorTypeSymbol;
-            var fieldName = CreateHoistedLocalFieldName();
-            var field = _stateMachine.AddHoistedLocal(fieldName, type, local);
-            _hoistedLocals.Add(local, field);
-        }
-
-        private BoundFieldAccess CreateHoistedAccess(LocalSymbol local)
-        {
-            EnsureHoistedLocal(local);
-            return new BoundFieldAccess(_hoistedLocals[local]);
-        }
-
-        private BoundAssignmentStatement CreateHoistedAssignment(LocalSymbol local, BoundExpression value)
-        {
-            EnsureHoistedLocal(local);
-            return new BoundAssignmentStatement(new BoundFieldAssignmentExpression(
-                new BoundSelfExpression(_stateMachine),
-                _hoistedLocals[local],
-                value,
-                _unitType));
-        }
-
         private IEnumerable<BoundStatement> CreateLoopBodyStatements(LocalSymbol? loopLocal, BoundExpression valueExpression, BoundStatement body)
         {
             if (loopLocal is not null)
             {
                 var convertedValue = IteratorHelperLowering.ConvertIfNeeded(_compilation, valueExpression, loopLocal.Type);
-                yield return CreateHoistedAssignment(loopLocal, convertedValue);
+                yield return _storage.Assign(loopLocal, convertedValue);
             }
 
             yield return body;
@@ -1164,51 +1100,6 @@ internal static class IteratorLowerer
 
             var optionalArguments = getEnumeratorMethod.Parameters.Select(parameter => (BoundExpression)new BoundDefaultValueExpression(parameter.Type));
             return new BoundInvocationExpression(getEnumeratorMethod, optionalArguments, receiver: collection);
-        }
-
-        private sealed class HoistableLocalCollector : BoundTreeWalker
-        {
-            public override void VisitFunctionExpression(BoundFunctionExpression node) { }
-
-            public override void VisitFunctionStatement(BoundFunctionStatement node) { }
-
-            private readonly HashSet<LocalSymbol> _locals = new(SymbolEqualityComparer.Default);
-
-            public IEnumerable<LocalSymbol> Locals => _locals;
-
-            public override void VisitLocalDeclarationStatement(BoundLocalDeclarationStatement node)
-            {
-                foreach (var declarator in node.Declarators)
-                    _locals.Add(declarator.Local);
-
-                base.VisitLocalDeclarationStatement(node);
-            }
-
-            public override void VisitLocalAccess(BoundLocalAccess node)
-            {
-                _locals.Add(node.Local);
-                base.VisitLocalAccess(node);
-            }
-
-            public override void VisitVariableExpression(BoundVariableExpression node)
-            {
-                _locals.Add(node.Variable);
-                base.VisitVariableExpression(node);
-            }
-
-            public override void VisitLocalAssignmentExpression(BoundLocalAssignmentExpression node)
-            {
-                _locals.Add(node.Local);
-                base.VisitLocalAssignmentExpression(node);
-            }
-
-            public override void VisitForStatement(BoundForStatement node)
-            {
-                if (node.Local is not null)
-                    _locals.Add(node.Local);
-
-                base.VisitForStatement(node);
-            }
         }
     }
 }

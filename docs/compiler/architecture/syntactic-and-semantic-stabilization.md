@@ -1,5 +1,17 @@
 # Syntactic and semantic stabilization
 
+## Iterator storage registration (2026-12-15)
+
+The visitor previously tracked local symbols and generated names separately
+from the machine. A fresh visitor could start again at `_local0` and replace
+a previously registered mapping. The walker now uses the machine’s map and
+field count. This removes two sets and the second dictionary. Field insertion
+no longer copies all earlier fields. Requesting an immutable snapshot now
+costs a copy, so retain that snapshot when reading multiple entries.
+
+The nullable loop variable uses a typed `if let` capture in Raven. The
+untyped binding retains its nullable type. No language rule changed.
+
 ## Iterator body scope and result lifetime (2026-12-15)
 
 The MoveNext visitor used to default every rewritten block to a fresh

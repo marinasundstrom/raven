@@ -1,0 +1,62 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal class IteratorLocalStorage(machine: SynthesizedIteratorTypeSymbol, owner: MethodSymbol, unitType: TypeSymbol) : BoundTreeWalker {
+    internal func CreateTemp(nameHint: string, type: TypeSymbol) -> SourceLocalSymbol {
+        let local = SourceLocalSymbol("<${nameHint}>__iterator_${machine.HoistedLocalCount}", type,
+            true, owner, machine, machine.ContainingNamespace, [Location.None], [])
+        GetOrAdd(local)
+        return local
+    }
+
+    private func GetOrAdd(local: LocalSymbol) -> SourceFieldSymbol {
+        if machine.TryGetHoistedLocalField(local, out let existing) {
+            return existing
+        }
+
+        let type: TypeSymbol? = local.Type
+        return machine.AddHoistedLocal("_local${machine.HoistedLocalCount}", type ?? machine.Services.ErrorTypeSymbol, local)
+    }
+
+    internal func Access(local: LocalSymbol) -> BoundFieldAccess => BoundFieldAccess(GetOrAdd(local))
+
+    internal func Assign(local: LocalSymbol, value: BoundExpression) -> BoundAssignmentStatement =>
+        BoundAssignmentStatement(BoundFieldAssignmentExpression(BoundSelfExpression(machine), GetOrAdd(local), value, unitType))
+
+    // Nested callables manage their own storage.
+    override func VisitFunctionExpression(node: BoundFunctionExpression) { }
+
+    override func VisitFunctionStatement(node: BoundFunctionStatement) { }
+
+    override func VisitLocalDeclarationStatement(node: BoundLocalDeclarationStatement) {
+        for declarator in node.Declarators {
+            GetOrAdd(declarator.Local)
+        }
+
+        base.VisitLocalDeclarationStatement(node)
+    }
+
+    override func VisitLocalAccess(node: BoundLocalAccess) {
+        GetOrAdd(node.Local)
+        base.VisitLocalAccess(node)
+    }
+
+    override func VisitVariableExpression(node: BoundVariableExpression) {
+        GetOrAdd(node.Variable)
+        base.VisitVariableExpression(node)
+    }
+
+    override func VisitLocalAssignmentExpression(node: BoundLocalAssignmentExpression) {
+        GetOrAdd(node.Local)
+        base.VisitLocalAssignmentExpression(node)
+    }
+
+    override func VisitForStatement(node: BoundForStatement) {
+        if let local: LocalSymbol = node.Local {
+            GetOrAdd(local)
+        }
+
+        base.VisitForStatement(node)
+    }
+}

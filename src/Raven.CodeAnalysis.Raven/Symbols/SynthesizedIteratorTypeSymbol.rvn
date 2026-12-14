@@ -22,7 +22,7 @@ internal partial class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol {
 
     private field _substitutionContext: ConstructedNamedTypeSymbol? = null
 
-    private field _hoistedLocals: ImmutableArray<SourceFieldSymbol> = default
+    private val _hoistedLocals = List<SourceFieldSymbol>()
 
     private readonly field _hoistedLocalMap: Dictionary<LocalSymbol, SourceFieldSymbol> = Dictionary<LocalSymbol, SourceFieldSymbol>(SymbolEqualityComparer.Default)
 
@@ -60,7 +60,6 @@ internal partial class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol {
                 CombinedTokensField = CreateField("_combinedTokens", cancellationTokenSourceType)
             }
         }
-        _hoistedLocals = ImmutableArray<SourceFieldSymbol>.Empty
         Constructor = CreateConstructor(compilation, iteratorMethod)
         MoveNextMethod = CreateMoveNextMethod(compilation, iteratorMethod)
         CurrentProperty = CreateCurrentProperty(compilation, iteratorMethod, substitutedElementType)
@@ -164,7 +163,9 @@ internal partial class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol {
         get;
     }
 
-    val HoistedLocals: ImmutableArray<SourceFieldSymbol> => _hoistedLocals
+    val HoistedLocals: ImmutableArray<SourceFieldSymbol> => _hoistedLocals.ToImmutableArray()
+
+    internal val HoistedLocalCount: int => _hoistedLocals.Count
 
     val Constructor: SourceMethodSymbol {
         get;
@@ -276,7 +277,7 @@ internal partial class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol {
         if let capturedLocal: LocalSymbol = local {
             _hoistedLocalMap[capturedLocal] = @field
         }
-        _hoistedLocals = _hoistedLocals.Add(@field)
+        _hoistedLocals.Add(@field)
         return @field
     }
 

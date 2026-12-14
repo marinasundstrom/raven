@@ -14,7 +14,7 @@ internal sealed partial class SynthesizedIteratorTypeSymbol : SourceNamedTypeSym
 
     private readonly Dictionary<TypeParameterSymbol, TypeParameterSymbol> _methodToStateTypeParameters = new(SymbolEqualityComparer.Default);
     private ConstructedNamedTypeSymbol? _substitutionContext;
-    private ImmutableArray<SourceFieldSymbol> _hoistedLocals;
+    private readonly List<SourceFieldSymbol> _hoistedLocals = [];
     private readonly Dictionary<LocalSymbol, SourceFieldSymbol> _hoistedLocalMap = new(SymbolEqualityComparer.Default);
     private readonly ImmutableDictionary<ParameterSymbol, SourceFieldSymbol> _parameterFieldMap;
     private readonly ParameterSymbol? _enumeratorCancellationParameter;
@@ -77,8 +77,6 @@ internal sealed partial class SynthesizedIteratorTypeSymbol : SourceNamedTypeSym
             if (cancellationTokenSourceType is not null)
                 CombinedTokensField = CreateField("_combinedTokens", cancellationTokenSourceType);
         }
-
-        _hoistedLocals = ImmutableArray<SourceFieldSymbol>.Empty;
 
         Constructor = CreateConstructor(compilation, iteratorMethod);
         MoveNextMethod = CreateMoveNextMethod(compilation, iteratorMethod);
@@ -174,7 +172,9 @@ internal sealed partial class SynthesizedIteratorTypeSymbol : SourceNamedTypeSym
 
     public SourceFieldSymbol? CombinedTokensField { get; }
 
-    public ImmutableArray<SourceFieldSymbol> HoistedLocals => _hoistedLocals;
+    public ImmutableArray<SourceFieldSymbol> HoistedLocals => _hoistedLocals.ToImmutableArray();
+
+    internal int HoistedLocalCount => _hoistedLocals.Count;
 
     public SourceMethodSymbol Constructor { get; }
 
@@ -230,7 +230,7 @@ internal sealed partial class SynthesizedIteratorTypeSymbol : SourceNamedTypeSym
         var field = CreateField(name, type);
         if (local is not null)
             _hoistedLocalMap[local] = field;
-        _hoistedLocals = _hoistedLocals.Add(field);
+        _hoistedLocals.Add(field);
         return field;
     }
 

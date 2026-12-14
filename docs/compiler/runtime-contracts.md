@@ -1,5 +1,18 @@
 # Runtime Contracts
 
+## Iterator local storage (2026-12-15)
+
+The iterator symbol maps each hoisted local to a field. The initial walk
+registers declarations, accesses, assignments and loop variables, skipping
+nested functions. Loop temporaries use the same registration order.
+Both ordinary lowering and closure emission consult this map, so writes
+and reads across a yield refer to the same storage. A second walk reuses
+registered fields.
+
+The symbol keeps its field list private and exposes immutable snapshots
+through `HoistedLocals`. Lowering uses the field count directly for naming
+and never requests a snapshot to allocate the next slot.
+
 ## Iterator MoveNext results (2026-12-15)
 
 Both compiler implementations give each MoveNext method one Boolean

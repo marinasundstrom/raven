@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Iterator local storage (2026-12-15)
+
+`IteratorLocalStorage` walks the body in both implementations, registering
+fields on the iterator symbol and skipping nested callables. It also
+creates loop temporaries and their reads and writes. The C# visitor uses
+the same symbol map when rewriting declarations and address-taking.
+Loop label resolution and branch rewriting remain in the visitor.
+
+On .NET 11, 5,416 C# parity cases and 134 focused cases passed. The
+isolated Raven iterator symbol and storage walker passed IL verification
+and all three shared storage tests. This did not rebuild the full Raven
+library or run native neoCLR.
+
 ## Iterator MoveNext body (2026-12-15)
 
 `IteratorMoveNextBody` owns the initial state, result local, protected exit,
