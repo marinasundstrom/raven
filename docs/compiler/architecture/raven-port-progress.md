@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## State-machine loop control (2026-12-15)
+
+The C# iterator and async visitors now use `StateMachineLoopRewriter`.
+The Raven version is exercised through the ported async visitor. Iterator
+range, array and enumerator expansion still live in C#.
+
+On .NET 11, 5,416 C# parity cases and 174 focused cases passed. The
+isolated Raven loop and disposal probe passed IL verification and 53
+tests. RAV0403 warnings remain for null assertions, including those
+moved from the async visitor. This did not rebuild the full Raven library
+or run native neoCLR.
+
 ## Iterator local storage (2026-12-15)
 
 `IteratorLocalStorage` walks the body in both implementations, registering

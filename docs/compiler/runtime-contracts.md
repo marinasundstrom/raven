@@ -1,5 +1,17 @@
 # Runtime Contracts
 
+## Loop transfers in state machines (2026-12-15)
+
+Both state-machine visitors use `StateMachineLoopRewriter` to resolve
+loop labels and statement or expression forms of break and continue.
+The active body supplies the innermost destinations. Explicit labels can
+select an enclosing loop. Nested functions own their control flow.
+
+Each visitor still decides which for-loops to expand, where to store
+iteration state and how to dispose enumerators. A resumed iterator
+leaving a try through a labeled transfer runs the active finally blocks
+before the next iteration or the statement after the loop.
+
 ## Iterator local storage (2026-12-15)
 
 The iterator symbol maps each hoisted local to a field. The initial walk

@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Loop control in state machines (2026-12-15)
+
+The iterator visitor duplicated the label stack and transfer resolution
+already implemented by `LoopLowering`. Reuse it through a shared visitor
+base, including its scope for a for-loop left intact. The .NET regression
+resumes inside a try, continues the outer loop, then breaks out of it.
+It verifies the yielded sequence and cleanup timing for range and
+enumerator loops. Check signed range advancement separately during the
+range port. The iterator path lacks the overflow guard in async lowering.
+
 ## Iterator storage registration (2026-12-15)
 
 The visitor previously tracked local symbols and generated names separately

@@ -244,7 +244,7 @@ internal static class IteratorLowerer
         throw new InvalidOperationException($"Iterator lowering requires operator '{operatorKind}'.");
     }
 
-    private sealed class MoveNextBuilder : BoundTreeRewriter
+    private sealed class MoveNextBuilder : StateMachineLoopRewriter
     {
         private readonly Compilation _compilation;
         private readonly SynthesizedIteratorTypeSymbol _stateMachine;
@@ -252,12 +252,9 @@ internal static class IteratorLowerer
         private readonly IteratorStateDispatch _dispatch;
         private readonly IteratorLocalStorage _storage;
         private IteratorFinallyFrame? _currentFinally;
-        private readonly Stack<(LabelSymbol BreakLabel, LabelSymbol ContinueLabel)> _loopLabels = new();
-        private readonly Dictionary<LabelSymbol, (LabelSymbol BreakLabel, LabelSymbol ContinueLabel)> _labeledLoopTargets = new(SymbolEqualityComparer.Default);
         private List<IteratorPendingCleanup>? _pendingCleanup;
         private readonly TypeSymbol _boolType;
         private readonly TypeSymbol _unitType;
-        private ImmutableArray<LabelSymbol> _pendingSourceLoopLabels = ImmutableArray<LabelSymbol>.Empty;
         private readonly IteratorMoveNextBody _body;
 
         public BoundBlockStatement? DisposeBody { get; private set; }
@@ -291,12 +288,6 @@ internal static class IteratorLowerer
 
             return _body.Build(rewrittenBody);
         }
-
-        // Nested callable bodies are lowered independently, with their own returns
-        // and storage. Their capture lists must continue to refer to source symbols.
-        public override BoundNode? VisitFunctionExpression(BoundFunctionExpression node) => node;
-
-        public override BoundNode? VisitFunctionStatement(BoundFunctionStatement node) => node;
 
         public override BoundNode? VisitLocalDeclarationStatement(BoundLocalDeclarationStatement node)
         {
@@ -615,208 +606,20 @@ internal static class IteratorLowerer
             return rewritten.MoveToImmutable();
         }
 
-        public override BoundNode? VisitWhileStatement(BoundWhileStatement node)
-        {
-            if (node is null)
-                return null;
+        public override bool CanExpand(BoundForStatement node) =>
+            node.Iteration.Kind is ForIterationKind.Range or ForIterationKind.Array
+                or ForIterationKind.Generic or ForIterationKind.NonGeneric;
 
-            var sourceLabels = TakePendingSourceLoopLabels();
-            var breakLabel = CreateLabel("while_break");
-            var continueLabel = CreateLabel("while_continue");
-
-            var condition = (BoundExpression)(VisitExpression(node.Condition) ?? node.Condition);
-
-            var body = VisitLoopBody(node.Body, breakLabel, continueLabel, sourceLabels);
-
-            return new BoundBlockStatement([
-                new BoundLabeledStatement(continueLabel, new BoundBlockStatement([
-                    new BoundConditionalGotoStatement(breakLabel, condition, jumpIfTrue: false),
-                ])),
-                body,
-                new BoundGotoStatement(continueLabel, isBackward: true),
-                new BoundLabeledStatement(breakLabel, new BoundBlockStatement(Array.Empty<BoundStatement>())),
-            ]);
-        }
-
-        public override BoundNode? VisitLoopStatement(BoundLoopStatement node)
-        {
-            if (node is null)
-                return null;
-
-            var sourceLabels = TakePendingSourceLoopLabels();
-            var breakLabel = CreateLabel("loop_break");
-            var continueLabel = CreateLabel("loop_continue");
-
-            var body = VisitLoopBody(node.Body, breakLabel, continueLabel, sourceLabels);
-
-            return new BoundBlockStatement([
-                new BoundLabeledStatement(continueLabel, new BoundBlockStatement(Array.Empty<BoundStatement>())),
-                body,
-                new BoundGotoStatement(continueLabel, isBackward: true),
-                new BoundLabeledStatement(breakLabel, new BoundBlockStatement(Array.Empty<BoundStatement>())),
-            ]);
-        }
-
-        public override BoundNode? VisitBreakStatement(BoundBreakStatement node)
-        {
-            if (node.TargetLabel is { } targetLabel)
+        public override BoundStatement ExpandFor(BoundForStatement node, LabelSymbol end, LabelSymbol next) =>
+            node.Iteration.Kind switch
             {
-                if (_labeledLoopTargets.TryGetValue(targetLabel, out var target))
-                    return new BoundGotoStatement(target.BreakLabel);
-
-                return base.VisitBreakStatement(node);
-            }
-
-            if (_loopLabels.Count == 0)
-                return base.VisitBreakStatement(node);
-
-            var (breakLabel, _) = _loopLabels.Peek();
-            return new BoundGotoStatement(breakLabel);
-        }
-
-        public override BoundNode? VisitContinueStatement(BoundContinueStatement node)
-        {
-            if (node.TargetLabel is { } targetLabel)
-            {
-                if (_labeledLoopTargets.TryGetValue(targetLabel, out var target))
-                    return new BoundGotoStatement(target.ContinueLabel, isBackward: true);
-
-                return base.VisitContinueStatement(node);
-            }
-
-            if (_loopLabels.Count == 0)
-                return base.VisitContinueStatement(node);
-
-            var (_, continueLabel) = _loopLabels.Peek();
-            return new BoundGotoStatement(continueLabel, isBackward: true);
-        }
-
-        public override BoundNode? VisitBreakExpression(BoundBreakExpression node)
-        {
-            LabelSymbol? breakLabel = null;
-            if (node.TargetLabel is { } targetLabel)
-            {
-                if (_labeledLoopTargets.TryGetValue(targetLabel, out var target))
-                    breakLabel = target.BreakLabel;
-            }
-            else if (_loopLabels.Count > 0)
-            {
-                breakLabel = _loopLabels.Peek().BreakLabel;
-            }
-
-            return breakLabel is null
-                ? base.VisitBreakExpression(node)
-                : new BoundBlockExpression([new BoundGotoStatement(breakLabel)], node.Type, []);
-        }
-
-        public override BoundNode? VisitContinueExpression(BoundContinueExpression node)
-        {
-            LabelSymbol? continueLabel = null;
-            if (node.TargetLabel is { } targetLabel)
-            {
-                if (_labeledLoopTargets.TryGetValue(targetLabel, out var target))
-                    continueLabel = target.ContinueLabel;
-            }
-            else if (_loopLabels.Count > 0)
-            {
-                continueLabel = _loopLabels.Peek().ContinueLabel;
-            }
-
-            return continueLabel is null
-                ? base.VisitContinueExpression(node)
-                : new BoundBlockExpression(
-                    [new BoundGotoStatement(continueLabel, isBackward: true)],
-                    node.Type,
-                    []);
-        }
-
-        public override BoundNode? VisitLabeledStatement(BoundLabeledStatement node)
-        {
-            var labels = new List<LabelSymbol>();
-            BoundStatement current = node;
-            while (current is BoundLabeledStatement labeled)
-            {
-                labels.Add(labeled.Label);
-                current = labeled.Statement;
-            }
-
-            if (!IsLoopStatement(current))
-                return base.VisitLabeledStatement(node);
-
-            var previousLabels = _pendingSourceLoopLabels;
-            _pendingSourceLoopLabels = previousLabels.AddRange(labels);
-            try
-            {
-                var lowered = (BoundStatement)VisitStatement(current)!;
-                return WrapLabels(labels, lowered);
-            }
-            finally
-            {
-                _pendingSourceLoopLabels = previousLabels;
-            }
-        }
-
-        public override BoundNode? VisitForStatement(BoundForStatement node)
-        {
-            if (node is null)
-                return null;
-
-            return node.Iteration.Kind switch
-            {
-                ForIterationKind.Range => RewriteRangeForStatement(node),
-                ForIterationKind.Array => RewriteArrayForStatement(node),
-                ForIterationKind.Generic or ForIterationKind.NonGeneric => RewriteEnumeratorForStatement(node),
-                _ => base.VisitForStatement(node),
+                ForIterationKind.Range => RewriteRangeForStatement(node, end, next),
+                ForIterationKind.Array => RewriteArrayForStatement(node, end, next),
+                ForIterationKind.Generic or ForIterationKind.NonGeneric => RewriteEnumeratorForStatement(node, end, next),
+                _ => VisitRetainedFor(node)
             };
-        }
 
-        private ImmutableArray<LabelSymbol> TakePendingSourceLoopLabels()
-        {
-            var labels = _pendingSourceLoopLabels;
-            _pendingSourceLoopLabels = ImmutableArray<LabelSymbol>.Empty;
-            return labels;
-        }
-
-        private BoundStatement VisitLoopBody(
-            BoundStatement body,
-            LabelSymbol breakLabel,
-            LabelSymbol continueLabel,
-            ImmutableArray<LabelSymbol> sourceLabels)
-        {
-            foreach (var label in sourceLabels)
-                _labeledLoopTargets[label] = (breakLabel, continueLabel);
-
-            _loopLabels.Push((breakLabel, continueLabel));
-            try
-            {
-                return (BoundStatement)VisitStatement(body)!;
-            }
-            finally
-            {
-                _loopLabels.Pop();
-
-                foreach (var label in sourceLabels)
-                    _labeledLoopTargets.Remove(label);
-            }
-        }
-
-        private static bool IsLoopStatement(BoundStatement statement)
-        {
-            while (statement is BoundLabeledStatement labeled)
-                statement = labeled.Statement;
-
-            return statement is BoundWhileStatement or BoundLoopStatement or BoundForStatement;
-        }
-
-        private static BoundStatement WrapLabels(List<LabelSymbol> labels, BoundStatement statement)
-        {
-            for (var i = labels.Count - 1; i >= 0; i--)
-                statement = new BoundLabeledStatement(labels[i], statement);
-
-            return statement;
-        }
-
-        private LabelSymbolImplementation CreateLabel(string name)
+        public override LabelSymbol CreateLoopLabel(string name)
         {
             return new LabelSymbolImplementation(
                 name,
@@ -850,15 +653,12 @@ internal static class IteratorLowerer
             return new BoundConversionExpression(expression, targetType, conversion);
         }
 
-        private BoundBlockStatement RewriteRangeForStatement(BoundForStatement node)
+        private BoundBlockStatement RewriteRangeForStatement(BoundForStatement node, LabelSymbol breakLabel, LabelSymbol continueLabel)
         {
-            var sourceLabels = TakePendingSourceLoopLabels();
-            var breakLabel = CreateLabel("for_break");
-            var continueLabel = CreateLabel("for_continue");
-            var beginLabel = CreateLabel("for_begin");
-            var positiveStepLabel = CreateLabel("for_positive");
-            var negativeStepLabel = CreateLabel("for_negative");
-            var bodyLabel = CreateLabel("for_body");
+            var beginLabel = CreateLoopLabel("for_begin");
+            var positiveStepLabel = CreateLoopLabel("for_positive");
+            var negativeStepLabel = CreateLoopLabel("for_negative");
+            var bodyLabel = CreateLoopLabel("for_body");
 
             var currentLocal = _storage.CreateTemp("forCurrent", node.Iteration.ElementType);
             var endLocal = _storage.CreateTemp("forEnd", node.Iteration.ElementType);
@@ -868,7 +668,7 @@ internal static class IteratorLowerer
             var end = VisitExpression(node.Iteration.RangeEnd!) ?? node.Iteration.RangeEnd!;
             var step = VisitExpression(node.Iteration.RangeStep!) ?? node.Iteration.RangeStep!;
 
-            var body = VisitLoopBody(node.Body, breakLabel, continueLabel, sourceLabels);
+            var body = VisitLoopBody(node.Body, breakLabel, continueLabel);
 
             var statements = new List<BoundStatement>
             {
@@ -926,15 +726,12 @@ internal static class IteratorLowerer
             return new BoundBlockStatement(statements);
         }
 
-        private BoundBlockStatement RewriteArrayForStatement(BoundForStatement node)
+        private BoundBlockStatement RewriteArrayForStatement(BoundForStatement node, LabelSymbol breakLabel, LabelSymbol continueLabel)
         {
-            var sourceLabels = TakePendingSourceLoopLabels();
             var arrayType = node.Iteration.ArrayType
                 ?? throw new InvalidOperationException("Array for-loop rewrite requires array type.");
 
-            var breakLabel = CreateLabel("for_break");
-            var continueLabel = CreateLabel("for_continue");
-            var beginLabel = CreateLabel("for_begin");
+            var beginLabel = CreateLoopLabel("for_begin");
 
             var collection = VisitExpression(node.Collection) ?? node.Collection;
             var collectionLocal = _storage.CreateTemp("forArray", arrayType);
@@ -944,7 +741,7 @@ internal static class IteratorLowerer
                 ?? arrayType.BaseType?.GetMembers("Length").OfType<PropertySymbol>().FirstOrDefault()
                 ?? throw new InvalidOperationException("Array for-loop rewrite requires Length property.");
 
-            var body = VisitLoopBody(node.Body, breakLabel, continueLabel, sourceLabels);
+            var body = VisitLoopBody(node.Body, breakLabel, continueLabel);
 
             var arrayAccess = new BoundArrayAccessExpression(
                 _storage.Access(collectionLocal),
@@ -980,9 +777,8 @@ internal static class IteratorLowerer
             return new BoundBlockStatement(statements);
         }
 
-        private BoundBlockStatement RewriteEnumeratorForStatement(BoundForStatement node)
+        private BoundBlockStatement RewriteEnumeratorForStatement(BoundForStatement node, LabelSymbol breakLabel, LabelSymbol continueLabel)
         {
-            var sourceLabels = TakePendingSourceLoopLabels();
             var getEnumeratorMethod = node.Iteration.GetEnumeratorMethod
                 ?? throw new InvalidOperationException("Enumerator for-loop rewrite requires GetEnumerator.");
             var moveNextMethod = node.Iteration.MoveNextMethod
@@ -990,9 +786,7 @@ internal static class IteratorLowerer
             var currentGetter = node.Iteration.CurrentGetter
                 ?? throw new InvalidOperationException("Enumerator for-loop rewrite requires Current getter.");
 
-            var breakLabel = CreateLabel("for_break");
-            var continueLabel = CreateLabel("for_continue");
-            var beginLabel = CreateLabel("for_begin");
+            var beginLabel = CreateLoopLabel("for_begin");
 
             var collection = VisitExpression(node.Collection) ?? node.Collection;
             var enumeratorLocal = _storage.CreateTemp("forEnumerator", getEnumeratorMethod.ReturnType);
@@ -1010,7 +804,7 @@ internal static class IteratorLowerer
             BoundStatement body;
             try
             {
-                body = VisitLoopBody(node.Body, breakLabel, continueLabel, sourceLabels);
+                body = VisitLoopBody(node.Body, breakLabel, continueLabel);
             }
             finally
             {

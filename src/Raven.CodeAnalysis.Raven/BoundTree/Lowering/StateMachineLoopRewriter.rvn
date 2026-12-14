@@ -1,0 +1,47 @@
+namespace Raven.CodeAnalysis
+
+// Nested callables own their transfers. Both state machines use the same
+// scoped targets, but each chooses how to store and clean up for-loop state.
+internal abstract class StateMachineLoopRewriter : BoundTreeRewriter, LoopLoweringServices {
+    private val loops: LoopLowering
+
+    protected init() {
+        loops = LoopLowering(self, self)
+    }
+
+    abstract func CreateLoopLabel(prefix: string) -> LabelSymbol
+
+    abstract func CanExpand(node: BoundForStatement) -> bool
+
+    abstract func ExpandFor(node: BoundForStatement, end: LabelSymbol, next: LabelSymbol) -> BoundStatement
+
+    protected func VisitLoopBody(body: BoundStatement, end: LabelSymbol, next: LabelSymbol) -> BoundStatement =>
+        loops.VisitBody(body, end, next)
+
+    func VisitRetainedFor(node: BoundForStatement) -> BoundStatement => (BoundStatement)base.VisitForStatement(node)!
+
+    override func VisitFunctionExpression(node: BoundFunctionExpression) -> BoundNode? => node
+
+    override func VisitFunctionStatement(node: BoundFunctionStatement) -> BoundNode? => node
+
+    override func VisitLabeledStatement(node: BoundLabeledStatement) -> BoundNode? =>
+        loops.RewriteLabeled(node, false) ?? base.VisitLabeledStatement(node)
+
+    override func VisitForStatement(node: BoundForStatement) -> BoundNode? => loops.RewriteFor(node)
+
+    override func VisitWhileStatement(node: BoundWhileStatement) -> BoundNode? => loops.RewriteWhile(node)
+
+    override func VisitLoopStatement(node: BoundLoopStatement) -> BoundNode? => loops.RewriteLoop(node)
+
+    override func VisitBreakStatement(node: BoundBreakStatement) -> BoundNode? =>
+        loops.Transfer(node.TargetLabel, false) ?? base.VisitBreakStatement(node)
+
+    override func VisitContinueStatement(node: BoundContinueStatement) -> BoundNode? =>
+        loops.Transfer(node.TargetLabel, true) ?? base.VisitContinueStatement(node)
+
+    override func VisitBreakExpression(node: BoundBreakExpression) -> BoundNode? =>
+        loops.TransferExpression(node.TargetLabel, false, node.Type!) ?? base.VisitBreakExpression(node)
+
+    override func VisitContinueExpression(node: BoundContinueExpression) -> BoundNode? =>
+        loops.TransferExpression(node.TargetLabel, true, node.Type!) ?? base.VisitContinueExpression(node)
+}

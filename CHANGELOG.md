@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Unified async and iterator loop control in C# and Raven. A retained loop now keeps its own unlabeled transfers while labeled branches can still reach enclosing loops.
+
 - 2026-12-15: Ported iterator local storage to Raven. The visitor reuses the iterator symbol’s field map and preserves existing fields when revisiting a machine.
 
 - 2026-12-15: Ported iterator suspension and completion to Raven. The C# visitor now preserves the original block scope when rewriting iterator bodies.

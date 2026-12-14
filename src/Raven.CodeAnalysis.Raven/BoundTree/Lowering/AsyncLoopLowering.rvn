@@ -16,7 +16,7 @@ internal interface AsyncLoopLoweringServices {
 
 // Expose synchronous iteration state before async capture analysis. IL-only loop
 // temporaries cannot survive a MoveNext return. Cleanup must respect suspension.
-internal class AsyncLoopLowering : BoundTreeRewriter, LoopLoweringServices {
+internal class AsyncLoopLowering : StateMachineLoopRewriter {
     private val services: AsyncLoopLoweringServices
 
     private val operators: BinaryOperatorServices
@@ -25,45 +25,17 @@ internal class AsyncLoopLowering : BoundTreeRewriter, LoopLoweringServices {
 
     private val useExceptionHandling: bool
 
-    private val loops: LoopLowering
-
     internal init(services: AsyncLoopLoweringServices, operators: BinaryOperatorServices,
         disposal: UseLoweringServices, useExceptionHandling: bool) {
         self.services = services
         self.operators = operators
         self.disposal = disposal
         self.useExceptionHandling = useExceptionHandling
-        loops = LoopLowering(self, self)
     }
 
-    override func VisitFunctionExpression(node: BoundFunctionExpression) -> BoundNode? => node
+    override func CreateLoopLabel(prefix: string) -> LabelSymbol => services.Label(prefix)
 
-    override func VisitFunctionStatement(node: BoundFunctionStatement) -> BoundNode? => node
-
-    override func VisitLabeledStatement(node: BoundLabeledStatement) -> BoundNode? =>
-        loops.RewriteLabeled(node, false) ?? base.VisitLabeledStatement(node)
-
-    override func VisitForStatement(node: BoundForStatement) -> BoundNode? => loops.RewriteFor(node)
-
-    override func VisitWhileStatement(node: BoundWhileStatement) -> BoundNode? => loops.RewriteWhile(node)
-
-    override func VisitLoopStatement(node: BoundLoopStatement) -> BoundNode? => loops.RewriteLoop(node)
-
-    override func VisitBreakStatement(node: BoundBreakStatement) -> BoundNode? =>
-        loops.Transfer(node.TargetLabel, false) ?? base.VisitBreakStatement(node)
-
-    override func VisitContinueStatement(node: BoundContinueStatement) -> BoundNode? =>
-        loops.Transfer(node.TargetLabel, true) ?? base.VisitContinueStatement(node)
-
-    override func VisitBreakExpression(node: BoundBreakExpression) -> BoundNode? =>
-        loops.TransferExpression(node.TargetLabel, false, node.Type!) ?? base.VisitBreakExpression(node)
-
-    override func VisitContinueExpression(node: BoundContinueExpression) -> BoundNode? =>
-        loops.TransferExpression(node.TargetLabel, true, node.Type!) ?? base.VisitContinueExpression(node)
-
-    func CreateLoopLabel(prefix: string) -> LabelSymbol => services.Label(prefix)
-
-    func CanExpand(node: BoundForStatement) -> bool {
+    override func CanExpand(node: BoundForStatement) -> bool {
         let iteration = node.Iteration
         match iteration.Kind {
             ForIterationKind.Array => {
@@ -85,10 +57,8 @@ internal class AsyncLoopLowering : BoundTreeRewriter, LoopLoweringServices {
         }
     }
 
-    func VisitRetainedFor(node: BoundForStatement) -> BoundStatement => (BoundStatement)base.VisitForStatement(node)!
-
-    func ExpandFor(node: BoundForStatement, end: LabelSymbol, next: LabelSymbol) -> BoundStatement {
-        let body = loops.VisitBody(node.Body, end, next)
+    override func ExpandFor(node: BoundForStatement, end: LabelSymbol, next: LabelSymbol) -> BoundStatement {
+        let body = VisitLoopBody(node.Body, end, next)
         return match node.Iteration.Kind {
             ForIterationKind.Array => ArrayLoop(node, body, end, next)
             ForIterationKind.Range => RangeLoop(node, body, end, next)

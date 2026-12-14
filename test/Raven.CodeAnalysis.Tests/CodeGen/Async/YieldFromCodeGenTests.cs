@@ -247,6 +247,50 @@ public sealed class YieldFromCodeGenTests
 
     [Theory]
     [Trait("Target", "DotNet")]
+    [InlineData("for item in source")]
+    [InlineData("for item in 1..5")]
+    public void DotNet_LabeledTransfersAfterYieldLeaveInnerCleanupOnce(string loop)
+    {
+        var method = Compile($$"""
+            import System.*
+            class Counter {
+                func Values(source: IEnumerable<int>, note: Action<int>) -> IEnumerable<int> {
+                outer: {{loop}} {
+                    for inner in 1..3 {
+                        try {
+                            yield item
+                            if item == 1 {
+                                continue outer
+                            }
+                            break outer
+                        } finally {
+                            note(item)
+                        }
+                    }
+                    yield 99
+                }
+                    yield 42
+                }
+            }
+            """);
+        var cleanup = new List<int>();
+        var values = (IEnumerable<int>)method.Invoke(Activator.CreateInstance(method.DeclaringType!),
+            [new[] { 1, 2, 3, 4 }, (Action<int>)cleanup.Add])!;
+        using var iterator = values.GetEnumerator();
+        Assert.True(iterator.MoveNext());
+        Assert.Equal(1, iterator.Current);
+        Assert.Empty(cleanup);
+        Assert.True(iterator.MoveNext());
+        Assert.Equal(2, iterator.Current);
+        Assert.Equal<int>([1], cleanup);
+        Assert.True(iterator.MoveNext());
+        Assert.Equal(42, iterator.Current);
+        Assert.False(iterator.MoveNext());
+        Assert.Equal<int>([1, 2], cleanup);
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]

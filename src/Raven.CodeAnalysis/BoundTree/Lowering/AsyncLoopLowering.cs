@@ -16,13 +16,12 @@ internal interface AsyncLoopLoweringServices
 
 // Expose synchronous iteration state before async capture analysis. IL-only loop
 // temporaries cannot survive a MoveNext return. Cleanup must respect suspension.
-internal sealed class AsyncLoopLowering : BoundTreeRewriter, LoopLoweringServices
+internal sealed class AsyncLoopLowering : StateMachineLoopRewriter
 {
     private readonly AsyncLoopLoweringServices services;
     private readonly BinaryOperatorServices operators;
     private readonly UseLoweringServices disposal;
     private readonly bool useExceptionHandling;
-    private readonly LoopLowering loops;
 
     internal AsyncLoopLowering(AsyncLoopLoweringServices services, BinaryOperatorServices operators,
         UseLoweringServices disposal, bool useExceptionHandling)
@@ -31,28 +30,11 @@ internal sealed class AsyncLoopLowering : BoundTreeRewriter, LoopLoweringService
         this.operators = operators;
         this.disposal = disposal;
         this.useExceptionHandling = useExceptionHandling;
-        loops = new LoopLowering(this, this);
     }
 
-    public override BoundNode? VisitFunctionExpression(BoundFunctionExpression node) => node;
-    public override BoundNode? VisitFunctionStatement(BoundFunctionStatement node) => node;
-    public override BoundNode? VisitLabeledStatement(BoundLabeledStatement node)
-        => loops.RewriteLabeled(node, false) ?? base.VisitLabeledStatement(node);
-    public override BoundNode? VisitForStatement(BoundForStatement node) => loops.RewriteFor(node);
-    public override BoundNode? VisitWhileStatement(BoundWhileStatement node) => loops.RewriteWhile(node);
-    public override BoundNode? VisitLoopStatement(BoundLoopStatement node) => loops.RewriteLoop(node);
-    public override BoundNode? VisitBreakStatement(BoundBreakStatement node)
-        => loops.Transfer(node.TargetLabel, false) ?? base.VisitBreakStatement(node);
-    public override BoundNode? VisitContinueStatement(BoundContinueStatement node)
-        => loops.Transfer(node.TargetLabel, true) ?? base.VisitContinueStatement(node);
-    public override BoundNode? VisitBreakExpression(BoundBreakExpression node)
-        => loops.TransferExpression(node.TargetLabel, false, node.Type!) ?? base.VisitBreakExpression(node);
-    public override BoundNode? VisitContinueExpression(BoundContinueExpression node)
-        => loops.TransferExpression(node.TargetLabel, true, node.Type!) ?? base.VisitContinueExpression(node);
+    public override LabelSymbol CreateLoopLabel(string prefix) => services.Label(prefix);
 
-    public LabelSymbol CreateLoopLabel(string prefix) => services.Label(prefix);
-
-    public bool CanExpand(BoundForStatement node) => node.Iteration switch
+    public override bool CanExpand(BoundForStatement node) => node.Iteration switch
     {
         { Kind: ForIterationKind.Array, ArrayType: not null } => true,
         { Kind: ForIterationKind.Range, RangeStart: not null, RangeEnd: not null, RangeStep: not null } => true,
@@ -63,11 +45,9 @@ internal sealed class AsyncLoopLowering : BoundTreeRewriter, LoopLoweringService
         _ => false
     };
 
-    public BoundStatement VisitRetainedFor(BoundForStatement node) => (BoundStatement)base.VisitForStatement(node)!;
-
-    public BoundStatement ExpandFor(BoundForStatement node, LabelSymbol end, LabelSymbol next)
+    public override BoundStatement ExpandFor(BoundForStatement node, LabelSymbol end, LabelSymbol next)
     {
-        var body = loops.VisitBody(node.Body, end, next);
+        var body = VisitLoopBody(node.Body, end, next);
         return node.Iteration.Kind switch
         {
             ForIterationKind.Array => ArrayLoop(node, body, end, next),
