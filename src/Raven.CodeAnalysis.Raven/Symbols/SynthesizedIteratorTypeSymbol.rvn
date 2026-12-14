@@ -53,7 +53,7 @@ internal partial class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol {
             ThisField = CreateField("_this", thisType)
         }
         _enumeratorCancellationParameter = AsyncIteratorCancellationUtilities.GetEffectiveEnumeratorCancellationParameter(compilation, iteratorMethod, iteratorKind)
-        ParameterFields = CreateParameterFields(iteratorMethod, _enumeratorCancellationParameter, out _parameterFieldMap)
+        ParameterFields = CreateParameterFields(iteratorMethod, out _parameterFieldMap)
         if let cancellationParameter: ParameterSymbol = _enumeratorCancellationParameter {
             EnumeratorCancellationOriginalParameterField = CreateField("_${cancellationParameter.Name}Original" , cancellationParameter.Type)
             if let cancellationTokenSourceType: NamedTypeSymbol = compilation.GetTypeByMetadataName("System.Threading.CancellationTokenSource") {
@@ -390,20 +390,21 @@ internal partial class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol {
         AsyncGetEnumeratorBody = body
     }
 
-    private func CreateParameterFields(iteratorMethod: MethodSymbol, enumeratorCancellationParameter: ParameterSymbol?, out parameterFieldMap: ImmutableDictionary<ParameterSymbol, SourceFieldSymbol>) -> ImmutableArray<SourceFieldSymbol> {
-        if iteratorMethod.Parameters.IsDefaultOrEmpty {
+    private func CreateParameterFields(iteratorMethod: MethodSymbol, out parameterFieldMap: ImmutableDictionary<ParameterSymbol, SourceFieldSymbol>) -> ImmutableArray<SourceFieldSymbol> {
+        let parameters = iteratorMethod.Parameters
+        if parameters.IsDefaultOrEmpty {
             parameterFieldMap = ImmutableDictionary<ParameterSymbol, SourceFieldSymbol>.Empty
             return ImmutableArray<SourceFieldSymbol>.Empty
         }
-        let orderedFields = ImmutableArray.CreateBuilder<SourceFieldSymbol>(iteratorMethod.Parameters.Length)
+        let orderedFields = ImmutableArray.CreateBuilder<SourceFieldSymbol>(parameters.Length)
         let mapBuilder = ImmutableDictionary.CreateBuilder<ParameterSymbol, SourceFieldSymbol>(SymbolEqualityComparer.Default)
-        for parameter in iteratorMethod.Parameters {
-            let @field = CreateField("_${parameter . Name}" , parameter.Type)
+        for parameter in parameters {
+            let @field = CreateField("<>param_${parameter.Name}", parameter.Type)
             orderedFields.Add(@field)
             mapBuilder.Add(parameter, @field)
         }
         parameterFieldMap = mapBuilder.ToImmutable()
-        return orderedFields.ToImmutable()
+        return orderedFields.MoveToImmutable()
     }
 
     private func CreateField(name: string, type: TypeSymbol) -> SourceFieldSymbol {

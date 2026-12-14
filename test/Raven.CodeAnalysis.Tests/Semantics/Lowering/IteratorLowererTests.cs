@@ -93,7 +93,7 @@ class C {
         Assert.Equal(stateMachine.ElementType, stateMachine.CurrentField.Type);
 
         var parameterCapture = Assert.Single(stateMachine.ParameterFields);
-        Assert.Equal("_count", parameterCapture.Name);
+        Assert.NotEqual(stateMachine.StateField.Name, parameterCapture.Name);
 
         var parameterMapEntry = Assert.Single(stateMachine.ParameterFieldMap);
         Assert.Equal("count", parameterMapEntry.Key.Name);
@@ -212,9 +212,9 @@ class C {
         Assert.NotNull(stateMachine.CombinedTokensField);
         Assert.NotNull(stateMachine.AsyncGetEnumeratorBody);
 
-        Assert.Contains(stateMachine.ParameterFields, field => field.Name == "_cancellationToken");
-        Assert.Equal("_cancellationToken", stateMachine.ParameterFieldMap[stateMachine.EnumeratorCancellationParameter!].Name);
-        Assert.Equal("_cancellationTokenOriginal", stateMachine.EnumeratorCancellationOriginalParameterField!.Name);
+        var effective = stateMachine.ParameterFieldMap[stateMachine.EnumeratorCancellationParameter!];
+        Assert.Contains(effective, stateMachine.ParameterFields);
+        Assert.NotEqual(effective.Name, stateMachine.EnumeratorCancellationOriginalParameterField!.Name);
         Assert.Equal("_combinedTokens", stateMachine.CombinedTokensField!.Name);
     }
 

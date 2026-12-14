@@ -13,6 +13,29 @@ public sealed class StateMachinePortContractTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public void CapturedParameterStorageIsDistinctFromMachineFields(bool asyncMethod)
+    {
+        var services = Services(false);
+        var type = services.GetSpecialType(SpecialType.System_Int32);
+        var method = new SourceMethodSymbol("Run", type, [], Make<Symbol>(SymbolKind.Namespace, "Root"),
+            null, null, [], [], isAsync: asyncMethod);
+        var parameter = new SourceParameterSymbol("state", type, method, null, null, [], []);
+        method.SetParameters([parameter]);
+        if (asyncMethod)
+        {
+            var machine = new SynthesizedAsyncStateMachineTypeSymbol(services, method, "Async");
+            Assert.NotEqual(machine.StateField.Name, machine.ParameterFieldMap[parameter].Name);
+        }
+        else
+        {
+            var machine = new SynthesizedIteratorTypeSymbol(services, method, "Iterator", IteratorMethodKind.AsyncEnumerator, type);
+            Assert.NotEqual(machine.StateField.Name, machine.ParameterFieldMap[parameter].Name);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public void RebindingSharesOnlyTheSameDeclarationAndEmitsOnce(bool asyncMethod)
     {
         var compilation = Compilation.Create("Machines");

@@ -8,6 +8,33 @@ namespace Raven.CodeAnalysis.Tests.CodeGen.Async;
 public sealed class GenericIteratorCodeGenTests
 {
     [Fact]
+    public void DotNetIteratorCapturesDoNotAliasMachineFields()
+    {
+        var tree = SyntaxTree.ParseText("""
+            import System.Collections.Generic.*
+
+            public class Probe {
+                static func Values<T>(state: T, current: T, local0: T) -> IEnumerable<T> {
+                    let saved = local0
+                    yield state
+                    yield current
+                    yield saved
+                }
+            }
+            """);
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("IteratorCaptures", [tree], references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
+        var method = loaded.Assembly.GetType("Probe")!.GetMethod("Values")!.MakeGenericMethod(typeof(int));
+        var values = (IEnumerable<int>)method.Invoke(null, [17, 23, 42])!;
+        Assert.Equal([17, 23, 42], values.ToArray());
+    }
+
+    [Fact]
     public void NonGenericEnumerationRestartsIteratorInsideGenericClass()
     {
         var tree = SyntaxTree.ParseText("""

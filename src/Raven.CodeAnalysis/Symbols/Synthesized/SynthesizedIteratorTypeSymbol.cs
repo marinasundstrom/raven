@@ -68,7 +68,7 @@ internal sealed partial class SynthesizedIteratorTypeSymbol : SourceNamedTypeSym
             iteratorMethod,
             iteratorKind);
 
-        ParameterFields = CreateParameterFields(iteratorMethod, _enumeratorCancellationParameter, out _parameterFieldMap);
+        ParameterFields = CreateParameterFields(iteratorMethod, out _parameterFieldMap);
         if (_enumeratorCancellationParameter is not null)
         {
             EnumeratorCancellationOriginalParameterField = CreateField($"_{_enumeratorCancellationParameter.Name}Original", _enumeratorCancellationParameter.Type);
@@ -357,27 +357,27 @@ internal sealed partial class SynthesizedIteratorTypeSymbol : SourceNamedTypeSym
 
     private ImmutableArray<SourceFieldSymbol> CreateParameterFields(
         MethodSymbol iteratorMethod,
-        ParameterSymbol? enumeratorCancellationParameter,
         out ImmutableDictionary<ParameterSymbol, SourceFieldSymbol> parameterFieldMap)
     {
-        if (iteratorMethod.Parameters.IsDefaultOrEmpty)
+        var parameters = iteratorMethod.Parameters;
+        if (parameters.IsDefaultOrEmpty)
         {
             parameterFieldMap = ImmutableDictionary<ParameterSymbol, SourceFieldSymbol>.Empty;
             return ImmutableArray<SourceFieldSymbol>.Empty;
         }
 
-        var orderedFields = ImmutableArray.CreateBuilder<SourceFieldSymbol>(iteratorMethod.Parameters.Length);
+        var orderedFields = ImmutableArray.CreateBuilder<SourceFieldSymbol>(parameters.Length);
         var mapBuilder = ImmutableDictionary.CreateBuilder<ParameterSymbol, SourceFieldSymbol>(SymbolEqualityComparer.Default);
 
-        foreach (var parameter in iteratorMethod.Parameters)
+        foreach (var parameter in parameters)
         {
-            var field = CreateField($"_{parameter.Name}", parameter.Type);
+            var field = CreateField($"<>param_{parameter.Name}", parameter.Type);
             orderedFields.Add(field);
             mapBuilder.Add(parameter, field);
         }
 
         parameterFieldMap = mapBuilder.ToImmutable();
-        return orderedFields.ToImmutable();
+        return orderedFields.MoveToImmutable();
     }
 
     private SourceFieldSymbol CreateField(string name, TypeSymbol type)

@@ -254,24 +254,25 @@ internal sealed partial class SynthesizedAsyncStateMachineTypeSymbol : SourceNam
 
     private ImmutableArray<SourceFieldSymbol> CreateParameterFields(MethodSymbol method, out ImmutableDictionary<ParameterSymbol, SourceFieldSymbol> parameterFieldMap)
     {
-        if (method.Parameters.Length == 0)
+        var parameters = method.Parameters;
+        if (parameters.Length == 0)
         {
             parameterFieldMap = ImmutableDictionary<ParameterSymbol, SourceFieldSymbol>.Empty;
             return ImmutableArray<SourceFieldSymbol>.Empty;
         }
 
-        var orderedFields = ImmutableArray.CreateBuilder<SourceFieldSymbol>(method.Parameters.Length);
+        var orderedFields = ImmutableArray.CreateBuilder<SourceFieldSymbol>(parameters.Length);
         var mapBuilder = ImmutableDictionary.CreateBuilder<ParameterSymbol, SourceFieldSymbol>(SymbolEqualityComparer.Default);
 
-        foreach (var parameter in method.Parameters)
+        foreach (var parameter in parameters)
         {
-            var field = CreateField($"_{parameter.Name}", parameter.Type);
+            var field = CreateField($"<>param_{parameter.Name}", parameter.Type);
             orderedFields.Add(field);
             mapBuilder.Add(parameter, field);
         }
 
         parameterFieldMap = mapBuilder.ToImmutable();
-        return orderedFields.ToImmutable();
+        return orderedFields.MoveToImmutable();
     }
 
     private SourceFieldSymbol CreateField(string name, TypeSymbol type)

@@ -275,19 +275,20 @@ internal partial class SynthesizedAsyncStateMachineTypeSymbol : SourceNamedTypeS
     }
 
     private func CreateParameterFields(method: MethodSymbol, out parameterFieldMap: ImmutableDictionary<ParameterSymbol, SourceFieldSymbol>) -> ImmutableArray<SourceFieldSymbol> {
-        if method.Parameters.Length == 0 {
+        let parameters = method.Parameters
+        if parameters.Length == 0 {
             parameterFieldMap = ImmutableDictionary<ParameterSymbol, SourceFieldSymbol>.Empty
             return ImmutableArray<SourceFieldSymbol>.Empty
         }
-        let orderedFields = ImmutableArray.CreateBuilder<SourceFieldSymbol>(method.Parameters.Length)
+        let orderedFields = ImmutableArray.CreateBuilder<SourceFieldSymbol>(parameters.Length)
         let mapBuilder = ImmutableDictionary.CreateBuilder<ParameterSymbol, SourceFieldSymbol>(SymbolEqualityComparer.Default)
-        for parameter in method.Parameters {
-            let @field = CreateField("_${parameter . Name}" , parameter.Type)
+        for parameter in parameters {
+            let @field = CreateField("<>param_${parameter.Name}", parameter.Type)
             orderedFields.Add(@field)
             mapBuilder.Add(parameter, @field)
         }
         parameterFieldMap = mapBuilder.ToImmutable()
-        return orderedFields.ToImmutable()
+        return orderedFields.MoveToImmutable()
     }
 
     private func CreateField(name: string, type: TypeSymbol) -> SourceFieldSymbol {

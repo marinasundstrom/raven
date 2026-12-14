@@ -1,5 +1,9 @@
 # Runtime Contracts
 
+## State machine parameter storage (2026-12-15)
+
+Async and iterator state machines use a dedicated `<>param_` prefix for captured arguments. Internal fields for the resume state, current value, builder, receiver, original cancellation token and hoisted locals stay separate. This changes generated field names only. Consumers should use the parameter map instead of reconstructing field names. The rule applies wherever the compiler synthesizes these machines.
+
 ## Iterator cleanup and target capabilities (2026-12-15)
 
 A suspension retains its innermost active cleanup frame. Parent links

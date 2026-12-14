@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Fixed incorrect parameter values after `await` and `yield` when parameter names collided with generated state machine fields.
+
 - 2026-12-15: Ported iterator disposal to Raven. Both compilers now share enclosing cleanup frames across suspension points and avoid copying and sorting the active scopes.
 
 - 2026-12-14: Ported .NET async iterator cancellation selection to Raven. Both implementations reuse token equality lookup and avoid temporary collections during enumerator setup.

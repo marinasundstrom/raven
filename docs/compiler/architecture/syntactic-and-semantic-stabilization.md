@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## State machine capture collisions (2026-12-15)
+
+The bootstrap compiler yielded `[0, 0, 42]` instead of `[17, 23, 42]`
+for generic parameters named state, current and local0. An async method
+adding state and builder after suspension returned 24 instead of 42.
+The original Raven symbols also generated duplicate `_state` fields.
+Both implementations separate argument storage from generated control
+fields and build the ordered fields from one snapshot of the parameters.
+Keep the source parameter names intact for diagnostics and named calls.
+
 ## Pending iterator cleanup (2026-12-15)
 
 Each suspension previously copied the entire active finally stack into

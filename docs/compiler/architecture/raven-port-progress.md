@@ -16,6 +16,14 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Parameter field collision fix (2026-12-15)
+
+The C# and Raven async and iterator symbols now reserve distinct names
+for captured arguments. Both isolated Raven storage tests failed before
+the repair and passed afterward. IL verification succeeded. The .NET 11
+C# compiler passed 135 focused cases, including both new runtime
+regressions, and 5,405 parity cases. Native neoCLR was not executed.
+
 ## Iterator disposal (2026-12-15)
 
 Both implementations compose pending finally blocks and build async
