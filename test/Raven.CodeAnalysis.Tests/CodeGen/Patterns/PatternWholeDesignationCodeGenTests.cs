@@ -95,13 +95,16 @@ class Program {
         Assert.Equal(["match", "miss"], output);
     }
 
-    [Fact]
-    public void IsDottedPropertyPattern_RunsLikeNestedPropertyPattern()
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("class")]
+    [InlineData("struct")]
+    public void IsDottedPropertyPattern_RunsLikeNestedPropertyPattern(string kind)
     {
-        var code = """
+        var code = $$"""
 import System.Console.*
 
-record class SizeInfo(Size: int)
+record {{kind}} SizeInfo(Size: int)
 record class Foo(Item: SizeInfo?)
 
 class Program {

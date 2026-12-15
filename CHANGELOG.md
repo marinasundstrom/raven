@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Dotted property patterns now match through non-null nullable structs and reject inaccessible members and getters at each step.
+
 - 2026-12-15: Union case patterns now report `RAV2106` when a non-`unit` payload is missing, including `.Ok()` on `Result<int>`. Use `.Ok(_)` to ignore the value. Generic case patterns now honor the declaration’s type parameter mapping when the parameters have been rebound.
 
 - 2026-12-15: Named arguments in sealed hierarchy case patterns now bind by `Deconstruct` parameter name. Reordering arguments with different types no longer causes a false `RAV2102` or captures the wrong value.

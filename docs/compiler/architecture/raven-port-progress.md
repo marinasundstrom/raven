@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Property pattern binding (2026-12-15)
+
+C# and Raven bind dotted paths using the non-null receiver at every step.
+A nullable struct previously failed the match even when its value matched.
+The binder now checks access to the selected member and its getter before
+following the path. Lookup scans candidates once, preferring a readable
+property over a field. Single-member patterns skip duplicate tracking and
+all paths use syntax segments directly.
+
+On .NET 11, 560 focused tests and 6,310 C# parity cases passed. The isolated
+Raven components passed IL verification and 91 shared tests, including
+seven new property pattern cases. The focused suite exercised .NET runtime
+behavior and neoCLR capability checks on the host. Native neoCLR execution
+and a full bootstrap were outside this slice.
+
 ## Nominal pattern dispatch (2026-12-15)
 
 C# and Raven now share the ordering of declared union cases, sealed

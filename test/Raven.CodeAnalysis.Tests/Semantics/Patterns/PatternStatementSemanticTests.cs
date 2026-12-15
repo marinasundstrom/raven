@@ -533,6 +533,20 @@ class C {
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
+    public void PropertyPattern_RejectsInaccessibleIntermediateMember()
+    {
+        var tree = SyntaxTree.ParseText("""
+            record class Detail(Size: int)
+            class Item(private var Hidden: Detail) {}
+            func Test(item: Item) -> bool => item is Item { Hidden.Size: 2 }
+            """);
+        var compilation = CreateCompilation(tree);
+        var diagnostic = Assert.Single(compilation.GetDiagnostics().Where(d => d.Id == "RAV0500"));
+        Assert.Equal("Hidden", tree.GetText().ToString(diagnostic.Location.SourceSpan));
+    }
+
+    [Fact]
     public void IfStatement_WithDottedPropertyPattern_BindsNestedMembers()
     {
         var code = """

@@ -9,6 +9,95 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 [Trait("Target", "Shared")]
 public sealed class DeconstructPatternBindingTests
 {
+    private static PropertyPatternSyntax ParseProperty(string source)
+        => SyntaxTree.ParseText($"let result = value is {source}").GetRoot().DescendantNodes().OfType<PropertyPatternSyntax>().Single();
+
+    private static FieldSymbol Field(string name, TypeSymbol type)
+    {
+        var field = Make<FieldSymbol>(SymbolKind.Field, name);
+        Set(field, "get_IsStatic", false);
+        Set(field, "get_Type", type);
+        return field;
+    }
+
+    [Theory]
+    [InlineData("Name", null)]
+    [InlineData("Size", "RAV1609")]
+    [InlineData("Missing", "RAV1602")]
+    public void DottedPathsNarrowNullableReceiversAndCompareCompleteNames(string second, string? error)
+    {
+        var services = new Services();
+        var nullable = Make<TypeSymbol>(SymbolKind.Type, "Maybe", TypeKind.Nullable);
+        Set(nullable, "get_IsNullable", true);
+        Set(nullable, "get_UnderlyingSymbol", services.Narrowed);
+        var item = Make<PropertySymbol>(SymbolKind.Property, "Item");
+        Set(item, "get_IsStatic", false);
+        Set(item, "get_GetMethod", Make<MethodSymbol>(SymbolKind.Method, "get_Item"));
+        Set(item, "get_Parameters", ImmutableArray<ParameterSymbol>.Empty);
+        Set(item, "get_Type", nullable);
+        services.Available["Item"] = [Field("Item", services.Input), item];
+        services.Available["Size"] = [Field("Size", services.Input)];
+        services.Available["Name"] = [Field("Name", services.Input)];
+        var diagnostics = new DiagnosticBag();
+        var syntax = ParseProperty($"{{ Item.Size: _, Item.{second}: _ }}");
+        var result = Assert.IsType<BoundPropertyPattern>(PropertyPatternBinding.Bind(services, diagnostics, syntax, services.Input));
+        Assert.Same(item, result.Properties[0].Member);
+        var nested = Assert.IsType<BoundPropertyPattern>(result.Properties[0].Pattern);
+        Assert.Same(nullable, nested.InputType);
+        Assert.Same(services.Narrowed, nested.ReceiverType);
+        Assert.Same(services.Narrowed, services.Lookups[3].Receiver);
+        Assert.Same(services.Input, services.Arguments[0]);
+        if (error is null)
+            Assert.True(diagnostics.IsEmpty);
+        else
+            Assert.Equal(error, Assert.Single(diagnostics.AsEnumerable()).Id);
+    }
+
+    [Fact]
+    public void InaccessiblePathStopsBeforeChildLookup()
+    {
+        var services = new Services();
+        services.Inaccessible = Field("Hidden", services.Narrowed);
+        services.Available["Hidden"] = [services.Inaccessible];
+        var result = Assert.IsType<BoundPropertyPattern>(PropertyPatternBinding.Bind(services,
+            new DiagnosticBag(), ParseProperty("{ Hidden.Size: _ }"), services.Input));
+        Assert.Single(services.Lookups);
+        Assert.Empty(services.Arguments);
+        Assert.Same(services.ErrorSymbol, Assert.Single(result.Properties).Member);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EmptyTypedPropertyPatternBindsDesignationToExplicitType(bool compatible)
+    {
+        var services = new Services { Compatible = compatible };
+        var diagnostics = new DiagnosticBag();
+        var result = Assert.IsType<BoundPropertyPattern>(PropertyPatternBinding.Bind(services,
+            diagnostics, ParseProperty("Narrowed { } let whole"), services.Input));
+        Assert.Empty(result.Properties);
+        Assert.Same(services.Narrowed, services.Whole);
+        Assert.Same(services.Narrowed, result.NarrowedType);
+        if (compatible)
+            Assert.True(diagnostics.IsEmpty);
+        else
+            Assert.Equal("RAV1603", Assert.Single(diagnostics.AsEnumerable()).Id);
+    }
+
+    [Fact]
+    public void ObjectWithoutTypeFilterRecoversEachMember()
+    {
+        var services = new Services();
+        Set(services.Input, "get_SpecialType", SpecialType.System_Object);
+        var diagnostics = new DiagnosticBag();
+        var result = Assert.IsType<BoundPropertyPattern>(PropertyPatternBinding.Bind(services,
+            diagnostics, ParseProperty("{ Size: _, Name: _ }"), null));
+        Assert.Equal("RAV1604", Assert.Single(diagnostics.AsEnumerable()).Id);
+        Assert.Equal(2, result.Properties.Length);
+        Assert.Empty(services.Lookups);
+        Assert.Same(services.ErrorType, result.ReceiverType);
+    }
+
     [Theory]
     [InlineData("Narrowed", null)]
     [InlineData("Narrowed<int>", 1)]
@@ -547,7 +636,7 @@ public sealed class DeconstructPatternBindingTests
         => SyntaxTree.ParseText($"let ({elements}) = input").GetRoot().DescendantNodes()
             .OfType<PositionalPatternSyntax>().Single();
 
-    private sealed class Services : NominalPatternDispatchServices, UnionCasePatternServices
+    private sealed class Services : NominalPatternDispatchServices, UnionCasePatternServices, PropertyPatternServices
     {
         public Services()
         {
@@ -563,6 +652,18 @@ public sealed class DeconstructPatternBindingTests
                 Set(type, "get_TypeParameters", ImmutableArray<TypeParameterSymbol>.Empty);
             }
         }
+
+        public Dictionary<string, Symbol[]> Available { get; } = [];
+        public List<(TypeSymbol Receiver, string Name)> Lookups { get; } = [];
+        public Symbol? Inaccessible { get; set; }
+
+        public IEnumerable<Symbol> Members(TypeSymbol receiver, string name)
+        {
+            Lookups.Add((receiver, name));
+            return Available.TryGetValue(name, out var members) ? members : [];
+        }
+
+        public bool CanRead(Symbol member, Location location) => !ReferenceEquals(member, Inaccessible);
 
         public UnionCasePatternServices UnionCases => this;
         public Symbol? ContainingSymbol => null;

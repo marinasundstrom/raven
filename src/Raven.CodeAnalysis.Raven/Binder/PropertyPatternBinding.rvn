@@ -1,0 +1,159 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Text.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface PropertyPatternServices : UnionMemberLookupServices {
+    val ObjectType: TypeSymbol { get; }
+
+    val ErrorType: TypeSymbol { get; }
+
+    val ErrorSymbol: Symbol { get; }
+
+    func CanMatch(input: TypeSymbol, target: TypeSymbol) -> bool
+
+    func Members(receiver: TypeSymbol, name: string) -> IEnumerable<Symbol>
+
+    func CanRead(member: Symbol, location: Location) -> bool
+
+    func AccessibleType(type: TypeSymbol, location: Location) -> TypeSymbol
+
+    func BindArgument(syntax: PatternSyntax, expected: TypeSymbol?) -> BoundPattern
+
+    func BindDesignation(syntax: VariableDesignationSyntax?, type: TypeSymbol) -> BoundDesignator?
+}
+
+internal static class PropertyPatternBinding {
+    internal static func Bind(services: PropertyPatternServices, diagnostics: DiagnosticBag,
+        syntax: PropertyPatternSyntax, input: TypeSymbol?) -> BoundPattern {
+        if syntax.Type is TypeSyntax filter && input is TypeSymbol source {
+            if let target: UnionMemberTarget = UnionMemberPatternBinding.Resolve(services, filter, source) {
+                let inner = Bind(services, diagnostics, syntax, target.Member)
+                return BoundUnionMemberPattern(source, target.Member, target.Accessor, inner)
+            }
+        }
+
+        let inputType = input ?? services.ObjectType
+        let properties = syntax.PropertyPatternClause.Properties
+        var narrowed: TypeSymbol? = null
+        if let type: TypeSyntax = syntax.Type {
+            let resolved = services.ResolveMemberType(type)
+            narrowed = resolved
+            if resolved.TypeKind != TypeKind.Error && inputType.TypeKind != TypeKind.Error && !services.CanMatch(inputType, resolved) {
+                DiagnosticBagExtensions.ReportPropertyPatternTypeMismatch(diagnostics,
+                    Display(inputType), Display(resolved), type.GetLocation())
+            }
+        }
+
+        let receiver = (narrowed ?? inputType).GetNonNullableType()
+        if properties.Count == 0 {
+            let capture = services.BindDesignation(syntax.Designation, receiver)
+            return BoundPropertyPattern(inputType, receiver, narrowed, capture, ImmutableArray<BoundPropertySubpattern>.Empty)
+        }
+
+        let bound = ImmutableArray.CreateBuilder<BoundPropertySubpattern>(properties.Count)
+        if narrowed is null && receiver is not ArrayTypeSymbol &&
+            (receiver is not NamedTypeSymbol || receiver.TypeKind == TypeKind.Error || receiver.SpecialType == SpecialType.System_Object) {
+            DiagnosticBagExtensions.ReportPropertyPatternRequiresType(diagnostics, syntax.GetLocation())
+            for property in properties {
+                bound.Add(Discard(services, BoundExpressionReason.TypeMismatch))
+            }
+
+            let capture = services.BindDesignation(syntax.Designation, inputType)
+            return BoundPropertyPattern(inputType, services.ErrorType, null, capture,
+                bound.MoveToImmutable(), BoundExpressionReason.MissingType)
+        }
+
+        let seen: HashSet<string>? = if properties.Count > 1 { HashSet<string>(StringComparer.Ordinal) } else { null }
+        for property in properties {
+            if let names: HashSet<string> = seen {
+                let name = PathName(property)
+                if name.Length != 0 && !names.Add(name) {
+                    DiagnosticBagExtensions.ReportDuplicatePropertyPatternMember(diagnostics, name, property.GetLocation())
+                }
+            }
+
+            bound.Add(BindPath(services, diagnostics, receiver, property, 0))
+        }
+
+        let designator = services.BindDesignation(syntax.Designation, receiver)
+        return BoundPropertyPattern(inputType, receiver, narrowed, designator, bound.MoveToImmutable())
+    }
+
+    private static func PathName(syntax: PropertySubpatternSyntax) -> string {
+        let path = syntax.MemberPath
+        let last = syntax.NameColon.Name.Identifier.ValueText
+        if path.Count == 0 {
+            return last
+        }
+
+        let builder = StringBuilder()
+        for segment in path {
+            builder.Append(segment.Identifier.ValueText).Append(".")
+        }
+        return builder.Append(last).ToString()
+    }
+
+    private static func BindPath(services: PropertyPatternServices, diagnostics: DiagnosticBag,
+        receiver: TypeSymbol, syntax: PropertySubpatternSyntax, index: int) -> BoundPropertySubpattern {
+        let path = syntax.MemberPath
+        let last = index == path.Count
+        let segment = if last { syntax.NameColon.Name } else { path[index] }
+        let location = segment.GetLocation()
+        let name = segment.Identifier.ValueText
+        let member: Symbol = Lookup(services, diagnostics, receiver, name, location) else {
+            return Discard(services, BoundExpressionReason.NotFound)
+        }
+        if !services.CanRead(member, location) {
+            return Discard(services, BoundExpressionReason.NotFound)
+        }
+
+        let declared = member match {
+            PropertySymbol property => property.Type
+            FieldSymbol candidate => candidate.Type
+            _ => services.ErrorType
+        }
+        let type = services.AccessibleType(declared, location)
+        if last {
+            return BoundPropertySubpattern(member, type, services.BindArgument(syntax.Pattern, type))
+        }
+
+        // A dotted path performs the same non-null test as an explicit nested property pattern.
+        let nestedReceiver = type.GetNonNullableType()
+        let child = BindPath(services, diagnostics, nestedReceiver, syntax, index + 1)
+        let nested = BoundPropertyPattern(type, nestedReceiver, null, null, ImmutableArray.Create<BoundPropertySubpattern>(child))
+        return BoundPropertySubpattern(member, type, nested)
+    }
+
+    private static func Lookup(services: PropertyPatternServices, diagnostics: DiagnosticBag,
+        receiver: TypeSymbol, name: string, location: Location) -> Symbol? {
+        if receiver is not NamedTypeSymbol && receiver is not ArrayTypeSymbol {
+            return null
+        }
+
+        var fallback: FieldSymbol? = null
+        for member in services.Members(receiver, name) {
+            if member is PropertySymbol property && !property.IsStatic && property.GetMethod is not null && property.Parameters.Length == 0 {
+                return member
+            }
+            if fallback is null && member is FieldSymbol candidate && !candidate.IsStatic {
+                fallback = candidate
+            }
+        }
+
+        if fallback is null {
+            DiagnosticBagExtensions.ReportPropertyPatternMemberNotFound(diagnostics, name, Display(receiver), location)
+        }
+        return fallback
+    }
+
+    private static func Discard(services: PropertyPatternServices, reason: BoundExpressionReason) -> BoundPropertySubpattern =>
+        BoundPropertySubpattern(services.ErrorSymbol, services.ErrorType, BoundDiscardPattern(services.ErrorType, reason))
+
+    private static func Display(type: TypeSymbol) -> string =>
+        type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+}
