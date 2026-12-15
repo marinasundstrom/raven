@@ -78,7 +78,7 @@ internal static class DictionaryExpressionBinding {
                 }
                 SpreadElementSyntax spread => {
                     let expression = services.BindPart(spread.Expression, null)
-                    if let pair: DictionaryElementTypes = DictionaryElementInference.Spread(expression.Type) {
+                    if let pair: DictionarySpreadItem = DictionaryElementInference.Spread(expression.Type) {
                         services.CheckSpread(spread.Expression, pair.Key, key)
                         services.CheckSpread(spread.Expression, pair.Value, value)
                     } else {

@@ -516,6 +516,37 @@ class Foo {
         Assert.Equal(4, (int)method!.Invoke(instance, null)!);
     }
 
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("")]
+    [InlineData(": Dictionary<string, int>")]
+    public void DotNetDictionarySpreadConstraintSuppliesPairForBindingAndEmission(string annotation)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            import System.Collections.Generic.*
+
+            class Probe {
+                static func Copy<TSource>(items: TSource) -> int
+                    where TSource: IEnumerable<KeyValuePair<string, int>> {
+                    let values{{annotation}} = ["first": 2, ...items]
+                    return values["first"] + values["next"]
+                }
+            }
+            """);
+        var compilation = Compilation.Create("GenericDictionarySpread", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.True(errors.Length == 0, string.Join(Environment.NewLine, errors.Select(d => d.ToString())));
+        using var image = new MemoryStream();
+        CollectionExpressionTestHelpers.AssertSuccess(compilation.Emit(image));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var copy = loaded.Assembly.GetType("Probe")!.GetMethod("Copy")!;
+        var segment = new ArraySegment<KeyValuePair<string, int>>([new("next", 5)]);
+        var dictionary = new Dictionary<string, int> { ["next"] = 9 };
+        Assert.Equal(7, copy.MakeGenericMethod(segment.GetType()).Invoke(null, [segment]));
+        Assert.Equal(11, copy.MakeGenericMethod(dictionary.GetType()).Invoke(null, [dictionary]));
+    }
+
     [Fact]
     public void DictionaryCollectionExpressions_SupportSpreadEntriesAndDictionarySpreads()
     {

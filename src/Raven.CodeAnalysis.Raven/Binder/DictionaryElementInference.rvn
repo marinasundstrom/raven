@@ -10,6 +10,8 @@ internal interface DictionaryElementServices : ComprehensionSourceServices {
 
 internal readonly record struct DictionaryElementTypes(Key: TypeSymbol, Value: TypeSymbol)
 
+internal readonly record struct DictionarySpreadItem(Type: NamedTypeSymbol, Key: TypeSymbol, Value: TypeSymbol)
+
 internal static class DictionaryElementInference {
     internal static func Infer(services: DictionaryElementServices, diagnostics: DiagnosticBag,
         elements: SeparatedSyntaxList<CollectionElementSyntax>) -> DictionaryElementTypes? {
@@ -28,13 +30,13 @@ internal static class DictionaryElementInference {
                 }
                 SpreadElementSyntax spread => {
                     let source = services.BindElementType(spread.Expression)
-                    let pair: DictionaryElementTypes = Spread(source) else {
+                    let pair: DictionarySpreadItem = Spread(source) else {
                         DiagnosticBagExtensions.ReportSpreadSourceMustBeEnumerable(diagnostics,
                             source?.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat) ?? "error",
                             spread.Expression.GetLocation())
                         return null
                     }
-                    pairs[i] = pair
+                    pairs[i] = DictionaryElementTypes(pair.Key, pair.Value)
                 }
                 DictionaryComprehensionElementSyntax comprehension => {
                     let body = ComprehensionSourceBinding.BindDictionary(services, diagnostics, comprehension, null, null)
@@ -81,46 +83,44 @@ internal static class DictionaryElementInference {
         return inferred
     }
 
-    internal static func Spread(source: TypeSymbol?) -> DictionaryElementTypes? {
+    internal static func Spread(source: TypeSymbol?) -> DictionarySpreadItem? {
         if let array: ArrayTypeSymbol = source {
             return Pair(array.ElementType)
         }
-        let named: NamedTypeSymbol = source else {
+        let type: TypeSymbol = source else {
             return null
         }
-        if let direct: DictionaryElementTypes = EnumerablePair(named) {
+        if type is not (NamedTypeSymbol or TypeParameterSymbol) {
+            return null
+        }
+        if type is NamedTypeSymbol named && EnumerablePair(named) is DictionarySpreadItem direct {
             return direct
         }
-        for contract in named.AllInterfaces {
-            if let inherited: DictionaryElementTypes = EnumerablePair(contract) {
+        for contract in type.AllInterfaces {
+            if let inherited: DictionarySpreadItem = EnumerablePair(contract) {
                 return inherited
             }
         }
         return null
     }
 
-    private static func EnumerablePair(type: NamedTypeSymbol) -> DictionaryElementTypes? {
-        let definition: NamedTypeSymbol = type.OriginalDefinition else {
-            return null
-        }
-        if definition.ToFullyQualifiedMetadataName() != "System.Collections.Generic.IEnumerable`1" {
+    private static func EnumerablePair(type: NamedTypeSymbol) -> DictionarySpreadItem? {
+        if type.SpecialType != SpecialType.System_Collections_Generic_IEnumerable_T &&
+            (type.OriginalDefinition ?? type).ToFullyQualifiedMetadataName() != "System.Collections.Generic.IEnumerable`1" {
             return null
         }
         let arguments = type.TypeArguments
         return if arguments.Length == 1 then Pair(arguments[0]) else null
     }
 
-    private static func Pair(type: TypeSymbol) -> DictionaryElementTypes? {
+    private static func Pair(type: TypeSymbol) -> DictionarySpreadItem? {
         let named: NamedTypeSymbol = type else {
             return null
         }
-        let definition: NamedTypeSymbol = named.OriginalDefinition else {
-            return null
-        }
-        if definition.ToFullyQualifiedMetadataName() != "System.Collections.Generic.KeyValuePair`2" {
+        if (named.OriginalDefinition ?? named).ToFullyQualifiedMetadataName() != "System.Collections.Generic.KeyValuePair`2" {
             return null
         }
         let arguments = named.TypeArguments
-        return if arguments.Length == 2 then DictionaryElementTypes(arguments[0], arguments[1]) else null
+        return if arguments.Length == 2 then DictionarySpreadItem(named, arguments[0], arguments[1]) else null
     }
 }

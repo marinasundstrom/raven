@@ -204,6 +204,32 @@ public sealed class ComprehensionBindingTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DictionarySpreadSelectsThePairContractAfterAnUnrelatedEnumerable(bool constrained)
+    {
+        var services = new Services();
+        var pair = Named("A", "System.Collections.Generic.KeyValuePair`2");
+        Set(pair, "get_OriginalDefinition", null);
+        Set(pair, "get_TypeArguments", ImmutableArray.Create(services.Key, services.Value));
+        ((IdentityProxy)pair).ReadOnce.Add("get_TypeArguments");
+        var other = Named("A", "System.Collections.Generic.IEnumerable`1");
+        Set(other, "get_TypeArguments", ImmutableArray.Create(services.Item));
+        var contract = Named("A", "System.Collections.Generic.IEnumerable`1");
+        Set(contract, "get_OriginalDefinition", null);
+        Set(contract, "get_TypeArguments", ImmutableArray.Create<TypeSymbol>(pair));
+        TypeSymbol source = constrained ? Parameter("TSource", 0) : Named("A", "Example.Container");
+        Set(source, "get_AllInterfaces", ImmutableArray.Create(other, contract));
+        ((IdentityProxy)source).ReadOnce.Add("get_AllInterfaces");
+
+        var spread = DictionaryElementInference.Spread(source);
+
+        Assert.Same(pair, spread?.Type);
+        Assert.Same(services.Key, spread?.Key);
+        Assert.Same(services.Value, spread?.Value);
+    }
+
     private static SeparatedSyntaxList<CollectionElementSyntax> Elements(string source)
         => SyntaxTree.ParseText($"let result = [{source}]").GetRoot().DescendantNodes().OfType<CollectionExpressionSyntax>().Single().Elements;
 

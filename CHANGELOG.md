@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Dictionary spreads recognize source type parameters constrained to `IEnumerable<KeyValuePair<TKey, TValue>>`. Binding and .NET emission now select the same pair type for inferred and explicitly typed dictionaries.
+
 - 2026-12-15: Spreads and comprehensions recognize `IEnumerable<T>` constraints and preserve generic items on .NET. A generic container that implements only non-generic `IEnumerable` now contributes `object` instead of its unrelated type argument.
 
 - 2026-12-15: Inferred collection literals now report unusable construction providers during binding. A dictionary provider with only a comparer constructor, a private constructor or an inaccessible `Add` method no longer reaches emission as a valid dictionary.

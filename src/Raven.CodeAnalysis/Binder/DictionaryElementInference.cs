@@ -10,6 +10,8 @@ internal interface DictionaryElementServices : ComprehensionSourceServices
 
 internal readonly record struct DictionaryElementTypes(TypeSymbol Key, TypeSymbol Value);
 
+internal readonly record struct DictionarySpreadItem(NamedTypeSymbol Type, TypeSymbol Key, TypeSymbol Value);
+
 internal static class DictionaryElementInference
 {
     internal static DictionaryElementTypes? Infer(DictionaryElementServices services, DiagnosticBag diagnostics,
@@ -38,7 +40,7 @@ internal static class DictionaryElementInference
                             spread.Expression.GetLocation());
                         return null;
                     }
-                    pairs[i] = pair;
+                    pairs[i] = new(pair.Key, pair.Value);
                     break;
                 case DictionaryComprehensionElementSyntax comprehension:
                     var body = ComprehensionSourceBinding.BindDictionary(services, diagnostics, comprehension, null, null);
@@ -86,15 +88,15 @@ internal static class DictionaryElementInference
         return inferred;
     }
 
-    internal static DictionaryElementTypes? Spread(TypeSymbol? source)
+    internal static DictionarySpreadItem? Spread(TypeSymbol? source)
     {
         if (source is ArrayTypeSymbol array)
             return Pair(array.ElementType);
-        if (source is not NamedTypeSymbol named)
+        if (source is not (NamedTypeSymbol or TypeParameterSymbol))
             return null;
-        if (EnumerablePair(named) is { } direct)
+        if (source is NamedTypeSymbol named && EnumerablePair(named) is { } direct)
             return direct;
-        foreach (var contract in named.AllInterfaces)
+        foreach (var contract in source.AllInterfaces)
         {
             if (EnumerablePair(contract) is { } inherited)
                 return inherited;
@@ -102,21 +104,21 @@ internal static class DictionaryElementInference
         return null;
     }
 
-    private static DictionaryElementTypes? EnumerablePair(NamedTypeSymbol type)
+    private static DictionarySpreadItem? EnumerablePair(NamedTypeSymbol type)
     {
-        if (type.OriginalDefinition is not NamedTypeSymbol definition ||
-            definition.ToFullyQualifiedMetadataName() != "System.Collections.Generic.IEnumerable`1")
+        if (type.SpecialType != SpecialType.System_Collections_Generic_IEnumerable_T &&
+            (type.OriginalDefinition ?? type).ToFullyQualifiedMetadataName() != "System.Collections.Generic.IEnumerable`1")
             return null;
         var arguments = type.TypeArguments;
         return arguments.Length == 1 ? Pair(arguments[0]) : null;
     }
 
-    private static DictionaryElementTypes? Pair(TypeSymbol type)
+    private static DictionarySpreadItem? Pair(TypeSymbol type)
     {
-        if (type is not NamedTypeSymbol named || named.OriginalDefinition is not NamedTypeSymbol definition ||
-            definition.ToFullyQualifiedMetadataName() != "System.Collections.Generic.KeyValuePair`2")
+        if (type is not NamedTypeSymbol named ||
+            (named.OriginalDefinition ?? named).ToFullyQualifiedMetadataName() != "System.Collections.Generic.KeyValuePair`2")
             return null;
         var arguments = named.TypeArguments;
-        return arguments.Length == 2 ? new DictionaryElementTypes(arguments[0], arguments[1]) : null;
+        return arguments.Length == 2 ? new DictionarySpreadItem(named, arguments[0], arguments[1]) : null;
     }
 }

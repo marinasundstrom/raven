@@ -896,6 +896,12 @@ contract occurs earlier. The non-generic fallback supplies object.
 Both compilers use special types or the exact System.Collections
 namespace structure for these contracts.
 
+For dictionary spreads, `DictionaryElementInference.Spread` returns the
+pair symbol along with the key and value types. Binding and .NET emission
+share this lookup. An unrelated enumerable interface cannot hide a valid
+pair contract. The current CLI path still reads non-generic
+`IEnumerator.Current` and expects it to yield the selected pair type.
+
 The .NET emitter boxes generic sources as needed for non-generic
 enumeration and recovers generic elements from Current for both value
 and reference instantiations. This changes neither the runtime contract

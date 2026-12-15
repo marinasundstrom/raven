@@ -3263,7 +3263,8 @@ internal partial class ExpressionGenerator : Generator
         TypeSymbol targetValueType,
         MethodSymbol addMethod)
     {
-        var spreadItemType = GetDictionarySpreadItemType(spreadExpression.Type!);
+        var spreadItemType = DictionaryElementInference.Spread(spreadExpression.Type)?.Type
+            ?? throw new NotSupportedException("Dictionary spread expressions require IEnumerable<KeyValuePair<TKey, TValue>>.");
         var keyGetter = spreadItemType.GetMembers("Key").OfType<PropertySymbol>().First().GetMethod!;
         var valueGetter = spreadItemType.GetMembers("Value").OfType<PropertySymbol>().First().GetMethod!;
 
@@ -3396,11 +3397,7 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(OpCodes.Ldloc, enumeratorLocal);
         ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(currentGetter));
 
-        var iterationClrType = ResolveClrType(comprehension.IterationLocal.Type);
-        if (comprehension.IterationLocal.Type is TypeParameterSymbol || comprehension.IterationLocal.Type.IsValueType)
-            ILGenerator.Emit(OpCodes.Unbox_Any, iterationClrType);
-        else
-            ILGenerator.Emit(OpCodes.Castclass, iterationClrType);
+        EmitEnumerableItemConversion(comprehension.IterationLocal.Type);
 
         ILGenerator.Emit(OpCodes.Stloc, iterationLocalBuilder);
 
@@ -3515,37 +3512,12 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(OpCodes.Ldloc, enumeratorLocal);
         ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(currentGetter));
 
-        var itemClrType = ResolveClrType(itemType);
-        if (itemType.IsValueType)
-            ILGenerator.Emit(OpCodes.Unbox_Any, itemClrType);
-        else
-            ILGenerator.Emit(OpCodes.Castclass, itemClrType);
+        EmitEnumerableItemConversion(itemType);
 
         ILGenerator.Emit(OpCodes.Stloc, itemLocal);
         emitBody(itemLocal);
         ILGenerator.Emit(OpCodes.Br, loopStart);
         ILGenerator.MarkLabel(loopEnd);
-    }
-
-    private NamedTypeSymbol GetDictionarySpreadItemType(TypeSymbol type)
-    {
-        if (type is ArrayTypeSymbol arrayType && arrayType.ElementType is NamedTypeSymbol arrayElementType)
-            return arrayElementType;
-
-        if (type is NamedTypeSymbol namedType)
-        {
-            foreach (var candidate in new[] { namedType }.Concat(namedType.AllInterfaces))
-            {
-                if (candidate.OriginalDefinition is NamedTypeSymbol definition &&
-                    string.Equals(definition.ToFullyQualifiedMetadataName(), "System.Collections.Generic.IEnumerable`1", StringComparison.Ordinal) &&
-                    candidate.TypeArguments[0] is NamedTypeSymbol itemType)
-                {
-                    return itemType;
-                }
-            }
-        }
-
-        throw new NotSupportedException("Dictionary spread expressions require IEnumerable<KeyValuePair<TKey, TValue>>.");
     }
 
     private void EmitDictionarySpreadValueConversion(TypeSymbol sourceType, TypeSymbol targetType)
@@ -3748,11 +3720,7 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(OpCodes.Ldloc, enumeratorLocal);
         ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(currentProp));
 
-        var clrElement = ResolveClrType(elementType);
-        if (elementType is TypeParameterSymbol || elementType.IsValueType)
-            ILGenerator.Emit(OpCodes.Unbox_Any, clrElement);
-        else
-            ILGenerator.Emit(OpCodes.Castclass, clrElement);
+        var clrElement = EmitEnumerableItemConversion(elementType);
 
         var paramType = addMethod.Parameters[0].Type;
         if (ShouldBoxForReferenceTarget(elementType, paramType))
@@ -3823,11 +3791,7 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(OpCodes.Ldloc, enumeratorLocal);
         ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(currentProp));
 
-        var clrElement = ResolveClrType(elementType);
-        if (elementType is TypeParameterSymbol || elementType.IsValueType)
-            ILGenerator.Emit(OpCodes.Unbox_Any, clrElement);
-        else
-            ILGenerator.Emit(OpCodes.Castclass, clrElement);
+        EmitEnumerableItemConversion(elementType);
 
         ILGenerator.Emit(OpCodes.Callvirt, addMethodInfo);
 
@@ -3889,11 +3853,7 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(OpCodes.Ldloc, enumeratorLocal);
         ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(currentGetter));
 
-        var iterationClrType = ResolveClrType(comprehension.IterationLocal.Type);
-        if (comprehension.IterationLocal.Type is TypeParameterSymbol || comprehension.IterationLocal.Type.IsValueType)
-            ILGenerator.Emit(OpCodes.Unbox_Any, iterationClrType);
-        else
-            ILGenerator.Emit(OpCodes.Castclass, iterationClrType);
+        EmitEnumerableItemConversion(comprehension.IterationLocal.Type);
 
         ILGenerator.Emit(OpCodes.Stloc, iterationLocalBuilder);
 
@@ -3919,6 +3879,15 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(OpCodes.Ldloc, listLocal);
         var toArrayMethod = listType.GetMembers("ToArray").OfType<MethodSymbol>().First();
         ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(toArrayMethod));
+    }
+
+    private Type EmitEnumerableItemConversion(TypeSymbol itemType)
+    {
+        // IEnumerator.Current returns object even for generic value-type elements.
+        var opcode = itemType is TypeParameterSymbol || itemType.IsValueType ? OpCodes.Unbox_Any : OpCodes.Castclass;
+        var runtimeType = ResolveClrType(itemType);
+        ILGenerator.Emit(opcode, runtimeType);
+        return runtimeType;
     }
 
     private NamedTypeSymbol EmitNonGenericEnumerable(BoundExpression sourceExpression)

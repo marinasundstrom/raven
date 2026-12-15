@@ -211,6 +211,18 @@ let doubled = [for let (key, value) in [("a", 1), ("b", 2)] =>
 provide values compatible with
 `IEnumerable<KeyValuePair<TKey, TValue>>` after key and value conversions.
 
+A generic source can supply this contract through a type parameter constraint.
+The same requirement applies to inferred and explicitly typed dictionaries.
+
+```raven
+import System.Collections.Generic.*
+
+func withFirst<TSource>(items: TSource) -> Dictionary<string, int>
+    where TSource: IEnumerable<KeyValuePair<string, int>> {
+    return ["first": 2, ...items]
+}
+```
+
 If any element has dictionary shape, the whole expression is dictionary-shaped.
 It cannot mix dictionary entries with positional elements, range elements, or a
 comprehension that produces only values.

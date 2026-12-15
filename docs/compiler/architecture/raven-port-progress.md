@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Dictionary spread constraints (2026-12-15)
+
+C# and Raven select the pair symbol and its two type arguments together
+from arrays, named sources or constrained type parameters. The .NET
+emitter now uses that lookup instead of allocating a sequence of
+candidate interfaces and taking the first generic enumerable. Reuse
+this path when translating ExpressionGenerator. The current CLI loop
+expects non-generic Current to return the selected pair. Revisit sources
+with different explicit enumerator implementations during emission work.
+
+Both new .NET execution tests initially reported RAV2022. Inferred and
+contextual dictionaries now accept a constrained source instantiated
+with a dictionary or an ArraySegment of pairs. On .NET 11, 261 focused
+tests and 6,510 C# parity cases passed. The isolated Raven component
+passed ILVerify and 340 tests using the builder discovery reference
+adjustments. Target configuration checks do not exercise native neoCLR.
+
 ## Enumerable source classification (2026-12-15)
 
 C# and Raven now classify spreads and comprehension sources through one
