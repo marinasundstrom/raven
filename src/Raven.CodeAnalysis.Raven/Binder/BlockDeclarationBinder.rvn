@@ -15,10 +15,6 @@ internal abstract partial class BlockDeclarationBinder(containingSymbol: Symbol,
 
     protected readonly field _statementDeclarationProgress: StatementDeclarationProgress = StatementDeclarationProgress()
 
-    protected abstract func DeclareVariable(declarator: VariableDeclaratorSyntax, precedingReady: bool)
-
-    protected abstract func BindInferredLocals(statement: LocalDeclarationStatementSyntax)
-
     protected abstract func DeclarePattern(statement: PatternDeclarationAssignmentStatementSyntax)
 
     protected abstract func DeclareLocalType(statement: TypeDeclarationStatementSyntax)

@@ -1,0 +1,50 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class BlockDeclarationBinder {
+    protected abstract func BindLocalDeclaration(variableDeclarator: VariableDeclaratorSyntax,
+        declarationOnly: bool = false) -> BoundVariableDeclarator
+
+    protected abstract func BindDiscardDeclarator(variableDeclarator: VariableDeclaratorSyntax,
+        isUseDeclaration: bool) -> BoundStatement
+
+    protected func BindDeclaredLocalSymbol(variableDeclarator: VariableDeclaratorSyntax) -> LocalSymbol {
+        EnsurePrecedingStatementDeclarations(variableDeclarator)
+        return BindLocalDeclaration(variableDeclarator, declarationOnly: true).Local
+    }
+
+    protected virtual func DeclareVariable(declarator: VariableDeclaratorSyntax, precedingReady: bool) {
+        if TryDeclareLocalSymbolShallow(declarator, allowInitializerBinding: false,
+            ensurePrecedingDeclarations: !precedingReady) is null {
+            BindLocalDeclaration(declarator, declarationOnly: true)
+        }
+    }
+
+    protected virtual func BindInferredLocals(statement: LocalDeclarationStatementSyntax) {
+        BindLocalDeclarationStatement(statement)
+    }
+
+    protected func BindLocalDeclarationStatement(statement: LocalDeclarationStatementSyntax) -> BoundStatement =>
+        BindVariables(statement.Declaration, isUse: false)
+
+    protected func BindUseDeclarationCore(declaration: VariableDeclarationSyntax) -> BoundStatement =>
+        BindVariables(declaration, isUse: true)
+
+    private func BindVariables(declaration: VariableDeclarationSyntax, isUse: bool) -> BoundStatement {
+        let nodes = declaration.Declarators
+        let kind = declaration.BindingKeyword.Kind
+        if (isUse || kind == SyntaxKind.LetKeyword || kind == SyntaxKind.ValKeyword) &&
+            nodes.Count > 0 && IsDiscardDeclarator(nodes[0]) {
+            return BindDiscardDeclarator(nodes[0], isUse)
+        }
+
+        let bound = ImmutableArray.CreateBuilder<BoundVariableDeclarator>(nodes.Count)
+        for node in nodes {
+            bound.Add(BindLocalDeclaration(node))
+        }
+
+        return BoundLocalDeclarationStatement(bound.MoveToImmutable(), isUse)
+    }
+}

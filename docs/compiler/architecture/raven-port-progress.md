@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Local and use declaration groups (2026-12-15)
+
+Both block declaration binders now coordinate symbol queries, shallow
+declaration fallback and binding of ordinary and `use` declaration groups.
+They bind variables in source order and transfer the exact-sized builder
+to the bound statement without copying its contents. The shared tests cover
+multiple names, discard dispatch and the fallback for a new constant.
+
+On .NET 11, 234 focused compiler tests, 5,989 C# parity cases and 439
+isolated Raven cases passed. The isolated assembly passed IL verification.
+The Raven fixture supplies individual declarator and discard binding against
+the integration snapshot. Initializer evaluation and disposal were exercised
+end to end only in C#.
+
 ## Shallow local binding (2026-12-15)
 
 The block declaration binder now creates source locals, tracks active names

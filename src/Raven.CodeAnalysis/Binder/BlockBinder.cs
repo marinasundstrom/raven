@@ -167,12 +167,6 @@ partial class BlockBinder : BlockDeclarationBinder
         return BindSingleVariableDesignation(singleVariableDesignation)?.Local;
     }
 
-    private LocalSymbol BindDeclaredLocalSymbol(VariableDeclaratorSyntax variableDeclarator)
-    {
-        EnsurePrecedingStatementDeclarations(variableDeclarator);
-        return BindLocalDeclaration(variableDeclarator, declarationOnly: true).Local;
-    }
-
     protected override TypeInfo? GetAvailableInitializerInfo(ExpressionSyntax initializer)
         => SemanticModel.TryGetAvailableTypeInfo(initializer, out var info) ? info : null;
 
@@ -180,15 +174,6 @@ partial class BlockBinder : BlockDeclarationBinder
 
     protected override TypeSymbol ValidateLocalType(TypeSymbol type, Location location)
         => EnsureTypeValidForStorageLocation(EnsureTypeAccessible(type, location), location);
-
-    protected override void DeclareVariable(VariableDeclaratorSyntax declarator, bool precedingReady)
-    {
-        if (TryDeclareLocalSymbolShallow(declarator, allowInitializerBinding: false, ensurePrecedingDeclarations: !precedingReady) is null)
-            _ = BindLocalDeclaration(declarator, declarationOnly: true);
-    }
-
-    protected override void BindInferredLocals(LocalDeclarationStatementSyntax statement)
-        => BindLocalDeclarationStatement(statement);
 
     protected override void DeclarePattern(PatternDeclarationAssignmentStatementSyntax statement)
         => BindPatternDeclarationAssignmentStatement(statement);
@@ -337,7 +322,7 @@ partial class BlockBinder : BlockDeclarationBinder
         return new SymbolInfo(Compilation.SourceGlobalNamespace);
     }
 
-    private BoundVariableDeclarator BindLocalDeclaration(
+    protected override BoundVariableDeclarator BindLocalDeclaration(
         VariableDeclaratorSyntax variableDeclarator,
         bool declarationOnly = false)
     {
@@ -1271,27 +1256,6 @@ partial class BlockBinder : BlockDeclarationBinder
         }
     }
 
-    private BoundStatement BindLocalDeclarationStatement(LocalDeclarationStatementSyntax localDeclaration)
-    {
-        var declaration = localDeclaration.Declaration;
-
-        if ((declaration.BindingKeyword.IsKind(SyntaxKind.LetKeyword) || declaration.BindingKeyword.IsKind(SyntaxKind.ValKeyword)) &&
-            declaration.Declarators.Count > 0 &&
-            IsDiscardDeclarator(declaration.Declarators[0]))
-        {
-            return BindDiscardDeclarator(declaration.Declarators[0], isUseDeclaration: false);
-        }
-
-        var boundDeclarators = ImmutableArray.CreateBuilder<BoundVariableDeclarator>(declaration.Declarators.Count);
-
-        foreach (var declarator in declaration.Declarators)
-        {
-            boundDeclarators.Add(BindLocalDeclaration(declarator));
-        }
-
-        return new BoundLocalDeclarationStatement(boundDeclarators.ToImmutable(), isUsing: false);
-    }
-
     private BoundStatement BindUseDeclarationStatement(UseDeclarationStatementSyntax useDeclaration)
     {
         if (useDeclaration.InBlockClause is not null)
@@ -1357,23 +1321,7 @@ partial class BlockBinder : BlockDeclarationBinder
         }
     }
 
-    private BoundStatement BindUseDeclarationCore(VariableDeclarationSyntax declaration)
-    {
-        if (declaration.Declarators.Count > 0 &&
-            IsDiscardDeclarator(declaration.Declarators[0]))
-        {
-            return BindDiscardDeclarator(declaration.Declarators[0], isUseDeclaration: true);
-        }
-
-        var boundDeclarators = ImmutableArray.CreateBuilder<BoundVariableDeclarator>(declaration.Declarators.Count);
-
-        foreach (var declarator in declaration.Declarators)
-            boundDeclarators.Add(BindLocalDeclaration(declarator));
-
-        return new BoundLocalDeclarationStatement(boundDeclarators.ToImmutable(), isUsing: true);
-    }
-
-    private BoundStatement BindDiscardDeclarator(
+    protected override BoundStatement BindDiscardDeclarator(
         VariableDeclaratorSyntax variableDeclarator,
         bool isUseDeclaration)
     {

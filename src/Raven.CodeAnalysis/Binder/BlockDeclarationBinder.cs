@@ -14,8 +14,6 @@ internal abstract partial class BlockDeclarationBinder(Symbol containingSymbol, 
     protected readonly BlockDeclarationState _declarationState = new();
     protected readonly StatementDeclarationProgress _statementDeclarationProgress = new();
 
-    protected abstract void DeclareVariable(VariableDeclaratorSyntax declarator, bool precedingReady);
-    protected abstract void BindInferredLocals(LocalDeclarationStatementSyntax statement);
     protected abstract void DeclarePattern(PatternDeclarationAssignmentStatementSyntax statement);
     protected abstract void DeclareLocalType(TypeDeclarationStatementSyntax statement);
 

@@ -235,6 +235,38 @@ public sealed class StatementDeclarationBindingTests
         return type;
     }
 
+    [Theory]
+    [InlineData("var a = 1, b = 2", false, "a,b")]
+    [InlineData("use stream = Open()", true, "stream")]
+    public void DeclarationGroupsBindInSourceOrder(string source, bool isUse, string names)
+    {
+        var scope = new Scope();
+        var group = Assert.IsType<BoundLocalDeclarationStatement>(scope.BindGroup(Parse(source)));
+        Assert.Equal(isUse, group.IsUsing);
+        Assert.Equal(names.Split(','), group.Declarators.Select(d => d.Local.Name));
+        Assert.Equal(names.Split(',').Select(name => "bind " + name), scope.Events);
+    }
+
+    [Theory]
+    [InlineData("let _ = Read()", "discard")]
+    [InlineData("val _ = Read()", "discard")]
+    [InlineData("use _ = Open()", "dispose discard")]
+    [InlineData("var _ = Read()", "bind _")]
+    public void DiscardDispatchDependsOnDeclarationKind(string source, string expected)
+    {
+        var scope = new Scope();
+        scope.BindGroup(Parse(source));
+        Assert.Equal(expected, Assert.Single(scope.Events));
+    }
+
+    [Fact]
+    public void SeedingAConstantRequestsInitializerEvaluation()
+    {
+        var scope = new Scope();
+        scope.SeedVariable(Variable(Parse("const item: int = 42"), "item"));
+        Assert.Equal("declare item", Assert.Single(scope.Events));
+    }
+
     private static CompilationUnitSyntax Parse(string source)
     {
         var tree = SyntaxTree.ParseText(source);
@@ -309,6 +341,29 @@ public sealed class StatementDeclarationBindingTests
             Set(local, "get_Type", type);
             Set(local, "get_DeclaringSyntaxReferences", ImmutableArray.Create(new SyntaxReference(syntax.SyntaxTree!, syntax.Identifier.Span)));
             _declarationState.AddDeclaredLocal(local, syntax);
+        }
+
+        public BoundStatement BindGroup(SyntaxNode root)
+        {
+            var declaration = root.DescendantNodes().OfType<VariableDeclarationSyntax>().Single();
+            return declaration.Parent is UseDeclarationStatementSyntax
+                ? BindUseDeclarationCore(declaration)
+                : BindLocalDeclarationStatement((LocalDeclarationStatementSyntax)declaration.Parent!);
+        }
+
+        public void SeedVariable(VariableDeclaratorSyntax node) => base.DeclareVariable(node, precedingReady: true);
+
+        protected override BoundVariableDeclarator BindLocalDeclaration(VariableDeclaratorSyntax variableDeclarator, bool declarationOnly)
+        {
+            var name = variableDeclarator.Identifier.ValueText;
+            Events.Add((declarationOnly ? "declare " : "bind ") + name);
+            return new BoundVariableDeclarator(Make<LocalSymbol>(SymbolKind.Local, name), null);
+        }
+
+        protected override BoundStatement BindDiscardDeclarator(VariableDeclaratorSyntax variableDeclarator, bool isUseDeclaration)
+        {
+            Events.Add(isUseDeclaration ? "dispose discard" : "discard");
+            return new BoundExpressionStatement(new BoundTypeExpression(Item));
         }
 
         protected override void DeclareVariable(VariableDeclaratorSyntax declarator, bool precedingReady)
