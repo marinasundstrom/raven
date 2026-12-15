@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Collection-builder discovery (2026-12-15)
+
+C# and Raven inspect the original definition's attributes by metadata name
+before falling back to PE lookup. The PE helper handles nested runtime
+names and shares one decoder between imported and loaded assemblies.
+Both targets can consume host references. Source-only symbols never
+probe loaded assemblies. Direct PE symbols bypass the queue and visited
+set. The conventional static Create lookup checks return identity even
+when a metadata provider omits OriginalDefinition.
+
+All 172 focused collection tests and 6,490 C# parity cases passed on
+.NET 11. The isolated Raven component passed ILVerify and 320 C# tests,
+including six new discovery cases. The temporary reference copy from
+`7b30a2f1f` grants internal access and omits the BoundPattern closed
+marker for cross-assembly testing. Production metadata is unchanged.
+This checks compiler behavior with neoCLR host references without
+executing a native neoCLR runtime.
+
 ## Nullable struct fallback in the .NET emitter (2026-12-15)
 
 Builder discovery exposed invalid IL when both operands of `??` were

@@ -1,0 +1,146 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Reflection.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface CollectionBuilderLookup {
+    func LookupBuilder(metadataName: string) -> NamedTypeSymbol?
+}
+
+internal readonly record struct CollectionFactory(Builder: NamedTypeSymbol, Method: string)
+
+internal static class CollectionBuilderDiscovery {
+    internal const AttributeName: string = "System.Runtime.CompilerServices.CollectionBuilderAttribute"
+
+    internal static func Find(lookup: CollectionBuilderLookup, target: NamedTypeSymbol) -> CollectionFactory? {
+        let definition = target.OriginalDefinition as NamedTypeSymbol ?? target
+        for attribute in definition.GetAttributes() {
+            if attribute.AttributeClass?.ToFullyQualifiedMetadataName() != AttributeName {
+                continue
+            }
+
+            let arguments = attribute.ConstructorArguments
+            if arguments.Length == 2 && arguments[0].Kind == TypedConstantKind.Type &&
+                arguments[0].Value is NamedTypeSymbol builder && arguments[1].Value is string method {
+                return CollectionFactory(builder, method)
+            }
+        }
+
+        return PeCollectionBuilderDiscovery.Find(lookup, definition)
+    }
+
+    internal static func ByConvention(lookup: CollectionBuilderLookup, target: NamedTypeSymbol, metadataName: string) -> CollectionFactory? {
+        if CollectionBuilderBinding.ElementType(target) is null {
+            return null
+        }
+
+        let ns = target.ContainingNamespace?.ToDisplayString()
+        if string.IsNullOrEmpty(ns) {
+            return null
+        }
+        let builder: NamedTypeSymbol = lookup.LookupBuilder("$ns.${target.Name}") else {
+            return null
+        }
+
+        for member in builder.GetMembers("Create") {
+            if member is not MethodSymbol { IsStatic: true, ReturnType: NamedTypeSymbol result } {
+                continue
+            }
+            if (result.OriginalDefinition ?? result).ToFullyQualifiedMetadataName() == metadataName {
+                return CollectionFactory(builder, "Create")
+            }
+        }
+
+        return null
+    }
+}
+
+// Both targets can consume PE references from the host.
+internal static class PeCollectionBuilderDiscovery {
+    internal static func Find(lookup: CollectionBuilderLookup, definition: NamedTypeSymbol) -> CollectionFactory? {
+        let pe: PENamedTypeSymbol = MetadataType(definition) else {
+            return null
+        }
+
+        var factory = Decode(lookup, PENamedTypeSymbol.GetCustomAttributesSafe(pe.GetTypeInfo()))
+        if factory is not null {
+            return factory
+        }
+
+        let name = definition.ToFullyQualifiedMetadataName()
+        for assembly in AppDomain.CurrentDomain.GetAssemblies() {
+            var candidate: Type? = null
+            try {
+                candidate = assembly.GetType(name, false, false)
+            } catch {
+                // A failed assembly probe does not rule out a later match.
+                continue
+            }
+
+            let runtimeType: Type = candidate else {
+                continue
+            }
+            factory = Decode(lookup, runtimeType.GetCustomAttributesData())
+            break
+        }
+
+        return factory ?? CollectionBuilderDiscovery.ByConvention(lookup, definition, name)
+    }
+
+    internal static func Decode(lookup: CollectionBuilderLookup, attributes: IEnumerable<CustomAttributeData>) -> CollectionFactory? {
+        for attribute in attributes {
+            if attribute.AttributeType.FullName != CollectionBuilderDiscovery.AttributeName {
+                continue
+            }
+
+            try {
+                let arguments = attribute.ConstructorArguments
+                if arguments.Count == 2 && arguments[0].Value is Type type && arguments[1].Value is string method &&
+                    lookup.LookupBuilder(MetadataName(type)) is NamedTypeSymbol builder {
+                    return CollectionFactory(builder, method)
+                }
+            } catch (ArgumentException) {
+                // Some metadata contexts cannot resolve the builder type.
+                continue
+            }
+        }
+
+        return null
+    }
+
+    private static func MetadataName(type: Type) -> string {
+        if let parent: Type = type.DeclaringType {
+            return "${MetadataName(parent)}+${type.Name}"
+        }
+        return type.FullName ?? type.Name
+    }
+
+    private static func MetadataType(type: NamedTypeSymbol) -> PENamedTypeSymbol? {
+        if let direct: PENamedTypeSymbol = type {
+            return direct
+        }
+
+        let seen = HashSet<NamedTypeSymbol>(ReferenceEqualityComparer.Instance)
+        let queue = Queue<NamedTypeSymbol>()
+        queue.Enqueue(type)
+        while queue.Count > 0 {
+            let current = queue.Dequeue()
+            if !seen.Add(current) {
+                continue
+            }
+            if let pe: PENamedTypeSymbol = current {
+                return pe
+            }
+            if current.OriginalDefinition is NamedTypeSymbol original && !object.ReferenceEquals(current, original) {
+                queue.Enqueue(original)
+            }
+            if current.ConstructedFrom is NamedTypeSymbol source && !object.ReferenceEquals(current, source) {
+                queue.Enqueue(source)
+            }
+        }
+
+        return null
+    }
+}

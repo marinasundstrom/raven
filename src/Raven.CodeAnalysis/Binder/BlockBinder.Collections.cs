@@ -4,13 +4,16 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : CollectionBuilderServices
+partial class BlockBinder : CollectionBuilderServices, CollectionBuilderLookup
 {
+    NamedTypeSymbol? CollectionBuilderLookup.LookupBuilder(string metadataName)
+        => Compilation.GetTypeByMetadataName(metadataName);
+
     TypeSymbol? CollectionExpressionServices.SpanItem(TypeSymbol? target)
         => TryGetSpanElementType(target, out var item) ? item : null;
 
     bool CollectionExpressionServices.HasBuilder(NamedTypeSymbol target)
-        => TryGetCollectionBuilderInfo(target, out _, out _);
+        => CollectionBuilderDiscovery.Find(this, target) is not null;
 
     bool CollectionExpressionServices.AcceptsArray(NamedTypeSymbol target)
     {
@@ -31,10 +34,10 @@ partial class BlockBinder : CollectionBuilderServices
     BoundExpression? CollectionExpressionServices.Build(SyntaxNode syntax, TypeSymbol target,
         IReadOnlyList<BoundExpression> elements, IReadOnlyList<SyntaxNode> nodes)
     {
-        if (target is not NamedTypeSymbol named || !TryGetCollectionBuilderInfo(named, out var builder, out var name))
+        if (target is not NamedTypeSymbol named || CollectionBuilderDiscovery.Find(this, named) is not { } factory)
             return null;
 
-        var methods = builder.GetMembers(name).OfType<MethodSymbol>().Where(static method => method.IsStatic).ToImmutableArray();
+        var methods = factory.Builder.GetMembers(factory.Method).OfType<MethodSymbol>().Where(static method => method.IsStatic).ToImmutableArray();
         if (methods.IsDefaultOrEmpty)
             return null;
 

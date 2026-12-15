@@ -1609,7 +1609,7 @@ partial class BlockBinder
 
             if (plainType is NamedTypeSymbol namedType &&
                 (DictionaryExpressionBinding.IsCandidate(namedType) ||
-                 TryGetCollectionBuilderInfo(namedType, out _, out _)))
+                 CollectionBuilderDiscovery.Find(this, namedType) is not null))
             {
                 return type;
             }
