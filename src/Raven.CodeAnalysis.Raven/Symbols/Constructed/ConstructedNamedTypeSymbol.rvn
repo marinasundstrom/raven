@@ -767,12 +767,11 @@ internal class ConstructedNamedTypeSymbol : NamedTypeSymbol, UnionSymbol, UnionC
         return false
     }
 
-    private func SubstituteMember(member: Symbol) -> Symbol => (if HasMutableSourceDeclarationState() {
+    internal func SubstituteMember(member: Symbol) -> Symbol => if HasMutableSourceDeclarationState() {
         CreateSubstitutedMember(member)
     } else {
         _substitutedMembers.GetOrAdd(member, func(original, owner) => owner.CreateSubstitutedMember(original), self)
     }
-    )
 
     private func CreateSubstitutedMember(member: Symbol) -> Symbol => member match {
         MethodSymbol m => SubstitutedMethodSymbol(m, self)

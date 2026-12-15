@@ -16,6 +16,16 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Constructed backing field associations (2026-12-15)
+
+Resolved the `MapEntry<K, V>` initialization warnings in the symbol
+layer shared by the targets. The isolated Raven constructed type and
+substituted members passed IL verification and all 13 constructed-type
+contracts. The .NET 11 compiler passed 155 focused cases and 5,458
+C# parity tests. The updated compiler also emitted Raven.Core for
+.NET 10 without RAV9006. The prior combined build predates this fix.
+Native neoCLR execution remains unverified.
+
 ## Selected lambda return diagnostics (2026-12-15)
 
 Ported delegate result selection, nested function boundaries, explicit
@@ -32,10 +42,6 @@ and 20 shared cases against the updated C# bound nodes. The generated
 Raven update and visitor were inspected. The combined build at
 `1557519a0` predates the new return node and cannot verify it. No
 native neoCLR run was performed.
-
-Follow up on RAV9006 for the `map` and `key` properties in
-`Raven.Core/MapEntry.rvn`. The core-only build reports both despite
-explicit constructor assignments. Earlier builds show the same warnings.
 
 ## Iterator lambda return inference (2026-12-15)
 

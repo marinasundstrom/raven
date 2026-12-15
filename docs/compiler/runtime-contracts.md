@@ -1,5 +1,18 @@
 # Runtime Contracts
 
+## Generic backing fields (2026-12-15)
+
+A substituted backing field resolves `AssociatedSymbol` through its
+constructed owner. The associated property or event therefore has the
+same containing type and type arguments as the field. This uses the
+existing member projection cache for stable declarations and respects
+mutable source declaration state. An ordinary field has no association.
+
+Semantic queries for a stored property can now recover the property
+from generic storage. The existing initialization rules still require
+assignment on every normal construction path and exclude writes to
+another instance. This shared symbol fix changes no metadata encoding.
+
 ## Selected lambda return diagnostics (2026-12-15)
 
 An explicit bound return statement retains its source expression through

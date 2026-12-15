@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Generic storage and constructor initialization (2026-12-15)
+
+The RAV9006 warnings in `MapEntry<K, V>` reduced to `self.item = item`
+in a generic class. The same constructor worked in a non-generic class.
+The original backing field identified its property, but the substituted
+field inherited a null association. Both compiler implementations now
+project the association on the constructed owner. The analyzer continues
+to apply its existing control flow and receiver checks.
+
 ## Return diagnostics inside lambdas (2026-12-15)
 
 A generic fallback lambda containing a local function and one invalid

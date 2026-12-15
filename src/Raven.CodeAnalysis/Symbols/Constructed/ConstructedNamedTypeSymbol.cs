@@ -943,7 +943,7 @@ internal sealed class ConstructedNamedTypeSymbol : NamedTypeSymbol, UnionSymbol,
         return false;
     }
 
-    private Symbol SubstituteMember(Symbol member)
+    internal Symbol SubstituteMember(Symbol member)
         => HasMutableSourceDeclarationState()
             ? CreateSubstitutedMember(member)
             : _substitutedMembers.GetOrAdd(member, static (original, owner) => owner.CreateSubstitutedMember(original), this);
@@ -1878,6 +1878,10 @@ internal sealed class SubstitutedFieldSymbol : FieldSymbol
     public string Name => _original.Name;
     public TypeSymbol Type => _type ??= _constructed.Substitute(_original.Type);
     public Symbol ContainingSymbol => _constructed;
+
+    public Symbol? AssociatedSymbol => _original.AssociatedSymbol is { } member
+        ? _constructed.SubstituteMember(member)
+        : null;
 
     public bool IsConst => _original.IsConst;
     public bool IsRequired => _original.IsRequired;

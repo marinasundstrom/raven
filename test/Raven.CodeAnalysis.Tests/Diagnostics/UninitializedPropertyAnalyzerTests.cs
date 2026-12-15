@@ -136,6 +136,45 @@ class UiWindow {
         verifier.Verify();
     }
 
+    [Theory]
+    [InlineData("val")]
+    [InlineData("var")]
+    public void GenericStorageAssignedThroughSelfIsInitialized(string storage)
+    {
+        var code = $$"""
+            class Box<T> {
+                private {{storage}} item: T
+
+                init(item: T) {
+                    self.item = item
+                }
+
+                val Value: T => item
+            }
+            """;
+
+        CreateAnalyzerVerifier<UninitializedPropertyAnalyzer>(code,
+            disabledDiagnostics: [CompilerDiagnostics.ConsoleApplicationRequiresEntryPoint.Id]).Verify();
+    }
+
+    [Fact]
+    public void AssigningAnotherGenericInstanceDoesNotInitializeSelf()
+    {
+        const string code = """
+            class Box<T> {
+                var Item: T { get; set; }
+                init(other: Box<T>, item: T) {
+                    other.Item = item
+                }
+            }
+            """;
+
+        CreateAnalyzerVerifier<UninitializedPropertyAnalyzer>(code,
+            expectedDiagnostics: [new DiagnosticResult(UninitializedPropertyAnalyzer.DiagnosticId)
+                .WithSpan(2, 9, 2, 13).WithArguments("Item")],
+            disabledDiagnostics: [CompilerDiagnostics.ConsoleApplicationRequiresEntryPoint.Id]).Verify();
+    }
+
     [Fact]
     public void PrivateStoredValPropertyAssignedInConstructor_NoDiagnostic()
     {

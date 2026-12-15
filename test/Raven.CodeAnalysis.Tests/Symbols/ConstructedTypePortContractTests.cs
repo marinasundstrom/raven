@@ -43,6 +43,28 @@ public sealed class ConstructedTypePortContractTests
         Assert.Empty(constructed.GetMembers());
     }
 
+    [Theory]
+    [InlineData(SymbolKind.Property)]
+    [InlineData(SymbolKind.Event)]
+    public void BackingFieldProjectsAssociatedMemberOnTheSameConstructedOwner(SymbolKind kind)
+    {
+        var (definition, parameter, argument) = Generic();
+        var field = Make<FieldSymbol>(SymbolKind.Field, "Storage");
+        Symbol member = kind == SymbolKind.Property
+            ? Make<PropertySymbol>(kind, "Item")
+            : Make<EventSymbol>(kind, "Changed");
+        Set(member, "get_Type", parameter);
+        Set(field, "get_AssociatedSymbol", member);
+        Members(definition, [field, member]);
+
+        var constructed = new ConstructedNamedTypeSymbol(definition, [argument]);
+        var projected = Assert.IsAssignableFrom<FieldSymbol>(Assert.Single(constructed.GetMembers("Storage")));
+        var associated = Assert.Single(constructed.GetMembers(member.Name));
+        Assert.Same(constructed, associated.ContainingType);
+        Assert.Same(associated, projected.AssociatedSymbol);
+        Assert.Same(argument, associated is PropertySymbol property ? property.Type : ((EventSymbol)associated).Type);
+    }
+
     [Fact]
     public void FieldMethodPropertyAndEventProjectionsShareTheConstructedOwner()
     {

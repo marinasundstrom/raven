@@ -33,6 +33,12 @@ internal class SubstitutedFieldSymbol : FieldSymbol {
 
     val ContainingSymbol: Symbol => _constructed
 
+    val AssociatedSymbol: Symbol? => if let member: Symbol = _original.AssociatedSymbol {
+        _constructed.SubstituteMember(member)
+    } else {
+        null
+    }
+
     val IsConst: bool => _original.IsConst
 
     val IsRequired: bool => _original.IsRequired
