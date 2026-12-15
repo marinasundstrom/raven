@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Declaration and reference binding (2026-12-15)
+
+The Raven binder now checks declarations before references, resolves a
+qualified right identifier before considering a local match, and dispatches
+member access, member binding and invocation syntax to virtual hooks.
+Non-identifier type queries reuse the diagnostic-suppressing type probe.
+The .NET port retains the C# fallback on exceptions. A native neoCLR host
+will need an explicit failure path for this probe.
+
+Ten shared cases cover precedence, dispatch and restoring diagnostics.
+On .NET 11, 227 focused tests and 5,870 C# parity cases passed. The isolated
+Raven binder assembly passed IL verification and 303 shared cases against
+the integration snapshot.
+
 ## Import binder (2026-12-15)
 
 The Raven import binder connects alias, type, namespace and extension lookup

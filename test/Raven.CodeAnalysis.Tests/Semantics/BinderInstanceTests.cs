@@ -289,6 +289,104 @@ public sealed class BinderInstanceTests
         Assert.Same(parameter, array.ElementType);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void SymbolQueryStopsAtFirstMatch(int match)
+    {
+        var binder = new ReferenceScope(CreateRuntime())
+        {
+            Declaration = match == 0 ? Named("Source", "Item") : null,
+            Value = match == 1 ? Make<Symbol>(SymbolKind.Field, "Item") : null,
+            Type = match == 2 ? Definition("Item", 0) : null,
+            Namespace = match == 3 ? Make<NamespaceSymbol>(SymbolKind.Namespace, "Item") : null
+        };
+        var result = binder.BindSymbol(Parse("Item"));
+
+        Assert.Same(binder.Declaration ?? binder.Value ?? (Symbol?)binder.Type ?? binder.Namespace, result.Symbol);
+        Assert.Equal(new[] { "declared", "symbol", "type", "namespace" }.Take(match + 1), binder.Queries);
+        Assert.False(result.CandidateSymbols.IsDefault);
+    }
+
+    [Fact]
+    public void RightIdentifierResolvesQualifiedTypeBeforeUnqualifiedValue()
+    {
+        var runtime = CreateRuntime();
+        var scope = Make<NamespaceSymbol>(SymbolKind.Namespace, "Tools");
+        var type = Definition("Item", 0);
+        Set(scope, "GetMembers", ImmutableArray.Create<Symbol>(type));
+        Set(runtime, "GetTypeByMetadataName", type);
+        var binder = new ReferenceScope(runtime) { Namespace = scope, Value = Named("Other", "Item") };
+        var name = Assert.IsType<QualifiedNameSyntax>(Parse("Tools.Item"));
+
+        Assert.Same(type, binder.BindReferencedSymbol(name).Symbol);
+        Assert.Same(type, binder.BindReferencedSymbol(name.Right).Symbol);
+        Assert.DoesNotContain("symbol", binder.Queries);
+        Assert.True(binder.Diagnostics.IsEmpty);
+    }
+
+    [Fact]
+    public void FailedTypeQueryRestoresDiagnosticReporting()
+    {
+        var runtime = CreateRuntime();
+        Set(runtime, "get_Options", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithAllowUnsafe(false));
+        var binder = new Scope(runtime);
+        var syntax = Parse("*int");
+
+        Assert.False(binder.BindReferencedSymbol(syntax).Success);
+        Assert.True(binder.Diagnostics.IsEmpty);
+        binder.BindTypeSyntaxAndReport(syntax);
+        Assert.Equal(syntax.Span, Assert.Single(binder.Diagnostics.AsEnumerable()).Location.SourceSpan);
+    }
+
+    [Theory]
+    [InlineData("obj.Item", "access")]
+    [InlineData(".Item", "binding")]
+    [InlineData("Read()", "invocation")]
+    public void ExpressionQueryDispatchesToTheSpecificHook(string text, string expected)
+    {
+        var binder = new ReferenceScope(CreateRuntime()) { Value = Named("Source", "Item") };
+        var root = SyntaxTree.ParseText(text).GetRoot();
+        var statement = Assert.IsType<GlobalStatementSyntax>(Assert.Single(root.Members));
+        var expression = Assert.IsType<ExpressionStatementSyntax>(statement.Statement).Expression;
+
+        Assert.Same(binder.Value, binder.BindReferencedSymbol(expression).Symbol);
+        Assert.Equal(expected, Assert.Single(binder.Queries));
+    }
+
+    private sealed class ReferenceScope(ScopeRuntime runtime) : BaseBinder(null)
+    {
+        protected override ScopeRuntime BindingRuntime => runtime;
+        public List<string> Queries { get; } = [];
+        public Symbol? Declaration { get; init; }
+        public Symbol? Value { get; init; }
+        public TypeSymbol? Type { get; init; }
+        public NamespaceSymbol? Namespace { get; init; }
+
+        public override Symbol? BindDeclaredSymbol(SyntaxNode node) => Record("declared", Declaration);
+        public override Symbol? LookupSymbol(string name) => Record("symbol", Value);
+        public override TypeSymbol? LookupType(string name) => Record("type", Type);
+        public override NamespaceSymbol? LookupNamespace(string name) => Record("namespace", Namespace);
+
+        internal override SymbolInfo BindMemberAccessReference(MemberAccessExpressionSyntax node)
+            => new(Record("access", Value));
+
+        internal override SymbolInfo BindMemberBindingReference(MemberBindingExpressionSyntax node)
+            => new(Record("binding", Value));
+
+        internal override SymbolInfo BindInvocationReference(InvocationExpressionSyntax node)
+            => new(Record("invocation", Value));
+
+        private T Record<T>(string query, T result)
+        {
+            Queries.Add(query);
+            return result;
+        }
+    }
+
     private sealed class Scope(ScopeRuntime runtime, BaseBinder? parent = null, DiagnosticBag? diagnostics = null)
         : BaseBinder(parent, diagnostics)
     {

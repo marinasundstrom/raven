@@ -1,0 +1,59 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class Binder {
+    internal virtual func EnsureStatementDeclarations(statement: StatementSyntax) {
+        ParentBinder?.EnsureStatementDeclarations(statement)
+    }
+
+    virtual func BindReferencedSymbol(node: SyntaxNode) -> SymbolInfo {
+        // Simple identifiers may refer to values. Probe other type syntax without reporting diagnostics.
+        if node is TypeSyntax typeSyntax && node is not IdentifierNameSyntax {
+            try {
+                let result = ProbeType(self, typeSyntax, null)
+                return if result.Success then SymbolInfo(result.ResolvedType) else SymbolInfo.None
+            } catch {
+                return SymbolInfo.None
+            }
+        }
+
+        return node match {
+            IdentifierNameSyntax id => BindIdentifierReference(id)
+            MemberAccessExpressionSyntax access => BindMemberAccessReference(access)
+            MemberBindingExpressionSyntax binding => BindMemberBindingReference(binding)
+            InvocationExpressionSyntax invocation => BindInvocationReference(invocation)
+            _ => ParentBinder?.BindReferencedSymbol(node) ?? SymbolInfo.None
+        }
+    }
+
+    virtual func BindSymbol(node: SyntaxNode) -> SymbolInfo {
+        return if let declared: Symbol = BindDeclaredSymbol(node) {
+            SymbolInfo(declared)
+        } else {
+            BindReferencedSymbol(node)
+        }
+    }
+
+    internal virtual func BindIdentifierReference(node: IdentifierNameSyntax) -> SymbolInfo {
+        if node.Parent is QualifiedNameSyntax qualified && qualified.Right == node {
+            if let resolved: Symbol = ResolveName(qualified) {
+                return SymbolInfo(resolved)
+            }
+        }
+
+        let name = node.Identifier.ValueText
+        let symbol: Symbol? = LookupSymbol(name) ?? LookupType(name)
+        return if let found: Symbol = symbol ?? LookupNamespace(name) {
+            SymbolInfo(found)
+        } else {
+            SymbolInfo.None
+        }
+    }
+
+    internal virtual func BindMemberAccessReference(node: MemberAccessExpressionSyntax) -> SymbolInfo => SymbolInfo.None
+
+    internal virtual func BindMemberBindingReference(node: MemberBindingExpressionSyntax) -> SymbolInfo => SymbolInfo.None
+
+    internal virtual func BindInvocationReference(node: InvocationExpressionSyntax) -> SymbolInfo => SymbolInfo.None
+}
