@@ -6,6 +6,19 @@ the finished compiler easier to maintain. Include the member, the proposed
 change, the reason to defer it, and a test that would detect a change in
 behavior. Mark an entry resolved with the implementing commit when it lands.
 
+## Deferred proposal for conditional access (2026-12-15)
+
+[Issue #1290](https://github.com/marinasundstrom/raven/issues/1290) proposes
+two changes for `Result` and `Optional` chains. Treating a newline between
+`?` and `.` as conditional access could change when a failure returns from
+the enclosing function. Selecting `Then` for compatible carrier results
+could remove a layer of nesting that callers depend on.
+
+Keep existing behavior during the port. Before adopting either change,
+compare same-line and multiline chains, check inferred types for compatible
+and different error types, and test which calls run after failure. Include
+a final standalone `?` to distinguish propagation from conditional access.
+
 ## Deferred syntax proposal: binding-first patterns
 
 Author direction, 2026-11-13: defer a possible `name @ pattern` form for binding
