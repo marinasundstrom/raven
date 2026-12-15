@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal abstract partial class Binder : ExtensionBinder, NameLookup, TypeResolutionScope, ExtensionScopeLookupServices, ExtensionCacheScope, UnionCaseScope
+internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, ExtensionScopeLookupServices, ExtensionCacheScope, UnionCaseScope
 {
     protected readonly DiagnosticBag _diagnostics;
 

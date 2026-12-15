@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Name resolution and speculative type queries (2026-12-15)
+
+The C# binder and Raven port now share the same lookup order for simple names
+and the same type-first rule for generic and qualified names. Namespace
+fallback skips generic segments. Both implementations use one scoped helper
+for speculative type queries. It restores the caller's reporting state before
+namespace lookup and on cancellation. Named-type queries forward the caller's
+options and return the bound symbol directly.
+
+On .NET 11, 5,818 C# parity cases and 494 focused tests passed. The isolated
+Raven binder passed IL verification and 165 shared C# tests, including 14 new
+name resolution cases. The C# binder implements the host contract. The Raven
+tests supply the host through a fixture until the instance binder and its
+compilation services are ported. Native neoCLR execution remains unverified.
+
 ## Type resolution diagnostics (2026-12-15)
 
 Both implementations now create one diagnostic directly from a failed

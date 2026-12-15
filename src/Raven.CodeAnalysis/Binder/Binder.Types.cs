@@ -2,7 +2,7 @@ using System.Collections.Generic;
 
 namespace Raven.CodeAnalysis;
 
-internal abstract partial class Binder : TypeBindingHost
+internal abstract partial class Binder : TypeBindingHost, NameResolutionHost
 {
     // -----------------------------
     // Public/Protected entry points (Roslyn-ish)
@@ -23,7 +23,9 @@ internal abstract partial class Binder : TypeBindingHost
     TypeBindingRuntime TypeBindingHost.Runtime => Compilation;
     bool TypeBindingHost.IsUnsafeEnabled => IsUnsafeEnabled;
     NamedTypeSymbol? TypeBindingHost.FindAccessibleNamedType(string name, int arity) => FindAccessibleNamedType(name, arity);
-    NamespaceSymbol? TypeBindingHost.ResolveNamespace(NameSyntax name) => ResolveNamespace(name);
+    NamespaceSymbol? TypeBindingHost.ResolveNamespace(NameSyntax name) => ResolveNamespace(this, name);
+
+    protected Symbol? ResolveName(NameSyntax name) => ResolveName(this, name);
 
     private TypeArgumentResolution BindTypeArguments(
         TypeArgumentListSyntax list,
@@ -64,27 +66,7 @@ internal abstract partial class Binder : TypeBindingHost
         TypeResolutionOptions? options = null,
         bool reportDiagnostics = false)
     {
-        ResolveTypeResult result;
-        if (reportDiagnostics)
-        {
-            result = BindTypeSyntax(syntax, options);
-        }
-        else
-        {
-            using (_diagnostics.CreateNonReportingScope())
-                result = BindTypeSyntax(syntax, options);
-        }
-
-        if (result.Success && result.ResolvedType is NamedTypeSymbol boundNamedType)
-        {
-            namedType = boundNamedType;
-            return true;
-        }
-
-        if (reportDiagnostics)
-            ReportResolveTypeResultDiagnostics(result, syntax);
-
-        namedType = null;
-        return false;
+        namedType = BindNamedType(this, syntax, options, reportDiagnostics);
+        return namedType is not null;
     }
 }
