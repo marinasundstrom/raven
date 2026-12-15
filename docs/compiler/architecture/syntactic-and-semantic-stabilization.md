@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Reference lookup before and during setup (2026-12-15)
+
+A .NET regression test queried a core reference first and reproduced a
+null loader exception. A second test paused a semantic reference import
+and observed a concurrent global namespace query return early. Both
+queries now wait for setup. The concurrent test verifies that the final
+merged namespace includes both source and imported roots. Shared tests
+cover reentrancy, namespace identity, retry and reference routing.
+
 ## Macro diagnostic ownership (2026-12-15)
 
 A reduced bootstrap probe turned RAV0103 on an unrelated tree into

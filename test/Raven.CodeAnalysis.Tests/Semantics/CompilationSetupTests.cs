@@ -1,0 +1,119 @@
+using System.Collections.Immutable;
+
+using Raven.CodeAnalysis.Macros;
+using Raven.CodeAnalysis.Metadata;
+using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
+
+using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
+
+namespace Raven.CodeAnalysis.Tests;
+
+[Trait("Target", "Shared")]
+public sealed class CompilationSetupTests
+{
+    [Fact]
+    public void ConcurrentReadersShareOneCompletedSetupAndNamespace()
+    {
+        var tree = SyntaxTree.ParseText("class C {}");
+        var compilation = Compilation.Create("Test", [tree]);
+        var services = new Services();
+        var roots = new NamespaceSymbol[32];
+        Parallel.For(0, roots.Length, index =>
+        {
+            roots[index] = compilation.GetGlobalNamespace(services);
+            Assert.True(compilation.IsSetupComplete);
+        });
+
+        Assert.All(roots, root => Assert.Same(roots[0], root));
+        Assert.Equal(1, services.Starts);
+        Assert.Equal(1, services.Programs);
+        Assert.Same(compilation.Module, Assert.Single(compilation.Assembly.Modules));
+        Assert.Same(tree, Assert.Single(compilation.Assembly.DeclaringSyntaxReferences).SyntaxTree);
+        Assert.Same(compilation.SourceGlobalNamespace, Assert.Single(Assert.IsType<MergedNamespaceSymbol>(roots[0]).GetMergedNamespaces()));
+    }
+
+    [Fact]
+    public void FailedSetupCanRetryWithoutPublishingTheFailedNamespace()
+    {
+        var compilation = Compilation.Create("Test");
+        var services = new Services { FailFirst = true };
+        Assert.Throws<InvalidOperationException>(() => compilation.EnsureSetup(services));
+        Assert.False(compilation.IsSetupComplete);
+        var failed = services.DuringSetup;
+        var completed = compilation.GetGlobalNamespace(services);
+        Assert.True(compilation.IsSetupComplete);
+        Assert.NotSame(failed, completed);
+        Assert.Same(services.DuringSetup, completed);
+        Assert.Equal(2, services.Starts);
+        Assert.Equal(2, services.Programs);
+    }
+
+    [Fact]
+    public void FirstReferenceQueryUsesProviderOnceAndIncludesSourceReferences()
+    {
+        var source = Compilation.Create("Source");
+        var reference = source.ToMetadataReference();
+        var metadata = MetadataReference.CreateFromFile("example.dll");
+        var compilation = Compilation.Create("Consumer").AddReferences(reference, metadata);
+        var services = new Services();
+        var assembly = compilation.GetAssemblyOrModuleSymbol(services, metadata);
+        Assert.Same(services.Metadata, assembly);
+        Assert.Same(assembly, compilation.GetAssemblyOrModuleSymbol(services, metadata));
+        Assert.Same(source.Assembly, compilation.GetAssemblyOrModuleSymbol(services, reference));
+        Assert.True(source.IsSetupComplete);
+        Assert.Equal(1, services.Loads);
+        Assert.Equal(1, services.SourceInitializations);
+        Assert.Equal(2, compilation.Module.ReferencedAssemblySymbols.Length);
+        Assert.Contains(source.Assembly, compilation.Module.ReferencedAssemblySymbols);
+        Assert.Contains(assembly, compilation.Module.ReferencedAssemblySymbols);
+    }
+
+    private sealed class Services : CompilationSetupServices, ISemanticDataLoader
+    {
+        private readonly SourceContainerServices _containers = Make<SourceContainerServices>(SymbolKind.Namespace, "Services");
+        internal readonly SourceAssemblySymbol Metadata;
+        internal int Starts, Programs, Loads, SourceInitializations;
+        internal bool FailFirst { get; init; }
+        internal NamespaceSymbol? DuringSetup { get; private set; }
+
+        internal Services()
+        {
+            Metadata = new SourceAssemblySymbol(_containers, "Imported", []);
+            _ = new SourceModuleSymbol("Imported", Metadata, [], [], []);
+        }
+
+        public ISemanticDataLoader BeginSetup(Compilation compilation)
+        {
+            Interlocked.Increment(ref Starts);
+            return this;
+        }
+
+        public AssemblySymbol? LoadReference(MetadataReference reference)
+        {
+            Loads++;
+            return Metadata;
+        }
+
+        public SourceContainerServices InitializeBinders(Compilation compilation) => _containers;
+
+        public void EnsureSourceTypesInitialized(Compilation compilation)
+        {
+            Assert.True(compilation.IsSetupComplete);
+            SourceInitializations++;
+        }
+
+        public void InitializePrograms(Compilation compilation, MacroRegistry registry)
+        {
+            Programs++;
+            DuringSetup = compilation.GetGlobalNamespace(this);
+            Assert.False(compilation.IsSetupComplete);
+            if (FailFirst && Programs == 1)
+                throw new InvalidOperationException("setup");
+        }
+
+        public ImmutableArray<Diagnostic> GetDiagnostics(Compilation compilation, SyntaxTree? tree) => throw new NotSupportedException();
+        public MacroLoweringServices GetModel(Compilation compilation, SyntaxTree tree) => throw new NotSupportedException();
+        public EmitResult Emit(Compilation compilation, Stream image) => throw new NotSupportedException();
+    }
+}

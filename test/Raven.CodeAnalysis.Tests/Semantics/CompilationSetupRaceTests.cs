@@ -1,0 +1,70 @@
+using System.Runtime.CompilerServices;
+
+using Raven.CodeAnalysis.Metadata;
+using Raven.CodeAnalysis.Symbols;
+
+namespace Raven.CodeAnalysis.Tests;
+
+[Trait("Target", "DotNet")]
+public sealed class CompilationSetupRaceTests
+{
+    [Fact]
+    public void DotNetReferenceLookupCanBeTheFirstCompilationQuery()
+    {
+        var reference = MetadataReference.CreateFromFile(typeof(object).Assembly.Location);
+        var compilation = Compilation.Create("Test").AddReferences(reference);
+        var assembly = Assert.IsAssignableFrom<AssemblySymbol>(compilation.GetAssemblyOrModuleSymbol(reference));
+        Assert.Same(assembly, compilation.GetAssemblyOrModuleSymbol(reference));
+        Assert.Contains(assembly, compilation.ReferencedAssemblySymbols);
+    }
+
+    [Fact]
+    public async Task DotNetGlobalNamespaceWaitsForReferenceImport()
+    {
+        var source = Compilation.Create("Reference").AddReferences(TestMetadataReferences.Default);
+        source.EnsureSetup();
+        using var importing = new ManualResetEventSlim();
+        using var resume = new ManualResetEventSlim();
+        using var reading = new ManualResetEventSlim();
+        var reference = new PausedReference(() =>
+        {
+            importing.Set();
+            Assert.True(resume.Wait(TimeSpan.FromSeconds(15)));
+            return source.Assembly;
+        });
+        var compilation = Compilation.Create("Test").AddReferences(TestMetadataReferences.Default).AddReferences(reference);
+        var setup = Task.Run(compilation.EnsureSetup);
+        try
+        {
+            Assert.True(importing.Wait(TimeSpan.FromSeconds(10)));
+            var reader = Task.Run(() =>
+            {
+                reading.Set();
+                return compilation.GlobalNamespace;
+            });
+            Assert.True(reading.Wait(TimeSpan.FromSeconds(10)));
+            var premature = await Task.WhenAny(reader, Task.Delay(150)) == reader;
+            resume.Set();
+            await setup;
+            var root = Assert.IsType<MergedNamespaceSymbol>(await reader);
+            Assert.Same(compilation.GlobalNamespace, root);
+            Assert.Contains(compilation.SourceGlobalNamespace, root.GetMergedNamespaces());
+            Assert.Contains(source.SourceGlobalNamespace, root.GetMergedNamespaces());
+            Assert.False(premature);
+        }
+        finally
+        {
+            resume.Set();
+            await setup;
+        }
+    }
+
+    private sealed class PausedReference(Func<AssemblySymbol> create) : MetadataReference, ISemanticMetadataReference
+    {
+        public string? Validate(Compilation compilation) => null;
+        public AssemblySymbol CreateAssemblySymbol(Compilation compilation) => create();
+        public override bool Equals(object? obj) => ReferenceEquals(this, obj);
+        public override bool Equals(MetadataReference? other) => ReferenceEquals(this, other);
+        public override int GetHashCode() => RuntimeHelpers.GetHashCode(this);
+    }
+}

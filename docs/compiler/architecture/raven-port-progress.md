@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Compilation setup and reference publication (2026-12-15)
+
+Ported setup ordering, symbol and namespace publication, source and metadata reference loading, and macro registry initialization. The bootstrap host supplies target initialization, binder creation, source type completion and program registration. Both implementations share the setup lock protocol.
+
+On .NET 11, two live compiler regressions failed before the fix. All 128 focused tests and 74 adjacent tests passed afterward, including neoCLR profile checks on the .NET host. The C# parity run passed 5,614 cases. The isolated Raven build passed IL verification and 69 shared cases. Native neoCLR execution remains untested.
+
 ## Emission dispatch and target setup (2026-12-15)
 
 Ported option checks, setup diagnostics, declaration completion ordering, resolved target validation, backend selection and expected failure handling. Both sources capture non-null options and their backend together. Raven intentionally retains the nullable receiver type after a conditional access. The C# bootstrap adapter supplies live setup and target services. Connecting the Raven implementation to the full live compiler remains open.

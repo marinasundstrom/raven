@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Fixed first-query reference lookup throwing before target setup and concurrent global namespace reads observing incomplete reference imports in both compiler sources.
+
 - 2026-12-15: Ported target initialization diagnostics and backend dispatch to Raven, including wrapped missing-member diagnostics.
 
 - 2026-12-15: Ported source validation and compiler plugin preparation to Raven. Plugin emission reuses the signature compilation and builds one combined tree array.

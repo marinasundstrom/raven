@@ -1,5 +1,11 @@
 # Runtime Contracts
 
+## Compilation setup and reference publication (2026-12-15)
+
+Reference lookup and global namespace access share the compilation setup monitor. The initializing thread can reenter for semantic queries. Other readers wait for completion. Publication uses a volatile completion flag after source symbols, macros and programs are initialized. Failed setup releases the monitor and permits another attempt.
+
+The target still provides the semantic loader. Source references initialize their own compilation and source types. Metadata references go through the selected loader. These rules apply to both target profiles without changing the default .NET selection.
+
 ## Emission dispatch and setup failures (2026-12-15)
 
 The .NET bootstrap host supplies setup, source declaration completion, semantic model access, diagnostics and the default emitter through `CompilationEmissionServices`. The shared orchestration checks target options before setup and the resolved contract of the prepared compilation before dispatch. Explicit backend selection preserves the original options and caller-owned streams.

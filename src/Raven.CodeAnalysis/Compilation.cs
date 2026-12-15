@@ -18,7 +18,6 @@ namespace Raven.CodeAnalysis;
 
 public partial class Compilation : NamespaceLookupServices, SourceNamespaceServices, BinaryOperatorServices, FunctionExpressionServices, BoundNodeTypeProvider, MatchExhaustivenessServices, CallbackInferenceServices
 {
-    private readonly object _setupLock = new();
     private NamespaceSymbol? _globalNamespace;
     private readonly SyntaxTree[] _syntaxTrees;
     private readonly SyntaxTree[] _macroSyntaxTrees;
@@ -35,7 +34,6 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     private readonly CompilationTarget _target;
     private ISemanticDataLoader _semanticDataLoader;
     private GlobalBinder _globalBinder;
-    private bool setup;
     private ErrorTypeSymbolImplementation _errorTypeSymbol;
     private NullTypeSymbol _nullTypeSymbol;
     private UnitTypeSymbol? _unitTypeSymbol;
@@ -51,8 +49,6 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     private DeclarationTable? _declarationTable;
     private DeclarationTable? _previousDeclarationTableForReuse;
     private ErrorSymbolImplementation _errorSymbol;
-    private bool isSettingUp;
-    private int _setupThreadId;
     private MacroRegistry? _macroRegistry;
     private ImmutableArray<MacroReference> _activeMacroReferences;
     private ImmutableArray<Diagnostic> _macroPartitionDiagnostics = ImmutableArray<Diagnostic>.Empty;
@@ -212,24 +208,7 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
 
     public ImmutableArray<Diagnostic> GeneratorDiagnostics => _generatorDiagnostics;
 
-    public NamespaceSymbol GlobalNamespace
-    {
-        get
-        {
-            if (!isSettingUp)
-            {
-                EnsureSetup();
-            }
-
-            return _globalNamespace ??=
-                new MergedNamespaceSymbol(
-                    new NamespaceSymbol?[] { SourceGlobalNamespace }
-                        .Concat(_metadataReferenceSymbols.Select(x => x.Value.GlobalNamespace))
-                        .Where(static ns => ns is not null)
-                        .Cast<NamespaceSymbol>(),
-                    null);
-        }
-    }
+    public NamespaceSymbol GlobalNamespace => GetGlobalNamespace(BootstrapCompilationServices.Instance);
 
     internal SourceNamespaceSymbol SourceGlobalNamespace { get; private set; }
 
@@ -522,76 +501,13 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
 
     private void AdoptMetadataReuseFrom(Compilation previousCompilation)
     {
-        if (previousCompilation.setup)
+        if (previousCompilation.IsSetupComplete)
         {
             _target.AdoptMetadataReuseFrom(previousCompilation._target);
         }
     }
 
-    internal void EnsureSetup()
-    {
-        if (setup)
-            return;
-
-        var currentThreadId = Environment.CurrentManagedThreadId;
-        if (isSettingUp && _setupThreadId == currentThreadId)
-            return;
-
-        lock (_setupLock)
-        {
-            while (isSettingUp && _setupThreadId != currentThreadId)
-                Monitor.Wait(_setupLock);
-
-            if (setup || isSettingUp)
-                return;
-
-            isSettingUp = true;
-            _setupThreadId = currentThreadId;
-
-            try
-            {
-                Setup();
-                setup = true;
-            }
-            finally
-            {
-                _setupThreadId = 0;
-                isSettingUp = false;
-                Monitor.PulseAll(_setupLock);
-            }
-        }
-    }
-
-    private void Setup()
-    {
-        _target.BeginSetup();
-        _semanticDataLoader = _target.InitializeSemanticData();
-
-        foreach (var metadataReference in References)
-        {
-            GetAssemblyOrModuleSymbol(metadataReference);
-        }
-
-        BinderFactory = new BinderFactory(this);
-
-        var assemblyDeclaringSyntaxReferences = SyntaxTrees
-            .Select(static tree => tree.GetRoot().GetReference())
-            .ToArray();
-
-        Assembly = new SourceAssemblySymbol(this, AssemblyName, assemblyDeclaringSyntaxReferences);
-
-        Module = new SourceModuleSymbol(AssemblyName, (SourceAssemblySymbol)Assembly, _metadataReferenceSymbols.Values, [], assemblyDeclaringSyntaxReferences);
-
-        SourceGlobalNamespace = (SourceNamespaceSymbol)Module.GlobalNamespace;
-        var localMacroReference = InitializeLocalMacros(BootstrapCompilationServices.Instance);
-        _activeMacroReferences = GetActiveMacroReferences(localMacroReference);
-        _macroRegistry = MacroRegistry.Create(_activeMacroReferences);
-        foreach (var macroNamespace in _macroRegistry.Namespaces)
-            GetOrCreateNamespaceSymbol(macroNamespace);
-
-        InitializeTopLevelPrograms(this, _macroRegistry, SourceGlobalNamespace,
-            GetOrCreateNamespaceSymbol);
-    }
+    internal void EnsureSetup() => EnsureSetup(BootstrapCompilationServices.Instance);
 
     internal ImmutableArray<MacroReference> GetActiveMacroReferences(MacroReference? localMacroReference)
     {
@@ -1306,27 +1222,7 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     }
 
     public Symbol? GetAssemblyOrModuleSymbol(MetadataReference metadataReference)
-    {
-        if (!_metadataReferenceSymbols.TryGetValue(metadataReference, out var symbol))
-        {
-            if (metadataReference is CompilationReference compilationReference)
-            {
-                var compilation = compilationReference.Compilation;
-                compilation.EnsureSetup();
-                compilation.EnsureSourceTypesInitialized();
-                symbol = compilation.Assembly;
-            }
-            else
-            {
-                symbol = _semanticDataLoader.LoadReference(metadataReference);
-                if (symbol is null)
-                    return null;
-            }
-
-            _metadataReferenceSymbols[metadataReference] = (AssemblySymbol)symbol!;
-        }
-        return symbol;
-    }
+        => GetAssemblyOrModuleSymbol(BootstrapCompilationServices.Instance, metadataReference);
 
     // Transitional access for .NET implementation code. Keep setup ordering here;
     // host reflection lookup is not part of the shared semantic service contract.
@@ -1539,14 +1435,14 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
             specialType != SpecialType.System_Unit)
         {
             EnsureSetup();
-            if (setup) EnsureSourceTypeDeclarationsDeclared();
+            if (IsSetupComplete) EnsureSourceTypeDeclarationsDeclared();
             return Assembly.GetTypeByMetadataName(_target.RuntimeContract.GetSpecialTypeMetadataName(specialType))
                 ?? (NamedTypeSymbol)ErrorTypeSymbol;
         }
         if (specialType == SpecialType.System_Object && UsesSourceObjectRoot)
         {
             EnsureSetup();
-            if (setup)
+            if (IsSetupComplete)
                 EnsureSourceTypeDeclarationsDeclared();
             if (_sourceTypeDeclarationsDeclared)
                 return _sourceObjectRoot ?? (NamedTypeSymbol)ErrorTypeSymbol;
