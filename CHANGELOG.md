@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Fixed a .NET `MissingMethodException` when calling imported methods with nested generic parameter or return types containing primitive arguments.
+
 - 2026-12-15: Nested type and method binding now honors enclosing type parameters when imports or substitutions are supplied. Direct cases of generic sealed hierarchies no longer capture root parameters in method bodies.
 
 - 2026-12-15: Predefined type queries now return the compilation error symbol for invalid keyword tokens. Overload resolution recognizes `()` and ignores trivia inside qualified names when recovering explicit type arguments.

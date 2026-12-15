@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Nested imported signature normalization (2026-12-15)
+
+Resolved the runtime failure discovered during the type-parameter scope
+slice. Both CLI normalizers now include enclosing arguments when matching
+the imported signature. The shared regression failed against the earlier
+Raven implementation and passed against the corrected one.
+
+On .NET 11, 5,683 C# parity cases and 118 adjacent tests passed, including
+the four runtime cases in `NestedMetadataTests`. The isolated Raven
+normalizer passed IL verification and all ten shared metadata tests.
+These tests do not establish native neoCLR execution.
+
 ## Type-parameter scope (2026-12-15)
 
 Ported scope collection, substitution precedence and direct-case detection.

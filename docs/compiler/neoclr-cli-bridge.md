@@ -19501,6 +19501,15 @@ Retargeted nested tuple field references and modern .NET execution exercise
 these encodings. Native code generation will use resolved native type and member
 identities directly.
 
+A nested generic parameter or return type uses the complete CLI argument list
+in outermost-to-innermost order. The normalizer matches this list against the
+constructed symbol before rewriting primitive elements. A count mismatch
+leaves the imported signature intact. This is a CLI representation detail.
+Shared normalizer tests exercise the encoded metadata, and the .NET runtime
+fixture calls a method returning a type with three generic owners. Native
+neoCLR metadata retains ownership through native type references and does
+not require Cecil. Native execution remains unverified.
+
 ## Overload selection for unit callbacks in CLI metadata
 
 A neoCLR callback returning unit produces a value. When imported CLI overloads

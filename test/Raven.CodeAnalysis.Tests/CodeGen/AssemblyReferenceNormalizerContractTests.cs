@@ -182,6 +182,37 @@ public sealed class AssemblyReferenceNormalizerContractTests
     }
 
     [Fact]
+    public void NestedGenericSignatureNormalizesEnclosingAndLocalPrimitiveArguments()
+    {
+        using var fixture = Create(false, out var module, out _);
+        var outer = Construct("Outer", null, SpecialType.System_Int32);
+        var nested = Construct("Nested", outer, SpecialType.System_Byte);
+        var definition = new TypeReference("", "Nested`1", module, module)
+        {
+            DeclaringType = new TypeReference("Example", "Outer`1", module, module)
+        };
+        var signature = new GenericInstanceType(definition);
+        // Reflection can import a primitive as a named value type instead of its CLI element.
+        signature.GenericArguments.Add(new TypeReference("System", "Int32", module, module.TypeSystem.CoreLibrary, true));
+        signature.GenericArguments.Add(new TypeReference("System", "Byte", module, module.TypeSystem.CoreLibrary, true));
+
+        Assert.All(signature.GenericArguments, argument => Assert.Equal(MetadataType.ValueType, argument.MetadataType));
+        var normalized = Assert.IsType<GenericInstanceType>(
+            AssemblyReferenceNormalizer.NormalizeImportedSignature(module, signature, nested));
+        Assert.Equal([MetadataType.Int32, MetadataType.Byte], normalized.GenericArguments.Select(argument => argument.MetadataType));
+
+        static NamedTypeSymbol Construct(string name, NamedTypeSymbol? parent, SpecialType kind)
+        {
+            var definition = MetadataSymbolFixture.Named("Types", name);
+            MetadataSymbolFixture.Set(definition, "get_TypeParameters", ImmutableArray.Create(MetadataSymbolFixture.Parameter("T", 0)));
+            MetadataSymbolFixture.Set(definition, "get_ContainingType", parent);
+            var argument = MetadataSymbolFixture.Named("System.Runtime", kind.ToString());
+            MetadataSymbolFixture.Set(argument, "get_SpecialType", kind);
+            return new Raven.CodeAnalysis.Symbols.ConstructedNamedTypeSymbol(definition, [argument]);
+        }
+    }
+
+    [Fact]
     public void ImportedInitSetterPreservesRequiredReturnModifier()
     {
         var owner = MetadataSymbolFixture.Named(typeof(InitSetterFixture).Assembly.GetName().Name!, "InitSetterFixture");

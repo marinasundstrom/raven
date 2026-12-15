@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Nested generic method signatures (2026-12-15)
+
+A .NET runtime test for a return type nested through three generic owners
+failed with `MissingMethodException` both before and after the binder scope
+port. The CLI normalizer had compared the number of signature arguments to
+the innermost type's local arity. It consequently skipped primitive element
+normalization for the whole argument list.
+
+Use the constructed symbol's full CLI argument list in both implementations.
+The shared metadata regression reproduced the incorrect value-type encodings
+on the previous Raven code. The .NET runtime fixture now exercises both a
+return type and a parameter with the same nested construction.
+
 ## Nested type-parameter scope (2026-12-15)
 
 Before the fix, import overrides with binder precedence replaced an enclosing

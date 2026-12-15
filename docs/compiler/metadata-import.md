@@ -1670,6 +1670,11 @@ The .NET emitter selects the two-argument `System.Index` constructor from the co
 
 Imported member references on nested generic types carry the enclosing type arguments followed by the nested type’s own arguments. This applies to builders such as `ImmutableArray<T>.Builder` and to types nested through multiple generic owners.
 
+The same ordering applies when a nested type appears as a parameter or return value. For example,
+`Outer<int>.Middle<string>.Inner<byte>` has three CLI arguments. Reflection can supply a primitive
+as a named type. The normalizer restores the primitive element at each position so the runtime
+can resolve the imported method by its exact signature.
+
 ### Extension method attribute ownership
 
 For traditional CLI extension methods, `PEMethodSymbol.IsExtensionMethod` requires

@@ -329,7 +329,7 @@ internal static class AssemblyReferenceNormalizer
         return reference;
     }
 
-    private static TypeReference NormalizeImportedSignature(ModuleDefinition module, TypeReference signature, TypeSymbol type)
+    internal static TypeReference NormalizeImportedSignature(ModuleDefinition module, TypeReference signature, TypeSymbol type)
     {
         if (signature is GenericParameter)
             return signature;
@@ -365,11 +365,15 @@ internal static class AssemblyReferenceNormalizer
         {
             if (type is NullableTypeSymbol nullable && nullable.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType)
                 generic.GenericArguments[0] = NormalizeImportedSignature(module, generic.GenericArguments[0], nullable.UnderlyingType);
-            else
+            else if (type is NamedTypeSymbol named)
             {
-                if (type is NamedTypeSymbol named && named.TypeArguments.Length == generic.GenericArguments.Count)
-                    for (var i = 0; i < named.TypeArguments.Length; i++)
-                        generic.GenericArguments[i] = NormalizeImportedSignature(module, generic.GenericArguments[i], named.TypeArguments[i]);
+                // A nested CLI signature includes the enclosing arguments before the local ones.
+                var arguments = named is ConstructedNamedTypeSymbol constructed
+                    ? constructed.GetAllTypeArguments()
+                    : named.TypeArguments;
+                if (arguments.Length == generic.GenericArguments.Count)
+                    for (var i = 0; i < arguments.Length; i++)
+                        generic.GenericArguments[i] = NormalizeImportedSignature(module, generic.GenericArguments[i], arguments[i]);
             }
             return generic;
         }

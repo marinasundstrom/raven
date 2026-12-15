@@ -302,7 +302,7 @@ internal static class AssemblyReferenceNormalizer {
         return reference
     }
 
-    private static func NormalizeImportedSignature(
+    internal static func NormalizeImportedSignature(
         module: ModuleDefinition,
         signature: TypeReference,
         type: TypeSymbol
@@ -356,10 +356,16 @@ internal static class AssemblyReferenceNormalizer {
         if let generic: GenericInstanceType = signature {
             if currentType is NullableTypeSymbol nullable && nullable.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType {
                 generic.GenericArguments[0] = NormalizeImportedSignature(module, generic.GenericArguments[0], nullable.UnderlyingType)
-            } else {
-                if currentType is NamedTypeSymbol named && named.TypeArguments.Length == generic.GenericArguments.Count {
-                    for i in 0..named.TypeArguments.Length {
-                        generic.GenericArguments[i] = NormalizeImportedSignature(module, generic.GenericArguments[i], named.TypeArguments[i])
+            } else if let named: NamedTypeSymbol = currentType {
+                // A nested CLI signature includes the enclosing arguments before the local ones.
+                let arguments = if let constructed: ConstructedNamedTypeSymbol = named {
+                    constructed.GetAllTypeArguments()
+                } else {
+                    named.TypeArguments
+                }
+                if arguments.Length == generic.GenericArguments.Count {
+                    for i in 0..arguments.Length {
+                        generic.GenericArguments[i] = NormalizeImportedSignature(module, generic.GenericArguments[i], arguments[i])
                     }
                 }
             }
