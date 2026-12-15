@@ -1,0 +1,19 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel(compilation: Compilation, syntaxTree: SyntaxTree) {
+    var IsDebuggingEnabled: bool { get; set; } = true
+
+    val Compilation: Compilation { get; } = compilation
+
+    val SyntaxTree: SyntaxTree { get; } = syntaxTree
+
+    private func ValidateSyntaxNode(node: SyntaxNode, parameterName: string) {
+        ArgumentNullException.ThrowIfNull(node, parameterName)
+        if !object.ReferenceEquals(node.SyntaxTree, SyntaxTree) {
+            throw ArgumentException("Syntax node is not part of this semantic model's syntax tree.", parameterName)
+        }
+    }
+}

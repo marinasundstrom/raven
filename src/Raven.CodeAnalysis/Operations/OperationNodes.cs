@@ -482,7 +482,7 @@ internal sealed class LiteralOperationImplementation : OperationBase, LiteralOpe
         _bound = bound;
     }
 
-    public object Value => _bound.Value;
+    public object? Value => _bound.Value;
 
     protected override ImmutableArray<Operation> GetChildrenCore() => ImmutableArray<Operation>.Empty;
 }
@@ -2483,7 +2483,7 @@ internal sealed class ConstantPatternOperationImplementation : PatternOperationB
         _bound = bound;
     }
 
-    public object ConstantValue => _bound.ConstantValue;
+    public object? ConstantValue => _bound.ConstantValue;
 
     public Operation? Value
     {

@@ -96,7 +96,7 @@ public interface ThrowOperation : Operation
 
 public interface LiteralOperation : Operation
 {
-    object Value { get; }
+    object? Value { get; }
 }
 
 public interface InterpolatedStringOperation : Operation
@@ -521,7 +521,7 @@ public interface DeclarationPatternOperation : PatternOperation
 
 public interface ConstantPatternOperation : PatternOperation
 {
-    object ConstantValue { get; }
+    object? ConstantValue { get; }
 
     Operation? Value { get; }
 }

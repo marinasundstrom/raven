@@ -1,5 +1,9 @@
 # Runtime Contracts
 
+## Operation constant contracts (2026-12-15)
+
+LiteralOperation.Value and ConstantPatternOperation.ConstantValue allow null. This corrects the compiler library annotations without changing the CLR property types or the target program representation.
+
 ## Operation kinds and classification (2026-12-15)
 
 The factory handles grouping and transparent bound wrappers iteratively.

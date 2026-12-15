@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Operation contracts and traversal (2026-12-15)
+
+Ported 100 operation interfaces, the lazy operation base, both visitor
+bases, the identity rewriter, symbol reference base and 17 concrete nodes.
+The partial semantic model holds compilation and tree identity. Binding,
+declared-symbol lookup, operation construction and typed visitor generation
+remain separate work.
+
+On .NET 11, 5,489 C# parity tests and 243 focused tests passed. The isolated
+Raven assembly passed IL verification and all six shared contract cases.
+All 280 reflected CLR shape entries matched. Generic nullable metadata
+differed for Accept and Symbol, tracked in the stabilization notes. This
+probe does not exercise a complete Raven semantic model.
+
 ## Operation classification (2026-12-15)
 
 Ported `OperationKind`, the public `BinaryOperatorKind` and the shared

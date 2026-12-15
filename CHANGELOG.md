@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Annotated nullable literal and constant-pattern values in the operations API. Ported operation contracts, visitor bases and initial nodes to Raven.
+
 - 2026-12-15: Port operation kinds and binary operator classification to Raven. The C# operation factory now selects the operation and its kind in one pass.
 
 - 2026-12-15: Preserve property and event associations on generic backing fields. Assignments to private `val` and `var` properties through `self` now count toward constructor initialization, avoiding false RAV9006 warnings.

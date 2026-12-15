@@ -61,20 +61,14 @@ instead keep propagation inside the operand, as in `await (Foo()?)`.
 
 ### Walking and rewriting
 
-The `tools/OperationGenerator` utility emits strongly typed visitors for the
-operation tree:
+`OperationVisitor` and `OperationVisitor<TResult>` call `Accept` on each
+node. The base implementation calls `DefaultVisit`, which visits children
+in order. Override it and call the base method to continue traversal.
+The internal rewriter returns the original node after visiting its children.
+The optional visitor generator is separate from this default traversal.
 
-```bash
-(cd src/Raven.CodeAnalysis && dotnet run --project ../../tools/OperationGenerator)
-```
-
-- `OperationVisitor` / `OperationVisitor<TResult>` expose a `Visit{Kind}` method
-  for every operation kind so analyzers can override only the shapes they care
-  about.
-- `OperationWalker` dispatches to those methods while defaulting to walking
-  child operations.
-- `OperationRewriter` mirrors the walker but returns the visited operation so
-  transforms can be implemented incrementally.
+`LiteralOperation.Value` and `ConstantPatternOperation.ConstantValue` are
+nullable. A null payload can represent a null constant in a valid operation.
 
 ## Retrieving operations
 

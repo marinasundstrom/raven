@@ -1,0 +1,587 @@
+namespace Raven.CodeAnalysis.Operations
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Symbols.*
+
+public interface BlockOperation : Operation {
+    /// <summary>
+    /// Operations contained within the block.
+    /// </summary>
+    val Operations: ImmutableArray<Operation> { get; }
+
+    /// <summary>
+    /// Local declarations contained within the block.
+    /// </summary>
+    val Locals: ImmutableArray<LocalSymbol> { get; }
+}
+
+public interface ExpressionStatementOperation : Operation {
+    /// <summary>
+    /// The operation represented by the statement.
+    /// </summary>
+    val Operation: Operation? { get; }
+}
+
+public interface FunctionOperation : Operation { }
+
+public interface VariableDeclarationOperation : Operation {
+    /// <summary>
+    /// Variable declaration in the statement.
+    /// </summary>
+    /// <remarks>
+    /// In C#, this will always be a single declaration, with all variables in <see cref="VariableDeclarationOperation.Declarators" />.
+    /// </remarks>
+    val Declarators: ImmutableArray<VariableDeclaratorOperation> { get; }
+}
+
+public interface VariableDeclaratorOperation : Operation {
+    /// <summary>
+    /// Symbol declared by this variable declaration
+    /// </summary>
+    val Symbol: LocalSymbol { get; }
+
+    /// <summary>
+    /// Optional initializer of the variable.
+    /// </summary>
+    /// <remarks>
+    /// If this variable is in an <see cref="VariableDeclarationOperation" />, the initializer may be located
+    /// in the parent operation. Use the operation helpers to check all locations.
+    /// It is only possible to have initializers in both locations in VB invalid code scenarios.
+    /// </remarks>
+    val Initializer: VariableInitializerOperation? { get; }
+
+    /// <summary>
+    /// Additional arguments supplied to the declarator in error cases, ignored by the compiler. This only used for the C# case of
+    /// DeclaredArgumentSyntax nodes on a VariableDeclaratorSyntax.
+    /// </summary>
+    val IgnoredArguments: ImmutableArray<Operation> { get; }
+}
+
+public interface VariableInitializerOperation : Operation {
+    /// <summary>
+    /// Value assigned during initialization.
+    /// </summary>
+    val Value: Operation? { get; }
+}
+
+public interface ReturnOperation : Operation {
+    /// <summary>
+    /// Value to be returned.
+    /// </summary>
+    val ReturnedValue: Operation? { get; }
+}
+
+public interface YieldOperation : Operation {
+    /// <summary>Whether this yield delegates to a sequence.</summary>
+    val IsDelegating: bool { get; }
+
+    val ReturnedValue: Operation? { get; }
+
+    val ElementType: TypeSymbol { get; }
+}
+
+public interface ThrowOperation : Operation {
+    val Exception: Operation? { get; }
+}
+
+public interface LiteralOperation : Operation {
+    val Value: object? { get; }
+}
+
+public interface InterpolatedStringOperation : Operation {
+    val Contents: ImmutableArray<InterpolatedStringContentOperation> { get; }
+}
+
+public interface InterpolatedStringContentOperation : Operation { }
+
+public interface InterpolatedStringTextOperation : InterpolatedStringContentOperation {
+    val Text: string { get; }
+}
+
+public interface InterpolationOperation : InterpolatedStringContentOperation {
+    val Expression: Operation? { get; }
+}
+
+public interface DefaultValueOperation : Operation { }
+
+public interface BreakOperation : Operation {
+    val TargetLabel: LabelSymbol? { get; }
+}
+
+public interface ContinueOperation : Operation {
+    val TargetLabel: LabelSymbol? { get; }
+}
+
+public interface GotoOperation : Operation {
+    val Target: LabelSymbol { get; }
+}
+
+public interface ConditionalGotoOperation : Operation {
+    val Target: LabelSymbol { get; }
+
+    val JumpIfTrue: bool { get; }
+
+    val Condition: Operation? { get; }
+}
+
+public interface LabeledOperation : Operation {
+    val Label: LabelSymbol { get; }
+}
+
+public interface SymbolReferenceOperation<out TSymbol> : Operation where TSymbol: Symbol {
+    val Symbol: TSymbol { get; }
+}
+
+public interface LocalReferenceOperation : SymbolReferenceOperation<LocalSymbol> {
+    val Local: LocalSymbol { get; }
+}
+
+public interface VariableReferenceOperation : SymbolReferenceOperation<LocalSymbol> {
+    val Variable: LocalSymbol { get; }
+}
+
+public interface ParameterReferenceOperation : SymbolReferenceOperation<ParameterSymbol> {
+    val Parameter: ParameterSymbol { get; }
+}
+
+public interface FieldReferenceOperation : SymbolReferenceOperation<FieldSymbol> {
+    val Field: FieldSymbol { get; }
+}
+
+public interface PropertyReferenceOperation : SymbolReferenceOperation<PropertySymbol> {
+    val Property: PropertySymbol { get; }
+}
+
+public interface MethodReferenceOperation : SymbolReferenceOperation<MethodSymbol> {
+    val Method: MethodSymbol { get; }
+}
+
+public interface MemberReferenceOperation : SymbolReferenceOperation<Symbol> {
+    /// <summary>The receiver of an instance member, or null for a static member.</summary>
+    val Instance: Operation? => null
+}
+
+public interface UnaryOperation : Operation {
+    val Operand: Operation? { get; }
+
+    /// <summary>Gets whether the built-in unary operator checks integer overflow.</summary>
+    val IsChecked: bool => false
+}
+
+public interface BinaryOperation : Operation {
+    /// <summary>Gets the bound operator, not an interpretation of its syntax token.</summary>
+    val OperatorKind: BinaryOperatorKind { get; }
+
+    /// <summary>Gets whether the bound operator is lifted over nullable values.</summary>
+    val IsLifted: bool { get; }
+
+    /// <summary>Gets whether the bound operator carries checked arithmetic semantics.</summary>
+    val IsChecked: bool { get; }
+
+    /// <summary>Gets the selected operator method, or null for an intrinsic operation.</summary>
+    val OperatorMethod: MethodSymbol? { get; }
+
+    val Left: Operation? { get; }
+
+    val Right: Operation? { get; }
+}
+
+public interface CoalesceOperation : BinaryOperation { }
+
+public interface NameOfOperation : Operation {
+    val Name: string { get; }
+
+    val Operand: Operation? { get; }
+}
+
+public interface ParenthesizedOperation : Operation {
+    val Operand: Operation? { get; }
+}
+
+public interface ConversionOperation : Operation {
+    val Conversion: Conversion { get; }
+
+    val IsChecked: bool { get; }
+
+    val Operand: Operation? { get; }
+}
+
+public interface PropagationOperation : UnaryOperation {
+    val OkType: TypeSymbol { get; }
+
+    val ErrorType: TypeSymbol? { get; }
+
+    val EnclosingResultType: NamedTypeSymbol { get; }
+
+    val EnclosingErrorConstructor: MethodSymbol { get; }
+}
+
+public interface DereferenceOperation : UnaryOperation { }
+
+public interface ConditionalOperation : Operation {
+    val Condition: Operation? { get; }
+
+    val WhenTrue: Operation? { get; }
+
+    val WhenFalse: Operation? { get; }
+}
+
+public interface ConditionalAccessOperation : Operation {
+    val Receiver: Operation? { get; }
+
+    val WhenNotNull: Operation? { get; }
+}
+
+/// <summary>The non-null receiver supplied by an enclosing conditional access.</summary>
+public interface ConditionalAccessInstanceOperation : Operation { }
+
+public interface AwaitOperation : Operation {
+    val Operation: Operation? { get; }
+
+    val GetAwaiterMethod: MethodSymbol { get; }
+
+    val GetResultMethod: MethodSymbol { get; }
+
+    val IsCompletedProperty: PropertySymbol { get; }
+}
+
+public interface InvocationOperation : Operation {
+    val TargetMethod: MethodSymbol { get; }
+
+    val Instance: Operation? { get; }
+
+    val Arguments: ImmutableArray<Operation> { get; }
+}
+
+public interface ArgumentOperation : Operation {
+    val Value: Operation? { get; }
+
+    val Name: string? { get; }
+
+    val IsNamed: bool { get; }
+}
+
+public interface DelegateCreationOperation : Operation { }
+
+public interface WithOperation : Operation {
+    val Receiver: Operation? { get; }
+
+    val Members: ImmutableArray<Symbol> { get; }
+
+    val Values: ImmutableArray<Operation> { get; }
+}
+
+public interface AddressOfOperation : Operation { }
+
+public interface StackAllocOperation : Operation {
+    val ElementType: TypeSymbol { get; }
+
+    val Count: Operation { get; }
+}
+
+public interface ElementAccessOperation : Operation {
+    val Instance: Operation? { get; }
+
+    val Arguments: ImmutableArray<Operation> { get; }
+
+    val Indexer: PropertySymbol? { get; }
+}
+
+public interface IndexOperation : Operation {
+    val IsFromEnd: bool { get; }
+
+    val Value: Operation? { get; }
+}
+
+public interface RangeOperation : Operation {
+    val Left: Operation? { get; }
+
+    val Right: Operation? { get; }
+}
+
+public interface TypeOfOperation : Operation { }
+
+public interface ObjectCreationOperation : Operation {
+    val Constructor: MethodSymbol? { get; }
+
+    val Arguments: ImmutableArray<Operation> { get; }
+
+    val Initializer: Operation? { get; }
+}
+
+public interface ObjectInitializerOperation : Operation {
+    val Entries: ImmutableArray<Operation> { get; }
+}
+
+public interface ObjectInitializerAssignmentOperation : Operation {
+    val Member: Symbol { get; }
+
+    val OperatorTokenKind: SyntaxKind { get; }
+
+    val Value: Operation? { get; }
+}
+
+public interface ObjectInitializerExpressionEntryOperation : Operation {
+    val Expression: Operation? { get; }
+}
+
+public interface AssignmentOperation : Operation {
+    val Target: Operation? { get; }
+
+    val Value: Operation? { get; }
+}
+
+public interface LoopOperation : Operation {
+    val Body: Operation? { get; }
+}
+
+public interface WhileLoopOperation : LoopOperation {
+    val Condition: Operation? { get; }
+}
+
+public interface ForLoopOperation : LoopOperation {
+    val Collection: Operation? { get; }
+
+    val Pattern: Operation? { get; }
+
+    val Local: LocalSymbol? { get; }
+
+    val ElementType: TypeSymbol { get; }
+}
+
+public interface TupleOperation : Operation {
+    val Elements: ImmutableArray<Operation> { get; }
+}
+
+public interface TryOperation : Operation {
+    val Body: Operation? { get; }
+
+    val Catches: ImmutableArray<CatchClauseOperation> { get; }
+
+    val Finally: Operation? { get; }
+}
+
+public interface LockOperation : Operation {
+    val LockedValue: Operation? { get; }
+
+    val Body: Operation? { get; }
+}
+
+public interface CatchClauseOperation : Operation {
+    val ExceptionType: TypeSymbol { get; }
+
+    val Local: LocalSymbol? { get; }
+
+    val Body: Operation? { get; }
+}
+
+public interface TryExpressionOperation : Operation {
+    val Operation: Operation? { get; }
+
+    val ExceptionType: TypeSymbol { get; }
+
+    val OkConstructor: MethodSymbol { get; }
+
+    val ErrorConstructor: MethodSymbol { get; }
+}
+
+public interface LambdaOperation : Operation {
+    val Parameters: ImmutableArray<ParameterSymbol> { get; }
+
+    val ReturnType: TypeSymbol { get; }
+
+    val Body: Operation? { get; }
+
+    val CandidateDelegates: ImmutableArray<NamedTypeSymbol> { get; }
+
+    val CapturedVariables: ImmutableArray<Symbol> { get; }
+}
+
+public interface UnionCaseOperation : Operation {
+    val UnionType: NamedTypeSymbol { get; }
+
+    val CaseType: NamedTypeSymbol { get; }
+
+    val Constructor: MethodSymbol? { get; }
+
+    val Arguments: ImmutableArray<Operation> { get; }
+}
+
+public interface SwitchOperation : Operation {
+    val Value: Operation? { get; }
+
+    val Patterns: ImmutableArray<Operation> { get; }
+
+    val Guards: ImmutableArray<Operation> { get; }
+
+    val ArmValues: ImmutableArray<Operation> { get; }
+}
+
+public interface IsPatternOperation : Operation {
+    val Value: Operation? { get; }
+
+    val Pattern: Operation? { get; }
+}
+
+public interface PatternOperation : Operation { }
+
+public interface CasePatternOperation : PatternOperation {
+    val CaseSymbol: UnionCaseTypeSymbol { get; }
+
+    val TryGetMethod: MethodSymbol { get; }
+
+    val Arguments: ImmutableArray<Operation> { get; }
+}
+
+public interface DeclarationPatternOperation : PatternOperation {
+    val DeclaredType: TypeSymbol { get; }
+
+    val Designator: Operation? { get; }
+}
+
+public interface ConstantPatternOperation : PatternOperation {
+    val ConstantValue: object? { get; }
+
+    val Value: Operation? { get; }
+}
+
+public interface ComparisonPatternOperation : PatternOperation {
+    val OperatorKind: SyntaxKind { get; }
+
+    val Value: Operation? { get; }
+}
+
+public interface PositionalPatternOperation : PatternOperation {
+    val Subpatterns: ImmutableArray<Operation> { get; }
+}
+
+public interface ReceiverPatternOperation : PatternOperation {
+    val ReceiverType: TypeSymbol { get; }
+
+    val NarrowedType: TypeSymbol? { get; }
+}
+
+public interface RecursivePatternOperation : ReceiverPatternOperation {
+    val DeconstructMethod: MethodSymbol { get; }
+
+    val Arguments: ImmutableArray<Operation> { get; }
+}
+
+public interface RangePatternOperation : PatternOperation {
+    val LowerBound: Operation? { get; }
+
+    val UpperBound: Operation? { get; }
+
+    val IsUpperExclusive: bool { get; }
+}
+
+public interface PropertyPatternOperation : ReceiverPatternOperation {
+    val Designator: Operation? { get; }
+
+    val Members: ImmutableArray<Symbol> { get; }
+
+    val Subpatterns: ImmutableArray<Operation> { get; }
+}
+
+public interface DictionaryPatternOperation : ReceiverPatternOperation {
+    val KeyType: TypeSymbol { get; }
+
+    val ValueType: TypeSymbol { get; }
+
+    val Designator: Operation? { get; }
+
+    val Keys: ImmutableArray<Operation> { get; }
+
+    val Subpatterns: ImmutableArray<Operation> { get; }
+}
+
+public interface DiscardPatternOperation : PatternOperation { }
+
+public interface NotPatternOperation : PatternOperation {
+    val Pattern: Operation? { get; }
+}
+
+public interface AndPatternOperation : PatternOperation {
+    val Left: Operation? { get; }
+
+    val Right: Operation? { get; }
+}
+
+public interface OrPatternOperation : PatternOperation {
+    val Left: Operation? { get; }
+
+    val Right: Operation? { get; }
+}
+
+public interface DesignatorOperation : Operation { }
+
+public interface SingleVariableDesignatorOperation : DesignatorOperation {
+    val Local: LocalSymbol { get; }
+}
+
+public interface DiscardDesignatorOperation : DesignatorOperation { }
+
+public interface CollectionOperation : Operation { }
+
+public interface DictionaryOperation : Operation {
+    val Elements: ImmutableArray<Operation> { get; }
+}
+
+public interface CollectionComprehensionOperation : Operation {
+    val Source: Operation? { get; }
+
+    val Condition: Operation? { get; }
+
+    val Selector: Operation? { get; }
+
+    val IterationLocal: LocalSymbol { get; }
+
+    val ElementType: TypeSymbol { get; }
+}
+
+public interface DictionaryElementOperation : Operation {
+    val Key: Operation? { get; }
+
+    val Value: Operation? { get; }
+}
+
+public interface DictionarySpreadElementOperation : Operation {
+    val Expression: Operation? { get; }
+}
+
+public interface DictionaryComprehensionOperation : Operation {
+    val Source: Operation? { get; }
+
+    val Condition: Operation? { get; }
+
+    val KeySelector: Operation? { get; }
+
+    val ValueSelector: Operation? { get; }
+
+    val IterationLocal: LocalSymbol { get; }
+
+    val KeyType: TypeSymbol { get; }
+
+    val ValueType: TypeSymbol { get; }
+}
+
+public interface EmptyCollectionOperation : Operation { }
+
+public interface SpreadElementOperation : Operation {
+    val Expression: Operation? { get; }
+}
+
+public interface TypeOperation : Operation { }
+
+public interface NamespaceOperation : Operation { }
+
+public interface SelfOperation : Operation { }
+
+public interface UnitOperation : Operation { }
+
+public interface InvalidOperation : Operation { }
+
+public interface ArrayCreationOperation : Operation {
+    val Length: Operation { get; }
+}

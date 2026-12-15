@@ -1,0 +1,57 @@
+namespace Raven.CodeAnalysis.Operations
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+public abstract class OperationBase : Operation {
+    private readonly field _lazyChildren: Lazy<ImmutableArray<Operation>>
+
+    private field _parent: OperationBase? = null
+
+    protected init(semanticModel: SemanticModel, kind: OperationKind, syntax: SyntaxNode, type: TypeSymbol?, isImplicit: bool) {
+        SemanticModel = semanticModel
+        Kind = kind
+        Syntax = syntax
+        Type = type
+        IsImplicit = isImplicit
+        _lazyChildren = Lazy<ImmutableArray<Operation>>(ComputeChildren)
+    }
+
+    val SemanticModel: SemanticModel { get; }
+
+    val Kind: OperationKind { get; }
+
+    val Syntax: SyntaxNode { get; }
+
+    val Type: TypeSymbol? { get; }
+
+    val IsImplicit: bool { get; }
+
+    val ChildOperations: ImmutableArray<Operation> => _lazyChildren.Value
+
+    val Parent: Operation? => _parent
+
+    virtual func Accept(visitor: OperationVisitor) {
+        visitor.DefaultVisit(self)
+    }
+
+    virtual func Accept<TResult>(visitor: OperationVisitor<TResult>) -> TResult => visitor.DefaultVisit(self)
+
+    protected abstract func GetChildrenCore() -> ImmutableArray<Operation>
+
+    private func ComputeChildren() -> ImmutableArray<Operation> {
+        let children = GetChildrenCore()
+        for child in children {
+            if let operation: OperationBase = child {
+                operation.SetParent(self)
+            }
+        }
+
+        return children
+    }
+
+    internal func SetParent(parent: OperationBase?) {
+        _parent = parent
+    }
+}

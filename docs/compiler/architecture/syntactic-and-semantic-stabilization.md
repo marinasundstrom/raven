@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Operation constant values and generic consumers (2026-12-15)
+
+Literal values and constant patterns can carry null. Both compiler APIs
+now annotate these payloads as nullable. The operation comparison also
+exposed a distinct emitter issue. A nullable-enabled C# caller passing
+OperationVisitor<string?> or forwarding an unconstrained T gets CS8714
+against Raven output only. Investigate generic parameter metadata without
+changing the source contract to TResult?. Reflection also reports NotNull
+instead of Unknown for the interface-constrained TSymbol getter.
+
 ## Operation factory dispatch (2026-12-15)
 
 The factory ran a 99-case kind switch before dispatching on the same

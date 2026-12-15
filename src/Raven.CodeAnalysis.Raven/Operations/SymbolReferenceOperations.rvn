@@ -1,0 +1,57 @@
+namespace Raven.CodeAnalysis.Operations
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+public abstract class SymbolReferenceOperationBase<TSymbol> : OperationBase, SymbolReferenceOperation<TSymbol> where TSymbol: Symbol {
+    internal init(semanticModel: SemanticModel, kind: OperationKind, syntax: SyntaxNode, symbol: TSymbol, type: TypeSymbol?, isImplicit: bool)
+        : base(semanticModel, kind, syntax, type, isImplicit) {
+        Symbol = symbol
+    }
+
+    val Symbol: TSymbol { get; }
+
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> => ImmutableArray<Operation>.Empty
+}
+
+internal class LocalReferenceOperationImplementation : SymbolReferenceOperationBase<LocalSymbol>, LocalReferenceOperation {
+    internal init(semanticModel: SemanticModel, bound: BoundLocalAccess, syntax: SyntaxNode, isImplicit: bool)
+        : base(semanticModel, OperationKind.LocalReference, syntax, bound.Local, bound.Type, isImplicit) { }
+
+    val Local: LocalSymbol => Symbol
+}
+
+internal class VariableReferenceOperationImplementation : SymbolReferenceOperationBase<LocalSymbol>, VariableReferenceOperation {
+    internal init(semanticModel: SemanticModel, bound: BoundVariableExpression, syntax: SyntaxNode, isImplicit: bool)
+        : base(semanticModel, OperationKind.VariableReference, syntax, bound.Variable, bound.Type, isImplicit) { }
+
+    val Variable: LocalSymbol => Symbol
+}
+
+internal class ParameterReferenceOperationImplementation : SymbolReferenceOperationBase<ParameterSymbol>, ParameterReferenceOperation {
+    internal init(semanticModel: SemanticModel, bound: BoundParameterAccess, syntax: SyntaxNode, isImplicit: bool)
+        : base(semanticModel, OperationKind.ParameterReference, syntax, bound.Parameter, bound.Type, isImplicit) { }
+
+    val Parameter: ParameterSymbol => Symbol
+}
+
+internal class FieldReferenceOperationImplementation : SymbolReferenceOperationBase<FieldSymbol>, FieldReferenceOperation {
+    internal init(semanticModel: SemanticModel, bound: BoundFieldAccess, syntax: SyntaxNode, isImplicit: bool)
+        : base(semanticModel, OperationKind.FieldReference, syntax, bound.Field, bound.Type, isImplicit) { }
+
+    val Field: FieldSymbol => Symbol
+}
+
+internal class PropertyReferenceOperationImplementation : SymbolReferenceOperationBase<PropertySymbol>, PropertyReferenceOperation {
+    internal init(semanticModel: SemanticModel, bound: BoundPropertyAccess, syntax: SyntaxNode, isImplicit: bool)
+        : base(semanticModel, OperationKind.PropertyReference, syntax, bound.Property, bound.Type, isImplicit) { }
+
+    val Property: PropertySymbol => Symbol
+}
+
+internal class MethodReferenceOperationImplementation : SymbolReferenceOperationBase<MethodSymbol>, MethodReferenceOperation {
+    internal init(semanticModel: SemanticModel, bound: BoundMethodGroupExpression, syntax: SyntaxNode, isImplicit: bool)
+        : base(semanticModel, OperationKind.MethodReference, syntax, bound.SelectedMethod ?? bound.Methods[0], bound.Type, isImplicit) { }
+
+    val Method: MethodSymbol => Symbol
+}

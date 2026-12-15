@@ -1,0 +1,35 @@
+namespace Raven.CodeAnalysis.Operations
+
+public abstract partial class OperationVisitor {
+    virtual func Visit(operation: Operation) {
+        operation.Accept(self)
+    }
+
+    virtual func DefaultVisit(operation: Operation) {
+        for child in operation.ChildOperations {
+            Visit(child)
+        }
+    }
+}
+
+public abstract partial class OperationVisitor<TResult> {
+    virtual func Visit(operation: Operation) -> TResult => operation.Accept<TResult>(self)
+
+    virtual func DefaultVisit(operation: Operation) -> TResult {
+        for child in operation.ChildOperations {
+            Visit(child)
+        }
+
+        return default!
+    }
+}
+
+internal open partial class OperationRewriter : OperationVisitor<Operation?> {
+    override func DefaultVisit(operation: Operation) -> Operation? {
+        for child in operation.ChildOperations {
+            Visit(child)
+        }
+
+        return operation
+    }
+}
