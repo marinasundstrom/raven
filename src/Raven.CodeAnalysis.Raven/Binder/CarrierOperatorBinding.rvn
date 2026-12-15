@@ -1,0 +1,157 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface CarrierOperatorServices {
+    val ErrorType: TypeSymbol { get; }
+
+    val UnitType: TypeSymbol { get; }
+
+    val EnclosingCarrier: NamedTypeSymbol? { get; }
+
+    func Resolve(carrier: NamedTypeSymbol) -> PropagationInfo?
+
+    func Classify(source: TypeSymbol, target: TypeSymbol) -> Conversion
+
+    func Temp(name: string, type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol
+
+    func UnwrapFailure() -> BoundExpression
+}
+
+internal static class CarrierOperatorBinding {
+    internal static func Propagate(services: CarrierOperatorServices, diagnostics: DiagnosticBag,
+        operand: BoundExpression, token: SyntaxToken, known: PropagationInfo? = null) -> BoundExpression {
+        if operand is BoundErrorExpression {
+            return operand
+        }
+
+        var type = operand.Type ?? services.ErrorType
+        while type.IsAlias {
+            let alias: TypeSymbol = type.UnderlyingSymbol else {
+                break
+            }
+            type = alias
+        }
+        if type.TypeKind == TypeKind.Error {
+            return BoundErrorExpression(services.ErrorType, null, BoundExpressionReason.TypeMismatch)
+        }
+
+        let resolved = known ?? (if let named: NamedTypeSymbol = type then services.Resolve(named) else null)
+        let source: PropagationInfo = resolved else {
+            DiagnosticBagExtensions.ReportOperatorCannotBeAppliedToOperandOfType(diagnostics, "?", Display(type), token.GetLocation())
+            return BoundErrorExpression(services.ErrorType, null, BoundExpressionReason.TypeMismatch)
+        }
+
+        let enclosing = services.EnclosingCarrier
+        let destination: PropagationInfo? = if ReferenceEquals(enclosing, source.UnionType) {
+            source
+        } else if let carrier: NamedTypeSymbol = enclosing {
+            services.Resolve(carrier)
+        } else {
+            null
+        }
+        if destination is not PropagationInfo target || !PropagationBinding.Compatible(source, target) {
+            DiagnosticBagExtensions.ReportOperatorCannotBeAppliedToOperandOfType(diagnostics, "?", Display(type), token.GetLocation())
+            if let expected: NamedTypeSymbol = enclosing {
+                DiagnosticBagExtensions.ReportCannotConvertFromTypeToType(diagnostics,
+                    Display(source.UnionType), Display(expected), token.GetLocation())
+            }
+            return BoundErrorExpression(services.ErrorType, null, BoundExpressionReason.UnsupportedOperation)
+        }
+
+        let factory: MethodSymbol = ResidualFactory(target) else {
+            return BoundErrorExpression(services.ErrorType, null, BoundExpressionReason.UnsupportedOperation)
+        }
+
+        let conversion = if source.ErrorPayloadType is TypeSymbol input && target.ErrorPayloadType is TypeSymbol output {
+            ResidualConversion(services, diagnostics, input, output, token)
+        } else {
+            default(Conversion)
+        }
+        return BoundPropagateExpression(operand, source.OkPayloadType, source.ErrorPayloadType, target.UnionType,
+            factory, source.OkCaseName, source.ErrorCaseName, source.ErrorCaseHasPayload, source.OkCaseType,
+            source.ErrorCase, ValueProperty(source), null, conversion,
+            tryGetOutputMethod: source.TryGetOutputMethod, tryGetResidualMethod: source.TryGetResidualMethod)
+    }
+
+    private static func ResidualFactory(target: PropagationInfo) -> MethodSymbol? {
+        if let factory: MethodSymbol = target.ResidualFactoryMethod {
+            return factory
+        }
+        let failure: UnionCaseTypeSymbol = target.ErrorCase else {
+            return null
+        }
+        let arity = failure.ConstructorParameters.Length
+        for constructor in failure.Constructors {
+            if constructor.Parameters.Length == arity {
+                return constructor
+            }
+        }
+        return null
+    }
+
+    private static func ValueProperty(source: PropagationInfo) -> PropertySymbol? {
+        if let variant: NamedTypeSymbol = source.OkCaseType {
+            for member in variant.GetMembers("Value") {
+                if let property: PropertySymbol = member {
+                    return property
+                }
+            }
+        }
+        return null
+    }
+
+    private static func Display(type: TypeSymbol) -> string =>
+        type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+
+    internal static func ResidualConversion(services: CarrierOperatorServices, diagnostics: DiagnosticBag,
+        source: TypeSymbol, target: TypeSymbol, token: SyntaxToken) -> Conversion {
+        let conversion = services.Classify(source, target)
+        if !conversion.Exists || !conversion.IsImplicit {
+            DiagnosticBagExtensions.ReportCannotConvertFromTypeToType(diagnostics, Display(source), Display(target), token.GetLocation())
+            return default(Conversion)
+        }
+        if !conversion.IsIdentity && conversion.IsUserDefined && conversion.MethodSymbol is MethodSymbol method {
+            DiagnosticBagExtensions.ReportResultPropagationImplicitErrorConversion(diagnostics, Display(source), Display(target),
+                method.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), token.GetLocation())
+        }
+        return conversion
+    }
+
+    internal static func Unwrap(services: CarrierOperatorServices, diagnostics: DiagnosticBag,
+        syntax: PostfixOperatorExpressionSyntax, operand: BoundExpression, source: PropagationInfo) -> BoundExpression {
+        let extractedType = source.OkCaseType ?? source.OkPayloadType
+        let type = operand.Type ?? source.UnionType
+        let extraction: MethodSymbol = source.TryGetOutputMethod ??
+            PropagationBinding.Extraction(source.UnionType, "TryGetValue", extractedType, false) else {
+            DiagnosticBagExtensions.ReportOperatorCannotBeAppliedToOperandOfType(diagnostics, "!",
+                type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.OperatorToken.GetLocation())
+            return BoundErrorExpression(services.ErrorType, null, BoundExpressionReason.UnsupportedOperation)
+        }
+
+        // Capture the receiver once, including mutable value-type carriers.
+        let receiver = services.Temp("unwrapOperand", type, syntax)
+        let output = services.Temp("unwrapOutput", extractedType, syntax)
+        let access = BoundLocalAccess(output)
+        let condition = BoundInvocationExpression(extraction, [BoundAddressOfExpression(access)],
+            BoundLocalAccess(receiver), requiresReceiverAddress: type.IsValueType)
+        var value: BoundExpression = access
+        if source.OkCaseType is NamedTypeSymbol {
+            let property: PropertySymbol = ValueProperty(source) else {
+                return BoundErrorExpression(services.ErrorType, null, BoundExpressionReason.UnsupportedOperation)
+            }
+            value = BoundMemberAccessExpression(access, property)
+        }
+
+        let failure = BoundThrowStatement(services.UnwrapFailure(), compilerFailure: "Carrier unwrap failed")
+        return BoundBlockExpression([
+            BoundLocalDeclarationStatement([BoundVariableDeclarator(receiver, operand)]),
+            BoundLocalDeclarationStatement([BoundVariableDeclarator(output, null)]),
+            BoundIfStatement(condition, BoundBlockStatement([]), BoundBlockStatement([failure])),
+            BoundExpressionStatement(value)
+        ], services.UnitType)
+    }
+}

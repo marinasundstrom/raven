@@ -99,7 +99,7 @@ internal static class PropagationBinding {
     private static func Visible(method: MethodSymbol, strict: bool) -> bool =>
         !strict || (method.DeclaredAccessibility == Accessibility.Public && !method.IsGenericMethod)
 
-    private static func Extraction(owner: NamedTypeSymbol, name: string, payload: TypeSymbol, strict: bool, unique: bool = false) -> MethodSymbol? {
+    internal static func Extraction(owner: NamedTypeSymbol, name: string, payload: TypeSymbol, strict: bool, unique: bool = false) -> MethodSymbol? {
         var found: MethodSymbol? = null
         for member in owner.GetMembers(name) {
             let method: MethodSymbol = member else {

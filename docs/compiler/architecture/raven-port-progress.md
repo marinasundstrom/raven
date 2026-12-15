@@ -16,6 +16,28 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Postfix carrier operators (2026-12-15)
+
+C# and Raven bind carrier propagation and forced unwrap in
+`CarrierOperatorBinding`. Custom conditional access passes the receiver's
+known protocol through to propagation. The same source and destination
+symbol reuses one lookup. Forced unwrap captures the operand once and
+shares output method selection with protocol discovery. The enclosing
+async return lookup, temporary creation and failure object construction
+remain binder services.
+
+The old binder accepted a narrowing `long` to `int` residual conversion.
+Both implementations require implicit conversion and diagnose the failure
+at the operator. Direct-return Result conditional access shares the check.
+The current mapping semantics remain unchanged. No multiline conditional
+access or automatic flattening from proposal #1290 was introduced.
+
+On .NET 11 the 456-test baseline grew to 463 passing focused cases including
+the earlier resolver tests. All 6,534 C# parity cases passed. The isolated
+Raven component passed ILVerify and 359 tests, including six shared operator
+cases, with the carrier discovery reference adjustments. This did not
+exercise native neoCLR or rebuild the full Raven library.
+
 ## Guarded initializer continuation (2026-12-15)
 
 A multiline `??` in the carrier operator port caused typed declaration

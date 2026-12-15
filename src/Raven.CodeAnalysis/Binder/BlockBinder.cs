@@ -14,7 +14,7 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
+partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, CarrierOperatorServices
 {
     private static readonly DiagnosticDescriptor s_macroUsedLikeAType = DiagnosticDescriptor.Create(
         "RAVM015",
@@ -1474,7 +1474,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             UnwrapAlias(operand.Type) is NamedTypeSymbol carrier &&
             TryGetPropagationInfo(carrier, out var propagation))
         {
-            return BindCarrierUnwrap(postfixUnary, operand, propagation);
+            return CarrierOperatorBinding.Unwrap(this, _diagnostics, postfixUnary, operand, propagation);
         }
 
         if (!operand.Type.IsNullable)
@@ -3039,122 +3039,32 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         // Bind the operand in a "pure" expression context: explicit `return` is not allowed here.
         var operand = BindExpression(propagateExpression.Expression, allowReturn: false);
 
-        return BindPropagateExpressionCore(operand, propagateExpression.QuestionToken, propagateExpression);
+        return CarrierOperatorBinding.Propagate(this, _diagnostics, operand, propagateExpression.QuestionToken);
     }
 
-    private BoundExpression BindPropagateExpressionCore(
-        BoundExpression operand,
-        SyntaxToken questionToken,
-        SyntaxNode callSyntax)
+    TypeSymbol CarrierOperatorServices.ErrorType => Compilation.ErrorTypeSymbol;
+
+    TypeSymbol CarrierOperatorServices.UnitType => Compilation.UnitTypeSymbol;
+
+    NamedTypeSymbol? CarrierOperatorServices.EnclosingCarrier =>
+        TryGetEnclosingCarrierReturnType(out var type) ? type : null;
+
+    PropagationInfo? CarrierOperatorServices.Resolve(NamedTypeSymbol carrier)
+        => PropagationBinding.Resolve(carrier, Compilation.Options.RuntimePropagationContract);
+
+    Conversion CarrierOperatorServices.Classify(TypeSymbol source, TypeSymbol target)
+        => Compilation.ClassifyConversion(source, target);
+
+    LocalSymbol CarrierOperatorServices.Temp(string name, TypeSymbol type, SyntaxNode syntax)
+        => CreateTempLocal(name, type, syntax);
+
+    BoundExpression CarrierOperatorServices.UnwrapFailure()
     {
-        if (operand is BoundErrorExpression)
-            return operand;
-
-        var operandType = UnwrapAlias(operand.Type ?? Compilation.ErrorTypeSymbol);
-        if (operandType.TypeKind == TypeKind.Error)
-            return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-
-        if (operandType is not NamedTypeSymbol operandNamed || !TryGetPropagationInfo(operandNamed, out var operandInfo))
-        {
-            _diagnostics.ReportOperatorCannotBeAppliedToOperandOfType(
-                "?",
-                operandType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                questionToken.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-        }
-
-        if (!TryGetEnclosingCarrierReturnType(out var enclosingReturnType))
-        {
-            _diagnostics.ReportOperatorCannotBeAppliedToOperandOfType(
-                "?",
-                operandType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                questionToken.GetLocation());
-
-            if (enclosingReturnType is not null && enclosingReturnType.TypeKind != TypeKind.Error)
-            {
-                ReportCannotConvertFromTypeToType(
-                    enclosingReturnType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    operandInfo.UnionType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    questionToken.GetLocation());
-            }
-
-            return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
-        }
-
-        if (!TryGetPropagationInfo(enclosingReturnType, out var enclosingInfo) ||
-            !PropagationBinding.Compatible(operandInfo, enclosingInfo))
-        {
-            _diagnostics.ReportOperatorCannotBeAppliedToOperandOfType(
-                "?",
-                operandType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                questionToken.GetLocation());
-
-            ReportCannotConvertFromTypeToType(
-                operandInfo.UnionType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                enclosingReturnType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                questionToken.GetLocation());
-
-            return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
-        }
-
-        var okType = operandInfo.OkPayloadType;
-        var errorType = operandInfo.ErrorPayloadType;
-
-        // If the Ok case exposes the payload via a `Value` property, record it.
-        PropertySymbol? okValueProperty = null;
-        if (operandInfo.OkCaseType is NamedTypeSymbol okCaseNamed)
-        {
-            okValueProperty = okCaseNamed.GetMembers("Value").OfType<PropertySymbol>().FirstOrDefault();
-        }
-
-        var enclosingErrorCase = enclosingInfo.ErrorCase;
-        var enclosingErrorConstructor = enclosingInfo.ResidualFactoryMethod
-            ?? enclosingErrorCase?.Constructors.FirstOrDefault(ctor =>
-                ctor.Parameters.Length == enclosingErrorCase.ConstructorParameters.Length);
-        if (enclosingErrorConstructor is null)
-            return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
-
-        var errorConversion = default(Conversion);
-        if (operandInfo.ErrorPayloadType is not null && enclosingInfo.ErrorPayloadType is not null)
-        {
-            errorConversion = Compilation.ClassifyConversion(operandInfo.ErrorPayloadType, enclosingInfo.ErrorPayloadType);
-            if (!errorConversion.Exists)
-            {
-                ReportCannotConvertFromTypeToType(
-                    operandInfo.ErrorPayloadType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    enclosingInfo.ErrorPayloadType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    questionToken.GetLocation());
-            }
-            else if (errorConversion.IsImplicit &&
-                     !errorConversion.IsIdentity &&
-                     errorConversion.IsUserDefined &&
-                     errorConversion.MethodSymbol is { } conversionMethod)
-            {
-                _diagnostics.ReportResultPropagationImplicitErrorConversion(
-                    operandInfo.ErrorPayloadType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    enclosingInfo.ErrorPayloadType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    conversionMethod.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    questionToken.GetLocation());
-            }
-        }
-
-        // Lowering/codegen will branch, extract the error payload when available, convert if needed, and early-return.
-        return new BoundPropagateExpression(
-            operand,
-            okType,
-            errorType,
-            enclosingInfo.UnionType,
-            enclosingErrorConstructor,
-            okCaseName: operandInfo.OkCaseName,
-            errorCaseName: operandInfo.ErrorCaseName,
-            errorCaseHasPayload: operandInfo.ErrorCaseHasPayload,
-            okCaseType: operandInfo.OkCaseType,
-            errorCaseType: operandInfo.ErrorCase,
-            okValueProperty: okValueProperty,
-            unwrapErrorMethod: null,
-            errorConversion: errorConversion,
-            tryGetOutputMethod: operandInfo.TryGetOutputMethod,
-            tryGetResidualMethod: operandInfo.TryGetResidualMethod);
+        var exceptionType = Compilation.GetTypeByMetadataName("System.InvalidOperationException");
+        var constructor = exceptionType?.Constructors.FirstOrDefault(ctor => !ctor.IsStatic && ctor.Parameters.Length == 0);
+        return constructor is null
+            ? new BoundDefaultValueExpression(Compilation.GetSpecialType(SpecialType.System_Exception))
+            : new BoundObjectCreationExpression(constructor, []);
     }
 
     private bool TryGetEnclosingCarrierReturnType(out NamedTypeSymbol? enclosingReturnType)

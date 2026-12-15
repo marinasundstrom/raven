@@ -90,7 +90,7 @@ internal static class PropagationBinding
     private static bool Visible(MethodSymbol method, bool strict)
         => !strict || (method.DeclaredAccessibility == Accessibility.Public && !method.IsGenericMethod);
 
-    private static MethodSymbol? Extraction(NamedTypeSymbol owner, string name, TypeSymbol payload, bool strict, bool unique = false)
+    internal static MethodSymbol? Extraction(NamedTypeSymbol owner, string name, TypeSymbol payload, bool strict, bool unique = false)
     {
         MethodSymbol? found = null;
         foreach (var member in owner.GetMembers(name))

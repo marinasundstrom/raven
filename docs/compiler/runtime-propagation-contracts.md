@@ -19,6 +19,15 @@ configured protocol has no usable factory, postfix `?` reports RAV0023.
 The compiler checks the self argument and compatible residuals. Missing or partial
 configuration does not silently fall back to union naming conventions.
 
+The binder requires an implicit conversion from the operand residual to
+the enclosing carrier's residual. For example, a 32-bit signed error code
+can widen to a 64-bit one. The reverse requires explicit handling and reports
+RAV1503 at the propagation operator. User-defined implicit conversions retain
+the RAV1506 informational diagnostic. The same check applies to the residual
+when returning a conditional access on `Result`. It does not convert the
+whole carrier. Forced unwrap (`!`) only reads the output and never converts
+a residual.
+
 Selected-target propagation handles carrier results only. It does not synthesize
 exception capture around the operand. Faults remain failures; they are not converted
 into residuals. This differs from Raven's default .NET propagation lowering, which

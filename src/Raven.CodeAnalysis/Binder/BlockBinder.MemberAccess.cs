@@ -2557,7 +2557,7 @@ partial class BlockBinder
             TryGetPropagationInfo(namedReceiver, out var propagationInfo) &&
             propagationInfo.Kind == PropagationKind.Contract)
         {
-            return BindContractPropagationConditionalAccess(syntax, receiver);
+            return BindContractPropagationConditionalAccess(syntax, receiver, propagationInfo);
         }
 
         // fallback: your existing nullable conditional access path
@@ -2566,9 +2566,10 @@ partial class BlockBinder
 
     private BoundExpression BindContractPropagationConditionalAccess(
         ConditionalAccessExpressionSyntax syntax,
-        BoundExpression receiver)
+        BoundExpression receiver,
+        PropagationInfo propagation)
     {
-        var propagatedReceiver = BindPropagateExpressionCore(receiver, syntax.OperatorToken, syntax);
+        var propagatedReceiver = CarrierOperatorBinding.Propagate(this, _diagnostics, receiver, syntax.OperatorToken, propagation);
         if (propagatedReceiver is BoundErrorExpression)
             return propagatedReceiver;
 
@@ -2775,25 +2776,8 @@ partial class BlockBinder
             return;
         }
 
-        var errorConversion = Compilation.ClassifyConversion(resultErrorType, enclosingInfo.ErrorPayloadType);
-        if (!errorConversion.Exists)
-        {
-            ReportCannotConvertFromTypeToType(
-                resultErrorType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                enclosingInfo.ErrorPayloadType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                syntax.OperatorToken.GetLocation());
-        }
-        else if (errorConversion.IsImplicit &&
-                 !errorConversion.IsIdentity &&
-                 errorConversion.IsUserDefined &&
-                 errorConversion.MethodSymbol is { } conversionMethod)
-        {
-            _diagnostics.ReportResultPropagationImplicitErrorConversion(
-                resultErrorType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                enclosingInfo.ErrorPayloadType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                conversionMethod.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                syntax.OperatorToken.GetLocation());
-        }
+        CarrierOperatorBinding.ResidualConversion(this, _diagnostics, resultErrorType,
+            enclosingInfo.ErrorPayloadType, syntax.OperatorToken);
     }
 
     private static bool IsDirectReturnExpression(ConditionalAccessExpressionSyntax syntax)

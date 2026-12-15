@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Postfix `?` now rejects explicit-only residual conversions with RAV1503. Returning a conditional access on `Result` uses the same residual check. Implicit conversions, including widening numeric conversions, remain valid.
+
 - 2026-12-15: Typed guarded declarations now recognize `else` when the initializer continues after `=`, after an infix operator, or across `??` on the next line.
 
 - 2026-12-15: Carrier discovery now skips `FromResidual` overloads that take the residual by reference. Both default .NET discovery and configured runtime contracts require a by-value factory.
