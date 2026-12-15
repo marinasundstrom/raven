@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: A `break` or `continue` that ends a block in a `match` expression now transfers control to the correct loop. The .NET compiler previously failed during emission for retained `for` loops.
+
 - 2026-12-15: Typed `let`, `val` and `var` guards now accept contextual identifiers such as `add`, `remove` and `get`. The parser preserves the `else` clause and the typed binding.
 
 - 2026-12-15: Dictionary spread binding now checks the number of generic arguments on imported `IEnumerable<T>` and `KeyValuePair<TKey, TValue>` contracts before reading them. Malformed contracts follow the existing invalid spread diagnostic path (`RAV2022`).

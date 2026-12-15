@@ -137,6 +137,11 @@ internal sealed class LoopLowering(BoundTreeRewriter visitor, LoopLoweringServic
         return target is null ? null : new BoundGotoStatement(target, isBackward: isContinue);
     }
 
-    internal BoundBlockExpression? TransferExpression(LabelSymbol? label, bool isContinue, TypeSymbol type)
-        => Transfer(label, isContinue) is { } transfer ? new BoundBlockExpression([transfer], type) : null;
+    internal BoundBlockExpression TransferExpression(LabelSymbol? label, bool isContinue, TypeSymbol type)
+    {
+        // Retained loops resolve their own labels when emitting statement branches.
+        BoundStatement branch = Transfer(label, isContinue) is { } transfer
+            ? transfer : isContinue ? new BoundContinueStatement(label) : new BoundBreakStatement(label);
+        return new BoundBlockExpression([branch], type);
+    }
 }

@@ -147,10 +147,15 @@ internal class LoopLowering(visitor: BoundTreeRewriter, services: LoopLoweringSe
         }
     }
 
-    internal func TransferExpression(label: LabelSymbol?, isContinue: bool, type: TypeSymbol) -> BoundBlockExpression? {
-        let transfer: BoundGotoStatement = Transfer(label, isContinue) else {
-            return null
+    internal func TransferExpression(label: LabelSymbol?, isContinue: bool, type: TypeSymbol) -> BoundBlockExpression {
+        // Retained loops resolve their own labels when emitting statement branches.
+        let branch: BoundStatement = if let transfer: BoundGotoStatement = Transfer(label, isContinue) {
+            transfer
+        } else if isContinue {
+            BoundContinueStatement(label)
+        } else {
+            BoundBreakStatement(label)
         }
-        return BoundBlockExpression([transfer], type)
+        return BoundBlockExpression([branch], type)
     }
 }

@@ -9,6 +9,35 @@ namespace Raven.CodeAnalysis.Tests;
 
 public sealed class LoopStatementCodeGenTests
 {
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("continue", 8)]
+    [InlineData("break", 1)]
+    public void DotNet_RangeMatchTransfer_SkipsAssignmentAndRemainder(string transfer, int expected)
+    {
+        var code = $$"""
+class Runner {
+    static func Run() -> int {
+        var total = 0
+        for i in 1..5 {
+            let item: int = i match {
+                2 => {
+                    {{transfer}}
+                }
+                _ => i
+            }
+            total += item
+        }
+        return total
+    }
+}
+""";
+
+        using var loaded = EmitAssembly(code);
+        var run = loaded.Assembly.GetType("Runner", throwOnError: true)!.GetMethod("Run")!;
+        Assert.Equal(expected, run.Invoke(null, null));
+    }
+
     [Fact]
     public void LoopStatement_WithBreak_EmitsAndRuns()
     {

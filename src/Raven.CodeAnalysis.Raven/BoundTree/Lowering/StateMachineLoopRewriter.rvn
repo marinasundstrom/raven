@@ -66,10 +66,10 @@ internal abstract class StateMachineLoopRewriter : BoundTreeRewriter, LoopLoweri
         loops.Transfer(node.TargetLabel, true) ?? base.VisitContinueStatement(node)
 
     override func VisitBreakExpression(node: BoundBreakExpression) -> BoundNode? =>
-        loops.TransferExpression(node.TargetLabel, false, node.Type!) ?? base.VisitBreakExpression(node)
+        loops.TransferExpression(node.TargetLabel, false, node.Type!)
 
     override func VisitContinueExpression(node: BoundContinueExpression) -> BoundNode? =>
-        loops.TransferExpression(node.TargetLabel, true, node.Type!) ?? base.VisitContinueExpression(node)
+        loops.TransferExpression(node.TargetLabel, true, node.Type!)
 
     private static func Mark(label: LabelSymbol) -> BoundStatement =>
         BoundLabeledStatement(label, BoundBlockStatement(ImmutableArray<BoundStatement>.Empty))

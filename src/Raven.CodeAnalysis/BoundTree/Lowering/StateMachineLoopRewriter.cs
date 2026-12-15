@@ -54,9 +54,9 @@ internal abstract class StateMachineLoopRewriter : BoundTreeRewriter, LoopLoweri
     public override BoundNode? VisitContinueStatement(BoundContinueStatement node)
         => loops.Transfer(node.TargetLabel, true) ?? base.VisitContinueStatement(node);
     public override BoundNode? VisitBreakExpression(BoundBreakExpression node)
-        => loops.TransferExpression(node.TargetLabel, false, node.Type!) ?? base.VisitBreakExpression(node);
+        => loops.TransferExpression(node.TargetLabel, false, node.Type!);
     public override BoundNode? VisitContinueExpression(BoundContinueExpression node)
-        => loops.TransferExpression(node.TargetLabel, true, node.Type!) ?? base.VisitContinueExpression(node);
+        => loops.TransferExpression(node.TargetLabel, true, node.Type!);
 
     private static BoundStatement Mark(LabelSymbol label)
         => new BoundLabeledStatement(label, new BoundBlockStatement(ImmutableArray<BoundStatement>.Empty));

@@ -82,11 +82,14 @@ public sealed class LoopLoweringContractTests
 
             Assert.Same(inner, body);
             Assert.Null(loops.Transfer(null, false));
-            Assert.Null(loops.TransferExpression(null, true, type));
+            var next = loops.TransferExpression(null, true, type);
+            Assert.Null(Assert.IsType<BoundContinueStatement>(Assert.Single(next.Statements)).TargetLabel);
+            var exit = loops.TransferExpression(missing, false, type);
+            Assert.Same(missing, Assert.IsType<BoundBreakStatement>(Assert.Single(exit.Statements)).TargetLabel);
             Assert.Null(loops.Transfer(missing, true));
             Assert.Same(visitor.Labels[0], loops.Transfer(first, false)!.Target);
             Assert.Same(visitor.Labels[1], loops.Transfer(alias, true)!.Target);
-            var expression = loops.TransferExpression(first, true, type)!;
+            var expression = loops.TransferExpression(first, true, type);
             Assert.Same(type, expression.Type);
             Assert.Same(visitor.Labels[1], Assert.IsType<BoundGotoStatement>(Assert.Single(expression.Statements)).Target);
         };

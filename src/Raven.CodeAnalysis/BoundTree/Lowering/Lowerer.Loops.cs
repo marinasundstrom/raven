@@ -50,8 +50,8 @@ internal sealed partial class Lowerer : LoopLoweringServices
         => Loops.Transfer(node.TargetLabel, isContinue: true) ?? base.VisitContinueStatement(node);
 
     public override BoundNode? VisitBreakExpression(BoundBreakExpression node)
-        => Loops.TransferExpression(node.TargetLabel, false, node.Type!) ?? base.VisitBreakExpression(node);
+        => Loops.TransferExpression(node.TargetLabel, false, node.Type!);
 
     public override BoundNode? VisitContinueExpression(BoundContinueExpression node)
-        => Loops.TransferExpression(node.TargetLabel, true, node.Type!) ?? base.VisitContinueExpression(node);
+        => Loops.TransferExpression(node.TargetLabel, true, node.Type!);
 }

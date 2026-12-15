@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Loop transfers in value-producing match arms (2026-12-15)
+
+The collection binder port exposed an emission failure for a block ending
+in `continue` inside a match expression. A reduced .NET 11 runtime test
+reproduced the same failure for `break`. Both C# and Raven loop lowering
+now preserve the original label on a statement branch when a retained loop
+owns the destination. Expanded loops still use their resolved jumps.
+The normal and state-machine visitors use the same rule.
+
+The two runtime cases now produce 8 for continue and 1 for break. The
+isolated Raven probe also compiled the original match, passed IL
+verification and ran the shared loop contracts against the new lowering
+implementation. Native neoCLR execution remains unverified.
+
 ## Dictionary expression binding (2026-12-15)
 
 C# and Raven now validate dictionary shape, bind entries, spreads and
