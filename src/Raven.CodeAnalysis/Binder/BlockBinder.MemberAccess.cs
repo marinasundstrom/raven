@@ -2638,9 +2638,6 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
 
     protected override BoundExpression BindAssignment(ExpressionSyntax leftSyntax, ExpressionSyntax rightSyntax, SyntaxNode node, SyntaxKind operatorTokenKind, BoundExpression? boundRight = null)
     {
-        BoundExpression BindAssignmentValue(TypeSymbol? targetType)
-            => boundRight ?? BindExpressionWithTargetType(rightSyntax, targetType);
-
         if (operatorTokenKind != SyntaxKind.EqualsToken)
             return BindCompoundAssignment(leftSyntax, rightSyntax, node, operatorTokenKind);
 
@@ -2675,119 +2672,9 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             return BindConditionalAccessAssignment(conditionalSyntax, conditionalAccess, rightSyntax, node, operatorTokenKind);
         }
 
-        if (left is BoundDereferenceExpression dereference)
-        {
-            if (dereference.Reference is BoundIndexerAccessExpression indexerAccess &&
-                ElementAccessBinding.IsReadOnlyReference(indexerAccess.Indexer))
-            {
-                _diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(node.GetLocation());
-                return new BoundErrorExpression(dereference.ElementType, null, BoundExpressionReason.NotFound);
-            }
-
-            var right2 = BindAssignmentValue(dereference.ElementType);
-
-            if (IsErrorExpression(right2))
-                return AsErrorExpression(right2);
-
-            var converted = ConvertValueForAssignment(right2, dereference.ElementType, rightSyntax);
-            if (converted is BoundErrorExpression)
-                return converted;
-
-            return BoundFactory.CreateByRefAssignmentExpression(dereference.Reference, dereference.ElementType, converted);
-        }
-
-        if (left is BoundLocalAccess localAccess)
-        {
-            var localSymbol = localAccess.Local;
-            var localType = localSymbol.Type;
-
-            var rightTargetType = localType is RefTypeSymbol refTypeLocal
-                ? refTypeLocal.ElementType
-                : localType;
-            var right2 = BindAssignmentValue(rightTargetType);
-
-            if (IsErrorExpression(right2))
-                return AsErrorExpression(right2);
-
-            if (localType is RefTypeSymbol refTypeLocalType)
-            {
-                var converted = ConvertValueForAssignment(right2, refTypeLocalType.ElementType, rightSyntax);
-                if (converted is BoundErrorExpression)
-                    return converted;
-
-                return BoundFactory.CreateByRefAssignmentExpression(localAccess, refTypeLocalType.ElementType, converted);
-            }
-
-            if (!localSymbol.IsMutable)
-            {
-                _diagnostics.ReportThisValueIsNotMutable(leftSyntax.GetLocation());
-                return ErrorExpression(reason: BoundExpressionReason.NotFound);
-            }
-
-            if (right2 is BoundEmptyCollectionExpression)
-            {
-                return BoundFactory.CreateLocalAssignmentExpression(localSymbol, localAccess, new BoundEmptyCollectionExpression(localSymbol.Type));
-            }
-
-            if (localType.TypeKind != TypeKind.Error &&
-                ShouldAttemptConversion(right2))
-            {
-                right2 = BindLambdaToDelegateIfNeeded(right2, localType);
-                if (!IsAssignable(localType, right2, out var conversion))
-                {
-                    ReportCannotAssignFromTypeToType(right2.Type!, localType, rightSyntax.GetLocation());
-                    return new BoundErrorExpression(localType, null, BoundExpressionReason.TypeMismatch);
-                }
-
-                right2 = ApplyConversion(right2, localType, conversion, rightSyntax);
-            }
-
-            return BoundFactory.CreateLocalAssignmentExpression(localSymbol, localAccess, right2);
-        }
-        else if (left is BoundParameterAccess parameterAccess)
-        {
-            var parameterSymbol = parameterAccess.Parameter;
-            var parameterType = parameterSymbol.Type;
-
-            if (!parameterSymbol.IsMutable)
-            {
-                _diagnostics.ReportThisValueIsNotMutable(leftSyntax.GetLocation());
-                return ErrorExpression(reason: BoundExpressionReason.NotFound);
-            }
-
-            var rightTargetType = parameterSymbol.RefKind is RefKind.Ref or RefKind.Out
-                ? parameterSymbol.GetByRefElementType()
-                : parameterType;
-            var right2 = BindAssignmentValue(rightTargetType);
-
-            if (IsErrorExpression(right2))
-                return AsErrorExpression(right2);
-
-            if (parameterSymbol.RefKind is RefKind.Ref or RefKind.Out)
-            {
-                var byRefElementType = parameterSymbol.GetByRefElementType();
-                var converted = ConvertValueForAssignment(right2, byRefElementType, rightSyntax);
-                if (converted is BoundErrorExpression)
-                    return converted;
-
-                return BoundFactory.CreateByRefAssignmentExpression(parameterAccess, byRefElementType, converted);
-            }
-
-            if (parameterType.TypeKind != TypeKind.Error &&
-                ShouldAttemptConversion(right2))
-            {
-                right2 = BindLambdaToDelegateIfNeeded(right2, parameterType);
-                if (!IsAssignable(parameterType, right2, out var conversion))
-                {
-                    ReportCannotAssignFromTypeToType(right2.Type!, parameterType, rightSyntax.GetLocation());
-                    return new BoundErrorExpression(parameterType, null, BoundExpressionReason.TypeMismatch);
-                }
-
-                right2 = ApplyConversion(right2, parameterType, conversion, rightSyntax);
-            }
-
-            return BoundFactory.CreateParameterAssignmentExpression(parameterSymbol, parameterAccess, right2);
-        }
+        if (left is BoundDereferenceExpression or BoundLocalAccess or BoundParameterAccess)
+            return VariableAssignmentBinding.Bind(this, _diagnostics, left, leftSyntax, rightSyntax, node,
+                SyntaxKind.None, boundRight);
 
         return MemberAssignmentBinding.Bind(this, _diagnostics, left, leftSyntax, rightSyntax, boundRight);
     }

@@ -7,6 +7,15 @@
 
 # neoCLR CLI bridge and native metadata replacement
 
+## Compound writes through references (2026-12-15)
+
+The shared binder evaluates a computed reference once and uses the same
+location for reading and writing. The CLI backend uses its existing managed
+reference locals and indirect accesses. The bridge needs no new metadata.
+A native backend must preserve location identity and lifetime across the
+operation wherever it supports these addresses. Shared binder checks and
+.NET 11 execution cover this change. Native execution remains unverified.
+
 ## Unit pointer type expressions (2026-12-15)
 
 With the neoCLR unit contract selecting `System.Void` and

@@ -1,0 +1,112 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface AssignmentValueServices {
+    val Factory: BoundNodeFactory { get; }
+
+    func ReferenceTemp(type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol
+
+    func Right(syntax: ExpressionSyntax, target: TypeSymbol, binary: SyntaxKind) -> BoundExpression
+
+    func Value(left: BoundExpression, right: BoundExpression, target: TypeSymbol,
+        binary: SyntaxKind, syntax: ExpressionSyntax) -> BoundExpression
+}
+
+internal static class VariableAssignmentBinding {
+    internal static func Bind(host: AssignmentValueServices, diagnostics: DiagnosticBag,
+        left: BoundExpression, syntax: ExpressionSyntax, rightSyntax: ExpressionSyntax, node: SyntaxNode,
+        binary: SyntaxKind, supplied: BoundExpression?) -> BoundExpression {
+        let type: TypeSymbol = match left {
+            BoundDereferenceExpression dereference => {
+                if let indexer: BoundIndexerAccessExpression = dereference.Reference {
+                    if ElementAccessBinding.IsReadOnlyReference(indexer.Indexer) {
+                        DiagnosticBagExtensions.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(diagnostics, node.GetLocation())
+                        return BoundErrorExpression(dereference.ElementType, null, BoundExpressionReason.NotFound)
+                    }
+                }
+                dereference.ElementType
+            }
+            BoundLocalAccess local => if let reference: RefTypeSymbol = local.Local.Type then reference.ElementType else local.Local.Type
+            BoundParameterAccess parameter => {
+                if binary == SyntaxKind.None && !parameter.Parameter.IsMutable {
+                    return Immutable(host, diagnostics, syntax)
+                }
+                if parameter.Parameter.RefKind is RefKind.Ref or RefKind.Out {
+                    parameter.Parameter.GetByRefElementType()
+                } else {
+                    parameter.Parameter.Type
+                }
+            }
+            _ => {
+                return host.Factory.ErrorExpression(reason: BoundExpressionReason.NotFound)
+            }
+        }
+
+        let right = supplied ?? host.Right(rightSyntax, type, binary)
+        if right is BoundErrorExpression {
+            return right
+        }
+        if let target: BoundDereferenceExpression = left {
+            return ReferenceStore(host, target.Reference, type, right, binary, rightSyntax)
+        }
+        if let access: BoundLocalAccess = left {
+            if access.Local.Type is RefTypeSymbol {
+                return ReferenceStore(host, access, type, right, binary, rightSyntax)
+            }
+            if !access.Local.IsMutable {
+                return Immutable(host, diagnostics, syntax)
+            }
+            let value: BoundExpression = if binary == SyntaxKind.None && right is BoundEmptyCollectionExpression {
+                host.Factory.CreateEmptyCollectionExpression(type)
+            } else {
+                host.Value(access, right, type, binary, rightSyntax)
+            }
+            if value is BoundErrorExpression {
+                return value
+            }
+            return host.Factory.CreateLocalAssignmentExpression(access.Local, access, value)
+        }
+
+        let input = (BoundParameterAccess)left
+        if binary != SyntaxKind.None && !input.Parameter.IsMutable {
+            return Immutable(host, diagnostics, syntax)
+        }
+        // Ref/out parameter reads already produce the element.
+        let converted = host.Value(input, right, type, binary, rightSyntax)
+        if converted is BoundErrorExpression {
+            return converted
+        }
+        if input.Parameter.RefKind is RefKind.Ref or RefKind.Out {
+            return host.Factory.CreateByRefAssignmentExpression(input, type, converted)
+        }
+        return host.Factory.CreateParameterAssignmentExpression(input.Parameter, input, converted)
+    }
+
+    private static func Immutable(host: AssignmentValueServices, diagnostics: DiagnosticBag,
+        syntax: ExpressionSyntax) -> BoundExpression {
+        DiagnosticBagExtensions.ReportThisValueIsNotMutable(diagnostics, syntax.GetLocation())
+        return host.Factory.ErrorExpression(reason: BoundExpressionReason.NotFound)
+    }
+
+    internal static func ReferenceStore(host: AssignmentValueServices, address: BoundExpression,
+        type: TypeSymbol, right: BoundExpression, binary: SyntaxKind, syntax: ExpressionSyntax) -> BoundExpression {
+        // Capture computed addresses once so the read and write select the same storage.
+        let capture: LocalSymbol? = if binary != SyntaxKind.None && address is not BoundLocalAccess then host.ReferenceTemp(address.Type!, syntax) else null
+        let reference: BoundExpression = if let local: LocalSymbol = capture then BoundLocalAccess(local) else address
+        let input: BoundExpression = if binary == SyntaxKind.None then reference else BoundDereferenceExpression(reference, type)
+        let value = host.Value(input, right, type, binary, syntax)
+        if value is BoundErrorExpression {
+            return value
+        }
+        let store = host.Factory.CreateByRefAssignmentExpression(reference, type, value)
+        let captured: LocalSymbol = capture else {
+            return store
+        }
+        let statements = ImmutableArray.Create<BoundStatement>(
+            BoundLocalDeclarationStatement([BoundVariableDeclarator(captured, address)]), BoundExpressionStatement(store))
+        return BoundBlockExpression(statements, store.UnitType)
+    }
+}

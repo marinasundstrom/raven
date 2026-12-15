@@ -103,7 +103,7 @@ public sealed class ElementAssignmentBindingTests
         Assert.Equal(1, host.RightCount);
     }
 
-    private sealed class Services : ElementAccessBindingTests.Services, ElementAssignmentServices, BoundNodeTypeProvider
+    internal sealed class Services : ElementAccessBindingTests.Services, ElementAssignmentServices, BoundNodeTypeProvider
     {
         public Services()
         {
@@ -149,6 +149,7 @@ public sealed class ElementAssignmentBindingTests
 
         public bool Accessible(Symbol symbol) => true;
         public bool IsIndex(TypeSymbol type) => false;
+        public LocalSymbol ReferenceTemp(TypeSymbol type, SyntaxNode syntax) => SliceTemp(type, syntax);
         public LocalSymbol IndexTemp(TypeSymbol type, SyntaxNode syntax) => SliceTemp(type, syntax);
 
         public BoundExpression? InstanceAssignment(BoundArrayAccessExpression access, ExpressionSyntax right,

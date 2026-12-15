@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## Managed reference assignments (2026-12-15)
+
+The shared binder selects the element type for writes through a reference
+local. Compound operations dereference the local for the read. Reads of
+`ref` and `out` parameters already use the element. For computed addresses,
+including reference-returning indexers, a temporary preserves the address
+across the read and write. This uses existing bound nodes and requires no
+new Runtime Contract setting or metadata representation.
+
 ## Pointer element selection (2026-12-15)
 
 The compiler applies the selected runtime contract to pointer type

@@ -203,6 +203,12 @@ let alias = &value      // alias : &int
 let raw: *int = &value  // raw : *int
 ```
 
+A compound assignment through a managed reference reads the element and
+writes the result back to the same storage. For example, after the write
+above, `slot += 1` updates `numbers[0]` to 43. The explicit form
+`*slot += 1` has the same effect. A computed address such as
+`*headSlot(numbers)` is evaluated once per compound assignment.
+
 By-reference returns must point to storage that outlives the callee. Returning
 `&local` or `&valueParameter` is rejected because those addresses become invalid
 after the function returns.

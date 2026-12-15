@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Local, parameter and dereference assignments (2026-12-15)
+
+Both sources now bind these writes in `VariableAssignmentBinding` and
+share reference stores with writable indexers. Four .NET cases reproduced
+two defects. The implicit form `handle += 2` tried to add to the reference
+itself and the explicit form `*handle += 2` silently lost the write. Both
+now read the element and update its original storage. A separate runtime
+case checks that a computed reference is evaluated once.
+
+The 616-case baseline expanded to 631 passing cases on .NET 11. All ten
+new shared tests passed in both the 6,630-case C# parity run and the
+473-case isolated Raven run. The latter used the temporary field-import
+snapshot adjustments below and passed ILVerify. This is component parity.
+Full self-hosting and native neoCLR execution remain unverified.
+
 ## Simple field and property writes (2026-12-15)
 
 The C# and Raven binders share the same member-write rules for direct and

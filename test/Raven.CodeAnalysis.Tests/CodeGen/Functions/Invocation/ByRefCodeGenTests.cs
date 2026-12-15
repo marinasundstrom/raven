@@ -11,22 +11,55 @@ namespace Raven.CodeAnalysis.Tests;
 public class ByRefCodeGenTests
 {
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ByRefLocal_AssignmentWritesThrough(bool explicitType)
+    [Trait("Target", "DotNet")]
+    [InlineData(true, "handle = *handle + 2")]
+    [InlineData(false, "handle = *handle + 2")]
+    [InlineData(true, "handle += 2")]
+    [InlineData(false, "handle += 2")]
+    [InlineData(true, "*handle += 2")]
+    [InlineData(false, "*handle += 2")]
+    public void ByRefLocal_AssignmentWritesThrough(bool explicitType, string statement)
     {
         var code = $$"""
 class C {
     static func WriteThrough() -> int {
         var value = 1
         let handle{{(explicitType ? ": &int" : "")}} = &value
-        value = 3
-        handle = *handle + 2
+        value = 3;
+        {{statement}}
         value
     }
 }
 """;
 
+        AssertWriteThrough(code, 5);
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void CompoundWriteEvaluatesReferenceOnce()
+    {
+        const string code = """
+class C {
+    static var Items: int[] = [3, 10]
+    static var Calls: int = 0
+
+    static func Slot() -> &int {
+        Calls += 1
+        return &Items[Calls - 1]
+    }
+
+    static func WriteThrough() -> int {
+        *Slot() += 2
+        return Calls * 100 + Items[0]
+    }
+}
+""";
+        AssertWriteThrough(code, 105);
+    }
+
+    private static void AssertWriteThrough(string code, int expected)
+    {
         var syntaxTree = SyntaxTree.ParseText(code);
         var references = TestMetadataReferences.Default;
 
@@ -46,7 +79,7 @@ class C {
         Assert.NotNull(method);
 
         var value = (int)method!.Invoke(null, Array.Empty<object>())!;
-        Assert.Equal(5, value);
+        Assert.Equal(expected, value);
     }
 
     [Theory]

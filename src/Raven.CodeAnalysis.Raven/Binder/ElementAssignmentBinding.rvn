@@ -1,23 +1,15 @@
 namespace Raven.CodeAnalysis
 
 import System.Collections.Generic.*
-import System.Collections.Immutable.*
 import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal interface ElementAssignmentServices : ElementAccessServices, ImplicitIndexServices {
-    val Factory: BoundNodeFactory { get; }
-
+internal interface ElementAssignmentServices : ElementAccessServices, ImplicitIndexServices, AssignmentValueServices {
     val ErrorType: TypeSymbol { get; }
 
     func InstanceAssignment(access: BoundArrayAccessExpression, right: ExpressionSyntax,
         syntax: ElementAccessExpressionSyntax, op: SyntaxKind) -> BoundExpression?
-
-    func Right(syntax: ExpressionSyntax, target: TypeSymbol, binary: SyntaxKind) -> BoundExpression
-
-    func Value(left: BoundExpression, right: BoundExpression, target: TypeSymbol,
-        binary: SyntaxKind, syntax: ExpressionSyntax) -> BoundExpression
 
     func Access(receiver: BoundExpression, resolution: IndexerResolution, indexer: PropertySymbol,
         syntax: SyntaxNode) -> BoundIndexerAccessExpression
@@ -96,7 +88,7 @@ internal static class ElementAssignmentBinding {
             if right is BoundErrorExpression {
                 return right
             }
-            return ReferenceStore(host, access, type, right, binary, syntax)
+            return VariableAssignmentBinding.ReferenceStore(host, access, type, right, binary, syntax)
         }
         if !IndexerCandidateLookup.Writable(host, property) {
             return Invalid(host, diagnostics, node)
@@ -113,28 +105,6 @@ internal static class ElementAssignmentBinding {
             return value
         }
         return host.Factory.CreateIndexerAssignmentExpression(access, value)
-    }
-
-    private static func ReferenceStore(host: ElementAssignmentServices, access: BoundIndexerAccessExpression,
-        type: TypeSymbol, right: BoundExpression, binary: SyntaxKind, syntax: ExpressionSyntax) -> BoundExpression {
-        if binary == SyntaxKind.None {
-            let value = host.Value(access, right, type, binary, syntax)
-            if value is BoundErrorExpression {
-                return value
-            }
-            return host.Factory.CreateByRefAssignmentExpression(access, type, value)
-        }
-        // Capture the returned reference itself. Repeating the getter can select different storage.
-        let local = host.IndexTemp(access.Indexer.Type, syntax)
-        let reference = BoundLocalAccess(local)
-        let value = host.Value(BoundDereferenceExpression(reference, type), right, type, binary, syntax)
-        if value is BoundErrorExpression {
-            return value
-        }
-        let store = host.Factory.CreateByRefAssignmentExpression(reference, type, value)
-        let statements = ImmutableArray.Create<BoundStatement>(
-            BoundLocalDeclarationStatement([BoundVariableDeclarator(local, access)]), BoundExpressionStatement(store))
-        return BoundBlockExpression(statements, store.UnitType)
     }
 
     private static func ExtensionStore(host: ElementAssignmentServices, access: BoundIndexerAccessExpression,

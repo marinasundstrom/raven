@@ -1,18 +1,12 @@
-using System.Collections.Immutable;
-
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal interface ElementAssignmentServices : ElementAccessServices, ImplicitIndexServices
+internal interface ElementAssignmentServices : ElementAccessServices, ImplicitIndexServices, AssignmentValueServices
 {
-    BoundNodeFactory Factory { get; }
     TypeSymbol ErrorType { get; }
     BoundExpression? InstanceAssignment(BoundArrayAccessExpression access, ExpressionSyntax right,
         ElementAccessExpressionSyntax syntax, SyntaxKind op);
-    BoundExpression Right(ExpressionSyntax syntax, TypeSymbol target, SyntaxKind binary);
-    BoundExpression Value(BoundExpression left, BoundExpression right, TypeSymbol target,
-        SyntaxKind binary, ExpressionSyntax syntax);
     BoundIndexerAccessExpression Access(BoundExpression receiver, IndexerResolution resolution,
         PropertySymbol indexer, SyntaxNode syntax);
 }
@@ -77,7 +71,7 @@ internal static class ElementAssignmentBinding
             if (ElementAccessBinding.IsReadOnlyReference(property))
                 return Invalid(host, diagnostics, node);
             var operand = supplied ?? host.Right(syntax, type, binary);
-            return operand is BoundErrorExpression ? operand : ReferenceStore(host, access, type, operand, binary, syntax);
+            return operand is BoundErrorExpression ? operand : VariableAssignmentBinding.ReferenceStore(host, access, type, operand, binary, syntax);
         }
         if (!IndexerCandidateLookup.Writable(host, property))
             return Invalid(host, diagnostics, node);
@@ -88,26 +82,6 @@ internal static class ElementAssignmentBinding
             return ExtensionStore(host, access, right, binary, syntax);
         var value = host.Value(access, right, property.Type, binary, syntax);
         return value is BoundErrorExpression ? value : host.Factory.CreateIndexerAssignmentExpression(access, value);
-    }
-
-    private static BoundExpression ReferenceStore(ElementAssignmentServices host, BoundIndexerAccessExpression access,
-        TypeSymbol type, BoundExpression right, SyntaxKind binary, ExpressionSyntax syntax)
-    {
-        if (binary == SyntaxKind.None)
-        {
-            var converted = host.Value(access, right, type, binary, syntax);
-            return converted is BoundErrorExpression ? converted : host.Factory.CreateByRefAssignmentExpression(access, type, converted);
-        }
-        // Capture the returned reference itself. Repeating the getter can select different storage.
-        var local = host.IndexTemp(access.Indexer.Type, syntax);
-        var reference = new BoundLocalAccess(local);
-        var value = host.Value(new BoundDereferenceExpression(reference, type), right, type, binary, syntax);
-        if (value is BoundErrorExpression)
-            return value;
-        var store = host.Factory.CreateByRefAssignmentExpression(reference, type, value);
-        var statements = ImmutableArray.Create<BoundStatement>(
-            new BoundLocalDeclarationStatement([new BoundVariableDeclarator(local, access)]), new BoundExpressionStatement(store));
-        return new BoundBlockExpression(statements, store.UnitType);
     }
 
     private static BoundExpression ExtensionStore(ElementAssignmentServices host, BoundIndexerAccessExpression access,

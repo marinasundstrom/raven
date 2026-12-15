@@ -3781,68 +3781,11 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         if (TryBindInstanceCompoundAssignment(left, rightSyntax, leftSyntax, operatorTokenKind) is { } instanceCompound)
             return instanceCompound;
 
-        if (left is BoundLocalAccess localAccess)
-        {
-            var localSymbol = localAccess.Local;
-            var localType = localSymbol.Type;
-            var rightTargetType = localType is RefTypeSymbol refTypeLocal
-                ? refTypeLocal.ElementType
-                : localType;
-            var right = BindCompoundRight(rightSyntax, rightTargetType, binaryOperator.Value);
+        if (left is BoundDereferenceExpression or BoundLocalAccess or BoundParameterAccess)
+            return VariableAssignmentBinding.Bind(this, _diagnostics, left, leftSyntax, rightSyntax, node,
+                binaryOperator.Value, null);
 
-            if (IsErrorExpression(right))
-                return AsErrorExpression(right);
-
-            if (localType is RefTypeSymbol refTypeLocalType)
-            {
-                var localByRefRight = BindCompoundAssignmentValue(localAccess, right, refTypeLocalType.ElementType, binaryOperator.Value, rightSyntax);
-                if (localByRefRight is BoundErrorExpression)
-                    return localByRefRight;
-
-                return BoundFactory.CreateByRefAssignmentExpression(localAccess, refTypeLocalType.ElementType, localByRefRight);
-            }
-
-            if (!localSymbol.IsMutable)
-            {
-                _diagnostics.ReportThisValueIsNotMutable(leftSyntax.GetLocation());
-                return ErrorExpression(reason: BoundExpressionReason.NotFound);
-            }
-
-            var localRight = BindCompoundAssignmentValue(localAccess, right, localType, binaryOperator.Value, rightSyntax);
-            return BoundFactory.CreateLocalAssignmentExpression(localSymbol, localAccess, localRight);
-        }
-        else if (left is BoundParameterAccess parameterAccess)
-        {
-            var parameterSymbol = parameterAccess.Parameter;
-            var parameterType = parameterSymbol.Type;
-            var rightTargetType = parameterSymbol.RefKind is RefKind.Ref or RefKind.Out
-                ? parameterSymbol.GetByRefElementType()
-                : parameterType;
-            var right = BindCompoundRight(rightSyntax, rightTargetType, binaryOperator.Value);
-
-            if (IsErrorExpression(right))
-                return AsErrorExpression(right);
-
-            if (!parameterSymbol.IsMutable)
-            {
-                _diagnostics.ReportThisValueIsNotMutable(leftSyntax.GetLocation());
-                return ErrorExpression(reason: BoundExpressionReason.NotFound);
-            }
-
-            if (parameterSymbol.RefKind is RefKind.Ref or RefKind.Out)
-            {
-                var byRefElementType = parameterSymbol.GetByRefElementType();
-                var parameterByRefRight = BindCompoundAssignmentValue(parameterAccess, right, byRefElementType, binaryOperator.Value, rightSyntax);
-                if (parameterByRefRight is BoundErrorExpression)
-                    return parameterByRefRight;
-
-                return BoundFactory.CreateByRefAssignmentExpression(parameterAccess, byRefElementType, parameterByRefRight);
-            }
-
-            var parameterRight = BindCompoundAssignmentValue(parameterAccess, right, parameterType, binaryOperator.Value, rightSyntax);
-            return BoundFactory.CreateParameterAssignmentExpression(parameterSymbol, parameterAccess, parameterRight);
-        }
-        else if (left.Symbol is FieldSymbol fieldSymbol)
+        if (left.Symbol is FieldSymbol fieldSymbol)
         {
             if (fieldSymbol.IsConst)
             {
