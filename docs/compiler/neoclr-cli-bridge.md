@@ -24958,8 +24958,11 @@ the current construction path. Set overwrites duplicates and cannot simply
 replace Add when duplicate rejection is required. Native comparer selection,
 construction/insertion lowering and runtime execution need explicit integration.
 These are temporary implementation gaps, not permanent native language rules.
-Controlled source-provider binding checks validate interface exposure only; the
-ordinary .NET path validates mutable List/Dictionary construction and mutation.
+Controlled source-provider tests check interface exposure and verify that
+binding rejects a comparer-only HashMap constructor, a private constructor
+or a private Add. CollectionDefaultBinding checks the current construction
+contract before emission. The ordinary .NET tests exercise mutable List and
+Dictionary construction and mutation.
 No new CLI metadata encoding is introduced. Native providers and native collection
 construction lowering replace these bounded construction assumptions.
 

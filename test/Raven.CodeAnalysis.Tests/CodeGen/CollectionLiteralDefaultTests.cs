@@ -65,6 +65,38 @@ public sealed class CollectionLiteralDefaultTests
             diagnostic.Severity == DiagnosticSeverity.Error && diagnostic.GetMessage().Contains(provider));
     }
 
+    [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData("init(comparer: int) {}", "func Add(key: K, value: V) {}")]
+    [InlineData("private init() {}", "func Add(key: K, value: V) {}")]
+    [InlineData("init() {}", "private func Add(key: K, value: V) {}")]
+    public void NeoClrInferredProviderRequiresAccessibleConstructionAndInsertion(string constructor, string insertion)
+    {
+        var provider = SyntaxTree.ParseText($$"""
+            module System.Collections
+            public interface Map<K, V> {}
+            public class HashMap<K, V> : Map<K, V> {
+                {{constructor}}
+                {{insertion}}
+            }
+            """);
+        var consumer = SyntaxTree.ParseText("""
+            class Probe {
+                static func Run() {
+                    let values = ["a": 1]
+                }
+            }
+            """);
+        Assert.Empty(provider.GetDiagnostics());
+        Assert.Empty(consumer.GetDiagnostics());
+        var compilation = Compilation.Create("MissingCollectionContract", [provider, consumer], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(TargetPlatform.NeoCLR));
+        var literal = consumer.GetRoot().DescendantNodes().OfType<CollectionExpressionSyntax>().Single();
+        Assert.Contains(compilation.GetSemanticModel(consumer).GetDiagnostics(), diagnostic =>
+            diagnostic.Descriptor == CompilerDiagnostics.CannotConvertFromTypeToType &&
+            diagnostic.Location.SourceSpan == literal.Span && diagnostic.GetMessage().Contains("HashMap"));
+    }
+
     [Fact]
     [Trait("Target", "NeoCLR")]
     public void NeoClrDefaultsExposeProviderInterfaces()

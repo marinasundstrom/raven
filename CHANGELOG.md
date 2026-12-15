@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Inferred collection literals now report unusable construction providers during binding. A dictionary provider with only a comparer constructor, a private constructor or an inaccessible `Add` method no longer reaches emission as a valid dictionary.
+
 - 2026-12-15: Common-type inference now stops on cyclic base-type metadata and still recognizes shared ancestors encountered before the cycle repeats.
 
 - 2026-12-15: Collection-builder discovery identifies the attribute by metadata name and accepts static `Create` factories whose return type has no separate original definition.

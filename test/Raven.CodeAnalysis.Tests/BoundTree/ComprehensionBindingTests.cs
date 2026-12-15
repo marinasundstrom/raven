@@ -43,6 +43,49 @@ public sealed class ComprehensionBindingTests
         Assert.Same(contract, services.ConversionTarget);
         Assert.Equal(inferred, services.Inferred);
         Assert.Equal(inferred ? 0 : 2, services.Inputs.Count);
+        if (inferred)
+        {
+            Assert.Equal(["Contract", "Provider"], services.Lookups);
+            Assert.Equal(2, services.Constructions.Count);
+            Assert.All(services.Constructions, arguments =>
+            {
+                Assert.Same(services.Key, arguments[0]);
+                Assert.Same(services.Value, arguments[1]);
+            });
+            Assert.Equal(2, services.AddArity);
+        }
+        else
+        {
+            Assert.Empty(services.Lookups);
+        }
+    }
+
+    [Theory]
+    [InlineData("Contract", 1)]
+    [InlineData("Provider", 2)]
+    public void MissingCollectionDefinitionStopsBeforeConstruction(string missing, int lookups)
+    {
+        var services = new Services { Missing = missing };
+        var syntax = SyntaxTree.ParseText("let items = [a: b]").GetRoot();
+        Assert.Null(CollectionDefaultBinding.Resolve(services, syntax, services.KeyedDefaults, [services.Key, services.Value]));
+        Assert.Equal(lookups, services.Lookups.Count);
+        Assert.Empty(services.Constructions);
+        Assert.Equal(missing, Assert.Single(services.Events));
+    }
+
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, false)]
+    public void InvalidProviderDoesNotConstructTheExposedInterface(bool accessible, bool hasAdd, bool concrete)
+    {
+        var services = new Services { Accessible = accessible, HasAdd = hasAdd };
+        Set(services.Provider, "get_IsAbstract", !concrete);
+        var syntax = SyntaxTree.ParseText("let items = [a: b]").GetRoot();
+        Assert.Null(CollectionDefaultBinding.Resolve(services, syntax, services.KeyedDefaults, [services.Key, services.Value]));
+        Assert.Single(services.Constructions);
+        Assert.Equal("Provider", Assert.Single(services.Events));
+        Assert.Equal(accessible && concrete ? 2 : 0, services.AddArity);
     }
 
     [Fact]
@@ -433,12 +476,48 @@ public sealed class ComprehensionBindingTests
             return Provider;
         }
 
-        public DictionaryTarget? DefaultTarget(DictionaryElementTypes types, SyntaxNode syntax)
+        public (string Exposed, string Implementation) ItemDefaults => ("Provider", "Provider");
+        public (string Exposed, string Implementation) KeyedDefaults => ("Contract", "Provider");
+        public List<string> Lookups { get; } = [];
+        public List<TypeSymbol[]> Constructions { get; } = [];
+        public int AddArity { get; private set; }
+        public string? Missing { get; init; }
+        public bool Accessible { get; init; } = true;
+        public bool HasAdd { get; init; } = true;
+
+        public Services()
         {
-            Assert.Same(Key, types.Key);
-            Assert.Same(Value, types.Value);
-            return new DictionaryTarget(Provider, Exposed);
+            var constructor = Make<MethodSymbol>(SymbolKind.Method, ".ctor");
+            Set(constructor, "get_IsStatic", false);
+            Set(constructor, "get_Parameters", ImmutableArray<ParameterSymbol>.Empty);
+            Set(Provider, "get_Constructors", ImmutableArray.Create(constructor));
+            Set(Provider, "get_IsAbstract", false);
         }
+
+        public NamedTypeSymbol? LookupProvider(string metadataName)
+        {
+            Lookups.Add(metadataName);
+            if (metadataName == Missing)
+                return null;
+            var type = metadataName == "Provider" ? Provider : Exposed;
+            Set(type, "Construct", (Func<object?[]?, object?>)(args =>
+            {
+                Constructions.Add(Assert.IsType<TypeSymbol[]>(Assert.Single(args!)));
+                return type;
+            }));
+            return type;
+        }
+
+        public bool CanAccessProviderMember(MethodSymbol member) => Accessible;
+
+        public MethodSymbol? LookupAdd(NamedTypeSymbol target, int parameterCount)
+        {
+            Assert.Same(Provider, target);
+            AddArity = parameterCount;
+            return HasAdd ? AddMethod : null;
+        }
+
+        public void ReportInvalidProvider(SyntaxNode syntax, string destination) => Events.Add(destination);
 
         public NamedTypeSymbol? InterfaceProvider(TypeSymbol key, TypeSymbol value)
         {
@@ -447,7 +526,7 @@ public sealed class ComprehensionBindingTests
             return Provider;
         }
 
-        public BoundExpression ConvertDictionary(BoundExpression expression, NamedTypeSymbol target, SyntaxNode syntax, bool inferred)
+        public BoundExpression ConvertCollection(BoundExpression expression, NamedTypeSymbol target, SyntaxNode syntax, bool inferred)
         {
             ConversionTarget = target;
             Inferred = inferred;

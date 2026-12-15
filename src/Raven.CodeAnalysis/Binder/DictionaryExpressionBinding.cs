@@ -4,13 +4,10 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal readonly record struct DictionaryTarget(NamedTypeSymbol Implementation, NamedTypeSymbol Exposed);
-
-internal interface DictionaryExpressionServices : DictionaryElementServices
+internal interface DictionaryExpressionServices : DictionaryElementServices, CollectionDefaultServices
 {
-    DictionaryTarget? DefaultTarget(DictionaryElementTypes types, SyntaxNode syntax);
     NamedTypeSymbol? InterfaceProvider(TypeSymbol key, TypeSymbol value);
-    BoundExpression ConvertDictionary(BoundExpression expression, NamedTypeSymbol target, SyntaxNode syntax, bool inferred);
+    BoundExpression ConvertCollection(BoundExpression expression, NamedTypeSymbol target, SyntaxNode syntax, bool inferred);
     BoundExpression InvalidDictionary(SyntaxNode syntax, string? destination);
     BoundExpression BindPart(ExpressionSyntax syntax, TypeSymbol? target);
     BoundExpression ConvertPart(ExpressionSyntax syntax, BoundExpression expression, TypeSymbol target);
@@ -40,25 +37,25 @@ internal static class DictionaryExpressionBinding
                 if (services.InterfaceProvider(arguments[0], arguments[1]) is { } provider)
                 {
                     var concrete = BindTarget(services, diagnostics, syntax, elements, provider);
-                    return services.ConvertDictionary(concrete, named, syntax, inferred: false);
+                    return services.ConvertCollection(concrete, named, syntax, inferred: false);
                 }
             }
             return BindTarget(services, diagnostics, syntax, elements, named);
         }
 
         if (DictionaryElementInference.Infer(services, diagnostics, elements) is not { } types ||
-            services.DefaultTarget(types, syntax) is not { } resolved)
+            CollectionDefaultBinding.Resolve(services, syntax, services.KeyedDefaults, [types.Key, types.Value]) is not { } resolved)
             return services.InvalidDictionary(syntax, null);
 
-        var dictionary = BindTarget(services, diagnostics, syntax, elements, resolved.Implementation);
+        var dictionary = BindTarget(services, diagnostics, syntax, elements, resolved.Implementation, resolved.Add);
         return dictionary.Type?.TypeKind == TypeKind.Error
-            ? dictionary : services.ConvertDictionary(dictionary, resolved.Exposed, syntax, inferred: true);
+            ? dictionary : services.ConvertCollection(dictionary, resolved.Exposed, syntax, inferred: true);
     }
 
     private static BoundExpression BindTarget(DictionaryExpressionServices services, DiagnosticBag diagnostics,
-        SyntaxNode syntax, SeparatedSyntaxList<CollectionElementSyntax> elements, NamedTypeSymbol target)
+        SyntaxNode syntax, SeparatedSyntaxList<CollectionElementSyntax> elements, NamedTypeSymbol target, MethodSymbol? insertion = null)
     {
-        if (FindAdd(target) is not { } add)
+        if ((insertion ?? FindAdd(target)) is not { } add)
             return services.InvalidDictionary(syntax, target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat));
 
         var parameters = add.Parameters;

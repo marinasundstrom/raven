@@ -11,7 +11,6 @@ internal interface CollectionExpressionServices : DictionaryExpressionServices
     TypeSymbol? SpanItem(TypeSymbol? target);
     bool HasBuilder(NamedTypeSymbol target);
     bool AcceptsArray(NamedTypeSymbol target);
-    MethodSymbol? LookupAdd(NamedTypeSymbol target);
     BoundExpression ConvertUnion(BoundExpression expression, TypeSymbol target, SyntaxNode syntax);
     BoundExpression? Build(SyntaxNode syntax, TypeSymbol target, IReadOnlyList<BoundExpression> elements, IReadOnlyList<SyntaxNode> nodes);
     BoundExpression? BindEnumerable(SyntaxNode syntax, NamedTypeSymbol target, IReadOnlyList<BoundExpression> elements, IReadOnlyList<SyntaxNode> nodes);
@@ -19,7 +18,6 @@ internal interface CollectionExpressionServices : DictionaryExpressionServices
     void ValidateSpread(TypeSymbol source, TypeSymbol target, SyntaxNode syntax);
     int? KnownLength(IReadOnlyList<BoundExpression> elements, SyntaxNode syntax);
     TypeSymbol InferredArray(TypeSymbol element, int? length);
-    BoundExpression DefaultCollection(SyntaxNode syntax, TypeSymbol element, ImmutableArray<BoundExpression> elements);
     BoundExpression InvalidCollection(SyntaxNode syntax, TypeSymbol? invalidArray);
 }
 
@@ -173,7 +171,7 @@ internal static class CollectionExpressionBinding
                 return built;
             if (target is NamedTypeSymbol collection)
             {
-                if (services.LookupAdd(collection) is { } add && HasConstructor(collection))
+                if (services.LookupAdd(collection, 1) is { } add && HasConstructor(collection))
                     return new BoundCollectionExpression(collection, ConvertItems(services, expressions, nodes, add.Parameters[0].Type, syntax), add);
                 if (services.BindEnumerable(syntax, collection, expressions, nodes) is { } enumerable)
                     return enumerable;
@@ -189,7 +187,12 @@ internal static class CollectionExpressionBinding
 
         var converted = ConvertItems(services, expressions, nodes, inferred.Element, null);
         if (!array)
-            return services.DefaultCollection(syntax, inferred.Element, converted);
+        {
+            if (CollectionDefaultBinding.Resolve(services, syntax, services.ItemDefaults, [inferred.Element]) is not { } resolved)
+                return services.InvalidCollection(syntax, null);
+            var collection = new BoundCollectionExpression(resolved.Implementation, converted, resolved.Add);
+            return services.ConvertCollection(collection, resolved.Exposed, syntax, inferred: true);
+        }
 
         var size = hasSpread ? services.KnownLength(expressions, syntax) : expressions.Count;
         return new BoundCollectionExpression(services.InferredArray(inferred.Element, size), converted);

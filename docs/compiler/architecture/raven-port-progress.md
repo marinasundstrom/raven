@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Default collection providers (2026-12-15)
+
+C# and Raven now resolve the runtime contract's exposed and construction
+types in the same helper for item and keyed literals. Matching names need
+one lookup, and a shared definition needs one construction. Missing types
+stop resolution before construction. The selected Add method flows into
+the bound expression without repeating lookup for dictionary entries.
+
+The former dictionary path accepted a comparer-only provider or private
+construction and insertion methods. Three controlled neoCLR cases
+reproduced this before the fix. Both implementations now validate the
+default provider during binding. Native comparer selection and insertion
+remain open as described in the [CLI bridge](../neoclr-cli-bridge.md).
+
+On .NET 11, 185 focused tests and 6,504 C# parity tests passed. The
+isolated Raven component passed ILVerify and 334 shared tests with the
+same temporary reference adjustments as builder discovery. The native
+target checks used source providers and host references, without native
+execution.
+
 ## Common-type inference and union projection (2026-12-15)
 
 C# and Raven share the decision order for pairs of types in collections,

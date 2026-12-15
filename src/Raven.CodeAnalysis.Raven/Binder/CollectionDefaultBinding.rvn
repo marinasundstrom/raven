@@ -1,0 +1,54 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface CollectionDefaultServices {
+    val ItemDefaults: (Exposed: string, Implementation: string) { get; }
+
+    val KeyedDefaults: (Exposed: string, Implementation: string) { get; }
+
+    func LookupProvider(metadataName: string) -> NamedTypeSymbol?
+
+    func CanAccessProviderMember(member: MethodSymbol) -> bool
+
+    func LookupAdd(target: NamedTypeSymbol, parameterCount: int) -> MethodSymbol?
+
+    func ReportInvalidProvider(syntax: SyntaxNode, destination: string) -> unit
+}
+
+internal readonly record struct CollectionProvider(Implementation: NamedTypeSymbol, Exposed: NamedTypeSymbol, Add: MethodSymbol)
+
+internal static class CollectionDefaultBinding {
+    internal static func Resolve(services: CollectionDefaultServices, syntax: SyntaxNode,
+        names: (Exposed: string, Implementation: string), arguments: TypeSymbol[]) -> CollectionProvider? {
+        let contract: NamedTypeSymbol = services.LookupProvider(names.Exposed) else {
+            services.ReportInvalidProvider(syntax, names.Exposed)
+            return null
+        }
+
+        let candidate = if names.Implementation == names.Exposed then contract else services.LookupProvider(names.Implementation)
+        let definition: NamedTypeSymbol = candidate else {
+            services.ReportInvalidProvider(syntax, names.Implementation)
+            return null
+        }
+
+        let provider = (NamedTypeSymbol)definition.Construct(arguments)
+        if provider.IsAbstract || !CanConstruct(services, provider) ||
+            services.LookupAdd(provider, arguments.Length) is not MethodSymbol add {
+            services.ReportInvalidProvider(syntax, names.Implementation)
+            return null
+        }
+
+        let exposed = if object.ReferenceEquals(contract, definition) then provider else (NamedTypeSymbol)contract.Construct(arguments)
+        return CollectionProvider(provider, exposed, add)
+    }
+
+    private static func CanConstruct(services: CollectionDefaultServices, provider: NamedTypeSymbol) -> bool {
+        for constructor in provider.Constructors {
+            if !constructor.IsStatic && constructor.Parameters.IsEmpty && services.CanAccessProviderMember(constructor) {
+                return true
+            }
+        }
+        return false
+    }
+}

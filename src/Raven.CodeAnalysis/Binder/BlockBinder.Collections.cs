@@ -23,9 +23,26 @@ partial class BlockBinder : CollectionBuilderServices, CollectionBuilderLookup
         return conversion.Exists && conversion.IsImplicit;
     }
 
-    MethodSymbol? CollectionExpressionServices.LookupAdd(NamedTypeSymbol target)
-        => new SymbolQuery("Add", target, IsStatic: false).Lookup(this)
-            .OfType<MethodSymbol>().FirstOrDefault(static method => method.Parameters.Length == 1);
+    (string Exposed, string Implementation) CollectionDefaultServices.ItemDefaults => Compilation.DefaultItemCollectionTypes;
+
+    (string Exposed, string Implementation) CollectionDefaultServices.KeyedDefaults => Compilation.DefaultKeyedCollectionTypes;
+
+    NamedTypeSymbol? CollectionDefaultServices.LookupProvider(string metadataName) => Compilation.GetTypeByMetadataName(metadataName);
+
+    bool CollectionDefaultServices.CanAccessProviderMember(MethodSymbol member) => IsSymbolAccessible(member);
+
+    MethodSymbol? CollectionDefaultServices.LookupAdd(NamedTypeSymbol target, int parameterCount)
+    {
+        foreach (var member in new SymbolQuery("Add", target, IsStatic: false).Lookup(this))
+        {
+            if (member is MethodSymbol method && method.Parameters.Length == parameterCount && IsSymbolAccessible(method))
+                return method;
+        }
+        return null;
+    }
+
+    void CollectionDefaultServices.ReportInvalidProvider(SyntaxNode syntax, string destination)
+        => ReportCannotConvertFromTypeToType("collection literal", destination, syntax.GetLocation());
 
     BoundExpression CollectionExpressionServices.ConvertUnion(BoundExpression expression, TypeSymbol target, SyntaxNode syntax)
         => expression.Type is { } source && IsAssignable(target, source, out var conversion)
@@ -144,26 +161,5 @@ partial class BlockBinder : CollectionBuilderServices, CollectionBuilderLookup
             ReportCannotConvertFromTypeToType("array expression",
                 invalidArray.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation());
         return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-    }
-
-    BoundExpression CollectionExpressionServices.DefaultCollection(SyntaxNode syntax, TypeSymbol inferredElementType,
-        ImmutableArray<BoundExpression> converted)
-    {
-        var defaultTypes = Compilation.DefaultItemCollectionTypes;
-        if (!TryResolveDefaultCollectionTypes(defaultTypes, [inferredElementType], syntax,
-                out var exposedType, out var implementationType))
-            return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-
-        var inferredAddMethod = new SymbolQuery("Add", implementationType, IsStatic: false)
-            .Lookup(this).OfType<MethodSymbol>()
-            .FirstOrDefault(method => method.Parameters.Length == 1);
-        if (inferredAddMethod is null || !implementationType.Constructors.Any(ctor => !ctor.IsStatic && ctor.Parameters.IsEmpty))
-        {
-            ReportCannotConvertFromTypeToType("collection literal", implementationType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-        }
-
-        var collection = new BoundCollectionExpression(implementationType, converted, inferredAddMethod);
-        return ConvertDefaultCollection(collection, exposedType, syntax);
     }
 }

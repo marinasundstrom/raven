@@ -13,8 +13,6 @@ internal interface CollectionExpressionServices : DictionaryExpressionServices {
 
     func AcceptsArray(target: NamedTypeSymbol) -> bool
 
-    func LookupAdd(target: NamedTypeSymbol) -> MethodSymbol?
-
     func ConvertUnion(expression: BoundExpression, target: TypeSymbol, syntax: SyntaxNode) -> BoundExpression
 
     func Build(syntax: SyntaxNode, target: TypeSymbol, elements: IReadOnlyList<BoundExpression>, nodes: IReadOnlyList<SyntaxNode>) -> BoundExpression?
@@ -28,8 +26,6 @@ internal interface CollectionExpressionServices : DictionaryExpressionServices {
     func KnownLength(elements: IReadOnlyList<BoundExpression>, syntax: SyntaxNode) -> int?
 
     func InferredArray(element: TypeSymbol, length: int?) -> TypeSymbol
-
-    func DefaultCollection(syntax: SyntaxNode, element: TypeSymbol, elements: ImmutableArray<BoundExpression>) -> BoundExpression
 
     func InvalidCollection(syntax: SyntaxNode, invalidArray: TypeSymbol?) -> BoundExpression
 }
@@ -197,7 +193,7 @@ internal static class CollectionExpressionBinding {
                 return built
             }
             if let collection: NamedTypeSymbol = destination {
-                if services.LookupAdd(collection) is MethodSymbol add && HasConstructor(collection) {
+                if services.LookupAdd(collection, 1) is MethodSymbol add && HasConstructor(collection) {
                     return BoundCollectionExpression(collection, ConvertItems(services, expressions, nodes, add.Parameters[0].Type, syntax), add)
                 }
                 if let enumerable: BoundExpression = services.BindEnumerable(syntax, collection, expressions, nodes) {
@@ -214,7 +210,11 @@ internal static class CollectionExpressionBinding {
 
         let converted = ConvertItems(services, expressions, nodes, inferred.Element, null)
         if !array {
-            return services.DefaultCollection(syntax, inferred.Element, converted)
+            let resolved: CollectionProvider = CollectionDefaultBinding.Resolve(services, syntax, services.ItemDefaults, [inferred.Element]) else {
+                return services.InvalidCollection(syntax, null)
+            }
+            let collection = BoundCollectionExpression(resolved.Implementation, converted, resolved.Add)
+            return services.ConvertCollection(collection, resolved.Exposed, syntax, inferred: true)
         }
 
         let size: int? = if hasSpread then services.KnownLength(expressions, syntax) else expressions.Count

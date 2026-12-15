@@ -873,6 +873,14 @@ array, immutable-collection or cross-target fallbacks. Explicit target typing
 retains its existing construction paths. The old collection bang token and syntax
 mutability properties have been removed from both maintained syntax APIs.
 
+For inferred literals, `CollectionDefaultBinding` resolves the exposed type
+before the implementation. A single definition serves both roles on .NET
+and is constructed once. The current construction path requires a concrete
+provider, an accessible parameterless instance constructor and an accessible
+instance `Add` with one parameter for items or two for key/value entries.
+The binder retains the selected method on the bound expression. A missing
+or unusable provider produces a conversion diagnostic at the literal.
+
 Native interface mutability, comparer selection and construction/insertion gaps
 remain documented in [the CLI bridge](neoclr-cli-bridge.md). Readonly interfaces
 do not promise immutable storage. No new public runtime configuration or native

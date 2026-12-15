@@ -4,19 +4,21 @@ namespace Raven.CodeAnalysis;
 
 partial class BlockBinder : DictionaryExpressionServices, CollectionLengthServices
 {
-    DictionaryTarget? DictionaryExpressionServices.DefaultTarget(DictionaryElementTypes types, SyntaxNode syntax)
-        => TryResolveDefaultCollectionTypes(Compilation.DefaultKeyedCollectionTypes, [types.Key, types.Value], syntax,
-            out var exposed, out var implementation) ? new DictionaryTarget(implementation, exposed) : null;
-
     NamedTypeSymbol? DictionaryExpressionServices.InterfaceProvider(TypeSymbol key, TypeSymbol value)
         => Compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") is NamedTypeSymbol definition
             ? (NamedTypeSymbol)definition.Construct(key, value) : null;
 
-    BoundExpression DictionaryExpressionServices.ConvertDictionary(BoundExpression expression, NamedTypeSymbol target,
+    BoundExpression DictionaryExpressionServices.ConvertCollection(BoundExpression expression, NamedTypeSymbol target,
         SyntaxNode syntax, bool inferred)
     {
         if (inferred)
-            return ConvertDefaultCollection(expression, target, syntax);
+        {
+            if (IsAssignable(target, expression, out var inferredConversion))
+                return ApplyConversion(expression, target, inferredConversion, syntax);
+            ReportCannotConvertFromTypeToType(expression.Type!.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation());
+            return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
+        }
 
         var conversion = Compilation.ClassifyConversion(expression.Type!, target);
         return conversion.Exists && conversion.IsImplicit

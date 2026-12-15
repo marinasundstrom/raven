@@ -169,7 +169,11 @@ public sealed class CollectionExpressionBindingTests
         services.Inputs.Enqueue(services.Key);
         var result = Bind(services, "a, b", null);
         Assert.Same(services.Provider, result.Type);
-        Assert.Same(services.Value, services.DefaultItem);
+        Assert.Same(services.Value, Assert.Single(Assert.Single(services.Constructions)));
+        Assert.Equal(["Provider"], services.Lookups);
+        Assert.Same(services.Provider, services.ConversionTarget);
+        Assert.Same(services.AddMethod, Assert.IsType<BoundCollectionExpression>(result).CollectionSymbol);
+        Assert.Equal(1, services.AddArity);
     }
 
     [Fact]
@@ -277,12 +281,10 @@ public sealed class CollectionExpressionBindingTests
         public BoundExpression? BuilderResult { get; private set; }
 
         public DiagnosticBag Diagnostics { get; } = new();
-        public TypeSymbol? DefaultItem { get; private set; }
 
         public TypeSymbol? SpanItem(TypeSymbol? target) => ReferenceEquals(target, Span) ? Item : null;
         public bool HasBuilder(NamedTypeSymbol target) => ReferenceEquals(target, Provider);
         public bool AcceptsArray(NamedTypeSymbol target) => false;
-        public MethodSymbol? LookupAdd(NamedTypeSymbol target) => AddMethod;
         public BoundExpression ConvertUnion(BoundExpression expression, TypeSymbol target, SyntaxNode syntax) => expression;
         public BoundExpression? Build(SyntaxNode syntax, TypeSymbol target, IReadOnlyList<BoundExpression> elements, IReadOnlyList<SyntaxNode> nodes)
         {
@@ -299,12 +301,6 @@ public sealed class CollectionExpressionBindingTests
         public int? KnownLength(IReadOnlyList<BoundExpression> elements, SyntaxNode syntax) => (int?)CollectionLength.Measure(this, elements);
         public override TypeSymbol ArrayType(TypeSymbol element) => Vector(element, null);
         public TypeSymbol InferredArray(TypeSymbol element, int? length) => Vector(element, length);
-
-        public BoundExpression DefaultCollection(SyntaxNode syntax, TypeSymbol element, ImmutableArray<BoundExpression> elements)
-        {
-            DefaultItem = element;
-            return new BoundCollectionExpression(Provider, elements);
-        }
 
         public BoundExpression InvalidCollection(SyntaxNode syntax, TypeSymbol? invalidArray) => new BoundErrorExpression(ErrorType);
     }

@@ -10041,39 +10041,6 @@ partial class BlockBinder : BlockDeclarationBinder, CommonTypeServices
     private BoundExpression BindArrayExpression(ArrayExpressionSyntax syntax)
         => CollectionExpressionBinding.Bind(this, _diagnostics, syntax, syntax.Elements, GetTargetType(syntax), array: true);
 
-    private bool TryResolveDefaultCollectionTypes(
-        (string Exposed, string Implementation) names,
-        TypeSymbol[] arguments,
-        SyntaxNode syntax,
-        [NotNullWhen(true)] out NamedTypeSymbol? exposedType,
-        [NotNullWhen(true)] out NamedTypeSymbol? implementationType)
-    {
-        exposedType = null;
-        implementationType = null;
-        var exposedDefinition = Compilation.GetTypeByMetadataName(names.Exposed);
-        var implementationDefinition = names.Exposed == names.Implementation
-            ? exposedDefinition
-            : Compilation.GetTypeByMetadataName(names.Implementation);
-        if (exposedDefinition is null || implementationDefinition is null)
-        {
-            ReportCannotConvertFromTypeToType("collection literal", exposedDefinition is null ? names.Exposed : names.Implementation, syntax.GetLocation());
-            return false;
-        }
-
-        exposedType = (NamedTypeSymbol)exposedDefinition.Construct(arguments);
-        implementationType = ReferenceEquals(exposedDefinition, implementationDefinition)
-            ? exposedType : (NamedTypeSymbol)implementationDefinition.Construct(arguments);
-        return true;
-    }
-
-    private BoundExpression ConvertDefaultCollection(BoundExpression collection, NamedTypeSymbol exposedType, SyntaxNode syntax)
-    {
-        if (IsAssignable(exposedType, collection, out var conversion))
-            return ApplyConversion(collection, exposedType, conversion, syntax);
-        ReportCannotConvertFromTypeToType(collection.Type!.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), exposedType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation());
-        return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-    }
-
     private BoundExpression BindBooleanComprehensionCondition(ExpressionSyntax conditionSyntax)
     {
         var condition = BindExpression(conditionSyntax);

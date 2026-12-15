@@ -82,8 +82,10 @@ backing storage; existing mutable implementations may provide storage.
 This policy is not yet a claim of complete native literal support. The current
 runtime's `List<T>` still exposes mutation and needs reconciliation. Its
 `HashMap` requires a comparer and lacks the default construction/insertion
-contract used here. Missing providers are diagnosed rather than silently using
-.NET collections. Native comparer selection, duplicate-key handling and runtime
+contract used here. The compiler reports an error at the literal if the
+provider is missing or cannot supply an accessible parameterless constructor
+and an accessible instance `Add`. It never substitutes a .NET collection.
+Native comparer selection, duplicate-key handling and runtime
 execution remain integration work. Explicit supported collection types continue
 to follow their existing construction contracts.
 
