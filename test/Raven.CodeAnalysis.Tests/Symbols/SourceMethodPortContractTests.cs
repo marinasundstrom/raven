@@ -61,6 +61,23 @@ public sealed class SourceMethodPortContractTests
     }
 
     [Fact]
+    public void ParameterReadsReuseImmutableStorageAndRebindingPreservesPreviousSnapshots()
+    {
+        var method = Method("Run");
+        var first = new SourceParameterSymbol("input", Named("Test", "Input"), method, null, null, [], []);
+        method.SetParameters([first]);
+        var snapshot = method.Parameters;
+        Assert.True(snapshot == method.Parameters);
+        Assert.Same(first, Assert.Single(snapshot));
+
+        var next = new SourceParameterSymbol("extra", Named("Test", "Extra"), method, null, null, [], []);
+        method.SetParameters([first, next]);
+        Assert.Same(first, Assert.Single(snapshot));
+        Assert.Same(next, method.Parameters[1]);
+        Assert.True(method.Parameters == method.Parameters);
+    }
+
+    [Fact]
     public void RebindingEquivalentParametersRetainsTheirIdentity()
     {
         var method = Method("F");

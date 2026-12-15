@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reuse source method parameter storage (2026-12-15)
+
+SourceMethodSymbol.Parameters uses ImmutableArray.CastUp in both compilers.
+Repeated reads no longer enumerate and copy the parameter list. A shared
+test checks that reads reuse storage and that changing the signature leaves
+the previous snapshot intact.
+
+On .NET 11, 93 baseline and 94 focused tests passed along with 6,959 C# parity
+cases. The isolated probe compiled SourceMethodSymbol and its generated visitor
+partial under a distinct type name beside the snapshot. IL verification and 138
+shared tests passed, including the ref-safety group. Existing null assertion
+warnings (RAV0403) remain elsewhere in SourceMethodSymbol. The neoCLR metadata
+probe passed and all three interpreter checks returned 42.
+
 ## Scoped parameter contracts (2026-12-15)
 
 Ported override, explicit implementation and partial method parameter checks.

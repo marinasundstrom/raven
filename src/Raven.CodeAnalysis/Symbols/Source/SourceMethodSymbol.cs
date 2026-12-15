@@ -100,7 +100,7 @@ internal partial class SourceMethodSymbol : SourceSymbol, MethodSymbol, MethodOv
 
     public TypeSymbol ReturnType => _returnType;
 
-    public ImmutableArray<ParameterSymbol> Parameters => _parameters.Cast<ParameterSymbol>().ToImmutableArray();
+    public ImmutableArray<ParameterSymbol> Parameters => ImmutableArray<ParameterSymbol>.CastUp<SourceParameterSymbol>(_parameters);
 
     public ImmutableArray<AttributeData> GetReturnTypeAttributes()
     {

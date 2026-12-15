@@ -124,7 +124,7 @@ internal open partial class SourceMethodSymbol : SourceSymbol, MethodSymbol, Met
 
     val ReturnType: TypeSymbol => _returnType
 
-    val Parameters: ImmutableArray<ParameterSymbol> => _parameters.Cast<ParameterSymbol>().ToImmutableArray()
+    val Parameters: ImmutableArray<ParameterSymbol> => ImmutableArray<ParameterSymbol>.CastUp<SourceParameterSymbol>(_parameters)
 
     func GetReturnTypeAttributes() -> ImmutableArray<AttributeData> {
         if _lazyReturnTypeAttributes.IsDefault {
