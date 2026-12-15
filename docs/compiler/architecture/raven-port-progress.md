@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bound await analysis (2026-12-15)
+
+Extracted the await walker from the C# async lowerer and ported it to
+Raven. The original walker missed async for loops before expansion.
+The shared test failed on a bound loop with no explicit await and now
+passes. Both implementations skip nested functions, reuse ordinary
+initializer traversal and stop looking once suspension is established.
+Removed the unused second detector from the C# lowerer.
+
+On .NET 11, 155 baseline tests and 161 focused tests after the change
+passed, including execution and IL verification for async code. C# parity
+passed 6,896 tests. The IL-verified Raven probe passed 78 tests, including
+the six new walker cases. Native neoCLR execution was not exercised.
+
 ## Compilation and tree diagnostic collection (2026-12-15)
 
 Both compilers use one collector for the whole compilation and individual

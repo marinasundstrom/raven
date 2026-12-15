@@ -83,28 +83,7 @@ internal static class AsyncLowerer
         return false;
     }
 
-    public static bool ContainsAwait(BoundNode node)
-    {
-        if (node is null)
-            throw new ArgumentNullException(nameof(node));
-
-        var finder = new AwaitExpressionFinder();
-
-        switch (node)
-        {
-            case BoundBlockStatement block:
-                finder.VisitBlockStatement(block);
-                break;
-            case BoundExpression expression:
-                finder.VisitExpression(expression);
-                break;
-            default:
-                finder.Visit(node);
-                break;
-        }
-
-        return finder.FoundAwait;
-    }
+    public static bool ContainsAwait(BoundNode node) => BoundAwaitAnalysis.ContainsAwait(node);
 
     internal static ImmutableArray<LocalSymbol> GetLocalsCapturedAcrossAwait(BoundNode body)
         => AwaitCaptureWalker.Analyze(body).Keys.ToImmutableArray();
@@ -3274,45 +3253,6 @@ internal static class AsyncLowerer
             return new BoundConversionExpression(expression, targetType, conversion);
         }
 
-        private static bool ContainsAwait(BoundExpression expression)
-        {
-            var visitor = new AwaitDetector();
-            visitor.VisitExpression(expression);
-            return visitor.FoundAwait;
-        }
-
-        private sealed class AwaitDetector : BoundTreeWalker
-        {
-            public bool FoundAwait { get; private set; }
-
-            public override void VisitAwaitExpression(BoundAwaitExpression node)
-            {
-                FoundAwait = true;
-            }
-
-            public override void VisitExpression(BoundExpression? node)
-            {
-                if (FoundAwait || node is null)
-                    return;
-
-                if (node is BoundPropagateExpression propagateExpression)
-                {
-                    VisitExpression(propagateExpression.Operand);
-                    return;
-                }
-
-                base.VisitExpression(node);
-            }
-
-            public override void VisitStatement(BoundStatement? node)
-            {
-                if (FoundAwait || node is null)
-                    return;
-
-                base.VisitStatement(node);
-            }
-        }
-
         private ImmutableArray<LocalSymbol> FilterLocalsToDispose(ImmutableArray<LocalSymbol> locals)
         {
             if (_hoistableLocals.Count == 0 || locals.IsDefaultOrEmpty)
@@ -4337,73 +4277,6 @@ internal static class AsyncLowerer
         public SynthesizedAsyncStateMachineTypeSymbol? StateMachine { get; }
 
         public AsyncMethodAnalysis Analysis { get; }
-    }
-
-    private sealed class AwaitExpressionFinder : BoundTreeWalker
-    {
-        public bool FoundAwait { get; private set; }
-
-        public override void VisitStatement(BoundStatement statement)
-        {
-            if (FoundAwait)
-                return;
-
-            if (statement is BoundFunctionStatement)
-                return;
-
-            base.VisitStatement(statement);
-        }
-
-        public override void VisitExpression(BoundExpression node)
-        {
-            if (FoundAwait)
-                return;
-
-            if (node is BoundPropagateExpression propagateExpression)
-            {
-                VisitExpression(propagateExpression.Operand);
-                return;
-            }
-
-            base.VisitExpression(node);
-        }
-
-        public override void VisitYieldStatement(BoundYieldStatement node)
-        {
-            FoundAwait |= node.Iteration?.Kind == ForIterationKind.Async;
-            base.VisitYieldStatement(node);
-        }
-
-        public override void VisitYieldExpression(BoundYieldExpression node)
-        {
-            FoundAwait |= node.Iteration?.Kind == ForIterationKind.Async;
-            base.VisitYieldExpression(node);
-        }
-
-        public override void VisitAwaitExpression(BoundAwaitExpression node)
-        {
-            FoundAwait = true;
-        }
-
-        public override void VisitFunctionExpression(BoundFunctionExpression node)
-        {
-            // Nested lambdas are lowered independently.
-        }
-
-        public override void VisitLocalDeclarationStatement(BoundLocalDeclarationStatement node)
-        {
-            if (FoundAwait)
-                return;
-
-            foreach (var declarator in node.Declarators)
-            {
-                if (declarator.Initializer is not null)
-                    VisitExpression(declarator.Initializer);
-
-                if (FoundAwait)
-                    break;
-            }
-        }
     }
 
     private static BoundStatement? CreateBuilderInitializationStatement(

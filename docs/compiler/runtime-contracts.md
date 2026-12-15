@@ -715,6 +715,13 @@ suspension and disposal. No new runtime or metadata format is required.
 
 ## Async enumeration (2026-12-13)
 
+BoundAwaitAnalysis recognizes an asynchronous iteration before the
+loop has been expanded. This covers `await for` and both statement and
+expression forms of asynchronous `yield from`. A synchronous loop still
+requires visiting its collection and body. Nested functions and lambdas
+own their own suspension points. This shared query does not select a
+runtime representation or enable async enumeration on a target.
+
 Before state-machine analysis, AwaitLoopLowering acquires one cursor,
 awaits each advance, reads Current for a bound item and awaits optional
 disposal on exit. Source labels belong to the loop inside the protected
