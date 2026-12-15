@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## User-defined unary and binary operator binding (2026-12-15)
+
+C# and Raven share the same selection procedure for ordinary and checked
+operators, constrained receivers, ambiguity and lifted equality. The host
+provides resolution, diagnostics, argument conversion and local creation.
+Previously, a lifted equality comparison could call both operands twice,
+evaluate the right operand first or skip a non-nullable operand. Capturing
+the two expressions before testing either fixes those observable effects.
+
+The .NET 11 baseline passed 140 operator and 13 nullable cases. Four new
+execution cases reproduced the issue. After the fix all 392 expanded
+tests and 6,694 C# parity cases passed. The isolated Raven build passed
+ILVerify and 572 tests including all seven new binding cases. The runtime
+tests use the C# bootstrap compiler. The isolated probe still uses the
+earlier Raven assembly and the receiver partial described below. Full
+self-hosting and native neoCLR execution remain unverified.
+
 ## User-defined operator candidate lookup (2026-12-15)
 
 Both implementations gather declared and extension operators once per

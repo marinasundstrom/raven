@@ -165,6 +165,11 @@ Conversions follow the same style:
 These conversion members are resolved using the same lookup rules as other
 static members.
 
+When Raven lifts a value type’s user-defined `==` or `!=` to nullable
+operands, it evaluates both operands once, from left to right. It calls
+the selected operator only if both values are present. Two absent values
+compare equal, and one absent value compares unequal to a present value.
+
 When retaining a direct null check, prefer `is null` / `is not null` for strict
 identity testing. Raven's analyzer recommends these forms over
 `== null`/`!= null` and provides a code fix. This is a compatibility preference

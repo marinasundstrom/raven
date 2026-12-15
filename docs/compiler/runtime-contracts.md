@@ -1,5 +1,16 @@
 # Runtime Contracts
 
+## User-defined operator calls (2026-12-15)
+
+Unary and binary binding share checked overload selection. An inapplicable
+checked set permits ordinary fallback. An ambiguous set reports a diagnostic
+without retrying. Static abstract interface calls keep their constrained
+receiver. For lifted equality, the binder captures both operands before
+testing for values and invokes the operator on the captured values. This
+preserves side effects even when a missing value determines the result.
+The change concerns nullable value types. It introduces no mapping from
+neoCLR Optional to .NET Nullable.
+
 ## Static extension operators (2026-12-15)
 
 For a static user-defined operator, receiver lookup uses the extension

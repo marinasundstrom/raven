@@ -16,6 +16,62 @@ public sealed class NullableValueMemberTests
     }
 
     [Theory]
+    [InlineData(true, true, "==")]
+    [InlineData(true, true, "!=")]
+    [InlineData(true, false, "==")]
+    [InlineData(false, true, "!=")]
+    public void LiftedEqualityEvaluatesOperandsOnceInOrder(bool nullableLeft, bool nullableRight, string op)
+    {
+        var leftType = nullableLeft ? "TextSpan?" : "TextSpan";
+        var rightType = nullableRight ? "TextSpan?" : "TextSpan";
+        var tree = SyntaxTree.ParseText($$"""
+            import Raven.CodeAnalysis.Text.*
+
+            class Probe {
+                static var Trace: int = 0
+
+                static func Left(value: {{leftType}}) -> {{leftType}} {
+                    Trace = Trace * 10 + 1
+                    return value
+                }
+
+                static func Right(value: {{rightType}}) -> {{rightType}} {
+                    Trace = Trace * 10 + 2
+                    return value
+                }
+
+                static func Compare(left: {{leftType}}, right: {{rightType}}) -> bool {
+                    Trace = 0
+                    return Left(left) {{op}} Right(right)
+                }
+            }
+            """);
+        var compilation = Compilation.Create("LiftedEffects", [tree],
+            [.. TestMetadataReferences.Default, MetadataReference.CreateFromFile(typeof(Raven.CodeAnalysis.Text.TextSpan).Assembly.Location)],
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var probe = loaded.Assembly.GetType("Probe")!;
+        var compare = probe.GetMethod("Compare")!;
+        var value = new Raven.CodeAnalysis.Text.TextSpan(10, 3);
+        Check(value, value);
+        if (nullableLeft)
+            Check(null, value);
+        if (nullableRight)
+            Check(value, null);
+        if (nullableLeft && nullableRight)
+            Check(null, null);
+
+        void Check(Raven.CodeAnalysis.Text.TextSpan? left, Raven.CodeAnalysis.Text.TextSpan? right)
+        {
+            Assert.Equal(op == "==" ? left == right : left != right, compare.Invoke(null, [left, right]));
+            Assert.Equal(12, probe.GetProperty("Trace")!.GetValue(null));
+        }
+    }
+
+    [Theory]
     [InlineData("left == right", true, false)]
     [InlineData("left != right", false, true)]
     [InlineData("right == left", true, false)]

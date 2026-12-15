@@ -1,0 +1,150 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface UserDefinedOperatorServices : OperatorCandidateServices {
+    val ErrorType: TypeSymbol { get; }
+
+    val UnitType: TypeSymbol { get; }
+
+    func Resolve(methods: ImmutableArray<MethodSymbol>, arguments: BoundArgument[], syntax: SyntaxNode?) -> OverloadResolutionResult
+
+    func Ambiguous(kind: SyntaxKind, candidates: ImmutableArray<MethodSymbol>, location: Location?) -> BoundExpression
+
+    func Convert(method: MethodSymbol, arguments: BoundArgument[], syntax: SyntaxNode?, location: Location?) -> BoundExpression[]
+
+    func Temporary(name: string, type: TypeSymbol, syntax: SyntaxNode?) -> LocalSymbol
+
+    func HasValue(value: BoundExpression) -> BoundExpression
+
+    func Boolean(value: bool) -> BoundLiteralExpression
+}
+
+internal static class UserDefinedOperatorBinding {
+    internal static func Bind(host: UserDefinedOperatorServices, kind: SyntaxKind, left: BoundExpression,
+        right: BoundExpression?, location: Location?, leftSyntax: ExpressionSyntax?, rightSyntax: ExpressionSyntax?,
+        syntax: SyntaxNode?) -> BoundExpression? {
+        let arity = if right is null then 1 else 2
+        if !OperatorFacts.TryGetUserDefinedOperatorInfo(kind, arity, out let info) {
+            return null
+        }
+
+        let name = info.MetadataName
+        let leftType = OperandType(host, left)
+        let rightType = if let operand: BoundExpression = right then OperandType(host, operand) else leftType
+        if kind is SyntaxKind.EqualsEqualsToken or SyntaxKind.NotEqualsToken {
+            if let other: BoundExpression = right {
+                if let lifted: BoundExpression = Lift(host, kind, name, left, other, leftType, rightType,
+                    location, leftSyntax, rightSyntax, syntax) {
+                    return lifted
+                }
+            }
+        }
+
+        let methods = OperatorCandidateLookup.Find(host, name, leftType, rightType, location)
+        if methods.IsDefaultOrEmpty {
+            return null
+        }
+
+        let first = BoundArgument(left, RefKind.None, null, leftSyntax)
+        let arguments: BoundArgument[] = if let operand: BoundExpression = right {
+            [first, BoundArgument(operand, RefKind.None, null, rightSyntax)]
+        } else {
+            [first]
+        }
+        var preferred = ImmutableArray<MethodSymbol>.Empty
+        if CheckedBinding.IsCheckedContext(syntax ?? leftSyntax) {
+            if let checkedName: string = OperatorFacts.GetCheckedMetadataName(name) {
+                preferred = OperatorCandidateLookup.Find(host, checkedName, leftType, rightType, location)
+            }
+        }
+        return Invoke(host, kind, methods, preferred, arguments, leftType, rightType, location, syntax)
+    }
+
+    private static func OperandType(host: UserDefinedOperatorServices, operand: BoundExpression) -> TypeSymbol {
+        let type = operand.Type ?? host.ErrorType
+        return type.UnwrapLiteralType() ?? type
+    }
+
+    private static func Invoke(host: UserDefinedOperatorServices, kind: SyntaxKind,
+        methods: ImmutableArray<MethodSymbol>, preferred: ImmutableArray<MethodSymbol>, arguments: BoundArgument[],
+        leftType: TypeSymbol, rightType: TypeSymbol, location: Location?, syntax: SyntaxNode?) -> BoundExpression? {
+        let candidates = if preferred.IsDefaultOrEmpty then methods else preferred
+        var resolution = host.Resolve(candidates, arguments, syntax)
+        if !preferred.IsDefaultOrEmpty && !resolution.Success && !resolution.IsAmbiguous {
+            resolution = host.Resolve(methods, arguments, syntax)
+        }
+
+        if resolution.IsAmbiguous {
+            return host.Ambiguous(kind, resolution.AmbiguousCandidates, location)
+        }
+        let method: MethodSymbol = resolution.Method else {
+            return null
+        }
+
+        let converted = host.Convert(method, arguments, syntax, location)
+        let receiver: BoundExpression? = if method.IsStatic && method.IsAbstract && method.ContainingType?.TypeKind == TypeKind.Interface {
+            BoundTypeExpression(if leftType is TypeParameterSymbol then leftType else rightType)
+        } else {
+            null
+        }
+        return BoundInvocationExpression(method, converted, receiver)
+    }
+
+    private static func Underlying(type: TypeSymbol) -> TypeSymbol? {
+        let nullable: NullableTypeSymbol = type else {
+            return null
+        }
+        let underlying = nullable.UnderlyingType
+        return if underlying.IsValueType then underlying else null
+    }
+
+    private static func Lift(host: UserDefinedOperatorServices, kind: SyntaxKind, name: string,
+        left: BoundExpression, right: BoundExpression, leftType: TypeSymbol, rightType: TypeSymbol,
+        location: Location?, leftSyntax: ExpressionSyntax?, rightSyntax: ExpressionSyntax?, syntax: SyntaxNode?) -> BoundExpression? {
+        let leftValue = Underlying(leftType)
+        let rightValue = Underlying(rightType)
+        if leftValue is null && rightValue is null {
+            return null
+        }
+
+        let first = leftValue ?? leftType
+        let second = rightValue ?? rightType
+        let methods = OperatorCandidateLookup.Find(host, name, first, second, location)
+        if methods.IsDefaultOrEmpty {
+            return null
+        }
+
+        // Both operands run, in source order, before either null test.
+        let a = BoundLocalAccess(host.Temporary("equalityLeft", leftType, leftSyntax ?? syntax))
+        let b = BoundLocalAccess(host.Temporary("equalityRight", rightType, rightSyntax ?? syntax))
+        let x: BoundExpression = if leftValue is null then a else BoundNullableValueExpression(a, first)
+        let y: BoundExpression = if rightValue is null then b else BoundNullableValueExpression(b, second)
+        let arguments: BoundArgument[] = [
+            BoundArgument(x, RefKind.None, null, leftSyntax),
+            BoundArgument(y, RefKind.None, null, rightSyntax)
+        ]
+        let call = Invoke(host, kind, methods, [], arguments, first, second, location, syntax)
+        let invocation: BoundInvocationExpression = call else {
+            return call
+        }
+
+        let unequal = kind == SyntaxKind.NotEqualsToken
+        let mismatch = host.Boolean(unequal)
+        let result = if leftValue is not null && rightValue is not null {
+            let present = host.HasValue(b)
+            BoundIfExpression(host.HasValue(a), BoundIfExpression(present, invocation, mismatch),
+                BoundIfExpression(present, mismatch, host.Boolean(!unequal)))
+        } else {
+            BoundIfExpression(host.HasValue(if leftValue is null then b else a), invocation, mismatch)
+        }
+
+        return BoundBlockExpression([
+            BoundLocalDeclarationStatement([BoundVariableDeclarator(a.Local, left)]),
+            BoundLocalDeclarationStatement([BoundVariableDeclarator(b.Local, right)]),
+            BoundExpressionStatement(result)
+        ], host.UnitType)
+    }
+}
