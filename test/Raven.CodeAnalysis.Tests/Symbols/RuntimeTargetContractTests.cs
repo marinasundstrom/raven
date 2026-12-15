@@ -26,6 +26,7 @@ public sealed class RuntimeTargetContractTests
         Assert.False(contract.SupportsIntersectionTypes);
         Assert.False(contract.SupportsFunctionTypeMethods);
         Assert.False(contract.SupportsFunctionReturnTypeProjection);
+        Assert.Null(contract.ErasedValueCarrierMetadataName);
         Assert.True(contract.SupportsCharKeyword);
         Assert.False(contract.HasNativeSelfContract);
         Assert.Equal("System.Char", contract.GetSpecialTypeMetadataName(SpecialType.System_Char));
@@ -48,6 +49,7 @@ public sealed class RuntimeTargetContractTests
         Assert.True(contract.SupportsIntersectionTypes);
         Assert.True(contract.SupportsFunctionTypeMethods);
         Assert.True(contract.SupportsFunctionReturnTypeProjection);
+        Assert.Equal("System.Runtime.Value", contract.ErasedValueCarrierMetadataName);
         Assert.False(contract.SupportsCharKeyword);
         Assert.False(contract.HasNativeSelfContract);
         Assert.True(new NeoClrCliRuntimeContract(CompilationOptions.NeoCLR.WithRuntimeSelfTypeContract(new("Runtime", "Self"))).HasNativeSelfContract);

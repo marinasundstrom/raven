@@ -22583,8 +22583,16 @@ null and InvalidCast behavior remain unchanged. Terminal faults remain exception
 Raven's portable planner also admits inferred/explicit projection locals and their
 conversions to/from object through the existing projection and boxing capability contracts.
 This corrects an implementation gap; it adds no syntax or Runtime Contract setting.
-The porting branch at 56632bd18 was inspected: the same local and conversion admission gaps were present there too.
-No branch integration was performed. The sample uses the existing native-core
+
+The compiler now checks the target projection capability before ordinary object
+reference conversions. An open result may specialize to a value, so converting
+to `object` or `object?` uses implicit boxing and the reverse uses explicit
+unboxing. The portable planner uses the existing extended TypeSpec above.
+`NativeStructuralFunctionTests.NeoClrOpenReturnProjectionUsesObjectBoxing`
+checks classification on the .NET host. This check does not exercise native
+specialization or change the CLI representation.
+
+The sample uses the existing native-core
 reference to supply neoCLR contracts; the ordinary .NET target remains unchanged.
 
 Evidence: neoCLR `docs/validation/cli-projected-boxing-20261126/README.md`. Full source-core

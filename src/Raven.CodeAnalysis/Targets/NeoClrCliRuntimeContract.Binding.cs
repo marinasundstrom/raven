@@ -9,6 +9,8 @@ internal sealed partial class NeoClrCliRuntimeContract
         => ("System.Collections.Map`2", "System.Collections.HashMap`2");
 
     internal override bool SupportsFunctionTypeMethods => true;
+    internal override string? ErasedValueCarrierMetadataName => "System.Runtime.Value";
+
     internal override bool SupportsFunctionReturnTypeProjection => true;
     internal override bool SupportsIntersectionTypes => true;
     internal override bool SupportsCharKeyword => false;

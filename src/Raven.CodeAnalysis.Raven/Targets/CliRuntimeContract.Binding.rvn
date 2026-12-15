@@ -22,6 +22,8 @@ internal abstract partial class CliRuntimeContract {
 
     internal virtual val SupportsFunctionTypeMethods: bool => false
 
+    internal virtual val ErasedValueCarrierMetadataName: string? => null
+
     internal virtual val SupportsFunctionReturnTypeProjection: bool => false
 
     internal virtual val SupportsIntersectionTypes: bool => false

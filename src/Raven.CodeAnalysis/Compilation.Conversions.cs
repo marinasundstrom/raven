@@ -115,9 +115,9 @@ public partial class Compilation : StandardConversionServices
 
         // neoCLR's owned erased carrier is independent of Object boxing. Only the
         // selected core owner participates; similarly named application types do not.
-        if (Options.TargetPlatform == TargetPlatform.NeoCLR &&
+        if (_target.RuntimeContract.ErasedValueCarrierMetadataName is { } carrierName &&
             source is NamedTypeSymbol { IsValueType: true, Arity: 0 } carrier &&
-            carrier.ToFullyQualifiedMetadataName() == "System.Runtime.Value" &&
+            carrier.ToFullyQualifiedMetadataName() == carrierName &&
             SymbolEqualityComparer.Default.Equals(carrier.ContainingAssembly,
                 GetSpecialType(SpecialType.System_Object).ContainingAssembly) &&
             destination.SpecialType != SpecialType.System_Void &&
@@ -453,6 +453,10 @@ public partial class Compilation : StandardConversionServices
         if (SemanticFacts.MayBeRefLike(source) && destination.IsReferenceType)
             return Conversion.None;
 
+        var boxing = BoxingConversion.Classify(source, destination, SupportsFunctionReturnTypeProjection);
+        if (boxing.Exists)
+            return Finalize(boxing);
+
         var objType = GetSpecialType(SpecialType.System_Object);
 
         if (destination.MetadataIdentityEquals(objType))
@@ -479,16 +483,6 @@ public partial class Compilation : StandardConversionServices
         if (ExplicitReferenceConversion.Exists(source, destination))
         {
             return Finalize(new Conversion(isImplicit: false, isReference: true));
-        }
-
-        if (IsBoxingConversion(source, destination))
-        {
-            return Finalize(new Conversion(isImplicit: true, isBoxing: true));
-        }
-
-        if (IsUnboxingConversion(source, destination))
-        {
-            return Finalize(new Conversion(isImplicit: false, isUnboxing: true));
         }
 
         // C#-style explicit enum conversions:
@@ -1337,39 +1331,5 @@ public partial class Compilation : StandardConversionServices
         }
 
         return null;
-    }
-
-    private bool IsBoxingConversion(TypeSymbol source, TypeSymbol destination)
-    {
-        if (Options.TargetPlatform == TargetPlatform.NeoCLR && source is FunctionReturnTypeSymbol &&
-            destination.SpecialType == SpecialType.System_Object) return true;
-        if (!source.IsValueType)
-            return false;
-
-        if (destination.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType)
-            return true;
-
-        if (source.TypeKind == TypeKind.Enum && destination.SpecialType == SpecialType.System_Enum)
-            return true;
-
-        return destination is NamedTypeSymbol { TypeKind: TypeKind.Interface } targetInterface &&
-               SemanticFacts.ImplementsInterface(source, targetInterface, SymbolEqualityComparer.Default);
-    }
-
-    private bool IsUnboxingConversion(TypeSymbol source, TypeSymbol destination)
-    {
-        if (Options.TargetPlatform == TargetPlatform.NeoCLR && destination is FunctionReturnTypeSymbol &&
-            source.GetNonNullableType().SpecialType == SpecialType.System_Object) return true;
-        if (!destination.IsValueType)
-            return false;
-
-        if (source.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType)
-            return true;
-
-        if (destination.TypeKind == TypeKind.Enum && source.SpecialType == SpecialType.System_Enum)
-            return true;
-
-        return source is NamedTypeSymbol { TypeKind: TypeKind.Interface } sourceInterface &&
-               SemanticFacts.ImplementsInterface(destination, sourceInterface, SymbolEqualityComparer.Default);
     }
 }

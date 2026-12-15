@@ -7507,3 +7507,14 @@ Shared C# contracts execute generated methods through both implementations and
 cover branches/locals, constant and member operands, catch/filter/finally execution,
 ownership rejection and repeated finalization. They assert behavior rather than
 emitted instruction sequences. Validation is on modern .NET only.
+
+### Boxing and open function results
+
+A value can box to object, ValueType, an implemented interface, or Enum for
+an enum value. The reverse conversion requires explicit unboxing.
+The compiler consults `SupportsFunctionReturnTypeProjection` before ordinary
+reference conversion so an open neoCLR result retains boxing semantics until
+specialization. The separate `ErasedValueCarrierMetadataName` contract defaults
+to null on .NET. neoCLR selects `System.Runtime.Value` and the compiler also
+checks that the carrier belongs to the selected core assembly. These are
+internal target policies with no new project settings.

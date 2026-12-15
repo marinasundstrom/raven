@@ -9,6 +9,25 @@ public sealed class NativeStructuralFunctionTests
         Compilation.Create("FunctionSymbols", [SyntaxTree.ParseText(source)], TestMetadataReferences.DefaultWithRavenCore,
             new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(target));
 
+    [Theory, Trait("Target", "NeoCLR")]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void NeoClrOpenReturnProjectionUsesObjectBoxing(bool boxing, bool nullable)
+    {
+        var compilation = Create("abstract class Projector<T> where T: func { abstract func Read() -> ReturnType<T> }");
+        var owner = compilation.GetTypeByMetadataName("Projector`1")!;
+        var projection = Assert.IsAssignableFrom<FunctionReturnTypeSymbol>(owner.GetMembers("Read").OfType<MethodSymbol>().Single().ReturnType);
+        var obj = compilation.GetSpecialType(SpecialType.System_Object);
+        TypeSymbol carrier = nullable ? obj.GetNullableType() : obj;
+        var conversion = boxing
+            ? compilation.ClassifyConversion(projection, carrier, includeUserDefined: false)
+            : compilation.ClassifyConversion(carrier, projection, includeUserDefined: false);
+        Assert.True(boxing ? conversion.IsImplicit && conversion.IsBoxing : conversion.IsExplicit && conversion.IsUnboxing);
+        Assert.False(conversion.IsReference);
+    }
+
     [Fact]
     public void NoResultProjectionProducesInhabitedUnit()
     {

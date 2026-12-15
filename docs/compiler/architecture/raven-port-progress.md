@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Boxing and open function results (2026-12-15)
+
+C# and Raven now use the same value-to-carrier check in both directions.
+The compiler consults the target contract for the erased carrier metadata
+name and still verifies its core assembly owner. The .NET default has no
+erased carrier. Two failing neoCLR regression cases showed ordinary object
+reference rules taking precedence over open function result boxing. The
+classifier now checks projection support first. Tests cover both directions
+with nullable and nonnullable object annotations.
+
+On .NET 11, 241 focused tests and 6,756 C# parity cases passed. The isolated Raven component
+passed ILVerify and 634 shared cases, including all ten new boxing cases.
+The isolated build uses the existing bootstrap snapshot for dependencies
+and tests the projection capability as an input. Target selection and the
+compilation entry point are tested in the C# host. Native neoCLR execution
+and a full self-hosted build remain unverified.
+
 ## Numeric conversions and constant narrowing (2026-12-15)
 
 The C# and Raven classifiers use one destination-based widening table

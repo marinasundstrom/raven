@@ -20,6 +20,8 @@ internal abstract partial class CliRuntimeContract
                .Constructors.Any(method => !method.IsStatic && method.Parameters.IsEmpty) == true;
 
     internal virtual bool SupportsFunctionTypeMethods => false;
+    internal virtual string? ErasedValueCarrierMetadataName => null;
+
     internal virtual bool SupportsFunctionReturnTypeProjection => false;
     internal virtual bool SupportsIntersectionTypes => false;
     internal virtual bool SupportsCharKeyword => true;
