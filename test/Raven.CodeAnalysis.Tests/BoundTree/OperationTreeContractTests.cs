@@ -162,6 +162,53 @@ public sealed class OperationTreeContractTests
         public override Ops.Operation? VisitBreakExpression(Ops.BreakOperation operation) => null;
     }
 
+    [Fact]
+    public void DesignatorsKeepTheLocalAndDistinguishDiscardsFromPatterns()
+    {
+        var model = Model();
+        var syntax = model.SyntaxTree.GetRoot();
+        var type = Named("Core", "Item");
+        var local = Make<LocalSymbol>(SymbolKind.Local, "item");
+        Set(local, "get_Type", type);
+        var variable = new Ops.SingleVariableDesignatorOperationImplementation(model,
+            new BoundSingleVariableDesignator(local, BoundExpressionReason.None), syntax, false);
+        var discard = new Ops.DiscardDesignatorOperationImplementation(model,
+            new BoundDiscardDesignator(type, BoundExpressionReason.None), syntax, true);
+        var pattern = new Ops.DiscardPatternOperationImplementation(model,
+            new BoundDiscardPattern(type, BoundExpressionReason.None), syntax, false);
+        var root = new Composite(model, [variable, discard, pattern]);
+
+        var visitor = new PatternLeafVisitor();
+        visitor.Visit(root);
+        Assert.Same(local, visitor.Local);
+        Assert.Equal(new[] { "binding", "discard designator", "discard pattern" }, visitor.Seen);
+        Assert.True(discard.IsImplicit);
+        Assert.False(pattern.IsImplicit);
+        Assert.All(root.ChildOperations, child =>
+        {
+            Assert.Same(type, child.Type);
+            Assert.Same(root, child.Parent);
+            Assert.Empty(child.ChildOperations);
+        });
+    }
+
+    private sealed class PatternLeafVisitor : Ops.OperationWalker
+    {
+        internal List<string> Seen { get; } = [];
+
+        internal LocalSymbol? Local { get; private set; }
+
+        public override void VisitSingleVariableDesignator(Ops.SingleVariableDesignatorOperation operation)
+        {
+            Local = operation.Local;
+            Seen.Add("binding");
+        }
+
+        public override void VisitDiscardDesignator(Ops.DiscardDesignatorOperation operation) => Seen.Add("discard designator");
+
+        public override void VisitDiscardPattern(Ops.DiscardPatternOperation operation) => Seen.Add("discard pattern");
+    }
+
     private static SemanticModel Model()
     {
         var tree = SyntaxTree.ParseText("");

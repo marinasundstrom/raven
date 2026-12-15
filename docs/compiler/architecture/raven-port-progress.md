@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Pattern and designator operations (2026-12-15)
+
+Ported the pattern and designator bases plus discard patterns, discard
+designators and single-variable designators. Both sources use primary
+constructors. A discard is a leaf and no longer allocates a builder or
+binds child syntax. The variable operation exposes its local directly.
+
+The .NET 11 build passed 5,492 C# parity cases and 79 focused tests.
+The isolated Raven assembly passed IL verification and all nine shared
+operation tests. Inspection found extra fields for constructor-only
+parameters in Raven output. Track this separately from traversal parity.
+
 ## Generated operation visitors (2026-12-15)
 
 OperationGenerator now writes the C# and Raven visitors and walker from

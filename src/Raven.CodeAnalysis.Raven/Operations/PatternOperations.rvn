@@ -1,0 +1,47 @@
+namespace Raven.CodeAnalysis.Operations
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract class PatternOperationBase(
+    semanticModel: SemanticModel,
+    kind: OperationKind,
+    syntax: SyntaxNode,
+    type: TypeSymbol?,
+    isImplicit: bool
+) : OperationBase(semanticModel, kind, syntax, type, isImplicit), PatternOperation { }
+
+internal class DiscardPatternOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundDiscardPattern,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : PatternOperationBase(semanticModel, OperationKind.DiscardPattern, syntax, bound.Type, isImplicit), DiscardPatternOperation {
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> => ImmutableArray<Operation>.Empty
+}
+
+internal abstract class DesignatorOperationBase(
+    semanticModel: SemanticModel,
+    kind: OperationKind,
+    syntax: SyntaxNode,
+    type: TypeSymbol?,
+    isImplicit: bool
+) : OperationBase(semanticModel, kind, syntax, type, isImplicit), DesignatorOperation {
+    protected override func GetChildrenCore() -> ImmutableArray<Operation> => ImmutableArray<Operation>.Empty
+}
+
+internal class SingleVariableDesignatorOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundSingleVariableDesignator,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : DesignatorOperationBase(semanticModel, OperationKind.SingleVariableDesignator, syntax, bound.Type, isImplicit), SingleVariableDesignatorOperation {
+    val Local: LocalSymbol { get; } = bound.Local
+}
+
+internal class DiscardDesignatorOperationImplementation(
+    semanticModel: SemanticModel,
+    bound: BoundDiscardDesignator,
+    syntax: SyntaxNode,
+    isImplicit: bool
+) : DesignatorOperationBase(semanticModel, OperationKind.DiscardDesignator, syntax, bound.Type, isImplicit), DiscardDesignatorOperation { }

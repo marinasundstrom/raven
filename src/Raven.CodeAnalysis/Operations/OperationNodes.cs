@@ -2367,20 +2367,13 @@ internal sealed class IsPatternOperationImplementation : OperationBase, IsPatter
     }
 }
 
-internal abstract class PatternOperationBase : OperationBase, PatternOperation
-{
-    protected PatternOperationBase(
-        SemanticModel semanticModel,
-        OperationKind kind,
-        SyntaxNode syntax,
-        TypeSymbol? type,
-        bool isImplicit)
-        : base(semanticModel, kind, syntax, type, isImplicit)
-    {
-    }
-
-    protected override ImmutableArray<Operation> GetChildrenCore() => OperationUtilities.CreateChildOperations(SemanticModel, Syntax);
-}
+internal abstract class PatternOperationBase(
+    SemanticModel semanticModel,
+    OperationKind kind,
+    SyntaxNode syntax,
+    TypeSymbol? type,
+    bool isImplicit)
+    : OperationBase(semanticModel, kind, syntax, type, isImplicit), PatternOperation;
 
 internal sealed class CasePatternOperationImplementation : PatternOperationBase, CasePatternOperation
 {
@@ -2938,16 +2931,14 @@ internal sealed class DictionaryPatternOperationImplementation : PatternOperatio
     }
 }
 
-internal sealed class DiscardPatternOperationImplementation : PatternOperationBase, DiscardPatternOperation
+internal sealed class DiscardPatternOperationImplementation(
+    SemanticModel semanticModel,
+    BoundDiscardPattern bound,
+    SyntaxNode syntax,
+    bool isImplicit)
+    : PatternOperationBase(semanticModel, OperationKind.DiscardPattern, syntax, bound.Type, isImplicit), DiscardPatternOperation
 {
-    internal DiscardPatternOperationImplementation(
-        SemanticModel semanticModel,
-        BoundDiscardPattern bound,
-        SyntaxNode syntax,
-        bool isImplicit)
-        : base(semanticModel, OperationKind.DiscardPattern, syntax, bound.Type, isImplicit)
-    {
-    }
+    protected override ImmutableArray<Operation> GetChildrenCore() => ImmutableArray<Operation>.Empty;
 }
 
 internal sealed class NotPatternOperationImplementation : PatternOperationBase, NotPatternOperation
@@ -3037,49 +3028,33 @@ internal sealed class OrPatternOperationImplementation : PatternOperationBase, O
     }
 }
 
-internal abstract class DesignatorOperationBase : OperationBase, DesignatorOperation
+internal abstract class DesignatorOperationBase(
+    SemanticModel semanticModel,
+    OperationKind kind,
+    SyntaxNode syntax,
+    TypeSymbol? type,
+    bool isImplicit)
+    : OperationBase(semanticModel, kind, syntax, type, isImplicit), DesignatorOperation
 {
-    protected DesignatorOperationBase(
-        SemanticModel semanticModel,
-        OperationKind kind,
-        SyntaxNode syntax,
-        TypeSymbol? type,
-        bool isImplicit)
-        : base(semanticModel, kind, syntax, type, isImplicit)
-    {
-    }
-
     protected override ImmutableArray<Operation> GetChildrenCore() => ImmutableArray<Operation>.Empty;
 }
 
-internal sealed class SingleVariableDesignatorOperationImplementation : DesignatorOperationBase, SingleVariableDesignatorOperation
+internal sealed class SingleVariableDesignatorOperationImplementation(
+    SemanticModel semanticModel,
+    BoundSingleVariableDesignator bound,
+    SyntaxNode syntax,
+    bool isImplicit)
+    : DesignatorOperationBase(semanticModel, OperationKind.SingleVariableDesignator, syntax, bound.Type, isImplicit), SingleVariableDesignatorOperation
 {
-    private readonly BoundSingleVariableDesignator _bound;
-
-    internal SingleVariableDesignatorOperationImplementation(
-        SemanticModel semanticModel,
-        BoundSingleVariableDesignator bound,
-        SyntaxNode syntax,
-        bool isImplicit)
-        : base(semanticModel, OperationKind.SingleVariableDesignator, syntax, bound.Type, isImplicit)
-    {
-        _bound = bound;
-    }
-
-    public LocalSymbol Local => _bound.Local;
+    public LocalSymbol Local { get; } = bound.Local;
 }
 
-internal sealed class DiscardDesignatorOperationImplementation : DesignatorOperationBase, DiscardDesignatorOperation
-{
-    internal DiscardDesignatorOperationImplementation(
-        SemanticModel semanticModel,
-        BoundDiscardDesignator bound,
-        SyntaxNode syntax,
-        bool isImplicit)
-        : base(semanticModel, OperationKind.DiscardDesignator, syntax, bound.Type, isImplicit)
-    {
-    }
-}
+internal sealed class DiscardDesignatorOperationImplementation(
+    SemanticModel semanticModel,
+    BoundDiscardDesignator bound,
+    SyntaxNode syntax,
+    bool isImplicit)
+    : DesignatorOperationBase(semanticModel, OperationKind.DiscardDesignator, syntax, bound.Type, isImplicit), DiscardDesignatorOperation;
 
 internal sealed class CollectionOperationImplementation : OperationBase, CollectionOperation
 {
