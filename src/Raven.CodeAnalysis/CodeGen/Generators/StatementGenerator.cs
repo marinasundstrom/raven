@@ -708,12 +708,6 @@ internal class StatementGenerator : Generator
             scope.AddLocal(loopLocal, elementLocal);
         }
 
-        // Runtime guard for dynamic steps.
-        ILGenerator.Emit(OpCodes.Ldloc, stepLocal);
-        EmitNumericZero(elementType);
-        ILGenerator.Emit(OpCodes.Ceq);
-        ILGenerator.Emit(OpCodes.Brtrue, endLabel);
-
         var positiveStepLabel = ILGenerator.DefineLabel();
         var negativeStepLabel = ILGenerator.DefineLabel();
         var bodyLabel = ILGenerator.DefineLabel();
@@ -722,6 +716,7 @@ internal class StatementGenerator : Generator
 
         EmitBranchIfGreaterThanZero(elementType, stepLocal, positiveStepLabel);
         EmitBranchIfLessThanZero(elementType, stepLocal, negativeStepLabel);
+        // A zero step falls through both type-aware comparisons, including decimal.Compare.
         ILGenerator.Emit(OpCodes.Br, endLabel);
 
         ILGenerator.MarkLabel(positiveStepLabel);

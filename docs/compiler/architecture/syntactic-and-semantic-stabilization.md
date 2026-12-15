@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Decimal range steps in .NET emission (2026-12-15)
+
+The intermittent missing decimal output was reproducible in a combined
+test run. ILVerify reported an invalid comparison between a Decimal and
+an Int32 in a program with a runtime step. The .NET statement emitter now
+uses the existing type-aware direction comparisons. A zero step falls
+through both and exits without visiting the body. The separate portable
+integer lowering and state-machine loops do not emit this comparison.
+The Raven port has no direct statement emitter yet.
+
 ## Constant range steps (2026-12-15)
 
 RAV2604 previously checked only a literal node. The .NET bootstrap compiler

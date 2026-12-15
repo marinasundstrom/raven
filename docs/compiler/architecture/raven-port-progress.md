@@ -16,6 +16,15 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Decimal range emission follow-up (2026-12-15)
+
+ILVerify isolated the intermittent decimal loop failure recorded below to an
+invalid Decimal/Int32 comparison in the C# .NET statement emitter. The same
+program passed verification after removing the redundant zero check.
+All 40 focused .NET 11 runtime and range tests passed, including ascending,
+descending and zero-valued decimal steps. Preserve type-aware direction
+checks when porting statement emission.
+
 ## Range iteration (2026-12-15)
 
 Ported endpoint binding, typed default start and step, range classification
