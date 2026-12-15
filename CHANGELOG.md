@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Fix async lambda receiver discovery when capture metadata lacks an owner. Lowering now finds `self` and generated closure fields inside body statements while ignoring nested functions.
+
 - 2026-12-15: Bound await analysis now recognizes `await for` as a suspension point before loop lowering, even when the collection and loop body contain no explicit `await`.
 
 - 2026-12-15: Document diagnostics and workspace analyzers now select the requested syntax tree or its own local macro projections. Distinct in-memory trees sharing a path no longer contribute each other’s diagnostics.

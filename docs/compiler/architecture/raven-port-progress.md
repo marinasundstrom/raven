@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async lambda receiver discovery (2026-12-15)
+
+The old fallback visitors never descended through the outer block. Two shared
+tests reproduced missing receivers for nested self references and lowered
+closure fields. Both compilers now use a single walker, skip nested functions,
+and use the generated frame prefix rather than a substring of a user type name.
+Captured owners are selected in one pass without LINQ iterators. A cached state
+machine no longer triggers another receiver search.
+
+After the fix, 109 focused .NET 11 cases and 6,917 C# parity cases passed.
+The isolated Raven components passed IL verification and 86 shared tests
+against the bootstrap snapshot. The neoCLR metadata probe passed and all three
+interpreter checks returned 42. Native async execution was not covered.
+
 ## Async state machine selection (2026-12-15)
 
 Ported method and lambda suspension analysis to an immutable result in both

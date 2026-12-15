@@ -1,0 +1,55 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal class AsyncReceiverAnalysis : BoundTreeWalker {
+    private var _self: TypeSymbol? = null
+
+    private var _frame: NamedTypeSymbol? = null
+
+    internal static func Resolve(lambda: SourceLambdaSymbol, body: BoundBlockStatement, selfType: TypeSymbol?) -> TypeSymbol? {
+        if selfType is not null {
+            return selfType
+        }
+
+        let hasCaptures = lambda.HasCaptures
+        if hasCaptures {
+            var fallback: NamedTypeSymbol? = null
+            for capture in lambda.CapturedVariables {
+                let owner: NamedTypeSymbol = capture.ContainingType else {
+                    continue
+                }
+                if capture is FieldSymbol {
+                    return owner
+                }
+                fallback ??= owner
+            }
+
+            if fallback is not null {
+                return fallback
+            }
+        }
+
+        let finder = AsyncReceiverAnalysis()
+        finder.VisitBlockStatement(body)
+        return if hasCaptures { finder._self ?? finder._frame } else { finder._frame }
+    }
+
+    override func VisitSelfExpression(node: BoundSelfExpression) {
+        _self ??= node.Type
+    }
+
+    override func VisitFieldAccess(node: BoundFieldAccess) {
+        if _frame is null && node.Field.ContainingType is { } owner &&
+            owner.Name.StartsWith("<>c__DisplayClass", StringComparison.Ordinal) {
+            _frame = owner
+        }
+
+        base.VisitFieldAccess(node)
+    }
+
+    override func VisitFunctionExpression(node: BoundFunctionExpression) { }
+
+    override func VisitFunctionStatement(node: BoundFunctionStatement) { }
+}

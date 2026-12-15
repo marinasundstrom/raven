@@ -18,13 +18,6 @@ internal static class AsyncLowerer
     internal static ImmutableArray<LocalSymbol> GetLocalsCapturedAcrossAwait(BoundNode body)
         => AwaitCaptureWalker.Analyze(body).Keys.ToImmutableArray();
 
-    private static TypeSymbol? FindSelfType(BoundNode node)
-    {
-        var finder = new SelfTypeFinder();
-        finder.Visit(node);
-        return finder.SelfType;
-    }
-
     public static BoundExpression RewriteAwaitlessLambdaBody(SourceLambdaSymbol lambda, BoundExpression body)
     {
         if (lambda is null)
@@ -104,28 +97,11 @@ internal static class AsyncLowerer
         if (!analysis.RequiresStateMachine)
             return new AsyncRewriteResult(body, stateMachine, analysis);
 
-        var closureSelfType = selfType;
-
-        if (lambda.HasCaptures)
-        {
-            closureSelfType ??= lambda.CapturedVariables
-                .OfType<FieldSymbol>()
-                .Select(field => field.ContainingType)
-                .FirstOrDefault(type => type is not null);
-
-            closureSelfType ??= lambda.CapturedVariables
-                .Select(captured => captured.ContainingType)
-                .FirstOrDefault(type => type is not null);
-
-            closureSelfType ??= FindSelfType(body);
-        }
-
-        closureSelfType ??= FindCapturedClosureType(body);
-
         stateMachine ??= lambda.AsyncStateMachine;
         if (stateMachine is null)
         {
-            stateMachine = compilation.CreateAsyncStateMachine(lambda, closureSelfType);
+            var receiver = AsyncReceiverAnalysis.Resolve(lambda, body, selfType);
+            stateMachine = compilation.CreateAsyncStateMachine(lambda, receiver);
             lambda.SetAsyncStateMachine(stateMachine);
         }
 
@@ -970,42 +946,6 @@ internal static class AsyncLowerer
             }
 
             return null;
-        }
-    }
-
-    private sealed class SelfTypeFinder : BoundTreeVisitor
-    {
-        public TypeSymbol? SelfType { get; private set; }
-
-        public override void VisitSelfExpression(BoundSelfExpression node)
-        {
-            SelfType ??= node.Type;
-            base.VisitSelfExpression(node);
-        }
-    }
-
-    private static TypeSymbol? FindCapturedClosureType(BoundBlockStatement body)
-    {
-        var finder = new CapturedClosureTypeFinder();
-        finder.VisitBlockStatement(body);
-        return finder.ClosureType;
-    }
-
-    private sealed class CapturedClosureTypeFinder : BoundTreeVisitor
-    {
-        public TypeSymbol? ClosureType { get; private set; }
-
-        public override void VisitFieldAccess(BoundFieldAccess node)
-        {
-            if (ClosureType is null &&
-                node.Field.ContainingType is { } containingType &&
-                containingType.Name.Contains("DisplayClass", StringComparison.Ordinal))
-            {
-                ClosureType = containingType;
-                return;
-            }
-
-            base.VisitFieldAccess(node);
         }
     }
 

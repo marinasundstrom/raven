@@ -713,6 +713,19 @@ state machine and native neoCLR generator preparation run this pass
 before async enumeration lowering. Each backend retains ownership of
 suspension and disposal. No new runtime or metadata format is required.
 
+## Async lambda receivers (2026-12-15)
+
+When creating an async lambda state machine, prefer the explicit receiver,
+then the owner of a captured field, then the first other captured owner.
+If capture metadata leaves the owner unknown, inspect the lowered body
+for a reference to `self` when the lambda has captures. A field declared
+on a generated `<>c__DisplayClass` frame can also identify the receiver
+after lowering has removed source captures. Nested functions and lambdas
+own their receivers. Reusing an existing state machine skips this lookup.
+
+This is shared lowering logic. The compilation supplies runtime async
+availability and heap policy independently of receiver discovery.
+
 ## Async enumeration (2026-12-13)
 
 BoundAwaitAnalysis recognizes an asynchronous iteration before the
