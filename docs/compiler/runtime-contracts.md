@@ -765,6 +765,13 @@ projection. For a nested field it visits the receiver once, follows each
 Structural tuples without a storage path keep ordinary member access.
 The pass makes no target selection.
 
+`IndexerOverloadResolution` considers instance members before extensions.
+Normal form takes precedence over expanded `params` form, then fewer
+nonidentity conversions win. An unresolved tie between unrelated inherited
+indexers or between extensions returns an ambiguous result. Reads, writes
+and compound assignments preserve that reason and report RAV0121 once.
+Only a missing match permits another lookup.
+
 For implicit indexing, `ImplicitIndexBinding` first asks for an ordinary
 overload. Only a failed lookup with a single index can trigger the integer
 fallback. The binder retains the authored argument and carries the selected

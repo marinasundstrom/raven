@@ -10,7 +10,7 @@ internal interface ElementAccessServices
 {
     TypeSymbol ObjectType { get; }
     BoundExpression BindIndex(ExpressionSyntax syntax);
-    BoundIndexerAccessExpression? ReadIndexer(BoundExpression receiver, BoundExpression[] arguments,
+    BoundExpression ReadIndexer(BoundExpression receiver, BoundExpression[] arguments,
         SeparatedSyntaxList<ArgumentSyntax> syntax, SyntaxNode node);
     TypeSymbol RangeType { get; }
     BoundExpression ConvertRange(BoundExpression range, TypeSymbol type, ExpressionSyntax syntax);
@@ -80,9 +80,9 @@ internal static class ElementAccessBinding
                 return Invalid(diagnostics, type, syntax);
         }
 
-        var access = services.ReadIndexer(receiver, values, arguments, syntax);
-        if (access is null)
-            return new BoundErrorExpression(type, null, BoundExpressionReason.NotFound);
+        var result = services.ReadIndexer(receiver, values, arguments, syntax);
+        if (result is not BoundIndexerAccessExpression access)
+            return result;
         return ByRefElement(access.Indexer) is { } element ? new BoundDereferenceExpression(access, element) : access;
     }
 

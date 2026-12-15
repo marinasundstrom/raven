@@ -149,7 +149,7 @@ public sealed class ElementAccessBindingTests
             return value;
         }
 
-        public BoundIndexerAccessExpression? ReadIndexer(BoundExpression receiver, BoundExpression[] arguments,
+        public BoundExpression ReadIndexer(BoundExpression receiver, BoundExpression[] arguments,
             SeparatedSyntaxList<ArgumentSyntax> syntax, SyntaxNode node) => throw new InvalidOperationException();
 
         public BoundExpression ConvertRange(BoundExpression range, TypeSymbol type, ExpressionSyntax syntax)

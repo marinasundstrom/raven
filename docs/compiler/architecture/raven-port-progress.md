@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Ordinary indexer overload resolution (2026-12-15)
+
+C# and Raven now select instance and extension indexers, rank normal and
+expanded forms separately, and pack trailing arguments into a sized array.
+Selection enumerates candidates directly and retains the first tied pair
+for diagnostics. Candidate discovery, conversions and diagnostic formatting
+still belong to the C# host.
+
+Previously an ambiguous lookup could trigger another lookup and extra
+errors. Three .NET regressions for imported interfaces reproduced this on
+reads, writes and compound assignments. Each now reports only RAV0121.
+The implicit index path also stops on ambiguity at either probe.
+
+All 182 baseline and 197 focused cases passed on .NET 11. The final
+6,590 C# parity cases and 415 isolated Raven cases include the same 13 new
+shared checks, including two inheritance cases added after the focused run.
+ILVerify passed. The isolated probe used the temporary reference adjustments
+documented for array access. Full Raven integration and native neoCLR
+execution remain unverified for this slice.
+
 ## Implicit indexer resolution and capture (2026-12-15)
 
 C# and Raven now use the same fallback after ordinary overload resolution

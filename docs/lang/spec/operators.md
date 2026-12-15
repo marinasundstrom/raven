@@ -145,7 +145,9 @@ remains an implementation gap, not permanent language exclusivity.
 
 Other receivers resolve `[]` through their indexers, so overloads accepting
 `Index` and `Range` can coexist. Applicable ordinary indexer overloads take
-priority. If none accepts a single `Index` argument, a receiver with an accessible
+priority. An ambiguous lookup reports RAV0121 and stops. It cannot fall
+back to implicit indexing. If no overload accepts a single `Index` argument,
+a receiver with an accessible
 integer indexer and readable instance `int Length` or `int Count` property can
 use implicit indexing. `Length` takes precedence over `Count`.
 

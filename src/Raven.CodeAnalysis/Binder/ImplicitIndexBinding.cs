@@ -6,8 +6,8 @@ namespace Raven.CodeAnalysis;
 
 internal interface ImplicitIndexServices
 {
-    PropertySymbol? OrdinaryIndexer(TypeSymbol type, BoundExpression[] arguments, SeparatedSyntaxList<ArgumentSyntax> syntax,
-        bool setter, bool getter, out BoundExpression[] converted);
+    IndexerResolution OrdinaryIndexer(TypeSymbol type, BoundExpression[] arguments, SeparatedSyntaxList<ArgumentSyntax> syntax,
+        bool setter, bool getter);
     bool IsIndex(TypeSymbol type);
     TypeSymbol IntegerType { get; }
     bool Accessible(Symbol symbol);
@@ -15,16 +15,15 @@ internal interface ImplicitIndexServices
 }
 
 internal readonly record struct IndexerResolution(PropertySymbol? Indexer, BoundExpression[] Arguments,
-    MethodSymbol? LengthGetter, MethodSymbol? GetOffset);
+    MethodSymbol? LengthGetter, MethodSymbol? GetOffset, bool Ambiguous);
 
 internal static class ImplicitIndexBinding
 {
     internal static IndexerResolution Resolve(ImplicitIndexServices services, TypeSymbol type, BoundExpression[] arguments,
         SeparatedSyntaxList<ArgumentSyntax> syntax, bool setter, bool getter)
     {
-        var ordinary = services.OrdinaryIndexer(type, arguments, syntax, setter, getter, out var converted);
-        var result = new IndexerResolution(ordinary, converted, null, null);
-        if (ordinary is not null || arguments.Length != 1 ||
+        var result = services.OrdinaryIndexer(type, arguments, syntax, setter, getter);
+        if (result.Indexer is not null || result.Ambiguous || arguments.Length != 1 ||
             arguments[0].Type is not NamedTypeSymbol index || index.TypeKind == TypeKind.Error ||
             !services.IsIndex(index) || FindLength(services, type) is not { } length ||
             FindOffset(index) is not { } offset)
@@ -32,10 +31,13 @@ internal static class ImplicitIndexBinding
 
         // Probe with an integer but retain the authored index until the location is captured.
         var zero = new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0, services.IntegerType);
-        var candidate = services.OrdinaryIndexer(type, [zero], syntax, setter, getter, out _);
+        var probe = services.OrdinaryIndexer(type, [zero], syntax, setter, getter);
+        if (probe.Ambiguous)
+            return new IndexerResolution(null, arguments, null, null, true);
+        var candidate = probe.Indexer;
         if (candidate?.Parameters is not [{ Type.SpecialType: SpecialType.System_Int32 }])
             return result;
-        return new IndexerResolution(candidate, arguments, length, offset);
+        return new IndexerResolution(candidate, arguments, length, offset, false);
     }
 
     private static MethodSymbol? FindOffset(NamedTypeSymbol type)

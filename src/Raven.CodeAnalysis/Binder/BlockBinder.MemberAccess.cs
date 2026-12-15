@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : ConditionalChainServices, ElementAccessServices
+partial class BlockBinder : ConditionalChainServices, ElementAccessServices, IndexerOverloadServices
 {
     private ImmutableArray<MethodSymbol> LookupStaticMethodCandidates(string name, TypeSymbol receiverType, Location location)
     {
@@ -2501,14 +2501,16 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices
 
     BoundExpression ElementAccessServices.BindIndex(ExpressionSyntax syntax) => BindExpression(syntax);
 
-    BoundIndexerAccessExpression? ElementAccessServices.ReadIndexer(BoundExpression receiver, BoundExpression[] arguments,
+    BoundExpression ElementAccessServices.ReadIndexer(BoundExpression receiver, BoundExpression[] arguments,
         SeparatedSyntaxList<ArgumentSyntax> syntax, SyntaxNode node)
     {
         var resolution = ImplicitIndexBinding.Resolve(this, receiver.Type!, arguments, syntax, setter: false, getter: false);
         if (resolution.Indexer is { } indexer)
             return CreateIndexerAccess(receiver, resolution, indexer, node);
+        if (resolution.Ambiguous)
+            return new BoundErrorExpression(receiver.Type!, null, BoundExpressionReason.Ambiguous);
         ReportIndexerResolutionFailure(receiver.Type!, arguments, node.GetLocation(), requireSetter: false);
-        return null;
+        return new BoundErrorExpression(receiver.Type!, null, BoundExpressionReason.NotFound);
     }
 
     TypeSymbol ElementAccessServices.RangeType => GetRangeType();
@@ -2543,120 +2545,44 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices
         return ApplyConversion(receiver, target, conversion, syntax);
     }
 
-    private PropertySymbol? ResolveIndexer(
-        TypeSymbol receiverType,
-        BoundExpression[] arguments,
-        SeparatedSyntaxList<ArgumentSyntax> argumentSyntaxes,
-        bool requireSetter,
-        out BoundExpression[] convertedArguments,
-        bool requireGetter = false,
-        bool extensionOnly = false)
+    IEnumerable<PropertySymbol> IndexerOverloadServices.Candidates(TypeSymbol type, bool setter, bool getter, bool extensions)
     {
-        convertedArguments = arguments;
-        var candidates = (extensionOnly
-            ? LookupExtensionProperties("Item", receiverType).Where(p => p.IsIndexer)
-            : GetIndexerCandidates(receiverType, requireSetter, requireGetter)
-                .Concat(requireSetter ? GetIndexerCandidates(receiverType, requireSetter: false) : [])
-                .Distinct<PropertySymbol>(System.Collections.Generic.ReferenceEqualityComparer.Instance))
-            .Where(p => (p.Parameters.Length == arguments.Length ||
-                p.Parameters.Length > 0 && p.Parameters[^1].IsVarParams && arguments.Length >= p.Parameters.Length - 1) &&
-                (!extensionOnly || (!requireSetter || HasAccessibleOrdinarySetter(p)) &&
-                 (!requireGetter && requireSetter || p.GetMethod is { } getter && IsSymbolAccessible(getter))))
-            .ToArray();
+        if (extensions)
+            return LookupExtensionProperties("Item", type).Where(p => p.IsIndexer &&
+                (!setter || HasAccessibleOrdinarySetter(p)) &&
+                (setter && !getter || p.GetMethod is { } accessor && IsSymbolAccessible(accessor)));
 
-        PropertySymbol? best = null;
-        BoundExpression[]? bestConverted = null;
-        var bestConversionCost = int.MaxValue;
-        var ambiguous = new List<MethodSymbol>();
+        var candidates = GetIndexerCandidates(type, setter, getter);
+        // Read-only instance members still take precedence over extension setters.
+        return setter
+            ? candidates.Concat(GetIndexerCandidates(type, requireSetter: false))
+                .Distinct<PropertySymbol>(System.Collections.Generic.ReferenceEqualityComparer.Instance)
+            : candidates;
+    }
 
-        foreach (var candidate in candidates)
-        {
-            var parameters = candidate.Parameters;
-            var expanded = parameters.Length > 0 && parameters[^1].IsVarParams &&
-                (arguments.Length != parameters.Length ||
-                 !IsAssignable(parameters[^1].Type, arguments[^1].Type, out _));
-            if (expanded && parameters[^1].Type is not ArrayTypeSymbol)
-                continue;
-            var fixedCount = expanded ? parameters.Length - 1 : parameters.Length;
-            var converted = new BoundExpression[parameters.Length];
-            // Prefer applicable normal-form overloads to expanded params candidates.
-            var conversionCost = expanded ? 1000 : 0;
-            var valid = true;
+    bool IndexerOverloadServices.AcceptsArray(TypeSymbol type, BoundExpression argument) =>
+        argument.Type is { } source && IsAssignable(type, source, out _);
 
-            for (var i = 0; i < fixedCount; i++)
-            {
-                var parameterType = candidate.Parameters[i].Type;
-                var convertedArgument = arguments[i];
-
-                if (parameterType.TypeKind != TypeKind.Error &&
-                    ShouldAttemptConversion(convertedArgument))
-                {
-                    convertedArgument = BindLambdaToDelegateIfNeeded(convertedArgument, parameterType);
-
-                    if (!IsAssignable(parameterType, convertedArgument.Type, out var conversion))
-                    {
-                        valid = false;
-                        break;
-                    }
-
-                    convertedArgument = ApplyConversion(convertedArgument, parameterType, conversion, argumentSyntaxes[i].Expression);
-                    if (!conversion.IsIdentity)
-                        conversionCost++;
-                }
-
-                converted[i] = convertedArgument;
-            }
-
-            if (valid && expanded)
-            {
-                var elementType = ((ArrayTypeSymbol)parameters[^1].Type).ElementType;
-                var elements = new List<BoundExpression>();
-                for (var i = fixedCount; i < arguments.Length; i++)
-                {
-                    var argument = BindLambdaToDelegateIfNeeded(arguments[i], elementType);
-                    if (!IsAssignable(elementType, argument.Type, out var conversion))
-                    {
-                        valid = false;
-                        break;
-                    }
-                    elements.Add(ApplyConversion(argument, elementType, conversion, argumentSyntaxes[i].Expression));
-                    if (!conversion.IsIdentity) conversionCost++;
-                }
-                converted[^1] = new BoundCollectionExpression(parameters[^1].Type, elements, parameters[^1]);
-            }
-            if (!valid)
-                continue;
-
-            if (best is null || conversionCost < bestConversionCost)
-            {
-                best = candidate;
-                bestConverted = converted;
-                bestConversionCost = conversionCost;
-                ambiguous.Clear();
-            }
-            else if (conversionCost == bestConversionCost && (extensionOnly || receiverType.TypeKind == TypeKind.Interface &&
-                !SymbolEqualityComparer.Default.Equals(best.ContainingType, candidate.ContainingType) &&
-                !best.ContainingType!.AllInterfaces.Contains(candidate.ContainingType!, SymbolEqualityComparer.Default) &&
-                !candidate.ContainingType!.AllInterfaces.Contains(best.ContainingType!, SymbolEqualityComparer.Default)))
-            {
-                if (ambiguous.Count == 0) ambiguous.Add((requireSetter ? best.SetMethod : best.GetMethod)!);
-                ambiguous.Add((requireSetter ? candidate.SetMethod : candidate.GetMethod)!);
-            }
-        }
-
-        if (ambiguous.Count != 0)
-        {
-            _diagnostics.ReportCallIsAmbiguous("this[]", ambiguous,
-                argumentSyntaxes.Count > 0 ? argumentSyntaxes[0].GetLocation() : Location.None);
+    BoundExpression? IndexerOverloadServices.ConvertArgument(BoundExpression argument, TypeSymbol type,
+        ExpressionSyntax syntax, bool expanded, out bool identity)
+    {
+        identity = true;
+        if (!expanded && (type.TypeKind == TypeKind.Error || !ShouldAttemptConversion(argument)))
+            return argument;
+        var bound = BindLambdaToDelegateIfNeeded(argument, type);
+        if (bound.Type is not { } source || !IsAssignable(type, source, out var conversion))
             return null;
-        }
+        identity = conversion.IsIdentity;
+        return ApplyConversion(bound, type, conversion, syntax);
+    }
 
-        if (best is not null && bestConverted is not null)
-            convertedArguments = bestConverted;
-
-        if (best is null && !extensionOnly)
-            return ResolveIndexer(receiverType, arguments, argumentSyntaxes, requireSetter, out convertedArguments, requireGetter, extensionOnly: true);
-        return best;
+    void IndexerOverloadServices.Ambiguous(PropertySymbol first, PropertySymbol second, bool setter,
+        SeparatedSyntaxList<ArgumentSyntax> syntax)
+    {
+        var left = setter ? first.SetMethod ?? first.GetMethod : first.GetMethod;
+        var right = setter ? second.SetMethod ?? second.GetMethod : second.GetMethod;
+        _diagnostics.ReportCallIsAmbiguous("this[]", ImmutableArray.Create<MethodSymbol>(left!, right!),
+            syntax.Count > 0 ? syntax[0].GetLocation() : Location.None);
     }
 
     private void ReportIndexerResolutionFailure(
@@ -2803,9 +2729,12 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices
 
             var resolution = ImplicitIndexBinding.Resolve(this, receiver.Type!, args, elementAccess.ArgumentList.Arguments,
                 setter: true, getter: false);
-            if (resolution.Indexer is null)
+            if (resolution.Indexer is null && !resolution.Ambiguous)
                 resolution = ImplicitIndexBinding.Resolve(this, receiver.Type!, args, elementAccess.ArgumentList.Arguments,
                     setter: false, getter: false);
+
+            if (resolution.Ambiguous)
+                return new BoundErrorExpression(receiver.Type!, null, BoundExpressionReason.Ambiguous);
 
             var indexer = resolution.Indexer;
             var byRefElementType = indexer is null ? null : ElementAccessBinding.ByRefElement(indexer);

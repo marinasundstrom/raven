@@ -11,7 +11,7 @@ internal interface ElementAccessServices {
     func BindIndex(syntax: ExpressionSyntax) -> BoundExpression
 
     func ReadIndexer(receiver: BoundExpression, arguments: BoundExpression[],
-        syntax: SeparatedSyntaxList<ArgumentSyntax>, node: SyntaxNode) -> BoundIndexerAccessExpression?
+        syntax: SeparatedSyntaxList<ArgumentSyntax>, node: SyntaxNode) -> BoundExpression
 
     val RangeType: TypeSymbol { get; }
 
@@ -85,8 +85,9 @@ internal static class ElementAccessBinding {
             }
         }
 
-        let access: BoundIndexerAccessExpression = services.ReadIndexer(receiver, values, arguments, syntax) else {
-            return BoundErrorExpression(type, null, BoundExpressionReason.NotFound)
+        let result = services.ReadIndexer(receiver, values, arguments, syntax)
+        let access: BoundIndexerAccessExpression = result else {
+            return result
         }
         return if let element: TypeSymbol = ByRefElement(access.Indexer) {
             BoundDereferenceExpression(access, element)

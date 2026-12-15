@@ -1,0 +1,135 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface IndexerOverloadServices {
+    func Candidates(type: TypeSymbol, setter: bool, getter: bool, extensions: bool) -> IEnumerable<PropertySymbol>
+
+    func AcceptsArray(type: TypeSymbol, argument: BoundExpression) -> bool
+
+    func ConvertArgument(argument: BoundExpression, type: TypeSymbol, syntax: ExpressionSyntax,
+        expanded: bool, out identity: bool) -> BoundExpression?
+
+    func Ambiguous(first: PropertySymbol, second: PropertySymbol, setter: bool, syntax: SeparatedSyntaxList<ArgumentSyntax>)
+}
+
+internal static class IndexerOverloadResolution {
+    internal static func Resolve(services: IndexerOverloadServices, type: TypeSymbol, arguments: BoundExpression[],
+        syntax: SeparatedSyntaxList<ArgumentSyntax>, setter: bool, getter: bool) -> IndexerResolution {
+        let instance = Select(services, type, arguments, syntax, setter, getter, false)
+        if instance.Indexer != null || instance.Ambiguous {
+            return instance
+        }
+        return Select(services, type, arguments, syntax, setter, getter, true)
+    }
+
+    private static func Select(services: IndexerOverloadServices, type: TypeSymbol, arguments: BoundExpression[],
+        syntax: SeparatedSyntaxList<ArgumentSyntax>, setter: bool, getter: bool, extensions: bool) -> IndexerResolution {
+        var best: PropertySymbol? = null
+        var tied: PropertySymbol? = null
+        var selected = arguments
+        var bestExpanded = false
+        var bestCost = 0
+
+        for candidate in services.Candidates(type, setter, getter, extensions) {
+            let parameters = candidate.Parameters
+            let count = parameters.Length
+            let variadic = count > 0 && parameters[count - 1].IsVarParams
+            if count != arguments.Length && (!variadic || arguments.Length < count - 1) {
+                continue
+            }
+            let expanded = variadic && (count != arguments.Length ||
+                !services.AcceptsArray(parameters[count - 1].Type, arguments[count - 1]))
+            let fixedCount = if expanded then count - 1 else count
+            let converted = BoundExpression[](count)
+            var cost = 0
+            var valid = true
+            var i = 0
+            while i < fixedCount {
+                let value: BoundExpression = services.ConvertArgument(arguments[i], parameters[i].Type,
+                    syntax[i].Expression, false, out let identity) else {
+                    valid = false
+                    break
+                }
+                converted[i] = value
+                if !identity {
+                    cost++
+                }
+                i++
+            }
+            if !valid {
+                continue
+            }
+            if expanded {
+                let parameter = parameters[fixedCount]
+                let array: ArrayTypeSymbol = parameter.Type else {
+                    continue
+                }
+                let elements = BoundExpression[](arguments.Length - fixedCount)
+                while i < arguments.Length {
+                    let element: BoundExpression = services.ConvertArgument(arguments[i], array.ElementType,
+                        syntax[i].Expression, true, out let exact) else {
+                        valid = false
+                        break
+                    }
+                    elements[i - fixedCount] = element
+                    if !exact {
+                        cost++
+                    }
+                    i++
+                }
+                if !valid {
+                    continue
+                }
+                converted[fixedCount] = BoundCollectionExpression(array, elements, parameter)
+            }
+
+            // Normal form always wins over expansion, regardless of the argument count.
+            if best == null || (!expanded && bestExpanded) || (expanded == bestExpanded && cost < bestCost) {
+                best = candidate
+                selected = converted
+                bestExpanded = expanded
+                bestCost = cost
+                tied = null
+            } else if expanded == bestExpanded && cost == bestCost && tied == null {
+                if let previous: PropertySymbol = best {
+                    if extensions || (type.TypeKind == TypeKind.Interface && Unrelated(previous, candidate)) {
+                        tied = candidate
+                    }
+                }
+            }
+        }
+        if let second: PropertySymbol = tied {
+            if let first: PropertySymbol = best {
+                services.Ambiguous(first, second, setter, syntax)
+                return IndexerResolution(null, arguments, null, null, true)
+            }
+        }
+        return IndexerResolution(best, selected, null, null, false)
+    }
+
+    private static func Unrelated(first: PropertySymbol, second: PropertySymbol) -> bool {
+        let left: NamedTypeSymbol = first.ContainingType else {
+            return false
+        }
+        let right: NamedTypeSymbol = second.ContainingType else {
+            return false
+        }
+        let comparer = SymbolEqualityComparer.Default
+        if comparer.Equals(left, right) {
+            return false
+        }
+        for parent in left.AllInterfaces {
+            if comparer.Equals(parent, right) {
+                return false
+            }
+        }
+        for parent in right.AllInterfaces {
+            if comparer.Equals(parent, left) {
+                return false
+            }
+        }
+        return true
+    }
+}

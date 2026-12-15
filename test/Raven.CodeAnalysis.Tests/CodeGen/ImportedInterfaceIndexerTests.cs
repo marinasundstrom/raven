@@ -2,6 +2,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis.Tests;
 
+[Trait("Target", "DotNet")]
 public class ImportedInterfaceIndexerTests
 {
     [Theory]
@@ -54,17 +55,20 @@ public class ImportedInterfaceIndexerTests
         });
     }
 
-    [Fact]
-    public void UnrelatedInheritedIndexersDoNotChooseAnArbitraryInterface()
+    [Theory]
+    [InlineData("let result = values[0]")]
+    [InlineData("values[0] = 1")]
+    [InlineData("values[0] += 1")]
+    public void UnrelatedInheritedIndexersReportOnlyAmbiguity(string statement)
     {
         WithContracts(references =>
         {
-            var compilation = Compilation.Create("AmbiguousIndexer", [SyntaxTree.ParseText("""
+            var compilation = Compilation.Create("AmbiguousIndexer", [SyntaxTree.ParseText($$"""
                 import Contracts.*
-                func Read(values: AmbiguousRead<int>) -> int { return values[0] }
+                func Test(values: AmbiguousRead<int>) { {{statement}} }
                 """)], references, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-            Assert.Contains(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error &&
-                d.GetMessage().Contains("ambiguous", StringComparison.OrdinalIgnoreCase));
+            var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+            Assert.Equal("RAV0121", Assert.Single(errors).Id);
         });
     }
 

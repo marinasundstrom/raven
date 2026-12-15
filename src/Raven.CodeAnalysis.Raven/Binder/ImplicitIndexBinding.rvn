@@ -6,7 +6,7 @@ import Raven.CodeAnalysis.Syntax.*
 
 internal interface ImplicitIndexServices {
     func OrdinaryIndexer(type: TypeSymbol, arguments: BoundExpression[], syntax: SeparatedSyntaxList<ArgumentSyntax>,
-        setter: bool, getter: bool, out converted: BoundExpression[]) -> PropertySymbol?
+        setter: bool, getter: bool) -> IndexerResolution
 
     func IsIndex(type: TypeSymbol) -> bool
 
@@ -18,14 +18,13 @@ internal interface ImplicitIndexServices {
 }
 
 internal readonly record struct IndexerResolution(Indexer: PropertySymbol?, Arguments: BoundExpression[],
-    LengthGetter: MethodSymbol?, GetOffset: MethodSymbol?)
+    LengthGetter: MethodSymbol?, GetOffset: MethodSymbol?, Ambiguous: bool)
 
 internal static class ImplicitIndexBinding {
     internal static func Resolve(services: ImplicitIndexServices, type: TypeSymbol, arguments: BoundExpression[],
         syntax: SeparatedSyntaxList<ArgumentSyntax>, setter: bool, getter: bool) -> IndexerResolution {
-        let ordinary = services.OrdinaryIndexer(type, arguments, syntax, setter, getter, out let converted)
-        let result = IndexerResolution(ordinary, converted, null, null)
-        if ordinary != null || arguments.Length != 1 {
+        let result = services.OrdinaryIndexer(type, arguments, syntax, setter, getter)
+        if result.Indexer != null || result.Ambiguous || arguments.Length != 1 {
             return result
         }
         let index: NamedTypeSymbol = arguments[0].Type else {
@@ -43,14 +42,18 @@ internal static class ImplicitIndexBinding {
 
         // Probe with an integer but retain the authored index until the location is captured.
         let zero = BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0, services.IntegerType)
-        let candidate: PropertySymbol = services.OrdinaryIndexer(type, [zero], syntax, setter, getter, out _) else {
+        let probe = services.OrdinaryIndexer(type, [zero], syntax, setter, getter)
+        if probe.Ambiguous {
+            return IndexerResolution(null, arguments, null, null, true)
+        }
+        let candidate: PropertySymbol = probe.Indexer else {
             return result
         }
         let parameters = candidate.Parameters
         if parameters.Length != 1 || parameters[0].Type.SpecialType != SpecialType.System_Int32 {
             return result
         }
-        return IndexerResolution(candidate, arguments, length, offset)
+        return IndexerResolution(candidate, arguments, length, offset, false)
     }
 
     private static func FindOffset(type: NamedTypeSymbol) -> MethodSymbol? {

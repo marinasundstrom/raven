@@ -4,9 +4,9 @@ namespace Raven.CodeAnalysis;
 
 partial class BlockBinder : ImplicitIndexServices
 {
-    PropertySymbol? ImplicitIndexServices.OrdinaryIndexer(TypeSymbol type, BoundExpression[] arguments,
-        SeparatedSyntaxList<ArgumentSyntax> syntax, bool setter, bool getter, out BoundExpression[] converted) =>
-        ResolveIndexer(type, arguments, syntax, setter, out converted, getter);
+    IndexerResolution ImplicitIndexServices.OrdinaryIndexer(TypeSymbol type, BoundExpression[] arguments,
+        SeparatedSyntaxList<ArgumentSyntax> syntax, bool setter, bool getter) =>
+        IndexerOverloadResolution.Resolve(this, type, arguments, syntax, setter, getter);
 
     bool ImplicitIndexServices.IsIndex(TypeSymbol type) => SymbolEqualityComparer.Default.Equals(type, GetIndexType());
 

@@ -9,6 +9,21 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 [Trait("Target", "Shared")]
 public sealed class ImplicitIndexBindingTests
 {
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void AmbiguityStopsLookupAndRetainsAuthoredArgument(int request)
+    {
+        var host = new Services { AmbiguousRequest = request };
+        var result = host.Resolve(host.Contract("Box", "Length"));
+        Assert.True(result.Ambiguous);
+        Assert.Null(result.Indexer);
+        Assert.Same(host.Argument, Assert.Single(result.Arguments));
+        Assert.Equal(request, host.Requests.Count);
+        if (request == 1)
+            Assert.Empty(host.Lookups);
+    }
+
     [Fact]
     public void OrdinaryOverloadNeedsNoPatternMembers()
     {
@@ -91,6 +106,7 @@ public sealed class ImplicitIndexBindingTests
     private sealed class Services : ImplicitIndexServices
     {
         public bool Ordinary { get; init; }
+        public int AmbiguousRequest { get; init; }
         public string? Hidden { get; init; }
         public TypeSymbol IntegerType { get; } = Named("System", "System.Int32");
         public PropertySymbol Indexer { get; } = Make<PropertySymbol>(SymbolKind.Property, "Item");
@@ -146,12 +162,13 @@ public sealed class ImplicitIndexBindingTests
         public IndexerResolution Resolve(TypeSymbol type, bool setter = false, bool getter = false) =>
             ImplicitIndexBinding.Resolve(this, type, [Argument], Syntax.ArgumentList.Arguments, setter, getter);
 
-        public PropertySymbol? OrdinaryIndexer(TypeSymbol type, BoundExpression[] arguments,
-            SeparatedSyntaxList<ArgumentSyntax> syntax, bool setter, bool getter, out BoundExpression[] converted)
+        public IndexerResolution OrdinaryIndexer(TypeSymbol type, BoundExpression[] arguments,
+            SeparatedSyntaxList<ArgumentSyntax> syntax, bool setter, bool getter)
         {
             Requests.Add((setter, getter));
-            converted = arguments;
-            return Ordinary || ReferenceEquals(arguments[0].Type, IntegerType) ? Indexer : null;
+            var ambiguous = Requests.Count == AmbiguousRequest;
+            var match = Ordinary || ReferenceEquals(arguments[0].Type, IntegerType);
+            return new IndexerResolution(!ambiguous && match ? Indexer : null, arguments, null, null, ambiguous);
         }
 
         public bool IsIndex(TypeSymbol type) => ReferenceEquals(type, Argument.Type);
