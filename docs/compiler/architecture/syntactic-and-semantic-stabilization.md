@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Reentrant operation lookup (2026-12-15)
+
+The semantic access gate serializes ordinary queries but permits nesting.
+A nested lookup can publish an operation before the outer lookup finishes.
+An unconditional cache assignment then replaced the nested result. Both
+query cores now return the first published instance. The regression enters
+the same query during creation and checks identity on subsequent reads.
+Failed lookups remain retryable, and validation and cancellation still
+apply on a cache hit.
+
 ## Primary-constructor field retention (2026-12-15)
 
 The pattern operation port exposed extra private fields for every plain

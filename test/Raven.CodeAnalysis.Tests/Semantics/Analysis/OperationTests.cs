@@ -15,6 +15,23 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public class OperationTests : CompilationTestBase
 {
     [Fact]
+    public void GetOperation_ValidatesTreeAndCancellationBeforeReturningCachedNodes()
+    {
+        const string source = "let value = 42";
+        var (compilation, tree) = CreateCompilation(source);
+        var model = compilation.GetSemanticModel(tree);
+        var literal = tree.GetRoot().DescendantNodes().OfType<LiteralExpressionSyntax>().Single();
+        var operation = model.GetOperation(literal);
+        Assert.NotNull(operation);
+        Assert.Same(operation, model.GetOperation(literal));
+
+        var foreign = SyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<LiteralExpressionSyntax>().Single();
+        Assert.Throws<ArgumentException>(() => model.GetOperation(foreign));
+        Assert.ThrowsAny<OperationCanceledException>(() => model.GetOperation(literal, new System.Threading.CancellationToken(true)));
+        Assert.Same(operation, model.GetOperation(literal));
+    }
+
+    [Fact]
     public void ArrayCreationWithoutInvocationSyntaxPreservesKindAndType()
     {
         var (compilation, tree) = CreateCompilation("let length = 2");

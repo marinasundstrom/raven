@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## Operation query identity (2026-12-15)
+
+Operation lookup first uses an existing bound node. For uncached patterns it
+binds the nearest owner and retries the lookup. Arguments and interpolated
+string contents retain their requested syntax even when binding uses another
+node. Publishing the first successful result preserves identity across
+nested queries. This is a shared compiler API change independent of emitted
+target metadata.
+
 ## Primary-constructor capture storage (2026-12-15)
 
 The shared binder decides whether a plain parameter needs an instance field

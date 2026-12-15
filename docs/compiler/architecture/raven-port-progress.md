@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Semantic operation queries (2026-12-15)
+
+Ported operation lookup, syntax selection, nearest pattern owner search
+and cache publication. A small binding contract separates these decisions
+from the binder and operation factory. The C# public entry point supplies
+a readonly struct adapter and continues to own tree validation, cancellation
+and semantic access. The Raven query core is tested with supplied bindings.
+Its public entry point still depends on the semantic access and binder ports.
+
+On .NET 11, 253 focused tests and 5,505 C# parity cases passed. The
+isolated Raven assembly passed IL verification and 16 shared cases,
+including all seven operation query tests with class and struct adapters.
+
 ## Primary-constructor capture analysis (2026-12-15)
 
 The C# semantic model now uses the capture analysis ported alongside it.

@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Preserved the first cached operation when GetOperation reenters binding for the same node. Unsuccessful queries remain retryable.
+
 - 2026-12-15: Avoid private capture fields for unused primary-constructor parameters and those used only by base calls or instance field and property initializers. This can change struct layout and default equality. Rebuild consumers that rely on layout.
 
 - 2026-12-15: Added typed operation visitor hooks and OperationWalker to both compiler libraries. Operations sharing an interface dispatch by kind.

@@ -103,9 +103,16 @@ binding pass.
 
 ### Caching
 
-`SemanticModel` caches every realized operation. Repeated calls for the same
-syntax node return the exact instance, ensuring parent/child links remain stable
-and visitors can rely on reference equality.
+`SemanticModel.GetOperation` validates the syntax tree and observes cancellation
+even for cached nodes. A successful query returns the same instance until
+the corresponding binding is invalidated. If binding triggers another query
+for the same node, the first published operation wins. A lookup returning
+`null` can succeed later.
+
+An argument may require binding its expression, and interpolation content
+may require binding the enclosing string. In both cases the operation keeps
+the requested syntax. Pattern queries can bind the nearest enclosing pattern
+owner before looking up the original pattern again.
 
 ## Navigating the operation tree
 

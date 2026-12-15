@@ -1,0 +1,74 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Concurrent.*
+import Raven.CodeAnalysis.Operations.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface OperationQueryServices {
+    func EnsureBindingReady()
+
+    func Lookup(node: SyntaxNode) -> BoundNode?
+
+    func BindOwner(owner: SyntaxNode)
+
+    func Bind(node: SyntaxNode) -> BoundNode?
+
+    func Create(node: SyntaxNode, bound: BoundNode) -> Operation?
+}
+
+public open partial class SemanticModel {
+    private readonly field _operationCache: ConcurrentDictionary<SyntaxNode, Operation> = ConcurrentDictionary<SyntaxNode, Operation>()
+
+    internal func GetOperationCore<TServices>(node: SyntaxNode, services: TServices) -> Operation? where TServices: OperationQueryServices {
+        if _operationCache.TryGetValue(node, out let cached) {
+            return cached
+        }
+
+        services.EnsureBindingReady()
+        var bound = services.Lookup(node)
+        if bound is null && node is PatternSyntax pattern {
+            if let owner: SyntaxNode = FindPatternOwner(pattern) {
+                services.BindOwner(owner)
+            }
+
+            bound = services.Lookup(pattern)
+        }
+
+        if bound is null {
+            let target: SyntaxNode? = node match {
+                ExpressionSyntax or StatementSyntax => node
+                ArgumentSyntax argument => argument.Expression
+                InterpolatedStringContentSyntax { Parent: InterpolatedStringExpressionSyntax parent } => parent
+                _ => null
+            }
+            if let query: SyntaxNode = target {
+                bound = services.Bind(query)
+            }
+        }
+
+        let resolved: BoundNode = bound else {
+            return null
+        }
+
+        let operation: Operation = services.Create(node, resolved) else {
+            return null
+        }
+
+        return _operationCache.GetOrAdd(node, operation)
+    }
+
+    internal static func FindPatternOwner(pattern: PatternSyntax) -> SyntaxNode? {
+        var current = pattern.Parent
+        while let owner: SyntaxNode = current {
+            if owner is IsPatternExpressionSyntax or IfPatternStatementSyntax or IfPatternExpressionSyntax or
+                WhilePatternStatementSyntax or MatchExpressionSyntax or PostfixMatchExpressionSyntax or
+                MatchStatementSyntax or ForStatementSyntax or PatternDeclarationAssignmentStatementSyntax or CatchClauseSyntax {
+                return owner
+            }
+
+            current = owner.Parent
+        }
+
+        return null
+    }
+}

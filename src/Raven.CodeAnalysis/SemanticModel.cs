@@ -6047,19 +6047,7 @@ public partial class SemanticModel
 
     private void BindPatternOwner(PatternSyntax pattern)
     {
-        var owner = pattern.Ancestors().FirstOrDefault(static ancestor =>
-            ancestor is IsPatternExpressionSyntax or
-                IfPatternStatementSyntax or
-                IfPatternExpressionSyntax or
-                WhilePatternStatementSyntax or
-                MatchExpressionSyntax or
-                PostfixMatchExpressionSyntax or
-                MatchStatementSyntax or
-                ForStatementSyntax or
-                PatternDeclarationAssignmentStatementSyntax or
-                CatchClauseSyntax);
-
-        if (owner is not null)
+        if (FindPatternOwner(pattern) is { } owner)
             _ = GetBoundNode(owner);
     }
 

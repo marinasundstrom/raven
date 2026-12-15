@@ -1,11 +1,18 @@
-using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.Threading;
 
 using Raven.CodeAnalysis.Operations;
 
 namespace Raven.CodeAnalysis;
+
+internal interface OperationQueryServices
+{
+    void EnsureBindingReady();
+    BoundNode? Lookup(SyntaxNode node);
+    void BindOwner(SyntaxNode owner);
+    BoundNode? Bind(SyntaxNode node);
+    Operation? Create(SyntaxNode node, BoundNode bound);
+}
 
 public partial class SemanticModel
 {
@@ -23,49 +30,69 @@ public partial class SemanticModel
 
         cancellationToken.ThrowIfCancellationRequested();
 
+        return GetOperationCore(node, new ModelOperationQuery(this));
+    }
+
+    internal Operation? GetOperationCore<TServices>(SyntaxNode node, TServices services)
+        where TServices : OperationQueryServices
+    {
         if (_operationCache.TryGetValue(node, out var cached))
             return cached;
 
-        EnsureBindingReadyForSemanticQuery();
-
-        BoundNode? bound = TryGetCachedBoundNode(node);
-
+        services.EnsureBindingReady();
+        var bound = services.Lookup(node);
         if (bound is null && node is PatternSyntax pattern)
         {
-            BindPatternOwner(pattern);
-            bound = TryGetCachedBoundNode(pattern);
+            if (FindPatternOwner(pattern) is { } owner)
+                services.BindOwner(owner);
+
+            bound = services.Lookup(pattern);
         }
 
         if (bound is null)
         {
-            bound = node switch
+            SyntaxNode? target = node switch
             {
-                ExpressionSyntax or StatementSyntax => TryGetBoundNodeForSemanticQuery(node, out var queryBound)
-                    ? queryBound
-                    : null,
+                ExpressionSyntax or StatementSyntax => node,
+                ArgumentSyntax argument => argument.Expression,
+                InterpolatedStringContentSyntax { Parent: InterpolatedStringExpressionSyntax parent } => parent,
                 _ => null
             };
+            if (target is not null)
+                bound = services.Bind(target);
         }
 
-        if (bound is null && node is ArgumentSyntax argument)
-            bound = TryGetBoundNodeForSemanticQuery(argument.Expression, out var argumentBound)
-                ? argumentBound
-                : null;
-
-        if (bound is null && node is InterpolatedStringContentSyntax && node.Parent is InterpolatedStringExpressionSyntax parentExpression)
-            bound = TryGetBoundNodeForSemanticQuery(parentExpression, out var interpolatedStringBound)
-                ? interpolatedStringBound
-                : null;
-
-        if (bound is null)
+        if (bound is null || services.Create(node, bound) is not { } operation)
             return null;
 
-        var operation = OperationFactory.Create(this, node, bound);
+        // A nested query during binding may already have published this node.
+        return _operationCache.GetOrAdd(node, operation);
+    }
 
-        if (operation is null)
-            return null;
+    internal static SyntaxNode? FindPatternOwner(PatternSyntax pattern)
+    {
+        for (var current = pattern.Parent; current is not null; current = current.Parent)
+        {
+            if (current is IsPatternExpressionSyntax or IfPatternStatementSyntax or IfPatternExpressionSyntax or
+                WhilePatternStatementSyntax or MatchExpressionSyntax or PostfixMatchExpressionSyntax or
+                MatchStatementSyntax or ForStatementSyntax or PatternDeclarationAssignmentStatementSyntax or CatchClauseSyntax)
+                return current;
+        }
 
-        _operationCache[node] = operation;
-        return operation;
+        return null;
+    }
+
+    private readonly struct ModelOperationQuery(SemanticModel model) : OperationQueryServices
+    {
+        public void EnsureBindingReady() => model.EnsureBindingReadyForSemanticQuery();
+
+        public BoundNode? Lookup(SyntaxNode node) => model.TryGetCachedBoundNode(node);
+
+        public void BindOwner(SyntaxNode owner) => _ = model.GetBoundNode(owner);
+
+        public BoundNode? Bind(SyntaxNode node) =>
+            model.TryGetBoundNodeForSemanticQuery(node, out var bound) ? bound : null;
+
+        public Operation? Create(SyntaxNode node, BoundNode bound) => OperationFactory.Create(model, node, bound);
     }
 }
