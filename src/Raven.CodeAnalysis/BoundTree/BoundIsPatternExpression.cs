@@ -1375,11 +1375,12 @@ internal partial class BlockBinder
             ? null
             : BindTypeSyntaxAndReport(syntax.Path.Qualifier);
 
+        var arguments = syntax.ArgumentList is null ? ImmutableArray<PatternSyntax>.Empty : syntax.ArgumentList.Arguments.ToImmutableArray();
         if (TryBindDiscriminatedUnionCasePattern(
                 caseName: syntax.Path.Identifier.ValueText,
                 qualifierType: qualifierType,
                 inputType: inputType,
-                arguments: syntax.ArgumentList is null ? ImmutableArray<PatternSyntax>.Empty : syntax.ArgumentList.Arguments.ToImmutableArray(),
+                arguments: arguments,
                 designation: syntax.Designation,
                 caseNameLocation: syntax.Path.Identifier.GetLocation(),
                 argumentListLocation: syntax.ArgumentList?.GetLocation() ?? syntax.Path.GetLocation(),
@@ -1402,7 +1403,6 @@ internal partial class BlockBinder
                 }
                 else
                 {
-                    var arguments = syntax.ArgumentList.Arguments.ToImmutableArray();
                     var deconstruct = FindDeconstructMethod(member, arguments.Length);
                     if (deconstruct is null)
                     {
@@ -1416,21 +1416,10 @@ internal partial class BlockBinder
             }
         }
 
-        if (TryBindSealedHierarchyCasePattern(
-                caseName: syntax.Path.Identifier.ValueText,
-                qualifierType: qualifierType,
-                inputType: inputType,
-                arguments: syntax.ArgumentList is null ? ImmutableArray<PatternSyntax>.Empty : syntax.ArgumentList.Arguments.ToImmutableArray(),
-                designation: syntax.Designation,
-                caseNameLocation: syntax.Path.Identifier.GetLocation(),
-                argumentListLocation: syntax.ArgumentList?.GetLocation() ?? syntax.Path.GetLocation(),
-                reportMissingCase: true,
-                out pattern))
-        {
-            return pattern;
-        }
-
-        return BindCasePatternAsConstant(syntax, qualifierType, inputType);
+        return SealedCasePatternBinding.TryBind(this, _diagnostics, syntax.Path.Identifier.ValueText,
+            qualifierType, inputType, syntax.Path.Identifier.GetLocation(),
+            syntax.ArgumentList?.GetLocation() ?? syntax.Path.GetLocation(), syntax.Designation, arguments, null)
+            ?? BindCasePatternAsConstant(syntax, qualifierType, inputType);
     }
 
     private static NamedTypeSymbol ProjectCaseSymbolToUnionArguments(NamedTypeSymbol caseType, NamedTypeSymbol unionType)
@@ -1589,7 +1578,6 @@ internal partial class BlockBinder
         if (!TryGetCasePatternHead(syntax.Type, out var caseName, out var qualifierType, out var caseNameLocation))
             return false;
 
-        var arguments = syntax.ArgumentList.Arguments.Select(argument => argument.Pattern).ToImmutableArray();
         var canUseUnqualifiedUnionCase = qualifierType is not null ||
             HasUnionCase(caseName!, UnionPatternTargets.GetTypeArgumentCount(syntax.Type)) ||
             UnionPatternTargets.IsContainingCase(_containingSymbol, inputType, caseName!);
@@ -1604,128 +1592,15 @@ internal partial class BlockBinder
             return true;
         }
 
-        return (canUseUnqualifiedUnionCase &&
-                TryBindDiscriminatedUnionCasePattern(
-                    caseName: caseName!,
-                    qualifierType: qualifierType,
-                    inputType: inputType,
-                    arguments: arguments,
-                    designation: syntax.Designation,
-                    caseNameLocation: caseNameLocation,
-                    argumentListLocation: syntax.ArgumentList.GetLocation(),
-                    out pattern))
-            || TryBindSealedHierarchyCasePattern(
-                caseName: caseName!,
-                qualifierType: qualifierType,
-                inputType: inputType,
-                arguments: arguments,
-                designation: syntax.Designation,
-                caseNameLocation: caseNameLocation,
-                argumentListLocation: syntax.ArgumentList.GetLocation(),
-                reportMissingCase: false,
-                out pattern);
-    }
-
-    private bool TryBindSealedHierarchyCasePattern(
-        string caseName,
-        TypeSymbol? qualifierType,
-        TypeSymbol? inputType,
-        ImmutableArray<PatternSyntax> arguments,
-        VariableDesignationSyntax? designation,
-        Location caseNameLocation,
-        Location argumentListLocation,
-        bool reportMissingCase,
-        out BoundPattern? pattern)
-    {
-        pattern = null;
-
-        var lookupType = (qualifierType ?? inputType)?.GetNonNullableType();
-        if (lookupType is null)
-            return false;
-
-        if (!TryGetSealedHierarchyCaseType(lookupType, inputType, caseName, out var sealedRoot, out var caseType))
-            return false;
-
-        if (caseType is null)
-        {
-            if (!reportMissingCase)
-                return false;
-
-            _diagnostics.ReportCasePatternCaseNotFound(
-                sealedRoot.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                caseName,
-                caseNameLocation);
-            pattern = new BoundDiscardPattern(Compilation.ErrorTypeSymbol, BoundExpressionReason.NotFound);
-            return true;
-        }
-
-        var accessibleCaseType = EnsureTypeAccessible(caseType, caseNameLocation);
-        var effectiveInputType = inputType ?? lookupType;
-        var designator = BindWholePatternDesignation(designation, accessibleCaseType);
-
-        if (arguments.Length == 0)
-        {
-            pattern = new BoundPropertyPattern(
-                inputType: effectiveInputType,
-                receiverType: accessibleCaseType,
-                narrowedType: accessibleCaseType,
-                designator: designator,
-                properties: ImmutableArray<BoundPropertySubpattern>.Empty);
-            return true;
-        }
-
-        var deconstructMethod = FindDeconstructMethod(accessibleCaseType, arguments.Length);
-        if (deconstructMethod is null)
-        {
-            _diagnostics.ReportNominalDeconstructionPatternRequiresDeconstructableType(
-                accessibleCaseType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                argumentListLocation);
-            pattern = new BoundPropertyPattern(
-                inputType: effectiveInputType,
-                receiverType: accessibleCaseType,
-                narrowedType: accessibleCaseType,
-                designator: designator,
-                properties: ImmutableArray<BoundPropertySubpattern>.Empty,
-                reason: BoundExpressionReason.NotFound);
-            return true;
-        }
-
-        pattern = BindDeconstructPattern(
-            arguments,
-            deconstructMethod,
-            effectiveInputType,
-            narrowedType: accessibleCaseType,
-            designation: designation);
-        return true;
-    }
-
-    private static bool TryGetSealedHierarchyCaseType(
-        TypeSymbol lookupType,
-        TypeSymbol? inputType,
-        string caseName,
-        out NamedTypeSymbol sealedRoot,
-        out TypeSymbol? caseType)
-    {
-        sealedRoot = null!;
-        caseType = null;
-
-        if (!TypeCoverageHelper.TryGetSealedHierarchy(lookupType, out sealedRoot) &&
-            !(inputType is not null && TypeCoverageHelper.TryGetSealedHierarchy(inputType, out sealedRoot)))
-        {
-            return false;
-        }
-
-        var projectedHierarchy = inputType as NamedTypeSymbol
-            ?? lookupType as NamedTypeSymbol
-            ?? sealedRoot;
-
-        var caseDefinition = sealedRoot.PermittedDirectSubtypes
-            .FirstOrDefault(candidate => string.Equals(candidate.Name, caseName, StringComparison.Ordinal));
-        if (caseDefinition is null)
+        var location = syntax.ArgumentList.GetLocation();
+        if (canUseUnqualifiedUnionCase && TryBindDiscriminatedUnionCasePattern(
+            caseName!, qualifierType, inputType, syntax.ArgumentList.Arguments.Select(static a => a.Pattern).ToImmutableArray(),
+            syntax.Designation, caseNameLocation, location, out pattern))
             return true;
 
-        caseType = SealedHierarchyFacts.ProjectCaseTypeToHierarchyArguments(caseDefinition, projectedHierarchy);
-        return true;
+        pattern = SealedCasePatternBinding.TryBind(this, _diagnostics, caseName!, qualifierType, inputType,
+            caseNameLocation, location, syntax.Designation, ImmutableArray<PatternSyntax>.Empty, syntax);
+        return pattern is not null;
     }
 
     private bool TryBindDiscriminatedUnionCasePattern(

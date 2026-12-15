@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Named arguments in sealed hierarchy case patterns now bind by `Deconstruct` parameter name. Reordering arguments with different types no longer causes a false `RAV2102` or captures the wrong value.
+
 - 2026-12-15: Nominal patterns now select a matching `Deconstruct` overload before reporting `RAV1612`. An earlier overload with a different number of outputs no longer causes a false argument-count diagnostic.
 
 - 2026-12-15: Sequence segments now use the parsed integer literal, so `..0x2` consumes two elements. An oversized segment or combined width reports `RAV2001` instead of silently consuming zero elements or crashing the compiler.

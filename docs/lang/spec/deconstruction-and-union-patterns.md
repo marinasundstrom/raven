@@ -22,6 +22,11 @@ casts, and property accesses.
     (`Name: pattern`). Named elements bind by `Deconstruct` parameter name
     rather than source position and may appear in any order. Unnamed elements
     continue to fill the remaining unmatched parameters in declaration order.
+
+    This ordering also applies to nominal patterns for cases of a sealed
+    hierarchy. For a case declared as `record Entry(Id: int, Name: string) : Item`,
+    the pattern `Entry(Name: let name, Id: 42)` captures the string and tests
+    the integer, even when the scrutinee has type `Item`.
   * A trailing whole-pattern designation may capture the successfully matched
     nominal value: `Person(1, name, _) person`.
   * The number of positional elements must match the selected `Deconstruct`

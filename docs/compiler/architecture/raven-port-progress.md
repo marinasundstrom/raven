@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Sealed hierarchy case binding (2026-12-15)
+
+SealedCasePatternBinding now uses SealedHierarchyFacts to find and
+project a case. Nominal syntax keeps its labels through Deconstruct
+binding. The previous projection to bare patterns lost labels and
+produced RAV2102 for a reordered string capture and integer test.
+Member patterns reuse the same argument array across lookup attempts.
+Successful deconstruction binds a whole-case designation once.
+
+On .NET 11, the reordered case failed before the fix and passed afterwards.
+All 444 focused tests and 6,277 C# parity cases passed, including
+neoCLR-targeted semantic checks on the .NET host. All 47 shared cases
+passed against the isolated Raven components and IL verification passed.
+Native neoCLR execution and full bootstrap remain unverified.
+
 ## Nominal pattern binding (2026-12-15)
 
 Ordinary nominal patterns and structural union members now delegate to

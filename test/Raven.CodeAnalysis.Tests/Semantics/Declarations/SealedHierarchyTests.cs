@@ -11,6 +11,28 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class SealedHierarchyTests : CompilationTestBase
 {
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void SealedHierarchy_NamedCaseBindsInParameterOrder()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            let item: Item = Entry(42, "Ada")
+            let result = match item {
+                Entry(Name: let name, Id: 42) => name
+                _ => ""
+            }
+
+            sealed record Item
+            record Entry(Id: int, Name: string) : Item
+            """);
+
+        Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        var syntax = tree.GetRoot().DescendantNodes().OfType<NominalDeconstructionPatternSyntax>().Single();
+        var pattern = Assert.IsType<BoundDeconstructPattern>(compilation.GetSemanticModel(tree).GetBoundNode(syntax));
+        Assert.IsType<BoundConstantPattern>(pattern.Arguments[0]);
+        Assert.Equal(SpecialType.System_String, Assert.IsType<BoundDeclarationPattern>(pattern.Arguments[1]).Type.SpecialType);
+    }
+
     // ── Same-file closure ──
 
     [Fact]

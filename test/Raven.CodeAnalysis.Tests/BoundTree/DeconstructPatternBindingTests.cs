@@ -329,6 +329,85 @@ public sealed class DeconstructPatternBindingTests
         Assert.Equal(0, services.ExtensionSearches);
     }
 
+    [Theory]
+    [InlineData(true, "BA")]
+    [InlineData(false, "AB")]
+    public void SealedCasePreservesArgumentSyntaxAndBindsDesignationOnce(bool nominal, string order)
+    {
+        var services = SealedServices();
+        services.Selected = services.Method(false, 2);
+        var syntax = ParseNominal();
+        var diagnostics = new DiagnosticBag();
+        var arguments = nominal ? ImmutableArray<PatternSyntax>.Empty
+            : syntax.ArgumentList.Arguments.Select(a => a.Pattern).ToImmutableArray();
+        var result = Assert.IsType<BoundDeconstructPattern>(SealedCasePatternBinding.TryBind(services, diagnostics,
+            "Narrowed", null, services.Input, syntax.Type.GetLocation(), syntax.ArgumentList.GetLocation(),
+            null, arguments, nominal ? syntax : null));
+        Assert.True(diagnostics.IsEmpty);
+        Assert.Same(services.Input, result.InputType);
+        Assert.Same(services.Narrowed, result.NarrowedType);
+        Assert.Same(services.Narrowed, services.Whole);
+        Assert.Equal(1, services.Designations);
+        Assert.Equal(order, nominal ? string.Concat(services.Elements.Select(e => e.Type!.Name))
+            : string.Concat(services.Arguments.Select(t => t!.Name)));
+        Assert.Equal("AB", string.Concat(result.Arguments.Select(a => a.Type!.Name)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MissingSealedCaseAllowsOnlyNominalFallback(bool nominal)
+    {
+        var services = SealedServices();
+        var syntax = ParseNominal();
+        var diagnostics = new DiagnosticBag();
+        var result = SealedCasePatternBinding.TryBind(services, diagnostics, "Missing", null, services.Input,
+            syntax.Type.GetLocation(), syntax.ArgumentList.GetLocation(), null, [], nominal ? syntax : null);
+        Assert.Equal(0, services.Designations);
+        if (nominal)
+        {
+            Assert.Null(result);
+            Assert.True(diagnostics.IsEmpty);
+        }
+        else
+        {
+            Assert.Equal(BoundExpressionReason.NotFound, Assert.IsType<BoundDiscardPattern>(result).Reason);
+            var diagnostic = Assert.Single(diagnostics.AsEnumerable());
+            Assert.Equal("RAV2105", diagnostic.Id);
+            Assert.Equal(syntax.Type.Span, diagnostic.Location.SourceSpan);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SealedCaseNeedsDeconstructOnlyForNonemptyArguments(bool hasArguments)
+    {
+        var services = SealedServices();
+        var syntax = ParseNominal();
+        var diagnostics = new DiagnosticBag();
+        var result = Assert.IsType<BoundPropertyPattern>(SealedCasePatternBinding.TryBind(services, diagnostics,
+            "Narrowed", services.Input, null, syntax.Type.GetLocation(), syntax.ArgumentList.GetLocation(),
+            null, [], hasArguments ? syntax : null));
+        Assert.Same(services.Input, result.InputType);
+        Assert.Same(services.Narrowed, result.ReceiverType);
+        Assert.Equal(1, services.Designations);
+        Assert.Equal(hasArguments ? BoundExpressionReason.NotFound : BoundExpressionReason.None, result.Reason);
+        if (hasArguments)
+            Assert.Equal("RAV1610", Assert.Single(diagnostics.AsEnumerable()).Id);
+        else
+            Assert.True(diagnostics.IsEmpty);
+    }
+
+    private static Services SealedServices()
+    {
+        var services = new Services();
+        Set(services.Input, "get_IsNullable", false);
+        Set(services.Input, "get_IsSealedHierarchy", true);
+        Set(services.Input, "get_PermittedDirectSubtypes", ImmutableArray.Create(services.Narrowed));
+        return services;
+    }
+
     private static NominalDeconstructionPatternSyntax ParseNominal()
         => SyntaxTree.ParseText("let result = input is Narrowed(B: _, A: _)").GetRoot().DescendantNodes()
             .OfType<NominalDeconstructionPatternSyntax>().Single();
@@ -358,6 +437,7 @@ public sealed class DeconstructPatternBindingTests
         public NamedTypeSymbol Narrowed { get; } = Named("A", "Example.Narrowed");
         public List<(TypeSymbol? Type, bool Designation, BoundPattern Pattern)> Elements { get; } = [];
 
+        public int Designations { get; private set; }
         public TypeSymbol? Whole { get; private set; }
         public MethodSymbol? Selected { get; set; }
         public ImmutableArray<TypeSymbol> Types { get; set; }
@@ -446,6 +526,7 @@ public sealed class DeconstructPatternBindingTests
 
         public BoundDesignator? BindDesignation(VariableDesignationSyntax? syntax, TypeSymbol type)
         {
+            Designations++;
             Whole = type;
             return new BoundDiscardDesignator(type);
         }
