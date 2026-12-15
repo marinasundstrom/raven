@@ -16,7 +16,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-public partial class SemanticModel
+public partial class SemanticModel : MacroLoweringServices
 {
     private static readonly CompletionService s_completionService = new();
     private readonly SemanticBindingState _bindingState = new();

@@ -12,7 +12,7 @@ namespace Raven.CodeAnalysis;
 internal interface LocalMacroCompilationServices
 {
     ImmutableArray<Diagnostic> GetDiagnostics(Compilation compilation, SyntaxTree? tree);
-    SyntaxTree Lower(Compilation compilation, SyntaxTree tree);
+    MacroLoweringServices GetModel(Compilation compilation, SyntaxTree tree);
     EmitResult Emit(Compilation compilation, Stream image);
 }
 
@@ -25,8 +25,8 @@ public partial class Compilation
         public ImmutableArray<Diagnostic> GetDiagnostics(Compilation compilation, SyntaxTree? tree) =>
             tree is null ? compilation.GetDiagnostics() : compilation.GetDiagnostics(tree);
 
-        public SyntaxTree Lower(Compilation compilation, SyntaxTree tree) =>
-            MacroLowering.Lower(tree, compilation.GetSemanticModel(tree));
+        public MacroLoweringServices GetModel(Compilation compilation, SyntaxTree tree) =>
+            compilation.GetSemanticModel(tree);
 
         public EmitResult Emit(Compilation compilation, Stream image) => compilation.Emit(image);
     }
@@ -85,7 +85,7 @@ public partial class Compilation
         }
 
         var loweredMacroTrees = macroTreesToCompile
-            .Select(tree => services.Lower(macroImplementationCompilation, tree))
+            .Select(tree => MacroLowering.Lower(tree, services.GetModel(macroImplementationCompilation, tree)))
             .ToArray();
         var partition = new Compilation(
             $"{AssemblyName}.Macros",
@@ -137,48 +137,57 @@ public partial class Compilation
     {
         EnsureSetup();
 
-        var normalizedName = macroName.Replace("::", ".", StringComparison.Ordinal);
-        var matches = new List<MacroDeclarationSymbol>(2);
+        symbol = ResolveLocalMacroDeclarationSymbol(
+            BootstrapMacroServices.Instance, context, macroName, arity, out isAmbiguous)!;
+        return symbol is not null;
+    }
+
+    internal MacroDeclarationSymbol? ResolveLocalMacroDeclarationSymbol(
+        LocalMacroCompilationServices services, SyntaxNode context, string macroName, int arity,
+        out bool isAmbiguous)
+    {
+        isAmbiguous = false;
+        MacroDeclarationSymbol? match = null;
+        var qualified = MacroRegistry.IsQualifiedName(macroName);
+        var normalizedName = qualified ? macroName.Replace("::", ".", StringComparison.Ordinal) : macroName;
+        var attribute = context is AttributeSyntax;
         foreach (var tree in _macroSyntaxTrees)
         {
-            var semanticModel = GetSemanticModel(tree);
-            foreach (var declaration in tree.GetRoot()
-                         .DescendantNodes()
-                         .OfType<MacroDeclarationSyntax>())
+            var model = services.GetModel(this, tree);
+            foreach (var node in tree.GetRoot().DescendantNodes())
             {
-                if (semanticModel.GetDeclaredSymbol(declaration) is not MacroDeclarationSymbol candidate)
+                if (node is not MacroDeclarationSyntax declaration ||
+                    model.GetDeclaredSymbol(declaration) is not MacroDeclarationSymbol candidate ||
+                    candidate.Arity != arity)
                     continue;
 
-                if (candidate.Arity != arity)
-                    continue;
+                var allowSuffix = attribute && candidate.ApplicationKind == MacroApplicationKind.Attached;
+                if (qualified)
+                {
+                    if (!MacroNaming.MatchesDeclaredName(candidate.CanonicalName, normalizedName, allowSuffix))
+                        continue;
+                }
+                else
+                {
+                    if (!MacroNaming.MatchesDeclaredName(candidate.Name, macroName, allowSuffix) &&
+                        !string.Equals(MacroLowering.GetMacroAlias(declaration), macroName, StringComparison.Ordinal))
+                        continue;
 
-                var allowSuffix = context is AttributeSyntax && candidate.ApplicationKind == MacroApplicationKind.Attached;
-                var isMatch = MacroRegistry.IsQualifiedName(macroName)
-                    ? MacroNaming.MatchesDeclaredName(candidate.CanonicalName, normalizedName, allowSuffix)
-                    : MacroRegistry.IsNamespaceInScope(
-                          this,
-                          context,
-                          MacroRegistry.GetNamespace(candidate.CanonicalName)) &&
-                      (MacroNaming.MatchesDeclaredName(candidate.Name, macroName, allowSuffix) ||
-                       string.Equals(
-                           MacroLowering.GetMacroAlias(declaration),
-                           macroName,
-                           StringComparison.Ordinal));
-                if (!isMatch)
-                    continue;
+                    if (!MacroRegistry.IsNamespaceInScope(SyntaxTrees, context, MacroRegistry.GetNamespace(candidate.CanonicalName)))
+                        continue;
+                }
 
-                matches.Add(candidate);
-                if (matches.Count == 2)
-                    break;
+                if (match is not null)
+                {
+                    isAmbiguous = true;
+                    return null;
+                }
+
+                match = candidate;
             }
-
-            if (matches.Count == 2)
-                break;
         }
 
-        isAmbiguous = matches.Count > 1;
-        symbol = matches.Count == 1 ? matches[0] : null!;
-        return matches.Count == 1;
+        return match;
     }
 
     private MacroReference? CompleteFailedLocalMacroPartition(

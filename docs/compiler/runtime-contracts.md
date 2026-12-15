@@ -1,8 +1,12 @@
 # Runtime Contracts
 
+## Local macro lookup (2026-12-15)
+
+The bootstrap semantic model implements `MacroLoweringServices` directly. Both sources use that contract for local declaration lookup and lowering, obtaining one model per visited file. Name and arity checks precede import searches. A second matching declaration establishes ambiguity and ends the search.
+
 ## Local macro compilation (2026-12-15)
 
-Both sources use `LocalMacroCompilationServices` for diagnostics, semantic lowering and stream emission. A null tree requests compilation-wide diagnostics. A dependency probe requests diagnostics for each authored macro tree in the combined compilation. The C# adapter supplies the live compiler operations. The Raven port currently exercises this boundary with shared tests.
+Both sources use `LocalMacroCompilationServices` for diagnostics, semantic model access and stream emission. A null tree requests compilation-wide diagnostics. A dependency probe requests diagnostics for each authored macro tree in the combined compilation. The C# adapter supplies the live compiler operations. The Raven port currently exercises this boundary with shared tests.
 
 Unused macros still receive signature diagnostics. Activation can reuse an earlier success or failure, or lower and emit a fresh partition after rechecking any recovered declarations. Only the signature compilation needs to remain available for semantic queries. The temporary emission compilation is local to initialization.
 

@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.IO;
 
+using Raven.CodeAnalysis.Macros;
 using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Text;
 
@@ -79,7 +80,7 @@ public sealed class LocalMacroCompilationTests
         Assert.Equal(sibling ? 1 : 0, services.Emissions);
     }
 
-    private sealed class Services : LocalMacroCompilationServices
+    private sealed class Services : LocalMacroCompilationServices, MacroLoweringServices
     {
         internal ImmutableArray<Diagnostic> Errors { get; set; } = [];
         internal bool Success { get; init; } = true;
@@ -102,12 +103,14 @@ public sealed class LocalMacroCompilationTests
             return ++Checks == 1 ? Errors : [];
         }
 
-        public SyntaxTree Lower(Compilation compilation, SyntaxTree tree)
+        public MacroLoweringServices GetModel(Compilation compilation, SyntaxTree tree)
         {
             Assert.Same(tree, Assert.Single(compilation.SyntaxTrees));
             Lowered++;
-            return SyntaxTree.ParseText(tree.GetRoot().ToFullString());
+            return this;
         }
+
+        public Symbol? GetDeclaredSymbol(SyntaxNode declaration) => null;
 
         public EmitResult Emit(Compilation compilation, Stream image)
         {

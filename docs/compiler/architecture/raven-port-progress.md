@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Local macro lookup (2026-12-15)
+
+Ported local declaration lookup and shared the semantic model access used by lowering. Both implementations stop at the second match without building a list. The C# semantic model now supplies declared symbols directly. The shared lifecycle tests run real lowering with a controlled declaration provider.
+
+On .NET 11, 171 focused compiler tests and 5,595 C# parity cases passed. The isolated Raven build passed IL verification and 50 shared cases, including 13 new checks for scope, qualification, aliases, arity, attached suffixes and ambiguity.
+
 ## Local macro compilation (2026-12-15)
 
 Ported signature checks, activation, dependency probes, recovery, lowering and emission orchestration, and artifact reuse. A small internal service contract keeps the C# bootstrap adapter responsible for live semantic queries, lowering and emission. The temporary emission compilation no longer stays on the parent compilation.

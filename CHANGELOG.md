@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Ported local macro symbol lookup to Raven and removed the match list and per-tree semantic model adapter from C#.
+
 - 2026-12-15: Ported local macro compilation control flow to Raven and removed the retained emission compilation from the C# bootstrap compiler.
 
 - 2026-12-15: Prevented false macro dependency cycles for generated trees and retained equal diagnostic messages from different macro files.

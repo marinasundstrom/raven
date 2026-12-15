@@ -202,6 +202,12 @@ This shared semantic identity is independent of symbol display-format settings;
 it uses the namespace's complete name rather than its short display text.
 The same rule applies to .NET namespace declarations and neoCLR module declarations.
 
+Local macro lookup accepts qualified names with either `.` or `::`. An
+alias is unqualified and follows the same scope rules as the declared
+short name. Both forms require matching generic arity. Only an attached
+macro in attribute syntax accepts the optional `Macro` suffix. Two matching
+declarations make the name ambiguous, even across files.
+
 ### Symbol facts helpers
 
 Target-typed member access resolves a declared enum field before inherited

@@ -1,5 +1,6 @@
 namespace Raven.CodeAnalysis
 
+import System.*
 import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.IO.*
@@ -10,7 +11,7 @@ import Raven.CodeAnalysis.Syntax.*
 internal interface LocalMacroCompilationServices {
     func GetDiagnostics(compilation: Compilation, tree: SyntaxTree?) -> ImmutableArray<Diagnostic>
 
-    func Lower(compilation: Compilation, tree: SyntaxTree) -> SyntaxTree
+    func GetModel(compilation: Compilation, tree: SyntaxTree) -> MacroLoweringServices
 
     func Emit(compilation: Compilation, image: Stream) -> EmitResult
 }
@@ -63,7 +64,7 @@ public open partial class Compilation {
             }
         }
 
-        let lowered = trees.Select(func(tree) => services.Lower(implementation, tree)).ToArray()
+        let lowered = trees.Select(func(tree) => MacroLowering.Lower(tree, services.GetModel(implementation, tree))).ToArray()
         let partition = Compilation(
             "${AssemblyName}.Macros", lowered, [], references,
             _macroReferences, Options.WithOutputKind(OutputKind.DynamicallyLinkedLibrary))
@@ -82,6 +83,58 @@ public open partial class Compilation {
         StoreLocalMacroPartition(LocalMacroPartitionArtifact(
             reference, MacroPartitionDiagnostics, MacroSyntaxTrees, trees, lowered))
         return reference
+    }
+
+    internal func ResolveLocalMacroDeclarationSymbol(services: LocalMacroCompilationServices,
+        context: SyntaxNode, macroName: string, arity: int, out isAmbiguous: bool) -> MacroDeclarationSymbol? {
+        isAmbiguous = false
+        var found: MacroDeclarationSymbol? = null
+        let qualified = MacroRegistry.IsQualifiedName(macroName)
+        let normalizedName = if qualified {
+            macroName.Replace("::", ".", StringComparison.Ordinal)
+        } else {
+            macroName
+        }
+        let attribute = context is AttributeSyntax
+        for tree in MacroSyntaxTrees {
+            let model = services.GetModel(self, tree)
+            for node in tree.GetRoot().DescendantNodes() {
+                let declaration: MacroDeclarationSyntax = node else {
+                    continue
+                }
+                let candidate: MacroDeclarationSymbol = model.GetDeclaredSymbol(declaration) else {
+                    continue
+                }
+                if candidate.Arity != arity {
+                    continue
+                }
+
+                let allowSuffix = attribute && candidate.ApplicationKind == MacroApplicationKind.Attached
+                if qualified {
+                    if !MacroNaming.MatchesDeclaredName(candidate.CanonicalName, normalizedName, allowSuffix) {
+                        continue
+                    }
+                } else {
+                    if !MacroNaming.MatchesDeclaredName(candidate.Name, macroName, allowSuffix) &&
+                        !string.Equals(MacroLowering.GetMacroAlias(declaration), macroName, StringComparison.Ordinal) {
+                        continue
+                    }
+
+                    if !MacroRegistry.IsNamespaceInScope(SyntaxTrees, context, MacroRegistry.GetNamespace(candidate.CanonicalName)) {
+                        continue
+                    }
+                }
+
+                if found is not null {
+                    isAmbiguous = true
+                    return null
+                }
+
+                found = candidate
+            }
+        }
+
+        return found
     }
 
     private func CompleteFailedLocalMacroPartition(diagnostics: ImmutableArray<Diagnostic>,

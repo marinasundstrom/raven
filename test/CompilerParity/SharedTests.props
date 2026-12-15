@@ -413,6 +413,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroDeclarationContractTests.cs" Link="Macros/MacroDeclarationContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/MacroSignatureContractTests.cs" Link="Macros/MacroSignatureContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/LocalMacroReuseContractTests.cs" Link="Macros/LocalMacroReuseContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/LocalMacroLookupTests.cs" Link="Macros/LocalMacroLookupTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/LocalMacroCompilationTests.cs" Link="Macros/LocalMacroCompilationTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/LocalMacroDiagnosticsTests.cs" Link="Macros/LocalMacroDiagnosticsTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Macros/LocalMacroClassifierContractTests.cs" Link="Macros/LocalMacroClassifierContractTests.cs" />
