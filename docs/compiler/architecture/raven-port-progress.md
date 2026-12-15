@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Direct native integer zero tests (2026-12-15)
+
+Removed both widening casts in the Raven classifier after fixing native
+comparison binding. The isolated .NET 11 assembly passed IL verification
+and executed the shared boxed integer tests using direct comparisons.
+
 ## Native integer comparisons (2026-12-15)
 
 C# and Raven classify same-type native integer comparisons as predefined

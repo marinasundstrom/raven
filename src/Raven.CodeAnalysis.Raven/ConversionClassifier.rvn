@@ -228,8 +228,8 @@ internal static class ConversionClassifier {
             uint n => n == 0
             long n => n == 0
             ulong n => n == 0
-            nint n => (long)n == 0
-            nuint n => (ulong)n == 0
+            nint n => n == 0
+            nuint n => n == 0
             _ => false
         }
     }
