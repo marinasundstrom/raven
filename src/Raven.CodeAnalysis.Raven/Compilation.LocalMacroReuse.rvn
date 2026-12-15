@@ -1,0 +1,175 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Compilation {
+    private field _localMacroPartitionArtifact: LocalMacroPartitionArtifact?
+
+    internal val HasReusedLocalMacroPartition: bool { get; private set; } = false
+
+    internal func StoreLocalMacroPartition(artifact: LocalMacroPartitionArtifact) {
+        _localMacroPartitionArtifact = artifact
+        HasReusedLocalMacroPartition = false
+    }
+
+    private func TryReuseLocalMacroPartitionFrom(previousCompilation: Compilation) {
+        let artifact: LocalMacroPartitionArtifact = previousCompilation._localMacroPartitionArtifact else {
+            return
+        }
+
+        if HasEquivalentLocalMacroPartition(previousCompilation) {
+            _localMacroPartitionArtifact = artifact
+            HasReusedLocalMacroPartition = true
+        }
+    }
+
+    internal func RequiresLocalMacroActivation() -> bool {
+        if MacroSyntaxTrees.Length == 0 {
+            return false
+        }
+
+        for tree in SyntaxTrees {
+            if tree.GetRoot().DescendantNodes().Any(static func(node) =>
+                node is FreestandingMacroExpressionSyntax or FreestandingMacroMemberDeclarationSyntax or FreestandingMacroDeclarationSyntax ||
+                node is AttributeListSyntax { HashToken.Kind: not SyntaxKind.None }) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    internal func HasEquivalentLocalMacroPartition(previousCompilation: Compilation) -> bool {
+        if MacroSyntaxTrees.Length == 0 ||
+            MacroSyntaxTrees.Length != previousCompilation.MacroSyntaxTrees.Length ||
+            !string.Equals(AssemblyName, previousCompilation.AssemblyName, StringComparison.Ordinal) ||
+            !object.ReferenceEquals(Options, previousCompilation.Options) ||
+            !_references.SequenceEqual(previousCompilation._references) ||
+            !_macroReferences.SequenceEqual(previousCompilation._macroReferences) {
+            return false
+        }
+
+        for index in 0..MacroSyntaxTrees.Length {
+            if !HasEquivalentMacroTree(MacroSyntaxTrees[index], previousCompilation.MacroSyntaxTrees[index]) {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    private static func HasEquivalentMacroTree(current: SyntaxTree, previous: SyntaxTree) -> bool {
+        if object.ReferenceEquals(current, previous) {
+            return true
+        }
+
+        if !string.Equals(current.FilePath, previous.FilePath, StringComparison.OrdinalIgnoreCase) ||
+            !current.Options.IsEquivalentTo(previous.Options) {
+            return false
+        }
+
+        let left = current.GetRoot()
+        let right = previous.GetRoot()
+        let source = current.GetText().ToString()
+        let prior = previous.GetText().ToString()
+        return SameSegments(left.Imports, right.Imports, source, prior) &&
+            SameSegments(left.Aliases, right.Aliases, source, prior) &&
+            SameSegments(left.AttributeLists, right.AttributeLists, source, prior) &&
+            SameSegments(left.Members, right.Members, source, prior)
+    }
+
+    private static func SameSegments<TNode>(left: SyntaxList<TNode>, right: SyntaxList<TNode>, source: string, prior: string) -> bool where TNode: SyntaxNode {
+        if left.Count != right.Count {
+            return false
+        }
+
+        for i in 0..left.Count {
+            let span = left[i].FullSpan
+            if span != right[i].FullSpan ||
+                string.CompareOrdinal(source, span.Start, prior, span.Start, span.Length) != 0 {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    internal class LocalMacroPartitionArtifact {
+        private readonly field _diagnostics: ImmutableArray<Diagnostic>
+
+        private readonly field _treeIndices: ImmutableArray<int>
+
+        internal val Reference: MacroReference? { get; }
+
+        internal init(reference: MacroReference?, diagnostics: ImmutableArray<Diagnostic>,
+            authored: SyntaxTree[], implementation: SyntaxTree[]? = null, lowered: SyntaxTree[]? = null) {
+            Reference = reference
+            _diagnostics = diagnostics
+            _treeIndices = IndexDiagnostics(diagnostics, authored, implementation, lowered)
+        }
+
+        // A partial success can report diagnostics from all three projections of a file.
+        private static func IndexDiagnostics(diagnostics: ImmutableArray<Diagnostic>,
+            authored: SyntaxTree[], implementation: SyntaxTree[]?, lowered: SyntaxTree[]?) -> ImmutableArray<int> {
+            if diagnostics.IsDefaultOrEmpty {
+                return ImmutableArray<int>.Empty
+            }
+
+            let indices = ImmutableArray.CreateBuilder<int>(diagnostics.Length)
+            var last: SyntaxTree? = null
+            var index = -1
+            for diagnostic in diagnostics {
+                let tree = diagnostic.Location.SourceTree
+                if !object.ReferenceEquals(tree, last) {
+                    last = tree
+                    index = -1
+                    if let source: SyntaxTree = tree {
+                        index = Array.IndexOf(authored, source)
+                        if index < 0 && implementation is SyntaxTree[] filtered {
+                            index = Array.IndexOf(filtered, source)
+                        }
+                        if index < 0 && lowered is SyntaxTree[] generated {
+                            index = Array.IndexOf(generated, source)
+                        }
+                    }
+                }
+
+                indices.Add(index)
+            }
+
+            return indices.MoveToImmutable()
+        }
+
+        internal func GetDiagnostics(trees: SyntaxTree[]) -> ImmutableArray<Diagnostic> {
+            var result: ImmutableArray<Diagnostic>.Builder? = null
+            for i in 0.._treeIndices.Length {
+                let index = _treeIndices[i]
+                if index < 0 || index >= trees.Length {
+                    continue
+                }
+
+                let diagnostic = _diagnostics[i]
+                let tree = trees[index]
+                let location = diagnostic.Location
+                if object.ReferenceEquals(tree, location.SourceTree) || location.SourceSpan.End > tree.Length {
+                    continue
+                }
+
+                let builder = result ?? _diagnostics.ToBuilder()
+                builder[i] = Diagnostic(diagnostic.Descriptor, tree.GetLocation(location.SourceSpan),
+                    diagnostic.GetMessageArgs(), diagnostic.Severity, diagnostic.IsSuppressed, diagnostic.Properties)
+                result = builder
+            }
+
+            return if let changed: ImmutableArray<Diagnostic>.Builder = result {
+                changed.MoveToImmutable()
+            } else {
+                _diagnostics
+            }
+        }
+    }
+}

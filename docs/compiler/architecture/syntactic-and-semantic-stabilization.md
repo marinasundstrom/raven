@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Mixed local macro diagnostics (2026-12-15)
+
+A broken `Inspect` declaration and a working `Answer` macro produced
+a partial compilation. After editing only the consumer, RAV2100 remained
+on the old signature tree. The artifact had retained only lowered trees.
+The workspace regression failed in both diagnostics-first and symbol-first
+orders. The new mapping records file indices for all three projections,
+including trees where invalid declarations have been masked. The shared
+tests use identical file paths to rule out accidental path-based matching.
+
 ## Accessors on constrained receivers (2026-12-15)
 
 IL verification rejected `left[i].FullSpan` in the macro tree comparison.

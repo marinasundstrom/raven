@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Kept local macro diagnostics attached to the current source tree after consumer edits when a broken declaration has a valid sibling.
+
 - 2026-12-15: Fixed instance property dispatch for generic receivers on .NET and enabled indexer lookup through class and interface constraints.
 
 - 2026-12-15: Invalidated incremental semantic results when array covariance, null narrowing or the neoCLR terminal failure contract changes.

@@ -203,10 +203,11 @@ public sealed class SingleFileWorkspaceCompilationTests
                 inspected + Answer!()
             }
             """;
+        var instrumentation = new PerformanceInstrumentation();
         var workspace = RavenWorkspace.Create(targetFramework: TestMetadataReferences.TargetFramework);
         var projectId = workspace.AddProject(
             "macro-declaration-isolation",
-            compilationOptions: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary),
+            compilationOptions: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary, performanceInstrumentation: instrumentation),
             targetFramework: TestMetadataReferences.TargetFramework);
         var project = workspace.CurrentSolution.GetProject(projectId)!;
 
@@ -250,6 +251,18 @@ public sealed class SingleFileWorkspaceCompilationTests
         Assert.Equal("42", answerExpansion!.Expression!.ToString());
         Assert.Contains(diagnostics, static diagnostic => diagnostic.Id == "RAV2100");
         Assert.DoesNotContain(diagnostics, static diagnostic => diagnostic.Id == "RAVM010");
+
+        var before = Assert.Single(compilation.MacroSyntaxTrees);
+        Assert.Contains(diagnostics, d => d.Id == "RAV2100" && ReferenceEquals(d.Location.SourceTree, before));
+        workspace.TryApplyChanges(workspace.CurrentSolution.WithDocumentText(
+            document.Id, SourceText.From(brokenSource.Replace("Inspect!(40)", "Inspect!(41)", StringComparison.Ordinal))));
+        var edited = workspace.GetCompilation(projectId);
+        var after = Assert.Single(edited.MacroSyntaxTrees);
+        Assert.NotSame(before, after);
+        var updated = edited.GetDiagnostics();
+        Assert.Equal(1, instrumentation.Macros.LocalPartitionReuses);
+        Assert.Contains(updated, d => d.Id == "RAV2100" && ReferenceEquals(d.Location.SourceTree, after));
+        Assert.DoesNotContain(updated, d => ReferenceEquals(d.Location.SourceTree, before));
     }
 
     [Fact]

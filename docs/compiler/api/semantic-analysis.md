@@ -176,6 +176,15 @@ These APIs cooperate with the binder hierarchy described in the semantic binding
 architecture notes. Binders chain by scope so lookups naturally fall back to
 parent contexts while preserving local information.【F:docs/compiler/architecture/semantic-binding.md†L1-L64】
 
+### Local macro diagnostics after edits
+
+When a consumer edit preserves the local macro partition, diagnostics
+for an authored declaration follow the corresponding macro tree in the
+current compilation. This also applies when a sibling macro compiled
+successfully. File identity comes from the partition order, so equal
+paths do not merge diagnostics. Diagnostics without a matching source
+keep their original location.
+
 ### Macro identities
 
 `MacroSymbol.Name` is the declared short name. `MacroSymbol.CanonicalName` includes

@@ -67,6 +67,7 @@ public open partial class Compilation {
             }
         }
 
+        TryReuseLocalMacroPartitionFrom(previousCompilation)
         return IncrementalReuse.Incremental
     }
 

@@ -23,8 +23,6 @@ public partial class Compilation
 
     private Compilation? _macroPartitionCompilation;
     private Compilation? _macroSignatureCompilation;
-    private LocalMacroPartitionArtifact? _localMacroPartitionArtifact;
-    private bool _hasReusedLocalMacroPartitionArtifact;
 
     private MacroReference? CompileLocalMacroPartition()
     {
@@ -36,8 +34,8 @@ public partial class Compilation
 
         if (_localMacroPartitionArtifact is { } reusedArtifact)
         {
-            _macroPartitionDiagnostics = RemapLocalMacroDiagnostics(reusedArtifact);
-            if (_hasReusedLocalMacroPartitionArtifact)
+            _macroPartitionDiagnostics = reusedArtifact.GetDiagnostics(_macroSyntaxTrees);
+            if (HasReusedLocalMacroPartition)
                 PerformanceInstrumentation.Macros.RecordLocalPartitionReuse();
             return reusedArtifact.Reference;
         }
@@ -64,7 +62,7 @@ public partial class Compilation
                     diagnostic.Severity == DiagnosticSeverity.Error))
             {
                 return CompleteFailedLocalMacroPartition(
-                    signatureDiagnostics.AddRange(remainingDiagnostics));
+                    signatureDiagnostics.AddRange(remainingDiagnostics), macroTreesToCompile);
             }
         }
 
@@ -93,10 +91,10 @@ public partial class Compilation
                 image.ToArray(),
                 display: $"{AssemblyName} (local macro partition)")
             : null;
-        _localMacroPartitionArtifact = new LocalMacroPartitionArtifact(
+        StoreLocalMacroPartition(new LocalMacroPartitionArtifact(
             reference,
             _macroPartitionDiagnostics,
-            loweredMacroTrees);
+            _macroSyntaxTrees, macroTreesToCompile, loweredMacroTrees));
         return reference;
     }
 
@@ -122,25 +120,6 @@ public partial class Compilation
 
         _macroPartitionDiagnostics = RewriteLocalMacroDependencyCycles(
             _macroSignatureCompilation.GetDiagnostics());
-    }
-
-    private bool RequiresLocalMacroActivation()
-    {
-        if (_macroSyntaxTrees.Length == 0)
-            return false;
-
-        foreach (var tree in _syntaxTrees)
-        {
-            var root = tree.GetRoot();
-            if (root.DescendantNodes().Any(static node =>
-                    node is FreestandingMacroExpressionSyntax or FreestandingMacroMemberDeclarationSyntax or FreestandingMacroDeclarationSyntax ||
-                    node is AttributeListSyntax { HashToken.Kind: not SyntaxKind.None }))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     internal bool TryResolveLocalMacroDeclarationSymbol(
@@ -280,13 +259,11 @@ public partial class Compilation
     }
 
     private MacroReference? CompleteFailedLocalMacroPartition(
-        ImmutableArray<Diagnostic> diagnostics)
+        ImmutableArray<Diagnostic> diagnostics, SyntaxTree[]? implementation = null)
     {
         _macroPartitionDiagnostics = diagnostics;
-        _localMacroPartitionArtifact = new LocalMacroPartitionArtifact(
-            Reference: null,
-            diagnostics,
-            _macroSyntaxTrees);
+        StoreLocalMacroPartition(new LocalMacroPartitionArtifact(
+            null, diagnostics, _macroSyntaxTrees, implementation));
         PerformanceInstrumentation.Macros.RecordLocalPartitionCompilation();
         return null;
     }
@@ -340,105 +317,6 @@ public partial class Compilation
         return builder.ToImmutable();
     }
 
-    internal void TryReuseLocalMacroPartitionFrom(Compilation previousCompilation)
-    {
-        if (previousCompilation._localMacroPartitionArtifact is not { } artifact ||
-            !HasEquivalentLocalMacroPartition(previousCompilation))
-        {
-            return;
-        }
-
-        _localMacroPartitionArtifact = artifact;
-        _hasReusedLocalMacroPartitionArtifact = true;
-    }
-
-    private bool HasEquivalentLocalMacroPartition(Compilation previousCompilation)
-    {
-        if (_macroSyntaxTrees.Length == 0 ||
-            _macroSyntaxTrees.Length != previousCompilation._macroSyntaxTrees.Length ||
-            !string.Equals(AssemblyName, previousCompilation.AssemblyName, StringComparison.Ordinal) ||
-            !ReferenceEquals(Options, previousCompilation.Options) ||
-            !_references.SequenceEqual(previousCompilation._references) ||
-            !_macroReferences.SequenceEqual(previousCompilation._macroReferences))
-        {
-            return false;
-        }
-
-        for (var index = 0; index < _macroSyntaxTrees.Length; index++)
-        {
-            if (!HasEquivalentMacroTree(
-                    _macroSyntaxTrees[index],
-                    previousCompilation._macroSyntaxTrees[index]))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool HasEquivalentMacroTree(SyntaxTree current, SyntaxTree previous)
-    {
-        if (ReferenceEquals(current, previous))
-            return true;
-
-        if (!string.Equals(current.FilePath, previous.FilePath, StringComparison.OrdinalIgnoreCase) ||
-            !current.Options.IsEquivalentTo(previous.Options))
-        {
-            return false;
-        }
-
-        return GetMacroTreeSegments(current).SequenceEqual(GetMacroTreeSegments(previous));
-    }
-
-    private static ImmutableArray<LocalMacroTreeSegment> GetMacroTreeSegments(SyntaxTree syntaxTree)
-    {
-        var root = syntaxTree.GetRoot();
-        var builder = ImmutableArray.CreateBuilder<LocalMacroTreeSegment>();
-
-        AddSegments(root.Imports);
-        AddSegments(root.Aliases);
-        AddSegments(root.AttributeLists);
-        AddSegments(root.Members);
-        return builder.ToImmutable();
-
-        void AddSegments<TNode>(SyntaxList<TNode> nodes)
-            where TNode : SyntaxNode
-        {
-            foreach (var node in nodes)
-                builder.Add(new LocalMacroTreeSegment(node.FullSpan.Start, node.ToFullString()));
-        }
-    }
-
-    private ImmutableArray<Diagnostic> RemapLocalMacroDiagnostics(
-        LocalMacroPartitionArtifact artifact)
-    {
-        if (artifact.Diagnostics.IsDefaultOrEmpty)
-            return artifact.Diagnostics;
-
-        var builder = ImmutableArray.CreateBuilder<Diagnostic>(artifact.Diagnostics.Length);
-        foreach (var diagnostic in artifact.Diagnostics)
-        {
-            var location = diagnostic.Location;
-            if (location.SourceTree is { } sourceTree)
-            {
-                var treeIndex = Array.IndexOf(artifact.SyntaxTrees, sourceTree);
-                if (treeIndex >= 0 && treeIndex < _macroSyntaxTrees.Length)
-                    location = _macroSyntaxTrees[treeIndex].GetLocation(location.SourceSpan);
-            }
-
-            builder.Add(new Diagnostic(
-                diagnostic.Descriptor,
-                location,
-                diagnostic.GetMessageArgs(),
-                diagnostic.Severity,
-                diagnostic.IsSuppressed,
-                diagnostic.Properties));
-        }
-
-        return builder.ToImmutable();
-    }
-
     private static MetadataReference[] EnsureMacroContractsReference(
         MetadataReference[] references)
     {
@@ -457,13 +335,6 @@ public partial class Compilation
 
         return [.. references, MetadataReference.CreateFromFile(path)];
     }
-
-    private sealed record LocalMacroPartitionArtifact(
-        MacroReference? Reference,
-        ImmutableArray<Diagnostic> Diagnostics,
-        SyntaxTree[] SyntaxTrees);
-
-    private readonly record struct LocalMacroTreeSegment(int Start, string Text);
 
     private readonly record struct LocalMacroDiagnosticLocation(
         SyntaxTree? SyntaxTree,

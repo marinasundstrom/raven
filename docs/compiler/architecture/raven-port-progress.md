@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Local macro reuse (2026-12-15)
+
+Ported activation checks, partition equivalence, publication and adoption,
+and diagnostic remapping. The shared transfer path adopts the partition
+only for compatible incremental plans. Both versions compare source spans
+directly without constructing arrays of node text. A cached diagnostic
+keeps its file index across edits. Compilation and emission of macro
+implementations still use bootstrap services.
+
+All 5,570 C# parity cases passed. The isolated .NET 11 Raven assembly
+passed IL verification and 28 shared cases covering macro reuse and
+incremental state. The earlier full build at `6bb7ca076` excludes this work.
+
 ## Incremental reuse decisions (2026-12-15)
 
 Ported option compatibility, selection of metadata-only reuse for full

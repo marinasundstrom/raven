@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## Reused local macro diagnostics (2026-12-15)
+
+A local macro partition can contain diagnostics from the authored
+signature, a filtered implementation and the lowered program. Both
+compilers record the file index at publication and use it to identify
+the corresponding tree in a later snapshot. A diagnostic without a
+matching source or with a span outside the destination is left unchanged.
+This does not reconstruct source coordinates inside generated macro code.
+
 ## Generic property and indexer access (2026-12-15)
 
 The binder includes indexers from a type parameter's class and interface

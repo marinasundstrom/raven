@@ -27,7 +27,6 @@ public partial class Compilation
                 break;
             case IncrementalReuse.Incremental:
                 AdoptIncrementalReuseFrom(previousCompilation);
-                TryReuseLocalMacroPartitionFrom(previousCompilation);
                 break;
         }
     }
@@ -84,6 +83,7 @@ public partial class Compilation
                 RegisterSemanticDiagnosticTransferBlocked(syntaxTree);
         }
 
+        TryReuseLocalMacroPartitionFrom(previousCompilation);
         return IncrementalReuse.Incremental;
     }
 
