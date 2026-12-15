@@ -388,8 +388,11 @@ constructor's body. Instance field and lifecycle initializers run once, in the
 constructor that does not delegate through `self`.
 
 For classes, instance field initializers (including stored-property initializers)
-run before the base constructor, following C# initialization order. A virtual call
-from a base constructor therefore observes the derived class's initialized fields.
+evaluate before the base constructor, following C# initialization order.
+On .NET a virtual call from a base constructor observes the derived class's
+initialized fields. The experimental neoCLR backend must delay field stores
+until the base constructor returns. Code that depends on seeing derived fields
+during base construction is therefore not portable yet.
 Lifecycle initializer blocks and the constructor body run after base construction.
 For value types, implicit `self()` zero-initialization still precedes declared
 field initializers. Delegating through `self(...)` does not run initializers twice.

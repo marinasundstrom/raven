@@ -151,11 +151,21 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
                         new BoundSelfExpression(source.ContainingType), field, new BoundDefaultValueExpression(field.Type),
                         model.Compilation.GetSpecialType(SpecialType.System_Unit))))
                     .Concat(initializers);
-            var initialization = Lowerer.LowerBlock(source, new BoundBlockStatement(initializers.ToArray()));
-            if (FieldInitializationPlan.RunsBeforeBaseConstructor(source))
-                beforeBaseInitialization = initialization;
+            var beforeBase = FieldInitializationPlan.RunsBeforeBaseConstructor(source);
+            if (beforeBase && capabilities?.RequiresBaseBeforeFieldStores == true)
+            {
+                var deferred = DeferredFieldStores.Create(source, initializers);
+                beforeBaseInitialization = Lowerer.LowerBlock(source, deferred.Evaluation);
+                body = new BoundBlockStatement([Lowerer.LowerBlock(source, deferred.Stores), body]);
+            }
             else
-                body = new BoundBlockStatement([initialization, body]);
+            {
+                var initialization = Lowerer.LowerBlock(source, new BoundBlockStatement(initializers.ToArray()));
+                if (beforeBase)
+                    beforeBaseInitialization = initialization;
+                else
+                    body = new BoundBlockStatement([initialization, body]);
+            }
         }
         if (body is not null && (capabilities?.AllowsArrays == true || capabilities?.AllowsRangeEnumeration == true))
             body = Lowerer.LowerPortableLoops(source, body, capabilities!.AllowsArrays, capabilities.AllowsRangeEnumeration);

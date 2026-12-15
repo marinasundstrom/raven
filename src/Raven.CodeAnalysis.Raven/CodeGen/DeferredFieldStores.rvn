@@ -1,0 +1,22 @@
+namespace Raven.CodeAnalysis.CodeGen
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+// Preserve initializer evaluation order when a target restricts access to self.
+internal readonly record struct DeferredFieldStores(val Evaluation: BoundBlockStatement, val Stores: BoundBlockStatement) {
+    internal static func Create(constructor: MethodSymbol, initializers: IEnumerable<BoundAssignmentStatement>) -> DeferredFieldStores {
+        let evaluation = ImmutableArray.CreateBuilder<BoundStatement>()
+        let stores = ImmutableArray.CreateBuilder<BoundStatement>()
+        for initializer in initializers {
+            let assignment = (BoundFieldAssignmentExpression)initializer.Expression
+            let local = SourceLocalSymbol("<initializer>", assignment.Field.Type, false, constructor,
+                constructor.ContainingType, constructor.ContainingNamespace, [], [], isImplicitlyDeclared: true)
+            evaluation.Add(BoundLocalDeclarationStatement([BoundVariableDeclarator(local, assignment.Right)]))
+            stores.Add(BoundAssignmentStatement(BoundFieldAssignmentExpression(
+                assignment.Receiver, assignment.Field, BoundLocalAccess(local), assignment.UnitType, assignment.RequiresReceiverAddress)))
+        }
+        return DeferredFieldStores(BoundBlockStatement(evaluation.ToImmutable()), BoundBlockStatement(stores.ToImmutable()))
+    }
+}

@@ -11,6 +11,7 @@ internal static class NativeSourceCoreChecks
 {
     internal static void Run(string directory)
     {
+        directory = Path.GetFullPath(directory);
         Directory.CreateDirectory(directory);
         const string name = "SourceCore";
         var source = """
@@ -246,6 +247,13 @@ internal static class NativeSourceCoreChecks
                 static func Read(out value: int) -> bool { value = 42; return true }
                 static func Forward(out value: int) -> bool => Read(out value) && value == 42
             }
+            public open class OrderBase {
+                val Parent: int = InitProbe.Next()
+            }
+            public class OrderDerived : OrderBase {
+                val First: int = InitProbe.Next()
+                val Second: int = InitProbe.Next()
+            }
             public struct IndexedValue {
                 var Value: int = 40
                 var CountReads: int = 0
@@ -253,12 +261,12 @@ internal static class NativeSourceCoreChecks
                 var self[index: int]: int { get => Value; set => Value = value }
             }
             public class Chained {
-                public field Number: int = InitProbe.Next()
+                field Number: int = InitProbe.Next()
                 init() : self(40) { Number += 2 }
                 init(number: int) { Number += number }
             }
             public struct ChainedValue {
-                public field Number: int = InitProbe.Next()
+                field Number: int = InitProbe.Next()
                 init() : self(40) { Number += 2 }
                 init(number: int) { Number += number }
             }
@@ -275,6 +283,9 @@ internal static class NativeSourceCoreChecks
                 }
             }
             func Main() -> int {
+                let ordered = OrderDerived()
+                if ordered.First != 1 || ordered.Second != 2 || ordered.Parent != 3 || InitProbe.Count != 3 { return -16 }
+                InitProbe.Count = 0
                 if Chained().Number != 43 || InitProbe.Count != 1 { return -6 }
                 InitProbe.Count = 0
                 if ChainedValue().Number != 43 || InitProbe.Count != 1 { return -7 }

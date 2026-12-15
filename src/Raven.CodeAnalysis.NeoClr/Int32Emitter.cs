@@ -196,14 +196,25 @@ internal static class Int32Emitter
                             throw Unsupported("record field contract: " + field.ToDisplayString());
                         storageFields.Add(field);
                     }
+                    MethodSymbol? equalityContractGetter = null;
                     foreach (var property in recordSymbol.GetMembers().OfType<SourcePropertySymbol>())
                     {
+                        // NativeRecordBodies checks runtime identity directly. The generated
+                        // CLI EqualityContract getter has no positional storage.
+                        if (property is { Name: "EqualityContract", BackingField: null, SetMethod: null } &&
+                            property.DeclaringSyntaxReferences.IsEmpty && recordSymbol.IsReferenceType)
+                        {
+                            equalityContractGetter = property.GetMethod;
+                            continue;
+                        }
                         if (property.GetMethod is null || property.SetMethod?.MethodKind is not (MethodKind.InitOnly or MethodKind.PropertySet) || property.EmitAsFieldOnly)
                             throw Unsupported("positional val or var components");
                         properties.Add(property);
                     }
                     foreach (var method in recordSymbol.GetMembers().OfType<MethodSymbol>())
                     {
+                        if (ReferenceEquals(method, equalityContractGetter))
+                            continue;
                         // Authored methods use the same callable/body contract as ordinary value types.
                         // Keep synthesis limited to compiler-generated record members.
                         if (method.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is MethodDeclarationSyntax))

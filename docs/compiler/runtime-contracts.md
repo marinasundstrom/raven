@@ -1457,10 +1457,12 @@ the .NET host; native runtime execution is not claimed.
 
 FieldInitializationPlan owns the class-before-base initialization policy used by
 the .NET constructor driver and portable lowering consumed by neoCLR. Ordinary
-class fields and stored-property initializers run before the base constructor;
-lifecycle blocks remain after it. Same-type delegation skips repeated initializers,
-and implicit struct zeroing remains before declared initializers. This fixes base
-constructor virtual dispatch observing uninitialized derived fields. The emitter
+class fields and stored-property initializers evaluate before the base constructor.
+.NET stores the results immediately. The native neoCLR adapter selects
+`RequiresBaseBeforeFieldStores` and delays stores until the base call returns.
+Lifecycle blocks remain after the base call. Same-type delegation skips repeated initializers,
+and implicit struct zeroing remains before declared initializers. Only .NET guarantees that virtual
+dispatch in the base constructor observes initialized derived fields. The emitter
 and portable driver are still C# bootstrap components. The shared planner is now
 maintained in C# and Raven (2026-12-03); its callers supply their compilation-owned
 unit symbol explicitly. Planning preserves source field order, initializer identity,

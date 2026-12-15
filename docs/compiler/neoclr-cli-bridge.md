@@ -6888,9 +6888,9 @@ The native adapter opts into `AllowsLocalClassInheritance`, bounded to ordinary
 nongeneric source classes in the same output. The shared type plan carries the
 semantic base identity; declarations are ordered by dependencies rather than source
 order. Shared lowering carries `BaseConstructorCall` with the bound constructor and
-argument expressions. Class field initializers precede the base constructor call
-(as corrected during the source port on 2026-11-14); implicit value-type zeroing
-still precedes declared initializers. The native adapter resolves its
+argument expressions. Class field initializers evaluate before the base
+constructor call. Native field stores follow the base call as described below.
+Implicit value-type zeroing still precedes declared initializers. The native adapter resolves its
 own output method builder and emits Call through IILGenerator; it does not consult
 metadata loader objects. Root Object initialization remains adapter policy.
 
@@ -25158,3 +25158,30 @@ iterator disposal before enabling them in the target policy. An
 exceptional exit or suspension inside cleanup requires its own evidence.
 The shared compiler tests check catch-free composition. Native execution
 was not exercised by this port.
+
+
+## Native constructor receiver restrictions (2026-12-15)
+
+The neoCLR metadata writer requires a direct base call before field access
+on a class under construction. The portable driver consults
+`RequiresBaseBeforeFieldStores`. When enabled, the shared C# and Raven
+`DeferredFieldStores` implementations capture each initializer in its own
+typed local before evaluating base arguments. The driver writes those values
+after the base call and before the derived body. Same-type delegation still
+skips repeated evaluation. The .NET driver continues to store before the call.
+
+This preserves initializer side effects and declaration order. It cannot
+provide .NET's visibility of derived fields during a base virtual call.
+Revisit the temporary locals when the native metadata writer and runtime
+permit writes to owned fields before base construction. No CLI encoding
+or runtime configuration change is involved.
+
+Native positional record planning also excludes the synthesized
+`EqualityContract` property and getter from positional storage. The existing
+native record implementation owns runtime type comparison. The CLI
+`System.Type` getter remains unavailable in native metadata. Derived record
+copying does not prove full typed equality or custom equality parity.
+
+The source-core probe's RecordCopy image checks derived initializer values
+1 and 2, base initializer value 3, exactly three side effects, constructor
+delegation and derived record copying. It returned 42 in the neoCLR interpreter.

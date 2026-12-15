@@ -85,7 +85,10 @@ internal class EmissionCapabilities(
     allowsRefLikeType: ((NamedTypeSymbol) -> bool)? = null,
     allowsValueCapture: ((NamedTypeSymbol) -> bool)? = null,
     allowsDefaultEmptyCollection: ((NamedTypeSymbol) -> bool)? = null,
-    allowsArrayReferenceEquality: bool = false) {
+    allowsArrayReferenceEquality: bool = false,
+    requiresBaseBeforeFieldStores: bool = false) {
+    internal val RequiresBaseBeforeFieldStores: bool { get; } = requiresBaseBeforeFieldStores
+
     internal val AllowsArrayReferenceEquality: bool { get; } = allowsArrayReferenceEquality
 
     internal val AllowsGenericInterfaceMethods: bool { get; } = allowsGenericInterfaceMethods

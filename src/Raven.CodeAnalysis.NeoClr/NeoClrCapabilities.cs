@@ -34,6 +34,7 @@ internal static class NeoClrCapabilities
             type.ContainingAssembly is Raven.CodeAnalysis.Symbols.SourceAssemblySymbol source &&
             source.Compilation.Options.MetadataImportOptions?.UseSourceCore == true &&
             type.ToFullyQualifiedMetadataName() is "System.Slice`1" or "System.ReadOnlySlice`1",
+        requiresBaseBeforeFieldStores: true,
         allowsDefaultEmptyCollection: type =>
             type.OriginalDefinition is NativeNamedTypeSymbol { MemoryView: MemoryViewKind.Slice or MemoryViewKind.ReadOnlySlice } ||
             type.ContainingAssembly is Raven.CodeAnalysis.Symbols.SourceAssemblySymbol source &&

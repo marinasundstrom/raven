@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: **neoCLR only** — Native record emission now distinguishes the synthesized equality getter from positional storage. Class initializers evaluate once in source order before the base call. Native field stores follow base construction.
+
 - 2026-12-15: Portable lowering now initializes synthesized record struct default constructors without attempting to bind the record declaration as a method body.
 
 - 2026-12-15: Extension conversion lookup now publishes a complete operator set atomically. Recursive queries and unfinished declarations no longer populate the shared cache with provisional results.

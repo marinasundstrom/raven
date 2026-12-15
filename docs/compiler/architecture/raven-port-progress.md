@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Constructor field stores on neoCLR (2026-12-15)
+
+The native metadata writer rejected class receiver access before the base
+constructor. C# and Raven now share a plan for evaluating initializer expressions
+into distinct typed locals before calling the base constructor. The portable
+driver applies the stores afterwards when the adapter selects this policy.
+.NET retains its normal initialization order. Native record planning excludes
+the generated CLI equality getter from positional storage. The native source-core
+probe now normalizes its output directory and tests derived initializer order.
+
+On .NET 11, 154 focused tests and 6,788 C# parity cases passed. The isolated
+Raven build passed ILVerify and 666 shared cases, including three tests of the
+new field plan. The native RecordCopy and Consumer images returned 42 in the
+neoCLR interpreter. The portable driver still runs in C#. Native virtual calls
+during base construction cannot yet assume visibility of derived field stores.
+
 ## Synthesized record struct default constructors (2026-12-15)
 
 The native source-core check reproduced a portable lowering exception for
