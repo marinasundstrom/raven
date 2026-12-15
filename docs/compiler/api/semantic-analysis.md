@@ -14,6 +14,15 @@ use the ordinary semantic model queries for attached nodes.
 
 ---
 
+## Element types
+
+Array, by-reference, pointer and nullable type binding retain an
+unsuccessful element's diagnostics and ambiguity candidates. Each
+enclosing type adds its issue at the element syntax. Successful array
+binding applies rank specifiers from left to right, preserving fixed
+lengths for single-dimensional ranks. Declarations and type expressions
+share array construction and pointer element selection.
+
 ## Qualified type lookup
 
 The binder walks namespaces and nested types before falling back to a

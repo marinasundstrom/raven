@@ -1,0 +1,81 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface ElementTypeServices {
+    func CreateArrayTypeSymbol(elementType: TypeSymbol, rank: int, fixedLength: int?) -> TypeSymbol
+
+    func CreatePointerTypeForTarget(elementType: TypeSymbol) -> TypeSymbol
+}
+
+internal abstract partial class Binder {
+    internal static func BindArray(services: ElementTypeServices, syntax: ArrayTypeSyntax,
+        element: ResolveTypeResult) -> ResolveTypeResult {
+        return if element.Success {
+            ResolveTypeResult() { ResolvedType = ApplyArrayRanks(services, syntax, element.ResolvedType) }
+        } else {
+            ElementFailure(element, syntax.ElementType, TypeResolutionFailureKind.ArrayElementFailed)
+        }
+    }
+
+    internal static func ApplyArrayRanks(services: ElementTypeServices, syntax: ArrayTypeSyntax,
+        element: TypeSymbol) -> TypeSymbol {
+        var current = element
+        let ranks = syntax.RankSpecifiers
+        for i in 0..ranks.Count {
+            let specifier = ranks[i]
+            let rank = specifier.CommaTokens.Count + 1
+            let size: int? = if rank == 1 then FixedArraySize(specifier.SizeToken) else null
+            current = services.CreateArrayTypeSymbol(current, rank, size)
+        }
+
+        return current
+    }
+
+    private static func FixedArraySize(token: SyntaxToken) -> int? {
+        if token.Kind != SyntaxKind.NumericLiteralToken {
+            return null
+        }
+        if let size: int = token.Value {
+            return size
+        }
+
+        return if int.TryParse(token.ValueText, out let parsed) then parsed else null
+    }
+
+    internal static func BindByRef(syntax: ByRefTypeSyntax, element: ResolveTypeResult) -> ResolveTypeResult {
+        return if element.Success {
+            ResolveTypeResult() { ResolvedType = RefTypeSymbol(element.ResolvedType) }
+        } else {
+            ElementFailure(element, syntax.ElementType, TypeResolutionFailureKind.ByRefElementFailed)
+        }
+    }
+
+    internal static func BindPointer(services: ElementTypeServices, syntax: PointerTypeSyntax,
+        element: ResolveTypeResult) -> ResolveTypeResult {
+        return if element.Success {
+            ResolveTypeResult() { ResolvedType = services.CreatePointerTypeForTarget(element.ResolvedType) }
+        } else {
+            ElementFailure(element, syntax.ElementType, TypeResolutionFailureKind.PointerElementFailed)
+        }
+    }
+
+    internal static func BindNullable(syntax: NullableTypeSyntax, element: ResolveTypeResult) -> ResolveTypeResult {
+        return if element.Success {
+            ResolveTypeResult() { ResolvedType = element.ResolvedType.GetNullableType() }
+        } else {
+            ElementFailure(element, syntax.ElementType, TypeResolutionFailureKind.NullableUnderlyingFailed)
+        }
+    }
+
+    private static func ElementFailure(element: ResolveTypeResult, syntax: TypeSyntax,
+        kind: TypeResolutionFailureKind) -> ResolveTypeResult =>
+        element with {
+            Failed = true,
+            FailureKinds = element.FailureKinds.Add(kind),
+            Issues = element.Issues.Add(ResolveTypeResult.ResolutionIssue.Failure(syntax, kind))
+        }
+}

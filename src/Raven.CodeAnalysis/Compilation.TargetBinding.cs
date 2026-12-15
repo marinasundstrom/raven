@@ -1,6 +1,6 @@
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : TypeSyntaxLookupServices
+public partial class Compilation : TypeSyntaxLookupServices, ElementTypeServices
 {
     private Targets.LockMethods? _lockMethods;
 
@@ -34,8 +34,11 @@ public partial class Compilation : TypeSyntaxLookupServices
     internal NamedTypeSymbol? GetNullableValueMemberLookupType(TypeSymbol type, string memberName)
         => _target.RuntimeContract.GetNullableValueMemberLookupType(this, type, memberName);
 
-    internal TypeSymbol GetPointerElementTypeForTarget(TypeSymbol type)
-        => _target.RuntimeContract.GetPointerElementType(this, type);
+    TypeSymbol ElementTypeServices.CreatePointerTypeForTarget(TypeSymbol elementType)
+        => CreatePointerTypeForTarget(elementType);
+
+    internal TypeSymbol CreatePointerTypeForTarget(TypeSymbol elementType)
+        => CreatePointerTypeSymbol(_target.RuntimeContract.GetPointerElementType(this, elementType));
 
     internal NamedTypeSymbol? GetSourceMemberLookupType(NamedTypeSymbol type)
         => _target.RuntimeContract.GetSourceMemberLookupType(this, type);

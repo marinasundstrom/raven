@@ -7,6 +7,21 @@
 
 # neoCLR CLI bridge and native metadata replacement
 
+## Unit pointer type expressions (2026-12-15)
+
+With the neoCLR unit contract selecting `System.Void` and
+`MapClrVoidToUnit` disabled, a pointer to unit represents an untyped
+pointer. Both declarations and type expressions now consult
+`NeoClrCliRuntimeContract.GetPointerElementType` through the compilation.
+The CLI bridge represents this as PTR VOID. The pointer carries no
+nominal unit identity in that encoding. Unrelated types named Void keep
+their own identity. The native metadata path uses the existing pointer
+element signature and requires no new image encoding.
+
+`TargetBindingCapabilityTests` compares the two binding paths on .NET
+with host references. `RuntimeTargetContractTests` checks the selected
+unit and unrelated types. These tests cover semantic selection only.
+
 ## Constrained accessor dispatch (2026-12-15)
 
 A generic receiver can read or write an accessible property or indexer

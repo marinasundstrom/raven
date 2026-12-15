@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Array, by-reference, pointer and nullable binding (2026-12-15)
+
+Ported the element binding operations and shared failure handling.
+The C# dispatcher retains recursive binding and rejects unsafe pointer
+syntax before resolving its element. Both array paths apply ranks in
+source order and reuse an integer literal's value for fixed lengths.
+The compilation supplies array creation and target pointer selection.
+
+On .NET 11, 5,718 C# parity cases and 336 focused tests passed. The
+isolated Raven binder passed IL verification and all eight shared
+element binding cases. The target checks use .NET host references.
+Native neoCLR execution remains unverified.
+
 ## Generic type construction (2026-12-15)
 
 Ported generic construction to the Raven Binder partial. Both implementations

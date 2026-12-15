@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Pointer binding in type expressions (2026-12-15)
+
+A neoCLR semantic regression bound `*()` to a pointer to void in a
+declaration and to a pointer to unit in a type expression. The expression
+path bypassed the selected runtime's element rule. Both paths now call
+the same compilation service. The regression checks element symbol
+identity and the selected special type on each target. The .NET default
+retains unit. The neoCLR fixture uses the explicit Void unit contract
+with host references.
+
 ## Nested construction through a non-generic owner (2026-12-15)
 
 The bootstrap binder lost the outer argument in

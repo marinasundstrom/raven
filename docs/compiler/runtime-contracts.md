@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## Pointer element selection (2026-12-15)
+
+The compiler applies the selected runtime contract to pointer type
+syntax in both declarations and type expressions. The .NET default
+preserves the element. The [neoCLR bridge](neoclr-cli-bridge.md#unit-pointer-type-expressions-2026-12-15)
+maps unit to the void pointer element under its explicit Void contract.
+Unsafe context checks still precede element binding. No configuration
+or persistence format changed.
+
 ## Predefined types and explicit type arguments (2026-12-15)
 
 The binder, `Compilation.ResolvePredefinedType` and the overload resolver share the keyword mapping in `TypeSyntaxLookup`. The runtime contract still controls `char`. A malformed predefined node returns the compilation error symbol. Direct binding of built-in types skips collecting imports and type parameters but still applies target normalization and nullable checks.

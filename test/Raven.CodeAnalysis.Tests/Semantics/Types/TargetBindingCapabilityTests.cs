@@ -112,6 +112,38 @@ public sealed class TargetBindingCapabilityTests
         Assert.True(Assert.Single(derived.GetMembers("Copy").OfType<MethodSymbol>()).IsOverride);
     }
 
+    [Fact, Trait("Target", "NeoCLR")]
+    public void NeoClrUnitPointerBindingUsesSelectedVoidInBothContexts()
+        => AssertUnitPointer(TargetPlatform.NeoCLR, SpecialType.System_Void);
+
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNetUnitPointerBindingPreservesUnitInBothContexts()
+        => AssertUnitPointer(TargetPlatform.DotNet, SpecialType.System_Unit);
+
+    private static void AssertUnitPointer(TargetPlatform target, SpecialType expected)
+    {
+        var tree = SyntaxTree.ParseText("class C { static func Inspect(value: *()) {} }");
+        var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+            .WithTargetPlatform(target).WithAllowUnsafe(true);
+        if (target == TargetPlatform.NeoCLR)
+            options = options.WithRuntimeUnitContract(CompilationOptions.NeoCLR.RuntimeUnitContract);
+
+        var compilation = Compilation.Create("PointerBinding", [tree], TestMetadataReferences.Default, options);
+        var syntax = Assert.Single(tree.GetRoot().DescendantNodes().OfType<PointerTypeSyntax>());
+        var parent = compilation.GetSemanticModel(tree).GetBinder(syntax);
+        var binder = new PointerProbe(compilation.Assembly, parent);
+        var declared = Assert.IsAssignableFrom<PointerTypeSymbol>(binder.BindTypeSyntax(syntax).ResolvedType);
+        var expression = Assert.IsAssignableFrom<PointerTypeSymbol>(binder.BindAsExpression(syntax));
+        Assert.Equal(expected, declared.PointedAtType.SpecialType);
+        Assert.Same(declared.PointedAtType, expression.PointedAtType);
+    }
+
+    private sealed class PointerProbe(Symbol owner, Binder parent) : BlockBinder(owner, parent)
+    {
+        internal TypeSymbol BindAsExpression(TypeSyntax syntax)
+            => Assert.IsType<BoundTypeExpression>(BindTypeSyntaxAsExpression(syntax)).TypeSymbol;
+    }
+
     private static Compilation Create(string source, TargetPlatform? target = null)
     {
         // Semantic-only native fixtures use host reference symbols, not a native

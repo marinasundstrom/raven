@@ -7420,7 +7420,7 @@ partial class BlockBinder : Binder
             if (elementType.ContainsErrorType())
                 return new BoundTypeExpression(elementType);
 
-            var pointerType = Compilation.CreatePointerTypeSymbol(elementType);
+            var pointerType = Compilation.CreatePointerTypeForTarget(elementType);
             return new BoundTypeExpression(pointerType);
         }
 
@@ -7434,13 +7434,7 @@ partial class BlockBinder : Binder
             if (elementType.ContainsErrorType())
                 return new BoundTypeExpression(elementType);
 
-            foreach (var rankSpecifier in arrayTypeSyntax.RankSpecifiers)
-            {
-                var rank = rankSpecifier.CommaTokens.Count + 1;
-                elementType = Compilation.CreateArrayTypeSymbol(elementType, rank, TryGetFixedArraySize(rankSpecifier));
-            }
-
-            return new BoundTypeExpression(elementType);
+            return new BoundTypeExpression(ApplyArrayRanks(Compilation, arrayTypeSyntax, elementType));
         }
 
         if (syntax is TupleTypeSyntax tupleTypeSyntax)

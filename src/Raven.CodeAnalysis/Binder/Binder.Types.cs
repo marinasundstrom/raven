@@ -60,14 +60,18 @@ internal abstract partial class Binder
             UnionTypeSyntax u => BindUnion(u, typeParams, importedScopes, allowBinderLookup),
             IntersectionTypeSyntax i => BindIntersectionConstraint(i, typeParams, importedScopes, allowBinderLookup),
             FunctionTypeSyntax f => BindFunction(f, typeParams, importedScopes, allowBinderLookup),
-            ArrayTypeSyntax a => BindArray(a, typeParams, importedScopes, allowBinderLookup),
-            ByRefTypeSyntax br => BindByRef(br, typeParams, importedScopes, allowBinderLookup),
-            PointerTypeSyntax p => BindPointer(p, typeParams, importedScopes, allowBinderLookup),
-            NullableTypeSyntax n => BindNullable(n, typeParams, importedScopes, allowBinderLookup),
+            ArrayTypeSyntax a => BindArray(Compilation, a, BindElement(a.ElementType)),
+            ByRefTypeSyntax br => BindByRef(br, BindElement(br.ElementType)),
+            PointerTypeSyntax p when !IsUnsafeEnabled => Fail(p, TypeResolutionFailureKind.PointerTypeRequiresUnsafe),
+            PointerTypeSyntax p => BindPointer(Compilation, p, BindElement(p.ElementType)),
+            NullableTypeSyntax n => BindNullable(n, BindElement(n.ElementType)),
             _ => Fail(syntax, TypeResolutionFailureKind.UnsupportedTypeSyntax)
         };
 
         return FinishTypeResolution(syntax, result);
+
+        ResolveTypeResult BindElement(TypeSyntax element)
+            => BindTypeCore(element, typeParams, importedScopes, allowBinderLookup);
     }
 
     private ResolveTypeResult FinishTypeResolution(TypeSyntax syntax, ResolveTypeResult result)
@@ -712,115 +716,6 @@ internal abstract partial class Binder
         }
 
         return Fail(union, TypeResolutionFailureKind.FrameworkTypeNotFound);
-    }
-
-    // -----------------------------
-    // Wrappers (recurse through BindTypeCore, preserving params/imports)
-    // -----------------------------
-
-    private ResolveTypeResult BindArray(
-        ArrayTypeSyntax a,
-        IReadOnlyDictionary<string, TypeSymbol> typeParams,
-        IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
-        bool allowBinderLookup)
-    {
-        var element = BindTypeCore(a.ElementType, typeParams, importedScopes, allowBinderLookup);
-        if (!element.Success)
-            return element with
-            {
-                Failed = true,
-                FailureKinds = element.FailureKinds.Add(TypeResolutionFailureKind.ArrayElementFailed),
-                Issues = element.Issues.Add(ResolveTypeResult.ResolutionIssue.Failure(a.ElementType, TypeResolutionFailureKind.ArrayElementFailed))
-            };
-
-        var resolvedType = element.ResolvedType;
-
-        foreach (var rankSpecifier in a.RankSpecifiers)
-        {
-            var rank = rankSpecifier.CommaTokens.Count + 1;
-            resolvedType = Compilation.CreateArrayTypeSymbol(
-                resolvedType,
-                rank,
-                TryGetFixedArraySize(rankSpecifier));
-        }
-
-        return new ResolveTypeResult { ResolvedType = resolvedType };
-    }
-
-    protected static int? TryGetFixedArraySize(ArrayRankSpecifierSyntax rankSpecifier)
-    {
-        if (rankSpecifier.CommaTokens.Count != 0 || rankSpecifier.SizeToken.Kind != SyntaxKind.NumericLiteralToken)
-            return null;
-
-        return int.TryParse(rankSpecifier.SizeToken.ValueText, out var fixedSize)
-            ? fixedSize
-            : null;
-    }
-
-    private ResolveTypeResult BindByRef(
-        ByRefTypeSyntax br,
-        IReadOnlyDictionary<string, TypeSymbol> typeParams,
-        IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
-        bool allowBinderLookup)
-    {
-        var element = BindTypeCore(br.ElementType, typeParams, importedScopes, allowBinderLookup);
-        if (!element.Success)
-            return element with
-            {
-                Failed = true,
-                FailureKinds = element.FailureKinds.Add(TypeResolutionFailureKind.ByRefElementFailed),
-                Issues = element.Issues.Add(ResolveTypeResult.ResolutionIssue.Failure(br.ElementType, TypeResolutionFailureKind.ByRefElementFailed))
-            };
-
-        return new ResolveTypeResult { ResolvedType = new RefTypeSymbol(element.ResolvedType) };
-    }
-
-    private ResolveTypeResult BindPointer(
-        PointerTypeSyntax p,
-        IReadOnlyDictionary<string, TypeSymbol> typeParams,
-        IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
-        bool allowBinderLookup)
-    {
-        if (!IsUnsafeEnabled)
-        {
-            return new ResolveTypeResult
-            {
-                ResolvedType = Compilation.ErrorTypeSymbol,
-                Failed = true,
-                FailureKinds = ImmutableArray.Create(TypeResolutionFailureKind.PointerTypeRequiresUnsafe),
-                Issues = ImmutableArray.Create(ResolveTypeResult.ResolutionIssue.Failure(p, TypeResolutionFailureKind.PointerTypeRequiresUnsafe))
-            };
-        }
-
-        var element = BindTypeCore(p.ElementType, typeParams, importedScopes, allowBinderLookup);
-        if (!element.Success)
-            return element with
-            {
-                Failed = true,
-                FailureKinds = element.FailureKinds.Add(TypeResolutionFailureKind.PointerElementFailed),
-                Issues = element.Issues.Add(ResolveTypeResult.ResolutionIssue.Failure(p.ElementType, TypeResolutionFailureKind.PointerElementFailed))
-            };
-
-        var pointedAt = Compilation.GetPointerElementTypeForTarget(element.ResolvedType);
-        return new ResolveTypeResult { ResolvedType = Compilation.CreatePointerTypeSymbol(pointedAt) };
-    }
-
-    private ResolveTypeResult BindNullable(
-        NullableTypeSyntax n,
-        IReadOnlyDictionary<string, TypeSymbol> typeParams,
-        IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
-        bool allowBinderLookup)
-    {
-        var underlying = BindTypeCore(n.ElementType, typeParams, importedScopes, allowBinderLookup);
-        if (!underlying.Success)
-            return underlying with
-            {
-                Failed = true,
-                FailureKinds = underlying.FailureKinds.Add(TypeResolutionFailureKind.NullableUnderlyingFailed),
-                Issues = underlying.Issues.Add(ResolveTypeResult.ResolutionIssue.Failure(n.ElementType, TypeResolutionFailureKind.NullableUnderlyingFailed))
-            };
-
-        return new ResolveTypeResult { ResolvedType = underlying.ResolvedType.GetNullableType() };
     }
 
     // -----------------------------
