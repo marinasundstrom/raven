@@ -42,6 +42,13 @@ scope. Record the behavior, mutation, concurrency or invalidation checks that ma
 the change safe. Prefer local reuse before extending cache lifetime; keep equivalent
 C# and Raven implementations aligned while both are maintained.
 
+- `BlockBinder.ReportIndexerResolutionFailure` discovers readable instance
+  indexers again after an unsuccessful read. Measure failed lookups during
+  editing before retaining candidates across probes. Limit reuse to the
+  current access and its binder. Check that the implicit integer probe,
+  extension candidates and setter searches cannot replace the original
+  read candidates used for RAV0021 and RAV0022. Keep the successful path
+  free of diagnostic formatting and avoid retaining symbols across edits.
 - `Binder.ConstructGeneric` copies immutable arguments to the public
   `NamedTypeSymbol.Construct` array parameter. Source and imported types
   then copy that array back to immutable storage. Measure construction

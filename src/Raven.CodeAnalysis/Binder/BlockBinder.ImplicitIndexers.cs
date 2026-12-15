@@ -12,7 +12,7 @@ partial class BlockBinder : ImplicitIndexServices
 
     TypeSymbol ImplicitIndexServices.IntegerType => Compilation.GetSpecialType(SpecialType.System_Int32);
 
-    bool ImplicitIndexServices.Accessible(Symbol symbol) => IsSymbolAccessible(symbol);
+    bool IndexerAccessibility.Accessible(Symbol symbol) => IsSymbolAccessible(symbol);
 
     LocalSymbol ImplicitIndexServices.IndexTemp(TypeSymbol type, SyntaxNode syntax) =>
         CreateTempLocal("indexLocation", type, syntax);

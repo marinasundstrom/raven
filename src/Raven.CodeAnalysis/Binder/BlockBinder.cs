@@ -8341,7 +8341,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
     }
 
     private bool HasAccessibleOrdinarySetter(PropertySymbol property)
-        => property.SetMethod is { MethodKind: MethodKind.PropertySet } setter && IsSymbolAccessible(setter);
+        => IndexerCandidateLookup.Writable(this, property);
 
     private bool HasAccessibleAssignmentSetter(PropertySymbol property, BoundExpression? receiver)
         => property.SetMethod is { } setter && IsSymbolAccessible(setter) &&

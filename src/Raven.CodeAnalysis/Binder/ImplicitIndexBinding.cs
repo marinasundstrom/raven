@@ -4,13 +4,12 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal interface ImplicitIndexServices
+internal interface ImplicitIndexServices : IndexerAccessibility
 {
     IndexerResolution OrdinaryIndexer(TypeSymbol type, BoundExpression[] arguments, SeparatedSyntaxList<ArgumentSyntax> syntax,
         bool setter, bool getter);
     bool IsIndex(TypeSymbol type);
     TypeSymbol IntegerType { get; }
-    bool Accessible(Symbol symbol);
     LocalSymbol IndexTemp(TypeSymbol type, SyntaxNode syntax);
 }
 

@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Indexer candidate discovery and accessor visibility (2026-12-15)
+
+C# and Raven now collect candidates once per search, apply signature
+hiding before accessibility and preserve writable-first lookup for assignments.
+Explicit parameter comparison avoids allocating projections per comparison.
+Shared tests cover inherited and constrained members, inaccessible and
+write-only accessors, extension filtering and single enumeration of owners.
+The host supplies accessibility and the extension scope. A separate
+diagnostic lookup on failure remains a profiling candidate.
+
+An adjacent return-statement test searched for “ambiguous” in any error.
+The old conversion error contained the type name AmbiguousRead. The test
+now requires only RAV0121. The expanded .NET 11 run passed 245 cases.
+All 6,600 C# parity cases and 425 isolated Raven cases passed, including
+the seven new shared cases. ILVerify passed with the temporary reference
+adjustments documented for array access. This does not verify a full
+Raven build or native neoCLR execution.
+
 ## Ambiguous indexers on generic receivers (2026-12-15)
 
 C# and Raven now detect ties between unrelated interfaces on a type

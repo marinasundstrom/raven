@@ -4,15 +4,13 @@ import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal interface ImplicitIndexServices {
+internal interface ImplicitIndexServices : IndexerAccessibility {
     func OrdinaryIndexer(type: TypeSymbol, arguments: BoundExpression[], syntax: SeparatedSyntaxList<ArgumentSyntax>,
         setter: bool, getter: bool) -> IndexerResolution
 
     func IsIndex(type: TypeSymbol) -> bool
 
     val IntegerType: TypeSymbol { get; }
-
-    func Accessible(symbol: Symbol) -> bool
 
     func IndexTemp(type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol
 }

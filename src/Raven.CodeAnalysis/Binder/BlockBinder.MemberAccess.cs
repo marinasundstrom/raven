@@ -2509,7 +2509,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             return CreateIndexerAccess(receiver, resolution, indexer, node);
         if (resolution.Ambiguous)
             return new BoundErrorExpression(Compilation.ErrorTypeSymbol, null, BoundExpressionReason.Ambiguous);
-        ReportIndexerResolutionFailure(receiver.Type!, arguments, node.GetLocation(), requireSetter: false);
+        ReportIndexerResolutionFailure(receiver.Type!, arguments, node.GetLocation());
         return new BoundErrorExpression(receiver.Type!, null, BoundExpressionReason.NotFound);
     }
 
@@ -2545,20 +2545,10 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
         return ApplyConversion(receiver, target, conversion, syntax);
     }
 
-    IEnumerable<PropertySymbol> IndexerOverloadServices.Candidates(TypeSymbol type, bool setter, bool getter, bool extensions)
-    {
-        if (extensions)
-            return LookupExtensionProperties("Item", type).Where(p => p.IsIndexer &&
-                (!setter || HasAccessibleOrdinarySetter(p)) &&
-                (setter && !getter || p.GetMethod is { } accessor && IsSymbolAccessible(accessor)));
-
-        var candidates = GetIndexerCandidates(type, setter, getter);
-        // Read-only instance members still take precedence over extension setters.
-        return setter
-            ? candidates.Concat(GetIndexerCandidates(type, requireSetter: false))
-                .Distinct<PropertySymbol>(System.Collections.Generic.ReferenceEqualityComparer.Instance)
-            : candidates;
-    }
+    IEnumerable<PropertySymbol> IndexerOverloadServices.Candidates(TypeSymbol type, bool setter, bool getter, bool extensions) =>
+        extensions
+            ? LookupExtensionProperties("Item", type).Where(p => IndexerCandidateLookup.Extension(this, p, setter, getter))
+            : IndexerCandidateLookup.Instance(this, type, setter, getter);
 
     bool IndexerOverloadServices.AcceptsArray(TypeSymbol type, BoundExpression argument) =>
         argument.Type is { } source && IsAssignable(type, source, out _);
@@ -2596,13 +2586,12 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
     private void ReportIndexerResolutionFailure(
         TypeSymbol receiverType,
         BoundExpression[] arguments,
-        Location location,
-        bool requireSetter)
+        Location location)
     {
-        var candidates = GetIndexerCandidates(receiverType, requireSetter).ToArray();
+        var candidates = IndexerCandidateLookup.Instance(this, receiverType, setter: false, getter: true);
         var receiverTypeText = FormatIndexableReceiverType(receiverType);
 
-        if (candidates.Length == 0)
+        if (candidates.Count == 0)
         {
             _diagnostics.ReportCannotApplyIndexingWithToAnExpressionOfType(receiverTypeText, location);
             return;
@@ -2613,41 +2602,6 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             FormatIndexerArgumentTypes(arguments),
             FormatIndexerParameterTypes(candidates),
             location);
-    }
-
-    private IEnumerable<PropertySymbol> GetIndexerCandidates(TypeSymbol receiverType, bool requireSetter, bool requireGetter = false)
-    {
-        IEnumerable<TypeSymbol> types = receiverType switch
-        {
-            TypeParameterSymbol parameter => parameter.ConstraintTypes
-                .Where(static constraint => constraint.TypeKind == TypeKind.Class)
-                .Concat(parameter.AllInterfaces.OrderByDescending(static i => i.AllInterfaces.Length)),
-            { TypeKind: TypeKind.Interface } => new[] { receiverType }
-                .Concat(receiverType.AllInterfaces.OrderByDescending(static i => i.AllInterfaces.Length)),
-            _ => [receiverType]
-        };
-        var visible = new List<PropertySymbol>();
-        foreach (var type in types)
-        {
-            foreach (var property in type.GetMembers().OfType<PropertySymbol>())
-            {
-                if (!property.IsIndexer)
-                    continue;
-                // Apply hiding before checking writability: a derived read-only indexer
-                // must not expose a setter from the interface member it hides.
-                if (visible.Any(derived => derived.Name == property.Name &&
-                    derived.Parameters.Select(p => p.Type).SequenceEqual(
-                        property.Parameters.Select(p => p.Type), SymbolEqualityComparer.Default) &&
-                    (SymbolEqualityComparer.Default.Equals(derived.ContainingType, property.ContainingType) ||
-                     derived.ContainingType!.AllInterfaces.Contains(property.ContainingType!, SymbolEqualityComparer.Default))))
-                    continue;
-                visible.Add(property);
-                if (IsSymbolAccessible(property) &&
-                    (!requireSetter || HasAccessibleOrdinarySetter(property)) &&
-                    (requireSetter && !requireGetter || property.GetMethod is { } getter && IsSymbolAccessible(getter)))
-                    yield return property;
-            }
-        }
     }
 
     private static string FormatIndexableReceiverType(TypeSymbol type)

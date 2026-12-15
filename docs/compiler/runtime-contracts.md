@@ -773,6 +773,14 @@ projection. For a nested field it visits the receiver once, follows each
 Structural tuples without a storage path keep ordinary member access.
 The pass makes no target selection.
 
+`IndexerCandidateLookup` visits class constraints before inherited interfaces.
+It considers more-derived interfaces first and applies signature hiding
+before checking accessor visibility. A write considers accessible setters
+first, then readable instance members that can block an extension setter.
+A compound assignment requires a getter as well. Each candidate search
+enumerates an owner's members once. The host supplies symbol accessibility
+and the extension properties in scope.
+
 `IndexerOverloadResolution` considers instance members before extensions.
 Normal form takes precedence over expanded `params` form, then fewer
 nonidentity conversions win. An unresolved tie between unrelated inherited
