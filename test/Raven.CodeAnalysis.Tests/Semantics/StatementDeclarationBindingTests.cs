@@ -1648,18 +1648,81 @@ public sealed class StatementDeclarationBindingTests
         var result = scope.SelectedIteration(source, iterator, contract, asynchronous);
         if (scenario is not (null or "duplicate-path"))
         {
-            Assert.False(result.Success);
-            Assert.NotEmpty(result.Reason);
-            Assert.Same(scope.Error, result.Iteration.ElementType);
+            var diagnostic = Assert.Single(scope.Diagnostics.AsEnumerable());
+            Assert.Equal("RAVT001", diagnostic.Id);
+            var arguments = diagnostic.GetMessageArgs();
+            Assert.Equal(asynchronous ? "AsyncSequence" : "Sequence", arguments[0]);
+            Assert.NotEmpty(Assert.IsType<string>(arguments[1]));
+            Assert.Same(scope.Error, result.ElementType);
             return;
         }
-        Assert.True(result.Success, result.Reason);
-        Assert.Empty(result.Reason);
-        Assert.Same(scope.Item, result.Iteration.ElementType);
-        Assert.Same(acquire, result.Iteration.GetEnumeratorMethod);
-        Assert.Same(advance, asynchronous ? result.Iteration.MoveNextAsyncMethod : result.Iteration.MoveNextMethod);
-        Assert.Same(getter, result.Iteration.CurrentGetter);
-        Assert.Same(asynchronous ? dispose : null, result.Iteration.DisposeAsyncMethod);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+        Assert.Same(scope.Item, result.ElementType);
+        Assert.Same(acquire, result.GetEnumeratorMethod);
+        Assert.Same(advance, asynchronous ? result.MoveNextAsyncMethod : result.MoveNextMethod);
+        Assert.Same(getter, result.CurrentGetter);
+        Assert.Same(asynchronous ? dispose : null, result.DisposeAsyncMethod);
+    }
+
+    [Fact]
+    public void SynchronousBuiltinsPrecedeConfiguredIterationAndErrorsDoNotCascade()
+    {
+        var scope = new Scope();
+        var contract = new RuntimeIterationContract("Missing", "Sequence", "Cursor", Async: new("AsyncSequence", "AsyncCursor"));
+        var array = Make<ArrayTypeSymbol>(SymbolKind.Type, "items", TypeKind.Array);
+        Set(array, "get_ElementType", scope.Item);
+        var end = new BoundIndexExpression(new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 3, scope.Item),
+            false, scope.Item);
+        var range = new BoundRangeExpression(null, end, scope.Item);
+        Assert.Equal(ForIterationKind.Array, scope.Dispatch(new BoundTypeExpression(array), contract, false).Kind);
+        Assert.Equal(ForIterationKind.Range, scope.Dispatch(range, contract, false).Kind);
+        Assert.Same(scope.Error, scope.Dispatch(new BoundErrorExpression(scope.Error), contract, true).ElementType);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SynchronousContractLeavesAsyncPatternAvailable(bool asynchronous)
+    {
+        var scope = new Scope();
+        var source = CompleteType();
+        var method = CursorMethod(asynchronous ? "GetAsyncEnumerator" : "GetEnumerator", FactoryCursor(scope.Item, asynchronous));
+        Members(source, method);
+        var contract = asynchronous ? new RuntimeIterationContract("Library", "Sequence", "Cursor") : null;
+        var result = scope.Dispatch(new BoundTypeExpression(source), contract, asynchronous);
+        Assert.Same(method, result.GetEnumeratorMethod);
+        Assert.Same(scope.Item, result.ElementType);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+    }
+
+    [Fact]
+    public void AsyncDelegationProbeDoesNotReportOrFallBackToDotNetWhenConfigured()
+    {
+        var scope = new Scope();
+        var source = CompleteType();
+        var factory = CursorMethod("GetAsyncEnumerator", FactoryCursor(scope.Item, true));
+        Members(source, factory);
+        var contract = new RuntimeIterationContract("Library", "Sequence", "Cursor", Async: new("AsyncSequence", "AsyncCursor"));
+        Assert.Null(scope.Probe(source, contract));
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+        Assert.Same(scope.Error, scope.Dispatch(new BoundTypeExpression(source), contract, true).ElementType);
+        Assert.Equal("RAVT001", Assert.Single(scope.Diagnostics.AsEnumerable()).Id);
+        Assert.Same(factory, scope.Probe(source, null)?.GetEnumeratorMethod);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MissingCollectionTypeReportsSelectedProtocol(bool asynchronous)
+    {
+        var scope = new Scope();
+        var contract = new RuntimeIterationContract("Library", "Sequence", "Cursor", Async: new("AsyncSequence", "AsyncCursor"));
+        var expression = new BoundNamespaceExpression(Make<NamespaceSymbol>(SymbolKind.Namespace, "Library"));
+        Assert.Same(scope.Error, scope.Dispatch(expression, contract, asynchronous).ElementType);
+        var diagnostic = Assert.Single(scope.Diagnostics.AsEnumerable());
+        Assert.Equal("RAVT001", diagnostic.Id);
+        Assert.Equal(new object?[] { asynchronous ? "AsyncSequence" : "Sequence", "missing collection type" }, diagnostic.GetMessageArgs());
     }
 
     private static NamedTypeSymbol IterationDefinition(string name, AssemblySymbol assembly)
@@ -1851,7 +1914,7 @@ public sealed class StatementDeclarationBindingTests
             return ResolveEnumeratorMembers(cursor, asynchronous);
         }
 
-        public (bool Success, ForIterationInfo Iteration, string Reason) SelectedIteration(NamedTypeSymbol source,
+        public ForIterationInfo SelectedIteration(NamedTypeSymbol source,
             NamedTypeSymbol iterator, RuntimeIterationContract contract, bool asynchronous)
         {
             Set(AsyncReturns, "GetTypeByMetadataName", (Func<object?[]?, object?>)(args =>
@@ -1862,8 +1925,21 @@ public sealed class StatementDeclarationBindingTests
                 Assert.Equal(asynchronous ? "AsyncCursor" : "Cursor", name);
                 return iterator;
             }));
-            var success = TryClassifyTargetIteration(source, contract, out var iteration, out var reason, asynchronous);
-            return (success, iteration, reason);
+            return Dispatch(new BoundTypeExpression(source), contract, asynchronous);
+        }
+
+        public ForIterationInfo Dispatch(BoundExpression expression, RuntimeIterationContract? contract, bool asynchronous)
+        {
+            Set(AsyncReturns, "get_RuntimeIterationContract", contract);
+            var syntax = Variable(Parse("let item = source"), "item").Initializer!.Value;
+            return base.ClassifyIteration(expression, syntax, asynchronous);
+        }
+
+        public ForIterationInfo? Probe(TypeSymbol source, RuntimeIterationContract? contract)
+        {
+            Set(AsyncReturns, "get_RuntimeIterationContract", contract);
+            Set(AsyncReturns, "GetTypeByMetadataName", null);
+            return base.FindAsyncIteration(source);
         }
 
         public ForIterationInfo? FindFactory(TypeSymbol type, bool asynchronous) => FindDotNetEnumerator(type, asynchronous);
@@ -1897,9 +1973,6 @@ public sealed class StatementDeclarationBindingTests
 
         protected override bool IsAwaitExpressionAllowed() => false;
 
-        protected override ForIterationInfo ClassifyAwaitForIteration(BoundExpression collection, ExpressionSyntax iterationSyntax)
-            => new(ForIterationKind.Async, Item);
-
         public int IndexLookups { get; private set; }
 
         protected override TypeSymbol GetIndexType()
@@ -1916,20 +1989,18 @@ public sealed class StatementDeclarationBindingTests
             return true;
         }
 
-        protected override void ReportInvalidIterationTarget(TypeSymbol source, TypeSymbol target, Location location)
-            => throw new InvalidOperationException();
-
-        protected override ForIterationInfo ClassifyForIteration(BoundExpression collection, ExpressionSyntax iterationSyntax)
+        protected override ForIterationInfo ClassifyIteration(BoundExpression collection, ExpressionSyntax syntax, bool asynchronous)
         {
+            if (asynchronous)
+                return new ForIterationInfo(ForIterationKind.Async, Item);
             SyncIterations++;
             return ForIterationInfo.ForNonGeneric(Item);
         }
 
-        protected override bool TryClassifyAwaitForEnumerator(TypeSymbol collectionType, out ForIterationInfo iteration)
+        protected override ForIterationInfo? FindAsyncIteration(TypeSymbol source)
         {
             AsyncProbes++;
-            iteration = new ForIterationInfo(ForIterationKind.Async, Item);
-            return AsyncAvailable;
+            return AsyncAvailable ? new ForIterationInfo(ForIterationKind.Async, Item) : null;
         }
 
         public TypeSymbol? ReturnContext { get; private set; }

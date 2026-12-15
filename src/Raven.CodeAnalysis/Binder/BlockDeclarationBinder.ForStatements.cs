@@ -6,8 +6,6 @@ namespace Raven.CodeAnalysis;
 internal abstract partial class BlockDeclarationBinder
 {
     protected abstract bool IsAwaitExpressionAllowed();
-    protected abstract ForIterationInfo ClassifyAwaitForIteration(BoundExpression collection, ExpressionSyntax iterationSyntax);
-    protected abstract void ReportInvalidIterationTarget(TypeSymbol source, TypeSymbol target, Location location);
 
     protected BoundForStatement BindForLoop(ForStatementSyntax statement, BlockDeclarationBinder loop)
     {
@@ -25,7 +23,7 @@ internal abstract partial class BlockDeclarationBinder
         else
         {
             collection = BindExpression(source);
-            iteration = isAsync ? ClassifyAwaitForIteration(collection, source) : ClassifyForIteration(collection, source);
+            iteration = ClassifyIteration(collection, source, isAsync);
             if (statement.ByKeyword.Kind == SyntaxKind.ByKeyword)
                 _diagnostics.ReportRangeForLoopByClauseRequiresRange(statement.ByKeyword.GetLocation());
         }
@@ -103,7 +101,7 @@ internal abstract partial class BlockDeclarationBinder
             var conversion = BindingRuntime.ClassifyConversion(source, target, true);
             if (!conversion.Exists || !conversion.IsImplicit)
             {
-                ReportInvalidIterationTarget(source, target, location);
+                ReportCannotAssignFromTypeToType(source, target, location);
                 return ((TypeSyntaxLookupServices)BindingRuntime).ErrorTypeSymbol;
             }
         }

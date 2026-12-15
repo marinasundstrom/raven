@@ -4,18 +4,12 @@ namespace Raven.CodeAnalysis;
 
 internal abstract partial class BlockDeclarationBinder
 {
-    protected bool TryClassifyTargetIteration(TypeSymbol collection, RuntimeIterationContract contract,
-        out ForIterationInfo iteration, out string reason, bool async = false)
-    {
-        var result = FindTargetIteration(collection, contract, async);
-        reason = result.Reason;
-        iteration = result.Iteration ?? ForIterationInfo.ForNonGeneric(AsyncReturns.ErrorTypeSymbol);
-        return result.Iteration is not null;
-    }
-
-    private (ForIterationInfo? Iteration, string Reason) FindTargetIteration(TypeSymbol collection,
+    private (ForIterationInfo? Iteration, string Reason) FindTargetIteration(TypeSymbol? collection,
         RuntimeIterationContract contract, bool asynchronous)
     {
+        if (collection is null)
+            return (null, "missing collection type");
+
         const string invalid = "missing or incompatible iterable/iterator declarations";
         var selected = asynchronous ? contract.Async : null;
         var iterableName = selected?.IterableTypeName ?? contract.IterableTypeName;

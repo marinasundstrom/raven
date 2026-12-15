@@ -1,0 +1,58 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class BlockDeclarationBinder {
+    private static readonly field s_invalidRuntimeIterationContract: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        "RAVT001", "Invalid runtime iteration contract", "", "",
+        "Runtime iteration contract '{0}' cannot be used: {1}.", "compiler", DiagnosticSeverity.Error, true)
+
+    protected virtual func ClassifyIteration(collection: BoundExpression, syntax: ExpressionSyntax, asynchronous: bool) -> ForIterationInfo {
+        let source = collection.Type
+        if source?.ContainsErrorType() == true {
+            return ForIterationInfo.ForNonGeneric(AsyncReturns.ErrorTypeSymbol)
+        }
+
+        if !asynchronous {
+            if let range: BoundRangeExpression = collection {
+                return ClassifyRangeIteration(range, syntax)
+            }
+            if let array: ArrayTypeSymbol = source {
+                return ForIterationInfo.ForArray(array)
+            }
+        }
+
+        if AsyncReturns.RuntimeIterationContract is RuntimeIterationContract contract && (!asynchronous || contract.Async is not null) {
+            let result = FindTargetIteration(source, contract, asynchronous)
+            if let iteration: ForIterationInfo = result.Iteration {
+                return iteration
+            }
+            let name = if asynchronous then contract.Async?.IterableTypeName else contract.IterableTypeName
+            _diagnostics.Report(Diagnostic.Create(s_invalidRuntimeIterationContract, syntax.GetLocation(), name, result.Reason))
+        } else {
+            if source is TypeSymbol receiver && FindDotNetEnumerator(receiver, asynchronous) is ForIterationInfo iteration {
+                return iteration
+            }
+            ReportCannotConvertFromTypeToType(source ?? AsyncReturns.ErrorTypeSymbol,
+                ExpectedEnumerable(asynchronous), syntax.GetLocation())
+        }
+        return ForIterationInfo.ForNonGeneric(AsyncReturns.ErrorTypeSymbol)
+    }
+
+    // Async delegation can still consume a synchronous sequence. Probe without reporting.
+    protected virtual func FindAsyncIteration(source: TypeSymbol) -> ForIterationInfo? {
+        if AsyncReturns.RuntimeIterationContract is RuntimeIterationContract { Async: not null } contract {
+            return FindTargetIteration(source, contract, true).Iteration
+        }
+        return FindDotNetEnumerator(source, true)
+    }
+
+    private func ExpectedEnumerable(asynchronous: bool) -> TypeSymbol {
+        if !asynchronous {
+            return AsyncReturns.GetSpecialType(SpecialType.System_Collections_IEnumerable)
+        }
+        let definition = AsyncReturns.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerable`1")
+        return definition?.Construct(AsyncReturns.GetSpecialType(SpecialType.System_Object)) ?? AsyncReturns.ErrorTypeSymbol
+    }
+}

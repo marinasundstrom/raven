@@ -7,10 +7,6 @@ import Raven.CodeAnalysis.Syntax.*
 internal abstract partial class BlockDeclarationBinder {
     protected abstract func IsAwaitExpressionAllowed() -> bool
 
-    protected abstract func ClassifyAwaitForIteration(collection: BoundExpression, iterationSyntax: ExpressionSyntax) -> ForIterationInfo
-
-    protected abstract func ReportInvalidIterationTarget(source: TypeSymbol, target: TypeSymbol, location: Location)
-
     protected func BindForLoop(statement: ForStatementSyntax, loopBinder: BlockDeclarationBinder) -> BoundForStatement {
         let source = statement.Expression
         let isAsync = statement.AwaitKeyword.Kind == SyntaxKind.AwaitKeyword
@@ -22,11 +18,7 @@ internal abstract partial class BlockDeclarationBinder {
             loopBinder.BindForRangeIteration(statement, range)
         } else {
             let collection = BindExpression(source)
-            let iteration = if isAsync {
-                ClassifyAwaitForIteration(collection, source)
-            } else {
-                ClassifyForIteration(collection, source)
-            }
+            let iteration = ClassifyIteration(collection, source, isAsync)
             if statement.ByKeyword.Kind == SyntaxKind.ByKeyword {
                 DiagnosticBagExtensions.ReportRangeForLoopByClauseRequiresRange(_diagnostics, statement.ByKeyword.GetLocation())
             }
@@ -114,7 +106,7 @@ internal abstract partial class BlockDeclarationBinder {
         if !target.ContainsErrorType() && !source.ContainsErrorType() {
             let conversion = BindingRuntime.ClassifyConversion(source, target, true)
             if !conversion.Exists || !conversion.IsImplicit {
-                ReportInvalidIterationTarget(source, target, location)
+                ReportCannotAssignFromTypeToType(source, target, location)
                 return BindingRuntime.ErrorTypeSymbol
             }
         }

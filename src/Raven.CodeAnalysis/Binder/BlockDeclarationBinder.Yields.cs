@@ -6,8 +6,6 @@ namespace Raven.CodeAnalysis;
 internal abstract partial class BlockDeclarationBinder
 {
     protected abstract AttributeValidationServices AttributeServices { get; }
-    protected abstract ForIterationInfo ClassifyForIteration(BoundExpression collection, ExpressionSyntax iterationSyntax);
-    protected abstract bool TryClassifyAwaitForEnumerator(TypeSymbol collectionType, out ForIterationInfo iteration);
 
     protected BoundStatement BindYieldStatement(YieldStatementSyntax syntax)
     {
@@ -75,9 +73,9 @@ internal abstract partial class BlockDeclarationBinder
         IteratorMethodKind kind, TypeSymbol element)
     {
         var iteration = kind is IteratorMethodKind.AsyncEnumerable or IteratorMethodKind.AsyncEnumerator &&
-            collection.Type is { } collectionType && TryClassifyAwaitForEnumerator(collectionType, out var asyncIteration)
+            collection.Type is { } collectionType && FindAsyncIteration(collectionType) is { } asyncIteration
             ? asyncIteration
-            : ClassifyForIteration(collection, syntax);
+            : ClassifyIteration(collection, syntax, false);
 
         // Delegation converts each source element, never the collection or a constant value.
         var source = iteration.ElementType;

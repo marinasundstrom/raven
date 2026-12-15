@@ -4,16 +4,12 @@ import System.*
 import Raven.CodeAnalysis.Symbols.*
 
 internal abstract partial class BlockDeclarationBinder {
-    protected func TryClassifyTargetIteration(collection: TypeSymbol, contract: RuntimeIterationContract,
-        out iteration: ForIterationInfo, out reason: string, asynchronous: bool = false) -> bool {
-        let result = FindTargetIteration(collection, contract, asynchronous)
-        reason = result.Reason
-        iteration = result.Iteration ?? ForIterationInfo.ForNonGeneric(AsyncReturns.ErrorTypeSymbol)
-        return result.Iteration is not null
-    }
-
-    private func FindTargetIteration(collection: TypeSymbol, contract: RuntimeIterationContract, asynchronous: bool) ->
+    private func FindTargetIteration(collection: TypeSymbol?, contract: RuntimeIterationContract, asynchronous: bool) ->
         (Iteration: ForIterationInfo?, Reason: string) {
+        if collection is null {
+            return (null, "missing collection type")
+        }
+
         let invalid = "missing or incompatible iterable/iterator declarations"
         let selected: RuntimeAsyncIterationContract? = if asynchronous then contract.Async else null
         let iterableName = selected?.IterableTypeName ?? contract.IterableTypeName

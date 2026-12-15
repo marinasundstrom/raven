@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Iteration dispatch and diagnostics (2026-12-15)
+
+The paired declaration binders now select built-in, configured or default
+.NET iteration and report failures at the collection expression. A failed
+async delegation probe returns no match without allocating an error
+iteration or reporting before the synchronous path gets a chance.
+Loop targets use the ported assignment diagnostic helper directly.
+
+The configured protocol tests now enter through dispatch and check RAVT001
+arguments. Six additional cases cover arrays, ranges, suppression of
+cascading errors, default patterns, sync-only configuration, missing types
+and silent async probes. On .NET 11, 497 focused tests, 6,150 C# parity
+cases and 600 isolated Raven cases passed. The isolated assembly passed
+IL verification. The C# host still supplies syntax scopes and runtime
+services. These checks do not exercise a native neoCLR host.
+
 ## Binder conversion and assignment diagnostics (2026-12-15)
 
 Ported type and expression mismatch reporting for use by iteration binding.

@@ -579,6 +579,14 @@ The argument vector follows the selected factory signature. For a bound
 extension call the collection occupies the first parameter slot. This
 does not extend source-level lookup to new factory patterns.
 
+The declaration binder selects the protocol for loops and delegation.
+Synchronous arrays and ranges use built-in iteration before consulting a
+configured iterable. An async loop uses the configured async protocol
+when present. A synchronous contract alone leaves .NET async lookup
+available. An invalid selected protocol reports RAVT001 at the collection
+expression. Async `yield from` first probes without reporting, since it
+can also consume a synchronous sequence.
+
 For .NET async iteration, pattern and interface lookup each check valid
 parameterless factories before factories that require optional arguments.
 Only the selected factory binds omitted arguments, once, using
