@@ -1056,14 +1056,6 @@ internal partial class BlockBinder
         return BindPattern(syntax, expectedType);
     }
 
-    private BoundPattern BindDeconstructPattern(
-        ImmutableArray<PatternSyntax> arguments,
-        MethodSymbol deconstructMethod,
-        TypeSymbol inputType,
-        TypeSymbol? narrowedType,
-        VariableDesignationSyntax? designation = null)
-        => PositionalPatternBinding.BindArguments(this, arguments, deconstructMethod, inputType, narrowedType, designation);
-
     private void ReportTypedPatternBindingsMissingKeyword(VariableDesignationSyntax designation, bool hasAmbientBindingKeyword)
     {
         // Report on each single variable under a typed designation when the single variable
@@ -1343,32 +1335,9 @@ internal partial class BlockBinder
             return pattern;
         }
 
-        if (qualifierType is null && inputType?.GetNonNullableType().TryGetUnion() is { } memberUnion &&
-            memberUnion.DeclaredCaseTypes.IsDefaultOrEmpty)
-        {
-            var members = memberUnion.MemberTypes.OfType<NamedTypeSymbol>()
-                .Where(member => member.Name == syntax.Path.Identifier.ValueText).ToArray();
-            if (members is [var member] && UnionPatternAccessors.ForBinding(inputType, memberUnion, member) is { } tryGet)
-            {
-                BoundPattern inner;
-                if (syntax.ArgumentList is null)
-                {
-                    inner = new BoundDeclarationPattern(member, BindWholePatternDesignation(syntax.Designation, member) ?? new BoundDiscardDesignator(member));
-                }
-                else
-                {
-                    var deconstruct = FindDeconstructMethod(member, arguments.Length);
-                    if (deconstruct is null)
-                    {
-                        _diagnostics.ReportNominalDeconstructionPatternRequiresDeconstructableType(
-                            member.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation());
-                        return new BoundDiscardPattern(Compilation.ErrorTypeSymbol, BoundExpressionReason.NotFound);
-                    }
-                    inner = BindDeconstructPattern(arguments, deconstruct, member, narrowedType: null, syntax.Designation);
-                }
-                return new BoundUnionMemberPattern(inputType, member, tryGet, inner);
-            }
-        }
+        if (qualifierType is null && inputType is not null &&
+            UnionMemberPatternBinding.TryBindMember(this, _diagnostics, syntax, inputType, arguments) is { } memberPattern)
+            return memberPattern;
 
         return SealedCasePatternBinding.TryBind(this, _diagnostics, syntax.Path.Identifier.ValueText,
             qualifierType, inputType, syntax.Path.Identifier.GetLocation(),
@@ -1445,10 +1414,10 @@ internal partial class BlockBinder
             }
         }
 
-        if (!TryResolveUnionMemberPatternTarget(syntax.Type, inputType, out var memberType, out var tryGetMethod))
+        if (inputType is null || UnionMemberPatternBinding.Resolve(this, syntax.Type, inputType) is not { } target)
             return false;
 
-        inputType ??= Compilation.GetSpecialType(SpecialType.System_Object);
+        var memberType = target.Member;
 
         if (memberType.TryGetUnionCase() is { ConstructorParameters.Length: 0 } &&
             UnionPatternTargets.SameMember(inputType, memberType))
@@ -1460,7 +1429,7 @@ internal partial class BlockBinder
         }
 
         var innerPattern = NominalPatternBinding.Bind(this, _diagnostics, syntax, inputType, memberType);
-        pattern = new BoundUnionMemberPattern(inputType, memberType, tryGetMethod, innerPattern);
+        pattern = new BoundUnionMemberPattern(inputType, memberType, target.Accessor, innerPattern);
         return true;
     }
 
@@ -1571,66 +1540,13 @@ internal partial class BlockBinder
         return deconstructMethod.IsExtensionMethod ? 1 : 0;
     }
 
-    private bool TryResolveUnionMemberPatternTarget(
-        TypeSyntax memberTypeSyntax,
-        TypeSymbol? inputType,
-        out TypeSymbol memberType,
-        out MethodSymbol tryGetMethod)
-    {
-        memberType = Compilation.ErrorTypeSymbol;
-        tryGetMethod = null!;
-
-        if (inputType is null)
-            return false;
-
-        var lookupInputType = inputType.GetNonNullableType();
-        var unionType = lookupInputType.TryGetUnion()
-            ?? lookupInputType.TryGetUnionCase()?.Union;
-
-        if (unionType is null || unionType.MemberTypes.IsDefaultOrEmpty)
-            return false;
-
-        if (memberTypeSyntax is IdentifierNameSyntax identifier)
-        {
-            var candidates = LookupNamedTypeCandidates(identifier.Identifier.ValueText).ToArray();
-            var matches = unionType.MemberTypes.Where(member => candidates.Any(candidate =>
-                SymbolEqualityComparer.Default.Equals(member.OriginalDefinition ?? member, candidate.OriginalDefinition ?? candidate))).ToArray();
-            if (matches is [var inferredMember] && UnionPatternAccessors.ForBinding(lookupInputType, unionType, inferredMember) is { } inferredTryGet)
-            {
-                memberType = inferredMember;
-                tryGetMethod = inferredTryGet;
-                return true;
-            }
-        }
-
-        var boundType = BindTypeSyntaxAsExpression(memberTypeSyntax);
-        var resolvedType = EnsureTypeAccessible(boundType.Type, memberTypeSyntax.GetLocation());
-        if (resolvedType.TypeKind == TypeKind.Error)
-            return false;
-
-        var projectedMemberType = unionType.MemberTypes.FirstOrDefault(member =>
-            UnionPatternTargets.SameMember(member, resolvedType));
-
-        if (projectedMemberType is null)
-            return false;
-
-        var resolvedTryGetMethod = UnionPatternAccessors.ForBinding(lookupInputType, unionType, projectedMemberType);
-        if (resolvedTryGetMethod is null)
-            return false;
-
-        memberType = projectedMemberType;
-        tryGetMethod = resolvedTryGetMethod;
-        return true;
-    }
-
     private BoundPattern BindPropertyPattern(PropertyPatternSyntax syntax, TypeSymbol? inputType)
     {
-        if (syntax.Type is not null &&
-            TryResolveUnionMemberPatternTarget(syntax.Type, inputType, out var memberType, out var tryGetMethod))
+        if (syntax.Type is not null && inputType is not null &&
+            UnionMemberPatternBinding.Resolve(this, syntax.Type, inputType) is { } target)
         {
-            var unionInputType = inputType!;
-            var innerPattern = BindPropertyPattern(syntax, memberType);
-            return new BoundUnionMemberPattern(unionInputType, memberType, tryGetMethod, innerPattern);
+            var innerPattern = BindPropertyPattern(syntax, target.Member);
+            return new BoundUnionMemberPattern(inputType, target.Member, target.Accessor, innerPattern);
         }
 
         inputType ??= Compilation.GetSpecialType(SpecialType.System_Object);

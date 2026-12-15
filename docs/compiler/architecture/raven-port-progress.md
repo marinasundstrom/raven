@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Structural union member patterns (2026-12-15)
+
+C# and Raven share the lookup rules for nominal and property patterns
+over structural unions. Inference scans the in-scope candidates once,
+tracks a unique member position and falls back to type resolution for
+ambiguous alternatives. Duplicate imports of a definition do not make
+a single member ambiguous. Leading-dot patterns look up a unique member
+name directly. Neither path materializes candidate or match arrays.
+
+On .NET 11, 521 focused tests and all 6,295 C# parity cases passed.
+All 76 shared accessor and deconstruction cases passed on the isolated
+Raven components with IL verification. The wider suite covered imported
+CLI member unions and neoCLR-targeted semantic checks on the .NET host.
+Full bootstrap and native neoCLR execution remain unverified.
+
 ## Union case pattern binding (2026-12-15)
 
 Bare identifiers and explicit case patterns now use UnionCasePatternBinding

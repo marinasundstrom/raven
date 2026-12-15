@@ -10,6 +10,51 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 public sealed class DeconstructPatternBindingTests
 {
     [Theory]
+    [InlineData(".Narrowed", false)]
+    [InlineData(".Narrowed(_, _)", true)]
+    public void LeadingDotUsesUniqueMemberWithoutTypeImport(string source, bool deconstruct)
+    {
+        var services = new Services();
+        services.Selected = services.Method(false, 2);
+        var member = services.Narrowed;
+        Set(member, "get_IsNullable", false);
+        var union = Make<UnionSymbol>(SymbolKind.Type, "Choice", TypeKind.Struct);
+        Set(union, "get_IsNullable", false);
+        Set(union, "get_IsUnion", true);
+        Set(union, "get_DeclaredCaseTypes", ImmutableArray<UnionCaseTypeSymbol>.Empty);
+        Set(union, "get_MemberTypes", ImmutableArray.Create<TypeSymbol>(member));
+        var accessor = Make<MethodSymbol>(SymbolKind.Method, "TryGetValue");
+        var output = Make<ParameterSymbol>(SymbolKind.Parameter, "value");
+        Set(output, "get_Type", member);
+        Set(output, "get_RefKind", RefKind.Out);
+        var boolean = Named("A", "System.Boolean");
+        Set(boolean, "get_SpecialType", SpecialType.System_Boolean);
+        Set(accessor, "get_IsStatic", false);
+        Set(accessor, "get_ReturnType", boolean);
+        Set(accessor, "get_Parameters", ImmutableArray.Create(output));
+        Set(union, "GetMembers", ImmutableArray.Create<Symbol>(accessor));
+
+        var syntax = SyntaxTree.ParseText($"let result = value is {source}").GetRoot().DescendantNodes()
+            .OfType<MemberPatternSyntax>().Single();
+        var diagnostics = new DiagnosticBag();
+        var arguments = syntax.ArgumentList?.Arguments.ToImmutableArray() ?? [];
+        var result = Assert.IsType<BoundUnionMemberPattern>(
+            UnionMemberPatternBinding.TryBindMember(services, diagnostics, syntax, union, arguments));
+        Assert.True(diagnostics.IsEmpty);
+        Assert.Same(member, result.MemberType);
+        Assert.Same(accessor, result.TryGetMethod);
+        Assert.Same(member, services.Whole);
+        if (deconstruct)
+            Assert.Equal(2, Assert.IsType<BoundDeconstructPattern>(result.Pattern).Arguments.Length);
+        else
+            Assert.IsType<BoundDeclarationPattern>(result.Pattern);
+
+        Set(union, "get_MemberTypes", ImmutableArray.Create<TypeSymbol>(member, Named("B", "Other.Narrowed")));
+        Assert.Null(UnionMemberPatternBinding.TryBindMember(services, diagnostics, syntax, union, arguments));
+        Assert.Equal(1, services.Designations);
+    }
+
+    [Theory]
     [InlineData("_, _, _", false, null, "ABC")]
     [InlineData("C: _, A: _, _", true, null, "CAB")]
     [InlineData("_, C: _, _", false, SyntaxKind.LetKeyword, "ACB")]

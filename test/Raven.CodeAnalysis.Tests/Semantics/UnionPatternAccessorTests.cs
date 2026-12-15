@@ -10,6 +10,86 @@ namespace Raven.CodeAnalysis.Tests.Semantics;
 [Trait("Target", "Shared")]
 public sealed class UnionPatternAccessorTests
 {
+    [Fact]
+    public void InferenceUsesUniqueClosedMemberEvenWhenDefinitionIsVisibleTwice()
+    {
+        var definition = Type("Box");
+        var number = Construct(definition, Type("Number"));
+        var accessor = Accessor(number);
+        var union = Members(accessor, Type("Other"), number);
+        var services = new Lookup(null, definition, definition);
+        var result = UnionMemberPatternBinding.Resolve(services, MemberSyntax("Box"), union);
+        Assert.Same(number, result?.Member);
+        Assert.Same(accessor, result?.Accessor);
+        Assert.Equal(1, services.Searches);
+        Assert.Equal(0, services.Resolutions);
+    }
+
+    [Theory]
+    [InlineData("Box", 1)]
+    [InlineData("Box<string>", 0)]
+    [InlineData("Library.Box<string>", 0)]
+    public void MultipleClosedMembersRequireResolution(string syntax, int searches)
+    {
+        var definition = Type("Box");
+        var number = Construct(definition, Type("Number"));
+        var text = Construct(definition, Type("Text"));
+        var accessor = Accessor(text);
+        var union = Members(accessor, number, text);
+        var services = new Lookup(text, definition);
+        var result = UnionMemberPatternBinding.Resolve(services, MemberSyntax(syntax), union);
+        Assert.Same(text, result?.Member);
+        Assert.Same(accessor, result?.Accessor);
+        Assert.Equal(searches, services.Searches);
+        Assert.Equal(1, services.Resolutions);
+    }
+
+    [Fact]
+    public void UnresolvedAmbiguousMemberDoesNotUseFirstAccessor()
+    {
+        var definition = Type("Box");
+        var first = Construct(definition, Type("Number"));
+        var second = Construct(definition, Type("Text"));
+        var union = Members(Accessor(first), first, second);
+        var services = new Lookup(Make<TypeSymbol>(SymbolKind.Type, "Error", TypeKind.Error), definition);
+        Assert.Null(UnionMemberPatternBinding.Resolve(services, MemberSyntax("Box"), union));
+        Assert.Equal(1, services.Resolutions);
+    }
+
+    private static TypeSyntax MemberSyntax(string type)
+        => SyntaxTree.ParseText($"let result = value is {type}(_)").GetRoot().DescendantNodes()
+            .OfType<NominalDeconstructionPatternSyntax>().Single().Type;
+
+    private static UnionSymbol Members(MethodSymbol accessor, params TypeSymbol[] members)
+    {
+        var union = Carrier(accessor);
+        Set(union, "get_IsNullable", false);
+        Set(union, "get_IsUnion", true);
+        Set(union, "get_DeclaredCaseTypes", ImmutableArray<UnionCaseTypeSymbol>.Empty);
+        Set(union, "get_MemberTypes", members.ToImmutableArray());
+        ((IdentityProxy)union).ReadOnce.Add("get_MemberTypes");
+        return union;
+    }
+
+    private sealed class Lookup(TypeSymbol? resolved, params NamedTypeSymbol[] candidates) : UnionMemberLookupServices
+    {
+        public int Searches { get; private set; }
+        public int Resolutions { get; private set; }
+
+        public IEnumerable<NamedTypeSymbol> Candidates(string name)
+        {
+            Assert.Equal("Box", name);
+            Searches++;
+            return candidates;
+        }
+
+        public TypeSymbol ResolveMemberType(TypeSyntax syntax)
+        {
+            Resolutions++;
+            return resolved ?? throw new InvalidOperationException();
+        }
+    }
+
     [Theory]
     [InlineData(true, true)]
     [InlineData(false, true)]
