@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Kept diagnostic visibility with each selected binding and made invalidation local to the syntax node in the C# and Raven caches.
+
 - 2026-12-15: Fixed cross-document bound node matches and crashes while mapping deeply nested trees or union cases with absent arguments.
 
 - 2026-12-15: Fixed false ambiguity between array values and method group factories in calls such as `ConcurrentDictionary.GetOrAdd`.

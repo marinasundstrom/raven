@@ -195,13 +195,11 @@ internal class BoundSyntaxMap {
 }
 
 public open partial class SemanticModel {
-    private readonly field _boundSyntax: BoundSyntaxMap = BoundSyntaxMap()
+    internal func GetSyntax(node: BoundNode?) -> SyntaxNode? => _boundNodes.Syntax.GetSyntax(node)
 
-    internal func GetSyntax(node: BoundNode?) -> SyntaxNode? => _boundSyntax.GetSyntax(node)
-
-    internal func GetOriginalSyntax(node: BoundNode?) -> SyntaxNode? => _boundSyntax.GetOriginalSyntax(node)
+    internal func GetOriginalSyntax(node: BoundNode?) -> SyntaxNode? => _boundNodes.Syntax.GetOriginalSyntax(node)
 
     internal func RegisterLoweredSyntaxMappings(loweredRoot: BoundNode, fallbackSyntax: SyntaxNode) {
-        _boundSyntax.RegisterLowered(loweredRoot, fallbackSyntax)
+        _boundNodes.Syntax.RegisterLowered(loweredRoot, fallbackSyntax)
     }
 }

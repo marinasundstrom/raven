@@ -8054,101 +8054,29 @@ public partial class SemanticModel
     }
 
     internal BoundNode? TryGetCachedBoundNode(SyntaxNode node)
-    {
-        if (_isCollectingDiagnostics && _nonReportingBoundNodeCache.ContainsKey(node))
-            return null;
-
-        return _boundNodeCache.TryGetValue(node, out var bound) ? bound : null;
-    }
+        => _boundNodes.Get(node, null, _isCollectingDiagnostics);
 
     internal BoundNode? TryGetCachedBoundNode(SyntaxNode node, TypeSymbol? targetType)
-    {
-        if (targetType is null)
-            return TryGetCachedBoundNode(node);
-
-        var key = new ContextualBoundNodeCacheKey(node, targetType);
-        if (_isCollectingDiagnostics && _nonReportingContextualBoundNodeCache.ContainsKey(key))
-            return null;
-
-        return _contextualBoundNodeCache.TryGetValue(key, out var bound)
-            ? bound
-            : null;
-    }
+        => _boundNodes.Get(node, targetType, _isCollectingDiagnostics);
 
     internal BoundNode? TryGetCachedLoweredBoundNode(SyntaxNode node)
-        => _loweredBoundNodeCache.TryGetValue(node, out var bound) ? bound : null;
+        => _boundNodes.GetLowered(node);
 
     internal void CacheBoundNode(SyntaxNode node, BoundNode bound, Binder? binder = null)
-    {
-        var selectedBound = _boundNodeCache.AddOrUpdate(
-            node,
-            _ => bound,
-            (_, existing) => ShouldReplaceCachedBoundNode(existing, bound)
-                ? bound
-                : existing);
-        var selectedBoundIsNonReporting = ReferenceEquals(selectedBound, bound)
-            ? IsNonReportingBinder(binder)
-            : _nonReportingBoundNodeCache.ContainsKey(node);
-
-        _boundSyntax.RegisterOriginal(selectedBound, node);
-        UpdateNonReportingBoundNodeCache(node, selectedBound, bound, binder);
-        CacheSymbolInfo(node, selectedBound, selectedBoundIsNonReporting);
-        if (IsDebuggingEnabled && binder is not null)
-        {
-            _boundNodeCache2.AddOrUpdate(
-                node,
-                _ => (binder, selectedBound),
-                (_, existing) =>
-                {
-                    if (ShouldReplaceCachedBoundNode(existing.Item2, bound))
-                        return (binder, bound);
-
-                    return existing;
-                });
-        }
-
-        if (node is FunctionExpressionSyntax functionExpression &&
-            selectedBound is BoundFunctionExpression boundFunction)
-        {
-            RemoveCachedSymbolMapping(functionExpression);
-            _ = TryUpgradeFunctionExpressionSymbolFromBoundFunction(functionExpression, boundFunction, out _);
-        }
-    }
+        => CacheBoundNode(node, bound, binder, null);
 
     internal void CacheBoundNode(SyntaxNode node, BoundNode bound, Binder? binder, TypeSymbol? targetType)
     {
-        if (targetType is null)
+        var selected = _boundNodes.Store(node, bound, targetType, binder?.Diagnostics.IsReportingDisabled == true);
+        var selectedBound = selected.Bound;
+        CacheSymbolInfo(node, selectedBound, selected.NonReporting);
+        if (IsDebuggingEnabled && binder is not null && ReferenceEquals(selectedBound, bound))
         {
-            CacheBoundNode(node, bound, binder);
-            return;
-        }
-
-        var key = new ContextualBoundNodeCacheKey(node, targetType);
-        var selectedBound = _contextualBoundNodeCache.AddOrUpdate(
-            key,
-            _ => bound,
-            (_, existing) => ShouldReplaceCachedBoundNode(existing, bound)
-                ? bound
-                : existing);
-        var selectedBoundIsNonReporting = ReferenceEquals(selectedBound, bound)
-            ? IsNonReportingBinder(binder)
-            : _nonReportingContextualBoundNodeCache.ContainsKey(key);
-
-        _boundSyntax.RegisterOriginal(selectedBound, node);
-        UpdateNonReportingBoundNodeCache(key, selectedBound, bound, binder);
-        CacheSymbolInfo(node, selectedBound, selectedBoundIsNonReporting);
-        if (IsDebuggingEnabled && binder is not null)
-        {
-            _contextualBoundNodeCache2.AddOrUpdate(
-                key,
-                _ => (binder, selectedBound),
-                (_, existing) =>
-                {
-                    if (ShouldReplaceCachedBoundNode(existing.Item2, bound))
-                        return (binder, bound);
-
-                    return existing;
-                });
+            if (targetType is null)
+                _boundNodeCache2[node] = (binder, bound);
+            else
+                _contextualBoundNodeCache2.GetOrAdd(node, static _ =>
+                    new ConcurrentDictionary<TypeSymbol, (Binder, BoundNode)>(1, 1, SymbolEqualityComparer.Default))[targetType] = (binder, bound);
         }
 
         if (node is FunctionExpressionSyntax functionExpression &&
@@ -8158,31 +8086,6 @@ public partial class SemanticModel
             _ = TryUpgradeFunctionExpressionSymbolFromBoundFunction(functionExpression, boundFunction, out _);
         }
     }
-
-    private void UpdateNonReportingBoundNodeCache(SyntaxNode node, BoundNode selectedBound, BoundNode incomingBound, Binder? binder)
-    {
-        if (!ReferenceEquals(selectedBound, incomingBound))
-            return;
-
-        if (binder?.Diagnostics.IsReportingDisabled == true)
-            _nonReportingBoundNodeCache[node] = 0;
-        else
-            _nonReportingBoundNodeCache.TryRemove(node, out _);
-    }
-
-    private void UpdateNonReportingBoundNodeCache(ContextualBoundNodeCacheKey key, BoundNode selectedBound, BoundNode incomingBound, Binder? binder)
-    {
-        if (!ReferenceEquals(selectedBound, incomingBound))
-            return;
-
-        if (binder?.Diagnostics.IsReportingDisabled == true)
-            _nonReportingContextualBoundNodeCache[key] = 0;
-        else
-            _nonReportingContextualBoundNodeCache.TryRemove(key, out _);
-    }
-
-    private static bool IsNonReportingBinder(Binder? binder)
-        => binder?.Diagnostics.IsReportingDisabled == true;
 
     private void CacheSymbolInfo(SyntaxNode node, BoundNode bound, bool nonReporting)
     {
@@ -8197,32 +8100,9 @@ public partial class SemanticModel
             StoreSymbolMappingExact(node, info, nonReporting);
     }
 
-    private static bool ShouldReplaceCachedBoundNode(BoundNode existing, BoundNode incoming)
-    {
-        var existingIsError = IsErrorBoundNode(existing);
-        var incomingIsError = IsErrorBoundNode(incoming);
-
-        if (existingIsError != incomingIsError)
-            return existingIsError;
-
-        return true;
-    }
-
-    private static bool IsErrorBoundNode(BoundNode node)
-    {
-        if (node is BoundErrorExpression)
-            return true;
-
-        if (node is BoundExpression expression)
-            return expression.Type?.TypeKind == TypeKind.Error;
-
-        return false;
-    }
-
     internal void CacheLoweredBoundNode(SyntaxNode node, BoundNode bound, Binder? binder = null)
     {
-        _loweredBoundNodeCache[node] = bound;
-        _boundSyntax.RegisterLowered(bound, node, replaceRoot: true);
+        _boundNodes.StoreLowered(node, bound);
         if (IsDebuggingEnabled && binder is not null)
         {
             _loweredBoundNodeCache2[node] = (binder, bound);
@@ -8230,27 +8110,13 @@ public partial class SemanticModel
     }
 
     internal void RegisterLoweredSyntaxMappings(BoundNode loweredRoot, SyntaxNode fallbackSyntax)
-        => _boundSyntax.RegisterLowered(loweredRoot, fallbackSyntax);
+        => _boundNodes.Syntax.RegisterLowered(loweredRoot, fallbackSyntax);
 
     internal void RemoveCachedBoundNode(SyntaxNode node)
     {
         RemoveBoundDiagnostics(node);
 
-        if (_boundNodeCache.TryRemove(node, out var bound))
-            _boundSyntax.RemoveOriginal(bound);
-
-        _nonReportingBoundNodeCache.TryRemove(node, out _);
-        foreach (var key in _contextualBoundNodeCache.Keys.Where(key => ReferenceEquals(key.Node, node)))
-        {
-            if (_contextualBoundNodeCache.TryRemove(key, out var contextualBound))
-                _boundSyntax.RemoveOriginal(contextualBound);
-
-            _nonReportingContextualBoundNodeCache.TryRemove(key, out _);
-
-            if (IsDebuggingEnabled)
-                _contextualBoundNodeCache2.TryRemove(key, out _);
-        }
-
+        _boundNodes.Remove(node);
         _symbolMappings.TryRemove(node, out _);
         _nonReportingSymbolMappings.TryRemove(node, out _);
         _typeMappings.TryRemove(node, out _);
@@ -8262,12 +8128,10 @@ public partial class SemanticModel
             _functionExpressionSymbolCreationInProgress.TryRemove(functionExpression, out _);
         }
 
-        if (_loweredBoundNodeCache.TryRemove(node, out var loweredBound))
-            _boundSyntax.RemoveLowered(loweredBound);
-
         if (IsDebuggingEnabled)
         {
             _boundNodeCache2.TryRemove(node, out _);
+            _contextualBoundNodeCache2.TryRemove(node, out _);
             _loweredBoundNodeCache2.TryRemove(node, out _);
         }
     }
@@ -8284,9 +8148,9 @@ public partial class SemanticModel
         }
     }
 
-    internal SyntaxNode? GetSyntax(BoundNode? node) => _boundSyntax.GetSyntax(node);
+    internal SyntaxNode? GetSyntax(BoundNode? node) => _boundNodes.Syntax.GetSyntax(node);
 
-    internal SyntaxNode? GetOriginalSyntax(BoundNode? node) => _boundSyntax.GetOriginalSyntax(node);
+    internal SyntaxNode? GetOriginalSyntax(BoundNode? node) => _boundNodes.Syntax.GetOriginalSyntax(node);
 
     private void RegisterDeclaredTypeSymbol(SyntaxNode node, SourceNamedTypeSymbol symbol)
     {

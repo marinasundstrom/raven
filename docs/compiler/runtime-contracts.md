@@ -1,5 +1,15 @@
 # Runtime Contracts
 
+## Bound node caching (2026-12-15)
+
+The semantic model stores each selected bound node and its non-reporting
+flag in one entry. A failed speculative bind cannot replace an existing
+successful result or change its visibility to diagnostic collection.
+Ordinary, target-typed and lowered entries are separate. Target-typed
+lookups compare syntax by reference and target types by symbol equality.
+Removing a node no longer copies and scans the complete set of target
+keys. These are compiler-host changes with no target metadata changes.
+
 ## Source mapping across lowering (2026-12-15)
 
 The semantic model keeps source associations by bound node identity. Lowering

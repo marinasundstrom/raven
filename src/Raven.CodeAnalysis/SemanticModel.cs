@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -54,14 +53,8 @@ public partial class SemanticModel
     private ConcurrentDictionary<SyntaxNode, byte> _nonReportingSymbolMappings => _bindingState.NonReportingSymbolMappings;
     private ConcurrentDictionary<SyntaxNode, byte> _nonReportingTypeMappings => _bindingState.NonReportingTypeMappings;
     private ConcurrentDictionary<SyntaxNodeMapKey, byte> _nonReportingTypeMappingsByKey => _bindingState.NonReportingTypeMappingsByKey;
-    private ConcurrentDictionary<SyntaxNode, BoundNode> _boundNodeCache => _bindingState.BoundNodeCache;
     private ConcurrentDictionary<SyntaxNode, (Binder, BoundNode)> _boundNodeCache2 => _bindingState.BoundNodeCacheWithBinder;
     private ConcurrentDictionary<SyntaxNode, ImmutableArray<Diagnostic>> _boundNodeDiagnostics => _bindingState.BoundNodeDiagnostics;
-    private ConcurrentDictionary<ContextualBoundNodeCacheKey, BoundNode> _contextualBoundNodeCache => _bindingState.ContextualBoundNodeCache;
-    private ConcurrentDictionary<ContextualBoundNodeCacheKey, (Binder, BoundNode)> _contextualBoundNodeCache2 => _bindingState.ContextualBoundNodeCacheWithBinder;
-    private ConcurrentDictionary<SyntaxNode, byte> _nonReportingBoundNodeCache => _bindingState.NonReportingBoundNodeCache;
-    private ConcurrentDictionary<ContextualBoundNodeCacheKey, byte> _nonReportingContextualBoundNodeCache => _bindingState.NonReportingContextualBoundNodeCache;
-    private ConcurrentDictionary<SyntaxNode, BoundNode> _loweredBoundNodeCache => _bindingState.LoweredBoundNodeCache;
     private ConcurrentDictionary<SyntaxNode, (Binder, BoundNode)> _loweredBoundNodeCache2 => _bindingState.LoweredBoundNodeCacheWithBinder;
     private ConcurrentDictionary<FunctionExpressionSyntax, MethodSymbol> _functionExpressionSymbolCache => _bindingState.FunctionExpressionSymbolCache;
     private ConcurrentDictionary<FunctionExpressionSyntax, TypeSymbol> _functionExpressionDelegateTypeCache => _bindingState.FunctionExpressionDelegateTypeCache;
@@ -70,7 +63,8 @@ public partial class SemanticModel
     private ConcurrentDictionary<SyntaxNode, byte> _functionExpressionParameterLookupInProgress => _bindingState.FunctionExpressionParameterLookupInProgress;
     private ConcurrentDictionary<SyntaxNode, byte> _functionExpressionRebindInProgress => _bindingState.FunctionExpressionRebindInProgress;
     private ConcurrentDictionary<SyntaxNode, byte> _typeMemberSignaturesDeclared => _bindingState.TypeMemberSignaturesDeclared;
-    private readonly BoundSyntaxMap _boundSyntax = new();
+    private readonly BoundNodeCache _boundNodes = new();
+    private readonly ConcurrentDictionary<SyntaxNode, ConcurrentDictionary<TypeSymbol, (Binder, BoundNode)>> _contextualBoundNodeCache2 = new(ReferenceEqualityComparer.Instance);
     private ConcurrentDictionary<SyntaxNode, ImmutableArray<Compilation.VisibleValueDeclaration>> _visibleValueScopeCache => _bindingState.VisibleValueScopeCache;
     private IImmutableList<Diagnostic>? _diagnostics
     {
@@ -137,14 +131,8 @@ public partial class SemanticModel
         public ConcurrentDictionary<SyntaxNode, byte> NonReportingSymbolMappings { get; } = new();
         public ConcurrentDictionary<SyntaxNode, byte> NonReportingTypeMappings { get; } = new();
         public ConcurrentDictionary<SyntaxNodeMapKey, byte> NonReportingTypeMappingsByKey { get; } = new();
-        public ConcurrentDictionary<SyntaxNode, BoundNode> BoundNodeCache { get; } = new();
         public ConcurrentDictionary<SyntaxNode, (Binder, BoundNode)> BoundNodeCacheWithBinder { get; } = new();
         public ConcurrentDictionary<SyntaxNode, ImmutableArray<Diagnostic>> BoundNodeDiagnostics { get; } = new();
-        public ConcurrentDictionary<ContextualBoundNodeCacheKey, BoundNode> ContextualBoundNodeCache { get; } = new(ContextualBoundNodeCacheKeyComparer.Instance);
-        public ConcurrentDictionary<ContextualBoundNodeCacheKey, (Binder, BoundNode)> ContextualBoundNodeCacheWithBinder { get; } = new(ContextualBoundNodeCacheKeyComparer.Instance);
-        public ConcurrentDictionary<SyntaxNode, byte> NonReportingBoundNodeCache { get; } = new();
-        public ConcurrentDictionary<ContextualBoundNodeCacheKey, byte> NonReportingContextualBoundNodeCache { get; } = new(ContextualBoundNodeCacheKeyComparer.Instance);
-        public ConcurrentDictionary<SyntaxNode, BoundNode> LoweredBoundNodeCache { get; } = new();
         public ConcurrentDictionary<SyntaxNode, (Binder, BoundNode)> LoweredBoundNodeCacheWithBinder { get; } = new();
         public ConcurrentDictionary<FunctionExpressionSyntax, MethodSymbol> FunctionExpressionSymbolCache { get; } = new();
         public ConcurrentDictionary<FunctionExpressionSyntax, TypeSymbol> FunctionExpressionDelegateTypeCache { get; } = new();
@@ -173,8 +161,6 @@ public partial class SemanticModel
         bool AllowBindingFallback,
         bool AllowBoundInitializerBindingWithoutFallback);
 
-    private readonly record struct ContextualBoundNodeCacheKey(SyntaxNode Node, TypeSymbol TargetType);
-
     internal readonly record struct BinderLifecycleSnapshot(
         string BinderType,
         SyntaxKind NodeKind,
@@ -186,20 +172,6 @@ public partial class SemanticModel
         string ContainingSymbolKey,
         string? ParentBinderType,
         string? ParentContainingSymbolKey);
-
-    private sealed class ContextualBoundNodeCacheKeyComparer : IEqualityComparer<ContextualBoundNodeCacheKey>
-    {
-        public static readonly ContextualBoundNodeCacheKeyComparer Instance = new();
-
-        public bool Equals(ContextualBoundNodeCacheKey x, ContextualBoundNodeCacheKey y)
-            => ReferenceEquals(x.Node, y.Node) &&
-               SymbolEqualityComparer.Default.Equals(x.TargetType, y.TargetType);
-
-        public int GetHashCode(ContextualBoundNodeCacheKey obj)
-            => HashCode.Combine(
-                RuntimeHelpers.GetHashCode(obj.Node),
-                SymbolEqualityComparer.Default.GetHashCode(obj.TargetType));
-    }
 
     /// <summary>
     /// Gets completion items available at a position in this semantic model's syntax tree.
@@ -1842,8 +1814,7 @@ public partial class SemanticModel
         void ClearCachedBoundNodes(Text.TextSpan span)
         {
             var seen = new HashSet<SyntaxNode>(ReferenceEqualityComparer.Instance);
-            var nodes = _boundNodeCache.Keys
-                .Concat(_contextualBoundNodeCache.Keys.Select(static key => key.Node))
+            var nodes = _boundNodes.SourceNodes
                 .Where(node =>
                     seen.Add(node) &&
                     ReferenceEquals(node.SyntaxTree, SyntaxTree) &&
@@ -14626,7 +14597,7 @@ public partial class SemanticModel
         => TryGetCachedBoundNode(node) is not null;
 
     internal bool IsCachedBoundNodeNonReportingForTesting(SyntaxNode node)
-        => _nonReportingBoundNodeCache.ContainsKey(node);
+        => _boundNodes.IsNonReporting(node);
 
     internal bool IsCachedSymbolMappingNonReportingForTesting(SyntaxNode node)
         => _nonReportingSymbolMappings.ContainsKey(node);
@@ -14947,7 +14918,7 @@ public partial class SemanticModel
 
     private bool TryFindBoundNodeBySyntax(BoundNode root, SyntaxNode targetSyntax, out BoundNode boundNode)
     {
-        boundNode = _boundSyntax.Find(root, targetSyntax)!;
+        boundNode = _boundNodes.Syntax.Find(root, targetSyntax)!;
         return boundNode is not null;
     }
 

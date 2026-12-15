@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bound node cache (2026-12-15)
+
+Ported ordinary, target-typed and lowered binding storage, source mapping,
+diagnostic visibility and node removal. The C# binder uses this cache.
+The Raven semantic model owns the cache and implements lookup. Binder
+callbacks, debug binder association and function symbol upgrades still
+depend on porting the binder. Target buckets start with capacity one.
+Measure their retained size on large target-typed workloads before
+considering a specialized single-entry representation.
+
+The .NET 11 bootstrap passed 5,529 parity cases and 191 focused tests.
+An isolated Raven build including semantic access and syntax mappings
+passed IL verification and 17 shared tests. The ten new cases cover
+replacement, diagnostic status, target equality and invalidation.
+
 ## Bound syntax mappings (2026-12-15)
 
 Ported original and lowered source lookup, removal, propagation and reverse
