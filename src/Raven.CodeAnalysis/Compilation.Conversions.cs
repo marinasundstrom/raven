@@ -1,36 +1,29 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 
 using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : UserDefinedConversionServices, NullableConversionServices, ExtensionConversionServices
+public partial class Compilation : UserDefinedConversionServices, NullableConversionServices, ExtensionConversionServices, UncachedConversionServices
 {
     Conversion StandardConversionServices.ClassifyStandard(TypeSymbol source, TypeSymbol destination) =>
         ClassifyConversion(source, destination, includeUserDefined: false);
 
     private readonly ExtensionConversionLookup _extensionConversions = new();
-    private readonly ConcurrentDictionary<ConversionCacheKey, Conversion> _conversionCache = new(new ConversionCacheKeyComparer());
+    private readonly ConversionCache _conversionCache = new();
 
     public Conversion ClassifyConversion(TypeSymbol source, TypeSymbol destination, bool includeUserDefined = true)
     {
         if (source is null || destination is null)
             return Conversion.None;
 
-        // Declaration binding can query conversions before source base/interface
-        // relationships are complete. Do not retain those provisional answers.
-        if (!SourceDeclarationsComplete || _extensionConversions.IsDiscovering)
-            return ClassifyConversionCore(source, destination, includeUserDefined);
-
-        var key = new ConversionCacheKey(source, destination, includeUserDefined);
-        if (_conversionCache.TryGetValue(key, out var cached))
-            return cached;
-
-        var conversion = ClassifyConversionCore(source, destination, includeUserDefined);
-        return _conversionCache.GetOrAdd(key, conversion);
+        return _conversionCache.Classify(this, source, destination, includeUserDefined,
+            canCache: SourceDeclarationsComplete && !_extensionConversions.IsDiscovering);
     }
+
+    Conversion UncachedConversionServices.ClassifyUncached(TypeSymbol source, TypeSymbol destination, bool includeUserDefined) =>
+        ClassifyConversionCore(source, destination, includeUserDefined);
 
     internal Conversion ClassifyCheckedConversion(TypeSymbol source, TypeSymbol destination)
         => ClassifyConversionCore(source, destination, isChecked: true);
@@ -311,33 +304,6 @@ public partial class Compilation : UserDefinedConversionServices, NullableConver
 
     bool UserDefinedConversionServices.MatchesUnionCase(TypeSymbol source, TypeSymbol parameter) =>
         DiscriminatedUnionConversion.MatchesCase(source, parameter);
-
-    private readonly record struct ConversionCacheKey(
-        TypeSymbol Source,
-        TypeSymbol Destination,
-        bool IncludeUserDefined);
-
-    private sealed class ConversionCacheKeyComparer : IEqualityComparer<ConversionCacheKey>
-    {
-        public bool Equals(ConversionCacheKey x, ConversionCacheKey y)
-        {
-            return x.IncludeUserDefined == y.IncludeUserDefined &&
-                x.Source.GetNullableAbiProjection() == y.Source.GetNullableAbiProjection() &&
-                x.Destination.GetNullableAbiProjection() == y.Destination.GetNullableAbiProjection() &&
-                SymbolEqualityComparer.Default.Equals(x.Source, y.Source) &&
-                SymbolEqualityComparer.Default.Equals(x.Destination, y.Destination);
-        }
-
-        public int GetHashCode(ConversionCacheKey obj)
-        {
-            return HashCode.Combine(
-                SymbolEqualityComparer.Default.GetHashCode(obj.Source),
-                SymbolEqualityComparer.Default.GetHashCode(obj.Destination),
-                obj.IncludeUserDefined,
-                obj.Source.GetNullableAbiProjection(),
-                obj.Destination.GetNullableAbiProjection());
-        }
-    }
 
     IEnumerable<MethodSymbol> UserDefinedConversionServices.Extensions(TypeSymbol source, TypeSymbol destination) =>
         _extensionConversions.Candidates(this, source, destination, SourceDeclarationsComplete);

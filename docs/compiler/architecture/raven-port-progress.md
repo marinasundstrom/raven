@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Conversion cache (2026-12-15)
+
+The C# and Raven caches now key results by endpoint reference identity and
+operator policy. Semantic equality discarded alias information. Both query
+orders failed after binding a string alias. The new key also separates
+nullable storage projections and avoids walking symbol graphs during hashing.
+Revisit the hit rate and retained entries for repeated construction of
+equivalent symbols when profiling the complete compiler.
+
+On .NET 11, 163 focused tests passed, including nullable substitution,
+concurrency and the query-order regressions. The initial C# parity run hit
+the extension reader test's 15-second gate. Its nine-test class passed in
+isolation. After moving the blocked reader off the pool and running the
+competing lookup on the test thread, 6,817 C# parity cases passed. The
+isolated Raven component passed ILVerify and 695 shared tests. No native
+runtime execution was performed for this host-side change.
+
 ## Covariant read-only span conversions (2026-12-15)
 
 C# and Raven now use the same span recognition as generic inference and

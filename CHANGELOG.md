@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: `Compilation.ClassifyConversion` preserves `IsAlias` across repeated queries involving aliases and their underlying types, including aliases inside managed addresses.
+
 - 2026-12-15: Covariant conversions from arrays, `Span<T>` and `ReadOnlySpan<T>` to `ReadOnlySpan<U>` now reject unconstrained element parameters. Span recognition uses the same top-level `System` type check as generic inference.
 
 - 2026-12-15: Union construction now selects an exact alternative before an earlier widening conversion, including for imported carriers. For `Choice(long | int)`, an `int` retains its `int` alternative.

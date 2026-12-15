@@ -1,0 +1,42 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Runtime.CompilerServices.*
+
+internal interface UncachedConversionServices {
+    func ClassifyUncached(source: TypeSymbol, destination: TypeSymbol, includeUserDefined: bool) -> Conversion
+}
+
+internal class ConversionCache {
+    private readonly field _entries: ConcurrentDictionary<Key, Conversion> = ConcurrentDictionary<Key, Conversion>()
+
+    internal func Classify(host: UncachedConversionServices, source: TypeSymbol, destination: TypeSymbol,
+        includeUserDefined: bool, canCache: bool) -> Conversion {
+        // Provisional queries must neither consume nor publish completed answers.
+        if !canCache {
+            return host.ClassifyUncached(source, destination, includeUserDefined)
+        }
+
+        let key = Key(source, destination, includeUserDefined)
+        if _entries.TryGetValue(key, out let cached) {
+            return cached
+        }
+
+        let result = host.ClassifyUncached(source, destination, includeUserDefined)
+        return _entries.GetOrAdd(key, result)
+    }
+
+    // Semantic equality erases aliases, including those inside managed addresses,
+    // and can equate distinct nullable ABI projections. Preserve the actual endpoints.
+    private readonly struct Key(private val Source: TypeSymbol, private val Destination: TypeSymbol,
+        private val IncludeUserDefined: bool) : IEquatable<Key> {
+        func Equals(other: Key) -> bool => IncludeUserDefined == other.IncludeUserDefined &&
+            ReferenceEquals(Source, other.Source) && ReferenceEquals(Destination, other.Destination)
+
+        override func Equals(obj: object?) -> bool => obj is Key other && Equals(other)
+
+        override func GetHashCode() -> int => HashCode.Combine(
+            RuntimeHelpers.GetHashCode(Source), RuntimeHelpers.GetHashCode(Destination), IncludeUserDefined)
+    }
+}

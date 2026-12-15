@@ -25,6 +25,32 @@ public class ConversionsTests : CompilationTestBase
         Assert.False(conversion.IsAlias);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CachedConversionsPreserveAliasFlags(bool aliasFirst)
+    {
+        var (compilation, tree) = CreateCompilation("""
+            alias Text = System.String
+            let value: Text = ""
+            """, options: new CompilationOptions(OutputKind.ConsoleApplication));
+        Assert.Empty(compilation.GetDiagnostics());
+        var declarator = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single();
+        var alias = compilation.GetSemanticModel(tree).GetTypeInfo(declarator.TypeAnnotation!.Type).Type!;
+        var text = compilation.GetSpecialType(SpecialType.System_String);
+        Assert.True(alias.IsAlias);
+        Assert.True(SymbolEqualityComparer.Default.Equals(alias, text));
+
+        foreach (var useAlias in new[] { aliasFirst, !aliasFirst, aliasFirst })
+        {
+            var input = useAlias ? alias : text;
+            Assert.Equal(useAlias, compilation.ClassifyConversion(input, text).IsAlias);
+            Assert.Equal(useAlias, compilation.ClassifyConversion(text, input).IsAlias);
+            var address = new AddressTypeSymbolImplementation(input);
+            Assert.Equal(useAlias, compilation.ClassifyConversion(address, new RefTypeSymbol(text)).IsAlias);
+        }
+    }
+
     [Fact]
     public void AliasType_To_UnderlyingType_FlagsAlias()
     {

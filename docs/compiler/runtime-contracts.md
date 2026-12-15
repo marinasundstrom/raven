@@ -1,5 +1,17 @@
 # Runtime Contracts
 
+## Conversion query identity (2026-12-15)
+
+`Compilation.ClassifyConversion` reports whether a conversion involves an
+alias. Semantic symbol equality deliberately treats an alias as its underlying
+type, including when nested in a managed address. The per-compilation cache
+therefore uses source and destination object identity and the user-defined
+conversion flag. This preserves nullable ABI distinctions and avoids recursive
+symbol hashing. Separately constructed equivalent symbols can use separate
+entries. The cache keeps both positive and negative answers. Provisional
+queries during declaration binding or extension discovery bypass reads and
+writes. Checked classification continues to bypass this cache.
+
 ## Extension conversion discovery (2026-12-15)
 
 The compiler collects operators and their receiver types from the source
@@ -7173,8 +7185,8 @@ EqualityComparer<Optional<Profile>>. The portable signature contract already
 erases these annotated wrappers; native execution of this new regression remains
 unvalidated. No external runtime or target-owned encoding was changed.
 
-The conversion cache includes the nullable ABI projection of each endpoint in
-its key. Semantic nullable-symbol equality alone cannot distinguish annotation-only
+The conversion cache distinguishes the nullable ABI projection of each endpoint
+through [conversion query identity](#conversion-query-identity-2026-12-15). Semantic nullable-symbol equality alone cannot distinguish annotation-only
 from Nullable<T> storage after substitution. The regression queries both shapes
 in one compilation, proving that an earlier identity result does not contaminate
 a later nullable wrapping/unwrapping query. Fourteen focused semantic and runtime
