@@ -969,6 +969,113 @@ public sealed class StatementDeclarationBindingTests
             Assert.Equal("RAVT008", Assert.Single(scope.Diagnostics.AsEnumerable()).Id);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReturnPayloadUsesContainingTypeAndConvertsOnce(bool expression)
+    {
+        var scope = new Scope();
+        scope.Condition = new BoundTypeExpression(scope.Item);
+        if (expression)
+        {
+            var syntax = Parse("func Read() { let x = value ?? return other }")
+                .DescendantNodes().OfType<ReturnExpressionSyntax>().Single();
+            var bound = Assert.IsType<BoundReturnExpression>(scope.ReturnValue(syntax));
+            Assert.Same(scope.Item, bound.Type);
+            Assert.Same(scope.Condition, bound.Expression);
+        }
+        else
+        {
+            var syntax = Parse("func Read() { return other }").DescendantNodes().OfType<ReturnStatementSyntax>().Single();
+            var bound = Assert.IsType<BoundReturnStatement>(scope.BindStatement(syntax));
+            Assert.Same(scope.Condition, bound.Expression);
+            Assert.Equal(syntax.Expression!.Span, bound.ExpressionSyntax!.Span);
+        }
+        Assert.Same(scope.Item, scope.ReturnContext);
+        Assert.Equal(1, scope.Assignments);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BareReturnsWithoutYieldUseUnitConversion(bool expression)
+    {
+        var scope = new Scope();
+        if (expression)
+        {
+            var syntax = Parse("func Read() { let x = value ?? return\n}")
+                .DescendantNodes().OfType<ReturnExpressionSyntax>().Single();
+            Assert.Null(Assert.IsType<BoundReturnExpression>(scope.ReturnValue(syntax)).Expression);
+        }
+        else
+        {
+            var syntax = Parse("func Read() { return }").DescendantNodes().OfType<ReturnStatementSyntax>().Single();
+            Assert.Null(Assert.IsType<BoundReturnStatement>(scope.BindStatement(syntax)).Expression);
+        }
+        Assert.Equal([SpecialType.System_Unit], scope.SpecialTypes);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+    }
+
+    [Fact]
+    public void IteratorReturnBindsPayloadWithoutReturnContextAndRejectsIt()
+    {
+        var scope = new Scope();
+        Set(scope.ContainingSymbol, "get_IsIterator", true);
+        scope.Condition = new BoundTypeExpression(scope.Item);
+        var syntax = Parse("func Read() { return other }").DescendantNodes().OfType<ReturnStatementSyntax>().Single();
+        var bound = Assert.IsType<BoundReturnStatement>(scope.BindStatement(syntax));
+        Assert.Same(scope.Condition, bound.Expression);
+        Assert.Null(scope.ReturnContext);
+        Assert.Equal(0, scope.Assignments);
+        Assert.Equal("RAV2711", Assert.Single(scope.Diagnostics.AsEnumerable()).Id);
+    }
+
+    [Fact]
+    public void AsyncReturnTargetsTheTaskPayload()
+    {
+        var scope = new Scope();
+        var task = Named("Core", "Task");
+        Set(task, "get_IsNullable", false);
+        Set(task, "get_SpecialType", SpecialType.System_Threading_Tasks_Task_T);
+        Set(task, "get_TypeArguments", ImmutableArray.Create<TypeSymbol>(scope.Item));
+        Set(scope.ContainingSymbol, "get_IsAsync", true);
+        Set(scope.ContainingSymbol, "get_ReturnType", task);
+        scope.Condition = new BoundTypeExpression(scope.Item);
+        var syntax = Parse("func Read() { return other }").DescendantNodes().OfType<ReturnStatementSyntax>().Single();
+        scope.BindStatement(syntax);
+        Assert.Same(scope.Item, scope.ReturnContext);
+        Assert.Equal(1, scope.Assignments);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+    }
+
+    [Theory]
+    [InlineData(false, RefKind.None, "RAV1909")]
+    [InlineData(true, RefKind.None, "RAV1910")]
+    [InlineData(true, RefKind.Ref, null)]
+    public void ByRefReturnChecksOriginalStorageThroughConversions(bool parameter, RefKind kind, string? error)
+    {
+        var scope = new Scope();
+        var target = new RefTypeSymbol(scope.Item);
+        Set(scope.ContainingSymbol, "get_ReturnType", target);
+        var symbol = parameter ? (Symbol)Make<ParameterSymbol>(SymbolKind.Parameter, "source") : Make<LocalSymbol>(SymbolKind.Local, "source");
+        Set(symbol, "get_Type", scope.Item);
+        Set(symbol, "get_RefKind", kind);
+        BoundExpression storage = parameter ? new BoundParameterAccess((ParameterSymbol)symbol) : new BoundLocalAccess((LocalSymbol)symbol);
+        var value = new BoundConversionExpression(new BoundAddressOfExpression(storage), target, default);
+        var result = scope.CheckStorage(value, Parse("return source"));
+        if (error is null)
+        {
+            Assert.Same(value, result);
+            Assert.Empty(scope.Diagnostics.AsEnumerable());
+        }
+        else
+        {
+            Assert.IsType<BoundErrorExpression>(result);
+            Assert.Equal(error, Assert.Single(scope.Diagnostics.AsEnumerable()).Id);
+        }
+    }
+
     private static CompilationUnitSyntax Parse(string source)
     {
         var tree = SyntaxTree.ParseText(source);
@@ -985,6 +1092,7 @@ public sealed class StatementDeclarationBindingTests
         {
             Set(ContainingSymbol, "get_IsAsync", false);
             Set(ContainingSymbol, "get_ReturnType", Item);
+            Set(ContainingSymbol, "get_IsIterator", false);
             Set(Item, "get_IsNullable", false);
             Set(AsyncReturns, "get_RuntimeIterationContract", null);
             Set(AsyncReturns, "get_ErrorTypeSymbol", Error);
@@ -1051,7 +1159,14 @@ public sealed class StatementDeclarationBindingTests
         public SyntaxKind PatternKeyword => _ambientPatternDeclarationBindingKeyword;
         protected override bool EnableIsNotNullNarrowing => true;
         protected override bool HasBranchErrors(BoundExpression expression) => expression is BoundErrorExpression;
-        protected override TypeSymbol GetReturnTargetType(MethodSymbol method) => Item;
+        public TypeSymbol? ReturnContext { get; private set; }
+        public BoundExpression ReturnValue(ReturnExpressionSyntax syntax) => BindReturnExpression(syntax);
+        public BoundExpression CheckStorage(BoundExpression expression, SyntaxNode syntax)
+            => ValidateByRefReturnExpression((MethodSymbol)ContainingSymbol, expression, syntax);
+        protected override void ReportInvalidReturn(BoundExpression expression, TypeSymbol type, Location location)
+            => Events.Add("invalid return");
+        protected override bool ReportStructUnionReturnMayBeDefault(TypeSymbol returnType, BoundExpression expression, SyntaxNode? syntaxNode)
+            => false;
         public List<SpecialType> SpecialTypes { get; } = [];
         public int BooleanChecks { get; private set; }
         public bool LockAvailable { get; init; }
@@ -1071,6 +1186,11 @@ public sealed class StatementDeclarationBindingTests
         protected override BoundExpression BindExpressionWithTargetType(ExpressionSyntax syntax, TypeSymbol? targetType,
             bool allowReturn = true, bool allowReturnInBlockExpressionsOnly = false)
         {
+            if (!allowReturn)
+            {
+                ReturnContext = targetType;
+                return BindExpression(syntax);
+            }
             Assert.Same(Item, targetType);
             FilterLocal = Current;
             if (CancelFilter)
@@ -1191,7 +1311,7 @@ public sealed class StatementDeclarationBindingTests
         protected override BoundExpression BindLocalMethodGroup(BoundMethodGroupExpression group, NamedTypeSymbol? target, ExpressionSyntax syntax)
             => target is null ? new BoundErrorExpression(Error) : new BoundTypeExpression(target);
 
-        protected override bool TryAssignInitializer(BoundExpression value, TypeSymbol type, ExpressionSyntax syntax, out BoundExpression result)
+        protected override bool TryConvertValue(BoundExpression value, TypeSymbol type, ExpressionSyntax syntax, out BoundExpression result)
         {
             Assignments++;
             result = value;
@@ -1271,6 +1391,7 @@ public sealed class StatementDeclarationBindingTests
 
         public override BoundStatement BindStatement(StatementSyntax statement) => statement switch
         {
+            ReturnStatementSyntax result => BindReturnStatement(result),
             TryStatementSyntax attempt => BindTryStatement(attempt),
             ThrowStatementSyntax raise => BindThrowStatement(raise),
             LockStatementSyntax gate => BindLockStatement(gate),

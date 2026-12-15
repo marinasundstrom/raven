@@ -8,7 +8,7 @@ internal abstract partial class BlockDeclarationBinder
     protected abstract TypeSymbol BindLocalAnnotation(TypeSyntax syntax, Location location);
     protected abstract BoundExpression BindLocalValue(ExpressionSyntax syntax, TypeSymbol? target);
     protected abstract BoundExpression BindLocalMethodGroup(BoundMethodGroupExpression group, NamedTypeSymbol? target, ExpressionSyntax syntax);
-    protected abstract bool TryAssignInitializer(BoundExpression value, TypeSymbol type, ExpressionSyntax syntax, out BoundExpression result);
+    protected abstract bool TryConvertValue(BoundExpression value, TypeSymbol type, ExpressionSyntax syntax, out BoundExpression result);
     protected abstract void ReportInvalidInitializer(BoundExpression value, TypeSymbol type, Location location);
     protected abstract bool TryEvaluateInitializer(BoundExpression value, ExpressionSyntax syntax, out object? constant);
 
@@ -56,7 +56,7 @@ internal abstract partial class BlockDeclarationBinder
         var computed = false;
         if (initializer is not null && type.TypeKind != TypeKind.Error && function is null && ShouldAttemptConversion(value))
         {
-            if (!TryAssignInitializer(value, type, initializer, out var assigned))
+            if (!TryConvertValue(value, type, initializer, out var assigned))
             {
                 if (TryEvaluateInitializer(assigned, initializer, out var raw) && raw is not null &&
                     ConstantValueEvaluator.TryConvert(type, raw, out constant))
@@ -96,7 +96,7 @@ internal abstract partial class BlockDeclarationBinder
             return new LocalInitializerBinding(type, value, constant, null, null, null, false);
 
         var isFixed = initializer is PrefixOperatorExpressionSyntax { Kind: SyntaxKind.FixedExpression };
-        var address = isFixed ? GetFixedAddress(value) : null;
+        var address = isFixed ? GetAddressOperand(value) : null;
         var pinned = address is not null && type.TypeKind != TypeKind.Error
             ? new SourceLocalSymbol($"<{name}>pinned", address.Type!, true, _containingSymbol,
                 _containingSymbol.ContainingType as NamedTypeSymbol, _containingSymbol.ContainingNamespace, [], [])
@@ -115,7 +115,7 @@ internal abstract partial class BlockDeclarationBinder
     protected static bool ShouldAttemptConversion(BoundExpression expression) =>
         expression is BoundMethodGroupExpression || expression.Type is { } type && !type.ContainsErrorType();
 
-    private static BoundAddressOfExpression? GetFixedAddress(BoundExpression expression)
+    private static BoundAddressOfExpression? GetAddressOperand(BoundExpression expression)
     {
         while (expression is BoundConversionExpression conversion)
             expression = conversion.Expression;

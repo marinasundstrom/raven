@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Return binding and iterator detection (2026-12-15)
+
+Ported explicit return statements and expressions, method and property
+targets, async payload selection, iterator detection and by-reference
+storage validation. The binders reuse initializer conversion and address
+unwrapping. Lambda symbols follow the method contract. The target's async
+services supply iterator classification and task payloads. The host still
+provides expression conversion, union default-state analysis and diagnostic
+formatting. Binding yields and implicit tail expressions remains separate.
+
+On .NET 11, 423 focused tests and 6,068 C# parity tests passed.
+The isolated Raven assembly passed ILVerify and 518 C# tests, including
+nine new shared cases. Verified hashes against the test outputs. The two
+end-to-end binder regressions for bare returns ran on the C# compiler.
+No full Raven rebuild or native neoCLR execution.
+
 ## Exception and lock binding (2026-12-15)
 
 Ported `try`, `catch`, `finally`, `lock`, statement and expression `throw`

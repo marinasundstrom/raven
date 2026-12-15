@@ -11,7 +11,7 @@ internal abstract partial class BlockDeclarationBinder {
     protected abstract func BindLocalMethodGroup(group: BoundMethodGroupExpression, target: NamedTypeSymbol?,
         syntax: ExpressionSyntax) -> BoundExpression
 
-    protected abstract func TryAssignInitializer(value: BoundExpression, type: TypeSymbol, syntax: ExpressionSyntax,
+    protected abstract func TryConvertValue(value: BoundExpression, type: TypeSymbol, syntax: ExpressionSyntax,
         out result: BoundExpression) -> bool
 
     protected abstract func ReportInvalidInitializer(value: BoundExpression, type: TypeSymbol, location: Location)
@@ -65,7 +65,7 @@ internal abstract partial class BlockDeclarationBinder {
         var computed = false
         if initializer is ExpressionSyntax sourceSyntax && type.TypeKind != TypeKind.Error &&
             function is null && ShouldAttemptConversion(value) {
-            let success = TryAssignInitializer(value, type, sourceSyntax, out let assigned)
+            let success = TryConvertValue(value, type, sourceSyntax, out let assigned)
             value = assigned
             if !success {
                 if TryEvaluateInitializer(assigned, sourceSyntax, out let raw) && raw is not null &&
@@ -105,7 +105,7 @@ internal abstract partial class BlockDeclarationBinder {
         }
 
         let isFixed = initializer is PrefixOperatorExpressionSyntax { Kind: SyntaxKind.FixedExpression }
-        let address: BoundAddressOfExpression? = if isFixed then GetFixedAddress(value) else null
+        let address: BoundAddressOfExpression? = if isFixed then GetAddressOperand(value) else null
         let pinned: LocalSymbol? = if address?.Type is TypeSymbol addressType && type.TypeKind != TypeKind.Error {
             SourceLocalSymbol("<" + name + ">pinned", addressType, true, _containingSymbol,
                 _containingSymbol.ContainingType as NamedTypeSymbol, _containingSymbol.ContainingNamespace, [], [])
@@ -125,7 +125,7 @@ internal abstract partial class BlockDeclarationBinder {
     protected static func ShouldAttemptConversion(expression: BoundExpression) -> bool =>
         expression is BoundMethodGroupExpression || (expression.Type is TypeSymbol type && !type.ContainsErrorType())
 
-    private static func GetFixedAddress(expression: BoundExpression) -> BoundAddressOfExpression? {
+    private static func GetAddressOperand(expression: BoundExpression) -> BoundAddressOfExpression? {
         var current = expression
         while current is BoundConversionExpression conversion {
             current = conversion.Expression

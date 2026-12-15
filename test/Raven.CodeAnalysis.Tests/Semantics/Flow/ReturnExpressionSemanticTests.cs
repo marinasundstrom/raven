@@ -10,6 +10,30 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class ReturnExpressionSemanticTests : DiagnosticTestBase
 {
+    [Theory]
+    [InlineData("")]
+    [InlineData("func Nested() -> IEnumerable<int> { yield 1 }")]
+    public void BareReturnExpression_EnumerableWithoutOwnYield_RequiresValue(string nested)
+    {
+        var source = $$"""
+            import System.Collections.Generic.*
+
+            func Main() {}
+
+            func Read(input: string?) -> IEnumerable<int> {
+                {{nested}}
+                let text = input ?? return
+                return [text.Length]
+            }
+            """;
+        var compilation = CreateVerifier(source).GetResult().Compilation;
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        var error = Assert.Single(errors);
+        Assert.Equal("RAV1503", error.Id);
+        var syntax = compilation.SyntaxTrees.Single().GetRoot().DescendantNodes().OfType<ReturnExpressionSyntax>().Single();
+        Assert.Equal(syntax.Span, error.Location.SourceSpan);
+    }
+
     [Fact]
     public void NullCoalesce_WithReturnExpressionInResultMethod_BindsWithoutDiagnostics()
     {

@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Bare return expressions and iterator classification (2026-12-15)
+
+A bare `return` expression used to classify a sequence-returning method
+as an iterator by signature alone. In a function with `input ?? return`
+followed by `return [text.Length]`, that suppressed the missing-value
+diagnostic and raised RAV2711 on the valid sequence return.
+
+Both return forms now check the enclosing callable for a yield before
+marking the iterator. A nested function's yield does not count. The binder
+remembers a body found to contain no yield, avoiding another full walk for
+later returns in that body. Two compiler regressions require RAV1503 at
+the bare return and no errors on the valid sequence return.
+
 ## Handler guards and exception types (2026-12-15)
 
 The C# compiler accepted an integer as the guard in both `catch when count`

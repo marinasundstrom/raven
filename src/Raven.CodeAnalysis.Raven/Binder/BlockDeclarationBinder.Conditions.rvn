@@ -14,8 +14,6 @@ internal abstract partial class BlockDeclarationBinder {
 
     protected abstract func HasBranchErrors(expression: BoundExpression) -> bool
 
-    protected abstract func GetReturnTargetType(method: MethodSymbol) -> TypeSymbol
-
     protected abstract func BindBooleanCondition(condition: BoundExpression, syntax: SyntaxNode) -> BoundExpression
 
     abstract func BindPattern(syntax: PatternSyntax, inputType: TypeSymbol? = null) -> BoundPattern

@@ -325,7 +325,7 @@ partial class BlockBinder : BlockDeclarationBinder
     protected override BoundExpression BindLocalMethodGroup(BoundMethodGroupExpression group, NamedTypeSymbol? target, ExpressionSyntax syntax)
         => target is null ? ReportMethodGroupRequiresDelegate(group, syntax) : ConvertMethodGroupToDelegate(group, target, syntax);
 
-    protected override bool TryAssignInitializer(BoundExpression value, TypeSymbol type, ExpressionSyntax syntax, out BoundExpression result)
+    protected override bool TryConvertValue(BoundExpression value, TypeSymbol type, ExpressionSyntax syntax, out BoundExpression result)
     {
         result = BindLambdaToDelegateIfNeeded(value, type);
         if (!IsAssignable(type, result, out var conversion))
@@ -3467,28 +3467,6 @@ partial class BlockBinder : BlockDeclarationBinder
         return boundTry;
     }
 
-    private BoundExpression BindReturnExpression(ReturnExpressionSyntax returnExpression)
-    {
-        if (returnExpression.Expression is null)
-            ResolveIteratorInfoForCurrentMethod();
-
-        var returnValue = BindReturnValue(returnExpression.Expression, returnExpression);
-
-        var targetType = GetTargetType(returnExpression);
-        if (targetType is NullableTypeSymbol nullableTargetType)
-            targetType = nullableTargetType.UnderlyingType;
-
-        targetType ??= _containingSymbol switch
-        {
-            MethodSymbol method => GetReturnTargetType(method),
-            _ => null,
-        };
-
-        targetType ??= Compilation.UnitTypeSymbol;
-
-        return new BoundReturnExpression(returnValue, targetType);
-    }
-
     private BoundExpression BindYieldExpression(YieldExpressionSyntax yieldExpression)
     {
         if (yieldExpression.Expression is BreakExpressionSyntax)
@@ -5820,42 +5798,6 @@ partial class BlockBinder : BlockDeclarationBinder
         }
 
         return parameterType;
-    }
-
-    protected override TypeSymbol GetReturnTargetType(MethodSymbol method)
-    {
-        if (method is SourceMethodSymbol { HasAsyncReturnTypeError: true } or SourceLambdaSymbol { HasAsyncReturnTypeError: true })
-            return method.ReturnType;
-
-        var returnType = method.ReturnType;
-
-        if (returnType is ErrorTypeSymbolImplementation)
-        {
-            return returnType;
-        }
-
-        if (method.IsAsync &&
-            AsyncReturnTypeUtilities.ExtractAsyncResultType(Compilation, returnType) is { } resultType &&
-            resultType.SpecialType is not SpecialType.System_Unit and not SpecialType.System_Void)
-        {
-            return resultType;
-        }
-
-        return returnType;
-    }
-
-    private TypeSymbol? GetContainingReturnTargetType()
-    {
-        if (_containingSymbol is MethodSymbol method)
-            return GetReturnTargetType(method);
-
-        if (_containingSymbol is LambdaSymbol lambda)
-            return GetReturnTargetType(lambda);
-
-        if (_containingSymbol is PropertySymbol property)
-            return property.Type;
-
-        return null;
     }
 
     protected BoundExpression BindTypeSyntaxAsExpression(TypeSyntax syntax)
@@ -12528,7 +12470,10 @@ partial class BlockBinder : BlockDeclarationBinder
         return true;
     }
 
-    protected bool ReportStructUnionReturnMayBeDefault(
+    protected override void ReportInvalidReturn(BoundExpression expression, TypeSymbol type, Location location)
+        => ReportCannotConvertExpressionToType(expression, type, location);
+
+    protected override bool ReportStructUnionReturnMayBeDefault(
         TypeSymbol returnType,
         BoundExpression expression,
         SyntaxNode? syntaxNode)

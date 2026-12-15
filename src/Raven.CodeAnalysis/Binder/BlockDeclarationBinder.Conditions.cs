@@ -14,7 +14,6 @@ internal abstract partial class BlockDeclarationBinder
 
     protected abstract bool EnableIsNotNullNarrowing { get; }
     protected abstract bool HasBranchErrors(BoundExpression expression);
-    protected abstract TypeSymbol GetReturnTargetType(MethodSymbol method);
     protected abstract BoundExpression BindBooleanCondition(BoundExpression condition, SyntaxNode syntax);
     public abstract BoundPattern BindPattern(PatternSyntax syntax, TypeSymbol? inputType = null);
 

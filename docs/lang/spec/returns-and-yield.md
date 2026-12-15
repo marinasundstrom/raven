@@ -72,6 +72,11 @@ The compiler checks each explicit return against the callable's result type.
 A callable containing `yield` produces a lazily evaluated sequence. A
 `yield` inside a nested function belongs to that function alone.
 
+Declaring a sequence return type alone does not make a callable an iterator.
+For example, a function returning `IEnumerable<int>` without a `yield` must
+return a sequence. A bare `return` in `input ?? return` follows the same
+value requirement as a standalone `return` in that function.
+
 Choose a standard .NET iterator return type according to how the sequence is consumed.
 
 * `IEnumerable<T>` or `IEnumerator<T>` for synchronous iteration

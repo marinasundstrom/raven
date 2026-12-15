@@ -1,0 +1,242 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class BlockDeclarationBinder {
+    private field _bodyWithoutYield: SyntaxNode?
+
+    protected abstract func ReportInvalidReturn(expression: BoundExpression, type: TypeSymbol, location: Location)
+
+    protected abstract func ReportStructUnionReturnMayBeDefault(returnType: TypeSymbol, expression: BoundExpression, syntaxNode: SyntaxNode?) -> bool
+
+    protected func BindReturnStatement(syntax: ReturnStatementSyntax) -> BoundStatement {
+        if _expressionContextDepth > 0 {
+            DiagnosticBagExtensions.ReportReturnStatementInExpression(_diagnostics, syntax.ReturnKeyword.GetLocation())
+        }
+        if syntax.Expression is null && _containingSymbol is (SynthesizedMainMethodSymbol or SynthesizedMainAsyncMethodSymbol) {
+            DiagnosticBagExtensions.ReportExpressionExpected(_diagnostics, syntax.ReturnKeyword.GetLocation())
+        }
+        return BoundReturnStatement(BindReturnValue(syntax.Expression, syntax), syntax.Expression)
+    }
+
+    protected func BindReturnExpression(syntax: ReturnExpressionSyntax) -> BoundExpression {
+        let value = BindReturnValue(syntax.Expression, syntax)
+        var target = GetTargetType(syntax)
+        if let nullable: NullableTypeSymbol = target {
+            target = nullable.UnderlyingType
+        }
+        if target is null && _containingSymbol is MethodSymbol method {
+            target = GetReturnTargetType(method)
+        }
+        return BoundReturnExpression(value, target ?? BindingRuntime.GetSpecialType(SpecialType.System_Unit))
+    }
+
+    protected func GetContainingReturnTargetType() -> TypeSymbol? => match _containingSymbol {
+        MethodSymbol method => GetReturnTargetType(method)
+        PropertySymbol property => property.Type
+        _ => null
+    }
+
+    protected func GetReturnTargetType(method: MethodSymbol) -> TypeSymbol =>
+        ReturnTypes(method).Context
+
+    private func ReturnTypes(method: MethodSymbol) -> (Context: TypeSymbol, Result: TypeSymbol) {
+        let declared = method.ReturnType
+        if !method.IsAsync || declared is ErrorTypeSymbolImplementation ||
+            method is (SourceMethodSymbol { HasAsyncReturnTypeError: true } or SourceLambdaSymbol { HasAsyncReturnTypeError: true }) {
+            return (declared, declared)
+        }
+        let result: TypeSymbol = AsyncReturnTypeUtilities.ExtractAsyncResultType(AsyncReturns, declared) else {
+            return (declared, declared)
+        }
+        // A non-generic task can be returned directly, but a bare return supplies unit.
+        let context = if result.SpecialType is SpecialType.System_Unit or SpecialType.System_Void { declared } else { result }
+        return (context, result)
+    }
+
+    private func BindReturnValue(operand: ExpressionSyntax?, syntax: SyntaxNode) -> BoundExpression? {
+        let method = _containingSymbol as MethodSymbol
+        var context: TypeSymbol? = null
+        var target: TypeSymbol? = null
+        if let owner: MethodSymbol = method {
+            MarkIteratorFromEnclosingSyntax(syntax)
+            if owner.IsIterator {
+                let payload: ExpressionSyntax = operand else {
+                    return null
+                }
+                let invalid = BindExpressionWithTargetType(payload, null, allowReturn: false)
+                DiagnosticBagExtensions.ReportIteratorReturnCannotHaveExpression(_diagnostics, payload.GetLocation())
+                return invalid
+            }
+            let types = ReturnTypes(owner)
+            context = types.Context
+            target = types.Result
+        } else if let property: PropertySymbol = _containingSymbol {
+            context = property.Type
+            target = context
+        }
+
+        let source: ExpressionSyntax = operand else {
+            if ShouldDeferReturn(method) {
+                return null
+            }
+            let resultType: TypeSymbol = target else {
+                return null
+            }
+            return BindEmptyReturn(method, resultType, syntax)
+        }
+
+        // A cached payload may predate the contextual type for a target-typed case.
+        RemoveCachedBoundNode(source)
+        var value = BindExpressionWithTargetType(source, context, allowReturn: false)
+        if ShouldDeferReturn(method) && method is MethodSymbol deferred {
+            return ValidateByRefReturnExpression(deferred, value, source)
+        }
+        let destination: TypeSymbol = target else {
+            return value
+        }
+
+        if method is MethodSymbol asyncMethod && asyncMethod.IsAsync &&
+            AsyncReturnTypeUtilities.IsNonGenericTaskLike(asyncMethod.ReturnType) {
+            let success = TryConvertTaskLikeAsyncReturnExpression(asyncMethod, value, source, out let converted)
+            value = converted
+            if !success {
+                DiagnosticBagExtensions.ReportAsyncTaskReturnCannotHaveExpression(_diagnostics,
+                    asyncMethod.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), source.GetLocation())
+            }
+        } else {
+            let convert = ShouldAttemptConversion(value) && destination.TypeKind != TypeKind.Error
+            if convert {
+                let success = TryConvertValue(value, destination, source, out let assigned)
+                value = assigned
+                if !success {
+                    ReportInvalidReturn(value, destination, source.GetLocation())
+                }
+            }
+            if (method is not null || convert) && ReportStructUnionReturnMayBeDefault(destination, value, source) {
+                value = BoundErrorExpression(destination, null, BoundExpressionReason.OtherError)
+            }
+        }
+        return if let callable: MethodSymbol = method {
+            ValidateByRefReturnExpression(callable, value, source)
+        } else {
+            value
+        }
+    }
+
+    private static func ShouldDeferReturn(method: MethodSymbol?) -> bool => match method {
+        SourceMethodSymbol source => source.HasAsyncReturnTypeError || source.ShouldDeferAsyncReturnDiagnostics
+        SourceLambdaSymbol lambda => lambda.HasAsyncReturnTypeError || lambda.ShouldDeferAsyncReturnDiagnostics
+        _ => false
+    }
+
+    private func BindEmptyReturn(method: MethodSymbol?, target: TypeSymbol, syntax: SyntaxNode) -> BoundExpression? {
+        let unitType = BindingRuntime.GetSpecialType(SpecialType.System_Unit)
+        if !target.ContainsErrorType() && !unitType.ContainsErrorType() {
+            let conversion = BindingRuntime.ClassifyConversion(unitType, target, true)
+            if !conversion.Exists || !conversion.IsImplicit {
+                DiagnosticBagExtensions.ReportCannotConvertFromTypeToType(_diagnostics,
+                    unitType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                    target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation())
+                return null
+            }
+        }
+        if method is MethodSymbol owner && owner.IsAsync && !AsyncReturnTypeUtilities.IsNonGenericTaskLike(owner.ReturnType) &&
+            SymbolEqualityComparer.Default.Equals(target, unitType) {
+            return BoundUnitExpression(unitType)
+        }
+        return null
+    }
+
+    protected func TryConvertTaskLikeAsyncReturnExpression(method: MethodSymbol, expression: BoundExpression,
+        syntax: SyntaxNode, out converted: BoundExpression) -> bool {
+        converted = expression
+        let target = method.ReturnType
+        let source: TypeSymbol = expression.Type else {
+            return false
+        }
+        if !method.IsAsync || target.TypeKind == TypeKind.Error || source.TypeKind == TypeKind.Error ||
+            !AsyncReturnTypeUtilities.IsNonGenericTaskLike(target) {
+            return false
+        }
+        let conversion = BindingRuntime.ClassifyConversion(source, target, true)
+        if !conversion.Exists || !conversion.IsImplicit {
+            return false
+        }
+        converted = ApplyConversion(expression, target, conversion, syntax)
+        return true
+    }
+
+    protected func ValidateByRefReturnExpression(method: MethodSymbol, expression: BoundExpression, syntax: SyntaxNode) -> BoundExpression {
+        let target: RefTypeSymbol = method.ReturnType else {
+            return expression
+        }
+        match GetAddressOperand(expression)?.Storage {
+            BoundLocalAccess local => {
+                DiagnosticBagExtensions.ReportByRefReturnCannotReferenceLocal(_diagnostics, local.Local.Name, syntax.GetLocation())
+            }
+            BoundParameterAccess parameter when parameter.Parameter.RefKind == RefKind.None => {
+                DiagnosticBagExtensions.ReportByRefReturnCannotReferenceValueParameter(_diagnostics, parameter.Parameter.Name, syntax.GetLocation())
+            }
+            _ => {
+                return expression
+            }
+        }
+        return BoundErrorExpression(target, null, BoundExpressionReason.TypeMismatch)
+    }
+
+    protected func MarkIteratorFromEnclosingSyntax(syntax: SyntaxNode) {
+        if _containingSymbol is not MethodSymbol { IsIterator: false } {
+            return
+        }
+        var current = syntax.Parent
+        while let ancestor: SyntaxNode = current {
+            if ReferenceEquals(ancestor, _bodyWithoutYield) {
+                return
+            }
+            current = ancestor.Parent
+            let candidate: SyntaxNode? = match ancestor {
+                FunctionExpressionSyntax function => (function.Body as SyntaxNode) ?? function.ExpressionBody?.Expression
+                FunctionStatementSyntax function => (function.Body as SyntaxNode) ?? function.ExpressionBody?.Expression
+                BaseMethodDeclarationSyntax method => (method.Body as SyntaxNode) ?? method.ExpressionBody?.Expression
+                AccessorDeclarationSyntax accessor => (accessor.Body as SyntaxNode) ?? accessor.ExpressionBody?.Expression
+                _ => null
+            }
+            let body: SyntaxNode = candidate else {
+                continue
+            }
+            if Raven.CodeAnalysis.Compilation.ContainsYieldOutsideNestedFunctions(body) {
+                ResolveIteratorInfoForCurrentMethod()
+            } else {
+                _bodyWithoutYield = body
+            }
+            return
+        }
+    }
+
+    protected func ResolveIteratorInfoForCurrentMethod() -> (Kind: IteratorMethodKind, ElementType: TypeSymbol) {
+        let method: MethodSymbol = _containingSymbol else {
+            return (IteratorMethodKind.None, AsyncReturns.ErrorTypeSymbol)
+        }
+        let result = ResolveIteratorInfo(method)
+        if result.Kind != IteratorMethodKind.None {
+            match method {
+                SourceMethodSymbol source => source.MarkIterator(result.Kind, result.ElementType)
+                SourceLambdaSymbol lambda => lambda.MarkIterator(result.Kind, result.ElementType)
+                _ => {}
+            }
+        }
+        return result
+    }
+
+    private func ResolveIteratorInfo(method: MethodSymbol) -> (Kind: IteratorMethodKind, ElementType: TypeSymbol) {
+        let returnType = method.ReturnType
+        if method.IsAsync && AsyncReturnTypeUtilities.TryGetRuntimeIterator(AsyncReturns, returnType, out let kind, out let element) {
+            return (kind, element)
+        }
+        let signature = IteratorAnalysis.Classify(AsyncReturns, returnType)
+        return (signature.Kind, signature.ElementType)
+    }
+}
