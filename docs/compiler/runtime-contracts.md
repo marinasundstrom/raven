@@ -7577,5 +7577,6 @@ The compiler consults `SupportsFunctionReturnTypeProjection` before ordinary
 reference conversion so an open neoCLR result retains boxing semantics until
 specialization. The separate `ErasedValueCarrierMetadataName` contract defaults
 to null on .NET. neoCLR selects `System.Runtime.Value` and the compiler also
-checks that the carrier belongs to the selected core assembly. These are
-internal target policies with no new project settings.
+checks that the carrier belongs to the selected core assembly. An unresolved
+owner cannot establish that identity, even when the object type also lacks an
+owner. These are internal target policies with no new project settings.

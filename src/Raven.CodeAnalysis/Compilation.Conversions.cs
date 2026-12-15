@@ -1,11 +1,10 @@
-using System;
 using System.Collections.Generic;
 
 using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : UserDefinedConversionServices, NullableConversionServices, ExtensionConversionServices, UncachedConversionServices
+public partial class Compilation : ConversionClassifierServices, ExtensionConversionServices, UncachedConversionServices
 {
     Conversion StandardConversionServices.ClassifyStandard(TypeSymbol source, TypeSymbol destination) =>
         ClassifyConversion(source, destination, includeUserDefined: false);
@@ -23,252 +22,17 @@ public partial class Compilation : UserDefinedConversionServices, NullableConver
     }
 
     Conversion UncachedConversionServices.ClassifyUncached(TypeSymbol source, TypeSymbol destination, bool includeUserDefined) =>
-        ClassifyConversionCore(source, destination, includeUserDefined);
+        ConversionClassifier.Classify(this, source, destination, includeUserDefined, isChecked: false);
 
     internal Conversion ClassifyCheckedConversion(TypeSymbol source, TypeSymbol destination)
-        => ClassifyConversionCore(source, destination, isChecked: true);
+        => source is null || destination is null
+            ? Conversion.None
+            : ConversionClassifier.Classify(this, source, destination, includeUserDefined: true, isChecked: true);
 
-    private Conversion ClassifyConversionCore(TypeSymbol source, TypeSymbol destination, bool includeUserDefined = true, bool isChecked = false)
-    {
-        if (source is null || destination is null)
-            return Conversion.None;
-
-        var aliasInvolved = source.IsAlias || destination.IsAlias;
-        source = StandardConversion.Unalias(source);
-        destination = StandardConversion.Unalias(destination);
-
-        if (Options.UseGraphemeChar)
-        {
-            var from = source.UnwrapLiteralType().SpecialType;
-            var to = destination.UnwrapLiteralType().SpecialType;
-            if (from != to && ((from == SpecialType.System_Char && NumericConversion.IsNumeric(to))
-                || (to == SpecialType.System_Char && NumericConversion.IsNumeric(from))))
-                return Conversion.None;
-        }
-
-        source = NullableConversion.NormalizeForClassification(source);
-        destination = NullableConversion.NormalizeForClassification(destination);
-
-        static bool TryGetExpressionTreeDelegateType(TypeSymbol type, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out NamedTypeSymbol? delegateType)
-        => ExpressionTreeTypes.TryGetDelegateType(type, out delegateType);
-
-        if (source.SpecialType is SpecialType.System_Unit &&
-            destination.SpecialType is SpecialType.System_Void ||
-            source.SpecialType is SpecialType.System_Void &&
-            destination.SpecialType is SpecialType.System_Unit)
-        {
-            return Finalize(new Conversion(isImplicit: true, isIdentity: true));
-        }
-
-        Conversion Finalize(Conversion conversion)
-        {
-            if (!conversion.Exists)
-                return conversion;
-
-            return conversion.WithAlias(aliasInvolved);
-        }
-
-        if (SymbolEqualityComparer.Default.Equals(source, destination))
-            return Finalize(new Conversion(isImplicit: true, isIdentity: true));
-
-        // neoCLR's owned erased carrier is independent of Object boxing. Only the
-        // selected core owner participates; similarly named application types do not.
-        if (_target.RuntimeContract.ErasedValueCarrierMetadataName is { } carrierName &&
-            source is NamedTypeSymbol { IsValueType: true, Arity: 0 } carrier &&
-            carrier.ToFullyQualifiedMetadataName() == carrierName &&
-            SymbolEqualityComparer.Default.Equals(carrier.ContainingAssembly,
-                GetSpecialType(SpecialType.System_Object).ContainingAssembly) &&
-            destination.SpecialType != SpecialType.System_Void &&
-            destination.TypeKind is not (TypeKind.Error or TypeKind.Pointer) &&
-            destination is not NamedTypeSymbol { IsRefLikeType: true })
-            return Finalize(new Conversion(isUnboxing: true));
-
-        if (source is IntersectionTypeSymbol or StructuralUnionTypeSymbol || destination is IntersectionTypeSymbol or StructuralUnionTypeSymbol)
-            return Finalize(StructuralCompositionConversion.Classify(this, source, destination));
-
-        if (TryGetExpressionTreeDelegateType(destination, out var expressionTreeDelegate) &&
-            source is NamedTypeSymbol sourceDelegate &&
-            (sourceDelegate.TypeKind == TypeKind.Delegate || sourceDelegate.GetDelegateInvokeMethod() is not null) &&
-            SymbolEqualityComparer.Default.Equals(sourceDelegate, expressionTreeDelegate))
-        {
-            return Finalize(new Conversion(isImplicit: true, isReference: true));
-        }
-
-        if (source.ContainsErrorType() || destination.ContainsErrorType())
-            return Finalize(new Conversion(isImplicit: true, isIdentity: true));
-
-        if (source is LiteralTypeSymbol litSrc && destination is LiteralTypeSymbol litDest)
-            return Equals(litSrc.ConstantValue, litDest.ConstantValue)
-                ? Finalize(new Conversion(isImplicit: true, isIdentity: true))
-                : Conversion.None;
-
-        if (destination is LiteralTypeSymbol)
-            return Conversion.None;
-
-        // Implicit constant numeric conversions (C#-style):
-        // An integral constant expression of type int can be implicitly converted to certain smaller integral types
-        // (e.g. byte/char) if the value is within the target type's range.
-        if (source is LiteralTypeSymbol literalSource)
-        {
-            // Unwrap literal sources to their underlying numeric type.
-            var underlying = literalSource.UnderlyingType;
-            // Integer constant zero has the standard implicit enumeration conversion.
-            // Nullable destinations recurse through this rule when classifying their underlying type.
-            if (destination.TypeKind == TypeKind.Enum &&
-                (NumericConversion.IsFixedIntegral(underlying.SpecialType) || underlying.SpecialType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr) &&
-                literalSource.ConstantValue switch
-                {
-                    sbyte or byte or short or ushort or int or uint or long or ulong => System.Convert.ToDecimal(literalSource.ConstantValue) == 0,
-                    nint value => value == 0,
-                    nuint value => value == 0,
-                    _ => false,
-                })
-            {
-                return Finalize(new Conversion(isImplicit: true, isNumeric: true));
-            }
-
-            if (underlying.SpecialType == SpecialType.System_Int32 &&
-                NumericConversion.FitsInt32Constant(literalSource.ConstantValue, destination.SpecialType))
-                return Finalize(new Conversion(isImplicit: true, isNumeric: true));
-        }
-
-        if (source is NamedTypeSymbol { OriginalDefinition: { } taskSourceDefinition } taskSourceNamed &&
-            taskSourceNamed.TypeKind != TypeKind.Error &&
-            taskSourceDefinition.SpecialType == SpecialType.System_Threading_Tasks_Task_T &&
-            taskSourceNamed.TypeArguments.Length == 1 &&
-            taskSourceNamed.TypeArguments[0] is { } taskSourceArgument &&
-            taskSourceArgument.SpecialType == SpecialType.System_Unit &&
-            destination.SpecialType == SpecialType.System_Threading_Tasks_Task)
-        {
-            return Finalize(new Conversion(isImplicit: true, isIdentity: true));
-        }
-
-        if (destination is NamedTypeSymbol { OriginalDefinition: { } taskDestinationDefinition } taskDestinationNamed &&
-            taskDestinationNamed.TypeKind != TypeKind.Error &&
-            taskDestinationDefinition.SpecialType == SpecialType.System_Threading_Tasks_Task_T &&
-            taskDestinationNamed.TypeArguments.Length == 1 &&
-            taskDestinationNamed.TypeArguments[0] is { } taskDestinationArgument &&
-            taskDestinationArgument.SpecialType == SpecialType.System_Unit &&
-            source.SpecialType == SpecialType.System_Threading_Tasks_Task)
-        {
-            return Finalize(new Conversion(isImplicit: true, isIdentity: true));
-        }
-
-        if (DiscriminatedUnionConversion.Classify(this, source, destination) is { } unionResult)
-            return Finalize(unionResult);
-
-        var pointer = PointerConversion.Classify(source, destination);
-        if (pointer.Exists)
-            return Finalize(pointer);
-
-        if (source is ArrayTypeSymbol sourceArray && destination is ArrayTypeSymbol destinationArray)
-            return Finalize(ArrayConversion.Classify(this, sourceArray, destinationArray, Options.AllowArrayCovariance));
-
-        if (source.MetadataIdentityEquals(destination) &&
-            !Conversion.IsNullable(source) &&
-            !Conversion.IsNullable(destination))
-        {
-            return Finalize(new Conversion(isImplicit: true, isIdentity: true));
-        }
-
-        if (source.TypeKind == TypeKind.Null)
-        {
-            if (destination.TypeKind == TypeKind.Nullable)
-                return Finalize(new Conversion(isImplicit: true, isReference: true));
-
-            return Conversion.None;
-        }
-
-        if (source is NullableTypeSymbol || destination is NullableTypeSymbol)
-        {
-            var nullable = NullableConversion.Classify(this, source, destination, includeUserDefined);
-            if (nullable.Exists)
-                return Finalize(nullable);
-        }
-
-        if (source.SpecialType == SpecialType.System_Void)
-            return Conversion.None;
-
-        if (SemanticFacts.MayBeRefLike(source) && destination.IsReferenceType)
-            return Conversion.None;
-
-        var boxing = BoxingConversion.Classify(source, destination, SupportsFunctionReturnTypeProjection);
-        if (boxing.Exists)
-            return Finalize(boxing);
-
-        var objType = GetSpecialType(SpecialType.System_Object);
-
-        if (destination.MetadataIdentityEquals(objType))
-        {
-            if (source.MetadataIdentityEquals(objType))
-            {
-                return Conversion.None;
-            }
-
-            return Finalize(new Conversion(
-                isImplicit: true,
-                isReference: !source.IsValueType,
-                isBoxing: source.IsValueType));
-        }
-
-        if (source is LiteralTypeSymbol litSrc2)
-            return Finalize(ClassifyConversion(litSrc2.UnderlyingType, destination, includeUserDefined));
-
-        if (ImplicitReferenceConversion.Exists(this, source, destination))
-        {
-            return Finalize(new Conversion(isImplicit: true, isReference: true));
-        }
-
-        if (ExplicitReferenceConversion.Exists(source, destination))
-        {
-            return Finalize(new Conversion(isImplicit: false, isReference: true));
-        }
-
-        // C#-style explicit enum conversions:
-        // - enum -> any integral type
-        // - any integral type -> enum
-        // - enum -> enum
-        // Treat them as explicit numeric conversions for ranking and diagnostics.
-        if (source is NamedTypeSymbol sourceNamedEnum &&
-            sourceNamedEnum.TypeKind == TypeKind.Enum &&
-            (NumericConversion.IsFixedIntegral(destination.SpecialType) ||
-             destination is NamedTypeSymbol { TypeKind: TypeKind.Enum }))
-        {
-            return Finalize(new Conversion(isImplicit: false, isNumeric: true));
-        }
-
-        if (destination is NamedTypeSymbol destNamedEnum &&
-            destNamedEnum.TypeKind == TypeKind.Enum &&
-            NumericConversion.IsFixedIntegral(source.SpecialType))
-        {
-            return Finalize(new Conversion(isImplicit: false, isNumeric: true));
-        }
-
-        var numeric = NumericConversion.Classify(source.SpecialType, destination.SpecialType);
-        if (numeric.Exists)
-            return Finalize(numeric);
-
-        if (includeUserDefined)
-        {
-            var span = SpanConversion.Classify(this, source, destination);
-            if (span.Exists)
-                return Finalize(span);
-
-            var userDefined = UserDefinedConversion.Classify(this, source, destination, isChecked);
-            if (userDefined.Exists)
-                return Finalize(userDefined);
-        }
-
-        if (source.TryGetUnionCase() is { } unionCase &&
-            !SymbolEqualityComparer.Default.Equals(source, unionCase.Union))
-        {
-            var unionConversion = ClassifyConversion(unionCase.Union, destination, includeUserDefined);
-            if (unionConversion.Exists)
-                return unionConversion;
-        }
-
-        return Conversion.None;
-    }
+    bool ConversionClassifierServices.UseGraphemeChar => Options.UseGraphemeChar;
+    bool ConversionClassifierServices.AllowArrayCovariance => Options.AllowArrayCovariance;
+    bool ConversionClassifierServices.SupportsFunctionReturnTypeProjection => SupportsFunctionReturnTypeProjection;
+    string? ConversionClassifierServices.ErasedValueCarrierMetadataName => _target.RuntimeContract.ErasedValueCarrierMetadataName;
 
     bool UserDefinedConversionServices.MatchesUnionCase(TypeSymbol source, TypeSymbol parameter) =>
         DiscriminatedUnionConversion.MatchesCase(source, parameter);

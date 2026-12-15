@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Conversion classification (2026-12-15)
+
+Ported ordered conversion classification behind shared services. Compilation
+still owns caching and checked-context dispatch. Both implementations require
+an actual assembly match for the neoCLR erased value carrier. The Raven
+classifier widens native integers before testing for zero because the bootstrap
+compiler mishandles direct unsigned native comparisons.
+
+On .NET 11, 234 focused tests and 6,829 C# parity tests passed. The isolated
+Raven assembly passed IL verification and 707 tests. The neoCLR source-core
+metadata probe passed and the interpreter returned 42 for ImportedConversions,
+RecordCopy and Consumer.
+
 ## Nullable endpoint normalization (2026-12-15)
 
 C# and Raven recognize the runtime nullable special type and its top-level

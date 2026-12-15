@@ -1,0 +1,236 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface ConversionClassifierServices : UserDefinedConversionServices, NullableConversionServices {
+    val UseGraphemeChar: bool { get; }
+
+    val AllowArrayCovariance: bool { get; }
+
+    val SupportsFunctionReturnTypeProjection: bool { get; }
+
+    val ErasedValueCarrierMetadataName: string? { get; }
+
+    func GetSpecialType(specialType: SpecialType) -> NamedTypeSymbol
+}
+
+internal static class ConversionClassifier {
+    internal static func Classify(host: ConversionClassifierServices, source: TypeSymbol, destination: TypeSymbol,
+        includeUserDefined: bool, isChecked: bool) -> Conversion {
+        let result = ClassifyCore(host, StandardConversion.Unalias(source), StandardConversion.Unalias(destination),
+            includeUserDefined, isChecked)
+        return result.WithAlias(source.IsAlias || destination.IsAlias)
+    }
+
+    private static func ClassifyCore(host: ConversionClassifierServices, input: TypeSymbol, target: TypeSymbol,
+        includeUserDefined: bool, isChecked: bool) -> Conversion {
+        if host.UseGraphemeChar {
+            let from = (input.UnwrapLiteralType() ?? input).SpecialType
+            let to = (target.UnwrapLiteralType() ?? target).SpecialType
+            if from != to && ((from == SpecialType.System_Char && NumericConversion.IsNumeric(to)) ||
+                (to == SpecialType.System_Char && NumericConversion.IsNumeric(from))) {
+                return Conversion.None
+            }
+        }
+
+        let source = NullableConversion.NormalizeForClassification(input)
+        let destination = NullableConversion.NormalizeForClassification(target)
+
+        if source.SpecialType == SpecialType.System_Unit && destination.SpecialType == SpecialType.System_Void ||
+            source.SpecialType == SpecialType.System_Void && destination.SpecialType == SpecialType.System_Unit {
+            return Conversion(isImplicit: true, isIdentity: true)
+        }
+
+        if SymbolEqualityComparer.Default.Equals(source, destination) {
+            return Conversion(isImplicit: true, isIdentity: true)
+        }
+
+        // Only the erased carrier owned by the selected core assembly participates.
+        if host.ErasedValueCarrierMetadataName is string carrierName &&
+            source is NamedTypeSymbol { IsValueType: true, Arity: 0 } carrier &&
+            carrier.ToFullyQualifiedMetadataName() == carrierName &&
+            carrier.ContainingAssembly is AssemblySymbol owner &&
+            SymbolEqualityComparer.Default.Equals(owner,
+                host.GetSpecialType(SpecialType.System_Object).ContainingAssembly) &&
+            destination.SpecialType != SpecialType.System_Void &&
+            destination.TypeKind is not (TypeKind.Error or TypeKind.Pointer) &&
+            destination is not NamedTypeSymbol { IsRefLikeType: true } {
+            return Conversion(isUnboxing: true)
+        }
+
+        if source is IntersectionTypeSymbol or StructuralUnionTypeSymbol ||
+            destination is IntersectionTypeSymbol or StructuralUnionTypeSymbol {
+            return StructuralCompositionConversion.Classify(host, source, destination)
+        }
+
+        if ExpressionTreeTypes.TryGetDelegateType(destination, out let expressionTreeDelegate) &&
+            source is NamedTypeSymbol sourceDelegate &&
+            (sourceDelegate.TypeKind == TypeKind.Delegate || sourceDelegate.GetDelegateInvokeMethod() is not null) &&
+            SymbolEqualityComparer.Default.Equals(sourceDelegate, expressionTreeDelegate) {
+            return Conversion(isImplicit: true, isReference: true)
+        }
+
+        if source.ContainsErrorType() || destination.ContainsErrorType() {
+            return Conversion(isImplicit: true, isIdentity: true)
+        }
+
+        if source is LiteralTypeSymbol litSrc && destination is LiteralTypeSymbol litDest {
+            return if object.Equals(litSrc.ConstantValue, litDest.ConstantValue) {
+                Conversion(isImplicit: true, isIdentity: true)
+            } else {
+                Conversion.None
+            }
+        }
+
+        if destination is LiteralTypeSymbol {
+            return Conversion.None
+        }
+
+        if let literal: LiteralTypeSymbol = source {
+            let underlying = literal.UnderlyingType.SpecialType
+            if destination.TypeKind == TypeKind.Enum &&
+                (NumericConversion.IsFixedIntegral(underlying) || underlying is SpecialType.System_IntPtr or SpecialType.System_UIntPtr) &&
+                IsIntegerZero(literal.ConstantValue) {
+                return Conversion(isImplicit: true, isNumeric: true)
+            }
+
+            if underlying == SpecialType.System_Int32 && NumericConversion.FitsInt32Constant(literal.ConstantValue, destination.SpecialType) {
+                return Conversion(isImplicit: true, isNumeric: true)
+            }
+        }
+
+        if destination.SpecialType == SpecialType.System_Threading_Tasks_Task && IsUnitTask(source) ||
+            source.SpecialType == SpecialType.System_Threading_Tasks_Task && IsUnitTask(destination) {
+            return Conversion(isImplicit: true, isIdentity: true)
+        }
+
+        if let unionResult: Conversion = DiscriminatedUnionConversion.Classify(host, source, destination) {
+            return unionResult
+        }
+
+        let pointer = PointerConversion.Classify(source, destination)
+        if pointer.Exists {
+            return pointer
+        }
+
+        if source is ArrayTypeSymbol sourceArray && destination is ArrayTypeSymbol destinationArray {
+            return ArrayConversion.Classify(host, sourceArray, destinationArray, host.AllowArrayCovariance)
+        }
+
+        if source.MetadataIdentityEquals(destination) && !Conversion.IsNullable(source) && !Conversion.IsNullable(destination) {
+            return Conversion(isImplicit: true, isIdentity: true)
+        }
+
+        if source.TypeKind == TypeKind.Null {
+            if destination.TypeKind == TypeKind.Nullable {
+                return Conversion(isImplicit: true, isReference: true)
+            }
+            return Conversion.None
+        }
+
+        if source is NullableTypeSymbol || destination is NullableTypeSymbol {
+            let nullable = NullableConversion.Classify(host, source, destination, includeUserDefined)
+            if nullable.Exists {
+                return nullable
+            }
+        }
+
+        if source.SpecialType == SpecialType.System_Void {
+            return Conversion.None
+        }
+
+        if SemanticFacts.MayBeRefLike(source) && destination.IsReferenceType {
+            return Conversion.None
+        }
+
+        let boxing = BoxingConversion.Classify(source, destination, host.SupportsFunctionReturnTypeProjection)
+        if boxing.Exists {
+            return boxing
+        }
+
+        let objType = host.GetSpecialType(SpecialType.System_Object)
+        if destination.MetadataIdentityEquals(objType) {
+            if source.MetadataIdentityEquals(objType) {
+                return Conversion.None
+            }
+
+            return Conversion(isImplicit: true, isReference: !source.IsValueType, isBoxing: source.IsValueType)
+        }
+
+        if let literalSource: LiteralTypeSymbol = source {
+            return host.ClassifyConversion(literalSource.UnderlyingType, destination, includeUserDefined)
+        }
+
+        if ImplicitReferenceConversion.Exists(host, source, destination) {
+            return Conversion(isImplicit: true, isReference: true)
+        }
+
+        if ExplicitReferenceConversion.Exists(source, destination) {
+            return Conversion(isReference: true)
+        }
+
+        if source is NamedTypeSymbol { TypeKind: TypeKind.Enum } &&
+            (NumericConversion.IsFixedIntegral(destination.SpecialType) || destination is NamedTypeSymbol { TypeKind: TypeKind.Enum }) {
+            return Conversion(isNumeric: true)
+        }
+
+        if destination is NamedTypeSymbol { TypeKind: TypeKind.Enum } && NumericConversion.IsFixedIntegral(source.SpecialType) {
+            return Conversion(isNumeric: true)
+        }
+
+        let numeric = NumericConversion.Classify(source.SpecialType, destination.SpecialType)
+        if numeric.Exists {
+            return numeric
+        }
+
+        if includeUserDefined {
+            let span = SpanConversion.Classify(host, source, destination)
+            if span.Exists {
+                return span
+            }
+
+            let userDefined = UserDefinedConversion.Classify(host, source, destination, isChecked)
+            if userDefined.Exists {
+                return userDefined
+            }
+        }
+
+        if source.TryGetUnionCase() is UnionCaseTypeSymbol variant &&
+            !SymbolEqualityComparer.Default.Equals(source, variant.Union) {
+            let unionConversion = host.ClassifyConversion(variant.Union, destination, includeUserDefined)
+            if unionConversion.Exists {
+                return unionConversion
+            }
+        }
+
+        return Conversion.None
+    }
+
+    private static func IsUnitTask(type: TypeSymbol) -> bool {
+        let named: NamedTypeSymbol = type else {
+            return false
+        }
+        if named.TypeKind == TypeKind.Error || named.OriginalDefinition?.SpecialType != SpecialType.System_Threading_Tasks_Task_T {
+            return false
+        }
+        let arguments = named.TypeArguments
+        return arguments.Length == 1 && arguments[0].SpecialType == SpecialType.System_Unit
+    }
+
+    private static func IsIntegerZero(value: object?) -> bool {
+        return match value {
+            sbyte n => n == 0
+            byte n => n == 0
+            short n => n == 0
+            ushort n => n == 0
+            int n => n == 0
+            uint n => n == 0
+            long n => n == 0
+            ulong n => n == 0
+            nint n => (long)n == 0
+            nuint n => (ulong)n == 0
+            _ => false
+        }
+    }
+}
