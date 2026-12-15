@@ -11,6 +11,28 @@ namespace Raven.CodeAnalysis.Tests.Semantics;
 public sealed class UnionPatternAccessorTests
 {
     [Fact]
+    public void ExplicitExtractionRequiresTheRequestedClosedOutputType()
+    {
+        var definition = Type("Box");
+        var first = Accessor(Construct(definition, Type("Number")));
+        var text = Construct(definition, Type("Text"));
+        var second = Accessor(text);
+        var carrier = Carrier(first, second);
+
+        Assert.Same(second, DiscriminatedUnionConversion.FindExtractor(carrier, text));
+        Assert.Null(DiscriminatedUnionConversion.FindExtractor(carrier, Construct(definition, Type("Other"))));
+    }
+
+    [Fact]
+    public void ExplicitExtractionSkipsPrivateAndRefAccessors()
+    {
+        var member = Type("Item");
+        var hidden = Accessor(member);
+        Set(hidden, "get_DeclaredAccessibility", Accessibility.Private);
+        Assert.Null(DiscriminatedUnionConversion.FindExtractor(Carrier(hidden, Accessor(member, RefKind.Ref)), member));
+    }
+
+    [Fact]
     public void NominalCaseReadsPayloadsDirectlyInSourceOrder()
     {
         var services = new PatternServices();
@@ -456,6 +478,7 @@ public sealed class UnionPatternAccessorTests
         var result = Type("Boolean");
         Set(result, "get_SpecialType", SpecialType.System_Boolean);
         Set(method, "get_IsStatic", false);
+        Set(method, "get_DeclaredAccessibility", Accessibility.Public);
         Set(method, "get_ReturnType", result);
         Set(method, "get_Parameters", ImmutableArray.Create(parameter));
         return method;

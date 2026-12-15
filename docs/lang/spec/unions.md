@@ -254,9 +254,11 @@ let left = (int)outcome
   construct the `List<string>` alternative.
   `TryGetValue(out CaseType)` exposes carrier inspection for each case type but
   does not add extra variants when constructors already define that set.
-* An explicit cast from the carrier to a variant type succeeds only when the
-  carrier currently holds that variant; otherwise it throws
-  `InvalidCastException`.
+* Explicit extraction requires a matching variant type, including its generic
+  arguments. For example, `Choice(List<int> | List<string>)` supports extraction
+  as `List<string>` but provides no union conversion to `List<bool>`.
+  A cast to a declared variant throws `InvalidCastException` if a different
+  variant is active.
 * Pattern matching is preferred to explicit casts for ordinary extraction.
 
 In pattern position:

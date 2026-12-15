@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Explicit discriminated union extraction (2026-12-15)
+
+C# and Raven now select a public instance `bool TryGetValue(out T)` by the
+requested output type. The classifier and .NET emitter use the same lookup.
+The imported carrier regression reproduced an invalid conversion from
+`Choice(List<int> | List<string>)` to `List<bool>` before the fix. Runtime
+coverage extracts the second closed alternative. Open generic pattern
+inference remains separate from explicit extraction.
+
+On .NET 11, 323 focused tests and 6,790 C# parity cases passed. The isolated
+Raven component passed ILVerify and 668 shared cases. The native backend
+was not executed for this slice. Carrier construction and case compatibility
+still run in the C# compilation driver.
+
 ## Native extension conversion imports (2026-12-15)
 
 The C# native adapter now supplies imported operators to the shared selection

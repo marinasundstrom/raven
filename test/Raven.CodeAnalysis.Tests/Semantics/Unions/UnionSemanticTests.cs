@@ -499,12 +499,15 @@ union Mixed {
         foreach (var argument in new[] { SpecialType.System_Int32, SpecialType.System_String })
         {
             var member = list.Construct(compilation.GetSpecialType(argument));
+            Assert.True(compilation.ClassifyConversion(carrier, member).IsUnion);
             Assert.True(carrier.TryGetUnionCarrierConstructor(member, out var selected));
             var parameter = Assert.IsAssignableFrom<NamedTypeSymbol>(Assert.Single(selected.Parameters).Type);
             Assert.Equal(argument, Assert.Single(parameter.TypeArguments).SpecialType);
         }
 
-        Assert.False(carrier.TryGetUnionCarrierConstructor(list.Construct(compilation.GetSpecialType(SpecialType.System_Boolean)), out _));
+        var absent = list.Construct(compilation.GetSpecialType(SpecialType.System_Boolean));
+        Assert.False(carrier.TryGetUnionCarrierConstructor(absent, out _));
+        Assert.False(compilation.ClassifyConversion(carrier, absent).Exists);
     }
 
     [Fact]

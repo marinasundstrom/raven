@@ -1,0 +1,26 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class DiscriminatedUnionConversion {
+    // An out slot must match the requested storage, including closed generic arguments.
+    internal static func FindExtractor(owner: NamedTypeSymbol, member: TypeSymbol) -> MethodSymbol? {
+        for symbol in owner.GetMembers("TryGetValue") {
+            let method: MethodSymbol = symbol else {
+                continue
+            }
+            if method.IsStatic || method.DeclaredAccessibility != Accessibility.Public ||
+                method.ReturnType.SpecialType != SpecialType.System_Boolean {
+                continue
+            }
+
+            let parameters = method.Parameters
+            if parameters.Length == 1 && parameters[0].RefKind == RefKind.Out &&
+                SymbolEqualityComparer.Default.Equals(parameters[0].GetByRefElementType(), member) {
+                return method
+            }
+        }
+
+        return null
+    }
+}

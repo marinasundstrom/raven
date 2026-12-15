@@ -264,8 +264,8 @@ public partial class Compilation : UserDefinedConversionServices, NullableConver
 
         if (source is NamedTypeSymbol sourceNamedUnion &&
             sourceNamedUnion.TryGetUnion() is not null &&
-            destination is TypeSymbol destinationMemberType &&
-            FindUnionTryGetValueMethod(sourceNamedUnion, destinationMemberType) is not null)
+            DiscriminatedUnionConversion.FindExtractor(
+                UnionFacts.GetMemberProvider(sourceNamedUnion) ?? sourceNamedUnion, destination) is not null)
         {
             return Finalize(new Conversion(
                 isImplicit: false,
@@ -734,29 +734,5 @@ public partial class Compilation : UserDefinedConversionServices, NullableConver
         }
 
         return true;
-    }
-
-    private static MethodSymbol? FindUnionTryGetValueMethod(NamedTypeSymbol unionType, TypeSymbol memberType)
-    {
-        foreach (var method in (UnionFacts.GetMemberProvider(unionType) ?? unionType).GetMembers("TryGetValue").OfType<MethodSymbol>())
-        {
-            if (method.IsStatic || method.DeclaredAccessibility != Accessibility.Public ||
-                method.ReturnType.SpecialType != SpecialType.System_Boolean || method.Parameters.Length != 1)
-                continue;
-
-            var parameter = method.Parameters[0];
-            if (parameter.RefKind != RefKind.Out)
-                continue;
-
-            if (SymbolEqualityComparer.Default.Equals(parameter.GetByRefElementType(), memberType))
-                return method;
-
-            var parameterDefinition = parameter.GetByRefElementType().OriginalDefinition ?? parameter.GetByRefElementType();
-            var memberDefinition = memberType.OriginalDefinition ?? memberType;
-            if (SymbolEqualityComparer.Default.Equals(parameterDefinition, memberDefinition))
-                return method;
-        }
-
-        return null;
     }
 }

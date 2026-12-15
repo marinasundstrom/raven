@@ -1550,6 +1550,11 @@ import System.Collections.Generic.*
 union Choice(List<int> | List<string>)
 
 class Runner {
+    public static func ExtractText() -> List<string> {
+        let value: Choice = List<string>()
+        return (List<string>)value
+    }
+
     public static func IsText() -> bool {
         let value: Choice = List<string>()
         return value is List<string>
@@ -1574,6 +1579,7 @@ class Runner {
 
         using var loaded = TestAssemblyLoader.LoadFromStream(image, TestMetadataReferences.Default);
         var runner = loaded.Assembly.GetType("Runner", throwOnError: true)!;
+        Assert.IsType<System.Collections.Generic.List<string>>(runner.GetMethod("ExtractText")!.Invoke(null, null));
         Assert.Equal(true, runner.GetMethod("IsText")!.Invoke(null, null));
         Assert.Equal(false, runner.GetMethod("IsNumber")!.Invoke(null, null));
     }

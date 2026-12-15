@@ -572,18 +572,7 @@ internal abstract class Generator
     private bool EmitExplicitUnionExtraction(NamedTypeSymbol unionType, TypeSymbol memberType)
     {
         var provider = UnionFacts.GetMemberProvider(unionType);
-        var tryGetMethod = (provider ?? unionType)
-            .GetMembers("TryGetValue")
-            .OfType<MethodSymbol>()
-            .FirstOrDefault(method =>
-                !method.IsStatic &&
-                method.Parameters.Length == 1 &&
-                method.Parameters[0].RefKind == RefKind.Out &&
-                (SymbolEqualityComparer.Default.Equals(method.Parameters[0].GetByRefElementType(), memberType) ||
-                 SymbolEqualityComparer.Default.Equals(
-                     method.Parameters[0].GetByRefElementType().OriginalDefinition ?? method.Parameters[0].GetByRefElementType(),
-                     memberType.OriginalDefinition ?? memberType)));
-
+        var tryGetMethod = DiscriminatedUnionConversion.FindExtractor(provider ?? unionType, memberType);
         if (tryGetMethod is null)
             return false;
 
