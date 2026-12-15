@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Nullable conversions (2026-12-15)
+
+C# and Raven share the nullable conversion algorithm through a small
+classification service. Lifting retains the underlying conversion's
+explicitness and selected method or union constructor. The previous
+classifier silently accepted narrowing from long to int? and unboxing
+from object to int? as implicit. It rejected explicit object? to int?
+unboxing. The .NET emitter now unboxes directly to the nullable type.
+Runtime tests cover null, a boxed int and an incompatible boxed long.
+Checked nullable casts retain their existing diagnostic.
+
+On .NET 11, 246 focused tests and 6,765 C# parity cases passed. The isolated
+Raven build passed ILVerify and 643 shared cases, including nine nullable
+classifier cases. The compilation entry point and emitter still run in the
+C# host. Native neoCLR execution and self-hosting remain unverified.
+
 ## Boxing and open function results (2026-12-15)
 
 C# and Raven now use the same value-to-carrier check in both directions.

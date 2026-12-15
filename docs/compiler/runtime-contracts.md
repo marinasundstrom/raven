@@ -1,5 +1,15 @@
 # Runtime Contracts
 
+## Nullable conversion classification (2026-12-15)
+
+Lifting preserves explicitness, alias and operator information, and any
+selected union constructor. A nullable object can unbox explicitly to a
+nullable value. The .NET emitter unboxes to the complete `Nullable<T>` type
+so a null reference produces an empty value. Native code generation still
+requires target support for the destination type and unboxing. This change
+introduces no mapping to neoCLR Optional and leaves the checked nullable
+cast diagnostic in place.
+
 ## Implicit reference conversions (2026-12-15)
 
 The shared classifier checks delegate variance against standard conversions

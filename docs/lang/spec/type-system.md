@@ -271,6 +271,11 @@ records the annotation. This ABI difference does not change Raven's
 source-level rules. The expression's static type remains `T?`; Raven does not
 silently replace it with a separate flow-sensitive type after a null check.
 
+When converting a value to a nullable value type, the underlying conversion
+determines whether a cast is required. For example, `int` widens implicitly to
+`long?`, while `long` to `int?` requires a cast. The same distinction applies
+when both value types are nullable. See [nullable casts and unboxing](../nullability.md#nullable-value-conversions).
+
 For an unconstrained generic parameter, `T?` is an annotation on `T`. Substituting
 a value type preserves that value type's representation; it does not introduce
 `System.Nullable<T>`. Conversions between that annotated substitution and the

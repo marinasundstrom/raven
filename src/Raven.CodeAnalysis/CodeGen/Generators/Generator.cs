@@ -297,6 +297,13 @@ internal abstract class Generator
         if (to is NullableTypeSymbol nullableTo &&
             nullableTo.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType)
         {
+            if (conversion.IsUnboxing && !fromClrType.IsValueType)
+            {
+                // Unbox the nullable itself so a null reference yields an empty value.
+                ILGenerator.Emit(OpCodes.Unbox_Any, toClrType);
+                return;
+            }
+
             if (conversion.IsLifted &&
                 from is NullableTypeSymbol fromNullable &&
                 fromNullable.GetNullableAbiProjection() == NullableAbiProjection.NullableValueType)

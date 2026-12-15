@@ -11,6 +11,26 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class ClassifyConversionTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(SpecialType.System_Int64, false)]
+    [InlineData(SpecialType.System_Int64, true)]
+    [InlineData(SpecialType.System_Object, false)]
+    [InlineData(SpecialType.System_Object, true)]
+    public void NullableDestinationPreservesExplicitConversion(SpecialType sourceType, bool nullable)
+    {
+        var compilation = CreateCompilation();
+        TypeSymbol source = compilation.GetSpecialType(sourceType);
+        if (nullable)
+            source = source.GetNullableType();
+        var target = compilation.GetSpecialType(SpecialType.System_Int32).GetNullableType();
+        var conversion = compilation.ClassifyConversion(source, target);
+        Assert.True(conversion.IsExplicit);
+        Assert.True(conversion.IsLifted);
+        Assert.Equal(sourceType == SpecialType.System_Object, conversion.IsUnboxing);
+        Assert.Equal(sourceType == SpecialType.System_Int64, conversion.IsNumeric);
+        Assert.False(conversion.IsReference);
+    }
+
     [Fact]
     [Trait("Target", "Shared")]
     public void ClassConstrainedParameter_DoesNotConvertToUnrelatedClass()

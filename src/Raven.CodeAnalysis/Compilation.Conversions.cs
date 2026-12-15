@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : StandardConversionServices
+public partial class Compilation : StandardConversionServices, NullableConversionServices
 {
     Conversion StandardConversionServices.ClassifyStandard(TypeSymbol source, TypeSymbol destination) =>
         ClassifyConversion(source, destination, includeUserDefined: false);
@@ -343,108 +343,11 @@ public partial class Compilation : StandardConversionServices
             return Conversion.None;
         }
 
-        if (source is NullableTypeSymbol nullableSource)
+        if (source is NullableTypeSymbol || destination is NullableTypeSymbol)
         {
-            if (!nullableSource.UnderlyingType.IsValueType)
-            {
-                if (destination is NullableTypeSymbol nullableReferenceDestination &&
-                    !nullableReferenceDestination.UnderlyingType.IsValueType)
-                {
-                    var conv = ClassifyConversion(nullableSource.UnderlyingType, nullableReferenceDestination.UnderlyingType, includeUserDefined);
-                    if (conv.Exists)
-                    {
-                        return Finalize(new Conversion(
-                            isImplicit: conv.IsImplicit,
-                            isIdentity: conv.IsIdentity,
-                            isNumeric: conv.IsNumeric,
-                            isReference: true,
-                            isBoxing: conv.IsBoxing,
-                            isUnboxing: conv.IsUnboxing,
-                            isPointer: conv.IsPointer,
-                            isDiscriminatedUnion: conv.IsUnion,
-                            isLifted: true,
-                            isUserDefined: conv.IsUserDefined,
-                            isAlias: conv.IsAlias,
-                            methodSymbol: conv.MethodSymbol,
-                            constructorSymbol: conv.ConstructorSymbol));
-                    }
-                }
-                else if (nullableSource.UnderlyingType.IsReferenceType && destination.IsReferenceType)
-                {
-                    // An explicit reference cast may assert a nonnullable target,
-                    // while retaining the CLR cast's null-preserving behavior.
-                    // Do not let annotation narrowing become an implicit conversion.
-                    var referenceConversion = ClassifyConversion(nullableSource.UnderlyingType, destination, includeUserDefined: false);
-                    if (referenceConversion.IsIdentity || referenceConversion.IsReference)
-                        return Finalize(new Conversion(isImplicit: false, isReference: true, isAlias: referenceConversion.IsAlias));
-                }
-            }
-            else
-            {
-                if (destination is NullableTypeSymbol nullableDestination && nullableDestination.UnderlyingType.IsValueType)
-                {
-                    var conv2 = ClassifyConversion(nullableSource.UnderlyingType, nullableDestination.UnderlyingType, includeUserDefined);
-                    if (conv2.Exists)
-                    {
-                        return Finalize(new Conversion(
-                            isImplicit: conv2.IsImplicit,
-                            isIdentity: conv2.IsIdentity,
-                            isNumeric: conv2.IsNumeric,
-                            isReference: conv2.IsReference,
-                            isBoxing: conv2.IsBoxing,
-                            isUnboxing: conv2.IsUnboxing,
-                            isUserDefined: conv2.IsUserDefined,
-                            isAlias: conv2.IsAlias,
-                            isLifted: true,
-                            methodSymbol: conv2.MethodSymbol));
-                    }
-                }
-
-                var conv3 = ClassifyConversion(nullableSource.UnderlyingType, destination, includeUserDefined);
-                if (conv3.Exists)
-                {
-                    var isImplicit = !destination.IsValueType && conv3.IsImplicit;
-                    return Finalize(new Conversion(
-                        isImplicit: isImplicit,
-                        isIdentity: conv3.IsIdentity,
-                        isNumeric: conv3.IsNumeric,
-                        isReference: conv3.IsReference,
-                        isBoxing: conv3.IsBoxing,
-                        isUnboxing: conv3.IsUnboxing,
-                        isUserDefined: conv3.IsUserDefined,
-                        isAlias: conv3.IsAlias,
-                        isLifted: true,
-                        methodSymbol: conv3.MethodSymbol));
-                }
-            }
-        }
-
-        if (destination is NullableTypeSymbol nullableDest)
-        {
-            if (!nullableDest.UnderlyingType.IsValueType)
-            {
-                var conv = ClassifyConversion(source, nullableDest.UnderlyingType, includeUserDefined);
-                if (conv.Exists)
-                    return Finalize(conv);
-            }
-            else
-            {
-                var conv = ClassifyConversion(source, nullableDest.UnderlyingType, includeUserDefined);
-                if (conv.Exists)
-                {
-                    return Finalize(new Conversion(
-                        isImplicit: true,
-                        isIdentity: false,
-                        isNumeric: conv.IsNumeric,
-                        isReference: conv.IsReference || !source.IsValueType,
-                        isBoxing: conv.IsBoxing,
-                        isUnboxing: conv.IsUnboxing,
-                        isUserDefined: conv.IsUserDefined,
-                        isAlias: conv.IsAlias,
-                        isLifted: true,
-                        methodSymbol: conv.MethodSymbol));
-                }
-            }
+            var nullable = NullableConversion.Classify(this, source, destination, includeUserDefined);
+            if (nullable.Exists)
+                return Finalize(nullable);
         }
 
         if (source.SpecialType == SpecialType.System_Void)

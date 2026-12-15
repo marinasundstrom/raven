@@ -330,6 +330,17 @@ func HasCount(value: int?) -> bool => value.HasValue
 references. Members of the contained value still require explicit handling.
 The neoCLR target owns its nullable representation and runtime APIs separately.
 
+## Nullable value conversions
+
+Adding `?` to a value type preserves the conversion required for its present
+values. A narrowing conversion such as `long` to `int?` still needs a cast.
+
+**.NET only — nullable unboxing.** Given `value: object?`, the expression
+`(int?)value` produces null for a null reference and the original integer for
+a boxed `int`. A boxed `long` throws `InvalidCastException` even if its value
+would fit in an `int`. Unboxing checks the runtime type before any numeric
+conversion can take place.
+
 ## Explicit reference casts
 
 An ordinary `(T)value` cast accepts a nullable reference operand when its

@@ -1,0 +1,61 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface NullableConversionServices {
+    func ClassifyConversion(source: TypeSymbol, destination: TypeSymbol, includeUserDefined: bool) -> Conversion
+}
+
+internal static class NullableConversion {
+    internal static func Classify(host: NullableConversionServices, source: TypeSymbol,
+        destination: TypeSymbol, includeUserDefined: bool) -> Conversion {
+        if let nullableSource: NullableTypeSymbol = source {
+            let from = nullableSource.UnderlyingType
+            if let nullableTarget: NullableTypeSymbol = destination {
+                let to = nullableTarget.UnderlyingType
+                if from.IsValueType == to.IsValueType {
+                    let inner = host.ClassifyConversion(from, to, includeUserDefined)
+                    if inner.Exists {
+                        return Lift(inner, inner.IsImplicit, inner.IsIdentity, inner.IsReference || !to.IsValueType)
+                    }
+                } else if to.IsValueType {
+                    // A null box unboxes to an empty nullable value.
+                    let unbox = host.ClassifyConversion(from, to, false)
+                    if unbox.IsUnboxing {
+                        return Lift(unbox, false, false, false)
+                    }
+                }
+            } else if from.IsReferenceType && destination.IsReferenceType {
+                let cast = host.ClassifyConversion(from, destination, false)
+                if cast.IsIdentity || cast.IsReference {
+                    return Conversion(isReference: true, isAlias: cast.IsAlias)
+                }
+            }
+
+            if from.IsValueType {
+                let inner = host.ClassifyConversion(from, destination, includeUserDefined)
+                if inner.Exists {
+                    return Lift(inner, !destination.IsValueType && inner.IsImplicit, inner.IsIdentity, inner.IsReference)
+                }
+            }
+        }
+
+        let target: NullableTypeSymbol = destination else {
+            return Conversion.None
+        }
+
+        let inner = host.ClassifyConversion(source, target.UnderlyingType, includeUserDefined)
+        if !inner.Exists || !target.UnderlyingType.IsValueType {
+            return inner
+        }
+
+        return Lift(inner, inner.IsImplicit, false, inner.IsReference)
+    }
+
+    private static func Lift(inner: Conversion, isImplicit: bool, isIdentity: bool, isReference: bool) -> Conversion =>
+        Conversion(isImplicit: isImplicit, isIdentity: isIdentity, isReference: isReference,
+            isNumeric: inner.IsNumeric, isBoxing: inner.IsBoxing, isUnboxing: inner.IsUnboxing,
+            isPointer: inner.IsPointer, isDiscriminatedUnion: inner.IsUnion, isLifted: true,
+            isUserDefined: inner.IsUserDefined, isAlias: inner.IsAlias,
+            methodSymbol: inner.MethodSymbol, constructorSymbol: inner.ConstructorSymbol)
+}

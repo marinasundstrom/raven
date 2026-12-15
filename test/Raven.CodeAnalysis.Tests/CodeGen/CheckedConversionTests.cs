@@ -10,6 +10,16 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class CheckedConversionTests
 {
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNetNullableUnboxingPreservesNullAndChecksTheBoxedType()
+    {
+        using var loaded = Load("class Runner { static func Run(value: object?) -> int? => (int?)value }");
+        var run = loaded.Assembly.GetType("Runner")!.GetMethod("Run")!;
+        Assert.Null(run.Invoke(null, [null]));
+        Assert.Equal(42, run.Invoke(null, [42]));
+        Assert.IsType<InvalidCastException>(Assert.Throws<TargetInvocationException>(() => run.Invoke(null, [42L])).InnerException);
+    }
+
     [Fact]
     public void NativeIntegerConversionsPreserveSignednessAndCheckedBounds()
     {

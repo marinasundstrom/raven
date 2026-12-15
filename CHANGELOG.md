@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Nullable value targets now preserve explicit numeric narrowing and user-defined conversions. On .NET, an explicit cast from `object?` to `T?` for a value type `T` preserves null and checks the boxed type.
+
 - 2026-12-15: **neoCLR only** — Corrected conversion classification for open `ReturnType<T>` results. Conversion to `object` is implicit boxing and conversion back is explicit unboxing, including when `object` is annotated nullable.
 
 - 2026-12-15: Fixed implicit delegate and array variance for generic code. Differing type arguments require a known reference conversion. An unconstrained `T` can no longer make `Func<T>` implicitly convertible to `Func<object>`.
