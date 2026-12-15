@@ -665,7 +665,7 @@ internal partial class ExpressionGenerator
                 !TypesMatch(inputType, positionalInputType) &&
                 (positionalInputType.SpecialType == SpecialType.System_String ||
                     positionalInputType is ArrayTypeSymbol ||
-                    TryGetIndexableCollectionAccess(positionalInputType, out _));
+                    SequenceCollectionMembers.Resolve(positionalInputType) is not null);
 
             if (recoversSequenceTypeFromObject)
             {
@@ -711,7 +711,7 @@ internal partial class ExpressionGenerator
             }
 
             if (isSequencePattern &&
-                TryGetIndexableCollectionAccess(inputType, out var indexableAccess))
+                SequenceCollectionMembers.Resolve(inputType) is { } indexableAccess)
             {
                 EmitIndexableCollectionPattern(tuplePattern, inputType, indexableAccess, scope, matchedInputLocal);
                 return;
@@ -885,11 +885,11 @@ internal partial class ExpressionGenerator
     private void EmitIndexableCollectionPattern(
         BoundPositionalPattern pattern,
         TypeSymbol inputType,
-        (NamedTypeSymbol InterfaceType, MethodSymbol CountGetter, MethodSymbol IndexerGetter, TypeSymbol ElementType) access,
+        SequenceCollectionAccess access,
         Generator scope,
         IILocal? matchedInputLocal)
     {
-        var interfaceClrType = ResolveClrType(access.InterfaceType);
+        var interfaceClrType = ResolveClrType(access.ReceiverType);
         var collectionLocal = ILGenerator.DeclareLocal(interfaceClrType);
         var lengthLocal = ILGenerator.DeclareLocal(typeof(int));
         var indexLocal = ILGenerator.DeclareLocal(typeof(int));
@@ -903,18 +903,18 @@ internal partial class ExpressionGenerator
 
         // A value collection may expose indexing through an implemented interface.
         // Retain the original local separately for whole-pattern captures.
-        if (inputType.IsValueType && !access.InterfaceType.IsValueType)
+        if (inputType.IsValueType && !access.ReceiverType.IsValueType)
             ILGenerator.Emit(OpCodes.Box, ResolveClrType(inputType));
         ILGenerator.Emit(OpCodes.Stloc, collectionLocal);
 
-        if (!access.InterfaceType.IsValueType)
+        if (!access.ReceiverType.IsValueType)
         {
             ILGenerator.Emit(OpCodes.Ldloc, collectionLocal);
             ILGenerator.Emit(OpCodes.Brfalse, nullCollectionLabel);
         }
 
-        ILGenerator.Emit(access.InterfaceType.IsValueType ? OpCodes.Ldloca : OpCodes.Ldloc, collectionLocal);
-        ILGenerator.Emit(access.InterfaceType.IsValueType ? OpCodes.Call : OpCodes.Callvirt, GetMethodInfo(access.CountGetter));
+        ILGenerator.Emit(access.ReceiverType.IsValueType ? OpCodes.Ldloca : OpCodes.Ldloc, collectionLocal);
+        ILGenerator.Emit(access.ReceiverType.IsValueType ? OpCodes.Call : OpCodes.Callvirt, GetMethodInfo(access.LengthGetter));
         ILGenerator.Emit(OpCodes.Stloc, lengthLocal);
 
         ILGenerator.Emit(OpCodes.Ldloc, lengthLocal);
@@ -934,9 +934,9 @@ internal partial class ExpressionGenerator
 
         ILGenerator.Emit(OpCodes.Ldloc, arrayLocal);
         ILGenerator.Emit(OpCodes.Ldloc, indexLocal);
-        ILGenerator.Emit(access.InterfaceType.IsValueType ? OpCodes.Ldloca : OpCodes.Ldloc, collectionLocal);
+        ILGenerator.Emit(access.ReceiverType.IsValueType ? OpCodes.Ldloca : OpCodes.Ldloc, collectionLocal);
         ILGenerator.Emit(OpCodes.Ldloc, indexLocal);
-        ILGenerator.Emit(access.InterfaceType.IsValueType ? OpCodes.Call : OpCodes.Callvirt, GetMethodInfo(access.IndexerGetter));
+        ILGenerator.Emit(access.ReceiverType.IsValueType ? OpCodes.Call : OpCodes.Callvirt, GetMethodInfo(access.IndexerGetter));
         EmitStoreElement(elementType);
 
         ILGenerator.Emit(OpCodes.Ldloc, indexLocal);

@@ -6,6 +6,39 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class ValueCollectionPatternTests
 {
     [Theory]
+    [InlineData("class", "")]
+    [InlineData("struct", "")]
+    [InlineData("class", "val Count: int => 0")]
+    public void SequencePatternPrefersPublicLength(string kind, string count)
+        => AssertRun("if values is [{ Value: string item }] { return item }; return \"none\"", true, $$"""
+            public {{kind}} Values {
+                val Length: int => 1
+                {{count}}
+                val self[index: int]: Item => Item("yes")
+            }
+            """, "Values()");
+
+    [Theory]
+    [InlineData("private val Count: int => 1", "val self[index: int]: int => 1")]
+    [InlineData("static val Count: int => 1", "val self[index: int]: int => 1")]
+    [InlineData("val Count: int => 1", "private val self[index: int]: int => 1")]
+    public void SequencePatternRequiresPublicInstanceGetters(string count, string indexer)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            public class Values {
+                {{count}}
+                {{indexer}}
+            }
+            public class Probe {
+                static func Run(values: Values) -> bool => values is [1]
+            }
+            """);
+        var compilation = Compilation.Create("InvalidSequence", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.Contains(compilation.GetDiagnostics(), d => d.Id == "RAV2102");
+    }
+
+    [Theory]
     [InlineData("let [{ Value: string item }] = values else { return \"none\" }; return item", true)]
     [InlineData("let [{ Value: string item }] = values else { return \"none\" }; return item", false)]
     [InlineData("if let [{ Value: string item }] = values { return item }; return \"none\"", true)]

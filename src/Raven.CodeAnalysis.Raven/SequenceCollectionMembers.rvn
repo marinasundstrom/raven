@@ -3,7 +3,53 @@ namespace Raven.CodeAnalysis
 import System.Collections.Generic.*
 import System.Linq.*
 
+internal readonly record struct SequenceCollectionAccess(ReceiverType: NamedTypeSymbol,
+    LengthGetter: MethodSymbol, IndexerGetter: MethodSymbol) {
+    internal val ElementType: TypeSymbol => IndexerGetter.ReturnType
+}
+
 internal static class SequenceCollectionMembers {
+    internal static func Resolve(input: TypeSymbol) -> SequenceCollectionAccess? {
+        let type: NamedTypeSymbol = input else {
+            return null
+        }
+        // Prefer a complete direct shape, including on structs where an interface call would box.
+        if let direct: SequenceCollectionAccess = ResolveCandidate(type) {
+            return direct
+        }
+
+        for inherited in type.AllInterfaces {
+            if let access: SequenceCollectionAccess = ResolveCandidate(inherited) {
+                return access
+            }
+        }
+        return null
+    }
+
+    private static func ResolveCandidate(type: NamedTypeSymbol) -> SequenceCollectionAccess? {
+        let length: MethodSymbol = FindLength(type, "Length") ?? FindLength(type, "Count") else {
+            return null
+        }
+        for property in GetProperties(type, "Item") {
+            if property.Name == "Item" && property.Parameters.Length == 1 &&
+                property.Parameters[0].Type.SpecialType == SpecialType.System_Int32 &&
+                property.GetMethod is MethodSymbol { IsStatic: false, DeclaredAccessibility: Accessibility.Public } getter {
+                return SequenceCollectionAccess(type, length, getter)
+            }
+        }
+        return null
+    }
+
+    private static func FindLength(type: NamedTypeSymbol, name: string) -> MethodSymbol? {
+        for property in GetProperties(type, name) {
+            if property.Name == name && property.Parameters.IsEmpty && property.Type.SpecialType == SpecialType.System_Int32 &&
+                property.GetMethod is MethodSymbol { IsStatic: false, DeclaredAccessibility: Accessibility.Public } getter {
+                return getter
+            }
+        }
+        return null
+    }
+
     // Interface collection shapes may split Count and Item across base interfaces.
     internal static func GetProperties(type: NamedTypeSymbol, name: string) -> IEnumerable<PropertySymbol> {
         for property in type.GetMembers(name).OfType<PropertySymbol>() {

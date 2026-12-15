@@ -119,7 +119,7 @@ internal partial class BlockBinder
                         if (!coversLength)
                             return (inputType, pattern);
 
-                        if (!TryGetSequenceDeconstructionElementType(inputType, out var elementType))
+                        if (GetSequenceElementType(inputType) is not { } elementType)
                             return (inputType, pattern);
 
                         for (var i = 0; i < positional.Elements.Length; i++)

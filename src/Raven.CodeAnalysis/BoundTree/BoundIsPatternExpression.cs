@@ -1149,8 +1149,8 @@ internal partial class BlockBinder
         var patternType = inputType;
         var reason = BoundExpressionReason.None;
         var (elementWidths, elementKinds, restIndex) = GetSequencePatternLayout(syntax.Elements);
-        var elementType = Compilation.ErrorTypeSymbol;
-        if (!TryGetSequencePatternElementType(inputType, out elementType))
+        var elementType = GetSequenceInputElementType(inputType);
+        if (elementType is null)
         {
             if (inputType.TypeKind != TypeKind.Error)
             {
@@ -1194,74 +1194,6 @@ internal partial class BlockBinder
     private BoundPattern BindDictionaryPattern(DictionaryPatternSyntax syntax, TypeSymbol? inputType)
         => DictionaryPatternBinding.Bind(this, _diagnostics, syntax,
             inputType ?? Compilation.GetSpecialType(SpecialType.System_Object), null);
-
-    private bool TryGetSequencePatternElementType(TypeSymbol inputType, out TypeSymbol elementType)
-    {
-        elementType = Compilation.ErrorTypeSymbol;
-        inputType = inputType.GetNonNullableType();
-
-        if (inputType.TypeKind == TypeKind.Error)
-            return false;
-
-        if (inputType is ArrayTypeSymbol arrayType)
-        {
-            elementType = arrayType.ElementType;
-            return true;
-        }
-
-        if (inputType.SpecialType == SpecialType.System_String)
-        {
-            elementType = Compilation.GetSpecialType(SpecialType.System_Char);
-            return true;
-        }
-
-        if (inputType is NamedTypeSymbol namedType)
-        {
-            foreach (var candidate in EnumerateSelfAndInterfaces(namedType))
-            {
-                if (!TryGetIndexableElementType(candidate, out var indexerElementType))
-                    continue;
-
-                elementType = indexerElementType;
-                return true;
-            }
-        }
-
-        return false;
-
-        static IEnumerable<NamedTypeSymbol> EnumerateSelfAndInterfaces(NamedTypeSymbol type)
-        {
-            yield return type;
-            foreach (var iface in type.AllInterfaces)
-                yield return iface;
-        }
-
-        static bool TryGetIndexableElementType(NamedTypeSymbol type, out TypeSymbol indexerElementType)
-        {
-            indexerElementType = default!;
-
-            var hasCount = SequenceCollectionMembers.GetProperties(type, "Count")
-                .Any(static property =>
-                    property.Parameters.Length == 0 &&
-                    property.Type.SpecialType == SpecialType.System_Int32 &&
-                    property.GetMethod is not null);
-
-            if (!hasCount)
-                return false;
-
-            var indexer = SequenceCollectionMembers.GetProperties(type, "Item")
-                .FirstOrDefault(static property =>
-                    property.Parameters.Length == 1 &&
-                    property.Parameters[0].Type.SpecialType == SpecialType.System_Int32 &&
-                    property.GetMethod is not null);
-
-            if (indexer is null)
-                return false;
-
-            indexerElementType = indexer.Type;
-            return true;
-        }
-    }
 
     private BoundPattern BindPositionalPatternElement(PatternSyntax syntax, TypeSymbol? expectedType)
     {

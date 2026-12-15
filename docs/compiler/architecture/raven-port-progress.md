@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Sequence collection member lookup (2026-12-15)
+
+Both implementations resolve a sequence receiver, public instance length
+getter and integer indexer together. Matching, deconstruction, parameter
+coverage and the .NET emitter now use the same choice. A directly indexable
+struct can stay in value storage. The deconstruction emitter no longer
+repeats the member search.
+
+On .NET 11, 300 focused tests passed, including six new source cases.
+All 6,222 C# parity cases passed. The same 11 lookup tests passed against
+an isolated Raven assembly with internal access to the integrated library
+and an intact closed hierarchy. IL verification passed. Full bootstrap
+and native neoCLR execution remain unverified.
+
 ## Dictionary pattern binding (2026-12-15)
 
 Matching and deconstruction now use one entry-binding pass in each

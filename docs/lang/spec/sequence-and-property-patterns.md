@@ -9,10 +9,13 @@ about without unpacking the value step by step.
   pattern matches the corresponding element or segment.
 
   * Sequence patterns are supported for arrays (`T[]`), `string`, and indexable
-    collection types (`Count` + integer indexer, for example `IList<T>` /
-    `IReadOnlyList<T>`). For interface inputs, these properties may be declared
-    on different inherited interfaces; for example `IList<T>` inherits `Count`
-    from `ICollection<T>`.
+    collection types. An indexable collection needs public instance getters
+    for an `int` property named `Length` or `Count` and an indexer taking
+    one `int`. A complete set of members on the input type takes precedence
+    over an implemented interface. Within each type, `Length` takes
+    precedence over `Count`. An interface can inherit these members from
+    different interfaces. For example, `IList<T>` inherits `Count` from
+    `ICollection<T>`.
   * The same bracketed shape is also used for collection deconstruction
     assignments and declarations (`[let a, let b] = values`), which support
     arrays, `string`, and indexable collection types.

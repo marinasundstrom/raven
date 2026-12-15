@@ -1,5 +1,20 @@
 # Syntactic and semantic stabilization
 
+## Sequence member resolution (2026-12-15)
+
+Matching looked for Count alone and accepted private or static accessors.
+Deconstruction accepted either Length or Count, and emission performed
+another lookup with its own preference for interfaces on value types.
+Two valid Length-only patterns failed on the original compiler, and three
+invalid patterns with private or static getters missed RAV2102.
+
+Binding and .NET emission now share a single lookup policy. A complete
+direct shape takes precedence, followed by implemented interfaces.
+Within a shape, prefer Length to Count. Both the size and indexer getters
+must be public instance members. Interface inputs can still combine
+members inherited from different interfaces. The .NET emitter reuses
+the selected members when materializing a deconstruction input.
+
 ## Dictionary pattern key equality (2026-12-15)
 
 Both binding paths used a linear search over earlier keys and recursively

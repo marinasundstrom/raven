@@ -5567,9 +5567,9 @@ internal partial class ExpressionGenerator : Generator
 
         if (isSequencePattern &&
             GetPatternValueType(valueType) is { } collectionType &&
-            TryGetIndexableCollectionAccess(collectionType, out var access))
+            SequenceCollectionMembers.Resolve(collectionType) is { } access)
         {
-            EmitCollectionPositionalPatternAssignment(tuplePattern, valueLocal, collectionType, access.ElementType);
+            EmitCollectionPositionalPatternAssignment(tuplePattern, valueLocal, collectionType, access);
             return;
         }
 
@@ -5733,16 +5733,12 @@ internal partial class ExpressionGenerator : Generator
         BoundPositionalPattern pattern,
         IILocal valueLocal,
         TypeSymbol collectionType,
-        TypeSymbol elementType)
+        SequenceCollectionAccess access)
     {
-        if (!TryGetIndexableCollectionAccess(collectionType, out var access))
-            return;
-
-        elementType = access.ElementType;
-
+        var elementType = access.ElementType;
         IILocal collectionLocal;
         var sameRuntimeCollectionType =
-            ResolveClrType(collectionType) == ResolveClrType(access.InterfaceType);
+            ResolveClrType(collectionType) == ResolveClrType(access.ReceiverType);
         if (sameRuntimeCollectionType)
         {
             collectionLocal = valueLocal;
@@ -5752,9 +5748,9 @@ internal partial class ExpressionGenerator : Generator
             ILGenerator.Emit(OpCodes.Ldloc, valueLocal);
             if (collectionType.IsValueType)
                 ILGenerator.Emit(OpCodes.Box, ResolveClrType(collectionType));
-            ILGenerator.Emit(OpCodes.Castclass, ResolveClrType(access.InterfaceType));
+            ILGenerator.Emit(OpCodes.Castclass, ResolveClrType(access.ReceiverType));
 
-            collectionLocal = ILGenerator.DeclareLocal(ResolveClrType(access.InterfaceType));
+            collectionLocal = ILGenerator.DeclareLocal(ResolveClrType(access.ReceiverType));
             ILGenerator.Emit(OpCodes.Stloc, collectionLocal);
         }
 
@@ -5763,10 +5759,10 @@ internal partial class ExpressionGenerator : Generator
         var arrayType = (ArrayTypeSymbol)Compilation.CreateArrayTypeSymbol(elementType);
         var arrayLocal = ILGenerator.DeclareLocal(ResolveClrType(arrayType));
 
-        ILGenerator.Emit(access.InterfaceType.IsValueType ? OpCodes.Ldloca : OpCodes.Ldloc, collectionLocal);
+        ILGenerator.Emit(access.ReceiverType.IsValueType ? OpCodes.Ldloca : OpCodes.Ldloc, collectionLocal);
         ILGenerator.Emit(
-            access.InterfaceType.IsValueType ? OpCodes.Call : OpCodes.Callvirt,
-            GetMethodInfo(access.CountGetter));
+            access.ReceiverType.IsValueType ? OpCodes.Call : OpCodes.Callvirt,
+            GetMethodInfo(access.LengthGetter));
         ILGenerator.Emit(OpCodes.Stloc, lengthLocal);
 
         ILGenerator.Emit(OpCodes.Ldloc, lengthLocal);
@@ -5786,10 +5782,10 @@ internal partial class ExpressionGenerator : Generator
 
         ILGenerator.Emit(OpCodes.Ldloc, arrayLocal);
         ILGenerator.Emit(OpCodes.Ldloc, indexLocal);
-        ILGenerator.Emit(access.InterfaceType.IsValueType ? OpCodes.Ldloca : OpCodes.Ldloc, collectionLocal);
+        ILGenerator.Emit(access.ReceiverType.IsValueType ? OpCodes.Ldloca : OpCodes.Ldloc, collectionLocal);
         ILGenerator.Emit(OpCodes.Ldloc, indexLocal);
         ILGenerator.Emit(
-            access.InterfaceType.IsValueType ? OpCodes.Call : OpCodes.Callvirt,
+            access.ReceiverType.IsValueType ? OpCodes.Call : OpCodes.Callvirt,
             GetMethodInfo(access.IndexerGetter));
         EmitStoreElement(elementType);
 
@@ -5801,69 +5797,6 @@ internal partial class ExpressionGenerator : Generator
 
         ILGenerator.MarkLabel(loopDone);
         EmitArrayPositionalPatternAssignment(pattern, arrayLocal, elementType);
-    }
-
-    private bool TryGetIndexableCollectionAccess(TypeSymbol collectionType, out (NamedTypeSymbol InterfaceType, MethodSymbol CountGetter, MethodSymbol IndexerGetter, TypeSymbol ElementType) access)
-    {
-        access = default;
-
-        if (collectionType is not NamedTypeSymbol namedType)
-            return false;
-
-        foreach (var candidate in EnumerateSelfAndInterfaces(namedType))
-        {
-            if (TryCreateIndexableCollectionAccess(candidate, out access))
-            {
-                return true;
-            }
-        }
-
-        return false;
-
-        static IEnumerable<NamedTypeSymbol> EnumerateSelfAndInterfaces(NamedTypeSymbol type)
-        {
-            if (type.IsValueType)
-            {
-                foreach (var iface in type.AllInterfaces)
-                    yield return iface;
-
-                yield return type;
-                yield break;
-            }
-
-            yield return type;
-            foreach (var iface in type.AllInterfaces)
-                yield return iface;
-        }
-
-        static bool TryCreateIndexableCollectionAccess(
-            NamedTypeSymbol candidate,
-            out (NamedTypeSymbol InterfaceType, MethodSymbol CountGetter, MethodSymbol IndexerGetter, TypeSymbol ElementType) collectionAccess)
-        {
-            collectionAccess = default;
-
-            var countGetter = SequenceCollectionMembers.GetProperties(candidate, "Length")
-                .Concat(SequenceCollectionMembers.GetProperties(candidate, "Count"))
-                .FirstOrDefault(static p =>
-                    p.Name is "Length" or "Count" &&
-                    p.Parameters.Length == 0 &&
-                    p.Type.SpecialType == SpecialType.System_Int32 &&
-                    p.GetMethod is { DeclaredAccessibility: Accessibility.Public })
-                ?.GetMethod;
-            var indexerGetter = SequenceCollectionMembers.GetProperties(candidate, "Item")
-                .FirstOrDefault(static p =>
-                    p.Name == "Item" &&
-                    p.Parameters.Length == 1 &&
-                    p.Parameters[0].Type.SpecialType == SpecialType.System_Int32 &&
-                    p.GetMethod is { DeclaredAccessibility: Accessibility.Public })
-                ?.GetMethod;
-
-            if (countGetter is null || indexerGetter is null)
-                return false;
-
-            collectionAccess = (candidate, countGetter, indexerGetter, indexerGetter.ReturnType);
-            return true;
-        }
     }
 
     private void EmitPropertyPatternAssignment(BoundPropertyPattern pattern, IILocal valueLocal, TypeSymbol valueType)

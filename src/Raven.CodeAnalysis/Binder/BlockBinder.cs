@@ -3366,7 +3366,7 @@ partial class BlockBinder : BlockDeclarationBinder
     }
 
     protected override TypeSymbol? GetSequenceInputElementType(TypeSymbol input) =>
-        TryGetSequencePatternElementType(input, out var element) ? element : null;
+        GetSequenceElementType(input.GetNonNullableType());
 
     protected override void EnsureMatchExhaustive(SyntaxNode matchSyntax, SyntaxList<MatchArmSyntax> armSyntaxes,
         BoundExpression scrutinee, ImmutableArray<BoundMatchArm> arms, TypeSymbol scrutineeType, int catchAllIndex)
@@ -9207,7 +9207,7 @@ partial class BlockBinder : BlockDeclarationBinder
         var elementType = Compilation.ErrorTypeSymbol;
         var patternType = valueType;
         var (elementWidths, elementKinds, restIndex) = GetSequencePatternLayout(elements);
-        if (TryGetSequenceDeconstructionElementType(valueType, out var sequenceElementType))
+        if (GetSequenceElementType(valueType) is { } sequenceElementType)
         {
             elementType = sequenceElementType;
         }
@@ -9262,76 +9262,13 @@ partial class BlockBinder : BlockDeclarationBinder
             isSequence: true);
     }
 
-    private bool TryGetSequenceDeconstructionElementType(TypeSymbol valueType, out TypeSymbol elementType)
+    private TypeSymbol? GetSequenceElementType(TypeSymbol input) => input switch
     {
-        elementType = Compilation.ErrorTypeSymbol;
-
-        if (valueType.TypeKind == TypeKind.Error)
-            return false;
-
-        if (valueType is ArrayTypeSymbol arrayType)
-        {
-            elementType = arrayType.ElementType;
-            return true;
-        }
-
-        if (valueType.SpecialType == SpecialType.System_String)
-        {
-            elementType = Compilation.GetSpecialType(SpecialType.System_Char);
-            return true;
-        }
-
-        if (valueType is not NamedTypeSymbol namedType)
-            return false;
-
-        foreach (var candidate in EnumerateSelfAndInterfaces(namedType))
-        {
-            if (TryGetIndexableElementType(candidate, out var indexerElementType))
-            {
-                elementType = indexerElementType;
-                return true;
-            }
-        }
-
-        return false;
-
-        static IEnumerable<NamedTypeSymbol> EnumerateSelfAndInterfaces(NamedTypeSymbol type)
-        {
-            yield return type;
-            foreach (var iface in type.AllInterfaces)
-                yield return iface;
-        }
-
-        static bool TryGetIndexableElementType(NamedTypeSymbol type, out TypeSymbol indexerElementType)
-        {
-            indexerElementType = default!;
-
-            var hasLength = SequenceCollectionMembers.GetProperties(type, "Length")
-                .Concat(SequenceCollectionMembers.GetProperties(type, "Count"))
-                .Any(static property =>
-                    property.Name is "Count" or "Length" &&
-                    property.Parameters.Length == 0 &&
-                    property.Type.SpecialType == SpecialType.System_Int32 &&
-                    property.GetMethod is { DeclaredAccessibility: Accessibility.Public });
-
-            if (!hasLength)
-                return false;
-
-            var indexer = SequenceCollectionMembers.GetProperties(type, "Item")
-                .FirstOrDefault(static property =>
-                    property.Name == "Item" &&
-                    property.Parameters.Length == 1 &&
-                    property.Parameters[0].Type.SpecialType == SpecialType.System_Int32 &&
-                    property.GetMethod is { DeclaredAccessibility: Accessibility.Public });
-
-            if (indexer is null)
-                return false;
-
-            indexerElementType = indexer.Type;
-            return true;
-        }
-
-    }
+        { TypeKind: TypeKind.Error } => null,
+        ArrayTypeSymbol array => array.ElementType,
+        { SpecialType: SpecialType.System_String } => Compilation.GetSpecialType(SpecialType.System_Char),
+        _ => SequenceCollectionMembers.Resolve(input)?.ElementType
+    };
 
     private TypeSymbol GetSequenceSliceType(TypeSymbol valueType, TypeSymbol elementType, int? fixedLength = null)
     {
