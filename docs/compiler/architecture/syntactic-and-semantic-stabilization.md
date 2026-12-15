@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Top-level sequence assignment (2026-12-15)
+
+Both compilation-unit parsers consumed the left side of `[a, b] = pair`
+as attributes, then diagnosed a missing identifier at the equals sign.
+An equals sign after the bracketed prefix now makes the parser rewind
+and parse a statement, as it does inside a block. This restores the
+[documented deconstruction form](../../lang/spec/pattern-matching.md)
+without changing attribute syntax or the language grammar.
+
+The shared compilation-unit tests cover one and two targets and a preceding
+local declaration. They check source preservation, diagnostics, the absence
+of global attributes and the assignment pattern.
+
 ## Typeless script expressions (2026-12-15)
 
 Submission result capture assumed that every bound expression had a type.

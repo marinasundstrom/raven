@@ -6,6 +6,22 @@ namespace Raven.CodeAnalysis.Syntax.Parser.Tests;
 public sealed class CompilationUnitParserContractTests
 {
     [Theory]
+    [InlineData("[item, other] = pair")]
+    [InlineData("[item] = values")]
+    [InlineData("var item = 0\n[item] = values")]
+    public void TopLevelSequenceAssignmentIsNotAnAttributeList(string source)
+    {
+        var parser = Parser(source);
+        var root = (CompilationUnitSyntax)parser.Parse().CreateRed();
+        Assert.Empty(parser.Diagnostics);
+        Assert.Equal(source, root.ToFullString());
+        var global = Assert.IsType<GlobalStatementSyntax>(root.Members.Last());
+        Assert.Empty(global.AttributeLists);
+        var assignment = Assert.IsType<AssignmentStatementSyntax>(global.Statement);
+        Assert.IsAssignableFrom<PatternSyntax>(assignment.Left);
+    }
+
+    [Theory]
     [InlineData("", 0)]
     [InlineData("// comment\n", 0)]
     [InlineData("class Item {}", 1)]

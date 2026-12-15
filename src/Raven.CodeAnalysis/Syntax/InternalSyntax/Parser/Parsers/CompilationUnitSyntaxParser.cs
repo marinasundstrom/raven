@@ -274,12 +274,12 @@ internal class CompilationUnitSyntaxParser : SyntaxParser
                 return;
             }
 
-            if (attributeLists.GetChildren()
+            // [a, b] is a valid attribute list until the assignment token identifies a pattern.
+            if ((nextToken.IsKind(SyntaxKind.OpenBracketToken) && tokenAfterModifiers.IsKind(SyntaxKind.EqualsToken)) ||
+                attributeLists.GetChildren()
                     .OfType<AttributeListSyntax>()
                     .Any(attributeList => attributeList.CloseBracketToken.IsMissing))
             {
-                // Malformed attribute prelude (for example collection expressions like
-                // `[1, 2] |> ...`) should be reparsed as a normal statement.
                 checkpoint.Rewind();
 
                 var bracketStatement = new StatementSyntaxParser(this).ParseStatement();
