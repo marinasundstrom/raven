@@ -704,7 +704,10 @@ internal partial class ExpressionGenerator : Generator
 
     private void EmitSelfExpression(BoundSelfExpression selfExpression, EmitContext context)
     {
-        if (TryEmitCapturedVariableLoad(selfExpression.Symbol ?? selfExpression.Type))
+        // A constructor must initialize readonly storage through its own receiver.
+        // Only the nested function should read self from the closure.
+        if (MethodSymbol.MethodKind != MethodKind.Constructor &&
+            TryEmitCapturedVariableLoad(selfExpression.Symbol ?? selfExpression.Type))
             return;
 
         ILGenerator.Emit(OpCodes.Ldarg_0);

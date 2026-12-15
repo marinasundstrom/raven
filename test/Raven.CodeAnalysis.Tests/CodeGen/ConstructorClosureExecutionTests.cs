@@ -26,8 +26,36 @@ public sealed class ConstructorClosureExecutionTests(ITestOutputHelper output)
                 static func Run() -> int => Probe(40).answer
             }
             """);
+        VerifyCapture(tree);
+    }
+
+    [Theory]
+    [InlineData(OptimizationLevel.Debug)]
+    [InlineData(OptimizationLevel.Release)]
+    public void ConstructorInitializesReadonlyPropertyBeforeDeferredReceiverRead(OptimizationLevel optimization)
+    {
+        var tree = SyntaxTree.ParseText("""
+            import System.*
+
+            class Probe {
+                val Answer: int { get; }
+                private readonly field deferred: Lazy<int>
+
+                init(value: int) {
+                    Answer = value
+                    deferred = Lazy<int>(func() => self.Answer)
+                }
+
+                static func Run() -> int => Probe(42).deferred.Value
+            }
+            """);
+        VerifyCapture(tree, optimization);
+    }
+
+    private void VerifyCapture(SyntaxTree tree, OptimizationLevel optimization = OptimizationLevel.Debug)
+    {
         var compilation = Compilation.Create("ConstructorCapture" + Guid.NewGuid().ToString("N"), [tree],
-            TestMetadataReferences.Default, CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+            TestMetadataReferences.Default, CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary).WithOptimizationLevel(optimization));
         var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".dll");
         try
         {
@@ -40,7 +68,7 @@ public sealed class ConstructorClosureExecutionTests(ITestOutputHelper output)
             using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
             Assert.Equal(42, loaded.Assembly.GetType("Probe")!.GetMethod("Run")!.Invoke(null, null));
             if (IlVerifyTestHelper.TryResolve(output))
-                Assert.True(IlVerifyRunner.Verify(null, path, compilation), "The constructor must initialize its receiver before capturing it.");
+                Assert.True(IlVerifyRunner.Verify(null, path, compilation), "Constructor writes and captured receiver reads must be verifiable.");
         }
         finally
         {

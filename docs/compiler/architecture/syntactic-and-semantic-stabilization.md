@@ -1,5 +1,17 @@
 # Syntactic and semantic stabilization
 
+## Constructor receiver captured by a deferred lookup (2026-12-15)
+
+The namespace binder initializes a get-only property and creates a lazy
+search that uses the same receiver. The .NET emitter loaded the constructor
+receiver from the closure when assigning the property's readonly backing
+field. ILVerify rejected the assignment in Debug and Release even though
+execution returned the right value. Constructors now use their own receiver.
+The deferred function still reads its capture. Both configurations passed
+execution and verification, along with the ported namespace binder. The
+portable backend already distinguishes constructor receivers from captures
+of a nested function body. Native neoCLR execution remains unverified.
+
 ## Recursive constraint substitution (2026-12-15)
 
 The extension binder kept `T` inside `IEnumerable<T[]>` after inferring
