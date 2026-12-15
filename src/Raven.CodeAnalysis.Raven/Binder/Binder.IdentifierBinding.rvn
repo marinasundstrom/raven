@@ -1,0 +1,141 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface IdentifierBindingServices {
+    val ErrorTypeSymbol: TypeSymbol { get; }
+
+    val HasNativeSelfContract: bool { get; }
+
+    func FindSelfOwner() -> NamedTypeSymbol?
+
+    func ResolveRuntimeSelfType() -> NamedTypeSymbol?
+
+    func LookupSubstitution(name: string) -> TypeSymbol?
+
+    func LookupLocalType(name: string) -> TypeSymbol?
+
+    func FindZeroArityType(name: string) -> NamedTypeSymbol?
+
+    func LookupImportedType(name: string, arity: int?) -> NamedTypeLookupResult
+}
+
+internal abstract partial class Binder {
+    internal static func BindIdentifier<T>(syntax: IdentifierNameSyntax, context: T) -> ResolveTypeResult where T: IdentifierBindingServices {
+        let identifier = syntax.Identifier
+        let name = identifier.ValueText
+        if name == "Self" && context.HasNativeSelfContract {
+            let selfType: TypeSymbol = ResolveSelf(context) else {
+                return Fail(context.ErrorTypeSymbol, syntax, TypeResolutionFailureKind.TypeNotFound)
+            }
+            return ResolveTypeResult() { ResolvedType = selfType }
+        }
+
+        if let substituted: TypeSymbol = context.LookupSubstitution(name) {
+            return ResolveTypeResult() { ResolvedType = substituted }
+        }
+
+        var mismatch: NamedTypeSymbol? = null
+        if !identifier.IsMissing {
+            if let local: TypeSymbol = context.LookupLocalType(name) {
+                let named: NamedTypeSymbol = local else {
+                    return ResolveTypeResult() { ResolvedType = local }
+                }
+                if named.IsAlias {
+                    return NamedResult(named)
+                }
+
+                let normalized = NormalizeDefinition(named)
+                if !RequiresExplicitTypeArguments(normalized) {
+                    return NamedResult(normalized)
+                }
+                if let accessible: NamedTypeSymbol = context.FindZeroArityType(name) {
+                    return NamedResult(accessible)
+                }
+
+                // Defer diagnostics until we know no import can satisfy the name.
+                mismatch = normalized
+            }
+        }
+
+        let arity: int? = if mismatch is null then null else 0
+        let lookup = context.LookupImportedType(name, arity)
+        if lookup.IsAmbiguous {
+            return Ambiguous(context.ErrorTypeSymbol, syntax, lookup.Candidates)
+        }
+
+        if let definition: NamedTypeSymbol = lookup.Definition {
+            if mismatch is not null || !RequiresExplicitTypeArguments(definition) {
+                return NamedResult(definition)
+            }
+            mismatch = definition
+        }
+
+        return if mismatch is null {
+            Fail(context.ErrorTypeSymbol, syntax, TypeResolutionFailureKind.TypeNotFound)
+        } else {
+            Fail(context.ErrorTypeSymbol, syntax, TypeResolutionFailureKind.ArityMismatch, mismatch)
+        }
+    }
+
+    private static func ResolveSelf<T>(context: T) -> TypeSymbol? where T: IdentifierBindingServices {
+        let owner: NamedTypeSymbol = context.FindSelfOwner() else {
+            return null
+        }
+        if owner.TypeKind == TypeKind.Interface {
+            return context.ResolveRuntimeSelfType()
+        }
+        if !owner.IsGenericType {
+            return owner
+        }
+
+        let parameters = owner.TypeParameters
+        let arguments = TypeSymbol[](parameters.Length)
+        for i in 0..arguments.Length {
+            arguments[i] = parameters[i]
+        }
+        return owner.Construct(arguments)
+    }
+
+    private static func NamedResult(type: NamedTypeSymbol) -> ResolveTypeResult =>
+        ResolveTypeResult() { ResolvedType = type, ResolvedNamedDefinition = type }
+
+    private static func Ambiguous(error: TypeSymbol, syntax: TypeSyntax, candidates: ImmutableArray<NamedTypeSymbol>) -> ResolveTypeResult =>
+        ResolveTypeResult() {
+            ResolvedType = error,
+            IsAmbiguous = true,
+            AmbiguousCandidates = candidates,
+            Failed = true,
+            FailureKinds = [TypeResolutionFailureKind.Ambiguous],
+            Issues = [ResolveTypeResult.ResolutionIssue.Ambiguous(syntax, candidates)]
+        }
+
+    protected static func NormalizeDefinition(named: NamedTypeSymbol) -> NamedTypeSymbol =>
+        named.ConstructedFrom as NamedTypeSymbol ?? named
+
+    protected static func RequiresExplicitTypeArguments(named: NamedTypeSymbol) -> bool {
+        if named.Arity == 0 || !ReferenceEquals(named, NormalizeDefinition(named)) {
+            return false
+        }
+
+        let arguments = named.TypeArguments
+        if arguments.IsDefaultOrEmpty {
+            return true
+        }
+
+        let parameters = named.TypeParameters
+        if arguments.Length != parameters.Length {
+            return false
+        }
+
+        for i in 0..parameters.Length {
+            if !SymbolEqualityComparer.Default.Equals(arguments[i], parameters[i]) {
+                return false
+            }
+        }
+
+        return true
+    }
+}

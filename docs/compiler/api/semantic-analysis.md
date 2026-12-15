@@ -58,6 +58,20 @@ binding applies rank specifiers from left to right, preserving fixed
 lengths for single-dimensional ranks. Declarations and type expressions
 share array construction and pointer element selection.
 
+## Simple type identifiers
+
+The binder checks type parameter substitutions before ordinary scope
+lookup. A local alias retains its identity. If the local declaration
+requires type arguments, the binder tries accessible and imported
+nongeneric declarations before reporting an arity mismatch. The failure
+retains the original definition and identifier syntax. Multiple matching
+imports instead produce an ambiguity with their candidate symbols.
+
+**neoCLR only** — With the native `Self` contract enabled, `Self` takes
+precedence over substitutions. It refers to the runtime self type in an
+interface and to the owning type with its own parameters in a generic
+class. The default .NET target uses ordinary name lookup for `Self`.
+
 ## Qualified type lookup
 
 The binder walks namespaces and nested types before falling back to a

@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Simple type identifiers and import arity (2026-12-15)
+
+Ported substitution and alias precedence, generic definition checks,
+matching imports, ambiguity reporting and native `Self` resolution.
+The C# adapter supplies the owning declaration, runtime contract and
+scope lookups. The shared algorithm defers construction of a mismatch
+result until lookup fails and reads each generic argument and parameter
+list once. The preceding fix covers mixed arities across import scopes.
+
+On .NET 11, 5,761 C# parity cases and 538 focused compiler tests passed.
+The isolated Raven assembly passed IL verification and 86 C# tests,
+including 12 identifier cases. Native `Self` tests exercise contract
+selection on the .NET host. Generic and qualified name binding and
+the live binder adapter remain in C#.
+
 ## Recursive type dispatch (2026-12-15)
 
 Ported the dispatcher for named, built-in, element, signature and composition

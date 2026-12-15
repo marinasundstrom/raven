@@ -47,133 +47,6 @@ internal abstract partial class Binder
         bool allowBinderLookup)
         => BindTypeCore(syntax, new TypeBindingContext(this, typeParams, importedScopes, allowBinderLookup));
 
-    private ResolveTypeResult BindIdentifier(
-        IdentifierNameSyntax id,
-        IReadOnlyDictionary<string, TypeSymbol> typeParams,
-        IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
-        bool allowBinderLookup)
-    {
-        var name = id.Identifier.ValueText;
-        if (name == "Self" && Compilation.HasNativeSelfContract)
-        {
-            NamedTypeSymbol? owner = null;
-            for (Binder? scope = this; scope is not null && owner is null; scope = scope.ParentBinder)
-                owner = scope.ContainingSymbol as NamedTypeSymbol ?? scope.ContainingSymbol?.ContainingType;
-            if (owner is null)
-                return Fail(id, TypeResolutionFailureKind.TypeNotFound);
-            TypeSymbol? selfType = owner.TypeKind == TypeKind.Interface
-                ? Compilation.ResolveRuntimeSelfType()
-                : owner.IsGenericType ? owner.Construct(owner.TypeParameters.Cast<TypeSymbol>().ToArray()) : owner;
-            return selfType is null ? Fail(id, TypeResolutionFailureKind.TypeNotFound) : new ResolveTypeResult { ResolvedType = selfType };
-        }
-
-        if (typeParams.TryGetValue(name, out var substituted))
-        {
-            return new ResolveTypeResult { ResolvedType = substituted };
-        }
-
-        if (allowBinderLookup)
-        {
-            var bound = TryBindIdentifierFromBinderLookup(id);
-            if (bound is not null)
-            {
-                // A declaration of another arity does not hide a matching imported type.
-                // Retain the original arity diagnostic when no zero-arity import exists.
-                if (bound.Failed && bound.FailureKinds.Contains(TypeResolutionFailureKind.ArityMismatch))
-                {
-                    var imported = LookupNamedTypeByParts(new[] { name }, importedScopes, arity: 0);
-                    if (imported.IsAmbiguous)
-                        return Ambiguous(id, imported.Candidates);
-                    if (imported.Definition is { } definition)
-                        return new ResolveTypeResult { ResolvedType = definition, ResolvedNamedDefinition = definition };
-                }
-
-                return bound;
-            }
-        }
-
-        var lookup = LookupNamedTypeByParts(new[] { name }, importedScopes);
-        if (lookup.IsAmbiguous)
-            return Ambiguous(id, lookup.Candidates);
-
-        if (lookup.Definition is null)
-            return Fail(id, TypeResolutionFailureKind.TypeNotFound);
-
-        if (RequiresExplicitTypeArguments(lookup.Definition))
-        {
-            return new ResolveTypeResult
-            {
-                ResolvedType = Compilation.ErrorTypeSymbol,
-                ResolvedNamedDefinition = lookup.Definition,
-                Failed = true,
-                FailureKinds = ImmutableArray.Create(TypeResolutionFailureKind.ArityMismatch),
-                Issues = ImmutableArray.Create(ResolveTypeResult.ResolutionIssue.Failure(id, TypeResolutionFailureKind.ArityMismatch))
-            };
-        }
-
-        return new ResolveTypeResult
-        {
-            ResolvedType = lookup.Definition,
-            ResolvedNamedDefinition = lookup.Definition
-        };
-    }
-
-    private ResolveTypeResult? TryBindIdentifierFromBinderLookup(IdentifierNameSyntax id)
-    {
-        if (id.Identifier.IsMissing)
-            return null;
-
-        var type = LookupType(id.Identifier.ValueText);
-        if (type is null)
-            return null;
-
-        if (type is NamedTypeSymbol named)
-        {
-            if (named.IsAlias)
-            {
-                return new ResolveTypeResult
-                {
-                    ResolvedType = named,
-                    ResolvedNamedDefinition = named
-                };
-            }
-
-            var normalized = NormalizeDefinition(named);
-            if (RequiresExplicitTypeArguments(normalized))
-            {
-                var zeroArity = FindAccessibleNamedType(id.Identifier.ValueText, 0);
-                if (zeroArity is not null)
-                {
-                    return new ResolveTypeResult
-                    {
-                        ResolvedType = zeroArity,
-                        ResolvedNamedDefinition = zeroArity
-                    };
-                }
-
-                return new ResolveTypeResult
-                {
-                    ResolvedType = Compilation.ErrorTypeSymbol,
-                    ResolvedNamedDefinition = normalized,
-                    Failed = true,
-                    FailureKinds = ImmutableArray.Create(TypeResolutionFailureKind.ArityMismatch),
-                    Issues = ImmutableArray.Create(ResolveTypeResult.ResolutionIssue.Failure(id, TypeResolutionFailureKind.ArityMismatch))
-                };
-            }
-
-            return new ResolveTypeResult
-            {
-                ResolvedType = normalized,
-                ResolvedNamedDefinition = normalized
-            };
-        }
-
-        return new ResolveTypeResult
-        {
-            ResolvedType = type
-        };
-    }
-
     // -----------------------------
     // GenericName: Foo<T>
     // -----------------------------
@@ -421,7 +294,7 @@ internal abstract partial class Binder
     private readonly struct TypeBindingContext(Binder binder,
         IReadOnlyDictionary<string, TypeSymbol> typeParams,
         IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
-        bool allowBinderLookup) : TypeDispatchServices
+        bool allowBinderLookup) : TypeDispatchServices, IdentifierBindingServices
     {
         public TypeBindingServices Services => binder.Compilation;
         public bool IsUnsafeEnabled => binder.IsUnsafeEnabled;
@@ -429,7 +302,34 @@ internal abstract partial class Binder
         public ResolveTypeResult Resolve(TypeSyntax syntax) => BindTypeCore(syntax, this);
 
         public ResolveTypeResult ResolveIdentifier(IdentifierNameSyntax syntax)
-            => binder.BindIdentifier(syntax, typeParams, importedScopes, allowBinderLookup);
+            => BindIdentifier(syntax, this);
+
+        public bool HasNativeSelfContract => binder.Compilation.HasNativeSelfContract;
+
+        public NamedTypeSymbol? FindSelfOwner()
+        {
+            for (Binder? scope = binder; scope is not null; scope = scope.ParentBinder)
+            {
+                var symbol = scope.ContainingSymbol;
+                if ((symbol as NamedTypeSymbol ?? symbol?.ContainingType) is { } owner)
+                    return owner;
+            }
+
+            return null;
+        }
+
+        public NamedTypeSymbol? ResolveRuntimeSelfType() => binder.Compilation.ResolveRuntimeSelfType();
+
+        public TypeSymbol? LookupSubstitution(string name)
+            => typeParams.TryGetValue(name, out var type) ? type : null;
+
+        public TypeSymbol? LookupLocalType(string name)
+            => allowBinderLookup ? binder.LookupType(name) : null;
+
+        public NamedTypeSymbol? FindZeroArityType(string name) => binder.FindAccessibleNamedType(name, 0);
+
+        public NamedTypeLookupResult LookupImportedType(string name, int? arity)
+            => binder.LookupNamedTypeByParts([name], importedScopes, arity);
 
         public ResolveTypeResult ResolveGeneric(GenericNameSyntax syntax)
             => binder.BindGenericName(syntax, typeParams, importedScopes, allowBinderLookup);
@@ -495,17 +395,7 @@ internal abstract partial class Binder
     }
 
     private ResolveTypeResult Ambiguous(TypeSyntax syntax, ImmutableArray<NamedTypeSymbol> candidates)
-    {
-        return new ResolveTypeResult
-        {
-            ResolvedType = Compilation.ErrorTypeSymbol,
-            IsAmbiguous = true,
-            AmbiguousCandidates = candidates,
-            Failed = true,
-            FailureKinds = ImmutableArray.Create(TypeResolutionFailureKind.Ambiguous),
-            Issues = ImmutableArray.Create(ResolveTypeResult.ResolutionIssue.Ambiguous(syntax, candidates))
-        };
-    }
+        => Ambiguous(Compilation.ErrorTypeSymbol, syntax, candidates);
 
     private ResolveTypeResult Fail(TypeSyntax syntax, TypeResolutionFailureKind kind)
         => Fail(Compilation.ErrorTypeSymbol, syntax, kind);

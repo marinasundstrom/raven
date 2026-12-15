@@ -751,29 +751,6 @@ internal abstract partial class Binder : ExtensionBinder, NameLookup, BinderLook
         return false;
     }
 
-    protected static bool RequiresExplicitTypeArguments(NamedTypeSymbol named)
-        => named.Arity > 0 &&
-           ReferenceEquals(named, NormalizeDefinition(named)) &&
-           HasImplicitDefinitionTypeArguments(named);
-
-    private static bool HasImplicitDefinitionTypeArguments(NamedTypeSymbol named)
-    {
-        if (named.TypeArguments.IsDefaultOrEmpty)
-            return true;
-
-        if (named.TypeArguments.Length != named.TypeParameters.Length)
-            return false;
-
-        for (var i = 0; i < named.TypeParameters.Length; i++)
-        {
-            if (!SymbolEqualityComparer.Default.Equals(named.TypeArguments[i], named.TypeParameters[i]))
-                return false;
-        }
-
-        return true;
-    }
-
-
     public virtual IEnumerable<Symbol> LookupAvailableSymbols()
     {
         // Declaration contexts (for example a parameter type) have no block
@@ -902,9 +879,6 @@ internal abstract partial class Binder : ExtensionBinder, NameLookup, BinderLook
     {
         return TypeLookupUtilities.SelectBestNamedTypeByArity(LookupNamedTypeCandidates(name), arity);
     }
-
-    protected static NamedTypeSymbol NormalizeDefinition(NamedTypeSymbol named)
-        => named.ConstructedFrom as NamedTypeSymbol ?? named;
 
     protected TypeSymbol? TryConstructGeneric(NamedTypeSymbol definition, ImmutableArray<TypeSymbol> typeArguments, int arity)
     {

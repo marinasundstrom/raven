@@ -128,9 +128,10 @@ internal abstract partial class Binder
                 : new(_arguments.DrainToImmutable(), null);
     }
 
-    private static ResolveTypeResult Fail(TypeSymbol error, TypeSyntax syntax, TypeResolutionFailureKind kind) => new()
+    private static ResolveTypeResult Fail(TypeSymbol error, TypeSyntax syntax, TypeResolutionFailureKind kind, NamedTypeSymbol? definition = null) => new()
     {
         ResolvedType = error,
+        ResolvedNamedDefinition = definition,
         Failed = true,
         FailureKinds = ImmutableArray.Create(kind),
         Issues = ImmutableArray.Create(ResolveTypeResult.ResolutionIssue.Failure(syntax, kind))

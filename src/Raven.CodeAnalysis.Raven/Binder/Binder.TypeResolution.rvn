@@ -115,9 +115,10 @@ internal abstract partial class Binder {
             }
     }
 
-    private static func Fail(error: TypeSymbol, syntax: TypeSyntax, kind: TypeResolutionFailureKind) -> ResolveTypeResult =>
+    private static func Fail(error: TypeSymbol, syntax: TypeSyntax, kind: TypeResolutionFailureKind, definition: NamedTypeSymbol? = null) -> ResolveTypeResult =>
         ResolveTypeResult() {
             ResolvedType = error,
+            ResolvedNamedDefinition = definition,
             Failed = true,
             FailureKinds = ImmutableArray.Create(kind),
             Issues = ImmutableArray.Create(ResolveTypeResult.ResolutionIssue.Failure(syntax, kind))
