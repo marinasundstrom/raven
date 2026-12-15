@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Document diagnostics and workspace analyzers now select the requested syntax tree or its own local macro projections. Distinct in-memory trees sharing a path no longer contribute each other’s diagnostics.
+
 - 2026-12-15: .NET metadata import recognizes `nint` and `nuint` in explicit interface names. Private generic math implementations no longer hide public fields such as `UIntPtr.Zero`.
 
 - 2026-12-15: Nonnegative `int` constants convert implicitly to `nuint`. Comparisons between equal native integer types now use predefined operators, avoiding invalid calls to static abstract interface members.

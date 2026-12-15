@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Runtime.CompilerServices;
 
 using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Text;
@@ -53,9 +54,20 @@ internal static class LocalMacroSyntaxClassifier
                 CompilerPluginMarkerAttributeName));
     }
 
+    // Keep projection identity stable without extending the authored tree's lifetime.
+    private sealed class MixedDocument(LocalMacroSyntaxPartition partition)
+    {
+        public LocalMacroSyntaxPartition Partition { get; } = partition;
+    }
+
+    private static readonly ConditionalWeakTable<SyntaxTree, MixedDocument> s_mixedDocuments = new();
+
     public static LocalMacroSyntaxPartition Partition(SyntaxTree syntaxTree)
     {
         ArgumentNullException.ThrowIfNull(syntaxTree);
+
+        if (s_mixedDocuments.TryGetValue(syntaxTree, out var cached))
+            return cached.Partition;
 
         if (IsCompilerPluginTree(syntaxTree) || ContainsOnlyLocalMacros(syntaxTree))
             return new LocalMacroSyntaxPartition(null, syntaxTree);
@@ -64,10 +76,13 @@ internal static class LocalMacroSyntaxClassifier
         if (declarations.Count == 0)
             return new LocalMacroSyntaxPartition(syntaxTree, null);
 
-        return new LocalMacroSyntaxPartition(
-            CreateConsumerProjection(syntaxTree, declarations),
-            CreateMacroProjection(syntaxTree, declarations));
+        return PartitionMixedDocument(syntaxTree, declarations);
     }
+
+    private static LocalMacroSyntaxPartition PartitionMixedDocument(SyntaxTree tree, IReadOnlyList<MemberDeclarationSyntax> declarations) =>
+        s_mixedDocuments.GetValue(tree, source => new MixedDocument(new LocalMacroSyntaxPartition(
+            CreateConsumerProjection(source, declarations),
+            CreateMacroProjection(source, declarations)))).Partition;
 
     public static bool IsLocalMacroPosition(SyntaxTree syntaxTree, int position)
     {

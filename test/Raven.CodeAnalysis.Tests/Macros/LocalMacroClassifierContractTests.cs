@@ -48,6 +48,22 @@ public sealed class LocalMacroClassifierContractTests
     }
 
     [Fact]
+    public void ConcurrentReadersShareBothProjectionsOfOneAuthoredTree()
+    {
+        var tree = SyntaxTree.ParseText("[LocalMacro] class M {}\nclass C {}");
+        var partitions = new LocalMacroSyntaxPartition[16];
+        Parallel.For(0, partitions.Length, index => partitions[index] = LocalMacroSyntaxClassifier.Partition(tree));
+        var expected = LocalMacroSyntaxClassifier.Partition(tree);
+        Assert.NotNull(expected.ConsumerTree);
+        Assert.NotNull(expected.MacroTree);
+        Assert.All(partitions, partition =>
+        {
+            Assert.Same(expected.ConsumerTree, partition.ConsumerTree);
+            Assert.Same(expected.MacroTree, partition.MacroTree);
+        });
+    }
+
+    [Fact]
     public void MixedProjectionIncludesTransitiveHelpersAndPreservesCoordinates()
     {
         const string source = """

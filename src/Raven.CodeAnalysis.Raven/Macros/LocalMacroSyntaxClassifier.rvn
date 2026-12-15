@@ -4,6 +4,7 @@ import System.*
 import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import System.Linq.*
+import System.Runtime.CompilerServices.*
 import Raven.CodeAnalysis.Syntax.*
 import Raven.CodeAnalysis.Text.*
 
@@ -41,8 +42,17 @@ internal static class LocalMacroSyntaxClassifier {
             .Any((attribute) => IsMarkerAttribute(attribute, CompilerPluginMarkerName, CompilerPluginMarkerAttributeName))
     }
 
+    // Keep projection identity stable without extending the authored tree's lifetime.
+    private class MixedDocument(val Partition: LocalMacroSyntaxPartition)
+
+    private static readonly field s_mixedDocuments: ConditionalWeakTable<SyntaxTree, MixedDocument> =
+        ConditionalWeakTable<SyntaxTree, MixedDocument>()
+
     static func Partition(syntaxTree: SyntaxTree) -> LocalMacroSyntaxPartition {
         ArgumentNullException.ThrowIfNull(syntaxTree)
+        if s_mixedDocuments.TryGetValue(syntaxTree, out let cached) {
+            return cached.Partition
+        }
         if IsCompilerPluginTree(syntaxTree) || ContainsOnlyLocalMacros(syntaxTree) {
             return LocalMacroSyntaxPartition(null, syntaxTree)
         }
@@ -50,7 +60,13 @@ internal static class LocalMacroSyntaxClassifier {
         if declarations.Count == 0 {
             return LocalMacroSyntaxPartition(syntaxTree, null)
         }
-        return LocalMacroSyntaxPartition(CreateConsumerProjection(syntaxTree, declarations), CreateMacroProjection(syntaxTree, declarations))
+        return PartitionMixedDocument(syntaxTree, declarations)
+    }
+
+    private static func PartitionMixedDocument(tree: SyntaxTree, declarations: IReadOnlyList<MemberDeclarationSyntax>) -> LocalMacroSyntaxPartition {
+        return s_mixedDocuments.GetValue(tree, func(source) => MixedDocument(LocalMacroSyntaxPartition(
+            CreateConsumerProjection(source, declarations),
+            CreateMacroProjection(source, declarations)))).Partition
     }
 
     static func IsLocalMacroPosition(syntaxTree: SyntaxTree, position: int) -> bool {

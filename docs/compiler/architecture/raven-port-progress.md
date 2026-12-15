@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Document diagnostics and local macro projections (2026-12-15)
+
+Ported document diagnostic collection behind setup, semantic-model and
+macro diagnostic services. Workspace analyzers now use the same tree
+selection as compiler diagnostics. The original host leaked diagnostics
+between pathless trees. The first content-based fallback also confused
+identical mixed sources. Both versions now reuse the projection pair
+per authored tree and prefer exact identity. Reconstruction without
+identity is documented in the semantic analysis reference.
+
+On .NET 11, 182 focused tests and 6,875 C# parity tests passed. The
+IL-verified Raven diagnostics and local macro components passed 57 tests
+with compilation inputs from the integration snapshot. The C# host ran
+the real semantic binding, local macro execution and workspace cases.
+
 ## Syntax diagnostics and compilation options (2026-12-15)
 
 Ported syntax diagnostics, severity and suppression policy, and rewrite

@@ -367,6 +367,22 @@ These APIs cooperate with the binder hierarchy described in the semantic binding
 architecture notes. Binders chain by scope so lookups naturally fall back to
 parent contexts while preserving local information.【F:docs/compiler/architecture/semantic-binding.md†L1-L64】
 
+### Document diagnostic ownership
+
+Document diagnostics and workspace analyzers first check whether the
+compilation owns the requested syntax tree. An owned tree selects only
+itself, including when several inputs have the same path or the parser's
+default path `file`.
+
+For a document containing both local macros and consumer code, repeated
+partitioning of the same authored tree returns the same pair of syntax
+trees. The compiler holds the pair through a weak key so this reuse does
+not keep the authored tree alive. The compiler checks projection identity
+first. For a reconstructed tree without shared identity, it compares source
+content and prefers an equal path among matching candidates. If several
+reconstructed candidates have identical content and path, the first match
+wins. A path alone does not select all documents with that name.
+
 ### Local macro diagnostics after edits
 
 When a consumer edit preserves the local macro partition, diagnostics

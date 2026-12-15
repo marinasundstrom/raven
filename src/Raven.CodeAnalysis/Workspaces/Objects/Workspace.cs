@@ -1123,63 +1123,11 @@ public class Workspace
     {
         var authoredTree = document.SyntaxTree
             ?? throw new InvalidOperationException("Document does not have a syntax tree.");
-        var syntaxTrees = ImmutableArray.CreateBuilder<SyntaxTree>(2);
-
-        AddIfOwned(authoredTree);
-        if (syntaxTrees.Count > 0)
-            return syntaxTrees.ToImmutable();
-
-        var filePath = document.FilePath;
-        if (!string.IsNullOrWhiteSpace(filePath) && filePath != "file")
-        {
-            foreach (var candidate in compilation.SyntaxTrees.Concat(compilation.MacroSyntaxTrees))
-            {
-                if (string.Equals(candidate.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
-                    Add(candidate);
-            }
-        }
-
-        if (syntaxTrees.Count > 0)
-            return syntaxTrees.ToImmutable();
-
-        var partition = LocalMacroSyntaxClassifier.Partition(authoredTree);
-        AddEquivalent(partition.ConsumerTree, compilation.SyntaxTrees);
-        AddEquivalent(partition.MacroTree, compilation.MacroSyntaxTrees);
-
-        if (syntaxTrees.Count == 0)
+        var trees = compilation.GetDocumentSemanticTrees(authoredTree);
+        if (trees.IsEmpty)
             throw new InvalidOperationException("Document syntax tree is not part of the compilation.");
 
-        return syntaxTrees.ToImmutable();
-
-        void AddIfOwned(SyntaxTree syntaxTree)
-        {
-            if (compilation.SyntaxTrees.Contains(syntaxTree) ||
-                compilation.MacroSyntaxTrees.Contains(syntaxTree))
-            {
-                Add(syntaxTree);
-            }
-        }
-
-        void AddEquivalent(SyntaxTree? projectedTree, IEnumerable<SyntaxTree> candidates)
-        {
-            if (projectedTree is null)
-                return;
-
-            var projectedText = projectedTree.GetText()?.ToString();
-            if (projectedText is null)
-                return;
-
-            var match = candidates.FirstOrDefault(candidate =>
-                string.Equals(candidate.GetText()?.ToString(), projectedText, StringComparison.Ordinal));
-            if (match is not null)
-                Add(match);
-        }
-
-        void Add(SyntaxTree syntaxTree)
-        {
-            if (!syntaxTrees.Contains(syntaxTree))
-                syntaxTrees.Add(syntaxTree);
-        }
+        return trees;
     }
 
     private void ReportWorkspaceEvent(

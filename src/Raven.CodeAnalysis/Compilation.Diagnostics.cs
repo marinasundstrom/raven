@@ -252,18 +252,6 @@ public partial class Compilation
 
             return hasAwaitSyntax || hasAwaitBound;
         }
-
-        static bool BelongsToTree(Diagnostic diagnostic, SyntaxTree syntaxTree)
-        {
-            if (ReferenceEquals(diagnostic.Location.SourceTree, syntaxTree))
-                return true;
-
-            var diagnosticPath = diagnostic.Location.GetLineSpan().Path;
-            return !string.IsNullOrWhiteSpace(diagnosticPath) &&
-                   !string.IsNullOrWhiteSpace(syntaxTree.FilePath) &&
-                   string.Equals(diagnosticPath, syntaxTree.FilePath, StringComparison.OrdinalIgnoreCase);
-        }
-
     }
 
     private bool ShouldSuppressAwaitlessTaskAccessor(SemanticModel model, AccessorDeclarationSyntax accessor, SyntaxNode bodySyntax)
@@ -284,116 +272,6 @@ public partial class Compilation
             .Any(returnStatement =>
                 returnStatement.Expression?.Type is { TypeKind: not TypeKind.Error } expressionType &&
                 ClassifyConversion(expressionType, returnType, includeUserDefined: true).Exists);
-    }
-
-    internal ImmutableArray<Diagnostic> GetDocumentDiagnostics(
-        SyntaxTree syntaxTree,
-        CompilationWithAnalyzersOptions? analyzerOptions = null,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(syntaxTree);
-
-        var diagnostics = new List<Diagnostic>();
-
-        cancellationToken.ThrowIfCancellationRequested();
-        if (!TryEnsureSetup(out var setupDiagnostic))
-            return [setupDiagnostic!];
-
-        var semanticTrees = GetDocumentSemanticTrees(syntaxTree);
-        if (semanticTrees.IsDefaultOrEmpty)
-            throw new ArgumentException("Syntax tree is not part of compilation", nameof(syntaxTree));
-
-        foreach (var diagnostic in syntaxTree.GetDiagnostics(cancellationToken))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            Add(diagnostic);
-        }
-
-        foreach (var semanticTree in semanticTrees)
-        {
-            if (_macroSyntaxTrees.Contains(semanticTree))
-            {
-                foreach (var diagnostic in GetDiagnostics(
-                             semanticTree,
-                             analyzerOptions,
-                             cancellationToken))
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    Add(diagnostic);
-                }
-
-                continue;
-            }
-
-            var model = GetSemanticModel(semanticTree);
-            foreach (var diagnostic in model.GetDocumentDiagnostics(cancellationToken))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                Add(diagnostic);
-            }
-        }
-
-        return diagnostics.OrderBy(static diagnostic => diagnostic, DiagnosticComparer.Instance).ToImmutableArray();
-
-        void Add(Diagnostic diagnostic)
-        {
-            var mapped = ApplyCompilationOptions(diagnostic, analyzerOptions?.ReportSuppressedDiagnostics ?? false, cancellationToken);
-            if (mapped is not null)
-                diagnostics.Add(mapped);
-        }
-    }
-
-    private ImmutableArray<SyntaxTree> GetDocumentSemanticTrees(SyntaxTree authoredTree)
-    {
-        var trees = ImmutableArray.CreateBuilder<SyntaxTree>(2);
-        if (_syntaxTrees.Contains(authoredTree) || _macroSyntaxTrees.Contains(authoredTree))
-            Add(authoredTree);
-
-        var filePath = authoredTree.FilePath;
-        if (!string.IsNullOrWhiteSpace(filePath))
-        {
-            AddMatchingPath(_syntaxTrees);
-            AddMatchingPath(_macroSyntaxTrees);
-        }
-
-        if (trees.Count == 0)
-        {
-            var partition = LocalMacroSyntaxClassifier.Partition(authoredTree);
-            AddEquivalent(partition.ConsumerTree, _syntaxTrees);
-            AddEquivalent(partition.MacroTree, _macroSyntaxTrees);
-        }
-
-        return trees.ToImmutable();
-
-        void AddMatchingPath(IEnumerable<SyntaxTree> candidates)
-        {
-            foreach (var candidate in candidates)
-            {
-                if (string.Equals(candidate.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
-                    Add(candidate);
-            }
-        }
-
-        void AddEquivalent(SyntaxTree? projectedTree, IEnumerable<SyntaxTree> candidates)
-        {
-            if (projectedTree is null)
-                return;
-
-            var projectedText = projectedTree.GetText()?.ToString();
-            if (projectedText is null)
-                return;
-
-            var candidate = candidates.FirstOrDefault(tree =>
-                string.Equals(tree.GetText()?.ToString(), projectedText, StringComparison.Ordinal));
-            if (candidate is not null)
-                Add(candidate);
-        }
-
-        void Add(SyntaxTree tree)
-        {
-            if (!trees.Contains(tree))
-                trees.Add(tree);
-        }
     }
 
     public ImmutableArray<Diagnostic> GetSyntaxDiagnostics(
