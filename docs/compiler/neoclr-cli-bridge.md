@@ -7,6 +7,23 @@
 
 # neoCLR CLI bridge and native metadata replacement
 
+## Planned native try/finally support (2026-12-15)
+
+neoCLR plans to support protected regions with `finally` for scope cleanup.
+`catch` remains unsupported. Model cleanup and exception handling as separate
+target capabilities. Keep the existing .NET lowering and CLI exception region
+encoding on the bridge. Native support for cleanup alone cannot implement
+recovery, exception filters or conversion of thrown exceptions to results.
+
+The native async lowerer currently tracks pending cleanups and inserts them
+at exits. Once the native writer, reader and runtime agree on protected
+regions and control transfers, preserve eligible regions through lowering.
+Before removing the explicit cleanup path, verify exactly-once cleanup in
+nested scopes on fallthrough, return, break, continue and cancellation.
+Check suspension and resumption separately so an await does not prematurely
+dispose a resource. Keep a negative test for catch. This is a migration plan,
+without a native execution claim.
+
 ## Resource identity checks (2026-12-13)
 
 Scope exit must skip null references and dispose acquired resources
