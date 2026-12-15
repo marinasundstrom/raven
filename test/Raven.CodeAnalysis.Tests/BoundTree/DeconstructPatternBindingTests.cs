@@ -28,6 +28,7 @@ public sealed class DeconstructPatternBindingTests
         Assert.Same(services.Narrowed, result.ReceiverType);
         Assert.Same(services.Narrowed, result.NarrowedType);
         Assert.Equal(keyword is null, result.Designator is not null);
+        Assert.Same(keyword is null ? services.Narrowed : null, services.Whole);
     }
 
     [Theory]
@@ -80,16 +81,129 @@ public sealed class DeconstructPatternBindingTests
         Assert.Equal(BoundExpressionReason.TypeMismatch, missing.Reason);
     }
 
+    [Theory]
+    [InlineData(null, 1, null)]
+    [InlineData(SyntaxKind.None, 0, "RAV0132")]
+    [InlineData(SyntaxKind.LetKeyword, 1, "RAV0133")]
+    [InlineData(SyntaxKind.None, 3, "RAV0133")]
+    [InlineData(SyntaxKind.VarKeyword, 2, null)]
+    public void TupleFallbackPreservesLabelsOnlyForMatches(SyntaxKind? keyword, int available, string? error)
+    {
+        var services = new Services();
+        services.Types = Enumerable.Repeat<TypeSymbol>(services.Narrowed, available).ToImmutableArray();
+        var diagnostics = new DiagnosticBag();
+        var syntax = Parse("A: _, _");
+        var result = PositionalPatternBinding.Bind(services, diagnostics, syntax, services.Input, keyword);
+        Assert.IsType<BoundPositionalPattern>(result);
+        Assert.Equal(2, services.Fields.Length);
+        Assert.Equal(keyword is null ? "A" : null, services.Fields[0].name);
+        Assert.Null(services.Fields[1].name);
+        Assert.Same(keyword is null ? services.Input : null, services.Whole);
+        for (var i = 0; i < 2; i++)
+            Assert.Same(i < available ? services.Narrowed : services.ErrorType, services.Fields[i].type);
+        if (error is null)
+            Assert.True(diagnostics.IsEmpty);
+        else
+        {
+            var diagnostic = Assert.Single(diagnostics.AsEnumerable());
+            Assert.Equal(error, diagnostic.Id);
+            Assert.Equal(syntax.Span, diagnostic.Location.SourceSpan);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void VariablesPreserveMutabilityAndMethodOutputs(bool method, bool assignment)
+    {
+        var services = new Services();
+        services.Types = [services.Input, services.Narrowed];
+        if (method)
+            services.Selected = services.Method(true);
+        var syntax = SyntaxFactory.ParenthesizedVariableDesignation(SyntaxFactory.SeparatedList<VariableDesignationSyntax>(
+            SyntaxFactory.SingleVariableDesignation(SyntaxFactory.Token(SyntaxKind.LetKeyword), SyntaxFactory.Identifier("a")),
+            SyntaxFactory.Token(SyntaxKind.CommaToken),
+            SyntaxFactory.SingleVariableDesignation(SyntaxFactory.Token(SyntaxKind.LetKeyword), SyntaxFactory.Identifier("b"))));
+        var diagnostics = new DiagnosticBag();
+        var result = PositionalPatternBinding.BindVariables(services, diagnostics, syntax, services.Input, assignment, assignment);
+        Assert.True(diagnostics.IsEmpty);
+        Assert.Equal(2, services.Variables.Count);
+        Assert.All(services.Variables, v => Assert.Equal((assignment, method || assignment), v));
+        if (method)
+        {
+            var deconstruct = Assert.IsType<BoundDeconstructPattern>(result);
+            Assert.Same(services.Narrowed, deconstruct.ReceiverType);
+            Assert.Equal("ABC", string.Concat(deconstruct.Arguments.Select(a => a.Type!.Name)));
+            Assert.Equal(BoundExpressionReason.TypeMismatch, deconstruct.Arguments[2].Reason);
+        }
+        else
+        {
+            Assert.IsType<BoundPositionalPattern>(result);
+            Assert.Same(services.Input, services.Fields[0].type);
+            Assert.Same(services.Narrowed, services.Fields[1].type);
+        }
+    }
+
+    [Theory]
+    [InlineData("_, _", true)]
+    [InlineData("_, _, _, _", false)]
+    public void OrderedArgumentsRecoverMissingAndExcessPatterns(string source, bool extension)
+    {
+        var services = new Services();
+        var arguments = Parse(source).Elements.Select(e => e.Pattern).ToImmutableArray();
+        var result = PositionalPatternBinding.BindArguments(services, arguments, services.Method(extension),
+            services.Input, services.Narrowed, null);
+        Assert.Same(services.Narrowed, services.Whole);
+        Assert.Same(services.Narrowed, result.ReceiverType);
+        Assert.Equal("ABC", string.Concat(result.Arguments.Select(a => a.Type!.Name)));
+        Assert.Equal(arguments.Length, services.Arguments.Count);
+        if (arguments.Length > 3)
+            Assert.Null(services.Arguments[3]);
+        else
+            Assert.Equal(BoundExpressionReason.TypeMismatch, result.Arguments[2].Reason);
+    }
+
     private static PositionalPatternSyntax Parse(string elements)
         => SyntaxTree.ParseText($"let ({elements}) = input").GetRoot().DescendantNodes()
             .OfType<PositionalPatternSyntax>().Single();
 
-    private sealed class Services : DeconstructPatternServices
+    private sealed class Services : PositionalPatternServices
     {
         public TypeSymbol ErrorType { get; } = Named("A", "Example.Error");
         public TypeSymbol Input { get; } = Named("A", "Example.Input");
         public NamedTypeSymbol Narrowed { get; } = Named("A", "Example.Narrowed");
         public List<(TypeSymbol? Type, bool Designation, BoundPattern Pattern)> Elements { get; } = [];
+
+        public TypeSymbol? Whole { get; private set; }
+        public MethodSymbol? Selected { get; set; }
+        public ImmutableArray<TypeSymbol> Types { get; set; }
+        public (string? name, TypeSymbol type)[] Fields { get; private set; } = [];
+        public List<TypeSymbol?> Arguments { get; } = [];
+        public List<(bool Mutable, bool Assignment)> Variables { get; } = [];
+
+        public MethodSymbol? FindMethod(TypeSymbol input, int count) => Selected;
+        public ImmutableArray<TypeSymbol> GetElementTypes(TypeSymbol input) => Types;
+        public string DisplayType(TypeSymbol input) => input.Name;
+
+        public TypeSymbol CreateTuple((string? name, TypeSymbol type)[] elements)
+        {
+            Fields = elements;
+            return Narrowed;
+        }
+
+        public BoundPattern BindArgument(PatternSyntax syntax, TypeSymbol? expected)
+        {
+            Arguments.Add(expected);
+            return new BoundDiscardPattern(expected ?? ErrorType);
+        }
+
+        public BoundPattern BindVariable(VariableDesignationSyntax syntax, TypeSymbol? expected, bool isMutable, bool assignment)
+        {
+            Variables.Add((isMutable, assignment));
+            return new BoundDiscardPattern(expected ?? ErrorType);
+        }
 
         public MethodSymbol Method(bool extension)
         {
@@ -129,7 +243,7 @@ public sealed class DeconstructPatternBindingTests
 
         public BoundDesignator? BindDesignation(VariableDesignationSyntax? syntax, TypeSymbol type)
         {
-            Assert.Same(Narrowed, type);
+            Whole = type;
             return new BoundDiscardDesignator(type);
         }
     }

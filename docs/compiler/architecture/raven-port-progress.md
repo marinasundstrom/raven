@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Tuple fallback and ordered deconstruction (2026-12-15)
+
+C# and Raven now share the same binding rules for positional patterns,
+parenthesized variable designations and ordered pattern arguments.
+The host selects a Deconstruct method or supplies tuple or primary
+constructor element types. Matching preserves tuple labels. Assignment
+reports missing deconstruction support or arity mismatches and still
+binds every child for recovery. Both versions build tuple fields as
+they bind children, without padding or truncating an intermediate type
+array. Method lookup and primary constructor discovery remain in the host.
+
+On .NET 11, 280 focused tests and all 6,252 C# parity cases passed.
+The same 22 deconstruction
+tests passed on C# and the isolated Raven components, including extension
+receivers, missing and excess arguments, labels, diagnostics and mutability.
+The Raven components passed IL verification. These checks do not establish
+a full bootstrap or native neoCLR execution.
+
 ## Positional Deconstruct argument binding (2026-12-15)
 
 Matching and assignment share DeconstructPatternBinding for positional

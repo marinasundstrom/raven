@@ -1,8 +1,10 @@
+using System.Collections.Immutable;
+
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : DeconstructPatternServices
+partial class BlockBinder : PositionalPatternServices
 {
     TypeSymbol DeconstructPatternServices.ErrorType => Compilation.ErrorTypeSymbol;
 
@@ -21,4 +23,26 @@ partial class BlockBinder : DeconstructPatternServices
 
     BoundDesignator? DeconstructPatternServices.BindDesignation(VariableDesignationSyntax? syntax, TypeSymbol type)
         => BindWholePatternDesignation(syntax, type);
+
+    MethodSymbol? PositionalPatternServices.FindMethod(TypeSymbol input, int count)
+        => FindDeconstructMethod(input, count);
+
+    ImmutableArray<TypeSymbol> PositionalPatternServices.GetElementTypes(TypeSymbol input)
+    {
+        var types = GetTupleElementTypes(input);
+        return types.IsDefaultOrEmpty ? GetPrimaryConstructorDeconstructionElementTypes(input) : types;
+    }
+
+    TypeSymbol PositionalPatternServices.CreateTuple((string? name, TypeSymbol type)[] elements)
+        => Compilation.CreateTupleTypeSymbol(elements);
+
+    string PositionalPatternServices.DisplayType(TypeSymbol input) => GetPatternTypeDisplay(input);
+
+    BoundPattern PositionalPatternServices.BindArgument(PatternSyntax syntax, TypeSymbol? expected)
+        => BindPattern(syntax, expected);
+
+    BoundPattern PositionalPatternServices.BindVariable(VariableDesignationSyntax syntax, TypeSymbol? expected, bool isMutable, bool assignment)
+        => assignment
+            ? BindVariableDesignationForAssignment(syntax, expected ?? Compilation.ErrorTypeSymbol, isMutable)
+            : BindVariableDesignation(syntax, isMutable, expected);
 }

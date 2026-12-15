@@ -1085,61 +1085,7 @@ internal partial class BlockBinder
     }
 
     private BoundPattern BindPositionalPattern(PositionalPatternSyntax syntax, TypeSymbol? inputType)
-    {
-        if (inputType is not null)
-        {
-            var deconstructMethod = FindDeconstructMethod(inputType, syntax.Elements.Count);
-            if (deconstructMethod is not null)
-                return BindDeconstructPattern(
-                    syntax.Elements,
-                    deconstructMethod,
-                    inputType,
-                    narrowedType: null,
-                    designation: syntax.Designation);
-        }
-
-        var elementPatterns = ImmutableArray.CreateBuilder<BoundPattern>(syntax.Elements.Count);
-
-        var elementTypes = inputType is null
-            ? ImmutableArray<TypeSymbol>.Empty
-            : GetTupleElementTypes(inputType);
-        if (elementTypes.IsDefaultOrEmpty && inputType is not null)
-            elementTypes = GetPrimaryConstructorDeconstructionElementTypes(inputType);
-
-        for (var i = 0; i < syntax.Elements.Count; i++)
-        {
-            var elementSyntax = syntax.Elements[i];
-            var expectedElementType = elementTypes.Length > i
-                ? elementTypes[i]
-                : null;
-
-            var boundElement = BindPositionalPatternElement(elementSyntax.Pattern, expectedElementType);
-            boundElement = BindPositionalPatternElementDesignation(elementSyntax, boundElement);
-            elementPatterns.Add(boundElement);
-        }
-
-        var tupleElements = new List<(string? name, TypeSymbol type)>(elementPatterns.Count);
-        for (var i = 0; i < elementPatterns.Count; i++)
-        {
-            var element = elementPatterns[i];
-            var elementSyntax = syntax.Elements[i];
-            var elementType = element.Type ?? Compilation.ErrorTypeSymbol;
-            string? elementName = null;
-
-            if (elementSyntax.NameColon is { Name: IdentifierNameSyntax identifier } &&
-                !identifier.Identifier.IsMissing)
-            {
-                elementName = identifier.Identifier.ValueText;
-            }
-
-            tupleElements.Add((elementName, elementType));
-        }
-
-        var tupleType = Compilation.CreateTupleTypeSymbol(tupleElements);
-        var designator = BindWholePatternDesignation(syntax.Designation, inputType ?? tupleType);
-
-        return new BoundPositionalPattern(tupleType, elementPatterns.ToImmutable(), designator);
-    }
+        => PositionalPatternBinding.Bind(this, _diagnostics, syntax, inputType, null);
 
     private BoundPattern BindSequencePattern(SequencePatternSyntax syntax, TypeSymbol? inputType)
         => SequencePatternBinding.Bind(this, _diagnostics, syntax,
@@ -1171,39 +1117,7 @@ internal partial class BlockBinder
         TypeSymbol inputType,
         TypeSymbol? narrowedType,
         VariableDesignationSyntax? designation = null)
-    {
-        var parameterOffset = GetDeconstructParameterOffset(deconstructMethod);
-        var parameters = deconstructMethod.Parameters;
-        var parameterCount = parameters.Length - parameterOffset;
-        var boundElements = ImmutableArray.CreateBuilder<BoundPattern>(parameterCount);
-        var elementCount = Math.Min(arguments.Length, parameterCount);
-
-        for (var i = 0; i < elementCount; i++)
-        {
-            var argumentSyntax = arguments[i];
-            var expectedType = EnsureTypeAccessible(parameters[i + parameterOffset].Type, argumentSyntax.GetLocation());
-            boundElements.Add(BindPattern(argumentSyntax, expectedType));
-        }
-
-        for (var i = elementCount; i < parameterCount; i++)
-        {
-            var parameterType = EnsureTypeAccessible(parameters[i + parameterOffset].Type, Location.None);
-            boundElements.Add(new BoundDiscardPattern(parameterType, BoundExpressionReason.TypeMismatch));
-        }
-
-        for (var i = elementCount; i < arguments.Length; i++)
-            _ = BindPattern(arguments[i]);
-
-        var designator = BindWholePatternDesignation(designation, narrowedType ?? inputType);
-
-        return new BoundDeconstructPattern(
-            inputType: inputType,
-            receiverType: GetDeconstructReceiverType(deconstructMethod),
-            narrowedType: narrowedType,
-            deconstructMethod: deconstructMethod,
-            arguments: boundElements.ToImmutable(),
-            designator: designator);
-    }
+        => PositionalPatternBinding.BindArguments(this, arguments, deconstructMethod, inputType, narrowedType, designation);
 
     private void ReportTypedPatternBindingsMissingKeyword(VariableDesignationSyntax designation, bool hasAmbientBindingKeyword)
     {
@@ -1405,46 +1319,7 @@ internal partial class BlockBinder
         ParenthesizedVariableDesignationSyntax parenthesized,
         bool isMutable,
         TypeSymbol expectedType)
-    {
-        var variables = parenthesized.Variables;
-        var elementCount = variables.Count;
-
-        if (expectedType.TypeKind != TypeKind.Error)
-        {
-            var deconstructMethod = FindDeconstructMethod(expectedType, elementCount);
-            if (deconstructMethod is not null)
-                return BindDeconstructPatternForAssignment(variables, deconstructMethod, expectedType, isMutable);
-        }
-
-        var elementTypes = GetTupleElementTypes(expectedType);
-        if (elementTypes.IsDefaultOrEmpty)
-            elementTypes = GetPrimaryConstructorDeconstructionElementTypes(expectedType);
-
-        var boundElements = ImmutableArray.CreateBuilder<BoundPattern>(elementCount);
-
-        for (var i = 0; i < elementCount; i++)
-        {
-            var variable = variables[i];
-            var elementType = elementTypes.Length > i
-                ? elementTypes[i]
-                : Compilation.GetSpecialType(SpecialType.System_Object);
-
-            var boundElement = BindVariableDesignation(variable, isMutable, elementType);
-            boundElements.Add(boundElement);
-        }
-
-        var tupleElements = new List<(string? name, TypeSymbol type)>(boundElements.Count);
-
-        foreach (var element in boundElements)
-        {
-            var elementType = element.Type ?? Compilation.ErrorTypeSymbol;
-            tupleElements.Add((null, elementType));
-        }
-
-        var tupleType = Compilation.CreateTupleTypeSymbol(tupleElements);
-
-        return new BoundPositionalPattern(tupleType, boundElements.ToImmutable());
-    }
+        => PositionalPatternBinding.BindVariables(this, _diagnostics, parenthesized, expectedType, isMutable, assignment: false);
 
     private readonly record struct PrimaryConstructorDeconstructionElement(string Name, TypeSymbol Type);
 
@@ -2322,13 +2197,6 @@ internal partial class BlockBinder
     private static int GetDeconstructParameterOffset(MethodSymbol deconstructMethod)
     {
         return deconstructMethod.IsExtensionMethod ? 1 : 0;
-    }
-
-    private static TypeSymbol GetDeconstructReceiverType(MethodSymbol deconstructMethod)
-    {
-        return deconstructMethod.IsExtensionMethod
-            ? deconstructMethod.Parameters[0].Type
-            : deconstructMethod.ContainingType;
     }
 
     private bool TryResolveUnionMemberPatternTarget(

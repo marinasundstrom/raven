@@ -1,0 +1,181 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface PositionalPatternServices : DeconstructPatternServices {
+    func FindMethod(input: TypeSymbol, count: int) -> MethodSymbol?
+
+    func GetElementTypes(input: TypeSymbol) -> ImmutableArray<TypeSymbol>
+
+    func CreateTuple(elements: (name: string?, type: TypeSymbol)[]) -> TypeSymbol
+
+    func DisplayType(input: TypeSymbol) -> string
+
+    func BindArgument(syntax: PatternSyntax, expected: TypeSymbol?) -> BoundPattern
+
+    func BindVariable(syntax: VariableDesignationSyntax, expected: TypeSymbol?, isMutable: bool, assignment: bool) -> BoundPattern
+}
+
+internal static class PositionalPatternBinding {
+    internal static func Bind(services: PositionalPatternServices, diagnostics: DiagnosticBag,
+        syntax: PositionalPatternSyntax, input: TypeSymbol?, keyword: SyntaxKind?) -> BoundPattern {
+        let elements = syntax.Elements
+        let count = elements.Count
+        if input is TypeSymbol source && source.TypeKind != TypeKind.Error {
+            if let method: MethodSymbol = services.FindMethod(source, count) {
+                return DeconstructPatternBinding.Bind(services, diagnostics, elements, method, source, null, syntax.Designation, keyword)
+            }
+        }
+
+        let types = ExpectedTypes(services, diagnostics, syntax, input, count, keyword is not null)
+        let bound = ImmutableArray.CreateBuilder<BoundPattern>(count)
+        let fields = (string?, TypeSymbol)[](count)
+        for i in 0..count {
+            let element = elements[i]
+            let expected = if i < types.Length {
+                types[i]
+            } else {
+                null
+            }
+            let child = services.BindElement(element, expected, keyword, true)
+            bound.Add(child)
+            let name = if keyword is null && element.NameColon?.Name is IdentifierNameSyntax label && !label.Identifier.IsMissing {
+                label.Identifier.ValueText
+            } else {
+                null
+            }
+            fields[i] = (name, child.Type)
+        }
+
+        let tuple = services.CreateTuple(fields)
+        let designator = if keyword is null {
+            services.BindDesignation(syntax.Designation, input ?? tuple)
+        } else {
+            null
+        }
+        return BoundPositionalPattern(tuple, bound.MoveToImmutable(), designator)
+    }
+
+    internal static func BindVariables(services: PositionalPatternServices, diagnostics: DiagnosticBag,
+        syntax: ParenthesizedVariableDesignationSyntax, input: TypeSymbol, isMutable: bool, assignment: bool) -> BoundPattern {
+        let variables = syntax.Variables
+        let count = variables.Count
+        if input.TypeKind != TypeKind.Error && services.FindMethod(input, count) is MethodSymbol method {
+            let parameters = method.Parameters
+            let offset = if method.IsExtensionMethod {
+                1
+            } else {
+                0
+            }
+            let outputs = parameters.Length - offset
+            let arguments = ImmutableArray.CreateBuilder<BoundPattern>(outputs)
+            for i in 0..count {
+                let variable = variables[i]
+                let expected = if i < outputs {
+                    services.AccessibleType(parameters[i + offset].Type, variable.GetLocation())
+                } else {
+                    services.ErrorType
+                }
+                let argument = services.BindVariable(variable, expected, isMutable, true)
+                if i < outputs {
+                    arguments.Add(argument)
+                }
+            }
+
+            let location = if count < outputs && count > 0 {
+                variables[0].GetLocation()
+            } else {
+                Location.None
+            }
+            FillMissing(services, arguments, parameters, offset, location)
+            let receiver: TypeSymbol = if offset == 0 {
+                method.ContainingType!
+            } else {
+                parameters[0].Type
+            }
+            return BoundDeconstructPattern(input, receiver, null, method, arguments.MoveToImmutable(), null)
+        }
+
+        let types = ExpectedTypes(services, diagnostics, syntax, input, count, assignment)
+        let bound = ImmutableArray.CreateBuilder<BoundPattern>(count)
+        let fields = (string?, TypeSymbol)[](count)
+        for i in 0..count {
+            let expected = if i < types.Length {
+                types[i]
+            } else {
+                null
+            }
+            let child = services.BindVariable(variables[i], expected, isMutable, assignment)
+            bound.Add(child)
+            fields[i] = (null, child.Type)
+        }
+
+        return BoundPositionalPattern(services.CreateTuple(fields), bound.MoveToImmutable())
+    }
+
+    private static func ExpectedTypes(services: PositionalPatternServices, diagnostics: DiagnosticBag,
+        syntax: SyntaxNode, input: TypeSymbol?, count: int, assignment: bool) -> ImmutableArray<TypeSymbol> {
+        let source: TypeSymbol = input else {
+            return ImmutableArray<TypeSymbol>.Empty
+        }
+        if source.TypeKind == TypeKind.Error {
+            return ImmutableArray<TypeSymbol>.Empty
+        }
+
+        let types = services.GetElementTypes(source)
+        if types.IsDefaultOrEmpty {
+            if assignment && count > 0 {
+                DiagnosticBagExtensions.ReportPositionalDeconstructionRequiresDeconstructableType(diagnostics,
+                    services.DisplayType(source), syntax.GetLocation())
+            }
+            return ImmutableArray<TypeSymbol>.Empty
+        }
+
+        if assignment && count != types.Length {
+            DiagnosticBagExtensions.ReportPositionalDeconstructionElementCountMismatch(diagnostics, count, types.Length, syntax.GetLocation())
+        }
+        return types
+    }
+
+    internal static func BindArguments(services: PositionalPatternServices, arguments: ImmutableArray<PatternSyntax>,
+        method: MethodSymbol, input: TypeSymbol, narrowed: TypeSymbol?, designation: VariableDesignationSyntax?) -> BoundDeconstructPattern {
+        let parameters = method.Parameters
+        let offset = if method.IsExtensionMethod {
+            1
+        } else {
+            0
+        }
+        let outputs = parameters.Length - offset
+        let bound = ImmutableArray.CreateBuilder<BoundPattern>(outputs)
+        for i in 0..arguments.Length {
+            let syntax = arguments[i]
+            let expected = if i < outputs {
+                services.AccessibleType(parameters[i + offset].Type, syntax.GetLocation())
+            } else {
+                null
+            }
+            let child = services.BindArgument(syntax, expected)
+            if i < outputs {
+                bound.Add(child)
+            }
+        }
+
+        FillMissing(services, bound, parameters, offset, Location.None)
+        let receiver: TypeSymbol = if offset == 0 {
+            method.ContainingType!
+        } else {
+            parameters[0].Type
+        }
+        let designator = services.BindDesignation(designation, narrowed ?? input)
+        return BoundDeconstructPattern(input, receiver, narrowed, method, bound.MoveToImmutable(), designator)
+    }
+
+    private static func FillMissing(services: PositionalPatternServices, bound: ImmutableArray<BoundPattern>.Builder,
+        parameters: ImmutableArray<ParameterSymbol>, offset: int, location: Location) -> () {
+        while bound.Count < parameters.Length - offset {
+            let type = services.AccessibleType(parameters[bound.Count + offset].Type, location)
+            bound.Add(BoundDiscardPattern(type, BoundExpressionReason.TypeMismatch))
+        }
+    }
+}
