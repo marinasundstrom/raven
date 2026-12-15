@@ -462,7 +462,7 @@ internal partial class ExpressionGenerator : Generator
         if (asyncHelpersType is null)
             return false;
 
-        var awaitedTypeSymbol = awaitExpression.Expression.Type.GetNonNullableType();
+        var awaitedTypeSymbol = awaitExpression.Expression.Type;
         var helper = ResolveRuntimeAsyncAwaitHelper(asyncHelpersType, awaitedTypeSymbol, awaitExpression.ResultType);
         if (helper is null)
             return false;
@@ -475,116 +475,25 @@ internal partial class ExpressionGenerator : Generator
 
     private MethodInfo? ResolveRuntimeAsyncAwaitHelper(
         Type asyncHelpersType,
-        TypeSymbol awaitedTypeSymbol,
+        TypeSymbol? awaitedTypeSymbol,
         TypeSymbol resultType)
     {
-        var methods = asyncHelpersType
-            .GetMethods(BindingFlags.Public | BindingFlags.Static)
-            .Where(static m => string.Equals(m.Name, "Await", StringComparison.Ordinal))
-            .ToArray();
-
-        if (methods.Length == 0)
+        var name = Targets.DotNetRuntimeAsync.DirectAwaitParameter(awaitedTypeSymbol);
+        if (name is null)
             return null;
 
-        static bool IsParameterMetadataName(MethodInfo method, string metadataName)
+        var generic = name.EndsWith("`1", StringComparison.Ordinal);
+        foreach (var method in asyncHelpersType.GetMethods(BindingFlags.Public | BindingFlags.Static))
         {
-            var parameters = method.GetParameters();
-            if (parameters.Length != 1)
-                return false;
+            if (method.Name != "Await" || method.IsGenericMethodDefinition != generic ||
+                method.GetParameters() is not [{ ParameterType: var parameter }])
+                continue;
 
-            var parameterType = parameters[0].ParameterType;
-            return string.Equals(parameterType.FullName, metadataName, StringComparison.Ordinal);
-        }
+            if (generic && parameter.IsGenericType)
+                parameter = parameter.GetGenericTypeDefinition();
 
-        static bool IsGenericParameterDefinitionMetadataName(MethodInfo method, string metadataName)
-        {
-            var parameters = method.GetParameters();
-            if (parameters.Length != 1)
-                return false;
-
-            var parameterType = parameters[0].ParameterType;
-            if (!parameterType.IsGenericType)
-                return false;
-
-            var definition = parameterType.GetGenericTypeDefinition();
-            return string.Equals(definition.FullName, metadataName, StringComparison.Ordinal);
-        }
-
-        var awaitedNamedType = awaitedTypeSymbol as NamedTypeSymbol;
-        if (awaitedNamedType is null)
-            return null;
-
-        var awaitedDefinition = awaitedNamedType.OriginalDefinition as NamedTypeSymbol ?? awaitedNamedType;
-        var awaitedMetadataName = awaitedDefinition.ToFullyQualifiedMetadataName();
-
-        // Prefer symbol identity for BCL types that have SpecialType entries.
-        if (awaitedDefinition.SpecialType == SpecialType.System_Threading_Tasks_Task)
-        {
-            return methods.FirstOrDefault(m =>
-                !m.IsGenericMethodDefinition &&
-                IsParameterMetadataName(m, "System.Threading.Tasks.Task"));
-        }
-
-        if (awaitedDefinition.SpecialType == SpecialType.System_Threading_Tasks_Task_T)
-        {
-            var resultClrType = ResolveClrType(resultType.GetNonNullableType());
-            var genericTaskAwait = methods.FirstOrDefault(m =>
-                m.IsGenericMethodDefinition &&
-                IsGenericParameterDefinitionMetadataName(m, "System.Threading.Tasks.Task`1"));
-
-            return genericTaskAwait?.MakeGenericMethod(resultClrType);
-        }
-
-        if (string.Equals(awaitedMetadataName, "System.Threading.Tasks.ValueTask", StringComparison.Ordinal))
-        {
-            return methods.FirstOrDefault(m =>
-                !m.IsGenericMethodDefinition &&
-                IsParameterMetadataName(m, "System.Threading.Tasks.ValueTask"));
-        }
-
-        if (string.Equals(awaitedMetadataName, "System.Threading.Tasks.ValueTask`1", StringComparison.Ordinal))
-        {
-            var resultClrType = ResolveClrType(resultType.GetNonNullableType());
-            var genericValueTaskAwait = methods.FirstOrDefault(m =>
-                m.IsGenericMethodDefinition &&
-                IsGenericParameterDefinitionMetadataName(m, "System.Threading.Tasks.ValueTask`1"));
-
-            return genericValueTaskAwait?.MakeGenericMethod(resultClrType);
-        }
-
-        // .ConfigureAwait(...) paths in net11 runtime async.
-        if (string.Equals(awaitedMetadataName, "System.Runtime.CompilerServices.ConfiguredTaskAwaitable", StringComparison.Ordinal))
-        {
-            return methods.FirstOrDefault(m =>
-                !m.IsGenericMethodDefinition &&
-                IsParameterMetadataName(m, "System.Runtime.CompilerServices.ConfiguredTaskAwaitable"));
-        }
-
-        if (string.Equals(awaitedMetadataName, "System.Runtime.CompilerServices.ConfiguredTaskAwaitable`1", StringComparison.Ordinal))
-        {
-            var resultClrType = ResolveClrType(resultType.GetNonNullableType());
-            var genericConfiguredTaskAwait = methods.FirstOrDefault(m =>
-                m.IsGenericMethodDefinition &&
-                IsGenericParameterDefinitionMetadataName(m, "System.Runtime.CompilerServices.ConfiguredTaskAwaitable`1"));
-
-            return genericConfiguredTaskAwait?.MakeGenericMethod(resultClrType);
-        }
-
-        if (string.Equals(awaitedMetadataName, "System.Runtime.CompilerServices.ConfiguredValueTaskAwaitable", StringComparison.Ordinal))
-        {
-            return methods.FirstOrDefault(m =>
-                !m.IsGenericMethodDefinition &&
-                IsParameterMetadataName(m, "System.Runtime.CompilerServices.ConfiguredValueTaskAwaitable"));
-        }
-
-        if (string.Equals(awaitedMetadataName, "System.Runtime.CompilerServices.ConfiguredValueTaskAwaitable`1", StringComparison.Ordinal))
-        {
-            var resultClrType = ResolveClrType(resultType.GetNonNullableType());
-            var genericConfiguredValueTaskAwait = methods.FirstOrDefault(m =>
-                m.IsGenericMethodDefinition &&
-                IsGenericParameterDefinitionMetadataName(m, "System.Runtime.CompilerServices.ConfiguredValueTaskAwaitable`1"));
-
-            return genericConfiguredValueTaskAwait?.MakeGenericMethod(resultClrType);
+            if (parameter.FullName == name)
+                return generic ? method.MakeGenericMethod(ResolveClrType(resultType.GetNonNullableType())) : method;
         }
 
         return null;

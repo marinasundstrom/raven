@@ -34,7 +34,7 @@ internal static class RuntimeAsyncLowerer
         public override BoundNode? VisitAwaitExpression(BoundAwaitExpression node)
         {
             var expression = VisitExpression(node.Expression) ?? node.Expression;
-            if (CanUseDirectAwaitHelper(expression.Type))
+            if (Targets.DotNetRuntimeAsync.DirectAwaitParameter(expression.Type) is not null)
             {
                 return ReferenceEquals(expression, node.Expression)
                     ? node
@@ -129,24 +129,6 @@ internal static class RuntimeAsyncLowerer
                 [Location.None],
                 Array.Empty<SyntaxReference>(),
                 isImplicitlyDeclared: true);
-        }
-
-        private static bool CanUseDirectAwaitHelper(TypeSymbol? type)
-        {
-            if (type?.GetNonNullableType() is not NamedTypeSymbol namedType)
-                return false;
-
-            var definition = namedType.OriginalDefinition as NamedTypeSymbol ?? namedType;
-            if (definition.SpecialType is SpecialType.System_Threading_Tasks_Task or SpecialType.System_Threading_Tasks_Task_T)
-                return true;
-
-            return definition.ToFullyQualifiedMetadataName() is
-                "System.Threading.Tasks.ValueTask" or
-                "System.Threading.Tasks.ValueTask`1" or
-                "System.Runtime.CompilerServices.ConfiguredTaskAwaitable" or
-                "System.Runtime.CompilerServices.ConfiguredTaskAwaitable`1" or
-                "System.Runtime.CompilerServices.ConfiguredValueTaskAwaitable" or
-                "System.Runtime.CompilerServices.ConfiguredValueTaskAwaitable`1";
         }
     }
 }

@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## .NET runtime async helper selection (2026-12-15)
+
+Ported direct awaitable classification to Raven. C# lowering and emission now
+use the same .NET policy for Task, ValueTask and configured awaitables. The
+emitter scans helper overloads without allocating a filtered array. Custom
+awaiter rewriting and runtime emission remain in C#.
+
+On .NET 11, 133 focused async tests and 6,974 C# parity tests passed.
+The isolated Raven assembly passed IL verification and 170 tests, including
+the same 11 new .NET contract cases. No neoCLR runtime execution was needed
+for this .NET-specific policy.
+
 ## Completion of async bodies without awaits (2026-12-15)
 
 Moved direct task completion out of AsyncLowerer and ported it using the
