@@ -1,0 +1,113 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import Raven.CodeAnalysis.Targets.*
+
+internal interface MetadataTypeLookupServices {
+    val Runtime: CliRuntimeContract { get; }
+
+    val IsDeclaringSourceTypes: bool { get; }
+
+    func LookupSourceType(name: string, typesOnly: bool) -> NamedTypeSymbol?
+
+    func LookupMacroType(name: string) -> NamedTypeSymbol?
+
+    func GetSpecialType(specialType: SpecialType) -> NamedTypeSymbol
+}
+
+public open partial class Compilation {
+    private readonly record struct ScopedTypeKey(NamespaceName: string, MetadataName: string)
+
+    private readonly field _metadataTypeCache: ConcurrentDictionary<string, NamedTypeSymbol?> =
+        ConcurrentDictionary<string, NamedTypeSymbol?>(StringComparer.Ordinal)
+
+    private readonly field _scopedMetadataTypeCache: ConcurrentDictionary<ScopedTypeKey, NamedTypeSymbol?> =
+        ConcurrentDictionary<ScopedTypeKey, NamedTypeSymbol?>()
+
+    internal func LookupMetadataType(services: MetadataTypeLookupServices, metadataName: string) -> NamedTypeSymbol? {
+        // A provider can query its dependencies before there is a source module.
+        if _sourceModule is null {
+            return LookupReferenceType(metadataName)
+        }
+
+        if MetadataTypePolicy.UsesSourceCore(Options) {
+            if let sourceCore: NamedTypeSymbol = services.LookupSourceType(metadataName, typesOnly: true) {
+                return sourceCore
+            }
+        }
+
+        let special = MetadataTypePolicy.GetSelectedSpecialType(services.Runtime, Options.MetadataImportOptions, metadataName)
+        if special != SpecialType.None {
+            let selected = services.GetSpecialType(special)
+            return if selected.TypeKind != TypeKind.Error {
+                selected
+            } else {
+                null
+            }
+        }
+
+        if _metadataTypeCache.TryGetValue(metadataName, out let cached) {
+            return cached
+        }
+
+        let declaring = services.IsDeclaringSourceTypes
+        var resolved: NamedTypeSymbol? = if declaring {
+            null
+        } else {
+            services.LookupSourceType(metadataName, typesOnly: false)
+        }
+        if resolved is null && MacroSyntaxTrees.Length != 0 {
+            resolved = services.LookupMacroType(metadataName)
+        }
+        resolved ??= LookupReferenceType(metadataName)
+
+        // A lookup that skipped source declarations cannot establish a final result.
+        return if !declaring && IsSetupComplete {
+            _metadataTypeCache.GetOrAdd(metadataName, resolved)
+        } else {
+            resolved
+        }
+    }
+
+    internal func LookupMetadataType(services: MetadataTypeLookupServices, scope: NamespaceSymbol, metadataName: string) -> NamedTypeSymbol? {
+        let prefix = if scope.IsGlobalNamespace {
+            string.Empty
+        } else {
+            scope.ToMetadataName() ?? string.Empty
+        }
+        if prefix.Length == 0 {
+            return LookupMetadataType(services, metadataName)
+        }
+
+        let key = ScopedTypeKey(prefix, metadataName)
+        if _scopedMetadataTypeCache.TryGetValue(key, out let cached) {
+            return cached
+        }
+
+        let publish = IsSetupComplete && !services.IsDeclaringSourceTypes
+        let qualified = if string.IsNullOrEmpty(metadataName) {
+            prefix
+        } else {
+            string.Concat(prefix, ".", metadataName)
+        }
+        let resolved = LookupMetadataType(services, qualified) ?? LookupMetadataType(services, metadataName)
+        return if publish {
+            _scopedMetadataTypeCache.GetOrAdd(key, resolved)
+        } else {
+            resolved
+        }
+    }
+
+    internal func LookupMetadataType(services: MetadataTypeLookupServices, metadataName: string, preferredAssembly: string) -> NamedTypeSymbol? {
+        if MetadataTypePolicy.UsesSourceCore(Options) && preferredAssembly == AssemblyName {
+            return if _sourceModule is null {
+                null
+            } else {
+                services.LookupSourceType(metadataName, typesOnly: true)
+            }
+        }
+
+        return LookupReferenceType(metadataName, preferredAssembly)
+    }
+}

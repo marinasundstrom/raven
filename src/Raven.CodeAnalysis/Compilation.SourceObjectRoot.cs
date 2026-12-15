@@ -12,7 +12,7 @@ public partial class Compilation
 
     internal SpecialType GetSourceCoreSpecialType(CliRuntimeContract runtime, NamedTypeSymbol type)
     {
-        if (Options.TargetPlatform != TargetPlatform.NeoCLR || Options.MetadataImportOptions?.UseSourceCore != true ||
+        if (!MetadataTypePolicy.UsesSourceCore(Options) ||
             type.ContainingType is not null || type.ContainingAssembly?.Name != AssemblyName)
             return SpecialType.None;
 

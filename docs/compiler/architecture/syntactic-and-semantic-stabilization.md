@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Public metadata-name queries during reference import (2026-12-15)
+
+A .NET semantic provider calling `GetTypeByMetadataName("System.String")`
+during import reached the uninitialized source module and threw. The
+lookup now inspects loaded references until source symbols are available.
+A regression verifies that a later lookup returns the core declaration.
+Shared cases cover provisional macro hits, scoped misses and target
+ownership of primitives and the object root.
+
 ## Metadata references during import (2026-12-15)
 
 A .NET semantic reference queried `System.String` before the core assembly

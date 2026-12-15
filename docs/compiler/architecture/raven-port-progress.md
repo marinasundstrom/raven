@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Metadata-name lookup (2026-12-15)
+
+Ported ordinary, scoped and assembly-qualified metadata-name lookup.
+The bootstrap compilation supplies source declarations, macro signatures
+and special symbols through `MetadataTypeLookupServices`. Target policy
+now centralizes source-core checks shared by deferred attributes, primitive
+lookup, object roots and array projections.
+
+The live .NET import regression failed before the fix. On .NET 11,
+134 focused tests and 5,636 C# parity cases passed. The isolated Raven
+build passed IL verification and 110 cases, including all seven new
+metadata lookup cases. Native neoCLR execution remains unverified.
+
 ## Reference type lookup (2026-12-15)
 
 Ported ordinary, scoped and preferred-assembly reference lookup. The ordered

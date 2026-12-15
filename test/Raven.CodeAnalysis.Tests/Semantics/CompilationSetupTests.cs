@@ -129,7 +129,7 @@ public sealed class CompilationSetupTests
                 throw new InvalidOperationException("setup");
         }
 
-        public ImmutableArray<Diagnostic> GetDiagnostics(Compilation compilation, SyntaxTree? tree) => throw new NotSupportedException();
+        public ImmutableArray<Diagnostic> GetDiagnostics(Compilation compilation, SyntaxTree? tree) => [];
         public MacroLoweringServices GetModel(Compilation compilation, SyntaxTree tree) => throw new NotSupportedException();
         public EmitResult Emit(Compilation compilation, Stream image) => throw new NotSupportedException();
     }

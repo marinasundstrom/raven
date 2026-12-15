@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
+using Raven.CodeAnalysis.Targets;
 
 namespace Raven.CodeAnalysis;
 
@@ -13,7 +14,7 @@ internal interface SourceDeclarationLookup<TModel> where TModel : class
 public partial class Compilation
 {
     internal bool UsesDeferredSourceAttributes
-        => Options.TargetPlatform == TargetPlatform.NeoCLR && Options.MetadataImportOptions?.UseSourceCore == true;
+        => MetadataTypePolicy.UsesSourceCore(Options);
 
     internal static SourceAttributeDeclarationContext GetSourceAttributeContext(Symbol owner)
         => new(owner is SynthesizedNamespaceMembersClassSymbol,

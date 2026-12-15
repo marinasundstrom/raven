@@ -84,15 +84,19 @@ public sealed class CompilationSetupRaceTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void DotNetReferenceMissDuringImportDoesNotHideLaterAssemblies(bool preferred)
+    [InlineData("ordinary")]
+    [InlineData("preferred")]
+    [InlineData("public")]
+    public void DotNetReferenceMissDuringImportDoesNotHideLaterAssemblies(string query)
     {
         var source = Compilation.Create("First").AddReferences(TestMetadataReferences.Default);
         var core = typeof(object).Assembly;
-        NamedTypeSymbol? Lookup(Compilation owner) => preferred
-            ? owner.GetTypeByMetadataName("System.String", core.GetName().Name!)
-            : owner.TryGetMetadataReferenceTypeByMetadataName("System.String");
+        NamedTypeSymbol? Lookup(Compilation owner) => query switch
+        {
+            "public" => owner.GetTypeByMetadataName("System.String"),
+            "preferred" => owner.GetTypeByMetadataName("System.String", core.GetName().Name!),
+            _ => owner.TryGetMetadataReferenceTypeByMetadataName("System.String")
+        };
 
         var first = new CallbackReference(owner =>
         {

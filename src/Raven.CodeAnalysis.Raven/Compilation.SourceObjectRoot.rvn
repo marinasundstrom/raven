@@ -13,7 +13,7 @@ public open partial class Compilation {
     private field _sourceCoreSpecialTypes: Dictionary<string, SpecialType>?
 
     internal func GetSourceCoreSpecialType(runtime: CliRuntimeContract, type: NamedTypeSymbol) -> SpecialType {
-        if Options.TargetPlatform != TargetPlatform.NeoCLR || Options.MetadataImportOptions?.UseSourceCore != true ||
+        if !MetadataTypePolicy.UsesSourceCore(Options) ||
             type.ContainingType is not null || type.ContainingAssembly?.Name != AssemblyName {
             return SpecialType.None
         }

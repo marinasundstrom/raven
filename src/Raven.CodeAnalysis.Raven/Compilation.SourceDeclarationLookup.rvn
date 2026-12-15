@@ -4,6 +4,7 @@ import System.*
 import System.Diagnostics.CodeAnalysis.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Targets.*
 import Raven.CodeAnalysis.Text.*
 
 internal interface SourceDeclarationLookup<TModel> where TModel: class {
@@ -12,7 +13,7 @@ internal interface SourceDeclarationLookup<TModel> where TModel: class {
 
 public open partial class Compilation {
     internal val UsesDeferredSourceAttributes: bool
-        => Options.TargetPlatform == TargetPlatform.NeoCLR && Options.MetadataImportOptions?.UseSourceCore == true
+        => MetadataTypePolicy.UsesSourceCore(Options)
 
     internal static func GetSourceAttributeContext(owner: Symbol) -> SourceAttributeDeclarationContext
         => SourceAttributeDeclarationContext(

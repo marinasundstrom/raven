@@ -1,0 +1,22 @@
+namespace Raven.CodeAnalysis.Targets
+
+internal static class MetadataTypePolicy {
+    internal static func UsesSourceCore(options: CompilationOptions) -> bool =>
+        options.TargetPlatform == TargetPlatform.NeoCLR && options.MetadataImportOptions?.UseSourceCore == true
+
+    internal static func GetSelectedSpecialType(runtime: CliRuntimeContract, imports: MetadataImportOptions?, name: string) -> SpecialType {
+        if name == "System.Object" && (runtime.UsesSourceObjectRoot || imports?.ObjectAssemblyName is not null) {
+            return SpecialType.System_Object
+        }
+
+        if let { PrimitiveAssemblies: { Count: > 0 } providers } = imports {
+            for special in providers.Keys {
+                if runtime.GetSpecialTypeMetadataName(special) == name {
+                    return special
+                }
+            }
+        }
+
+        return SpecialType.None
+    }
+}

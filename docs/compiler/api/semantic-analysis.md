@@ -42,9 +42,12 @@ metadata core. `RuntimeCoreAssembly` identifies the runtime core. Native
 neoCLR metadata has no reflection core. Use `GetAssemblyOrModuleSymbol`
 with the native semantic reference instead.
 
-During import, a reference provider may query types before all assemblies
-are available. Neither successful nor unsuccessful reference searches
-during setup determine subsequent lookup results.
+For ordinary types, `GetTypeByMetadataName` searches source declarations,
+then local macro signatures, then referenced assemblies. An explicit
+runtime provider controls its special types. During import, a provider
+may query types before the source module exists. Such a query searches
+only already loaded references. The compiler repeats the lookup once
+setup completes, so early results cannot hide a later declaration.
 
 ## Accessing semantic models
 

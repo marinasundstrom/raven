@@ -25,10 +25,7 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     private readonly MacroReference[] _macroReferences;
     private readonly ConcurrentDictionary<MetadataReference, AssemblySymbol> _metadataReferenceSymbols = new();
     private readonly ConcurrentDictionary<SyntaxTree, SourceDiagnosticSuppressionMap> _sourceDiagnosticSuppressionMaps = new();
-    private readonly ConcurrentDictionary<string, object> _metadataTypeCache = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, object> _scopedMetadataTypeCache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<SpecialType, NamedTypeSymbol> _specialTypeCache = new();
-    private static readonly object s_missingMetadataType = new();
     private readonly CompilationTarget _target;
     private ISemanticDataLoader _semanticDataLoader;
     private GlobalBinder _globalBinder;
@@ -1243,73 +1240,13 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     public NamedTypeSymbol? GetTypeByMetadataName(string metadataName)
     {
         EnsureSetup();
-        if (Options.TargetPlatform == TargetPlatform.NeoCLR && Options.MetadataImportOptions?.UseSourceCore == true)
-        {
-            EnsureSourceTypeDeclarationsDeclared();
-            if (Assembly.GetTypeByMetadataName(metadataName) is { } sourceCoreType)
-                return sourceCoreType;
-        }
-        if ((UsesSourceObjectRoot || Options.MetadataImportOptions?.ObjectAssemblyName is not null) && metadataName == "System.Object")
-            return GetSpecialType(SpecialType.System_Object) is { TypeKind: not TypeKind.Error } root ? root : null;
-        if (Options.MetadataImportOptions is { PrimitiveAssemblies.Count: > 0 } imports)
-            foreach (var special in imports.PrimitiveAssemblies.Keys)
-                if (_target.RuntimeContract.GetSpecialTypeMetadataName(special) == metadataName)
-                    return GetSpecialType(special) is { TypeKind: not TypeKind.Error } selected ? selected : null;
-
-        if (_metadataTypeCache.TryGetValue(metadataName, out var cached))
-            return ReferenceEquals(cached, s_missingMetadataType) ? null : (NamedTypeSymbol)cached;
-
-        if (!_isDeclaringSourceTypes)
-        {
-            EnsureSourceTypesInitialized();
-
-            if (Assembly.GetTypeByMetadataName(metadataName) is { } sourceType)
-            {
-                _metadataTypeCache.TryAdd(metadataName, sourceType);
-                return sourceType;
-            }
-        }
-
-        if (_macroSyntaxTrees.Length > 0)
-        {
-            EnsureMacroSignatureCompilation();
-            if (_macroSignatureCompilation?.GetTypeByMetadataName(metadataName) is { } macroType)
-            {
-                if (!_isDeclaringSourceTypes)
-                    _metadataTypeCache.TryAdd(metadataName, macroType);
-                return macroType;
-            }
-        }
-
-        var metadataType = TryGetMetadataReferenceTypeByMetadataName(metadataName);
-        if (metadataType is not null)
-        {
-            // Metadata selected while source declarations are incomplete is provisional.
-            if (!_isDeclaringSourceTypes)
-                _metadataTypeCache.TryAdd(metadataName, metadataType);
-            return metadataType;
-        }
-
-        // Reentrant declaration lookup excludes source types; absence is provisional.
-        if (!_isDeclaringSourceTypes)
-            _metadataTypeCache.TryAdd(metadataName, s_missingMetadataType);
-        return null;
+        return LookupMetadataType(this, metadataName);
     }
 
     internal NamedTypeSymbol? GetTypeByMetadataName(NamespaceSymbol currentNamespace, string metadataName)
     {
         EnsureSetup();
-
-        var namespaceName = currentNamespace.ToMetadataName() ?? string.Empty;
-        var cacheKey = namespaceName + "\0" + metadataName;
-        if (_scopedMetadataTypeCache.TryGetValue(cacheKey, out var cached))
-            return ReferenceEquals(cached, s_missingMetadataType) ? null : (NamedTypeSymbol)cached;
-
-        var qualifiedMetadataName = currentNamespace.QualifyName(metadataName);
-        var resolved = GetTypeByMetadataName(qualifiedMetadataName) ?? GetTypeByMetadataName(metadataName);
-        if (!_isDeclaringSourceTypes)
-            _scopedMetadataTypeCache.TryAdd(cacheKey, resolved ?? s_missingMetadataType);
-        return resolved;
+        return LookupMetadataType(this, currentNamespace, metadataName);
     }
 
     internal NamedTypeSymbol? TryGetMetadataReferenceTypeByMetadataName(NamespaceSymbol currentNamespace, string metadataName)
@@ -1332,18 +1269,12 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     internal NamedTypeSymbol? GetTypeByMetadataName(string metadataName, string preferredAssembly)
     {
         EnsureSetup();
-        if (Options.TargetPlatform == TargetPlatform.NeoCLR && Options.MetadataImportOptions?.UseSourceCore == true && preferredAssembly == AssemblyName)
-        {
-            EnsureSourceTypeDeclarationsDeclared();
-            return Assembly.GetTypeByMetadataName(metadataName);
-        }
-
-        return LookupReferenceType(metadataName, preferredAssembly);
+        return LookupMetadataType(this, metadataName, preferredAssembly);
     }
 
     public NamedTypeSymbol GetSpecialType(SpecialType specialType)
     {
-        if (Options.TargetPlatform == TargetPlatform.NeoCLR && Options.MetadataImportOptions?.UseSourceCore == true &&
+        if (MetadataTypePolicy.UsesSourceCore(Options) &&
             specialType != SpecialType.System_Unit)
         {
             EnsureSetup();

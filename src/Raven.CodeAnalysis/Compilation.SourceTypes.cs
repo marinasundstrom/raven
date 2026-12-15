@@ -34,7 +34,7 @@ public partial class Compilation
 
     internal NamedTypeSymbol? GetArrayShape(TypeConstructionServices services, NamedTypeSymbol sourceType, ArrayTypeSymbol array)
     {
-        if (Options.TargetPlatform != TargetPlatform.NeoCLR || Options.MetadataImportOptions?.UseSourceCore != true ||
+        if (!MetadataTypePolicy.UsesSourceCore(Options) ||
             sourceType.SpecialType != SpecialType.System_Array || array.Rank != 1 ||
             Options.RuntimeIterationContract is not { ArrayShapeTypeName: { } name } contract)
             return null;

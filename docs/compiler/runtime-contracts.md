@@ -1,5 +1,9 @@
 # Runtime Contracts
 
+## Metadata-name lookup and provider policy (2026-12-15)
+
+Both sources consult `MetadataTypePolicy` for source-core ownership and explicit primitive or object providers. The selected runtime supplies special-type names. Explicit provider failure returns no type. During reference import, lookup can inspect already loaded references without entering source declaration completion. Results from incomplete setup or a query that skipped source declaration binding are provisional.
+
 ## Reference type lookup during import (2026-12-15)
 
 Ordinary and preferred-assembly reference lookup cache results only after setup completes. During reference import a provider can see a subset of assemblies. A hit can lose to a later assembly with a closer namespace match, and a miss can disappear. Both results are provisional. The provider order remains descending namespace affinity followed by ordinal assembly name. A preferred assembly is matched case-insensitively without falling back to other assemblies.
