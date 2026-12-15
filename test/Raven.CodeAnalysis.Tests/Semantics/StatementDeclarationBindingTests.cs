@@ -229,6 +229,57 @@ public sealed class StatementDeclarationBindingTests
         Assert.Equal(0, binder.Version);
     }
 
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(false, null)]
+    [InlineData(true, 3)]
+    [InlineData(false, 3)]
+    public void TypeMismatchPreservesArrayDimensions(bool assignment, int? length)
+    {
+        var scope = new Scope();
+        ArrayTypeSymbol ArrayOf(int? size)
+        {
+            var array = Make<ArrayTypeSymbol>(SymbolKind.Type, "array", TypeKind.Array);
+            Set(array, "get_ElementType", scope.Item);
+            Set(array, "get_Rank", 1);
+            Set(array, "get_FixedLength", size);
+            return array;
+        }
+        scope.Mismatch(ArrayOf(length), ArrayOf(5), assignment);
+        var diagnostic = Assert.Single(scope.Diagnostics.AsEnumerable());
+        Assert.Equal(length.HasValue ? "RAV1511" : "RAV1510", diagnostic.Id);
+        object?[] expected = length.HasValue ? ["Item[3]", "Item[5]", 3, 5] : ["Item[]", "Item[5]"];
+        Assert.Equal(expected, diagnostic.GetMessageArgs());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TypeMismatchKeepsExplicitHintAndDisplayArguments(bool assignment)
+    {
+        var scope = new Scope();
+        var source = Named("Core", "Input");
+        Set(source, "get_Arity", 0);
+        scope.Mismatch(source, scope.Item, assignment);
+        var diagnostics = scope.Diagnostics.AsEnumerable().ToArray();
+        Assert.Equal([assignment ? "RAV1504" : "RAV1503", "RAV1507"], diagnostics.Select(d => d.Id).Order());
+        Assert.All(diagnostics, d => Assert.Equal(new object?[] { "Input", "Item" }, d.GetMessageArgs()));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ParenthesizedNullableDefaultUsesNullDiagnostic(bool assignment)
+    {
+        var scope = new Scope();
+        var nullable = CompleteType();
+        Set(nullable, "get_IsNullable", true);
+        scope.ExpressionMismatch(new BoundParenthesizedExpression(new BoundDefaultValueExpression(nullable)), assignment);
+        var diagnostic = Assert.Single(scope.Diagnostics.AsEnumerable());
+        Assert.Equal("RAV1509", diagnostic.Id);
+        Assert.Equal("Item", Assert.Single(diagnostic.GetMessageArgs()));
+    }
+
     private static NamedTypeSymbol CompleteType()
     {
         var type = Named("Core", "Item");
@@ -1744,6 +1795,23 @@ public sealed class StatementDeclarationBindingTests
         protected override bool EnableIsNotNullNarrowing => true;
         protected override bool HasBranchErrors(BoundExpression expression) => expression is BoundErrorExpression;
         public int YieldContexts { get; private set; }
+        public void Mismatch(TypeSymbol source, TypeSymbol target, bool assignment)
+        {
+            Set(BindingRuntime, "ClassifyConversion", new Conversion(isNumeric: true));
+            if (assignment)
+                ReportCannotAssignFromTypeToType(source, target, Location.None);
+            else
+                ReportCannotConvertFromTypeToType(source, target, Location.None);
+        }
+
+        public void ExpressionMismatch(BoundExpression expression, bool assignment)
+        {
+            if (assignment)
+                ReportCannotAssignExpressionToType(expression, Item, Location.None);
+            else
+                ReportCannotConvertExpressionToType(expression, Item, Location.None);
+        }
+
         public int SyncIterations { get; private set; }
         public int AsyncProbes { get; private set; }
         public bool AsyncAvailable { get; init; }

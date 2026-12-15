@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Binder conversion and assignment diagnostics (2026-12-15)
+
+Ported type and expression mismatch reporting for use by iteration binding.
+Both implementations share the array dimension checks between conversions
+and assignments and reuse each type's display string for explicit conversion
+hints. Preformatted arguments, null assignments and nullable defaults retain
+their distinct diagnostic paths.
+
+On .NET 11, 300 focused tests, 6,144 C# parity cases and 594 isolated Raven
+cases passed. The isolated binder passed IL verification. Eight shared
+cases check diagnostic identities and arguments without relying on bag order.
+
 ## Configured iteration contracts (2026-12-15)
 
 Ported nominal sync and async iteration validation into paired
