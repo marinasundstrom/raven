@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Scoped parameter contracts (2026-12-15)
+
+Ported override, explicit implementation and partial method parameter checks.
+Read each parameter list once and format a contract name only on its first
+violation. Shared tests distinguish scope strengthening from a weakened
+contract, check exact agreement between partial declarations, and verify
+identifier and fallback locations on incomplete signatures.
+
+On .NET 11, 41 baseline and 49 focused tests passed. All 6,958 C# parity
+cases and 127 isolated Raven cases passed. The Raven assembly passed IL
+verification. This slice covers shared diagnostics and does not change
+target runtime policy.
+
 ## Ref-safety escape analysis and match results (2026-12-15)
 
 Ported RefSafetyAnalysis, violation results and escape diagnostics. Both

@@ -12,11 +12,14 @@ internal static class RefSafetyContractAnalyzer
         SeparatedSyntaxList<ParameterSyntax> parameterSyntaxes,
         DiagnosticBag diagnostics)
     {
-        var count = Math.Min(contractMethod.Parameters.Length, implementationMethod.Parameters.Length);
+        var contract = contractMethod.Parameters;
+        var implementation = implementationMethod.Parameters;
+        var count = Math.Min(contract.Length, implementation.Length);
+        string? display = null;
         for (var i = 0; i < count; i++)
         {
-            var contractParameter = contractMethod.Parameters[i];
-            var implementationParameter = implementationMethod.Parameters[i];
+            var contractParameter = contract[i];
+            var implementationParameter = implementation[i];
             if (contractParameter.ScopedKind == ScopedKind.None ||
                 implementationParameter.ScopedKind != ScopedKind.None)
             {
@@ -28,7 +31,7 @@ internal static class RefSafetyContractAnalyzer
                 : implementationParameter.Locations.FirstOrDefault() ?? Location.None;
             diagnostics.ReportScopedParameterContractCannotBeWeakened(
                 implementationParameter.Name,
-                contractMethod.ToDisplayString(),
+                display ??= contractMethod.ToDisplayString(),
                 location);
         }
     }
@@ -39,10 +42,11 @@ internal static class RefSafetyContractAnalyzer
         SeparatedSyntaxList<ParameterSyntax> parameterSyntaxes,
         DiagnosticBag diagnostics)
     {
-        var count = Math.Min(existingScopedKinds.Length, incomingPart.Parameters.Length);
+        var incoming = incomingPart.Parameters;
+        var count = Math.Min(existingScopedKinds.Length, incoming.Length);
         for (var i = 0; i < count; i++)
         {
-            var incomingParameter = incomingPart.Parameters[i];
+            var incomingParameter = incoming[i];
             if (existingScopedKinds[i] == incomingParameter.ScopedKind)
                 continue;
 
