@@ -20,6 +20,11 @@ also give the matched value a name for use in that branch.
   static type is `object` or another generic definition), explicit arguments are
   still required.
 
+  Inference only fills in omitted arguments. Inside a generic function with
+  type parameter `T`, matching a `Box<int>` value against `Box<T> box` tests
+  the actual `T` and gives `box` the type `Box<T>`. Writing `Box box` instead
+  infers `Box<int>`.
+
   Explicit closed generic arguments remain part of the pattern type. For example,
   an arm for `Box<int>` does not make a later `Box<long>` arm unreachable merely
   because both use `Box<T>`. Repeating the same closed type without a guard still

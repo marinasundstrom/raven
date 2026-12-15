@@ -63,6 +63,29 @@ let result = member is System.Reflection.MethodInfo method
         Assert.Equal(declaredAssembly, localAssembly);
     }
 
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void ExplicitDeclarationPatternTypeParameterSurvivesInputInference()
+    {
+        var tree = Raven.CodeAnalysis.Syntax.SyntaxTree.ParseText("""
+            class Box<U> {}
+            func Check<T>(value: Box<int>) -> bool {
+                return value is Box<T> capture
+            }
+            """);
+        var compilation = Compilation.Create("ExplicitPatternArguments", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == Raven.CodeAnalysis.DiagnosticSeverity.Error);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<IsPatternExpressionSyntax>().Single();
+        var bound = Assert.IsType<BoundIsPatternExpression>(compilation.GetSemanticModel(tree).GetBoundNode(syntax));
+        var declaration = Assert.IsType<BoundDeclarationPattern>(bound.Pattern);
+        var local = Assert.IsType<BoundSingleVariableDesignator>(declaration.Designator).Local;
+        var type = Assert.IsAssignableFrom<NamedTypeSymbol>(declaration.DeclaredType);
+        var parameter = Assert.IsAssignableFrom<TypeParameterSymbol>(Assert.Single(type.TypeArguments));
+        Assert.Equal("T", parameter.Name);
+        Assert.True(SymbolEqualityComparer.Default.Equals(type, local.Type));
+    }
+
     [Theory]
     [InlineData("object")]
     [InlineData("Other<int>")]

@@ -834,8 +834,8 @@ internal partial class BlockBinder
                 }
             }
             var declaredType = expression is BoundTypeExpression && syntax.Expression is TypeSyntax typeSyntax
-                ? BindDeclarationPatternType(typeSyntax, inputType)
-                : EnsureTypeAccessible(InferDeclarationPatternTypeFromInput(patternType, inputType), syntax.Expression.GetLocation());
+                ? DeclarationPatternBinding.Resolve(this, typeSyntax, inputType)
+                : DeclarationPatternBinding.ResolveBound(this, syntax.Expression, patternType, inputType);
             return new BoundDeclarationPattern(declaredType, new BoundDiscardDesignator(declaredType));
         }
 
@@ -918,125 +918,7 @@ internal partial class BlockBinder
     }
 
     private BoundPattern BindDeclarationPattern(DeclarationPatternSyntax syntax, TypeSymbol? inputType)
-    {
-        inputType ??= Compilation.GetSpecialType(SpecialType.System_Object);
-        inputType = inputType.GetNonNullableType();
-
-        if (_ambientPatternDeclarationBindingKeyword is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword &&
-            syntax.Type is IdentifierNameSyntax identifier &&
-            (syntax.Designation is null ||
-             syntax.Designation is SingleVariableDesignationSyntax { Identifier.IsMissing: true } ||
-             syntax.Designation is SingleVariableDesignationSyntax { Identifier.Kind: SyntaxKind.None }))
-        {
-            return BindIdentifierBindingPattern(identifier, inputType, _ambientPatternDeclarationBindingKeyword);
-        }
-
-        var declaredType = BindDeclarationPatternType(syntax.Type, inputType);
-
-        BoundDesignator designator;
-        if (syntax.Designation is SingleVariableDesignationSyntax single &&
-            !single.Identifier.IsMissing &&
-            single.Identifier.Kind != SyntaxKind.None &&
-            !string.IsNullOrEmpty(single.Identifier.ValueText) &&
-            single.Identifier.Text != "_")
-        {
-            var isMutable = !single.BindingKeyword.IsMissing && single.BindingKeyword.IsKind(SyntaxKind.VarKeyword);
-            var localType = EnsureTypeAccessible(declaredType, single.Identifier.GetLocation());
-            var local = GetOrCreatePatternLocal(single, single.Identifier.ValueText, isMutable, localType);
-            var singleDesignator = new BoundSingleVariableDesignator(local);
-            CacheBoundNode(single, singleDesignator);
-            designator = singleDesignator;
-        }
-        else
-        {
-            designator = new BoundDiscardDesignator(declaredType);
-        }
-
-        var declarationPattern = new BoundDeclarationPattern(declaredType, designator);
-        return declarationPattern;
-    }
-
-    private TypeSymbol BindDeclarationPatternType(TypeSyntax syntax, TypeSymbol inputType)
-    {
-        // Pattern inference must precede ordinary type binding: binding a bare
-        // generic name first would report missing arguments even when the input
-        // supplies the exact constructed type required by the pattern.
-        var declaredType = TryInferDeclarationPatternTypeFromIdentifierSyntax(syntax, inputType, out var inferredType)
-            ? inferredType
-            : InferDeclarationPatternTypeFromInput(BindTypeSyntaxAsExpression(syntax).Type, inputType);
-        return EnsureTypeAccessible(declaredType, syntax.GetLocation());
-    }
-
-    private bool TryInferDeclarationPatternTypeFromIdentifierSyntax(
-        TypeSyntax syntax,
-        TypeSymbol inputType,
-        out TypeSymbol inferredType)
-    {
-        inferredType = Compilation.ErrorTypeSymbol;
-
-        if (syntax is not IdentifierNameSyntax identifier ||
-            inputType is not NamedTypeSymbol inputNamed)
-        {
-            return false;
-        }
-
-        var inputDefinition = (inputNamed.OriginalDefinition as NamedTypeSymbol) ?? inputNamed;
-        foreach (var candidateDefinition in LookupNamedTypeCandidates(identifier.Identifier.ValueText))
-        {
-            if (!SymbolEqualityComparer.Default.Equals(candidateDefinition, inputDefinition))
-                continue;
-
-            if (candidateDefinition.Arity == 0 ||
-                inputNamed.TypeArguments.IsDefaultOrEmpty ||
-                inputNamed.TypeArguments.Length != candidateDefinition.Arity)
-            {
-                return false;
-            }
-
-            inferredType = inputNamed;
-            return true;
-        }
-
-        return false;
-    }
-
-    private TypeSymbol InferDeclarationPatternTypeFromInput(TypeSymbol declaredType, TypeSymbol inputType)
-    {
-        if (declaredType is not NamedTypeSymbol declaredNamed ||
-            inputType is not NamedTypeSymbol inputNamed)
-        {
-            return declaredType;
-        }
-
-        var declaredDefinition = (declaredNamed.OriginalDefinition as NamedTypeSymbol) ?? declaredNamed;
-        var inputDefinition = (inputNamed.OriginalDefinition as NamedTypeSymbol) ?? inputNamed;
-
-        if (!CanInferDeclarationPatternTypeArguments(declaredNamed, declaredDefinition))
-            return declaredType;
-
-        if (!SymbolEqualityComparer.Default.Equals(declaredDefinition, inputDefinition))
-            return declaredType;
-
-        if (inputNamed.TypeArguments.IsDefaultOrEmpty ||
-            inputNamed.TypeArguments.Length != declaredDefinition.Arity)
-            return declaredType;
-
-        return inputNamed;
-    }
-
-    private static bool CanInferDeclarationPatternTypeArguments(NamedTypeSymbol type, NamedTypeSymbol definition)
-    {
-        if (definition.Arity == 0)
-            return false;
-
-        if (type.TypeArguments.IsDefaultOrEmpty)
-            return true;
-
-        if (type.TypeArguments.Length != definition.Arity)
-            return false;
-
-        return type.TypeArguments.All(static argument => argument is TypeParameterSymbol);
-    }
+        => DeclarationPatternBinding.Bind(this, syntax, inputType, _ambientPatternDeclarationBindingKeyword);
 
     private BoundPattern BindPositionalPattern(PositionalPatternSyntax syntax, TypeSymbol? inputType)
         => PositionalPatternBinding.Bind(this, _diagnostics, syntax, inputType, null);
@@ -1155,26 +1037,6 @@ internal partial class BlockBinder
         var isMutable = syntax.BindingKeyword.IsKind(SyntaxKind.VarKeyword) ||
                         (syntax.BindingKeyword.Kind == SyntaxKind.None && _ambientPatternDeclarationBindingKeyword == SyntaxKind.VarKeyword);
         return BindVariableDesignation(syntax.Designation, isMutable, expectedType);
-    }
-
-    private BoundPattern BindIdentifierBindingPattern(
-        IdentifierNameSyntax identifier,
-        TypeSymbol inputType,
-        SyntaxKind declarationBindingKeywordKind)
-    {
-        var name = identifier.Identifier.ValueText;
-
-        if (string.IsNullOrEmpty(name))
-            return new BoundDiscardPattern(Compilation.ErrorTypeSymbol, BoundExpressionReason.TypeMismatch);
-
-        if (name == "_")
-            return new BoundDiscardPattern(inputType.TypeKind == TypeKind.Error ? Compilation.ErrorTypeSymbol : inputType);
-
-        var declaredType = EnsureTypeAccessible(inputType, identifier.GetLocation());
-        var isMutable = declarationBindingKeywordKind == SyntaxKind.VarKeyword;
-        var local = GetOrCreatePatternLocal(identifier, name, isMutable, declaredType);
-        var designator = new BoundSingleVariableDesignator(local);
-        return new BoundDeclarationPattern(declaredType, designator);
     }
 
     private BoundPattern BindVariableDesignation(

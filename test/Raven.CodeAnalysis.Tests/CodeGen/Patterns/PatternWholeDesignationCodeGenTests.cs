@@ -11,6 +11,29 @@ namespace Raven.CodeAnalysis.Tests;
 public class PatternWholeDesignationCodeGenTests
 {
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void ExplicitDeclarationPatternTestsTheMethodTypeArgumentAtRuntime()
+    {
+        var output = CompileAndRun("""
+            import System.Console.*
+
+            class Box<U> {}
+
+            func Check<T>(value: Box<int>) -> bool {
+                return value is Box<T> capture
+            }
+
+            func Main() {
+                let value = Box<int>()
+                WriteLine(Check<int>(value))
+                WriteLine(Check<string>(value))
+            }
+            """);
+
+        Assert.Equal(["True", "False"], output);
+    }
+
+    [Fact]
     public void IfPatternStatement_WithWholeDesignation_RunsWithMatchedTupleValue()
     {
         var code = """

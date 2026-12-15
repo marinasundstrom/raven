@@ -9,6 +9,63 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 [Trait("Target", "Shared")]
 public sealed class DeconstructPatternBindingTests
 {
+    [Theory]
+    [InlineData("Narrowed", true)]
+    [InlineData("Narrowed<T>", false)]
+    [InlineData("Library.Narrowed<T>", false)]
+    public void DeclarationInferenceOnlySuppliesOmittedArguments(string pattern, bool infer)
+    {
+        var services = new Services();
+        Set(services.Narrowed, "get_Arity", 1);
+        Set(services.Narrowed, "get_TypeArguments", ImmutableArray.Create<TypeSymbol>(Parameter("T", 0)));
+        var input = Named("A", "Example.Narrowed");
+        Set(input, "get_OriginalDefinition", services.Narrowed);
+        Set(input, "get_TypeArguments", ImmutableArray.Create(services.Input));
+        Set(input, "get_IsNullable", false);
+        var syntax = SyntaxTree.ParseText($"let result = value is {pattern} capture")
+            .GetRoot().DescendantNodes().OfType<DeclarationPatternSyntax>().Single();
+        var result = Assert.IsType<BoundDeclarationPattern>(DeclarationPatternBinding.Bind(services, syntax, input, SyntaxKind.None));
+        Assert.Same(infer ? input : services.Narrowed, result.DeclaredType);
+        Assert.Equal(infer ? 0 : 1, services.TypeBindings);
+        var capture = Assert.Single(services.Captures);
+        Assert.Equal("capture", capture.Name);
+        Assert.False(capture.Mutable);
+        Assert.Same(result.DeclaredType, capture.Type);
+    }
+
+    [Theory]
+    [InlineData(SyntaxKind.LetKeyword, false)]
+    [InlineData(SyntaxKind.ValKeyword, false)]
+    [InlineData(SyntaxKind.VarKeyword, true)]
+    public void AmbientBindingCapturesTheNonNullInputWithoutTypeLookup(SyntaxKind keyword, bool mutable)
+    {
+        var services = new Services();
+        var nullable = Make<TypeSymbol>(SymbolKind.Type, "Maybe", TypeKind.Nullable);
+        Set(nullable, "get_IsNullable", true);
+        Set(nullable, "get_UnderlyingSymbol", services.Input);
+        var syntax = SyntaxFactory.DeclarationPattern(SyntaxFactory.IdentifierName(SyntaxFactory.Identifier("item")));
+        var result = Assert.IsType<BoundDeclarationPattern>(DeclarationPatternBinding.Bind(services, syntax, nullable, keyword));
+        Assert.Same(services.Input, result.DeclaredType);
+        Assert.Equal(0, services.TypeBindings);
+        Assert.Equal(("item", mutable, services.Input), Assert.Single(services.Captures));
+    }
+
+    [Theory]
+    [InlineData("_", false)]
+    [InlineData("item", true)]
+    public void ExplicitVarDesignationCapturesOnlyNamedLocals(string name, bool captures)
+    {
+        var services = new Services();
+        var syntax = SyntaxFactory.DeclarationPattern(SyntaxFactory.IdentifierName(SyntaxFactory.Identifier("Narrowed")),
+            SyntaxFactory.SingleVariableDesignation(SyntaxFactory.Token(SyntaxKind.VarKeyword), SyntaxFactory.Identifier(name)));
+        var result = Assert.IsType<BoundDeclarationPattern>(DeclarationPatternBinding.Bind(services, syntax, null, SyntaxKind.None));
+        Assert.Same(services.Narrowed, result.DeclaredType);
+        if (captures)
+            Assert.Equal((name, true, (TypeSymbol)services.Narrowed), Assert.Single(services.Captures));
+        else
+            Assert.Empty(services.Captures);
+    }
+
     private static PropertyPatternSyntax ParseProperty(string source)
         => SyntaxTree.ParseText($"let result = value is {source}").GetRoot().DescendantNodes().OfType<PropertyPatternSyntax>().Single();
 
@@ -636,7 +693,7 @@ public sealed class DeconstructPatternBindingTests
         => SyntaxTree.ParseText($"let ({elements}) = input").GetRoot().DescendantNodes()
             .OfType<PositionalPatternSyntax>().Single();
 
-    private sealed class Services : NominalPatternDispatchServices, UnionCasePatternServices, PropertyPatternServices
+    private sealed class Services : NominalPatternDispatchServices, UnionCasePatternServices, PropertyPatternServices, DeclarationPatternServices
     {
         public Services()
         {
@@ -651,6 +708,14 @@ public sealed class DeconstructPatternBindingTests
                 Set(type, "get_IsTupleType", false);
                 Set(type, "get_TypeParameters", ImmutableArray<TypeParameterSymbol>.Empty);
             }
+        }
+
+        public List<(string Name, bool Mutable, TypeSymbol Type)> Captures { get; } = [];
+
+        public BoundDesignator Capture(SyntaxNode syntax, string name, bool mutable, TypeSymbol type)
+        {
+            Captures.Add((name, mutable, type));
+            return new BoundDiscardDesignator(type);
         }
 
         public Dictionary<string, Symbol[]> Available { get; } = [];

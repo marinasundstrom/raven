@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Declaration pattern binding (2026-12-15)
+
+C# and Raven now bind declaration patterns through the same service
+contract for type lookup, accessibility and local capture. Bare generic
+names infer arguments before ordinary binding. Explicit arguments retain
+their meaning even when every argument is a type parameter. Previously,
+matching a `Box<int>` input against `Box<T>` silently changed the pattern and
+the local to `Box<int>`. The .NET runtime regression checks both matching
+and mismatching instantiations of the same generic function.
+
+On .NET 11, 588 focused cases passed, followed by a separate check of the
+semantic and runtime regressions. All 6,318 C# parity cases passed. The
+isolated Raven components passed IL verification and 99 shared tests.
+This slice did not run a full bootstrap or execute on native neoCLR.
+
 ## Property pattern binding (2026-12-15)
 
 C# and Raven bind dotted paths using the non-null receiver at every step.
