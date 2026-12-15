@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Use declarations and cached resources (2026-12-15)
+
+The paired declaration binders now validate resource types through
+`UseDisposalServices` and check suspension support through the runtime
+disposal and iteration contracts. They find the owning method once and
+avoid a second disposal lookup when a cached resource is already registered
+at the current depth. Iterator queries still inspect the enclosing body
+before the method has been classified, excluding nested functions.
+
+The shared tests exercise default and configured disposal protocols, retained
+async scopes, iterator diagnostics and cached registration. Two compiler
+cleanup cases now use Raven's `yield` syntax and require RAVT006 to be the
+only error. On .NET 11, 399 focused compiler and runtime cases, 6,011 C#
+parity cases and 461 isolated Raven cases passed, along with IL verification.
+The Raven fixture supplies protocol symbols and async return services. The
+neoCLR profile checks ran on .NET. Native exception support was unchanged.
+
 ## Local initializer binding (2026-12-15)
 
 The C# and Raven binders now share the decisions for annotated and inferred

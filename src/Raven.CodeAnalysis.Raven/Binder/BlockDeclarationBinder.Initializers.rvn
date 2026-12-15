@@ -18,8 +18,6 @@ internal abstract partial class BlockDeclarationBinder {
 
     protected abstract func TryEvaluateInitializer(value: BoundExpression, syntax: ExpressionSyntax, out constant: object?) -> bool
 
-    protected abstract func ValidateUseTarget(syntax: VariableDeclaratorSyntax, initializerType: TypeSymbol?, type: TypeSymbol) -> bool
-
     private func BindLocalInitializer(syntax: VariableDeclaratorSyntax, declaration: VariableDeclarationSyntax) -> LocalInitializerBinding {
         let annotation = syntax.TypeAnnotation?.Type
         let location = annotation?.GetLocation() ?? declaration.BindingKeyword.GetLocation()

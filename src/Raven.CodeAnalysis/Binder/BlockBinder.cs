@@ -350,27 +350,8 @@ partial class BlockBinder : BlockDeclarationBinder
     protected override bool TryEvaluateInitializer(BoundExpression value, ExpressionSyntax syntax, out object? constant)
         => TryEvaluateConstant(value, syntax, out constant);
 
-    protected override bool ValidateUseTarget(VariableDeclaratorSyntax variableDeclarator, TypeSymbol? initializerValueType, TypeSymbol type)
-    {
-        var preferAsyncDispose = PrefersAsyncUseDisposal();
-        if (Compilation.Options.RuntimeDisposalContract is { UseExceptionHandling: false } && UseRequiresSuspensionCleanup(variableDeclarator))
-            _diagnostics.Report(Targets.TargetDiagnostics.UnsupportedScopeExitCleanup(variableDeclarator.GetLocation()));
-
-        TypeSymbol? invalid = null;
-        if (initializerValueType is { TypeKind: not TypeKind.Error } && !IsValidUseDeclarationTarget(initializerValueType, preferAsyncDispose))
-            invalid = initializerValueType;
-        else if (type.TypeKind != TypeKind.Error && !ReferenceEquals(initializerValueType, type) && !IsValidUseDeclarationTarget(type, preferAsyncDispose))
-            invalid = type;
-
-        if (invalid is null)
-            return true;
-
-        ReportCannotConvertFromTypeToType(
-            invalid.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-            UseDisposalUtilities.GetExpectedUseTargetDisplay(Compilation, preferAsyncDispose),
-            variableDeclarator.Identifier.GetLocation());
-        return false;
-    }
+    protected override UseDisposalServices DisposalServices => Compilation;
+    protected override AsyncReturnTypeServices AsyncReturns => Compilation;
 
     protected override IEnumerable<Symbol> LookupLocalDeclarationSymbols(string name, bool includeTypeFields)
     {
@@ -474,49 +455,6 @@ partial class BlockBinder : BlockDeclarationBinder
 
             current = current.ParentBinder;
         }
-    }
-
-    private bool UseRequiresSuspensionCleanup(SyntaxNode declaration)
-    {
-        var allowAsync = Compilation.Options.RuntimeDisposalContract?.AllowAsyncScopeExitCleanup == true;
-        var allowIterator = allowAsync && _containingSymbol is MethodSymbol { IsAsync: true } owner &&
-            AsyncReturnTypeUtilities.TryGetRuntimeIterator(Compilation, owner.ReturnType, out _, out _);
-        var function = declaration.Ancestors().FirstOrDefault(node => node is
-            MethodDeclarationSyntax or FunctionStatementSyntax or FunctionExpressionSyntax or AccessorDeclarationSyntax);
-        if (!allowIterator && function is not null && function.ChildNodes().Any(Compilation.ContainsYieldOutsideNestedFunctions))
-            return true;
-
-        for (Binder? current = this; current is not null; current = current.ParentBinder)
-        {
-            switch (current.ContainingSymbol)
-            {
-                case SourceLambdaSymbol lambda:
-                    return (lambda.IsAsync && !allowAsync) || (lambda.IsIterator && !allowIterator);
-                case SourceMethodSymbol method:
-                    return (method.IsAsync && !allowAsync) || (method.IsIterator && !allowIterator);
-                case LambdaSymbol lambda:
-                    return lambda.IsAsync && !allowAsync;
-                case MethodSymbol method:
-                    return method.IsAsync && !allowAsync;
-            }
-        }
-        return false;
-    }
-
-    private bool PrefersAsyncUseDisposal()
-    {
-        for (Binder? current = this; current is not null; current = current.ParentBinder)
-        {
-            switch (current.ContainingSymbol)
-            {
-                case LambdaSymbol lambda:
-                    return lambda.IsAsync;
-                case MethodSymbol method:
-                    return method.IsAsync;
-            }
-        }
-
-        return false;
     }
 
     protected TypeSymbol EnsureTypeAccessible(TypeSymbol type, Location location)
@@ -711,10 +649,6 @@ partial class BlockBinder : BlockDeclarationBinder
         };
     }
 
-    private bool IsValidUseDeclarationTarget(TypeSymbol type, bool preferAsync)
-        => !type.IsNullable &&
-           UseDisposalUtilities.SupportsUseDisposal(Compilation, type, preferAsync);
-
     internal ImmutableArray<LocalSymbol> GetDeclaredLocalsForTesting()
         => _declarationState.DeclaredLocals;
 
@@ -814,17 +748,7 @@ partial class BlockBinder : BlockDeclarationBinder
         switch (statement)
         {
             case BoundLocalDeclarationStatement localDeclaration:
-                foreach (var declarator in localDeclaration.Declarators)
-                {
-                    RegisterLocalForCurrentLookup(declarator.Local.Name, declarator.Local);
-
-                    if (localDeclaration.IsUsing &&
-                        declarator.FixedAddressInitializer is null &&
-                        IsValidUseDeclarationTarget(declarator.Local.Type, PrefersAsyncUseDisposal()))
-                    {
-                        RegisterLocalToDisposeForCurrentScope(declarator.Local);
-                    }
-                }
+                RegisterCachedLocals(localDeclaration);
                 break;
 
             case BoundAssignmentStatement { Expression: BoundPatternAssignmentExpression patternAssignment }:
@@ -837,18 +761,6 @@ partial class BlockBinder : BlockDeclarationBinder
     {
         foreach (var local in CollectPatternDesignatorLocals(pattern))
             RegisterLocalForCurrentLookup(local.Name, local);
-    }
-
-    private void RegisterLocalToDisposeForCurrentScope(LocalSymbol local)
-    {
-        if (_localsToDispose.Any(entry =>
-                entry.Depth == _scopeDepth &&
-                SymbolEqualityComparer.Default.Equals(entry.Local, local)))
-        {
-            return;
-        }
-
-        _localsToDispose.Add((local, _scopeDepth));
     }
 
     private BoundStatement BindTypeDeclarationStatement(TypeDeclarationStatementSyntax typeDeclarationStatement)

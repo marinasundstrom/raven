@@ -11,7 +11,6 @@ internal abstract partial class BlockDeclarationBinder
     protected abstract bool TryAssignInitializer(BoundExpression value, TypeSymbol type, ExpressionSyntax syntax, out BoundExpression result);
     protected abstract void ReportInvalidInitializer(BoundExpression value, TypeSymbol type, Location location);
     protected abstract bool TryEvaluateInitializer(BoundExpression value, ExpressionSyntax syntax, out object? constant);
-    protected abstract bool ValidateUseTarget(VariableDeclaratorSyntax syntax, TypeSymbol? initializerType, TypeSymbol type);
 
     private LocalInitializerBinding BindLocalInitializer(VariableDeclaratorSyntax syntax, VariableDeclarationSyntax declaration)
     {

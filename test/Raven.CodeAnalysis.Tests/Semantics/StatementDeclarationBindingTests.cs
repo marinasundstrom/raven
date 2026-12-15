@@ -415,9 +415,54 @@ public sealed class StatementDeclarationBindingTests
     [Fact]
     public void InvalidUseTargetIsNotTrackedForDisposal()
     {
-        var scope = new Scope { Disposable = false };
+        var scope = new Scope();
+        Set(scope.Item, "get_IsNullable", true);
+        Set(scope.Item, "get_SpecialType", SpecialType.System_Int32);
         scope.BindLocal(Variable(Parse("use item = Read()"), "item"));
+        Assert.Equal("RAV1503", Assert.Single(scope.Diagnostics.AsEnumerable()).Id);
         Assert.Empty(scope.Disposals);
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    public void ExceptionFreeCleanupHonorsAsyncScopeCapability(bool asyncOwner, bool retained, bool unsupported)
+    {
+        var scope = new Scope();
+        scope.ConfigureCleanup(asyncOwner, retained);
+        scope.BindLocal(Variable(Parse("use item = Open()"), "item"));
+        Assert.Equal(unsupported ? new[] { "RAVT006" } : [], scope.Diagnostics.AsEnumerable().Select(d => d.Id));
+        Assert.Single(scope.Disposals);
+        Assert.Equal(1, scope.DisposalLookups);
+    }
+
+    [Theory]
+    [InlineData("yield 1", true)]
+    [InlineData("func Nested() { yield 1 }", false)]
+    public void EarlyIteratorQueriesIgnoreNestedFunctionYields(string body, bool unsupported)
+    {
+        var scope = new Scope();
+        scope.ConfigureCleanup(asyncOwner: false, retained: true);
+        var syntax = Parse("func Read() {\nuse item = Open()\n" + body + "\n}");
+        scope.BindLocal(Variable(syntax, "item"));
+        Assert.Equal(unsupported ? new[] { "RAVT006" } : [], scope.Diagnostics.AsEnumerable().Select(d => d.Id));
+    }
+
+    [Fact]
+    public void CachedUseRestoresLookupAndRegistersOncePerScope()
+    {
+        var scope = new Scope();
+        var group = Assert.IsType<BoundLocalDeclarationStatement>(scope.BindGroup(Parse("use item = Open()")));
+        var local = Assert.Single(group.Declarators).Local;
+        scope.Restore(group);
+        Assert.Same(local, scope.Current);
+        Assert.Same(local, Assert.Single(scope.Disposals));
+        Assert.Equal(1, scope.DisposalLookups);
+        scope.Restore(group, depth: 1);
+        scope.Restore(group, depth: 1);
+        Assert.Equal([local, local], scope.Disposals);
+        Assert.Equal(2, scope.DisposalLookups);
     }
 
     [Fact]
@@ -447,6 +492,29 @@ public sealed class StatementDeclarationBindingTests
     {
         public Scope() : base(Make<MethodSymbol>(SymbolKind.Method, "Read"), null)
         {
+            Set(ContainingSymbol, "get_IsAsync", false);
+            Set(ContainingSymbol, "get_ReturnType", Item);
+            Set(Item, "get_IsNullable", false);
+            Set(AsyncReturns, "get_RuntimeIterationContract", null);
+            Set(AsyncReturns, "get_ErrorTypeSymbol", Error);
+            Set(DisposalServices, "get_DisposalContract", null);
+            Set(DisposalServices, "GetSpecialType", Error);
+            Set(DisposalServices, "GetDisposalType", (Func<object?[]?, object?>)(args =>
+            {
+                DisposalLookups++;
+                if ((string?)args![0] != "System.IDisposable")
+                    return null;
+                Set(Item, "get_TypeKind", TypeKind.Interface);
+                Set(Item, "get_DeclaredAccessibility", Accessibility.Public);
+                var dispose = Make<MethodSymbol>(SymbolKind.Method, "Dispose");
+                Set(dispose, "get_IsStatic", false);
+                Set(dispose, "get_IsGenericMethod", false);
+                Set(dispose, "get_DeclaredAccessibility", Accessibility.Public);
+                Set(dispose, "get_Parameters", ImmutableArray<ParameterSymbol>.Empty);
+                Set(dispose, "get_ReturnType", MakeUnit());
+                Set(Item, "GetMembers", ImmutableArray.Create<Symbol>(dispose));
+                return Item;
+            }));
             BindingRuntime = Make<ScopeRuntime>(SymbolKind.Assembly, "Compilation");
             Set(BindingRuntime, "get_ErrorTypeSymbol", Error);
             Set(BindingRuntime, "get_AllowNullableValueTypes", true);
@@ -526,7 +594,31 @@ public sealed class StatementDeclarationBindingTests
 
         public BoundExpression? Value { get; set; }
         public bool Assignable { get; init; } = true;
-        public bool Disposable { get; init; } = true;
+        public int DisposalLookups { get; private set; }
+
+        protected override UseDisposalServices DisposalServices { get; } = Make<UseDisposalServices>(SymbolKind.Assembly, "Disposal");
+        protected override AsyncReturnTypeServices AsyncReturns { get; } = Make<AsyncReturnTypeServices>(SymbolKind.Assembly, "Async");
+
+        private static TypeSymbol MakeUnit()
+        {
+            var unit = CompleteType();
+            Set(unit, "get_SpecialType", SpecialType.System_Unit);
+            return unit;
+        }
+
+        public void ConfigureCleanup(bool asyncOwner, bool retained)
+        {
+            Set(ContainingSymbol, "get_IsAsync", asyncOwner);
+            Set(DisposalServices, "get_DisposalContract", new RuntimeDisposalContract("Core", "System.IDisposable", false, retained));
+        }
+
+        public void Restore(BoundLocalDeclarationStatement statement, int depth = 0)
+        {
+            _locals.Clear();
+            _scopeDepth = depth;
+            RegisterCachedLocals(statement);
+        }
+
         public int Evaluations { get; private set; }
         public int Assignments { get; private set; }
 
@@ -562,9 +654,6 @@ public sealed class StatementDeclarationBindingTests
             Evaluations++;
             return ConstantValueEvaluator.TryEvaluate(syntax, out constant);
         }
-
-        protected override bool ValidateUseTarget(VariableDeclaratorSyntax syntax, TypeSymbol? initializerType, TypeSymbol type)
-            => Disposable;
 
         protected override BoundStatement BindDiscardDeclarator(VariableDeclaratorSyntax variableDeclarator, bool isUseDeclaration)
         {

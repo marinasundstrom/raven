@@ -228,28 +228,19 @@ public sealed class ScopeExitCleanupTests
         Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
     }
 
-    [Fact]
-    public void RetainedAsyncScopesDoNotPermitIteratorCleanup()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void IteratorUseIsDiagnosedRegardlessOfAsyncScopeRetention(bool retainedAsyncScopes)
     {
         var compilation = Create("""
             public static func Work() -> IEnumerable<int> {
                 use a = Resource(1)
-                yield return 7
+                yield 7
             }
-            """, retainedAsyncScopes: true);
-        Assert.Contains(compilation.GetDiagnostics(), d => d.Id == "RAVT006");
-    }
-
-    [Fact]
-    public void IteratorUseIsDiagnosed()
-    {
-        var compilation = Create("""
-            public static func Work() -> IEnumerable<int> {
-                use a = Resource(1)
-                yield return 7
-            }
-            """);
-        Assert.Contains(compilation.GetDiagnostics(), d => d.Id == "RAVT006");
+            """, retainedAsyncScopes: retainedAsyncScopes);
+        var error = Assert.Single(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Equal("RAVT006", error.Id);
     }
 
     [Fact]

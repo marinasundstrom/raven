@@ -1,0 +1,102 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Targets.*
+
+internal abstract partial class BlockDeclarationBinder {
+    protected abstract val DisposalServices: UseDisposalServices { get; }
+
+    protected abstract val AsyncReturns: AsyncReturnTypeServices { get; }
+
+    private func FindUseOwner() -> MethodSymbol? {
+        var current: Binder? = self
+        while current is Binder binder {
+            if let owner: MethodSymbol = binder.ContainingSymbol {
+                return owner
+            }
+            current = binder.ParentBinder
+        }
+        return null
+    }
+
+    private func ValidateUseTarget(syntax: VariableDeclaratorSyntax, initializerType: TypeSymbol?, type: TypeSymbol) -> bool {
+        let services = DisposalServices
+        let owner = FindUseOwner()
+        let preferAsync = owner?.IsAsync == true
+        if services.DisposalContract is RuntimeDisposalContract { UseExceptionHandling: false } contract &&
+            UseRequiresSuspensionCleanup(syntax, owner, contract.AllowAsyncScopeExitCleanup) {
+            _diagnostics.Report(TargetDiagnostics.UnsupportedScopeExitCleanup(syntax.GetLocation()))
+        }
+
+        let invalid: TypeSymbol = if initializerType is TypeSymbol source && source.TypeKind != TypeKind.Error &&
+            !IsValidUseTarget(services, source, preferAsync) {
+            source
+        } else if type.TypeKind != TypeKind.Error && !ReferenceEquals(initializerType, type) &&
+            !IsValidUseTarget(services, type, preferAsync) {
+            type
+        } else {
+            return true
+        }
+
+        DiagnosticBagExtensions.ReportCannotConvertFromTypeToType(_diagnostics,
+            invalid.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            UseDisposalUtilities.GetExpectedUseTargetDisplay(services, preferAsync),
+            syntax.Identifier.GetLocation())
+        return false
+    }
+
+    private static func IsValidUseTarget(services: UseDisposalServices, type: TypeSymbol, preferAsync: bool) -> bool =>
+        !type.IsNullable && UseDisposalUtilities.SupportsUseDisposal(services, type, preferAsync)
+
+    private func UseRequiresSuspensionCleanup(declaration: SyntaxNode, owner: MethodSymbol?, allowAsync: bool) -> bool {
+        if !allowAsync && owner is MethodSymbol { IsAsync: true } {
+            return true
+        }
+
+        if allowAsync && _containingSymbol is MethodSymbol { IsAsync: true } method &&
+            AsyncReturnTypeUtilities.TryGetRuntimeIterator(AsyncReturns, method.ReturnType, out _, out _) {
+            return false
+        }
+
+        if owner is (SourceLambdaSymbol { IsIterator: true } or SourceMethodSymbol { IsIterator: true }) {
+            return true
+        }
+
+        // A query may bind a declaration before the method has been classified as an iterator.
+        for ancestor in declaration.Ancestors() {
+            if ancestor is not (MethodDeclarationSyntax or FunctionStatementSyntax or FunctionExpressionSyntax or AccessorDeclarationSyntax) {
+                continue
+            }
+            for child in ancestor.ChildNodes() {
+                if Raven.CodeAnalysis.Compilation.ContainsYieldOutsideNestedFunctions(child) {
+                    return true
+                }
+            }
+            break
+        }
+        return false
+    }
+
+    protected func RegisterCachedLocals(statement: BoundLocalDeclarationStatement) {
+        let preferAsync = statement.IsUsing && FindUseOwner()?.IsAsync == true
+        for declarator in statement.Declarators {
+            let local = declarator.Local
+            RegisterLocalForCurrentLookup(local.Name, local)
+            if statement.IsUsing && declarator.FixedAddressInitializer is null &&
+                !IsRegisteredForDisposal(local) && IsValidUseTarget(DisposalServices, local.Type, preferAsync) {
+                _localsToDispose.Add((local, _scopeDepth))
+            }
+        }
+    }
+
+    private func IsRegisteredForDisposal(local: LocalSymbol) -> bool {
+        for entry in _localsToDispose {
+            if entry.Depth == _scopeDepth && SymbolEqualityComparer.Default.Equals(entry.Local, local) {
+                return true
+            }
+        }
+        return false
+    }
+}
