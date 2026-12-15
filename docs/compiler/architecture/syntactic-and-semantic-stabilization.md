@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Pattern binding cleanup (2026-12-15)
+
+An interrupted pattern could leave provisional locals visible during later
+binding. Discarded conditionals and guarded declarations now unwind the
+pattern scope even when binding stops during capture creation. Guarded
+declarations also check inline binding keyword conflicts once, avoiding a
+second syntax walk and duplicate RAV1613 reports. Shared binder tests exercise
+cancellation and retry, scope restoration, RAV1613 and RAV1616.
+
 ## Iterator element conversions (2026-12-15)
 
 Direct yield statements and expressions lost constant and collection context,

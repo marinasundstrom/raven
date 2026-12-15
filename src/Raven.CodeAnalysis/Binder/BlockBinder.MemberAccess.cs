@@ -3836,80 +3836,8 @@ partial class BlockBinder
         return new BoundExpressionStatement(bound);
     }
 
-    private BoundStatement BindPatternDeclarationAssignmentStatement(PatternDeclarationAssignmentStatementSyntax syntax)
+    protected override bool HasUnreachableEndPoint(BlockStatementSyntax block)
     {
-        if (syntax.BindingKeyword.Kind is not (SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword))
-        {
-            _diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(syntax.BindingKeyword.GetLocation());
-            return new BoundExpressionStatement(ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation));
-        }
-
-        var inlineBindingKeyword = FindFirstInlinePatternBindingKeyword(syntax.Left);
-        if (inlineBindingKeyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword)
-        {
-            _diagnostics.ReportPatternDeclarationBindingKeywordConflict(
-                syntax.BindingKeyword.Text,
-                inlineBindingKeyword.Text,
-                inlineBindingKeyword.GetLocation());
-        }
-
-        if (syntax.ElseClause is not null)
-            return BindLetElseStatement(syntax);
-
-        TypeSymbol? targetType = syntax.Left is VariablePatternSyntax
-        {
-            Designation: TypedVariableDesignationSyntax typedDesignation
-        }
-            ? ResolveTypeSyntaxOrError(typedDesignation.TypeAnnotation.Type)
-            : null;
-        var right = BindExpressionWithTargetType(syntax.Right, targetType);
-        var bound = BindPatternAssignment(syntax.Left, right, syntax, syntax.BindingKeyword.Kind);
-        if (bound is BoundAssignmentExpression assignment)
-            return new BoundAssignmentStatement(assignment);
-
-        return new BoundExpressionStatement(bound);
-    }
-
-    private BoundStatement BindLetElseStatement(PatternDeclarationAssignmentStatementSyntax syntax)
-    {
-        var shadows = new Dictionary<string, (LocalSymbol Symbol, int Depth)?>(StringComparer.Ordinal);
-        CapturePatternLocalShadows(syntax.Left, shadows);
-        var condition = BindPatternStatementCondition(syntax.BindingKeyword, syntax.Left, syntax.Right);
-        // A failed match does not establish its captures in the failure branch.
-        foreach (var (name, shadowed) in shadows)
-        {
-            if (shadowed is { } existing)
-                _locals[name] = existing;
-            else
-                _locals.Remove(name);
-        }
-        var elseStatement = syntax.ElseClause!.Statement;
-        var elseBound = BindStatement(elseStatement);
-
-        if (!LetElseClauseExits(elseStatement))
-        {
-            _diagnostics.Report(
-                Diagnostic.Create(
-                    CompilerDiagnostics.LetElseClauseMustNotCompleteNormally,
-                    syntax.ElseClause.GetLocation()));
-        }
-
-        RegisterConditionLocals(condition.Pattern);
-
-        return new BoundIfStatement(
-            condition,
-            new BoundBlockStatement(Array.Empty<BoundStatement>()),
-            elseBound);
-    }
-
-    private bool LetElseClauseExits(StatementSyntax statement)
-    {
-        if (IsEarlyExitStatement(statement))
-            return true;
-
-        if (statement is not BlockStatementSyntax block)
-            return false;
-
         var flow = SemanticModel.AnalyzeControlFlowInternal(
             new ControlFlowRegion(block),
             block,

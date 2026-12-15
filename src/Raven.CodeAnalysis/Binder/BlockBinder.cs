@@ -10650,7 +10650,7 @@ partial class BlockBinder : BlockDeclarationBinder
                 BoundExpressionReason.OtherError);
     }
 
-    private BoundExpression BindPatternAssignment(
+    protected override BoundExpression BindPatternAssignment(
         PatternSyntax patternSyntax,
         BoundExpression right,
         SyntaxNode node,

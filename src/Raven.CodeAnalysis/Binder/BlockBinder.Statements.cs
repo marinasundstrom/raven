@@ -22,27 +22,6 @@ partial class BlockBinder
         return boundStatement;
     }
 
-    private static bool IsEarlyExitStatement(StatementSyntax statement)
-    {
-        return statement switch
-        {
-            ReturnStatementSyntax or
-            MacroExpansionStatementSyntax { Keyword.ValueText: "expand" } or
-            ExpressionStatementSyntax
-            {
-                Expression: MacroExpansionExpressionSyntax { Keyword.ValueText: "expand" }
-            } or
-            ThrowStatementSyntax or
-            BreakStatementSyntax or
-            ContinueStatementSyntax => true,
-            BlockStatementSyntax block when block.Statements.Count > 0 => IsEarlyExitStatement(block.Statements[^1]),
-            IfStatementSyntax { ElseClause: { } elseClause } ifStatement =>
-                IsEarlyExitStatement(ifStatement.ThenStatement) &&
-                IsEarlyExitStatement(elseClause.Statement),
-            _ => false
-        };
-    }
-
     protected override bool HasLockMethods => Compilation.GetLockMethods() is not null;
 
     protected override MethodSymbol? ResolveLocalFunction(FunctionStatementSyntax function)

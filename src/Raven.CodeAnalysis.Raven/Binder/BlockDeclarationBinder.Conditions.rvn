@@ -144,12 +144,20 @@ internal abstract partial class BlockDeclarationBinder {
     protected func BindPatternStatementCondition(bindingKeyword: SyntaxToken, patternSyntax: PatternSyntax,
         expressionSyntax: ExpressionSyntax) -> BoundIsPatternExpression {
         let expression = BindExpression(expressionSyntax)
+        CheckPatternBindingKeyword(bindingKeyword, patternSyntax)
+        return BindPatternTest(bindingKeyword, patternSyntax, expression)
+    }
+
+    private func CheckPatternBindingKeyword(bindingKeyword: SyntaxToken, patternSyntax: PatternSyntax) {
         let inlineKeyword = FindFirstInlinePatternBindingKeyword(patternSyntax)
         if BlockDeclarationSyntax.IsDeclarationBindingKeyword(inlineKeyword.Kind) {
             DiagnosticBagExtensions.ReportPatternDeclarationBindingKeywordConflict(_diagnostics,
                 bindingKeyword.Text, inlineKeyword.Text, inlineKeyword.GetLocation())
         }
+    }
 
+    private func BindPatternTest(bindingKeyword: SyntaxToken, patternSyntax: PatternSyntax,
+        expression: BoundExpression) -> BoundIsPatternExpression {
         let pattern = BindHeaderPattern(bindingKeyword.Kind, patternSyntax, expression.Type)
         let booleanType = BindingRuntime.GetSpecialType(SpecialType.System_Boolean)
         return BoundIsPatternExpression(expression, pattern, booleanType)

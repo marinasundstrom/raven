@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Pattern declarations and guarded exits (2026-12-15)
+
+Moved pattern declaration dispatch, guarded binding and early exit checks into
+both BlockDeclarationBinder implementations. The concrete binder supplies
+assignment binding and control-flow analysis for blocks whose exit cannot be
+determined from syntax. Both versions use a temporary pattern scope, restore
+lookup before binding the failure branch and register captures on success.
+
+On .NET 11, 423 focused tests passed. After adding a separate diagnostic
+regression, 6,088 C# parity tests and 538 isolated Raven tests passed.
+The isolated assembly passed ILVerify. Tests cover guarded and unguarded
+declarations, shadowing, cancellation, fallthrough and control-flow fallback.
+
 ## Discarded conditional branches (2026-12-15)
 
 Ported effect-only conditional binding, including pattern scope cleanup when

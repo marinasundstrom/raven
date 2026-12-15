@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Restored pattern scopes after cancelled binding of discarded conditionals and guarded declarations. Guarded declarations now check for conflicting binding keywords once.
+
 - 2026-12-15: Fixed direct `yield` statements and expressions to use the iterator element type when binding constants and collection literals.
 
 - 2026-12-15: Require a return value for a sequence-returning function without its own `yield`, including at `?? return`. A later sequence return no longer receives the iterator-only RAV2711 diagnostic.

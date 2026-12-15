@@ -1199,6 +1199,77 @@ public sealed class StatementDeclarationBindingTests
         Assert.Empty(scope.SpecialTypes);
     }
 
+    [Theory]
+    [InlineData("Observe()\n return 0", false, false)]
+    [InlineData("Observe()", false, true)]
+    [InlineData("Observe()", true, false)]
+    public void GuardedDeclarationPublishesCapturesOnlyAfterFailureBranch(string failure, bool unreachable, bool fallsThrough)
+    {
+        var scope = new Scope { UnreachableEnd = unreachable };
+        var outer = scope.BindLocal(Variable(Parse("let item = Read()"), "item")).Local;
+        scope.ConfigureDiscard();
+        var syntax = GuardedDeclaration(failure);
+        var bound = Assert.IsType<BoundIfStatement>(scope.BindStatement(syntax));
+        var test = Assert.IsType<BoundIsPatternExpression>(bound.Condition);
+        var pattern = Assert.IsType<BoundDeclarationPattern>(test.Pattern);
+        var capture = Assert.IsType<BoundSingleVariableDesignator>(pattern.Designator).Local;
+        Assert.Same(outer, Assert.Single(scope.BranchLocals));
+        Assert.NotSame(outer, capture);
+        Assert.Same(capture, scope.Current);
+        Assert.Equal(failure.Contains("return") ? 0 : 1, scope.FlowChecks);
+        var diagnostics = scope.Diagnostics.AsEnumerable().Where(d => d.Id == "RAV1616");
+        if (fallsThrough)
+            Assert.Equal(syntax.ElseClause!.Span, Assert.Single(diagnostics).Location.SourceSpan);
+        else
+            Assert.Empty(diagnostics);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CancelledGuardedDeclarationNeverPublishesCaptures(bool duringPattern)
+    {
+        var scope = new Scope { CancelPattern = duringPattern, CancelOnExpression = !duringPattern };
+        scope.ConfigureDiscard();
+        var syntax = GuardedDeclaration("Observe()\n return 0");
+        Assert.Throws<OperationCanceledException>(() => scope.BindStatement(syntax));
+        Assert.Equal(0, scope.Depth);
+        Assert.Equal(0, scope.VisibleLocals);
+        Assert.Equal(SyntaxKind.None, scope.PatternKeyword);
+        scope.CancelPattern = scope.CancelOnExpression = false;
+        scope.BindStatement(syntax);
+        Assert.Null(Assert.Single(scope.BranchLocals));
+        Assert.Equal(1, scope.VisibleLocals);
+    }
+
+    private static PatternDeclarationAssignmentStatementSyntax GuardedDeclaration(string failure)
+        => Parse("func Read() -> int { let item: int = input else { " + failure + " } }")
+            .DescendantNodes().OfType<PatternDeclarationAssignmentStatementSyntax>().Single();
+
+    [Fact]
+    public void GuardedDeclarationReportsAnInlineBindingConflictOnce()
+    {
+        var scope = new Scope();
+        scope.ConfigureDiscard();
+        var syntax = Parse("func Read() -> int { let [let item] = input else { return 0 } }")
+            .DescendantNodes().OfType<PatternDeclarationAssignmentStatementSyntax>().Single();
+        scope.BindStatement(syntax);
+        var conflict = Assert.Single(scope.Diagnostics.AsEnumerable().Where(d => d.Id == "RAV1613"));
+        Assert.Equal("let", syntax.SyntaxTree!.GetText().ToString(conflict.Location.SourceSpan));
+    }
+
+    [Fact]
+    public void UnguardedPatternPassesBindingKeywordAndOperandToAssignment()
+    {
+        var scope = new Scope();
+        scope.ConfigureDiscard();
+        var syntax = Parse("let (x, y) = pair").DescendantNodes().OfType<PatternDeclarationAssignmentStatementSyntax>().Single();
+        var statement = Assert.IsType<BoundExpressionStatement>(scope.BindStatement(syntax));
+        Assert.Same(scope.Condition, statement.Expression);
+        Assert.Equal(SyntaxKind.LetKeyword, scope.AssignmentKeyword);
+        Assert.Equal(0, scope.FlowChecks);
+    }
+
     private static CompilationUnitSyntax Parse(string source)
     {
         var tree = SyntaxTree.ParseText(source);
@@ -1550,6 +1621,23 @@ public sealed class StatementDeclarationBindingTests
         protected override BoundStatement BindMacroStatement(FreestandingMacroExpressionSyntax syntax)
             => throw new InvalidOperationException();
 
+        public bool UnreachableEnd { get; init; }
+        public int FlowChecks { get; private set; }
+        public SyntaxKind AssignmentKeyword { get; private set; }
+
+        protected override bool HasUnreachableEndPoint(BlockStatementSyntax block)
+        {
+            FlowChecks++;
+            return UnreachableEnd;
+        }
+
+        protected override BoundExpression BindPatternAssignment(PatternSyntax patternSyntax, BoundExpression right,
+            SyntaxNode node, SyntaxKind declarationBindingKeywordKind = SyntaxKind.None)
+        {
+            AssignmentKeyword = declarationBindingKeywordKind;
+            return right;
+        }
+
         protected override DeclarationBinder GetBranchBinder(SyntaxNode syntax) => this;
 
         public BoundExpression Discard(ExpressionSyntax syntax) => BindDiscardedBranchExpression(syntax);
@@ -1590,6 +1678,7 @@ public sealed class StatementDeclarationBindingTests
 
         public override BoundStatement BindStatement(StatementSyntax statement) => statement switch
         {
+            PatternDeclarationAssignmentStatementSyntax declaration => BindPatternDeclarationAssignmentStatement(declaration),
             YieldStatementSyntax produce => BindYieldStatement(produce),
             ReturnStatementSyntax result => BindReturnStatement(result),
             TryStatementSyntax attempt => BindTryStatement(attempt),
