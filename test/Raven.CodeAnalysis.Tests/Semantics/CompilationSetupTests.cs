@@ -85,10 +85,11 @@ public sealed class CompilationSetupTests
         Assert.Contains(assembly, references);
     }
 
-    private sealed class Services : CompilationSetupServices, ISemanticDataLoader
+    internal sealed class Services : CompilationSetupServices, ISemanticDataLoader
     {
         private readonly SourceContainerServices _containers = Make<SourceContainerServices>(SymbolKind.Namespace, "Services");
         internal readonly SourceAssemblySymbol Metadata;
+        internal Func<MetadataReference, AssemblySymbol>? Import { get; set; }
         internal int Starts, Programs, Loads, SourceInitializations;
         internal bool FailFirst { get; init; }
         internal NamespaceSymbol? DuringSetup { get; private set; }
@@ -108,7 +109,7 @@ public sealed class CompilationSetupTests
         public AssemblySymbol? LoadReference(MetadataReference reference)
         {
             Loads++;
-            return Metadata;
+            return Import?.Invoke(reference) ?? Metadata;
         }
 
         public SourceContainerServices InitializeBinders(Compilation compilation) => _containers;

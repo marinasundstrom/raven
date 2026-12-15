@@ -1,5 +1,9 @@
 # Runtime Contracts
 
+## Reference type lookup during import (2026-12-15)
+
+Ordinary and preferred-assembly reference lookup cache results only after setup completes. During reference import a provider can see a subset of assemblies. A hit can lose to a later assembly with a closer namespace match, and a miss can disappear. Both results are provisional. The provider order remains descending namespace affinity followed by ordinal assembly name. A preferred assembly is matched case-insensitively without falling back to other assemblies.
+
 ## Reflection core initialization (2026-12-15)
 
 The target requests setup from its owner before reading the selected .NET metadata, runtime or emission core. Native metadata mode rejects a reflection `CoreAssembly` request before requesting any setup. Use semantic assembly symbols for native references. The change leaves the selected identities and the metadata image format unchanged.

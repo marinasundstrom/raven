@@ -42,6 +42,10 @@ metadata core. `RuntimeCoreAssembly` identifies the runtime core. Native
 neoCLR metadata has no reflection core. Use `GetAssemblyOrModuleSymbol`
 with the native semantic reference instead.
 
+During import, a reference provider may query types before all assemblies
+are available. Neither successful nor unsuccessful reference searches
+during setup determine subsequent lookup results.
+
 ## Accessing semantic models
 
 `GetSemanticModel` materializes a `SemanticModel` for a specific tree. The

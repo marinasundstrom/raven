@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reference type lookup (2026-12-15)
+
+Ported ordinary, scoped and preferred-assembly reference lookup. The ordered
+search stops on the first hit and counts common dotted segments without
+splitting each pair of names. The preferred-assembly key now stores the two
+strings directly.
+
+Two live .NET regressions failed before the fix. On .NET 11, 103 focused
+tests and 5,629 C# parity cases passed afterward. The isolated Raven build
+passed IL verification and 80 tests, including ten new shared cases.
+
 ## Full Raven library integration at `6bb7ca076` (2026-12-15)
 
 The frozen .NET 11 bootstrap driver built the archived Raven library in

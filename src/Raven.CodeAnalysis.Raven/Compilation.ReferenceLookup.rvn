@@ -1,0 +1,110 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+
+public open partial class Compilation {
+    private readonly record struct PreferredTypeKey(AssemblyName: string, MetadataName: string)
+
+    private readonly field _metadataReferenceTypeCache: ConcurrentDictionary<string, NamedTypeSymbol?> =
+        ConcurrentDictionary<string, NamedTypeSymbol?>(StringComparer.Ordinal)
+
+    private readonly field _preferredMetadataTypeCache: ConcurrentDictionary<PreferredTypeKey, NamedTypeSymbol?> =
+        ConcurrentDictionary<PreferredTypeKey, NamedTypeSymbol?>()
+
+    internal func LookupReferenceType(currentNamespace: NamespaceSymbol, metadataName: string) -> NamedTypeSymbol? {
+        let qualified = NamespaceSymbolExtensions.QualifyName(currentNamespace, metadataName)
+        return if qualified == metadataName {
+            LookupReferenceType(metadataName)
+        } else {
+            LookupReferenceType(qualified) ?? LookupReferenceType(metadataName)
+        }
+    }
+
+    internal func LookupReferenceType(metadataName: string) -> NamedTypeSymbol? {
+        if _metadataReferenceTypeCache.TryGetValue(metadataName, out let cached) {
+            return cached
+        }
+
+        // A provider can reenter lookup before the remaining references have loaded.
+        let resolved = FindReferenceType(metadataName)
+        return if IsSetupComplete {
+            _metadataReferenceTypeCache.GetOrAdd(metadataName, resolved)
+        } else {
+            resolved
+        }
+    }
+
+    internal func LookupReferenceType(metadataName: string, preferredAssembly: string) -> NamedTypeSymbol? {
+        let key = PreferredTypeKey(preferredAssembly, metadataName)
+        if _preferredMetadataTypeCache.TryGetValue(key, out let cached) {
+            return cached
+        }
+
+        var resolved: NamedTypeSymbol? = null
+        for assembly in _metadataReferenceSymbols.Values {
+            if !string.Equals(assembly.Name, preferredAssembly, StringComparison.OrdinalIgnoreCase) {
+                continue
+            }
+
+            resolved = assembly.GetTypeByMetadataName(metadataName)
+            if resolved is not null {
+                break
+            }
+        }
+
+        return if IsSetupComplete {
+            _preferredMetadataTypeCache.GetOrAdd(key, resolved)
+        } else {
+            resolved
+        }
+    }
+
+    private func FindReferenceType(metadataName: string) -> NamedTypeSymbol? {
+        let assemblies = _metadataReferenceSymbols.Values
+            .OrderByDescending(func(assembly) => GetMetadataAssemblyAffinity(metadataName, assembly.Name))
+            .ThenBy(static func(assembly) => assembly.Name, StringComparer.Ordinal)
+        for assembly in assemblies {
+            if let type: NamedTypeSymbol = assembly.GetTypeByMetadataName(metadataName) {
+                return type
+            }
+        }
+
+        return null
+    }
+
+    private static func GetMetadataAssemblyAffinity(metadataName: string, assemblyName: string?) -> int {
+        let name: string = assemblyName else {
+            return 0
+        }
+        if string.IsNullOrWhiteSpace(name) {
+            return 0
+        }
+
+        if metadataName.Length > name.Length && metadataName[name.Length] == '.' &&
+            metadataName.StartsWith(name, StringComparison.Ordinal) {
+            return 1_000 + name.Length
+        }
+
+        // Count complete common segments without allocating two split arrays per assembly.
+        var score = 0
+        let length = Math.Min(metadataName.Length, name.Length)
+        for i in 0..length {
+            if metadataName[i] != name[i] {
+                return score
+            }
+            if metadataName[i] == '.' {
+                score += 10
+            }
+        }
+
+        return if (length == metadataName.Length || metadataName[length] == '.') &&
+            (length == name.Length || name[length] == '.') {
+            score + 10
+        } else {
+            score
+        }
+    }
+}

@@ -1,5 +1,12 @@
 # Syntactic and semantic stabilization
 
+## Metadata references during import (2026-12-15)
+
+A .NET semantic reference queried `System.String` before the core assembly
+was imported. Both ordinary and preferred-assembly lookups kept the early
+miss after setup. Both compiler sources now avoid caching during setup.
+Shared tests also cover an early hit displaced by a better namespace match.
+
 ## Core assembly access before setup (2026-12-15)
 
 Fresh .NET compilations returned null for the metadata, runtime and

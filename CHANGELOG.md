@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Fixed provisional reference lookups hiding types loaded later. Ported reference type selection to Raven and removed repeated name splitting and redundant assembly probes.
+
 - 2026-12-15: Fixed .NET metadata, runtime and emission core getters returning null before the first compilation query. Native neoCLR metadata continues to reject reflection core access.
 
 - 2026-12-15: Fixed fresh compilations returning null for Assembly and Module or throwing for ReferencedAssemblySymbols before a semantic query.

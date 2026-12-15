@@ -26,8 +26,6 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     private readonly ConcurrentDictionary<MetadataReference, AssemblySymbol> _metadataReferenceSymbols = new();
     private readonly ConcurrentDictionary<SyntaxTree, SourceDiagnosticSuppressionMap> _sourceDiagnosticSuppressionMaps = new();
     private readonly ConcurrentDictionary<string, object> _metadataTypeCache = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, object> _metadataReferenceTypeCache = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, object> _preferredMetadataTypeCache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, object> _scopedMetadataTypeCache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<SpecialType, NamedTypeSymbol> _specialTypeCache = new();
     private static readonly object s_missingMetadataType = new();
@@ -1317,80 +1315,14 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     internal NamedTypeSymbol? TryGetMetadataReferenceTypeByMetadataName(NamespaceSymbol currentNamespace, string metadataName)
     {
         EnsureSetup();
-
-        var namespaceName = currentNamespace.ToMetadataName() ?? string.Empty;
-        var qualifiedMetadataName = currentNamespace.QualifyName(metadataName);
-        return TryGetMetadataReferenceTypeByMetadataName(qualifiedMetadataName)
-            ?? TryGetMetadataReferenceTypeByMetadataName(metadataName);
+        return LookupReferenceType(currentNamespace, metadataName);
     }
 
     internal NamedTypeSymbol? TryGetMetadataReferenceTypeByMetadataName(string metadataName)
     {
         EnsureSetup();
-
-        if (_metadataReferenceTypeCache.TryGetValue(metadataName, out var cached))
-            return ReferenceEquals(cached, s_missingMetadataType) ? null : (NamedTypeSymbol)cached;
-
-        var resolved = GetMetadataReferenceTypeByMetadataNameUncached(metadataName);
-        _metadataReferenceTypeCache.TryAdd(metadataName, resolved ?? s_missingMetadataType);
-        return resolved;
+        return LookupReferenceType(metadataName);
     }
-
-    private NamedTypeSymbol? GetMetadataReferenceTypeByMetadataNameUncached(string metadataName)
-    {
-        NamedTypeSymbol? bestMatch = null;
-
-        foreach (var assembly in GetMetadataReferenceSymbolsForLookup(metadataName))
-        {
-            var type = assembly.GetTypeByMetadataName(metadataName);
-            if (type is null)
-                continue;
-
-            if (bestMatch is null)
-            {
-                bestMatch = type;
-                if (IsStrongMetadataAssemblyMatch(metadataName, assembly.Name))
-                    break;
-
-                continue;
-            }
-        }
-
-        return bestMatch;
-    }
-
-    private IEnumerable<AssemblySymbol> GetMetadataReferenceSymbolsForLookup(string metadataName)
-        => _metadataReferenceSymbols.Values
-            .OrderByDescending(assembly => GetMetadataAssemblyAffinity(metadataName, assembly.Name))
-            .ThenBy(assembly => assembly.Name, StringComparer.Ordinal);
-
-    private static int GetMetadataAssemblyAffinity(string metadataName, string? assemblyName)
-    {
-        if (string.IsNullOrWhiteSpace(assemblyName))
-            return 0;
-
-        if (IsStrongMetadataAssemblyMatch(metadataName, assemblyName))
-            return 1_000 + assemblyName.Length;
-
-        var metadataParts = metadataName.Split('.');
-        var assemblyParts = assemblyName.Split('.');
-        var score = 0;
-        for (var i = 0; i < metadataParts.Length && i < assemblyParts.Length; i++)
-        {
-            if (!string.Equals(metadataParts[i], assemblyParts[i], StringComparison.Ordinal))
-                break;
-
-            score += 10;
-        }
-
-        return score;
-    }
-
-    private static bool IsStrongMetadataAssemblyMatch(string metadataName, string? assemblyName)
-        => !string.IsNullOrWhiteSpace(assemblyName) &&
-           metadataName.Length > assemblyName.Length &&
-           metadataName.StartsWith(assemblyName, StringComparison.Ordinal) &&
-           metadataName[assemblyName.Length] == '.';
 
     private void EnsureSourceTypesInitialized()
     {
@@ -1406,27 +1338,7 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
             return Assembly.GetTypeByMetadataName(metadataName);
         }
 
-        var cacheKey = preferredAssembly + "\0" + metadataName;
-        if (_preferredMetadataTypeCache.TryGetValue(cacheKey, out var cached))
-            return ReferenceEquals(cached, s_missingMetadataType) ? null : (NamedTypeSymbol)cached;
-
-        NamedTypeSymbol? resolved = null;
-
-        foreach (var assembly in _metadataReferenceSymbols.Values)
-        {
-            if (!string.Equals(assembly.Name, preferredAssembly, StringComparison.OrdinalIgnoreCase))
-                continue;
-
-            var type = assembly.GetTypeByMetadataName(metadataName);
-            if (type is not null)
-            {
-                resolved = type;
-                break;
-            }
-        }
-
-        _preferredMetadataTypeCache.TryAdd(cacheKey, resolved ?? s_missingMetadataType);
-        return resolved;
+        return LookupReferenceType(metadataName, preferredAssembly);
     }
 
     public NamedTypeSymbol GetSpecialType(SpecialType specialType)

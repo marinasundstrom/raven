@@ -50,7 +50,7 @@ public sealed class CompilationSetupRaceTests
         using var importing = new ManualResetEventSlim();
         using var resume = new ManualResetEventSlim();
         using var reading = new ManualResetEventSlim();
-        var reference = new PausedReference(() =>
+        var reference = new CallbackReference(_ =>
         {
             importing.Set();
             Assert.True(resume.Wait(TimeSpan.FromSeconds(15)));
@@ -83,10 +83,31 @@ public sealed class CompilationSetupRaceTests
         }
     }
 
-    private sealed class PausedReference(Func<AssemblySymbol> create) : MetadataReference, ISemanticMetadataReference
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DotNetReferenceMissDuringImportDoesNotHideLaterAssemblies(bool preferred)
+    {
+        var source = Compilation.Create("First").AddReferences(TestMetadataReferences.Default);
+        var core = typeof(object).Assembly;
+        NamedTypeSymbol? Lookup(Compilation owner) => preferred
+            ? owner.GetTypeByMetadataName("System.String", core.GetName().Name!)
+            : owner.TryGetMetadataReferenceTypeByMetadataName("System.String");
+
+        var first = new CallbackReference(owner =>
+        {
+            Assert.Null(Lookup(owner));
+            return source.Assembly;
+        });
+        var compilation = Compilation.Create("Consumer").AddReferences(first, MetadataReference.CreateFromFile(core.Location));
+        compilation.EnsureSetup();
+        Assert.NotNull(Lookup(compilation));
+    }
+
+    private sealed class CallbackReference(Func<Compilation, AssemblySymbol> create) : MetadataReference, ISemanticMetadataReference
     {
         public string? Validate(Compilation compilation) => null;
-        public AssemblySymbol CreateAssemblySymbol(Compilation compilation) => create();
+        public AssemblySymbol CreateAssemblySymbol(Compilation compilation) => create(compilation);
         public override bool Equals(object? obj) => ReferenceEquals(this, obj);
         public override bool Equals(MetadataReference? other) => ReferenceEquals(this, other);
         public override int GetHashCode() => RuntimeHelpers.GetHashCode(this);
