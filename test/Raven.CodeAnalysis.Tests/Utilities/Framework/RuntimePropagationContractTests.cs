@@ -8,6 +8,7 @@ namespace Raven.CodeAnalysis.Tests;
 public class RuntimePropagationContractTests
 {
     [Theory]
+    [InlineData("ref-factory", false, false)]
     [InlineData("selected", true, false)]
     [InlineData("default", false, false)]
     [InlineData("wrong-assembly", false, false)]
@@ -40,6 +41,7 @@ public class RuntimePropagationContractTests
                 }
                 """;
             if (scenario == "missing-extraction") source = source.Replace("bool TryGetOutput(out O output);", "");
+            if (scenario == "ref-factory") source = source.Replace("FromResidual(string", "FromResidual(ref string");
             var declarations = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("PropagationContracts",
                 [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(source)],
                 paths.Select(p => Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(p)),
@@ -55,11 +57,13 @@ public class RuntimePropagationContractTests
             var compilation = Compilation.Create("Consumer", [SyntaxTree.ParseText($$"""
                 func Test(value: Contracts.Attempt) -> Contracts.Attempt {
                     let output: int = value{{(unwrap ? "!" : "?")}}
-                    return Contracts.Attempt.FromResidual("failure")
+                    return value
                 }
                 """)], paths.Append(path).Select(MetadataReference.CreateFromFile).ToArray(),
                 new CompilationOptions(OutputKind.DynamicallyLinkedLibrary, runtimePropagationContract: contract));
             var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+            if (scenario == "ref-factory")
+                Assert.Contains(errors, error => error.Id == "RAV0023");
             if (!accepted) { Assert.NotEmpty(errors); return; }
             Assert.Empty(errors);
             using var image = new MemoryStream();

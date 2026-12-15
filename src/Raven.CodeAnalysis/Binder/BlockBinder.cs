@@ -3082,7 +3082,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         }
 
         if (!TryGetPropagationInfo(enclosingReturnType, out var enclosingInfo) ||
-            !PropagationKindsAreCompatible(operandInfo, enclosingInfo))
+            !PropagationBinding.Compatible(operandInfo, enclosingInfo))
         {
             _diagnostics.ReportOperatorCannotBeAppliedToOperandOfType(
                 "?",
@@ -3195,174 +3195,10 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         return enclosingReturnType is not null;
     }
 
-    private enum PropagationKind
+    private bool TryGetPropagationInfo(NamedTypeSymbol typeSymbol, [NotNullWhen(true)] out PropagationInfo? info)
     {
-        Contract,
-        Result,
-        Optional
-    }
-
-    private sealed record PropagationInfo(
-        PropagationKind Kind,
-        NamedTypeSymbol UnionType,
-        UnionSymbol? Union,
-        UnionCaseTypeSymbol? OkCase,
-        UnionCaseTypeSymbol? ErrorCase,
-        TypeSymbol OkPayloadType,
-        TypeSymbol? ErrorPayloadType,
-        TypeSymbol? OkCaseType,
-        string OkCaseName,
-        string ErrorCaseName,
-        bool ErrorCaseHasPayload,
-        MethodSymbol? TryGetOutputMethod = null,
-        MethodSymbol? TryGetResidualMethod = null,
-        MethodSymbol? ResidualFactoryMethod = null,
-        bool UsesContract = false);
-
-    private static bool PropagationKindsAreCompatible(PropagationInfo operand, PropagationInfo enclosing)
-        => operand.Kind == enclosing.Kind || (operand.UsesContract && enclosing.UsesContract);
-
-    private bool TryGetPropagationInfo(NamedTypeSymbol typeSymbol, out PropagationInfo info)
-    {
-        info = null!;
-
-        var contract = Compilation.Options.RuntimePropagationContract;
-        var candidates = typeSymbol.AllInterfaces.Where(@interface =>
-            (contract is null
-                ? @interface.ContainingNamespace?.ToDisplayString() == "System" && @interface.MetadataName == "IPropagatable`3"
-                : @interface.ContainingAssembly?.Name == contract.AssemblyName &&
-                    (@interface.ContainingNamespace?.ToDisplayString() + "." + @interface.MetadataName) == contract.InterfaceTypeName)
-            && @interface.TypeArguments.Length == 3
-            && SymbolEqualityComparer.Default.Equals(@interface.TypeArguments[0], typeSymbol)).ToArray();
-        if (contract is not null && candidates.Length != 1) return false;
-        var propagationInterface = candidates.FirstOrDefault();
-
-        if (propagationInterface is not null)
-        {
-            var outputType = propagationInterface.TypeArguments[1];
-            var residualType = propagationInterface.TypeArguments[2];
-            if (contract is not null)
-            {
-                bool HasExtraction(string name, TypeSymbol payload) => propagationInterface.GetMembers(name)
-                    .OfType<MethodSymbol>().Count(method => !method.IsStatic && !method.IsGenericMethod
-                        && method.DeclaredAccessibility == Accessibility.Public && method.Parameters.Length == 1
-                        && method.Parameters[0].RefKind == RefKind.Out
-                        && method.ReturnType.SpecialType == SpecialType.System_Boolean
-                        && SymbolEqualityComparer.Default.Equals(method.Parameters[0].GetByRefElementType(), payload)) == 1;
-                if (!HasExtraction("TryGetOutput", outputType) || !HasExtraction("TryGetResidual", residualType)) return false;
-            }
-
-            var tryGetOutputMethod = typeSymbol.GetMembers("TryGetOutput").OfType<MethodSymbol>().FirstOrDefault(method =>
-                (contract is null || method.DeclaredAccessibility == Accessibility.Public && !method.IsGenericMethod) &&
-                !method.IsStatic &&
-                method.Parameters.Length == 1 &&
-                method.Parameters[0].RefKind == RefKind.Out &&
-                method.ReturnType.SpecialType == SpecialType.System_Boolean &&
-                SymbolEqualityComparer.Default.Equals(method.Parameters[0].GetByRefElementType(), outputType));
-            var tryGetResidualMethod = typeSymbol.GetMembers("TryGetResidual").OfType<MethodSymbol>().FirstOrDefault(method =>
-                (contract is null || method.DeclaredAccessibility == Accessibility.Public && !method.IsGenericMethod) &&
-                !method.IsStatic &&
-                method.Parameters.Length == 1 &&
-                method.Parameters[0].RefKind == RefKind.Out &&
-                method.ReturnType.SpecialType == SpecialType.System_Boolean &&
-                SymbolEqualityComparer.Default.Equals(method.Parameters[0].GetByRefElementType(), residualType));
-            var fromResidualMethod = typeSymbol.GetMembers("FromResidual").OfType<MethodSymbol>().FirstOrDefault(method =>
-                (contract is null || method.DeclaredAccessibility == Accessibility.Public && !method.IsGenericMethod) &&
-                method.IsStatic &&
-                method.Parameters.Length == 1 &&
-                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, residualType) &&
-                SymbolEqualityComparer.Default.Equals(method.ReturnType, typeSymbol));
-
-            if (tryGetOutputMethod is not null && tryGetResidualMethod is not null && fromResidualMethod is not null)
-            {
-                var kind = typeSymbol.Name switch
-                {
-                    "Result" => PropagationKind.Result,
-                    OptionalFacts.TypeName => PropagationKind.Optional,
-                    _ => PropagationKind.Contract,
-                };
-
-                info = new PropagationInfo(
-                    kind,
-                    typeSymbol,
-                    Union: null,
-                    OkCase: null,
-                    ErrorCase: null,
-                    outputType,
-                    residualType,
-                    OkCaseType: null,
-                    OkCaseName: "Output",
-                    ErrorCaseName: "Residual",
-                    ErrorCaseHasPayload: true,
-                    tryGetOutputMethod,
-                    tryGetResidualMethod,
-                    fromResidualMethod,
-                    UsesContract: true);
-
-                return true;
-            }
-        }
-
-        if (contract is not null) return false; // An explicit target must not fall back to union conventions.
-
-        if (!UnionFacts.UsesCarrierRepresentation(typeSymbol))
-            return false;
-
-        var union = typeSymbol.TryGetUnion();
-        if (union is null)
-            return false;
-
-        if (typeSymbol.Name == "Result")
-        {
-            var okCase = union.DeclaredCaseTypes.FirstOrDefault(@case => @case.Name == ResultFacts.OkCaseName);
-            var errorCase = ResultFacts.FindFailureCase(union);
-            if (okCase is null || errorCase is null)
-                return false;
-
-            if (okCase.ConstructorParameters.Length != 1 || errorCase.ConstructorParameters.Length != 1)
-                return false;
-
-            info = new PropagationInfo(
-                PropagationKind.Result,
-                typeSymbol,
-                union,
-                okCase,
-                errorCase,
-                okCase.ConstructorParameters[0].Type,
-                errorCase.ConstructorParameters[0].Type,
-                okCase,
-                okCase.Name,
-                errorCase.Name,
-                ErrorCaseHasPayload: true);
-            return true;
-        }
-
-        if (typeSymbol.Name == OptionalFacts.TypeName)
-        {
-            var okCase = union.DeclaredCaseTypes.FirstOrDefault(@case => @case.Name == OptionalFacts.SomeCaseName);
-            var errorCase = union.DeclaredCaseTypes.FirstOrDefault(@case => @case.Name == OptionalFacts.NoneCaseName);
-            if (okCase is null || errorCase is null)
-                return false;
-
-            if (okCase.ConstructorParameters.Length != 1 || errorCase.ConstructorParameters.Length != 0)
-                return false;
-
-            info = new PropagationInfo(
-                PropagationKind.Optional,
-                typeSymbol,
-                union,
-                okCase,
-                errorCase,
-                okCase.ConstructorParameters[0].Type,
-                ErrorPayloadType: null,
-                okCase,
-                okCase.Name,
-                errorCase.Name,
-                ErrorCaseHasPayload: false);
-            return true;
-        }
-
-        return false;
+        info = PropagationBinding.Resolve(typeSymbol, Compilation.Options.RuntimePropagationContract);
+        return info is not null;
     }
 
     protected override TypeSymbol? GetSequenceInputElementType(TypeSymbol input) =>

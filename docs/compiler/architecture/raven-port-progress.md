@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Propagation carrier discovery (2026-12-15)
+
+C# and Raven now resolve the carrier protocol and union cases in
+`PropagationBinding`. Default discovery stops at the first matching self
+interface. A configured runtime rejects a second match and never falls
+back to union conventions. Neither path materializes a candidate array.
+The enclosing return type and conversion diagnostics remain in BlockBinder.
+
+An imported `FromResidual(ref string)` was accepted even though propagation
+passes a value. The new metadata test reproduced this on the C# bootstrap
+compiler and now reports RAV0023. Shared cases check the valid overload
+after the invalid one, configured ambiguity, and both Result failure
+spellings and Optional case arity.
+
+On .NET 11 the 455-test baseline grew to 456 passing tests. All 6,523 C#
+parity tests passed. The isolated Raven build included ResultFacts alongside
+the new resolver and passed ILVerify and 353 tests using the conditional
+binding reference adjustments. No native neoCLR execution or full library
+rebuild was performed.
+
 ## Conditional expression binding (2026-12-15)
 
 C# and Raven share the binding procedure for `if` and `if let` expressions.
