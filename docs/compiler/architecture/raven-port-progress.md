@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Constant values and member patterns (2026-12-15)
+
+C# and Raven now share constant conversion checks and the lookup order for
+union cases, structural union members, closed hierarchy cases and static
+values. Target-typed patterns such as `.Empty` used to lose their member
+context and source location when the binder constructed a new identifier.
+Lookup now uses the original token. Both spellings of a static readonly
+field or getter-only property use runtime equality. A bare runtime value
+still requires an explicit comparison. Generic case construction and
+disambiguating type names from expressions remain in the C# host.
+
+On .NET 11, 708 focused tests passed, including execution of matching and
+nonmatching GUIDs for both spellings and a missing-member location check.
+All 6,362 C# parity cases and 143 isolated Raven cases passed. IL
+verification passed. Host checks covered neoCLR capabilities. Native
+neoCLR execution and full bootstrap remain unverified.
+
 ## Pattern operators and guards (2026-12-15)
 
 C# and Raven now bind comparison, range, logical and guarded patterns

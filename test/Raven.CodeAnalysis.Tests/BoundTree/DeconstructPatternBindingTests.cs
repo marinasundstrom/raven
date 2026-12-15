@@ -10,6 +10,101 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 public sealed class DeconstructPatternBindingTests
 {
     [Theory]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, true)]
+    public void TargetTypedValuePatternsDistinguishConstantsAndReadonlyMembers(bool field, bool readOnly, bool constant)
+    {
+        var services = new Services { OmitDesignation = true };
+        Symbol member;
+        if (field)
+        {
+            member = Field("Empty", services.Input);
+            Set(member, "get_IsReadOnly", readOnly);
+            Set(member, "get_IsConst", constant);
+        }
+        else
+        {
+            member = Make<PropertySymbol>(SymbolKind.Property, "Empty");
+            Set(member, "get_Type", services.Input);
+            Set(member, "get_SetMethod", readOnly ? null : Make<MethodSymbol>(SymbolKind.Method, "set_Empty"));
+        }
+        Set(member, "get_IsStatic", true);
+        services.Value = new BoundMemberAccessExpression(new BoundTypeExpression(services.Input), member);
+        var syntax = Assert.IsType<MemberPatternSyntax>(SyntaxFactory.ParsePattern(".Empty"));
+        var diagnostics = new DiagnosticBag();
+        var result = ConstantPatternBinding.BindMember(services, diagnostics, syntax, services.Input);
+        Assert.Same(services.Input, services.ValueTarget);
+        if (!readOnly)
+            Assert.Equal("RAV1617", Assert.Single(diagnostics.AsEnumerable()).Id);
+        else
+            Assert.True(diagnostics.IsEmpty);
+        if (readOnly && !constant)
+        {
+            var comparison = Assert.IsType<BoundComparisonPattern>(result);
+            Assert.Equal(BoundComparisonPatternOperator.Equals, comparison.Operator);
+            Assert.Same(services.Value, comparison.Value);
+        }
+        else
+            Assert.Same(services.Value, Assert.IsType<BoundConstantPattern>(result).Expression);
+    }
+
+    [Fact]
+    public void BareReadonlyFieldRequiresAnExplicitComparison()
+    {
+        var services = new Services();
+        var field = Field("Empty", services.Input);
+        Set(field, "get_IsStatic", true);
+        Set(field, "get_IsReadOnly", true);
+        Set(field, "get_IsConst", false);
+        var diagnostics = new DiagnosticBag();
+        ConstantPatternBinding.BindValue(services, diagnostics, new BoundFieldAccess(field),
+            SyntaxFactory.IdentifierName(SyntaxFactory.Identifier("Empty")), services.Input);
+        Assert.Equal("RAV1617", Assert.Single(diagnostics.AsEnumerable()).Id);
+    }
+
+    [Theory]
+    [InlineData(".Missing", "RAV2010")]
+    [InlineData(".Missing(1)", "RAV2104")]
+    public void MemberPatternWithoutReceiverReportsTheRequiredContext(string source, string id)
+    {
+        var services = new Services();
+        var syntax = Assert.IsType<MemberPatternSyntax>(SyntaxFactory.ParsePattern(source));
+        var diagnostics = new DiagnosticBag();
+        var result = ConstantPatternBinding.BindMember(services, diagnostics, syntax, null);
+        Assert.IsType<BoundDiscardPattern>(result);
+        Assert.Equal(id, Assert.Single(diagnostics.AsEnumerable()).Id);
+        Assert.Null(services.ValueTarget);
+    }
+
+    [Fact]
+    public void ConstantConversionFailureReportsInvalidMatchArm()
+    {
+        var services = new Services { Compatible = false };
+        var literal = new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 1, services.Narrowed);
+        var diagnostics = new DiagnosticBag();
+        var result = ConstantPatternBinding.BindValue(services, diagnostics, literal, SyntaxFactory.ParsePattern("1"), services.Input);
+        Assert.Equal("RAV2102", Assert.Single(diagnostics.AsEnumerable()).Id);
+        Assert.Equal(BoundExpressionReason.TypeMismatch, Assert.IsType<BoundDiscardPattern>(result).Reason);
+    }
+
+    [Fact]
+    public void NullConstantPreservesCaptureWithoutOrdinaryConversion()
+    {
+        var services = new Services { Compatible = false };
+        var literal = new BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, services.NullType);
+        var diagnostics = new DiagnosticBag();
+        var capture = new BoundDiscardDesignator(services.Input);
+        var result = Assert.IsType<BoundConstantPattern>(ConstantPatternBinding.BindValue(
+            services, diagnostics, literal, SyntaxFactory.ParsePattern("null"), services.Input, capture));
+        Assert.True(diagnostics.IsEmpty);
+        Assert.Same(capture, result.Designator);
+        Assert.Same(services.NullType, result.Type);
+    }
+
+    [Theory]
     [InlineData("== 1", "Equals")]
     [InlineData("!= 1", "NotEquals")]
     [InlineData("< 1", "LessThan")]
@@ -942,7 +1037,7 @@ public sealed class DeconstructPatternBindingTests
         => SyntaxTree.ParseText($"let ({elements}) = input").GetRoot().DescendantNodes()
             .OfType<PositionalPatternSyntax>().Single();
 
-    private sealed class Services : NominalPatternDispatchServices, UnionCasePatternServices, PropertyPatternServices, VariablePatternServices, PatternOperatorServices
+    private sealed class Services : ConstantPatternServices, UnionCasePatternServices, PropertyPatternServices, VariablePatternServices, PatternOperatorServices
     {
         public Services()
         {
@@ -957,6 +1052,19 @@ public sealed class DeconstructPatternBindingTests
                 Set(type, "get_IsTupleType", false);
                 Set(type, "get_TypeParameters", ImmutableArray<TypeParameterSymbol>.Empty);
             }
+        }
+
+        public TypeSymbol NullType => Narrowed;
+        public bool OmitDesignation { get; set; }
+        public BoundExpression? Value { get; set; }
+        public TypeSymbol? ValueTarget { get; private set; }
+        public bool HasConversion(TypeSymbol source, TypeSymbol target) => Compatible;
+        public TypeSymbol ResolveQualifier(TypeSyntax syntax) => Narrowed;
+
+        public BoundExpression ResolveValue(MemberPatternPathSyntax path, TypeSymbol target)
+        {
+            ValueTarget = target;
+            return Value ?? throw new InvalidOperationException();
         }
 
         public TypeSymbol? OperandType { get; set; }
@@ -1129,7 +1237,7 @@ public sealed class DeconstructPatternBindingTests
         {
             Designations++;
             Whole = type;
-            return new BoundDiscardDesignator(type);
+            return OmitDesignation ? null : new BoundDiscardDesignator(type);
         }
     }
 }

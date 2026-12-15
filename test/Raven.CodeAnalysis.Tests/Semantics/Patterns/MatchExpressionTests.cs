@@ -12,6 +12,25 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public class MatchExpressionTests : DiagnosticTestBase
 {
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void TargetTypedValuePatternMissingMemberReportsTheSourceIdentifier()
+    {
+        var tree = SyntaxTree.ParseText("""
+            func Test(value: System.Guid) -> int {
+                return match value {
+                    .Missing => 1
+                    _ => 0
+                }
+            }
+            """);
+        var compilation = Compilation.Create("MissingPatternMember", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var diagnostic = Assert.Single(compilation.GetDiagnostics().Where(d => d.Id == "RAV0103"));
+        Assert.Same(tree, diagnostic.Location.SourceTree);
+        Assert.Equal("Missing", tree.GetText().ToString(diagnostic.Location.SourceSpan));
+    }
+
+    [Fact]
     public void MatchExpression_IncompleteSuffix_DiagnosticsDoNotThrow()
     {
         const string code = """

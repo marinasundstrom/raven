@@ -133,8 +133,12 @@ The shared syntax does not add function variance or dynamic invocation semantics
   `value == .Member` is equivalent to `value == EnumType.Member` when `value`
   has the enum/member-bearing type.
 
-A bare identifier in pattern position is context-sensitive only between a type
-and a compile-time constant. Runtime value comparisons are always explicit.
+Both `Type.Member` and `.Member` can read a static readonly field or a static
+getter-only property. For example, when matching a `System.Guid`, `.Empty`
+and `System.Guid.Empty` compare against the same field. The compiler treats
+these reads as runtime comparisons. They do not establish exhaustiveness.
+A bare name for a runtime value still requires an explicit comparison such
+as `== expected`.
 
 ## Comparison patterns
 

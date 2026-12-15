@@ -512,24 +512,8 @@ internal partial class BlockBinder
                 valueExpr.Type is not null &&
                 valueExpr.Type.TypeKind != TypeKind.Error)
             {
-                ReportImplicitRuntimeValuePattern(valueExpr, identifierType);
-
-                var expected = inputType ?? Compilation.GetSpecialType(SpecialType.System_Object);
-
-                var conversion = Compilation.ClassifyConversion(valueExpr.Type, expected);
-                if (!conversion.Exists)
-                {
-                    _diagnostics.ReportMatchExpressionArmPatternInvalid(
-                        valueExpr.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                        expected.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                        identifierType.GetLocation());
-
-                    var discard = new BoundDiscardPattern(Compilation.ErrorTypeSymbol, BoundExpressionReason.TypeMismatch);
-                    CacheBoundNode(syntax, discard);
-                    return discard;
-                }
-
-                var constant = new BoundConstantPattern(valueExpr);
+                var constant = ConstantPatternBinding.BindValue(this, _diagnostics, valueExpr, identifierType,
+                    inputType ?? Compilation.GetSpecialType(SpecialType.System_Object));
                 CacheBoundNode(syntax, constant);
                 return constant;
             }
@@ -540,7 +524,7 @@ internal partial class BlockBinder
             TryBindTypeSyntaxAsMemberAccessExpression(declarationSyntax.Type, out var valueExpression) &&
             valueExpression is not BoundTypeExpression)
         {
-            var constant = BindConstantPatternFromExpression(
+            var constant = ConstantPatternBinding.BindValue(this, _diagnostics,
                 valueExpression,
                 declarationSyntax.Type,
                 inputType ?? Compilation.GetSpecialType(SpecialType.System_Object));
@@ -556,7 +540,7 @@ internal partial class BlockBinder
             PositionalPatternSyntax t => BindPositionalPattern(t, inputType),
             SequencePatternSyntax s => BindSequencePattern(s, inputType),
             DictionaryPatternSyntax d => BindDictionaryPattern(d, inputType),
-            MemberPatternSyntax c => BindCasePattern(c, inputType),
+            MemberPatternSyntax c => ConstantPatternBinding.BindMember(this, _diagnostics, c, inputType),
             NominalDeconstructionPatternSyntax r => BindNominalDeconstructionPattern(r, inputType),
             PropertyPatternSyntax p => BindPropertyPattern(p, inputType),
             _ => PatternOperatorBinding.Bind(this, _diagnostics, syntax, inputType)
@@ -652,72 +636,7 @@ internal partial class BlockBinder
             }
         }
 
-        return BindConstantPatternFromExpression(expression, syntax.Expression, inputType);
-    }
-
-    private BoundPattern BindConstantPatternFromExpression(
-        BoundExpression expression,
-        ExpressionSyntax expressionSyntax,
-        TypeSymbol inputType,
-        BoundDesignator? designator = null)
-    {
-        var qualifiedValue = expressionSyntax is MemberAccessExpressionSyntax && expression.Symbol is
-            (PropertySymbol { IsStatic: true, SetMethod: null } or
-             FieldSymbol { IsStatic: true, IsReadOnly: true, IsConst: false });
-        if (!qualifiedValue)
-            ReportImplicitRuntimeValuePattern(expression, expressionSyntax);
-
-        // null literal stays a literal-backed constant pattern.
-        // NOTE: `null` may be represented either as a null literal expression OR as a `NullType` type-expression
-        // depending on how the parser produced the syntax (e.g. `null => ...` in a match arm).
-        if (expression is BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NullLiteral }
-            or BoundTypeExpression { Type: NullTypeSymbol })
-        {
-            var nullLiteral = new BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null!, Compilation.NullTypeSymbol);
-            return new BoundConstantPattern(nullLiteral, designator);
-        }
-
-        // Ensure the pattern expression can convert to the input type so codegen can compare meaningfully.
-        if (expression.Type is null)
-        {
-            _diagnostics.ReportMatchExpressionArmPatternInvalid(
-                "unknown",
-                inputType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                expressionSyntax.GetLocation());
-
-            return new BoundDiscardPattern(Compilation.ErrorTypeSymbol, BoundExpressionReason.MissingType);
-        }
-
-        if (expression.Type.TypeKind == TypeKind.Error || inputType.TypeKind == TypeKind.Error)
-            return new BoundConstantPattern(expression, designator, BoundExpressionReason.TypeMismatch);
-
-        var conversion = Compilation.ClassifyConversion(expression.Type, inputType);
-        if (!conversion.Exists)
-        {
-            _diagnostics.ReportMatchExpressionArmPatternInvalid(
-                expression.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                inputType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                expressionSyntax.GetLocation());
-
-            return new BoundDiscardPattern(Compilation.ErrorTypeSymbol, BoundExpressionReason.TypeMismatch);
-        }
-
-        // NOTE: If you later introduce explicit conversion bound nodes, bind it here so codegen is simpler.
-        // expression = BindConversion(expression, inputType, expressionSyntax.GetLocation());
-
-        // A qualified readonly member is evaluated at matching time; it is not a
-        // compile-time constant and must not contribute constant exhaustiveness.
-        return qualifiedValue && designator is null
-            ? new BoundComparisonPattern(inputType, BoundComparisonPatternOperator.Equals, expression)
-            : new BoundConstantPattern(expression, designator);
-    }
-
-    private void ReportImplicitRuntimeValuePattern(BoundExpression expression, ExpressionSyntax syntax)
-    {
-        if (expression.Symbol is not (LocalSymbol or ParameterSymbol or PropertySymbol or FieldSymbol { IsConst: false }))
-            return;
-
-        _diagnostics.ReportImplicitRuntimeValuePatternNotAllowed(syntax.ToString(), syntax.GetLocation());
+        return ConstantPatternBinding.BindValue(this, _diagnostics, expression, syntax.Expression, inputType);
     }
 
     private BoundPattern BindDeclarationPattern(DeclarationPatternSyntax syntax, TypeSymbol? inputType)
@@ -739,67 +658,6 @@ internal partial class BlockBinder
         expectedType ??= Compilation.GetSpecialType(SpecialType.System_Object);
 
         return BindPattern(syntax, expectedType);
-    }
-
-    private BoundPattern BindCasePattern(MemberPatternSyntax syntax, TypeSymbol? inputType)
-    {
-        var qualifierType = syntax.Path.Qualifier is null
-            ? null
-            : BindTypeSyntaxAndReport(syntax.Path.Qualifier);
-
-        var arguments = syntax.ArgumentList is null ? ImmutableArray<PatternSyntax>.Empty : syntax.ArgumentList.Arguments.ToImmutableArray();
-        if (TryBindDiscriminatedUnionCasePattern(
-                caseName: syntax.Path.Identifier.ValueText,
-                qualifierType: qualifierType,
-                inputType: inputType,
-                arguments: arguments,
-                designation: syntax.Designation,
-                caseNameLocation: syntax.Path.Identifier.GetLocation(),
-                argumentListLocation: syntax.ArgumentList?.GetLocation() ?? syntax.Path.GetLocation(),
-                out var pattern))
-        {
-            return pattern;
-        }
-
-        if (qualifierType is null && inputType is not null &&
-            UnionMemberPatternBinding.TryBindMember(this, _diagnostics, syntax, inputType, arguments) is { } memberPattern)
-            return memberPattern;
-
-        return SealedCasePatternBinding.TryBind(this, _diagnostics, syntax.Path.Identifier.ValueText,
-            qualifierType, inputType, syntax.Path.Identifier.GetLocation(),
-            syntax.ArgumentList?.GetLocation() ?? syntax.Path.GetLocation(), syntax.Designation, arguments, null)
-            ?? BindCasePatternAsConstant(syntax, qualifierType, inputType);
-    }
-
-    private BoundPattern BindCasePatternAsConstant(
-        MemberPatternSyntax syntax,
-        TypeSymbol? qualifierType,
-        TypeSymbol? inputType)
-    {
-        if (syntax.ArgumentList is not null)
-        {
-            _diagnostics.ReportCasePatternRequiresUnion(
-                syntax.Path.Identifier.ValueText,
-                syntax.GetLocation());
-            return new BoundDiscardPattern(Compilation.ErrorTypeSymbol, BoundExpressionReason.TypeMismatch);
-        }
-
-        var targetType = qualifierType ?? inputType;
-        if (targetType is null)
-        {
-            _diagnostics.ReportMemberAccessRequiresTargetType(
-                syntax.Path.Identifier.ValueText,
-                syntax.Path.Identifier.GetLocation());
-            return new BoundDiscardPattern(Compilation.ErrorTypeSymbol, BoundExpressionReason.MissingType);
-        }
-
-        var nameSyntax = SyntaxFactory.IdentifierName(syntax.Path.Identifier);
-        var expression = BindTargetTypedMemberAccess(nameSyntax, targetType);
-        return BindConstantPatternFromExpression(
-            expression,
-            nameSyntax,
-            inputType ?? targetType,
-            BindWholePatternDesignation(syntax.Designation, inputType ?? targetType));
     }
 
     private BoundPattern BindNominalDeconstructionPattern(NominalDeconstructionPatternSyntax syntax, TypeSymbol? inputType)

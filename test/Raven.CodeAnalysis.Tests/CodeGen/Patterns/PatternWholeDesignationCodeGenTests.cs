@@ -10,6 +10,32 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class PatternWholeDesignationCodeGenTests
 {
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("Guid.Empty")]
+    [InlineData(".Empty")]
+    public void TargetTypedValuePatternComparesStaticReadonlyFieldAtRuntime(string pattern)
+    {
+        var output = CompileAndRun($$"""
+            import System.*
+            import System.Console.*
+
+            func Check(value: Guid) -> bool {
+                return match value {
+                    {{pattern}} => true
+                    _ => false
+                }
+            }
+
+            func Main() {
+                WriteLine(Check(Guid.Empty))
+                WriteLine(Check(Guid("00000000-0000-0000-0000-000000000001")))
+            }
+            """);
+
+        Assert.Equal(["True", "False"], output);
+    }
+
     [Fact]
     [Trait("Target", "DotNet")]
     public void ExplicitDeclarationPatternTestsTheMethodTypeArgumentAtRuntime()

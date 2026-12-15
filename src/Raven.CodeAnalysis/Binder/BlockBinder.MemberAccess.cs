@@ -4716,13 +4716,20 @@ partial class BlockBinder
         SimpleNameSyntax simpleName,
         TypeSymbol expectedType,
         bool allowEventAccess = false)
+        => BindTargetTypedMemberAccess(simpleName.Identifier, simpleName, expectedType, allowEventAccess);
+
+    private BoundExpression BindTargetTypedMemberAccess(
+        SyntaxToken identifier,
+        SimpleNameSyntax? simpleName,
+        TypeSymbol expectedType,
+        bool allowEventAccess)
     {
         // Target-typed member bindings should operate on the *value* target type.
         // In async contexts the expected type may be Task<T>/ValueTask<T>; unwrap so `.None` etc.
         // bind against `T` rather than the task-like wrapper.
         expectedType = UnwrapTaskLikeTargetType(expectedType);
 
-        var memberName = simpleName.Identifier.ValueText;
+        var memberName = identifier.ValueText;
         ImmutableArray<TypeSymbol>? explicitTypeArguments = null;
         GenericNameSyntax? genericTypeSyntax = null;
 
@@ -4736,7 +4743,7 @@ partial class BlockBinder
             genericTypeSyntax = genericName;
         }
 
-        var nameLocation = simpleName.GetLocation();
+        var nameLocation = simpleName?.GetLocation() ?? identifier.GetLocation();
 
         var members = new SymbolQuery(memberName, expectedType, IsStatic: true)
             .Lookup(this)
@@ -4749,7 +4756,7 @@ partial class BlockBinder
             var methodCandidates = members.OfType<MethodSymbol>().ToImmutableArray();
             if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null)
             {
-                var instantiated = InstantiateMethodCandidates(methodCandidates, typeArgs, genericTypeSyntax, simpleName.GetLocation());
+                var instantiated = InstantiateMethodCandidates(methodCandidates, typeArgs, genericTypeSyntax, nameLocation);
                 if (!instantiated.IsDefaultOrEmpty)
                     return BindMethodGroup(new BoundTypeExpression(expectedType), instantiated, nameLocation);
             }
@@ -4767,7 +4774,7 @@ partial class BlockBinder
             {
                 if (explicitTypeArguments is { } typeArgs && genericTypeSyntax is not null)
                 {
-                    var instantiated = InstantiateMethodCandidates(extensionCandidates, typeArgs, genericTypeSyntax, simpleName.GetLocation());
+                    var instantiated = InstantiateMethodCandidates(extensionCandidates, typeArgs, genericTypeSyntax, nameLocation);
                     if (!instantiated.IsDefaultOrEmpty)
                         return BindMethodGroup(new BoundTypeExpression(expectedType), instantiated, nameLocation);
                 }
@@ -4834,7 +4841,7 @@ partial class BlockBinder
                 // Unit-case sugar: `.Case` => `.Case(())` for single-Unit payload cases,
                 // but ONLY when `.Case` is used as a standalone expression.
                 var isInvocationCallee =
-                    simpleName.Parent is MemberBindingExpressionSyntax mb &&
+                    simpleName?.Parent is MemberBindingExpressionSyntax mb &&
                     mb.Parent is InvocationExpressionSyntax inv &&
                     ReferenceEquals(inv.Expression, mb);
 

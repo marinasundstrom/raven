@@ -1,0 +1,106 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface ConstantPatternServices : NominalPatternDispatchServices {
+    val NullType: TypeSymbol { get; }
+
+    func HasConversion(source: TypeSymbol, target: TypeSymbol) -> bool
+
+    func ResolveQualifier(syntax: TypeSyntax) -> TypeSymbol
+
+    func ResolveValue(path: MemberPatternPathSyntax, target: TypeSymbol) -> BoundExpression
+}
+
+internal static class ConstantPatternBinding {
+    internal static func BindMember(services: ConstantPatternServices, diagnostics: DiagnosticBag,
+        syntax: MemberPatternSyntax, input: TypeSymbol?) -> BoundPattern {
+        let path = syntax.Path
+        let qualifier: TypeSymbol? = if let type: TypeSyntax = path.Qualifier {
+            services.ResolveQualifier(type)
+        } else {
+            null
+        }
+        let name = path.Identifier.ValueText
+        let location = path.Identifier.GetLocation()
+        let list = syntax.ArgumentList
+        let arguments = if let supplied: MemberPatternArgumentListSyntax = list {
+            supplied.Arguments.ToImmutableArray()
+        } else {
+            ImmutableArray<PatternSyntax>.Empty
+        }
+        let argumentLocation = list?.GetLocation() ?? path.GetLocation()
+        if let variant: BoundPattern = UnionCasePatternBinding.TryBind(services.UnionCases, diagnostics, name,
+            qualifier, input, arguments, syntax.Designation, location, argumentLocation, false) {
+            return variant
+        }
+
+        if qualifier is null && input is TypeSymbol source {
+            if let member: BoundPattern = UnionMemberPatternBinding.TryBindMember(services, diagnostics, syntax, source, arguments) {
+                return member
+            }
+        }
+
+        if let subtype: BoundPattern = SealedCasePatternBinding.TryBind(services, diagnostics, name, qualifier,
+            input, location, argumentLocation, syntax.Designation, arguments, null) {
+            return subtype
+        }
+
+        if list is not null {
+            DiagnosticBagExtensions.ReportCasePatternRequiresUnion(diagnostics, name, syntax.GetLocation())
+            return BoundDiscardPattern(services.ErrorType, BoundExpressionReason.TypeMismatch)
+        }
+
+        let target: TypeSymbol = qualifier ?? input else {
+            DiagnosticBagExtensions.ReportMemberAccessRequiresTargetType(diagnostics, name, location)
+            return BoundDiscardPattern(services.ErrorType, BoundExpressionReason.MissingType)
+        }
+
+        let expression = services.ResolveValue(path, target)
+        let expected = input ?? target
+        return BindValue(services, diagnostics, expression, path, expected, services.BindDesignation(syntax.Designation, expected))
+    }
+
+    internal static func BindValue(services: ConstantPatternServices, diagnostics: DiagnosticBag,
+        expression: BoundExpression, syntax: SyntaxNode, input: TypeSymbol, designator: BoundDesignator? = null) -> BoundPattern {
+        // A qualified readonly member is read at match time and cannot prove exhaustiveness.
+        let symbol = expression.Symbol
+        let runtimeMember = syntax is (MemberAccessExpressionSyntax or MemberPatternPathSyntax or MemberBindingExpressionSyntax) &&
+            symbol is (PropertySymbol { IsStatic: true, SetMethod: null } or
+                FieldSymbol { IsStatic: true, IsReadOnly: true, IsConst: false })
+        if !runtimeMember && symbol is (LocalSymbol or ParameterSymbol or PropertySymbol or FieldSymbol { IsConst: false }) {
+            DiagnosticBagExtensions.ReportImplicitRuntimeValuePatternNotAllowed(diagnostics, syntax.ToString(), syntax.GetLocation())
+        }
+
+        if expression is BoundLiteralExpression { Kind: BoundLiteralExpressionKind.NullLiteral } or
+            BoundTypeExpression { Type: NullTypeSymbol } {
+            let literal = BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, services.NullType)
+            return BoundConstantPattern(literal, designator)
+        }
+
+        let type: TypeSymbol = expression.Type else {
+            DiagnosticBagExtensions.ReportMatchExpressionArmPatternInvalid(diagnostics, "unknown", Display(input), syntax.GetLocation())
+            return BoundDiscardPattern(services.ErrorType, BoundExpressionReason.MissingType)
+        }
+
+        if type.TypeKind == TypeKind.Error || input.TypeKind == TypeKind.Error {
+            return BoundConstantPattern(expression, designator, BoundExpressionReason.TypeMismatch)
+        }
+
+        if !services.HasConversion(type, input) {
+            DiagnosticBagExtensions.ReportMatchExpressionArmPatternInvalid(diagnostics, Display(type), Display(input), syntax.GetLocation())
+            return BoundDiscardPattern(services.ErrorType, BoundExpressionReason.TypeMismatch)
+        }
+
+        return if runtimeMember && designator is null {
+            BoundComparisonPattern(input, BoundComparisonPatternOperator.Equals, expression)
+        } else {
+            BoundConstantPattern(expression, designator)
+        }
+    }
+
+    private static func Display(type: TypeSymbol) -> string =>
+        type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+}
