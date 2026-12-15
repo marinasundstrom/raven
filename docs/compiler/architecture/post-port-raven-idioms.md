@@ -42,6 +42,12 @@ scope. Record the behavior, mutation, concurrency or invalidation checks that ma
 the change safe. Prefer local reuse before extending cache lifetime; keep equivalent
 C# and Raven implementations aligned while both are maintained.
 
+- `Binder.ConstructGeneric` copies immutable arguments to the public
+  `NamedTypeSymbol.Construct` array parameter. Source and imported types
+  then copy that array back to immutable storage. Measure construction
+  frequency before introducing an internal immutable overload. Keep the
+  public array boundary defensive, test caller mutation and preserve
+  containing substitutions and custom symbol construction in both sources.
 - `SourceNamespaceSymbol.GetMembers(string)` in both sources: a managed stack
   from the 2026-12-03 full port rebuild with `373bb8ed5` caught declaration binding
   in `ListWhereIterator.ToArray` through this method and merged-namespace lookup.

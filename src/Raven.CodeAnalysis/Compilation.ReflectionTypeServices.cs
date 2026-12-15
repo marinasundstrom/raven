@@ -41,5 +41,5 @@ public partial class Compilation : ReflectionTypeServices
     TypeSymbol ReflectionTypeServices.CreateStructuralFunctionType(ImmutableArray<TypeSymbol> parameters, ImmutableArray<RefKind> refKinds, TypeSymbol result)
         => new StructuralFunctionTypeSymbol(parameters, refKinds, result, GetSpecialType(SpecialType.System_Object), this);
 
-    bool ReflectionTypeServices.IsRuntimeArrayShape(NamedTypeSymbol definition) => IsRuntimeArrayShape(definition);
+    bool GenericTypeConstructionServices.IsRuntimeArrayShape(NamedTypeSymbol definition) => IsRuntimeArrayShape(definition);
 }

@@ -191,6 +191,12 @@ CLR constructed types, so Raven generics interoperate seamlessly with existing
 .NET APIs. When a type argument itself is generic, nest the constructions as
 needed (`Dictionary<string, List<int>>`).
 
+Each nested type supplies only its own type arguments. For example, given
+`Outer<T>`, a nested class `Middle` and its nested class `Inner<U>`, the
+type `Outer<int>.Middle.Inner<string>` binds `T` to `int` and `U` to
+`string`. Members of `Inner` can use both parameters even though `Middle`
+declares none.
+
 Type parameters support constraints using the `:` syntax. After the colon,
 specify `class`, `struct`, and/or nominal types that the argument must derive
 from or implement. Constraints are comma-separated and may appear in any order.

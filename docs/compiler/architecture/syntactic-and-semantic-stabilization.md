@@ -1,5 +1,19 @@
 # Syntactic and semantic stabilization
 
+## Nested construction through a non-generic owner (2026-12-15)
+
+The bootstrap binder lost the outer argument in
+`Outer<int>.Middle.Inner<string>` because it checked only the immediate
+owner's local arguments. A direct binder regression returned a type
+parameter where it expected `System_Int32`. Preserve the projected member
+when its owner differs from its original definition, even at arity zero.
+
+The live regression checks the entire owner chain and both sides of
+`Echo(item: T) -> T` on the inner class. It also binds a call with an
+integer argument. Shared construction tests cover substituted owners of
+arity zero and one, ordinary normalization, failed arity and the configured
+array shape.
+
 ## Open generic imports and escaped names (2026-12-15)
 
 The import walkers treated the missing identifiers in `Dictionary<,>` as

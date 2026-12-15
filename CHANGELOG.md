@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Fixed generic construction through a non-generic nested class. Members of `Outer<int>.Middle.Inner<string>` now retain the outer `int` substitution.
+
 - 2026-12-15: Fixed generic imports with escaped namespace names, unqualified open types in the current namespace and multiple omitted type arguments. Missing open types now report `RAV2021` instead of being silently skipped.
 
 - 2026-12-15: Generic argument binding no longer resolves `System.Object` as a placeholder for success. Diagnostic storage is allocated only when an argument fails.

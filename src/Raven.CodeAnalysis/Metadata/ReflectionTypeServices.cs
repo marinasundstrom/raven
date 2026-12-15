@@ -6,13 +6,11 @@ using System.Reflection;
 namespace Raven.CodeAnalysis.Metadata;
 
 // Compilation owns target selection; the loader owns reflection resolution and caches.
-internal interface ReflectionTypeServices : IntrinsicTypeServices
+internal interface ReflectionTypeServices : IntrinsicTypeServices, GenericTypeConstructionServices
 {
     IEnumerable<AssemblySymbol> ReferencedAssemblySymbols { get; }
 
     NamespaceSymbol GlobalNamespace { get; }
-
-    TypeSymbol ErrorTypeSymbol { get; }
 
     bool UsesModuleDeclarations { get; }
 
@@ -33,10 +31,6 @@ internal interface ReflectionTypeServices : IntrinsicTypeServices
     TypeSymbol CreateStructuralFunctionType(ImmutableArray<TypeSymbol> parameters, ImmutableArray<RefKind> refKinds, TypeSymbol result);
 
     NamedTypeSymbol? GetTypeByMetadataName(string metadataName);
-
-    bool IsRuntimeArrayShape(NamedTypeSymbol definition);
-
-    TypeSymbol CreateArrayTypeSymbol(TypeSymbol elementType, int rank = 1, int? fixedLength = null);
 
     TypeSymbol CreatePointerTypeSymbol(TypeSymbol pointedAtType);
 }

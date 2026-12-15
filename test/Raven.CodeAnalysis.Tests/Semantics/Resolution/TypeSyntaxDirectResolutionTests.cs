@@ -713,6 +713,44 @@ class Box<T> {
     }
 
     [Fact]
+    public void BindTypeSyntax_PreservesOuterArgumentsThroughNonGenericOwner()
+    {
+        const string source = """
+            class Outer<T> {
+                class Middle {
+                    class Inner<U> {
+                        func Echo(item: T) -> T => item
+                    }
+                }
+            }
+
+            func Probe(input: Outer<int>.Middle.Inner<string>) -> int {
+                let value: Outer<int>.Middle.Inner<string> = input
+                return value.Echo(42)
+            }
+            """;
+
+        var (compilation, tree) = CreateCompilation(source,
+            options: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Last().TypeAnnotation!.Type;
+        var binder = Assert.IsAssignableFrom<BlockBinder>(compilation.GetSemanticModel(tree).GetBinder(syntax));
+        var result = binder.BindTypeSyntax(syntax);
+
+        Assert.True(result.Success);
+        var inner = Assert.IsAssignableFrom<NamedTypeSymbol>(result.ResolvedType);
+        Assert.Equal(SpecialType.System_String, Assert.Single(inner.TypeArguments).SpecialType);
+        var echo = Assert.Single(inner.GetMembers("Echo").OfType<MethodSymbol>());
+        Assert.Equal(SpecialType.System_Int32, echo.ReturnType.SpecialType);
+        Assert.Equal(SpecialType.System_Int32, Assert.Single(echo.Parameters).Type.SpecialType);
+        var middle = Assert.IsAssignableFrom<NamedTypeSymbol>(inner.ContainingType);
+        Assert.Equal("Middle", middle.Name);
+        Assert.Empty(middle.TypeArguments);
+        var outer = Assert.IsAssignableFrom<NamedTypeSymbol>(middle.ContainingType);
+        Assert.Equal(SpecialType.System_Int32, Assert.Single(outer.TypeArguments).SpecialType);
+    }
+
+    [Fact]
     public void BindTypeSyntax_BindsNestedGenericTypeFromConstructedContainingType()
     {
         const string source = """

@@ -42,6 +42,18 @@ exposes no partial arguments and retains nested failure details in source
 order. An ambiguous argument carries its candidate types on the issue for
 that argument, independently of ambiguity in the outer name.
 
+## Constructed nested types
+
+For `Outer<int>.Middle.Inner<string>`, the symbol for `Inner` has one local
+argument, `string`. Its containing type `Middle` has no local arguments and
+still belongs to `Outer<int>`. A member declared on `Inner` that uses the
+outer parameter therefore exposes `int` in its substituted signature.
+
+Generic construction checks the local arity before consulting runtime array
+policy. The binder and reflection loader use `GenericTypeConstructionServices`
+for the error symbol, array shape recognition and array creation. The
+compilation supplies those services for the selected target.
+
 ## Type parameters in nested declarations
 
 Type lookup walks from the innermost method or type toward its enclosing

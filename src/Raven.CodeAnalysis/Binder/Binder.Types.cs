@@ -836,7 +836,7 @@ internal abstract partial class Binder
             return new ResolveTypeResult { ResolvedType = definition, ResolvedNamedDefinition = definition };
 
         var result = BindTypeArguments(list, typeParams, importedScopes, allowBinderLookup);
-        return result.Failure ?? Construct(definition, result.Arguments);
+        return result.Failure ?? ConstructGeneric(Compilation, definition, result.Arguments);
     }
 
     private TypeArgumentResolution BindTypeArguments(
@@ -854,68 +854,6 @@ internal abstract partial class Binder
         }
 
         return builder.Finish(Compilation);
-    }
-
-    // -----------------------------
-    // Construct + helpers
-    // -----------------------------
-
-    private ResolveTypeResult Construct(NamedTypeSymbol def, ImmutableArray<TypeSymbol> args)
-    {
-        // IMPORTANT: For nested types found on a constructed containing type (e.g. Outer<int>.Inner<B>),
-        // we must preserve the containing-type context when constructing the nested type.
-        // Using ConstructedFrom/OriginalDefinition can drop the containing override and revert to
-        // Outer<A>.Inner<B>, which then breaks substitution and display.
-        NamedTypeSymbol definition;
-
-        if (def.ContainingType is null)
-        {
-            // Non-nested type: normalize to the unconstructed definition.
-            definition =
-                def.ConstructedFrom as NamedTypeSymbol ??
-                def.OriginalDefinition as NamedTypeSymbol ??
-                def;
-        }
-        else
-        {
-            // Nested type: only normalize if the containing type is itself not constructed.
-            // If the containing type is constructed, keep `def` so we retain the containing override.
-            if (def.ContainingType is NamedTypeSymbol ct &&
-                !ct.TypeArguments.IsDefaultOrEmpty &&
-                ct.TypeArguments.Length > 0 &&
-                !SymbolEqualityComparer.Default.Equals(ct, ct.OriginalDefinition))
-            {
-                definition = def;
-            }
-            else
-            {
-                definition =
-                    def.ConstructedFrom as NamedTypeSymbol ??
-                    def.OriginalDefinition as NamedTypeSymbol ??
-                    def;
-            }
-        }
-
-        if (definition.TypeParameters.Length != args.Length)
-        {
-            return new ResolveTypeResult
-            {
-                ResolvedType = Compilation.ErrorTypeSymbol,
-                ResolvedNamedDefinition = definition,
-                ResolvedTypeArguments = args,
-                Failed = true,
-                FailureKinds = ImmutableArray.Create(TypeResolutionFailureKind.ArityMismatch)
-            };
-        }
-
-        return new ResolveTypeResult
-        {
-            ResolvedType = Compilation.IsRuntimeArrayShape(definition)
-                ? Compilation.CreateArrayTypeSymbol(args[0])
-                : definition.Construct(args.ToArray()),
-            ResolvedNamedDefinition = definition,
-            ResolvedTypeArguments = args
-        };
     }
 
     private ResolveTypeResult Ambiguous(TypeSyntax syntax, ImmutableArray<NamedTypeSymbol> candidates)

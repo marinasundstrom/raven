@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Generic type construction (2026-12-15)
+
+Ported generic construction to the Raven Binder partial. Both implementations
+check local arity without instantiating the type parameter list, preserve
+enclosing substitutions and use the same array service contract as the
+reflection loader. The selected compilation still owns array policy.
+
+On .NET 11, 5,710 C# parity cases and 232 focused compiler tests passed.
+The isolated Raven binder and reflection service declarations compiled
+against the library at `7b30a2f1f`, passed IL verification and passed all
+six construction cases. This run covers neoCLR profile configuration on
+the .NET host. Native neoCLR execution remains unverified.
+
 ## Generic type names and import syntax (2026-12-15)
 
 Ported arity, argument omission, terminal name selection, metadata naming

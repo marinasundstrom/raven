@@ -478,7 +478,7 @@ internal abstract partial class Binder
             }
 
             var args = BindTypeArguments(typeArguments, typeParams, importedScopes, allowBinderLookup: true);
-            return args.Failure ?? Construct(definition, args.Arguments);
+            return args.Failure ?? ConstructGeneric(Compilation, definition, args.Arguments);
         }
 
         NamedTypeSymbol? LookupNamespaceType(NamespaceSymbol namespaceSymbol, string name, TypeArgumentListSyntax? typeArguments)
