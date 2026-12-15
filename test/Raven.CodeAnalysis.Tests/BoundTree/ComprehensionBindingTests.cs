@@ -265,16 +265,61 @@ public sealed class ComprehensionBindingTests
         Assert.Null(result.Conflict);
     }
 
-    [Fact]
-    public void NonGenericSpreadUsesHostValidationAndObjectFallback()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NonGenericSpreadUsesObjectDespiteContainerTypeArgument(bool special)
     {
         var services = new Services();
-        Set(services.Key, "get_AllInterfaces", ImmutableArray<NamedTypeSymbol>.Empty);
-        Set(services.Item, "get_AllInterfaces", ImmutableArray<NamedTypeSymbol>.Empty);
+        var contract = Named("A", "System.Collections.IEnumerable");
+        if (special)
+            Set(contract, "get_SpecialType", SpecialType.System_Collections_IEnumerable);
+        else
+        {
+            var root = Make<NamespaceSymbol>(SymbolKind.Namespace, "");
+            Set(root, "get_IsGlobalNamespace", true);
+            var system = Make<NamespaceSymbol>(SymbolKind.Namespace, "System");
+            Set(system, "get_ContainingNamespace", root);
+            var collections = Make<NamespaceSymbol>(SymbolKind.Namespace, "Collections");
+            Set(collections, "get_ContainingNamespace", system);
+            Set(contract, "get_ContainingNamespace", collections);
+        }
+
+        Set(services.Key, "get_TypeArguments", ImmutableArray.Create(services.Item));
+        Set(services.Key, "get_AllInterfaces", ImmutableArray.Create(contract));
+        ((IdentityProxy)services.Key).ReadOnce.Add("get_AllInterfaces");
         var spread = CollectionElementInference.Spread(services, services.Key);
         Assert.True(spread.IsEnumerable);
         Assert.Same(services.ObjectType, spread.Element);
-        Assert.False(CollectionElementInference.Spread(services, services.Item).IsEnumerable);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EnumerableConstraintTakesPrecedenceOverUntypedContract(bool typedFirst)
+    {
+        var services = new Services();
+        var untyped = Named("A", "System.Collections.IEnumerable");
+        Set(untyped, "get_SpecialType", SpecialType.System_Collections_IEnumerable);
+        var typed = Named("A", "System.Collections.Generic.IEnumerable`1");
+        Set(typed, "get_SpecialType", SpecialType.System_Collections_Generic_IEnumerable_T);
+        Set(typed, "get_TypeArguments", ImmutableArray.Create(services.Item));
+        var parameter = Parameter("TSource", 0);
+        Set(parameter, "get_AllInterfaces", typedFirst ? ImmutableArray.Create(typed, untyped) : ImmutableArray.Create(untyped, typed));
+        ((IdentityProxy)parameter).ReadOnce.Add("get_AllInterfaces");
+
+        var spread = CollectionElementInference.Spread(services, parameter);
+        Assert.True(spread.IsEnumerable);
+        Assert.Same(services.Item, spread.Element);
+    }
+
+    [Fact]
+    public void LookalikeEnumerableOutsideSystemCollectionsDoesNotSupplyAnElement()
+    {
+        var services = new Services();
+        var other = Named("A", "Example.IEnumerable");
+        Set(other, "get_AllInterfaces", ImmutableArray<NamedTypeSymbol>.Empty);
+        Assert.False(CollectionElementInference.Spread(services, other).IsEnumerable);
     }
 
     [Theory]
@@ -576,10 +621,15 @@ public sealed class ComprehensionBindingTests
         public BoundExpression BindSource(ExpressionSyntax syntax)
         {
             Events.Add("source");
-            return InvalidSource ? new BoundErrorExpression(ErrorType) : new BoundTypeExpression(Key);
+            if (InvalidSource)
+                return new BoundErrorExpression(ErrorType);
+            var source = Parameter("TSource", 0);
+            var enumerable = Named("A", "System.Collections.Generic.IEnumerable`1");
+            Set(enumerable, "get_SpecialType", SpecialType.System_Collections_Generic_IEnumerable_T);
+            Set(enumerable, "get_TypeArguments", ImmutableArray.Create(Item));
+            Set(source, "get_AllInterfaces", ImmutableArray.Create(enumerable));
+            return new BoundTypeExpression(source);
         }
-
-        public SpreadSource Spread(TypeSymbol type) => new(ReferenceEquals(type, Key), Item);
 
         public Queue<TypeSymbol?> Inputs { get; } = new();
         public (TypeSymbol? Left, TypeSymbol? Right, SyntaxNode? Syntax) Conflict { get; private set; }
@@ -594,7 +644,6 @@ public sealed class ComprehensionBindingTests
             => Conflict = (left, right, syntax);
 
         public TypeSymbol ObjectType => Value;
-        public bool IsEnumerableFallback(NamedTypeSymbol type) => ReferenceEquals(type, Key);
         public TypeSymbol? CommonType(TypeSymbol left, TypeSymbol right) =>
             ReferenceEquals(left, Item) && ReferenceEquals(right, Key) ? Value : null;
 

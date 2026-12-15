@@ -318,6 +318,34 @@ class Foo {
         Assert.Equal(0, (int)method.Invoke(null, null)!);
     }
 
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("[|...items|]")]
+    [InlineData("[|for item in items => item|]")]
+    public void DotNetEnumerableConstraintPreservesSourceAndItemTypes(string literal)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            class Probe {
+                static func Copy<T, TSource>(items: TSource) -> T[]
+                    where TSource: System.Collections.Generic.IEnumerable<T> {
+                    return {{literal}}
+                }
+            }
+            """);
+        var compilation = Compilation.Create("GenericSpread", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.True(errors.Length == 0, string.Join(Environment.NewLine, errors.Select(d => d.ToString())));
+        using var image = new MemoryStream();
+        CollectionExpressionTestHelpers.AssertSuccess(compilation.Emit(image));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var copy = loaded.Assembly.GetType("Probe")!.GetMethod("Copy")!;
+        var numbers = new ArraySegment<int>([2, 4, 6, 8], 1, 2);
+        var names = new List<string> { "Ada", "Lin" };
+        Assert.Equal(new[] { 4, 6 }, Assert.IsType<int[]>(copy.MakeGenericMethod(typeof(int), numbers.GetType()).Invoke(null, [numbers])));
+        Assert.Equal(names, Assert.IsType<string[]>(copy.MakeGenericMethod(typeof(string), names.GetType()).Invoke(null, [names])));
+    }
+
     [Fact]
     public void CollectionExpressions_SpreadEnumerates()
     {

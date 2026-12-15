@@ -3,6 +3,7 @@ using System.Linq;
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Testing;
+using Raven.CodeAnalysis.Tests;
 
 using Xunit;
 
@@ -10,6 +11,28 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class CollectionExpressionInferenceSemanticTests : DiagnosticTestBase
 {
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void NonGenericEnumerableDoesNotInferContainerArgument()
+    {
+        var tree = SyntaxTree.ParseText("""
+            interface Bag<T> : System.Collections.IEnumerable {}
+            class Probe {
+                static func Copy(items: Bag<string>) -> object {
+                    let copy = [...items]
+                    return copy
+                }
+            }
+            """);
+        var compilation = Compilation.Create("UntypedSpread", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        Assert.DoesNotContain(model.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var literal = tree.GetRoot().DescendantNodes().OfType<CollectionExpressionSyntax>().Single();
+        var type = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetTypeInfo(literal).Type);
+        Assert.Equal(SpecialType.System_Object, Assert.Single(type.TypeArguments).SpecialType);
+    }
+
     [Fact]
     public void SpreadInference_WithoutTargetType_UsesListDefault()
     {

@@ -2,7 +2,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal interface DictionaryElementServices : ComprehensionSourceServices, CollectionElementServices
+internal interface DictionaryElementServices : ComprehensionSourceServices
 {
     TypeSymbol? BindElementType(ExpressionSyntax syntax);
     void ReportConflict(TypeSymbol left, TypeSymbol right, SyntaxNode syntax);

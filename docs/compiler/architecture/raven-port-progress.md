@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Enumerable source classification (2026-12-15)
+
+C# and Raven now classify spreads and comprehension sources through one
+helper. Each classification scans the interface closure at most once,
+without the old host lookup or namespace slicing. Generic enumerable
+constraints contribute their element type. Untyped enumerables supply
+object even when the container declares an unrelated generic parameter.
+The .NET emitter shares the enumerable conversion and preserves generic
+sources and items. Carry this through the later ExpressionGenerator port.
+
+The three new .NET checks failed on the baseline. Both generic literal
+forms now copy an ArraySegment of integers and a list of strings. On
+.NET 11, 257 focused checks and 6,508 C# parity cases passed. The isolated
+Raven component passed ILVerify and 338 tests using the builder discovery
+reference adjustments. No native neoCLR execution was performed.
+
 ## Default collection providers (2026-12-15)
 
 C# and Raven now resolve the runtime contract's exposed and construction

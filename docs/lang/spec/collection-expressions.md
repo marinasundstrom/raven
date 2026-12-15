@@ -123,6 +123,18 @@ enumerable reports `RAV2022`. When a source implements `IEnumerable<T>`,
 the spread contributes `T` to element inference. For example, spreading a
 `Container<string>` that implements `IEnumerable<int>` contributes `int`.
 
+A type parameter constrained to `IEnumerable<T>` also contributes `T`.
+When only non-generic `IEnumerable` is available, the element type is
+`object`, even if the container itself has a type argument. Comprehensions
+use the same rule for the iteration variable.
+
+```raven
+func copy<T, TSource>(items: TSource) -> T[]
+    where TSource: System.Collections.Generic.IEnumerable<T> {
+    return [|...items|]
+}
+```
+
 Spreading an array copies its elements into the destination collection. A lone
 array spread does not alias the source array, including when the expected type
 is `IEnumerable<T>`. The source expression is evaluated once. Copying is shallow:

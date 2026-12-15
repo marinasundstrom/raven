@@ -6,8 +6,6 @@ internal interface CollectionElementServices {
     val ObjectType: TypeSymbol { get; }
 
     func CommonType(left: TypeSymbol, right: TypeSymbol) -> TypeSymbol?
-
-    func IsEnumerableFallback(type: NamedTypeSymbol) -> bool
 }
 
 internal readonly record struct SpreadSource(val IsEnumerable: bool, val Element: TypeSymbol)
@@ -48,51 +46,58 @@ internal static class CollectionElementInference {
             return SpreadSource(true, array.ElementType)
         }
 
-        let named: NamedTypeSymbol = type else {
-            return SpreadSource(false, services.ObjectType)
-        }
-
-        if let item: TypeSymbol = EnumerableElement(named) {
-            return SpreadSource(true, item)
-        }
-
-        let valid = services.IsEnumerableFallback(named)
-        return SpreadSource(valid, if named.TypeArguments.Length == 1 then named.TypeArguments[0] else services.ObjectType)
+        let shape = Classify(type)
+        return SpreadSource(shape.IsEnumerable, shape.Element ?? services.ObjectType)
     }
 
-    internal static func EnumerableElement(type: NamedTypeSymbol) -> TypeSymbol? {
-        if let direct: TypeSymbol = DirectElement(type) {
-            return direct
+    internal static func EnumerableElement(type: NamedTypeSymbol) -> TypeSymbol? => Classify(type).Element
+
+    private readonly record struct EnumerableShape(IsEnumerable: bool, Element: TypeSymbol?)
+
+    private static func Classify(type: TypeSymbol) -> EnumerableShape {
+        if type is not (NamedTypeSymbol or TypeParameterSymbol) {
+            return default
         }
 
+        var result: EnumerableShape = if type is NamedTypeSymbol named then Direct(named) else default
+        if result.Element is not null {
+            return result
+        }
+
+        // A non-generic interface can precede IEnumerable<T> in the same closure.
         for contract in type.AllInterfaces {
-            if let inherited: TypeSymbol = DirectElement(contract) {
+            let inherited = Direct(contract)
+            if inherited.Element is not null {
                 return inherited
             }
+            if inherited.IsEnumerable {
+                result = inherited
+            }
         }
-        return null
+        return result
     }
 
-    private static func DirectElement(type: NamedTypeSymbol) -> TypeSymbol? {
-        if type.SpecialType != SpecialType.System_Collections_Generic_IEnumerable_T &&
-            !IsEnumerableDefinition(type.OriginalDefinition ?? type) {
-            return null
+    private static func Direct(type: NamedTypeSymbol) -> EnumerableShape {
+        let kind = type.SpecialType
+        if kind is not (SpecialType.System_Collections_IEnumerable or SpecialType.System_Collections_Generic_IEnumerable_T) {
+            let definition = type.OriginalDefinition ?? type
+            if definition.MetadataName == "IEnumerable" && IsCollections(definition.ContainingNamespace) {
+                return EnumerableShape(true, null)
+            }
+            if definition.MetadataName != "IEnumerable`1" ||
+                definition.ContainingNamespace is not { Name: "Generic" } ns || !IsCollections(ns.ContainingNamespace) {
+                return default
+            }
+        } else if kind == SpecialType.System_Collections_IEnumerable {
+            return EnumerableShape(true, null)
         }
 
         let arguments = type.TypeArguments
-        return if arguments.Length == 1 then arguments[0] else null
+        return EnumerableShape(true, if arguments.Length == 1 then arguments[0] else null)
     }
 
-    private static func IsEnumerableDefinition(definition: TypeSymbol) -> bool {
-        return definition.MetadataName == "IEnumerable`1" && definition.ContainingNamespace is {
-            Name: "Generic",
-            ContainingNamespace: {
-                Name: "Collections",
-                ContainingNamespace: {
-                    Name: "System",
-                    ContainingNamespace.IsGlobalNamespace: true
-                }
-            }
-        }
+    private static func IsCollections(ns: NamespaceSymbol?) -> bool => ns is {
+        Name: "Collections",
+        ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true }
     }
 }

@@ -2,7 +2,7 @@ namespace Raven.CodeAnalysis
 
 import Raven.CodeAnalysis.Syntax.*
 
-internal interface ComprehensionSourceServices : ComprehensionServices {
+internal interface ComprehensionSourceServices : ComprehensionServices, CollectionElementServices {
     val ErrorType: TypeSymbol { get; }
 
     val HasDictionaryEntryType: bool { get; }
@@ -12,8 +12,6 @@ internal interface ComprehensionSourceServices : ComprehensionServices {
     func CacheRange(syntax: RangeExpressionSyntax, range: BoundExpression) -> unit
 
     func BindSource(syntax: ExpressionSyntax) -> BoundExpression
-
-    func Spread(type: TypeSymbol) -> SpreadSource
 
     func ArrayType(element: TypeSymbol) -> TypeSymbol
 
@@ -106,7 +104,7 @@ internal static class ComprehensionSourceBinding {
         }
 
         let type = expression.Type ?? services.ErrorType
-        let spread = services.Spread(type)
+        let spread = CollectionElementInference.Spread(services, type)
         if !spread.IsEnumerable {
             DiagnosticBagExtensions.ReportSpreadSourceMustBeEnumerable(diagnostics,
                 type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation())

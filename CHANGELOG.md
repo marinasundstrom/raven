@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Spreads and comprehensions recognize `IEnumerable<T>` constraints and preserve generic items on .NET. A generic container that implements only non-generic `IEnumerable` now contributes `object` instead of its unrelated type argument.
+
 - 2026-12-15: Inferred collection literals now report unusable construction providers during binding. A dictionary provider with only a comparer constructor, a private constructor or an inaccessible `Add` method no longer reaches emission as a valid dictionary.
 
 - 2026-12-15: Common-type inference now stops on cyclic base-type metadata and still recognizes shared ancestors encountered before the cycle repeats.

@@ -2,14 +2,13 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal interface ComprehensionSourceServices : ComprehensionServices
+internal interface ComprehensionSourceServices : ComprehensionServices, CollectionElementServices
 {
     TypeSymbol ErrorType { get; }
     bool HasDictionaryEntryType { get; }
     ComprehensionSource BindRange(RangeExpressionSyntax syntax);
     void CacheRange(RangeExpressionSyntax syntax, BoundExpression range);
     BoundExpression BindSource(ExpressionSyntax syntax);
-    SpreadSource Spread(TypeSymbol type);
     TypeSymbol ArrayType(TypeSymbol element);
     ComprehensionBody BindCollectionBody(CollectionComprehensionElementSyntax syntax, TypeSymbol item, TypeSymbol? target);
     ComprehensionBody BindDictionaryBody(DictionaryComprehensionElementSyntax syntax, TypeSymbol item, TypeSymbol? key, TypeSymbol? value);
@@ -86,7 +85,7 @@ internal static class ComprehensionSourceBinding
             return new ComprehensionSource(expression, services.ErrorType);
 
         var type = expression.Type ?? services.ErrorType;
-        var spread = services.Spread(type);
+        var spread = CollectionElementInference.Spread(services, type);
         if (!spread.IsEnumerable)
             diagnostics.ReportSpreadSourceMustBeEnumerable(
                 type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation());

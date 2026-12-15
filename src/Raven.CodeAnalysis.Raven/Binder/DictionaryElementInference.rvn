@@ -2,7 +2,7 @@ namespace Raven.CodeAnalysis
 
 import Raven.CodeAnalysis.Syntax.*
 
-internal interface DictionaryElementServices : ComprehensionSourceServices, CollectionElementServices {
+internal interface DictionaryElementServices : ComprehensionSourceServices {
     func BindElementType(syntax: ExpressionSyntax) -> TypeSymbol?
 
     func ReportConflict(left: TypeSymbol, right: TypeSymbol, syntax: SyntaxNode) -> unit

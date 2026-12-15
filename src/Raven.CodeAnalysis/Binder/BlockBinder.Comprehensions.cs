@@ -97,8 +97,6 @@ partial class BlockBinder : DictionaryExpressionServices, CollectionLengthServic
         return HasExpressionErrors(source) ? AsErrorExpression(source) : source;
     }
 
-    SpreadSource ComprehensionSourceServices.Spread(TypeSymbol type) => CollectionElementInference.Spread(this, type);
-
     TypeSymbol CollectionElementServices.ObjectType => Compilation.GetSpecialType(SpecialType.System_Object);
 
     TypeSymbol? CollectionElementServices.CommonType(TypeSymbol left, TypeSymbol right)

@@ -4,7 +4,6 @@ internal interface CollectionElementServices
 {
     TypeSymbol ObjectType { get; }
     TypeSymbol? CommonType(TypeSymbol left, TypeSymbol right);
-    bool IsEnumerableFallback(NamedTypeSymbol type);
 }
 
 internal readonly record struct SpreadSource(bool IsEnumerable, TypeSymbol Element);
@@ -45,51 +44,59 @@ internal static class CollectionElementInference
         if (type is ArrayTypeSymbol array)
             return new(true, array.ElementType);
 
-        if (type is not NamedTypeSymbol named)
-            return new(false, services.ObjectType);
-
-        if (EnumerableElement(named) is { } item)
-            return new(true, item);
-
-        var valid = services.IsEnumerableFallback(named);
-        return new(valid, named.TypeArguments.Length == 1 ? named.TypeArguments[0] : services.ObjectType);
+        var shape = Classify(type);
+        return new(shape.IsEnumerable, shape.Element ?? services.ObjectType);
     }
 
-    internal static TypeSymbol? EnumerableElement(NamedTypeSymbol type)
-    {
-        if (DirectElement(type) is { } direct)
-            return direct;
+    internal static TypeSymbol? EnumerableElement(NamedTypeSymbol type) => Classify(type).Element;
 
+    private readonly record struct EnumerableShape(bool IsEnumerable, TypeSymbol? Element);
+
+    private static EnumerableShape Classify(TypeSymbol type)
+    {
+        if (type is not (NamedTypeSymbol or TypeParameterSymbol))
+            return default;
+
+        var result = type is NamedTypeSymbol named ? Direct(named) : default;
+        if (result.Element is not null)
+            return result;
+
+        // A non-generic interface can precede IEnumerable<T> in the same closure.
         foreach (var contract in type.AllInterfaces)
         {
-            if (DirectElement(contract) is { } inherited)
+            var inherited = Direct(contract);
+            if (inherited.Element is not null)
                 return inherited;
+            if (inherited.IsEnumerable)
+                result = inherited;
         }
-        return null;
+        return result;
     }
 
-    private static TypeSymbol? DirectElement(NamedTypeSymbol type)
+    private static EnumerableShape Direct(NamedTypeSymbol type)
     {
-        if (type.SpecialType != SpecialType.System_Collections_Generic_IEnumerable_T &&
-            !IsEnumerableDefinition(type.OriginalDefinition ?? type))
-            return null;
+        var kind = type.SpecialType;
+        if (kind is not (SpecialType.System_Collections_IEnumerable or SpecialType.System_Collections_Generic_IEnumerable_T))
+        {
+            var definition = type.OriginalDefinition ?? type;
+            if (definition.MetadataName == "IEnumerable" && IsCollections(definition.ContainingNamespace))
+                return new(true, null);
+            if (definition.MetadataName != "IEnumerable`1" ||
+                definition.ContainingNamespace is not { Name: "Generic" } ns || !IsCollections(ns.ContainingNamespace))
+                return default;
+        }
+        else if (kind == SpecialType.System_Collections_IEnumerable)
+        {
+            return new(true, null);
+        }
 
         var arguments = type.TypeArguments;
-        return arguments.Length == 1 ? arguments[0] : null;
+        return new(true, arguments.Length == 1 ? arguments[0] : null);
     }
 
-    private static bool IsEnumerableDefinition(TypeSymbol definition)
-        => definition.MetadataName == "IEnumerable`1" && definition.ContainingNamespace is
-        {
-            Name: "Generic",
-            ContainingNamespace:
-            {
-                Name: "Collections",
-                ContainingNamespace:
-                {
-                    Name: "System",
-                    ContainingNamespace.IsGlobalNamespace: true
-                }
-            }
-        };
+    private static bool IsCollections(NamespaceSymbol? ns) => ns is
+    {
+        Name: "Collections",
+        ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true }
+    };
 }

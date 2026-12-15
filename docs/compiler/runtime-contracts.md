@@ -887,6 +887,20 @@ do not promise immutable storage. No new public runtime configuration or native
 metadata encoding is introduced. Modern .NET execution does not establish support
 on older .NET targets or native neoCLR.
 
+## Enumerable source binding (2026-12-15)
+
+Spread and comprehension binding inspect array elements, named types
+and the interfaces supplied by type parameter constraints. A generic
+enumerable contract supplies its element type even when a non-generic
+contract occurs earlier. The non-generic fallback supplies object.
+Both compilers use special types or the exact System.Collections
+namespace structure for these contracts.
+
+The .NET emitter boxes generic sources as needed for non-generic
+enumeration and recovers generic elements from Current for both value
+and reference instantiations. This changes neither the runtime contract
+configuration nor the set of portable neoCLR operations.
+
 ## Array property patterns (2026-12-03)
 
 The metadata-normalizer port exposed array receivers being excluded from property

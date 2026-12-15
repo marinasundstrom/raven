@@ -3370,9 +3370,7 @@ internal partial class ExpressionGenerator : Generator
             return;
         }
 
-        EmitNonGenericEnumerable(comprehension.Source);
-
-        var enumerable = (NamedTypeSymbol)Compilation.GetTypeByMetadataName("System.Collections.IEnumerable")!;
+        var enumerable = EmitNonGenericEnumerable(comprehension.Source);
         var getEnumerator = enumerable.GetMembers(nameof(IEnumerable.GetEnumerator)).OfType<MethodSymbol>().First();
         ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(getEnumerator));
 
@@ -3399,7 +3397,7 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(currentGetter));
 
         var iterationClrType = ResolveClrType(comprehension.IterationLocal.Type);
-        if (comprehension.IterationLocal.Type.IsValueType)
+        if (comprehension.IterationLocal.Type is TypeParameterSymbol || comprehension.IterationLocal.Type.IsValueType)
             ILGenerator.Emit(OpCodes.Unbox_Any, iterationClrType);
         else
             ILGenerator.Emit(OpCodes.Castclass, iterationClrType);
@@ -3491,9 +3489,7 @@ internal partial class ExpressionGenerator : Generator
         TypeSymbol itemType,
         Action<IILocal> emitBody)
     {
-        EmitNonGenericEnumerable(sourceExpression);
-
-        var enumerable = (NamedTypeSymbol)Compilation.GetTypeByMetadataName("System.Collections.IEnumerable")!;
+        var enumerable = EmitNonGenericEnumerable(sourceExpression);
         var getEnumerator = enumerable.GetMembers(nameof(IEnumerable.GetEnumerator)).OfType<MethodSymbol>().First();
         ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(getEnumerator));
 
@@ -3724,13 +3720,7 @@ internal partial class ExpressionGenerator : Generator
         MethodSymbol addMethod,
         TypeSymbol collectionType)
     {
-        EmitExpression(spread.Expression);
-
-        if (spread.Expression.Type is { IsValueType: true } spreadType)
-            ILGenerator.Emit(OpCodes.Box, ResolveClrType(spreadType));
-
-        var enumerable = (NamedTypeSymbol)Compilation.GetTypeByMetadataName("System.Collections.IEnumerable")!;
-        ILGenerator.Emit(OpCodes.Castclass, ResolveClrType(enumerable));
+        var enumerable = EmitNonGenericEnumerable(spread.Expression);
         var getEnumerator = enumerable
             .GetMembers(nameof(IEnumerable.GetEnumerator))
             .OfType<MethodSymbol>()
@@ -3759,7 +3749,7 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(currentProp));
 
         var clrElement = ResolveClrType(elementType);
-        if (elementType.IsValueType)
+        if (elementType is TypeParameterSymbol || elementType.IsValueType)
             ILGenerator.Emit(OpCodes.Unbox_Any, clrElement);
         else
             ILGenerator.Emit(OpCodes.Castclass, clrElement);
@@ -3805,13 +3795,7 @@ internal partial class ExpressionGenerator : Generator
 
     private void EmitSpreadElement(IILocal collectionLocal, BoundSpreadElement spread, TypeSymbol elementType, MethodInfo addMethodInfo)
     {
-        EmitExpression(spread.Expression);
-
-        if (spread.Expression.Type is { IsValueType: true } spreadType)
-            ILGenerator.Emit(OpCodes.Box, ResolveClrType(spreadType));
-
-        var enumerable = (NamedTypeSymbol)Compilation.GetTypeByMetadataName("System.Collections.IEnumerable")!;
-        ILGenerator.Emit(OpCodes.Castclass, ResolveClrType(enumerable));
+        var enumerable = EmitNonGenericEnumerable(spread.Expression);
         var getEnumerator = enumerable
             .GetMembers(nameof(IEnumerable.GetEnumerator))
             .OfType<MethodSymbol>()
@@ -3840,7 +3824,7 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(currentProp));
 
         var clrElement = ResolveClrType(elementType);
-        if (elementType.IsValueType)
+        if (elementType is TypeParameterSymbol || elementType.IsValueType)
             ILGenerator.Emit(OpCodes.Unbox_Any, clrElement);
         else
             ILGenerator.Emit(OpCodes.Castclass, clrElement);
@@ -3879,9 +3863,7 @@ internal partial class ExpressionGenerator : Generator
             return;
         }
 
-        EmitNonGenericEnumerable(comprehension.Source);
-
-        var enumerable = (NamedTypeSymbol)Compilation.GetTypeByMetadataName("System.Collections.IEnumerable")!;
+        var enumerable = EmitNonGenericEnumerable(comprehension.Source);
         var getEnumerator = enumerable.GetMembers(nameof(IEnumerable.GetEnumerator)).OfType<MethodSymbol>().First();
         ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(getEnumerator));
 
@@ -3908,7 +3890,7 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(currentGetter));
 
         var iterationClrType = ResolveClrType(comprehension.IterationLocal.Type);
-        if (comprehension.IterationLocal.Type.IsValueType)
+        if (comprehension.IterationLocal.Type is TypeParameterSymbol || comprehension.IterationLocal.Type.IsValueType)
             ILGenerator.Emit(OpCodes.Unbox_Any, iterationClrType);
         else
             ILGenerator.Emit(OpCodes.Castclass, iterationClrType);
@@ -3939,15 +3921,16 @@ internal partial class ExpressionGenerator : Generator
         ILGenerator.Emit(OpCodes.Callvirt, GetMethodInfo(toArrayMethod));
     }
 
-    private void EmitNonGenericEnumerable(BoundExpression sourceExpression)
+    private NamedTypeSymbol EmitNonGenericEnumerable(BoundExpression sourceExpression)
     {
         EmitExpression(sourceExpression);
 
-        if (sourceExpression.Type is { IsValueType: true } sourceType)
+        if (sourceExpression.Type is { } sourceType && (sourceType is TypeParameterSymbol || sourceType.IsValueType))
             ILGenerator.Emit(OpCodes.Box, ResolveClrType(sourceType));
 
         var enumerable = (NamedTypeSymbol)Compilation.GetTypeByMetadataName("System.Collections.IEnumerable")!;
         ILGenerator.Emit(OpCodes.Castclass, ResolveClrType(enumerable));
+        return enumerable;
     }
 
     private void EmitCollectionComprehensionRangeLoop(
