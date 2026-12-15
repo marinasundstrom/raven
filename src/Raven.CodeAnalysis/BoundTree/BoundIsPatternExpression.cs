@@ -1162,88 +1162,8 @@ internal partial class BlockBinder
         TypeSymbol inputType,
         TypeSymbol? narrowedType,
         VariableDesignationSyntax? designation)
-    {
-        var fallbackLocation = elements.Count > 0 ? elements[0].GetLocation() : Location.None;
-        var parameterOffset = GetDeconstructParameterOffset(deconstructMethod);
-        var parameters = deconstructMethod.Parameters;
-        var parameterCount = parameters.Length - parameterOffset;
-        var receiverType = GetDeconstructReceiverType(deconstructMethod);
-        var boundElements = new BoundPattern?[parameterCount];
-        var matchedParameters = new bool[parameterCount];
-        var nextUnnamedParameter = 0;
-
-        for (var i = 0; i < elements.Count; i++)
-        {
-            var elementSyntax = elements[i];
-            var parameterIndex = -1;
-
-            if (TryGetPositionalPatternElementName(elementSyntax, out var elementName))
-            {
-                parameterIndex = FindDeconstructParameterIndex(parameters, parameterOffset, elementName);
-                if (parameterIndex < 0)
-                {
-                    _diagnostics.ReportPropertyPatternMemberNotFound(
-                        elementName,
-                        receiverType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                        elementSyntax.NameColon!.Name.GetLocation());
-
-                    _ = BindPositionalPatternElement(elementSyntax.Pattern, Compilation.ErrorTypeSymbol);
-                    continue;
-                }
-
-                if (matchedParameters[parameterIndex])
-                {
-                    _diagnostics.Report(Diagnostic.Create(
-                        CompilerDiagnostics.DuplicatePropertyPatternMember,
-                        elementSyntax.NameColon!.Name.GetLocation(),
-                        elementName));
-
-                    var duplicateType = EnsureTypeAccessible(parameters[parameterIndex + parameterOffset].Type, elementSyntax.GetLocation());
-                    _ = BindPositionalPatternElement(elementSyntax.Pattern, duplicateType);
-                    continue;
-                }
-            }
-            else
-            {
-                while (nextUnnamedParameter < parameterCount && matchedParameters[nextUnnamedParameter])
-                    nextUnnamedParameter++;
-
-                if (nextUnnamedParameter >= parameterCount)
-                {
-                    _ = BindPositionalPatternElement(elementSyntax.Pattern, null);
-                    continue;
-                }
-
-                parameterIndex = nextUnnamedParameter++;
-            }
-
-            var expectedType = EnsureTypeAccessible(parameters[parameterIndex + parameterOffset].Type, elementSyntax.GetLocation());
-            var boundElement = BindPositionalPatternElement(elementSyntax.Pattern, expectedType);
-            boundElement = BindPositionalPatternElementDesignation(elementSyntax, boundElement);
-            boundElements[parameterIndex] = boundElement;
-            matchedParameters[parameterIndex] = true;
-        }
-
-        var orderedElements = ImmutableArray.CreateBuilder<BoundPattern>(parameterCount);
-        for (var i = 0; i < parameterCount; i++)
-        {
-            orderedElements.Add(
-                boundElements[i] ??
-                new BoundDiscardPattern(
-                    EnsureTypeAccessible(parameters[i + parameterOffset].Type, fallbackLocation),
-                    BoundExpressionReason.TypeMismatch));
-        }
-
-        var designator = BindWholePatternDesignation(designation, narrowedType ?? inputType);
-
-        return new BoundDeconstructPattern(
-            inputType: inputType,
-            receiverType: GetDeconstructReceiverType(deconstructMethod),
-            narrowedType: narrowedType,
-            deconstructMethod: deconstructMethod,
-            arguments: orderedElements.ToImmutable(),
-            designator: designator);
-    }
+        => DeconstructPatternBinding.Bind(this, _diagnostics, elements, deconstructMethod,
+            inputType, narrowedType, designation, null);
 
     private BoundPattern BindDeconstructPattern(
         ImmutableArray<PatternSyntax> arguments,
@@ -2409,34 +2329,6 @@ internal partial class BlockBinder
         return deconstructMethod.IsExtensionMethod
             ? deconstructMethod.Parameters[0].Type
             : deconstructMethod.ContainingType;
-    }
-
-    private static bool TryGetPositionalPatternElementName(PositionalPatternElementSyntax elementSyntax, out string name)
-    {
-        name = string.Empty;
-
-        if (elementSyntax.NameColon?.Name is not IdentifierNameSyntax identifierName ||
-            identifierName.Identifier.IsMissing)
-        {
-            return false;
-        }
-
-        name = identifierName.Identifier.ValueText;
-        return !string.IsNullOrEmpty(name);
-    }
-
-    private static int FindDeconstructParameterIndex(
-        ImmutableArray<ParameterSymbol> parameters,
-        int parameterOffset,
-        string name)
-    {
-        for (var i = parameterOffset; i < parameters.Length; i++)
-        {
-            if (string.Equals(parameters[i].Name, name, StringComparison.Ordinal))
-                return i - parameterOffset;
-        }
-
-        return -1;
     }
 
     private bool TryResolveUnionMemberPatternTarget(

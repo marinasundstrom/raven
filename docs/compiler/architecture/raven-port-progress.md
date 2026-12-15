@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Positional Deconstruct argument binding (2026-12-15)
+
+Matching and assignment share DeconstructPatternBinding for positional
+syntax. It binds children in source order and returns arguments in output
+parameter order, skipping the extension receiver. An unnamed prefix goes
+straight to the immutable array builder. The first label triggers creation
+of an ordinal parameter lookup and a buffer for reordered arguments.
+Invalid labels still bind for recovery without replacing earlier captures.
+The host supplies accessibility checks, child binding and designations.
+Tuple fallback and the separate argument-list and variable-designation
+overloads still need translation.
+
+On .NET 11, 262 focused tests and all 6,241 C# parity cases passed.
+The final 11 shared cases passed against the isolated Raven component
+with internal access to the integrated reference and the closed hierarchy
+intact. They cover mixed order, extension receivers, duplicate and unknown
+names, missing slots and excess children. IL verification passed. Full
+bootstrap and native neoCLR execution remain unverified.
+
 ## Sequence pattern binding and segment sizes (2026-12-15)
 
 Matching and deconstruction now share the same sequence binder in

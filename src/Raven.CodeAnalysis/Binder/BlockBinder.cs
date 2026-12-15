@@ -9127,7 +9127,7 @@ partial class BlockBinder : BlockDeclarationBinder
         {
             var deconstructMethod = FindDeconstructMethod(valueType, elementCount);
             if (deconstructMethod is not null)
-                return BindDeconstructPatternForAssignment(elements, deconstructMethod, valueType, declarationBindingKeywordKind);
+                return DeconstructPatternBinding.Bind(this, _diagnostics, elements, deconstructMethod, valueType, null, null, declarationBindingKeywordKind);
         }
 
         var elementTypes = ImmutableArray<TypeSymbol>.Empty;
@@ -9571,105 +9571,6 @@ partial class BlockBinder : BlockDeclarationBinder
 
         var tupleType = Compilation.CreateTupleTypeSymbol(tupleElements);
         return new BoundPositionalPattern(tupleType, boundElements.ToImmutable());
-    }
-
-    private BoundPattern BindDeconstructPatternForAssignment(
-        SeparatedSyntaxList<PositionalPatternElementSyntax> elements,
-        MethodSymbol deconstructMethod,
-        TypeSymbol valueType,
-        SyntaxKind declarationBindingKeywordKind)
-    {
-        var fallbackLocation = elements.Count > 0 ? elements[0].GetLocation() : Location.None;
-        var parameterOffset = GetDeconstructParameterOffset(deconstructMethod);
-        var parameters = deconstructMethod.Parameters;
-        var parameterCount = parameters.Length - parameterOffset;
-        var receiverType = GetDeconstructReceiverType(deconstructMethod);
-        var boundElements = new BoundPattern?[parameterCount];
-        var matchedParameters = new bool[parameterCount];
-        var nextUnnamedParameter = 0;
-
-        for (var i = 0; i < elements.Count; i++)
-        {
-            var elementSyntax = elements[i];
-            var parameterIndex = -1;
-
-            if (TryGetPositionalPatternElementName(elementSyntax, out var elementName))
-            {
-                parameterIndex = FindDeconstructParameterIndex(parameters, parameterOffset, elementName);
-                if (parameterIndex < 0)
-                {
-                    _diagnostics.ReportPropertyPatternMemberNotFound(
-                        elementName,
-                        receiverType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                        elementSyntax.NameColon!.Name.GetLocation());
-
-                    _ = BindPatternForAssignment(
-                        elementSyntax.Pattern,
-                        Compilation.ErrorTypeSymbol,
-                        elementSyntax.Pattern,
-                        declarationBindingKeywordKind);
-                    continue;
-                }
-
-                if (matchedParameters[parameterIndex])
-                {
-                    _diagnostics.Report(Diagnostic.Create(
-                        CompilerDiagnostics.DuplicatePropertyPatternMember,
-                        elementSyntax.NameColon!.Name.GetLocation(),
-                        elementName));
-
-                    var duplicateType = EnsureTypeAccessible(parameters[parameterIndex + parameterOffset].Type, elementSyntax.GetLocation());
-                    _ = BindPatternForAssignment(
-                        elementSyntax.Pattern,
-                        duplicateType,
-                        elementSyntax.Pattern,
-                        declarationBindingKeywordKind);
-                    continue;
-                }
-            }
-            else
-            {
-                while (nextUnnamedParameter < parameterCount && matchedParameters[nextUnnamedParameter])
-                    nextUnnamedParameter++;
-
-                if (nextUnnamedParameter >= parameterCount)
-                {
-                    _ = BindPatternForAssignment(
-                        elementSyntax.Pattern,
-                        Compilation.ErrorTypeSymbol,
-                        elementSyntax.Pattern,
-                        declarationBindingKeywordKind);
-                    continue;
-                }
-
-                parameterIndex = nextUnnamedParameter++;
-            }
-
-            var expectedType = EnsureTypeAccessible(parameters[parameterIndex + parameterOffset].Type, elementSyntax.GetLocation());
-            boundElements[parameterIndex] = BindPatternForAssignment(
-                elementSyntax.Pattern,
-                expectedType,
-                elementSyntax.Pattern,
-                declarationBindingKeywordKind);
-            matchedParameters[parameterIndex] = true;
-        }
-
-        var orderedElements = ImmutableArray.CreateBuilder<BoundPattern>(parameterCount);
-        for (var i = 0; i < parameterCount; i++)
-        {
-            orderedElements.Add(
-                boundElements[i] ??
-                new BoundDiscardPattern(
-                    EnsureTypeAccessible(parameters[i + parameterOffset].Type, fallbackLocation),
-                    BoundExpressionReason.TypeMismatch));
-        }
-
-        return new BoundDeconstructPattern(
-            inputType: valueType,
-            receiverType: GetDeconstructReceiverType(deconstructMethod),
-            narrowedType: null,
-            deconstructMethod: deconstructMethod,
-            arguments: orderedElements.ToImmutable());
     }
 
     private BoundPattern BindDeconstructPatternForAssignment(
