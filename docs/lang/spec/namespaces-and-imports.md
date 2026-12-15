@@ -78,6 +78,11 @@ does not change that choice. Explicit type arguments such as `Task<int>` still
 select the generic type; local variables, parameters and aliases keep their
 normal precedence.
 
+For an unparameterized type name, a generic declaration in one imported
+namespace does not make a nongeneric match in another namespace ambiguous.
+Two distinct nongeneric matches still require qualification or an alias.
+Import order does not break the tie.
+
 Imports make existing names available; they do not create a new name. The
 wildcard may also be applied to a type name to bring its static members
 and nested types into scope:

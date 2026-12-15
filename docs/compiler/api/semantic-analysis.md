@@ -63,7 +63,10 @@ share array construction and pointer element selection.
 The binder walks namespaces and nested types before falling back to a
 dotted metadata name. An explicit arity applies only to the last segment.
 Zero uses the unsuffixed metadata name. With no requested arity, a
-non-generic definition wins over generic alternatives in the same scope.
+non-generic definition wins over generic alternatives across the supplied
+import scopes, including `TypeResolutionOptions.ImportedScopesOverride`.
+Generic candidates remain available for diagnostics when there is no
+non-generic match.
 
 Repeated imports of the same definition count once. Distinct terminal
 definitions that survive source and metadata identity selection remain

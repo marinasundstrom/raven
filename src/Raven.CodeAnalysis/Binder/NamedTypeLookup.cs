@@ -156,6 +156,19 @@ internal static class NamedTypeLookup
 
     private static void AddDistinct(ImmutableArray<NamedTypeSymbol>.Builder candidates, NamedTypeSymbol type)
     {
+        // An open lookup keeps generic definitions for diagnostics only until
+        // a non-generic match appears, even when it comes from another scope.
+        if (candidates.Count > 0)
+        {
+            var generic = type.Arity != 0;
+            if (generic != (candidates[0].Arity != 0))
+            {
+                if (generic)
+                    return;
+                candidates.Clear();
+            }
+        }
+
         foreach (var candidate in candidates)
             if (SymbolEqualityComparer.Default.Equals(candidate, type))
                 return;

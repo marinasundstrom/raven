@@ -6,6 +6,31 @@ namespace Raven.CodeAnalysis.Tests;
 
 public sealed class NamespaceTypeArityTests
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ExplicitScopesSelectTheOnlyMatchingArityRegardlessOfOrder(bool genericFirst)
+    {
+        var tree = SyntaxTree.ParseText("namespace Consumer\npublic class Use { func Echo(value: Value) -> Value => value }");
+        var compilation = Compilation.Create("ScopeArity", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddReferences(TestMetadataReferences.Default)
+            .AddSyntaxTrees(
+                SyntaxTree.ParseText("namespace Generic\npublic class Value<T> {}"),
+                SyntaxTree.ParseText("namespace Plain\npublic class Value {}"),
+                tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>().First(n => n.Identifier.ValueText == "Value");
+        var binder = compilation.GetSemanticModel(tree).GetBinder(syntax);
+        var generic = compilation.GlobalNamespace.LookupNamespace("Generic")!;
+        var plain = compilation.GlobalNamespace.LookupNamespace("Plain")!;
+        var result = binder.BindTypeSyntax(syntax, new Binder.TypeResolutionOptions
+        {
+            ImportedScopesOverride = genericFirst ? [generic, plain] : [plain, generic]
+        });
+
+        Assert.True(result.Success, string.Join(", ", result.FailureKinds));
+        Assert.Same(compilation.GetTypeByMetadataName("Plain.Value"), result.ResolvedType);
+    }
+
     [Theory]
     [Trait("Target", "Shared")]
     [InlineData("Value<T>", "Value", "Value")]

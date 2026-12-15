@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Type arity across explicit import scopes (2026-12-15)
+
+With `ImportedScopesOverride`, looking up `Value` in a scope containing
+`Value<T>` and another containing `Value` returned an ambiguous result
+in both orders. Candidate collection preferred nongeneric matches only
+within each scope. The C# and Raven collectors now apply that preference
+across scopes in the same pass. They retain generic candidates when
+needed for a missing-arguments diagnostic and keep distinct nongeneric
+matches for ambiguity reporting.
+
 ## Nullable parent in the constraint walk (2026-12-15)
 
 RAV0402 on `parent.Parent` inside a disjunctive type test is intentional.

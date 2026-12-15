@@ -173,6 +173,18 @@ internal static class NamedTypeLookup {
     }
 
     private static func AddDistinct(candidates: ImmutableArray<NamedTypeSymbol>.Builder, type: NamedTypeSymbol) -> () {
+        // An open lookup keeps generic definitions for diagnostics only until
+        // a non-generic match appears, even when it comes from another scope.
+        if candidates.Count > 0 {
+            let generic = type.Arity != 0
+            if generic != (candidates[0].Arity != 0) {
+                if generic {
+                    return
+                }
+                candidates.Clear()
+            }
+        }
+
         for candidate in candidates {
             if SymbolEqualityComparer.Default.Equals(candidate, type) {
                 return

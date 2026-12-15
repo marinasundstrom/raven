@@ -52,6 +52,21 @@ public sealed class NamedTypeLookupTests
     }
 
     [Fact]
+    public void OpenTerminalPrefersMatchingArityAcrossScopesWithoutHidingAmbiguity()
+    {
+        var generic = Definition("Example.Box`1", 1);
+        var left = Definition("Example.Box", assembly: "Left");
+        var right = Definition("Example.Box", assembly: "Right");
+        var services = Services();
+        Assert.Same(generic, NamedTypeLookup.Find(services, ["Box"], [Scope(generic)]).Definition);
+        Assert.Same(left, NamedTypeLookup.Find(services, ["Box"], [Scope(generic), Scope(left)]).Definition);
+        Assert.Same(left, NamedTypeLookup.Find(services, ["Box"], [Scope(left), Scope(generic)]).Definition);
+        var result = NamedTypeLookup.Find(services, ["Box"], [Scope(generic), Scope(left), Scope(right), Scope(generic)]);
+        Assert.True(result.IsAmbiguous);
+        Assert.Equal(new[] { left, right }, result.Candidates);
+    }
+
+    [Fact]
     public void DistinctSameScopeCandidatesSurviveRepeatedImportsInOrder()
     {
         var left = Definition("Example.Box", assembly: "Left");

@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Fixed false type ambiguity across import scopes. An unparameterized name now selects the sole nongeneric match even when another imported namespace defines a generic type of the same name.
+
 - 2026-12-15: Parenthesized types now skip repeated target normalization and nullable policy checks for each grouping layer.
 
 - 2026-12-15: Union and intersection binding now fills constituent arrays directly. Successful union binding skips diagnostic storage and preserves the existing target-specific representation.
