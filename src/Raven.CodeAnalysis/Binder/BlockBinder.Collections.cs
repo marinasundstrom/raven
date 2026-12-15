@@ -4,7 +4,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : CollectionExpressionServices
+partial class BlockBinder : CollectionBuilderServices
 {
     TypeSymbol? CollectionExpressionServices.SpanItem(TypeSymbol? target)
         => TryGetSpanElementType(target, out var item) ? item : null;
@@ -30,7 +30,72 @@ partial class BlockBinder : CollectionExpressionServices
 
     BoundExpression? CollectionExpressionServices.Build(SyntaxNode syntax, TypeSymbol target,
         IReadOnlyList<BoundExpression> elements, IReadOnlyList<SyntaxNode> nodes)
-        => TryBindCollectionBuilderInvocation(syntax, target, elements, nodes, out var result) ? result : null;
+    {
+        if (target is not NamedTypeSymbol named || !TryGetCollectionBuilderInfo(named, out var builder, out var name))
+            return null;
+
+        var methods = builder.GetMembers(name).OfType<MethodSymbol>().Where(static method => method.IsStatic).ToImmutableArray();
+        if (methods.IsDefaultOrEmpty)
+            return null;
+
+        var accessible = GetAccessibleMethods(methods, syntax.GetLocation(), reportIfInaccessible: false);
+        return CollectionBuilderBinding.Bind(this, syntax, named, accessible, elements, nodes);
+    }
+
+    MethodSymbol CollectionBuilderServices.ConstructFactory(MethodSymbol method, ImmutableArray<TypeSymbol> arguments)
+    {
+        try
+        {
+            return method.Construct(arguments.ToArray());
+        }
+        catch
+        {
+            // Keep the open candidate available for ordinary inference.
+            return method;
+        }
+    }
+
+    ImmutableArray<MethodSymbol> CollectionBuilderServices.DistinctFactories(ImmutableArray<MethodSymbol> methods)
+        => DistinctMethodCandidates(methods);
+
+    MethodSymbol? CollectionBuilderServices.ResolveFactory(ImmutableArray<MethodSymbol> methods, BoundArgument[] arguments, SyntaxNode syntax)
+    {
+        var result = OverloadResolver.ResolveOverload(methods, arguments, Compilation,
+            binder: this, canBindLambda: EnsureLambdaCompatible, callSyntax: syntax);
+        return result.Success ? result.Method : null;
+    }
+
+    MethodSymbol? CollectionBuilderServices.InferFactory(MethodSymbol method, BoundArgument[] arguments)
+        => OverloadResolver.ApplyTypeArgumentInference(method, null, arguments, Compilation, this, ImmutableArray<TypeSymbol>.Empty);
+
+    TypeSymbol? CollectionBuilderServices.ParamsItem(TypeSymbol type)
+        => TryGetVarParamsElementType(type, out var element) ? element : null;
+
+    int? CollectionBuilderServices.ArgumentCost(TypeSymbol source, TypeSymbol target)
+        => IsAssignable(target, source, out var conversion) ? conversion.IsIdentity ? 0 : 1 : null;
+
+    int? CollectionBuilderServices.ReturnCost(TypeSymbol source, TypeSymbol target)
+    {
+        var conversion = Compilation.ClassifyConversion(source, target);
+        return conversion.Exists && conversion.IsImplicit ? conversion.IsIdentity ? 0 : 1 : null;
+    }
+
+    BoundExpression? CollectionBuilderServices.InvokeFactory(MethodSymbol method, BoundArgument[] arguments,
+        NamedTypeSymbol target, SyntaxNode syntax)
+    {
+        var converted = ConvertArguments(method.Parameters, arguments, syntax);
+        BoundExpression invocation = new BoundInvocationExpression(method, converted);
+        if (!SymbolEqualityComparer.Default.Equals(method.ReturnType, target))
+        {
+            var conversion = Compilation.ClassifyConversion(method.ReturnType, target);
+            if (!conversion.Exists || !conversion.IsImplicit)
+                return null;
+            invocation = ApplyConversion(invocation, target, conversion, syntax);
+        }
+
+        ReportMemberUseDiagnostics(method, syntax.GetLocation());
+        return invocation;
+    }
 
     BoundExpression? CollectionExpressionServices.BindEnumerable(SyntaxNode syntax, NamedTypeSymbol target,
         IReadOnlyList<BoundExpression> elements, IReadOnlyList<SyntaxNode> nodes)

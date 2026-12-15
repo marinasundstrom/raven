@@ -1,0 +1,212 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface CollectionBuilderServices : CollectionExpressionServices {
+    func ConstructFactory(method: MethodSymbol, arguments: ImmutableArray<TypeSymbol>) -> MethodSymbol
+
+    func DistinctFactories(methods: ImmutableArray<MethodSymbol>) -> ImmutableArray<MethodSymbol>
+
+    func ResolveFactory(methods: ImmutableArray<MethodSymbol>, arguments: BoundArgument[], syntax: SyntaxNode) -> MethodSymbol?
+
+    func InferFactory(method: MethodSymbol, arguments: BoundArgument[]) -> MethodSymbol?
+
+    func ParamsItem(type: TypeSymbol) -> TypeSymbol?
+
+    func ArgumentCost(source: TypeSymbol, target: TypeSymbol) -> int?
+
+    func ReturnCost(source: TypeSymbol, target: TypeSymbol) -> int?
+
+    func InvokeFactory(method: MethodSymbol, arguments: BoundArgument[], target: NamedTypeSymbol, syntax: SyntaxNode) -> BoundExpression?
+}
+
+internal static class CollectionBuilderBinding {
+    internal static func Bind(services: CollectionBuilderServices, syntax: SyntaxNode, target: NamedTypeSymbol,
+        methods: ImmutableArray<MethodSymbol>, elements: IReadOnlyList<BoundExpression>, nodes: IReadOnlyList<SyntaxNode>) -> BoundExpression? {
+        if methods.IsDefaultOrEmpty {
+            return null
+        }
+
+        let candidates = Specialize(services, methods, target)
+        let item = ElementType(target)
+        for i in 0..elements.Count {
+            if elements[i] is BoundSpreadElement {
+                let spreadItem: TypeSymbol = item else {
+                    return null
+                }
+                return BindSpan(services, syntax, target, candidates, spreadItem, elements, nodes, null)
+            }
+        }
+
+        let arguments = BoundArgument[](elements.Count)
+        for i in 0..arguments.Length {
+            var element = elements[i]
+            if item is TypeSymbol expected && element.Type is not null {
+                element = services.ConvertItem(element, expected, nodes[i], null)
+            }
+            arguments[i] = BoundArgument(element, RefKind.None, null, nodes[i])
+        }
+
+        let method = services.ResolveFactory(candidates, arguments, syntax) ?? Fallback(services, candidates, arguments, target)
+        if let selected: MethodSymbol = method {
+            return services.InvokeFactory(selected, arguments, target, syntax)
+        }
+        let spanItem: TypeSymbol = item else {
+            return null
+        }
+
+        for argument in arguments {
+            if argument.Type is not TypeSymbol source || services.ArgumentCost(source, spanItem) is null {
+                return null
+            }
+        }
+        return BindSpan(services, syntax, target, candidates, spanItem, elements, nodes, arguments)
+    }
+
+    internal static func ElementType(target: NamedTypeSymbol) -> TypeSymbol? {
+        if target.Arity != 1 {
+            return null
+        }
+        let arguments = target.TypeArguments
+        return if arguments.Length == 1 then arguments[0] else null
+    }
+
+    private static func Specialize(services: CollectionBuilderServices,
+        methods: ImmutableArray<MethodSymbol>, target: NamedTypeSymbol) -> ImmutableArray<MethodSymbol> {
+        let arguments = target.TypeArguments
+        if arguments.IsDefaultOrEmpty {
+            return methods
+        }
+
+        let name = (target.OriginalDefinition ?? target).ToFullyQualifiedMetadataName()
+        let result = ImmutableArray.CreateBuilder<MethodSymbol>(methods.Length)
+        for method in methods {
+            if method.TypeParameters.Length == arguments.Length && method.ReturnType is NamedTypeSymbol returned &&
+                (returned.OriginalDefinition ?? returned).ToFullyQualifiedMetadataName() == name {
+                result.Add(services.ConstructFactory(method, arguments))
+            } else {
+                result.Add(method)
+            }
+        }
+        return services.DistinctFactories(result.MoveToImmutable())
+    }
+
+    // Spreads require a single span argument. Ordinary calls reach this path only
+    // after overload resolution and fallback have rejected individual arguments.
+    private static func BindSpan(services: CollectionBuilderServices, syntax: SyntaxNode,
+        target: NamedTypeSymbol, candidates: ImmutableArray<MethodSymbol>, item: TypeSymbol,
+        elements: IReadOnlyList<BoundExpression>, nodes: IReadOnlyList<SyntaxNode>, ordinary: BoundArgument[]?) -> BoundExpression? {
+        let matches = ImmutableArray.CreateBuilder<MethodSymbol>(candidates.Length)
+        for candidate in candidates {
+            let parameters = candidate.Parameters
+            if parameters.Length != 1 {
+                continue
+            }
+            let NamedTypeSymbol { Name: "ReadOnlySpan" } span = parameters[0].Type else {
+                continue
+            }
+            let spanItem: TypeSymbol = services.SpanItem(span) else {
+                continue
+            }
+            if !SymbolEqualityComparer.Default.Equals(spanItem, item) {
+                continue
+            }
+            if ordinary is null && !SymbolEqualityComparer.Default.Equals(candidate.ReturnType, target) {
+                continue
+            }
+            matches.Add(candidate)
+        }
+        if matches.Count == 0 {
+            return null
+        }
+
+        let converted = ImmutableArray.CreateBuilder<BoundExpression>(elements.Count)
+        for i in 0..elements.Count {
+            if let supplied: BoundArgument[] = ordinary {
+                converted.Add(supplied[i].Expression)
+            } else if let spread: BoundSpreadElement = elements[i] {
+                if let source: TypeSymbol = spread.Expression.Type {
+                    services.ValidateSpread(CollectionElementInference.Spread(services, source).Element, item, nodes[i])
+                }
+                converted.Add(spread)
+            } else {
+                converted.Add(services.ConvertItem(elements[i], item, nodes[i], nodes[i]))
+            }
+        }
+
+        let collection = BoundCollectionExpression(matches[0].Parameters[0].Type, converted.MoveToImmutable())
+        let arguments: BoundArgument[] = [BoundArgument(collection, RefKind.None, null, syntax)]
+        let method: MethodSymbol = services.ResolveFactory(matches.DrainToImmutable(), arguments, syntax) else {
+            return null
+        }
+        return services.InvokeFactory(method, arguments, target, syntax)
+    }
+
+    internal static func Fallback(services: CollectionBuilderServices, candidates: ImmutableArray<MethodSymbol>,
+        arguments: BoundArgument[], target: NamedTypeSymbol) -> MethodSymbol? {
+        var best: MethodSymbol? = null
+        var bestScore = int.MaxValue
+        for candidate in candidates {
+            let method: MethodSymbol = services.InferFactory(candidate, arguments) else {
+                continue
+            }
+            let score: int = Score(services, method, arguments, target) else {
+                continue
+            }
+            if score < bestScore {
+                best = method
+                bestScore = score
+            }
+        }
+        return best
+    }
+
+    private static func Score(services: CollectionBuilderServices, method: MethodSymbol, arguments: BoundArgument[],
+        target: NamedTypeSymbol) -> int? {
+        let parameters = method.Parameters
+        if !OverloadArgumentMapper.TryMapArguments(parameters, arguments, false, out let mapped, out let expanded, out let collector) {
+            return null
+        }
+
+        var score = 0
+        for i in 0..parameters.Length {
+            if let argument: BoundArgument = mapped[i] {
+                let cost: int = Cost(services, argument, parameters[i].Type) else {
+                    return null
+                }
+                score += cost
+            } else if i == collector {
+                let item: TypeSymbol = services.ParamsItem(parameters[i].Type) else {
+                    return null
+                }
+                for element in expanded {
+                    let cost: int = Cost(services, element, item) else {
+                        return null
+                    }
+                    score += cost
+                }
+            }
+        }
+
+        let resultCost: int = services.ReturnCost(method.ReturnType, target) else {
+            return null
+        }
+        score += 2 * resultCost
+        if collector >= 0 {
+            score -= 1
+        }
+        if parameters.Length == 1 && parameters[0].Type is NamedTypeSymbol { Name: "ReadOnlySpan" } {
+            score += 3
+        }
+        return score
+    }
+
+    private static func Cost(services: CollectionBuilderServices, argument: BoundArgument, target: TypeSymbol) -> int? {
+        if !argument.IsSpread && argument.Type is TypeSymbol source {
+            return services.ArgumentCost(source, target)
+        }
+        return null
+    }
+}

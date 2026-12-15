@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Collection-builder method selection (2026-12-15)
+
+C# and Raven now specialize factory candidates, prepare ordinary arguments,
+score fallback overloads and package a single ReadOnlySpan argument for
+spread or non-params span calls. Ordinary items beside spreads use the
+same expression conversion service as other items. The target metadata
+name is computed once per specialization and both sides fall back to the
+available type when OriginalDefinition is absent. The host still supplies
+factory discovery, accessibility, generic construction, overload resolution,
+conversion classification and invocation.
+
+On .NET 11, 281 combined parser and collection cases passed before the
+missing-definition regression was added. The final run passed 166 focused
+collection cases, 6,484 C# parity cases and 314 isolated Raven cases.
+The Raven probe passed IL verification using temporary friend access and
+relaxed BoundPattern closure in a reference copy. Host-side neoCLR checks
+do not establish native execution or full bootstrap.
+
 ## Property patterns in guarded declarations (2026-12-15)
 
 The builder port exposed a mismatch between statement lookahead and the

@@ -10,6 +10,77 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 public sealed class CollectionExpressionBindingTests
 {
     [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(2, true)]
+    public void SpanFactoryReceivesOneArgumentContainingEveryItem(int count, bool spread)
+    {
+        var services = new Services();
+        var factory = services.CreateFactory(services.Span, services.Provider);
+        var syntax = SyntaxTree.ParseText("let items = [a, b]").GetRoot();
+        var values = Enumerable.Range(0, count).Select(_ => (BoundExpression)new BoundTypeExpression(services.Item)).ToArray();
+        if (spread)
+            values[0] = new BoundSpreadElement(new BoundTypeExpression(Vector(services.Item, 2)));
+
+        var result = CollectionBuilderBinding.Bind(services, syntax, services.Provider, [factory],
+            values, Enumerable.Repeat<SyntaxNode>(syntax, count).ToArray());
+        var span = Assert.IsType<BoundCollectionExpression>(result);
+        Assert.Same(services.Span, span.Type);
+        Assert.Equal(values, span.Elements);
+        Assert.Equal(spread ? 1 : 2, services.Resolutions);
+        Assert.Equal(spread ? 1 : 0, services.CheckedSpread.Count);
+        Assert.Same(factory, services.Invoked);
+    }
+
+    [Fact]
+    public void FactorySpecializationUsesAvailableTypeWhenOriginalDefinitionIsMissing()
+    {
+        var services = new Services();
+        var factory = services.CreateFactory(services.Span, services.Provider);
+        Set(factory, "get_TypeParameters", ImmutableArray.Create(Parameter("T", 0)));
+        Set(services.Provider, "get_OriginalDefinition", null);
+        var syntax = SyntaxTree.ParseText("let items = []").GetRoot();
+        var result = CollectionBuilderBinding.Bind(services, syntax, services.Provider, [factory], [], []);
+        Assert.IsType<BoundCollectionExpression>(result);
+        Assert.Same(services.Item, Assert.Single(services.ConstructedWith));
+    }
+
+    [Fact]
+    public void SpreadRequiresFactoryReturningTarget()
+    {
+        var services = new Services();
+        var factory = services.CreateFactory(services.Span, services.Item);
+        var syntax = SyntaxTree.ParseText("let items = [...values]").GetRoot();
+        var spread = new BoundSpreadElement(new BoundTypeExpression(Vector(services.Item, 2)));
+        Assert.Null(CollectionBuilderBinding.Bind(services, syntax, services.Provider, [factory], [spread], [syntax]));
+        Assert.Equal(0, services.Resolutions);
+    }
+
+    [Fact]
+    public void FallbackPrefersIdentityAndPreservesOrderForTies()
+    {
+        var services = new Services();
+        var converted = services.CreateFactory(services.Key, services.Provider);
+        var exact = services.CreateFactory(services.Item, services.Provider);
+        var equal = services.CreateFactory(services.Item, services.Provider);
+        var argument = new BoundArgument(new BoundTypeExpression(services.Item), RefKind.None, null);
+        Assert.Same(exact, CollectionBuilderBinding.Fallback(services, [converted, exact, equal], [argument], services.Provider));
+        Assert.Null(CollectionBuilderBinding.Fallback(services, [exact], [], services.Provider));
+    }
+
+    [Fact]
+    public void ExpandedParamsUsesEachArgumentAndRejectsAnIncompatibleItem()
+    {
+        var services = new Services();
+        var factory = services.CreateFactory(Vector(services.Item, null), services.Provider, collector: true);
+        var first = new BoundArgument(new BoundTypeExpression(services.Item), RefKind.None, null);
+        var invalid = new BoundArgument(new BoundTypeExpression(services.Value), RefKind.None, null);
+        Assert.Same(factory, CollectionBuilderBinding.Fallback(services, [factory], [first, first], services.Provider));
+        Assert.Null(CollectionBuilderBinding.Fallback(services, [factory], [first, invalid], services.Provider));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void BuilderTakesPriorityOverConstructibleAddTarget(bool useBuilder)
@@ -152,15 +223,63 @@ public sealed class CollectionExpressionBindingTests
         return CollectionExpressionBinding.Bind(services, services.Diagnostics, syntax, syntax.Elements, target, array);
     }
 
-    private sealed class Services : ComprehensionBindingTests.Services, CollectionExpressionServices
+    private sealed class Services : ComprehensionBindingTests.Services, CollectionBuilderServices
     {
+        public NamedTypeSymbol Span { get; } = Named("A", "System.ReadOnlySpan");
+        public MethodSymbol? Invoked { get; private set; }
+        public int Resolutions { get; private set; }
+
+        public MethodSymbol CreateFactory(TypeSymbol input, TypeSymbol result, bool collector = false)
+        {
+            Set(Provider, "get_Arity", 1);
+            Set(Provider, "get_TypeArguments", ImmutableArray.Create(Item));
+            var parameter = Make<ParameterSymbol>(SymbolKind.Parameter, "values");
+            Set(parameter, "get_Type", input);
+            Set(parameter, "get_IsVarParams", collector);
+            Set(parameter, "get_HasExplicitDefaultValue", false);
+            var method = Make<MethodSymbol>(SymbolKind.Method, "Create");
+            Set(method, "get_Parameters", ImmutableArray.Create(parameter));
+            Set(method, "get_TypeParameters", ImmutableArray<TypeParameterSymbol>.Empty);
+            Set(method, "get_ReturnType", result);
+            return method;
+        }
+
+        public ImmutableArray<TypeSymbol> ConstructedWith { get; private set; }
+
+        public MethodSymbol ConstructFactory(MethodSymbol method, ImmutableArray<TypeSymbol> arguments)
+        {
+            ConstructedWith = arguments;
+            return method;
+        }
+        public ImmutableArray<MethodSymbol> DistinctFactories(ImmutableArray<MethodSymbol> methods) => methods;
+
+        public MethodSymbol? ResolveFactory(ImmutableArray<MethodSymbol> methods, BoundArgument[] arguments, SyntaxNode syntax)
+        {
+            Resolutions++;
+            return arguments.Length == 1 && arguments[0].Expression is BoundCollectionExpression ? methods.Single() : null;
+        }
+
+        public MethodSymbol? InferFactory(MethodSymbol method, BoundArgument[] arguments) => method;
+        public TypeSymbol? ParamsItem(TypeSymbol type) => (type as ArrayTypeSymbol)?.ElementType;
+
+        public int? ArgumentCost(TypeSymbol source, TypeSymbol target)
+            => ReferenceEquals(source, target) ? 0 : ReferenceEquals(target, Key) ? 1 : null;
+
+        public int? ReturnCost(TypeSymbol source, TypeSymbol target) => ReferenceEquals(source, target) ? 0 : null;
+
+        public BoundExpression? InvokeFactory(MethodSymbol method, BoundArgument[] arguments, NamedTypeSymbol target, SyntaxNode syntax)
+        {
+            Invoked = method;
+            return Assert.Single(arguments).Expression;
+        }
+
         public bool UseBuilder { get; init; }
         public BoundExpression? BuilderResult { get; private set; }
 
         public DiagnosticBag Diagnostics { get; } = new();
         public TypeSymbol? DefaultItem { get; private set; }
 
-        public TypeSymbol? SpanItem(TypeSymbol? target) => null;
+        public TypeSymbol? SpanItem(TypeSymbol? target) => ReferenceEquals(target, Span) ? Item : null;
         public bool HasBuilder(NamedTypeSymbol target) => ReferenceEquals(target, Provider);
         public bool AcceptsArray(NamedTypeSymbol target) => false;
         public MethodSymbol? LookupAdd(NamedTypeSymbol target) => AddMethod;
