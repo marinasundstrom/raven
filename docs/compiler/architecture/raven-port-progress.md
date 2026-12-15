@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## User-defined operator candidate lookup (2026-12-15)
+
+Both implementations gather declared and extension operators once per
+distinct operand type, preserving lookup order and symbol equality.
+Static interface candidates require a constrained operand. The binder
+provides constrained lookup, extension discovery and accessibility
+diagnostics. The accumulator avoids a temporary operand list and defers
+the hash set and result builder for zero or one candidate.
+
+On .NET 11, 315 focused tests and 6,687 C# parity cases passed. The
+isolated Raven assembly passed ILVerify and 565 shared cases, including
+the three new candidate tests. Its classifier reference uses the same
+isolated receiver partial described below. This does not validate the full
+Raven host or native neoCLR execution.
+
 ## Static extension operator receivers (2026-12-15)
 
 The old binary extension fixture checked a missing symbol in malformed code.

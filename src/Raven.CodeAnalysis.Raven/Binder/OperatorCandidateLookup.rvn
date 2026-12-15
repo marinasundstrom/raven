@@ -1,0 +1,100 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface OperatorCandidateServices {
+    func Constrained(name: string, operand: TypeParameterSymbol) -> IEnumerable<MethodSymbol>
+
+    func Extensions(name: string, operand: TypeSymbol) -> IEnumerable<MethodSymbol>
+
+    func Accessible(methods: ImmutableArray<MethodSymbol>, location: Location?) -> ImmutableArray<MethodSymbol>
+}
+
+internal struct OperatorCandidateLookup {
+    private field _first: MethodSymbol?
+
+    private field _seen: HashSet<MethodSymbol>?
+
+    private field _members: ImmutableArray<MethodSymbol>.Builder?
+
+    internal static func Find(services: OperatorCandidateServices, name: string, left: TypeSymbol,
+        right: TypeSymbol, location: Location?) -> ImmutableArray<MethodSymbol> {
+        var lookup = OperatorCandidateLookup()
+        lookup.Collect(services, name, left)
+        if !SymbolEqualityComparer.Default.Equals(left, right) {
+            lookup.Collect(services, name, right)
+        }
+
+        let first: MethodSymbol = lookup._first else {
+            return []
+        }
+        let methods = if let members: ImmutableArray<MethodSymbol>.Builder = lookup._members {
+            members.ToImmutable()
+        } else {
+            ImmutableArray.Create(first)
+        }
+        return services.Accessible(methods, location)
+    }
+
+    private func Collect(services: OperatorCandidateServices, name: string, operand: TypeSymbol) {
+        if let parameter: TypeParameterSymbol = operand {
+            use constrained = services.Constrained(name, parameter).GetEnumerator()
+            while constrained.MoveNext() {
+                let method = constrained.Current
+                if IsOperator(method) {
+                    Add(method)
+                }
+            }
+        } else {
+            // Static interface operators require a constrained type parameter.
+            for member in operand.GetMembers(name) {
+                let method: MethodSymbol = member else {
+                    continue
+                }
+                if IsOperator(method) && method.ContainingType?.TypeKind != TypeKind.Interface {
+                    Add(method)
+                }
+            }
+        }
+
+        use extensions = services.Extensions(name, operand).GetEnumerator()
+        while extensions.MoveNext() {
+            let method = extensions.Current
+            if IsOperator(method) && SymbolExtensions.GetExtensionMemberKind(method) == ExtensionMemberKind.Static {
+                Add(method)
+            }
+        }
+    }
+
+    private static func IsOperator(method: MethodSymbol) -> bool =>
+        method.MethodKind == MethodKind.UserDefinedOperator && method.IsStatic
+
+    private func Add(method: MethodSymbol) {
+        let first: MethodSymbol = _first else {
+            _first = method
+            return
+        }
+        if object.ReferenceEquals(first, method) {
+            return
+        }
+
+        let seen = _seen ?? HashSet<MethodSymbol>(SymbolEqualityComparer.Default)
+        if _seen is null {
+            seen.Add(first)
+            _seen = seen
+        }
+        if !seen.Add(method) {
+            return
+        }
+
+        let members = _members ?? ImmutableArray.CreateBuilder<MethodSymbol>()
+        if _members is null {
+            members.Add(first)
+            _members = members
+        }
+        members.Add(method)
+    }
+}

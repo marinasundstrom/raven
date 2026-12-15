@@ -6264,59 +6264,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         TypeSymbol leftType,
         TypeSymbol rightType,
         Location? diagnosticLocation)
-    {
-        var types = new List<TypeSymbol> { leftType };
-
-        if (!SymbolEqualityComparer.Default.Equals(leftType, rightType))
-            types.Add(rightType);
-
-        var candidates = ImmutableArray.CreateBuilder<MethodSymbol>();
-        var seen = new HashSet<MethodSymbol>(SymbolEqualityComparer.Default);
-
-        foreach (var type in types)
-        {
-            var declaredOperators = type is TypeParameterSymbol
-                ? new SymbolQuery(metadataName, type, IsStatic: true).LookupMethods(this)
-                : type.GetMembers(metadataName).OfType<MethodSymbol>();
-            foreach (var method in declaredOperators)
-            {
-                if (method.MethodKind != MethodKind.UserDefinedOperator)
-                    continue;
-
-                if (!method.IsStatic)
-                    continue;
-
-                // Static abstract interface operators are invoked through a constrained
-                // type parameter. Interface members surfaced through a concrete metadata
-                // type are not concrete user-defined operator candidates.
-                if (type is not TypeParameterSymbol && method.ContainingType?.TypeKind == TypeKind.Interface)
-                    continue;
-
-                if (seen.Add(method))
-                    candidates.Add(method);
-            }
-
-            foreach (var method in LookupExtensionStaticMethods(metadataName, type))
-            {
-                if (method.MethodKind != MethodKind.UserDefinedOperator)
-                    continue;
-
-                if (!method.IsStatic || !method.IsStaticExtensionMember)
-                    continue;
-
-                if (seen.Add(method))
-                    candidates.Add(method);
-            }
-        }
-
-        if (candidates.Count == 0)
-            return ImmutableArray<MethodSymbol>.Empty;
-
-        return GetAccessibleMethods(
-            candidates.ToImmutable(),
-            diagnosticLocation ?? Location.None,
-            reportIfInaccessible: true);
-    }
+        => OperatorCandidateLookup.Find(this, metadataName, leftType, rightType, diagnosticLocation);
 
     private BoundExpression BindInvocationExpression(InvocationExpressionSyntax syntax)
     {
