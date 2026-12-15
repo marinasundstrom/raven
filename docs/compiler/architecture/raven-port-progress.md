@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Statement dispatch and cache replay (2026-12-15)
+
+Moved statement dispatch, cached declaration restoration, unsafe scope
+tracking, assignment routing and recovery statements to paired declaration
+binders. The host still owns expression lvalues, match arm binding and
+nested loop binder selection. The C# fixture now exercises the production
+dispatcher in both languages. Cache replay tests use two binders and one
+semantic model to check local identity and single disposal registration.
+
+The .NET 11 runs passed 513 focused tests, 297 adjacent tests, 27 match
+tests, 6,156 C# parity cases and 606 isolated Raven cases. These filters
+overlap. The isolated assembly passed IL verification. The match checks
+include runtime replacements for two obsolete assertions that expected
+an unreachable fallback after a final unguarded discard.
+
 ## Iteration dispatch and diagnostics (2026-12-15)
 
 The paired declaration binders now select built-in, configured or default

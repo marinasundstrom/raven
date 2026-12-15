@@ -7,6 +7,7 @@ using Raven.CodeAnalysis.Syntax;
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
 using DeclarationBinder = Raven.CodeAnalysis.BlockDeclarationBinder;
+using Model = Raven.CodeAnalysis.SemanticModel;
 using ScopeRuntime = Raven.CodeAnalysis.BinderRuntime;
 
 namespace Raven.CodeAnalysis.Tests;
@@ -14,6 +15,56 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "Shared")]
 public sealed class StatementDeclarationBindingTests
 {
+    [Fact]
+    public void EmptyAndIncompleteStatementsKeepDistinctRecoveryValues()
+    {
+        var scope = new Scope();
+        var empty = Assert.IsType<BoundExpressionStatement>(scope.BindStatement(SyntaxFactory.EmptyStatement()));
+        Assert.IsType<BoundUnitExpression>(empty.Expression);
+        var syntax = SyntaxFactory.IncompleteStatement(SyntaxFactory.Token(SyntaxKind.None));
+        var incomplete = Assert.IsType<BoundExpressionStatement>(scope.BindStatement(syntax));
+        var error = Assert.IsType<BoundErrorExpression>(incomplete.Expression);
+        Assert.Same(scope.Error, error.Type);
+        Assert.Equal(BoundExpressionReason.OtherError, error.Reason);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+    }
+
+    [Fact]
+    public void UnsafeStatementRestoresContextAndGateAfterCancellation()
+    {
+        var scope = new Scope { CancelOnExpression = true };
+        var syntax = Parse("unsafe { Observe() }").DescendantNodes().OfType<UnsafeStatementSyntax>().Single();
+        Assert.Throws<OperationCanceledException>(() => scope.BindStatement(syntax));
+        Assert.True(scope.SawUnsafeOperand);
+        Assert.False(scope.InUnsafeContext);
+        Assert.False(scope.ExecutionGateHeld);
+        scope.CancelOnExpression = false;
+        Assert.IsType<BoundBlockStatement>(scope.BindStatement(syntax));
+        Assert.True(scope.SawUnsafeOperand);
+        Assert.False(scope.InUnsafeContext);
+        Assert.False(scope.ExecutionGateHeld);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AssignmentDispatchPreservesBoundShape(bool valid)
+    {
+        var scope = new Scope();
+        var syntax = Parse("item = 1").DescendantNodes().OfType<AssignmentStatementSyntax>().Single();
+        var local = Make<LocalSymbol>(SymbolKind.Local, "item");
+        Set(local, "get_Type", scope.Item);
+        scope.Value = valid
+            ? new BoundLocalAssignmentExpression(local, new BoundLocalAccess(local), new BoundTypeExpression(scope.Item), scope.Item)
+            : new BoundErrorExpression(scope.Error);
+        var result = scope.BindStatement(syntax);
+        if (valid)
+            Assert.Same(scope.Value, Assert.IsType<BoundAssignmentStatement>(result).Expression);
+        else
+            Assert.Same(scope.Value, Assert.IsType<BoundExpressionStatement>(result).Expression);
+        Assert.False(scope.ExecutionGateHeld);
+    }
+
     [Fact]
     public void BlockQueriesSeedOnlyEarlierDeclarationsAndReuseProgress()
     {
@@ -553,6 +604,29 @@ public sealed class StatementDeclarationBindingTests
         var syntax = Parse("func Read() {\nuse item = Open()\n" + body + "\n}");
         scope.BindLocal(Variable(syntax, "item"));
         Assert.Equal(unsupported ? new[] { "RAVT006" } : [], scope.Diagnostics.AsEnumerable().Select(d => d.Id));
+    }
+
+    [Theory]
+    [InlineData("use item = Open()", true)]
+    [InlineData("let item = Open()", false)]
+    public void CachedStatementRestoresDeclarationsWithoutRebinding(string source, bool disposable)
+    {
+        var tree = SyntaxTree.ParseText(source);
+        var model = new Model(Compilation.Create("StatementCache", [tree]), tree);
+        var syntax = (StatementSyntax)Variable(tree.GetRoot(), "item").Parent!.Parent!;
+        var original = new CachedScope(model);
+        var cached = Assert.IsType<BoundLocalDeclarationStatement>(original.BindStatement(syntax));
+        var local = Assert.Single(cached.Declarators).Local;
+        var replay = new CachedScope(model);
+        Assert.Same(cached, replay.BindStatement(syntax));
+        Assert.Same(cached, replay.BindStatement(syntax));
+        Assert.Same(local, replay.Current);
+        Assert.Equal(0, replay.Evaluations);
+        Assert.Equal(disposable ? 1 : 0, replay.DisposalLookups);
+        if (disposable)
+            Assert.Same(local, Assert.Single(replay.Disposals));
+        else
+            Assert.Empty(replay.Disposals);
     }
 
     [Fact]
@@ -1781,7 +1855,12 @@ public sealed class StatementDeclarationBindingTests
     private static VariableDeclaratorSyntax Variable(SyntaxNode root, string name)
         => root.DescendantNodes().OfType<VariableDeclaratorSyntax>().Single(node => node.Identifier.ValueText == name);
 
-    private sealed class Scope : DeclarationBinder
+    private sealed class CachedScope(Model model) : Scope
+    {
+        public override Model SemanticModel => model;
+    }
+
+    private class Scope : DeclarationBinder
     {
         public Scope() : base(Make<MethodSymbol>(SymbolKind.Method, "Read"), null)
         {
@@ -2266,6 +2345,7 @@ public sealed class StatementDeclarationBindingTests
 
         private BoundExpression BindStatementOperand(TypeSymbol? target)
         {
+            SawUnsafeOperand = IsInUnsafeContext;
             StatementTargets.Add(target);
             if (CancelOnExpression)
                 throw new OperationCanceledException();
@@ -2286,31 +2366,21 @@ public sealed class StatementDeclarationBindingTests
         public BoundExpression Stop(BreakExpressionSyntax syntax) => BindBreakExpression(syntax);
         public BoundExpression Next(ContinueExpressionSyntax syntax) => BindContinueExpression(syntax);
 
-        public override BoundStatement BindStatement(StatementSyntax statement) => statement switch
+        public bool InUnsafeContext => IsInUnsafeContext;
+        public bool SawUnsafeOperand { get; private set; }
+        public bool ExecutionGateHeld => Monitor.IsEntered(_executionGate);
+
+        protected override BoundStatement BindForStatement(ForStatementSyntax statement) => BindForLoop(statement, this);
+        protected override BoundStatement BindMatchStatement(MatchStatementSyntax statement) => throw new InvalidOperationException();
+
+        protected override BoundExpression BindAssignment(ExpressionSyntax leftSyntax, ExpressionSyntax rightSyntax,
+            SyntaxNode node, SyntaxKind operatorTokenKind, BoundExpression? boundRight = null)
         {
-            PatternDeclarationAssignmentStatementSyntax declaration => BindPatternDeclarationAssignmentStatement(declaration),
-            YieldStatementSyntax produce => BindYieldStatement(produce),
-            ReturnStatementSyntax result => BindReturnStatement(result),
-            TryStatementSyntax attempt => BindTryStatement(attempt),
-            ThrowStatementSyntax raise => BindThrowStatement(raise),
-            LockStatementSyntax gate => BindLockStatement(gate),
-            BlockStatementSyntax block => BindBlockStatement(block),
-            IfStatementSyntax conditional => BindIfStatement(conditional),
-            IfPatternStatementSyntax pattern => BindIfPatternStatement(pattern),
-            WhileStatementSyntax loop => BindWhileStatement(loop),
-            WhilePatternStatementSyntax loop => BindWhilePatternStatement(loop),
-            LoopStatementSyntax loop => BindLoopStatement(loop),
-            LabeledStatementSyntax label => BindLabeledStatement(label),
-            GotoStatementSyntax jump => BindGotoStatement(jump),
-            BreakStatementSyntax stop => BindBreakStatement(stop),
-            ContinueStatementSyntax next => BindContinueStatement(next),
-            UseDeclarationStatementSyntax resource => BindUseDeclarationStatement(resource),
-            LocalDeclarationStatementSyntax local => BindLocalDeclarationStatement(local),
-            FunctionStatementSyntax function => BindFunction(function),
-            TypeDeclarationStatementSyntax => new BoundExpressionStatement(new BoundUnitExpression(Item)),
-            ExpressionStatementSyntax expression => BindExpressionStatement(expression),
-            _ => throw new NotSupportedException(statement.Kind.ToString())
-        };
+            Assert.True(ExecutionGateHeld);
+            Assert.Equal(SyntaxKind.EqualsToken, operatorTokenKind);
+            Assert.Null(boundRight);
+            return Value ?? Literal();
+        }
 
         protected override void DeclareVariable(VariableDeclaratorSyntax declarator, bool precedingReady)
         {

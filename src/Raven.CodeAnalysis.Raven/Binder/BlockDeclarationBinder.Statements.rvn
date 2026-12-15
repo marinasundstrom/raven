@@ -1,0 +1,137 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class BlockDeclarationBinder {
+    private field _unsafeBlockDepth: int
+
+    protected override val IsInUnsafeContext: bool => _unsafeBlockDepth > 0 || base.IsInUnsafeContext
+
+    protected abstract func BindForStatement(statement: ForStatementSyntax) -> BoundStatement
+
+    protected abstract func BindMatchStatement(statement: MatchStatementSyntax) -> BoundStatement
+
+    protected abstract func BindAssignment(leftSyntax: ExpressionSyntax, rightSyntax: ExpressionSyntax,
+        node: SyntaxNode, operatorTokenKind: SyntaxKind, boundRight: BoundExpression? = null) -> BoundExpression
+
+    override func BindStatement(statement: StatementSyntax) -> BoundStatement {
+        SemanticModel?.ThrowIfDiagnosticBindingCancellationRequested()
+        lock _executionGate {
+            return BindStatementCore(statement)
+        }
+    }
+
+    private func BindStatementCore(statement: StatementSyntax) -> BoundStatement {
+        if let cached: BoundStatement = TryGetCachedBoundNode(statement) {
+            RegisterCachedStatementDeclarations(statement, cached)
+            return cached
+        }
+
+        let boundNode: BoundStatement = statement match {
+            LocalDeclarationStatementSyntax local => BindLocalDeclarationStatement(local)
+            UseDeclarationStatementSyntax resource => BindUseDeclarationStatement(resource)
+            AssignmentStatementSyntax assignment => BindAssignmentStatement(assignment)
+            PatternDeclarationAssignmentStatementSyntax declaration => BindPatternDeclarationAssignmentStatement(declaration)
+            MatchStatementSyntax selection => BindMatchStatement(selection)
+            ExpressionStatementSyntax expression => BindExpressionStatement(expression)
+            IfStatementSyntax conditional => BindIfStatement(conditional)
+            IfPatternStatementSyntax pattern => BindIfPatternStatement(pattern)
+            WhileStatementSyntax repeatWhile => BindWhileStatement(repeatWhile)
+            WhilePatternStatementSyntax repeatPattern => BindWhilePatternStatement(repeatPattern)
+            LoopStatementSyntax repeatLoop => BindLoopStatement(repeatLoop)
+            LockStatementSyntax gate => BindLockStatement(gate)
+            TryStatementSyntax attempt => BindTryStatement(attempt)
+            FunctionStatementSyntax function => BindFunction(function)
+            TypeDeclarationStatementSyntax declaration => BindTypeDeclarationStatement(declaration)
+            ReturnStatementSyntax result => BindReturnStatement(result)
+            ThrowStatementSyntax raise => BindThrowStatement(raise)
+            BlockStatementSyntax block => BindBlockStatement(block)
+            CheckedStatementSyntax checkedBlock => BindBlockStatement(checkedBlock.Block)
+            UnsafeStatementSyntax unsafeBlock => BindUnsafeStatement(unsafeBlock)
+            ForStatementSyntax iteration => BindForStatement(iteration)
+            LabeledStatementSyntax label => BindLabeledStatement(label)
+            GotoStatementSyntax jump => BindGotoStatement(jump)
+            BreakStatementSyntax stop => BindBreakStatement(stop)
+            ContinueStatementSyntax next => BindContinueStatement(next)
+            YieldStatementSyntax produce => BindYieldStatement(produce)
+            EmptyStatementSyntax => UnitStatement()
+            IncompleteStatementSyntax => BoundExpressionStatement(BoundErrorExpression(BindingRuntime.ErrorTypeSymbol, reason: BoundExpressionReason.OtherError))
+            _ => throw NotSupportedException("Unsupported statement: ${statement.Kind}")
+        }
+
+        CacheBoundNode(statement, boundNode)
+        return boundNode
+    }
+
+    private func RegisterCachedStatementDeclarations(syntax: StatementSyntax, statement: BoundStatement) {
+        match statement {
+            BoundLocalDeclarationStatement => RegisterCachedLocals(statement)
+            BoundBlockStatement when syntax is LocalDeclarationStatementSyntax or UseDeclarationStatementSyntax { InBlockClause: null } =>
+                RegisterCachedLocals(statement)
+            BoundIfStatement { Condition: BoundIsPatternExpression condition } when syntax is PatternDeclarationAssignmentStatementSyntax { ElseClause: not null } =>
+                RegisterConditionLocals(condition.Pattern)
+            BoundAssignmentStatement { Expression: BoundPatternAssignmentExpression assignment } =>
+                RegisterConditionLocals(assignment.Pattern)
+            _ => {}
+        }
+    }
+
+    private func BindTypeDeclarationStatement(statement: TypeDeclarationStatementSyntax) -> BoundStatement {
+        ResolveLocalType(statement)
+        return UnitStatement()
+    }
+
+    private func UnitStatement() -> BoundExpressionStatement =>
+        BoundExpressionStatement(BoundUnitExpression(BindingRuntime.GetSpecialType(SpecialType.System_Unit)))
+
+    private func BindUnsafeStatement(statement: UnsafeStatementSyntax) -> BoundStatement {
+        _unsafeBlockDepth++
+        try {
+            return BindBlockStatement(statement.Block)
+        } finally {
+            _unsafeBlockDepth--
+        }
+    }
+
+    protected func BindUnsafeExpression(expression: UnsafeExpressionSyntax, allowReturn: bool) -> BoundExpression {
+        _unsafeBlockDepth++
+        try {
+            return BindBlock(expression.Block, allowReturn: allowReturn)
+        } finally {
+            _unsafeBlockDepth--
+        }
+    }
+
+    protected func BindAssignmentExpression(syntax: AssignmentExpressionSyntax) -> BoundExpression =>
+        BindAssignment(syntax.Left, syntax.Right, syntax, syntax.OperatorToken.Kind)
+
+    private func BindAssignmentStatement(syntax: AssignmentStatementSyntax) -> BoundStatement {
+        let bound = BindAssignment(syntax.Left, syntax.Right, syntax, syntax.OperatorToken.Kind)
+        return if let assignment: BoundAssignmentExpression = bound {
+            BoundAssignmentStatement(assignment)
+        } else {
+            BoundExpressionStatement(bound)
+        }
+    }
+
+    private func BindAssignment(leftSyntax: ExpressionOrPatternSyntax, rightSyntax: ExpressionSyntax,
+        node: SyntaxNode, operatorTokenKind: SyntaxKind) -> BoundExpression {
+        if let left: ExpressionSyntax = leftSyntax {
+            return BindAssignment(left, rightSyntax, node, operatorTokenKind, null)
+        }
+
+        let right = BindExpression(rightSyntax)
+        if let pattern: PatternSyntax = leftSyntax {
+            if operatorTokenKind != SyntaxKind.EqualsToken {
+                DiagnosticBagExtensions.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(_diagnostics, node.GetLocation())
+                return BoundErrorExpression(BindingRuntime.ErrorTypeSymbol, reason: BoundExpressionReason.UnsupportedOperation)
+            }
+            return BindPatternAssignment(pattern, right, node)
+        }
+
+        DiagnosticBagExtensions.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(_diagnostics, node.GetLocation())
+        return BoundErrorExpression(right.Type ?? BindingRuntime.ErrorTypeSymbol, reason: BoundExpressionReason.NotFound)
+    }
+}

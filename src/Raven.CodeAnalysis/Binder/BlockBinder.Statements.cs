@@ -44,7 +44,7 @@ partial class BlockBinder
             _diagnostics.ReportUnreachableCodeDetected(statement.GetLocation());
     }
 
-    private BoundStatement BindForStatement(ForStatementSyntax forStmt)
+    protected override BoundStatement BindForStatement(ForStatementSyntax forStmt)
     {
         var semanticModel = SemanticModel;
         var loopBinder = semanticModel is null || forStmt.SyntaxTree is null

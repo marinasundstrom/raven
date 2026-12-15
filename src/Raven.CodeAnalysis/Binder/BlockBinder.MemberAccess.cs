@@ -3445,7 +3445,7 @@ partial class BlockBinder
     private static bool IsRangeType(TypeSymbol? type)
         => type is NamedTypeSymbol named && named.ToFullyQualifiedMetadataName() == "System.Range";
 
-    private BoundExpression BindAssignment(ExpressionSyntax leftSyntax, ExpressionSyntax rightSyntax, SyntaxNode node, SyntaxKind operatorTokenKind, BoundExpression? boundRight = null)
+    protected override BoundExpression BindAssignment(ExpressionSyntax leftSyntax, ExpressionSyntax rightSyntax, SyntaxNode node, SyntaxKind operatorTokenKind, BoundExpression? boundRight = null)
     {
         BoundExpression BindAssignmentValue(TypeSymbol? targetType)
             => boundRight ?? BindExpressionWithTargetType(rightSyntax, targetType);
@@ -3806,11 +3806,6 @@ partial class BlockBinder
         return ErrorExpression(reason: BoundExpressionReason.NotFound);
     }
 
-    private BoundExpression BindAssignmentExpression(AssignmentExpressionSyntax syntax)
-    {
-        return BindAssignment(syntax.Left, syntax.Right, syntax, syntax.OperatorToken.Kind);
-    }
-
     private BoundExpression ConvertValueForAssignment(BoundExpression value, TypeSymbol targetType, SyntaxNode syntax)
     {
         if (targetType.TypeKind == TypeKind.Error || value.Type is null || !ShouldAttemptConversion(value))
@@ -3827,15 +3822,6 @@ partial class BlockBinder
         return ApplyConversion(value, targetType, conversion, syntax);
     }
 
-    private BoundStatement BindAssignmentStatement(AssignmentStatementSyntax syntax)
-    {
-        var bound = BindAssignment(syntax.Left, syntax.Right, syntax, syntax.OperatorToken.Kind);
-        if (bound is BoundAssignmentExpression assignment)
-            return new BoundAssignmentStatement(assignment);
-
-        return new BoundExpressionStatement(bound);
-    }
-
     protected override bool HasUnreachableEndPoint(BlockStatementSyntax block)
     {
         var flow = SemanticModel.AnalyzeControlFlowInternal(
@@ -3843,27 +3829,6 @@ partial class BlockBinder
             block,
             analyzeJumpPoints: false);
         return flow is { Succeeded: true, EndPointIsReachable: false };
-    }
-
-    private BoundExpression BindAssignment(ExpressionOrPatternSyntax leftSyntax, ExpressionSyntax rightSyntax, SyntaxNode node, SyntaxKind operatorTokenKind)
-    {
-        if (leftSyntax is ExpressionSyntax leftExpression)
-            return BindAssignment(leftExpression, rightSyntax, node, operatorTokenKind);
-
-        var right = BindExpression(rightSyntax);
-        if (leftSyntax is PatternSyntax patternSyntax)
-        {
-            if (operatorTokenKind != SyntaxKind.EqualsToken)
-            {
-                _diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(node.GetLocation());
-                return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
-            }
-
-            return BindPatternAssignment(patternSyntax, right, node);
-        }
-
-        _diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(node.GetLocation());
-        return ErrorExpression(right.Type, reason: BoundExpressionReason.NotFound);
     }
 
     private BoundExpression BindMemberAccessExpression(

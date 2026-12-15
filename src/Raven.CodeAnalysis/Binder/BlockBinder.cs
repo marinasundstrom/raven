@@ -69,7 +69,6 @@ partial class BlockBinder : BlockDeclarationBinder
     private int _tempCounter;
     private int _objectInitializerDepth;
     private int _withInitializerDepth;
-    private int _unsafeBlockDepth;
     private int _semanticQueryScopeDepth;
 
     private bool IsInObjectInitializer => _objectInitializerDepth > 0;
@@ -96,8 +95,6 @@ partial class BlockBinder : BlockDeclarationBinder
 
         return false;
     }
-
-    protected override bool IsInUnsafeContext => _unsafeBlockDepth > 0 || base.IsInUnsafeContext;
 
     private static bool IsInitOnly(PropertySymbol property)
         => property.SetMethod?.MethodKind == MethodKind.InitOnly;
@@ -680,113 +677,6 @@ partial class BlockBinder : BlockDeclarationBinder
             isImplicitlyDeclared: true);
     }
 
-    public override BoundStatement BindStatement(StatementSyntax statement)
-    {
-        SemanticModel.ThrowIfDiagnosticBindingCancellationRequested();
-        using var _ = EnterExecutionScope();
-
-        if (TryGetCachedBoundNode(statement) is BoundStatement cached)
-        {
-            RegisterCachedStatementDeclarations(statement, cached);
-            if (statement is PatternDeclarationAssignmentStatementSyntax { ElseClause: not null } &&
-                cached is BoundIfStatement { Condition: BoundIsPatternExpression patternCondition })
-            {
-                RegisterConditionLocals(patternCondition.Pattern);
-            }
-            return cached;
-        }
-
-        BoundStatement boundNode = statement switch
-        {
-            LocalDeclarationStatementSyntax localDeclaration => BindLocalDeclarationStatement(localDeclaration),
-            UseDeclarationStatementSyntax useDeclaration => BindUseDeclarationStatement(useDeclaration),
-            AssignmentStatementSyntax assignmentStatement => BindAssignmentStatement(assignmentStatement),
-            PatternDeclarationAssignmentStatementSyntax patternDeclarationAssignment => BindPatternDeclarationAssignmentStatement(patternDeclarationAssignment),
-            MatchStatementSyntax matchStatement => BindMatchStatement(matchStatement),
-            ExpressionStatementSyntax expressionStmt => BindExpressionStatement(expressionStmt),
-            IfStatementSyntax ifStmt => BindIfStatement(ifStmt),
-            IfPatternStatementSyntax ifPatternStmt => BindIfPatternStatement(ifPatternStmt),
-            WhileStatementSyntax whileStmt => BindWhileStatement(whileStmt),
-            WhilePatternStatementSyntax whilePatternStmt => BindWhilePatternStatement(whilePatternStmt),
-            LoopStatementSyntax loopStmt => BindLoopStatement(loopStmt),
-            LockStatementSyntax lockStmt => BindLockStatement(lockStmt),
-            TryStatementSyntax tryStmt => BindTryStatement(tryStmt),
-            FunctionStatementSyntax function => BindFunction(function),
-            TypeDeclarationStatementSyntax typeDeclarationStatement => BindTypeDeclarationStatement(typeDeclarationStatement),
-            ReturnStatementSyntax returnStatement => BindReturnStatement(returnStatement),
-            ThrowStatementSyntax throwStatement => BindThrowStatement(throwStatement),
-            BlockStatementSyntax blockStmt => BindBlockStatement(blockStmt),
-            CheckedStatementSyntax checkedStatement => BindBlockStatement(checkedStatement.Block),
-            UnsafeStatementSyntax unsafeStatement => BindUnsafeStatement(unsafeStatement),
-            ForStatementSyntax forStmt => BindForStatement(forStmt),
-            LabeledStatementSyntax labeledStatement => BindLabeledStatement(labeledStatement),
-            GotoStatementSyntax gotoStatement => BindGotoStatement(gotoStatement),
-            BreakStatementSyntax breakStatement => BindBreakStatement(breakStatement),
-            ContinueStatementSyntax continueStatement => BindContinueStatement(continueStatement),
-            YieldStatementSyntax yieldStatement => BindYieldStatement(yieldStatement),
-            EmptyStatementSyntax emptyStatement => new BoundExpressionStatement(BoundFactory.UnitExpression()),
-            IncompleteStatementSyntax incompleteStatement => BindIncompleteStatement(incompleteStatement),
-            _ => throw new NotSupportedException($"Unsupported statement: {statement.Kind}")
-        };
-
-        CacheBoundNode(statement, boundNode);
-
-        return boundNode;
-    }
-
-    private void RegisterCachedStatementDeclarations(StatementSyntax syntax, BoundStatement statement)
-    {
-        switch (statement)
-        {
-            case BoundLocalDeclarationStatement:
-            case BoundBlockStatement when syntax is LocalDeclarationStatementSyntax or UseDeclarationStatementSyntax { InBlockClause: null }:
-                RegisterCachedLocals(statement);
-                break;
-
-            case BoundAssignmentStatement { Expression: BoundPatternAssignmentExpression patternAssignment }:
-                RegisterConditionLocals(patternAssignment.Pattern);
-                break;
-        }
-    }
-
-    private BoundStatement BindTypeDeclarationStatement(TypeDeclarationStatementSyntax typeDeclarationStatement)
-    {
-        _ = SemanticModel.EnsureLocalTypeDeclarationBound(typeDeclarationStatement.Declaration, this);
-        return new BoundExpressionStatement(BoundFactory.UnitExpression());
-    }
-
-    private BoundStatement BindIncompleteStatement(IncompleteStatementSyntax incompleteStatement)
-    {
-        var errorExpression = ErrorExpression(Compilation.ErrorTypeSymbol, reason: BoundExpressionReason.OtherError);
-        return new BoundExpressionStatement(errorExpression);
-    }
-
-    private BoundStatement BindUnsafeStatement(UnsafeStatementSyntax unsafeStatement)
-    {
-        _unsafeBlockDepth++;
-        try
-        {
-            return BindBlockStatement(unsafeStatement.Block);
-        }
-        finally
-        {
-            _unsafeBlockDepth--;
-        }
-    }
-
-    private BoundExpression BindUnsafeExpression(UnsafeExpressionSyntax unsafeExpression)
-    {
-        _unsafeBlockDepth++;
-        try
-        {
-            return BindBlock(unsafeExpression.Block, allowReturn: _allowReturnsInExpression || _allowReturnsInBlockExpressionsOnly);
-        }
-        finally
-        {
-            _unsafeBlockDepth--;
-        }
-    }
-
     private BoundExpression BindImplicitParameterlessConstructionIfNeeded(BoundExpression expression, ExpressionSyntax syntax, TypeSymbol? targetType = null)
     {
         if (expression is not BoundTypeExpression typeExpression)
@@ -924,7 +814,7 @@ partial class BlockBinder : BlockDeclarationBinder
             IfExpressionSyntax ifExpression => BindIfExpression(ifExpression),
             IfPatternExpressionSyntax ifPatternExpression => BindIfPatternExpression(ifPatternExpression),
             BlockSyntax block => BindBlock(block, allowReturn: _allowReturnsInExpression || _allowReturnsInBlockExpressionsOnly),
-            UnsafeExpressionSyntax unsafeExpression => BindUnsafeExpression(unsafeExpression),
+            UnsafeExpressionSyntax unsafeExpression => BindUnsafeExpression(unsafeExpression, _allowReturnsInExpression || _allowReturnsInBlockExpressionsOnly),
             IsPatternExpressionSyntax isPatternExpression => BindIsPatternExpression(isPatternExpression),
             MatchExpressionSyntax matchExpression => BindMatchExpression(
                 matchExpression,
@@ -3099,7 +2989,7 @@ partial class BlockBinder : BlockDeclarationBinder
         return new BoundAsExpression(expression, resultType, conversion);
     }
 
-    private BoundStatement BindMatchStatement(MatchStatementSyntax matchStatement)
+    protected override BoundStatement BindMatchStatement(MatchStatementSyntax matchStatement)
     {
         var isImplicitReturn = IsMatchStatementImplicitReturn(matchStatement);
         var armTargetType = isImplicitReturn && _containingSymbol is MethodSymbol method
