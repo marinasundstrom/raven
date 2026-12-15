@@ -19,13 +19,28 @@ public sealed class ImmutableCollectionOperationResultAnalyzerTests : AnalyzerTe
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_InferredMutableListAdd_DoesNotReport()
+    {
+        const string code = """
+            func Test() -> () {
+                let list = [1, 2, 3]
+                list.Add(4)
+            }
+            """;
+
+        CreateAnalyzerVerifier<ImmutableCollectionOperationResultAnalyzer>(code,
+            disabledDiagnostics: [CompilerDiagnostics.ConsoleApplicationRequiresEntryPoint.Id]).Verify();
+    }
+
+    [Fact]
     public void ImmutableListMutationLikeCall_ReportsDiagnosticWhenIgnored()
     {
         const string code = """
 import System.Collections.Immutable.*
 
 func Test() -> () {
-    let list = [1, 2, 3]
+    let list: System.Collections.Immutable.ImmutableList<int> = [1, 2, 3]
     list.Add(4)
 }
 """;
@@ -73,7 +88,7 @@ func Test() -> () {
     {
         const string code = """
 func Test() -> () {
-    let list = [1, 2, 3]
+    let list: System.Collections.Immutable.ImmutableList<int> = [1, 2, 3]
     let newList = list.Add(4)
 }
 """;
@@ -91,7 +106,7 @@ func Test() -> () {
     {
         const string code = """
 func Test() -> () {
-    let list = [1, 2, 3]
+    let list: System.Collections.Immutable.ImmutableList<int> = [1, 2, 3]
     list.Contains(2)
 }
 """;
@@ -109,7 +124,7 @@ func Test() -> () {
     {
         const string code = """
 func Test() -> System.Collections.Immutable.ImmutableList<int> {
-    let list = [1, 2, 3]
+    let list: System.Collections.Immutable.ImmutableList<int> = [1, 2, 3]
     list.Add(4)
 }
 """;
