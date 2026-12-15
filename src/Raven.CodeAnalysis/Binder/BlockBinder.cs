@@ -798,7 +798,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             CollectionExpressionSyntax collection => BindCollectionExpression(collection),
             ArrayExpressionSyntax arrayExpression => BindArrayExpression(arrayExpression),
             ObjectInitializerExpressionSyntax objectInitializer => BindObjectInitializerExpressionForSemanticQuery(objectInitializer),
-            CheckedExpressionSyntax checkedExpression => BindCheckedExpression(checkedExpression),
+            CheckedExpressionSyntax checkedExpression => CheckedBinding.Bind(this, checkedExpression),
             ParenthesizedExpressionSyntax parenthesizedExpression => BindParenthesizedExpression(parenthesizedExpression),
             CastExpressionSyntax castExpression => BindConversionExpression(castExpression),
             AsExpressionSyntax asExpression => BindAsExpression(asExpression),
@@ -843,17 +843,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             _ => throw new NotSupportedException($"Unsupported expression: {syntax.Kind}")
         };
 
-        if (IsCheckedContext(syntax) && boundNode is BoundBinaryExpression checkedBinary &&
-            (checkedBinary.Operator.OperatorKind & ~(BinaryOperatorKind.Lifted | BinaryOperatorKind.Checked)) is
-                BinaryOperatorKind.Addition or BinaryOperatorKind.Subtraction or BinaryOperatorKind.Multiplication &&
-            ((checkedBinary.Operator.OperatorKind & BinaryOperatorKind.Lifted) != 0 ||
-             checkedBinary.Operator.LeftType.TypeKind == TypeKind.Pointer || checkedBinary.Operator.RightType.TypeKind == TypeKind.Pointer))
-        {
-            _diagnostics.ReportCheckedExpressionOperationNotSupported("lifted or pointer arithmetic", syntax.GetLocation());
-            boundNode = ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
-        }
-
-        boundNode = CheckConstantOverflow(boundNode, syntax);
+        boundNode = CheckedBinding.Validate(this, _diagnostics, boundNode, syntax);
 
         if (useContextualCache)
             CacheBoundNode(syntax, boundNode, activeTargetType);
@@ -1346,10 +1336,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
 
                     if (BoundUnaryOperator.TryLookup(Compilation, opKind, operandType, out var op))
                     {
-                        if (IsCheckedContext(unaryExpression) && op.OperatorKind == BoundUnaryOperatorKind.UnaryMinus &&
-                            op.ResultType.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64)
-                            op = op.WithCheckedNegation();
-                        return new BoundUnaryExpression(op, operand);
+                        return new BoundUnaryExpression(CheckedBinding.Unary(op, unaryExpression), operand);
                     }
 
                     var operatorText = SyntaxFacts.GetSyntaxTokenText(opKind) ?? opKind.ToString();
@@ -5144,7 +5131,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             rightScalarType.SpecialType != SpecialType.None &&
             BoundBinaryOperator.TryLookup(Compilation, opKind, left.Type, right.Type, out var predefinedOperator))
         {
-            return new BoundBinaryExpression(left, WithCheckedContext(predefinedOperator, callSyntax ?? leftSyntax), right);
+            return new BoundBinaryExpression(left, CheckedBinding.Binary(predefinedOperator, callSyntax ?? leftSyntax), right);
         }
 
         if (opKind is SyntaxKind.AmpersandAmpersandToken or SyntaxKind.AndToken or SyntaxKind.BarBarToken or SyntaxKind.OrToken)
@@ -5158,7 +5145,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         // 3. Inbyggda operatorer
         if (BoundBinaryOperator.TryLookup(Compilation, opKind, left.Type, right.Type, out var op))
         {
-            return new BoundBinaryExpression(left, WithCheckedContext(op, callSyntax ?? leftSyntax), right);
+            return new BoundBinaryExpression(left, CheckedBinding.Binary(op, callSyntax ?? leftSyntax), right);
         }
 
         // Enum operators accept integer constant zero through the ordinary conversion

@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Checked and unchecked binding (2026-12-15)
+
+C# and Raven now use `CheckedBinding` for lexical overflow context, target
+typing the operand, marking built-in binary arithmetic and signed negation,
+and reporting invalid constant operations. Scope lookup stops at function
+and member boundaries. Runtime arithmetic defaults to unchecked and each
+constant operation uses its own mapped syntax with a checked default.
+Expression validation tests the node and operator before walking ancestors
+for the lifted and pointer restriction. The host supplies the syntax map,
+operand binding and error type. Target capabilities are unchanged.
+
+The focused .NET 11 baseline passed 307 tests. The expanded run passed 507.
+All 22 new shared tests passed in both the 6,682-case C# parity run and
+the 529-case isolated Raven run. The latter used the temporary field-import
+snapshot adjustments below and passed ILVerify. The operator test fixture
+now identifies its numeric types as non-enums. No complete Raven build or
+native neoCLR execution was performed.
+
 ## Compound operators and bound initializer updates (2026-12-15)
 
 C# and Raven now share the assignment token mapping, operand preparation

@@ -128,6 +128,7 @@ public sealed class BoundOperatorExpressionContractTests
                 return result;
             result = Make<NamedTypeSymbol>(SymbolKind.Type, type.ToString(), TypeKind.Struct);
             Set(result, "get_SpecialType", type);
+            Set(result, "get_EnumUnderlyingType", null);
             _types.Add(type, result);
             return result;
         }
