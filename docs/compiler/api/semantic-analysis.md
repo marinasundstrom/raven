@@ -14,6 +14,17 @@ use the ordinary semantic model queries for attached nodes.
 
 ---
 
+## Qualified type lookup
+
+The binder walks namespaces and nested types before falling back to a
+dotted metadata name. An explicit arity applies only to the last segment.
+Zero uses the unsuffixed metadata name. With no requested arity, a
+non-generic definition wins over generic alternatives in the same scope.
+
+Repeated imports of the same definition count once. Distinct terminal
+definitions that survive source and metadata identity selection remain
+ambiguity candidates, even when a single scope supplied them.
+
 ## Type parameters in nested declarations
 
 Type lookup walks from the innermost method or type toward its enclosing

@@ -345,7 +345,6 @@ internal abstract partial class Binder
         if (allowBinderLookup)
             definition = FindNamedTypeForGeneric(g, arity);
 
-        ImmutableArray<NamedTypeSymbol> ambiguousCandidates = ImmutableArray<NamedTypeSymbol>.Empty;
         if (definition is null)
         {
             var lookup = LookupNamedTypeByParts(new[] { name }, importedScopes, arity);
@@ -353,7 +352,6 @@ internal abstract partial class Binder
                 return Ambiguous(g, lookup.Candidates);
 
             definition = lookup.Definition;
-            ambiguousCandidates = lookup.Candidates;
         }
 
         if (definition is null)
@@ -478,8 +476,7 @@ internal abstract partial class Binder
 
         if (q.Right is GenericNameSyntax g)
         {
-            var left = Flatten(q.Left);
-            var parts = left.Concat(new[] { g.Identifier.ValueText }).ToArray();
+            var parts = Flatten(q);
 
             var arity = ComputeGenericArity(g);
             var lookup = LookupNamedTypeByParts(parts, importedScopes, arity);
@@ -1222,197 +1219,9 @@ internal abstract partial class Binder
     /// the terminal segment open so inference-capable callers can retain a generic definition; when both
     /// generic and non-generic definitions exist, the non-generic definition is preferred.
     /// </summary>
-    protected virtual (NamedTypeSymbol? Definition, bool IsAmbiguous, ImmutableArray<NamedTypeSymbol> Candidates)
-        LookupNamedTypeByParts(string[] parts, IReadOnlyList<NamespaceOrTypeSymbol> importedScopes, int? arity = null)
-    {
-        if (parts is null || parts.Length == 0)
-            return (null, false, ImmutableArray<NamedTypeSymbol>.Empty);
-
-        var candidates = ImmutableArray.CreateBuilder<NamedTypeSymbol>();
-        var seen = new HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default);
-
-        foreach (var scope in importedScopes)
-        {
-            var resolved = BindFromScope(scope, parts, arity);
-            if (resolved is null)
-                continue;
-
-            var normalized = NormalizeDefinition(resolved);
-            if (seen.Add(normalized))
-                candidates.Add(normalized);
-        }
-
-        if (candidates.Count == 1)
-            return (candidates[0], false, candidates.ToImmutable());
-
-        if (candidates.Count > 1)
-            return (null, true, candidates.ToImmutable());
-
-        // Fallback: try metadata lookup for fully qualified names.
-        // Note: This cannot reliably represent nested types without '+' separators,
-        // but helps for common namespace-qualified types.
-        var metadataName = string.Join(".", parts);
-        if (arity is not null)
-            metadataName += $"`{arity.Value}";
-        var metadataType = LookupMetadataType(metadataName);
-        if (metadataType is not null)
-            return (metadataType, false, ImmutableArray.Create(metadataType));
-
-        return (null, false, ImmutableArray<NamedTypeSymbol>.Empty);
-
-        NamedTypeSymbol? BindFromScope(NamespaceOrTypeSymbol start, string[] nameParts, int? arity)
-        {
-            NamespaceOrTypeSymbol? current = start;
-
-            // If the start is a namespace, we can walk namespaces/types.
-            // If it's a type, we walk nested types.
-            for (int i = 0; i < nameParts.Length; i++)
-            {
-                var part = nameParts[i];
-                if (string.IsNullOrEmpty(part))
-                    return null;
-
-                if (current is NamespaceSymbol ns)
-                {
-                    // Prefer namespace continuation if possible
-                    var nextNs = ns.LookupNamespace(part) ?? ns.GetMembers(part).OfType<NamespaceSymbol>().FirstOrDefault();
-                    if (nextNs is not null)
-                    {
-                        current = nextNs;
-                        continue;
-                    }
-
-                    // Otherwise resolve as a type in this namespace
-                    var namespaceTypes = ns.GetMembers(part).OfType<NamedTypeSymbol>().ToArray();
-                    if (namespaceTypes.Length > 1)
-                    {
-                        // During declaration completion metadata lookup deliberately avoids source
-                        // binding. Prefer already-declared source types over their bootstrap
-                        // metadata counterparts without re-entering declaration completion.
-                        var sourceNames = namespaceTypes
-                            .Where(type => type.OriginalDefinition is SourceNamedTypeSymbol)
-                            .Select(type => type.ToFullyQualifiedMetadataName())
-                            .ToHashSet(StringComparer.Ordinal);
-                        if (sourceNames.Count > 0)
-                        {
-                            namespaceTypes = namespaceTypes
-                                .Where(type => type.OriginalDefinition is SourceNamedTypeSymbol ||
-                                    !sourceNames.Contains(type.ToFullyQualifiedMetadataName()))
-                                .ToArray();
-                        }
-                    }
-                    var named = namespaceTypes
-                        .Select(type => type.OriginalDefinition is SourceNamedTypeSymbol ? type :
-                            LookupMetadataType(type.ToFullyQualifiedMetadataName()) ?? type)
-                        .Distinct<NamedTypeSymbol>(SymbolEqualityComparer.Default).ToArray();
-                    if (arity is not null && i == nameParts.Length - 1)
-                        named = named.Where(t => t.Arity == arity.Value).ToArray();
-                    if (named.Length == 0)
-                    {
-                        var viaLookupType = LookupTypeInNamespace(ns, part);
-                        if (viaLookupType is NamedTypeSymbol lt)
-                        {
-                            var normalized = NormalizeDefinition(lt);
-                            var hasRequestedArity = arity is null ||
-                                i != nameParts.Length - 1 ||
-                                normalized.Arity == arity.Value;
-                            if (hasRequestedArity)
-                            {
-                                current = normalized;
-                                continue;
-                            }
-                        }
-
-                        if (i == nameParts.Length - 1)
-                        {
-                            var namespaceName = ns.ToString();
-                            var metadataName = string.IsNullOrEmpty(namespaceName)
-                                ? part
-                                : namespaceName + "." + part;
-                            if (arity is not null)
-                                metadataName += $"`{arity.Value}";
-
-                            if (LookupMetadataType(metadataName) is NamedTypeSymbol metadataMatch)
-                            {
-                                current = metadataMatch;
-                                continue;
-                            }
-                        }
-
-                        return null;
-                    }
-
-                    if (named.Length == 1)
-                    {
-                        current = NormalizeDefinition(named[0]);
-                        continue;
-                    }
-
-                    if (arity is null && i == nameParts.Length - 1)
-                    {
-                        var zeroArity = named.FirstOrDefault(static t => t.Arity == 0);
-                        if (zeroArity is not null)
-                        {
-                            current = NormalizeDefinition(zeroArity);
-                            continue;
-                        }
-                    }
-
-                    // Multiple types with the same name in the same namespace (possible with metadata + source merges).
-                    // Treat as ambiguous by returning null here; caller aggregates ambiguity.
-                    return null;
-                }
-
-                if (current is TypeSymbol type)
-                {
-                    var nested = type.GetMembers(part).OfType<NamedTypeSymbol>().ToArray();
-                    if (arity is not null && i == nameParts.Length - 1)
-                        nested = nested.Where(t => t.Arity == arity.Value).ToArray();
-                    if (nested.Length == 1)
-                    {
-                        current = NormalizeDefinition(nested[0]);
-                        continue;
-                    }
-
-                    if (arity is null && i == nameParts.Length - 1)
-                    {
-                        var zeroArity = nested.FirstOrDefault(static t => t.Arity == 0);
-                        if (zeroArity is not null)
-                        {
-                            current = NormalizeDefinition(zeroArity);
-                            continue;
-                        }
-                    }
-
-                    // Not found or ambiguous
-                    return null;
-                }
-
-                return null;
-            }
-
-            return current as NamedTypeSymbol;
-        }
-
-        NamedTypeSymbol? LookupMetadataType(string metadataName)
-            => Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed
-                ? Compilation.SymbolLookup.GetTypeByMetadataNameMetadataOnly(metadataName)
-                : Compilation.GetTypeByMetadataName(metadataName);
-
-        TypeSymbol? LookupTypeInNamespace(NamespaceSymbol namespaceSymbol, string name)
-        {
-            var type = Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed
-                ? namespaceSymbol is SourceNamespaceSymbol sourceNamespace
-                    ? sourceNamespace.LookupTypeDeclared(name)
-                    : namespaceSymbol.GetMembers(name).OfType<TypeSymbol>().FirstOrDefault()
-                : namespaceSymbol.LookupType(name);
-            // Qualified and early namespace lookup must agree with ordinary imports;
-            // merged namespace enumeration is not a metadata identity selection policy.
-            return type is NamedTypeSymbol named && named.OriginalDefinition is not SourceNamedTypeSymbol
-                ? LookupMetadataType(named.ToFullyQualifiedMetadataName()) ?? type
-                : type;
-        }
-    }
+    protected NamedTypeLookupResult LookupNamedTypeByParts(string[] parts,
+        IReadOnlyList<NamespaceOrTypeSymbol> importedScopes, int? arity = null)
+        => NamedTypeLookup.Find(Compilation, parts, importedScopes, arity);
 
     internal bool TryResolveNamedTypeFromTypeSyntax(TypeSyntax syntax, out NamedTypeSymbol? namedType)
     {

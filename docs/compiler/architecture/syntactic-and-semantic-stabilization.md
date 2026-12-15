@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Qualified named-type fallback (2026-12-15)
+
+A direct binder query with no imported scopes found the generic List
+definition but returned null for System.String at arity zero. Only positive
+arities require a metadata suffix. Namespace fallback now uses the metadata
+name and omits the global namespace display string.
+
+Both implementations keep distinct terminal matches from a single scope
+for ambiguity reporting. They compare definitions after source shadowing
+and metadata selection, so repeated imports of one definition still resolve.
+The shared fixtures distinguish assemblies with the same type name and
+check that suppressed lookup never requests source completion.
+
 ## Nested generic method signatures (2026-12-15)
 
 A .NET runtime test for a return type nested through three generic owners

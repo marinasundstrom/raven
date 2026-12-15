@@ -121,9 +121,24 @@ public sealed class BinderScopeContractTests
         Assert.DoesNotContain(before, scope => ReferenceEquals(scope, added));
     }
 
+    [Theory]
+    [InlineData("System.String", 0)]
+    [InlineData("System.Collections.Generic.List", 1)]
+    public void QualifiedMetadataFallbackUsesExactArity(string name, int arity)
+    {
+        var compilation = Compilation.Create("Fallback", [], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var expected = compilation.GetTypeByMetadataName(arity == 0 ? name : $"{name}`{arity}");
+        Assert.NotNull(expected);
+        Assert.Same(expected, new RootBinder(compilation).Lookup(name.Split('.'), arity));
+    }
+
     private sealed class RootBinder(Compilation compilation) : Binder(null)
     {
         public override Compilation Compilation => compilation;
+
+        internal NamedTypeSymbol? Lookup(string[] parts, int arity)
+            => LookupNamedTypeByParts(parts, [], arity).Definition;
     }
 
     private sealed class ScopeProbeBinder(Binder parent, NamespaceSymbol currentNamespace) : Binder(parent)

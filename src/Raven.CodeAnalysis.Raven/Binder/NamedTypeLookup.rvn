@@ -1,0 +1,183 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal readonly record struct NamedTypeLookupResult(Candidates: ImmutableArray<NamedTypeSymbol>) {
+    internal val Definition: NamedTypeSymbol? => if Candidates.Length == 1 then Candidates[0] else null
+
+    internal val IsAmbiguous: bool => Candidates.Length > 1
+}
+
+internal static class NamedTypeLookup {
+    internal static func Find(services: CompilationLookupServices, parts: string[],
+        scopes: IReadOnlyList<NamespaceOrTypeSymbol>, arity: int? = null) -> NamedTypeLookupResult {
+        if parts is null || parts.Length == 0 {
+            return NamedTypeLookupResult(ImmutableArray<NamedTypeSymbol>.Empty)
+        }
+
+        let candidates = ImmutableArray.CreateBuilder<NamedTypeSymbol>(1)
+        for i in 0..scopes.Count {
+            Collect(services, scopes[i], parts, arity, candidates)
+        }
+
+        if candidates.Count == 0 {
+            let name = if parts.Length == 1 then parts[0] else string.Join(".", parts)
+            if let fallback: NamedTypeSymbol = LookupMetadata(services, WithArity(name, arity)) {
+                candidates.Add(fallback)
+            }
+        }
+
+        return NamedTypeLookupResult(candidates.DrainToImmutable())
+    }
+
+    private static func Collect(services: CompilationLookupServices, scope: NamespaceOrTypeSymbol,
+        parts: string[], arity: int?, candidates: ImmutableArray<NamedTypeSymbol>.Builder) -> () {
+        var current = scope
+        for i in 0..parts.Length {
+            let part = parts[i]
+            if string.IsNullOrEmpty(part) {
+                return
+            }
+
+            let terminal = i == parts.Length - 1
+            let ns = current as NamespaceSymbol
+            if !terminal && ns?.LookupNamespace(part) is NamespaceSymbol child {
+                current = child
+                continue
+            }
+
+            let members = current.GetMembers(part)
+            if !terminal && ns is not null && FindNamespace(members) is NamespaceSymbol nested {
+                current = nested
+                continue
+            }
+
+            var requested: int? = if terminal then arity else null
+            if terminal && requested is null && members.Length > 1 && HasNonGeneric(members) {
+                requested = 0
+            }
+
+            var first: NamedTypeSymbol? = null
+            for member in members {
+                let type: NamedTypeSymbol = member else {
+                    continue
+                }
+                if requested is int count && type.Arity != count {
+                    continue
+                }
+
+                var resolved = type
+                if ns is not null && type.OriginalDefinition is not SourceNamedTypeSymbol {
+                    let name = type.ToFullyQualifiedMetadataName()
+                    if members.Length > 1 && HasSource(members, name) {
+                        continue
+                    }
+                    resolved = LookupMetadata(services, name) ?? type
+                }
+
+                let definition = resolved.ConstructedFrom as NamedTypeSymbol ?? resolved
+                if terminal {
+                    AddDistinct(candidates, definition)
+                } else if first is not null && !SymbolEqualityComparer.Default.Equals(first, definition) {
+                    return
+                }
+                first = definition
+            }
+
+            if first is null && ns is NamespaceSymbol owner {
+                first = LookupMissing(services, owner, part, requested, terminal)
+                if terminal && first is NamedTypeSymbol missing {
+                    AddDistinct(candidates, missing)
+                }
+            }
+
+            if terminal {
+                return
+            }
+            let next: NamedTypeSymbol = first else {
+                return
+            }
+            current = next
+        }
+    }
+
+    private static func LookupMissing(services: CompilationLookupServices, ns: NamespaceSymbol,
+        part: string, requested: int?, terminal: bool) -> NamedTypeSymbol? {
+        let type = if services.IsSourceNamespaceLookupDeclarationCompletionSuppressed {
+            (ns as SourceNamespaceSymbol)?.LookupTypeDeclared(part)
+        } else {
+            ns.LookupType(part)
+        }
+        if type is NamedTypeSymbol named && (requested is null || named.Arity == requested) {
+            let resolved = if named.OriginalDefinition is SourceNamedTypeSymbol {
+                named
+            } else {
+                LookupMetadata(services, named.ToFullyQualifiedMetadataName()) ?? named
+            }
+            return resolved.ConstructedFrom as NamedTypeSymbol ?? resolved
+        }
+
+        if !terminal {
+            return null
+        }
+
+        let prefix = if ns.IsGlobalNamespace then null else ns.ToMetadataName()
+        let name = if string.IsNullOrEmpty(prefix) then part else prefix + "." + part
+        return LookupMetadata(services, WithArity(name, requested))
+    }
+
+    private static func WithArity(name: string, arity: int?) -> string {
+        if arity is int count && count > 0 {
+            return "${name}`${count}"
+        }
+        return name
+    }
+
+    private static func LookupMetadata(services: CompilationLookupServices, name: string) -> NamedTypeSymbol? =>
+        if services.IsSourceNamespaceLookupDeclarationCompletionSuppressed {
+            services.TryGetMetadataReferenceTypeByMetadataName(name)
+        } else {
+            services.GetTypeByMetadataName(name)
+        }
+
+    private static func FindNamespace(members: ImmutableArray<Symbol>) -> NamespaceSymbol? {
+        for member in members {
+            if let ns: NamespaceSymbol = member {
+                return ns
+            }
+        }
+        return null
+    }
+
+    private static func HasNonGeneric(members: ImmutableArray<Symbol>) -> bool {
+        for member in members {
+            if member is NamedTypeSymbol { Arity: 0 } {
+                return true
+            }
+        }
+        return false
+    }
+
+    // Source declarations shadow their bootstrap metadata counterparts even during setup.
+    private static func HasSource(members: ImmutableArray<Symbol>, name: string) -> bool {
+        for member in members {
+            if member is NamedTypeSymbol { OriginalDefinition: SourceNamedTypeSymbol } source &&
+                source.ToFullyQualifiedMetadataName() == name {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func AddDistinct(candidates: ImmutableArray<NamedTypeSymbol>.Builder, type: NamedTypeSymbol) -> () {
+        for candidate in candidates {
+            if SymbolEqualityComparer.Default.Equals(candidate, type) {
+                return
+            }
+        }
+        candidates.Add(type)
+    }
+}

@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Qualified named-type lookup (2026-12-15)
+
+Extracted the binder's scope walk into NamedTypeLookup and ported it to
+Raven using CompilationLookupServices. Both versions reuse a segment's
+member list, filter terminal arity before metadata resolution and keep the
+ordered set of distinct matches. Generic qualified names now use one
+flattening pass. The port also fixes non-generic metadata fallback and
+preserves same-scope ambiguity.
+
+On .NET 11, 5,691 C# parity cases and 213 focused compiler tests passed.
+The isolated Raven component passed IL verification and all eight shared
+lookup cases. The focused set includes neoCLR profile checks on the .NET
+host. Native neoCLR execution remains untested.
+
 ## Nested imported signature normalization (2026-12-15)
 
 Resolved the runtime failure discovered during the type-parameter scope
