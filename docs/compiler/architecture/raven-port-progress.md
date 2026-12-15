@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Stored indices in multidimensional arrays (2026-12-15)
+
+The binder rejected inline `^1` but accepted stored `System.Index` values
+for multidimensional array reads and writes. All three stored-index
+regressions failed before the fix. Both implementations now check the
+coordinate type in every dimension and report RAV0021. The .NET runtime
+test for one-dimensional access with a stored index still passes.
+
+All 53 focused tests and 6,568 C# parity cases passed on .NET 11.
+The isolated Raven component passed ILVerify and 393 cases, including all
+14 shared element access tests, with the same temporary reference adjustments
+as the preceding port. No native neoCLR execution was performed.
+
 ## Array and indexer access binding (2026-12-15)
 
 C# and Raven bind indices once in source order, retain the first error,

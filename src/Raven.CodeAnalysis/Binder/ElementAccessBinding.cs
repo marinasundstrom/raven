@@ -53,7 +53,7 @@ internal static class ElementAccessBinding
 
         if (type is ArrayTypeSymbol array)
         {
-            if (values.Length == 1 && IsRange(values[0].Type))
+            if (values.Length == 1 && IndexMetadataName(values[0].Type) == "System.Range")
             {
                 var rangeSyntax = arguments[0].Expression;
                 if (array.Rank != 1)
@@ -71,7 +71,7 @@ internal static class ElementAccessBinding
             return new BoundArrayAccessExpression(receiver, values, array.ElementType);
         }
 
-        if (values.Length == 1 && values[0].Type is { } rangeType && IsRange(rangeType))
+        if (values.Length == 1 && values[0].Type is { } rangeType && IndexMetadataName(rangeType) == "System.Range")
         {
             var members = services.RuntimeSlice(type, rangeType);
             if (members is not null)
@@ -98,21 +98,22 @@ internal static class ElementAccessBinding
             return null;
         foreach (var value in values)
         {
-            if (IsRange(value.Type))
+            var metadataName = IndexMetadataName(value.Type);
+            if (metadataName == "System.Range")
             {
                 if (!write)
                     return Invalid(diagnostics, array, syntax);
                 diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(syntax.GetLocation());
                 return new BoundErrorExpression(array, null, BoundExpressionReason.NotFound);
             }
-            if (rank != 1 && value is BoundIndexExpression)
+            if (rank != 1 && (value is BoundIndexExpression || metadataName == "System.Index"))
                 return Invalid(diagnostics, array, syntax);
         }
         return null;
     }
 
-    private static bool IsRange(TypeSymbol? type)
-        => type is NamedTypeSymbol named && named.ToFullyQualifiedMetadataName() == "System.Range";
+    private static string? IndexMetadataName(TypeSymbol? type)
+        => (type as NamedTypeSymbol)?.ToFullyQualifiedMetadataName();
 
     private static BoundErrorExpression Invalid(DiagnosticBag diagnostics, TypeSymbol type, SyntaxNode syntax)
     {

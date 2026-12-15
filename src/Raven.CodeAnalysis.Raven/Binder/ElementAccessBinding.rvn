@@ -55,7 +55,7 @@ internal static class ElementAccessBinding {
         }
 
         if let array: ArrayTypeSymbol = type {
-            if values.Length == 1 && IsRange(values[0].Type) {
+            if values.Length == 1 && IndexMetadataName(values[0].Type) == "System.Range" {
                 let rangeSyntax = arguments[0].Expression
                 if array.Rank != 1 {
                     return Invalid(diagnostics, array, rangeSyntax)
@@ -76,7 +76,7 @@ internal static class ElementAccessBinding {
             return BoundArrayAccessExpression(receiver, values, array.ElementType)
         }
 
-        if values.Length == 1 && values[0].Type is TypeSymbol rangeType && IsRange(rangeType) {
+        if values.Length == 1 && values[0].Type is TypeSymbol rangeType && IndexMetadataName(rangeType) == "System.Range" {
             if let members: RuntimeRangeSliceMembers = services.RuntimeSlice(type, rangeType) {
                 return Slice(services, receiver, type, values[0], rangeType, syntax, members)
             }
@@ -107,22 +107,23 @@ internal static class ElementAccessBinding {
             return null
         }
         for value in values {
-            if IsRange(value.Type) {
+            let metadataName = IndexMetadataName(value.Type)
+            if metadataName == "System.Range" {
                 if !write {
                     return Invalid(diagnostics, array, syntax)
                 }
                 DiagnosticBagExtensions.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(diagnostics, syntax.GetLocation())
                 return BoundErrorExpression(array, null, BoundExpressionReason.NotFound)
             }
-            if rank != 1 && value is BoundIndexExpression {
+            if rank != 1 && (value is BoundIndexExpression || metadataName == "System.Index") {
                 return Invalid(diagnostics, array, syntax)
             }
         }
         return null
     }
 
-    private static func IsRange(type: TypeSymbol?) -> bool =>
-        type is NamedTypeSymbol named && named.ToFullyQualifiedMetadataName() == "System.Range"
+    private static func IndexMetadataName(type: TypeSymbol?) -> string? =>
+        (type as NamedTypeSymbol)?.ToFullyQualifiedMetadataName()
 
     private static func Invalid(diagnostics: DiagnosticBag, type: TypeSymbol, syntax: SyntaxNode) -> BoundErrorExpression {
         DiagnosticBagExtensions.ReportCannotApplyIndexingWithToAnExpressionOfType(diagnostics,

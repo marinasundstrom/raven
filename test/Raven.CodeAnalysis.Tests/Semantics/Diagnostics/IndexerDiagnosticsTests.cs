@@ -8,6 +8,26 @@ public class IndexerDiagnosticsTests : DiagnosticTestBase
 {
     [Theory]
     [Trait("Target", "Shared")]
+    [InlineData("let value = items[index, 0]")]
+    [InlineData("items[index, 0] = 2")]
+    [InlineData("items[index, 0] += 2")]
+    [InlineData("let value = items[^1, 0]")]
+    public void MatrixRejectsStoredAndInlineIndex(string statement)
+    {
+        var source = $$"""
+            func Main() {}
+
+            func test(items: int[,], index: System.Index) {
+                {{statement}}
+            }
+            """;
+        var errors = CreateVerifier(source).GetResult().Compilation.GetDiagnostics()
+            .Where(d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Equal("RAV0021", Assert.Single(errors).Id);
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
     [InlineData("int[]", "let value = items[0, 1]")]
     [InlineData("int[]", "items[0, 1] = 2")]
     [InlineData("int[]", "items[0, 1] += 2")]

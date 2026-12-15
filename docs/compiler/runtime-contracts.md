@@ -2004,6 +2004,9 @@ and source diagnostics remain shared binder responsibilities.
 `ElementAccessBinding` binds all indices in source order before returning
 the first error. Reads and both simple and compound writes check the
 array rank at the access site. A mismatch reports RAV0021 once.
+For multidimensional arrays, the binder also reports RAV0021 for an
+inline from-end index or a coordinate of type `System.Index`. Only the
+one-dimensional array path resolves such indices against the length.
 A rank-one range read uses the target slice contract, while assigning to
 that slice reports RAV0131. The binder asks
 `Compilation.ResolveArraySliceMethod` for a semantic method symbol; the selected

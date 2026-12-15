@@ -120,7 +120,9 @@ Array element types retain their generic arguments and nullability. Raven also
 uses CLR multidimensional array shapes such as `T[,]` where that syntax is
 accepted. Reading an element, assigning to it, and updating it with a compound
 assignment all require one index per dimension. For example, use `row[i]`
-for `int[]` and `matrix[i, j]` for `int[,]`. A single range on a
+for `int[]` and `matrix[i, j]` for `int[,]`. Only one-dimensional arrays
+accept from-end indices such as `^1` or stored `System.Index` values.
+A single range on a
 one-dimensional array selects a [slice](operators.md) and cannot be an
 assignment target.
 

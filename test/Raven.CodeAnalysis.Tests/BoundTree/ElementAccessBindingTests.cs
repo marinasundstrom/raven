@@ -14,6 +14,9 @@ public sealed class ElementAccessBindingTests
     [InlineData(1, "i, j", false)]
     [InlineData(2, "i", false)]
     [InlineData(2, "i, j", true)]
+    [InlineData(1, "index", true)]
+    [InlineData(2, "index, j", false)]
+    [InlineData(2, "i, index", false)]
     public void ReadAndWriteRequireOneIndexPerDimension(int rank, string indices, bool valid)
     {
         var host = new Services();
@@ -121,6 +124,7 @@ public sealed class ElementAccessBindingTests
         }
 
         public NamedTypeSymbol Item { get; } = Named("System", "System.Int32");
+        private TypeSymbol IndexType { get; } = Named("System", "System.Index");
         public TypeSymbol RangeType { get; } = Named("System", "System.Range");
         public TypeSymbol SliceResult { get; } = Named("A", "Slice");
         public TypeSymbol Offsets { get; } = Named("A", "Offsets");
@@ -135,7 +139,12 @@ public sealed class ElementAccessBindingTests
         {
             var name = syntax.ToString();
             Names.Add(name);
-            BoundExpression value = FailIndices ? new BoundErrorExpression(Item) : new BoundTypeExpression(name == "range" ? RangeType : Item);
+            BoundExpression value = FailIndices ? new BoundErrorExpression(Item) : new BoundTypeExpression(name switch
+            {
+                "range" => RangeType,
+                "index" => IndexType,
+                _ => Item
+            });
             Values.Add(value);
             return value;
         }
