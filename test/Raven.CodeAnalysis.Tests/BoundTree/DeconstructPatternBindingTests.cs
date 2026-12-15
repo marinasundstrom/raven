@@ -313,6 +313,98 @@ public sealed class DeconstructPatternBindingTests
         Assert.Equal(nullable, ParameterPatternCoverage.FindFailure(services, services.Input, pattern) is not null);
     }
 
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    public void LogicalCoverageReportsTheWholePattern(bool either, bool constant, bool covered)
+    {
+        var services = new DispatchServices { Compatible = false };
+        var capture = new BoundDeclarationPattern(services.Input, new BoundDiscardDesignator(services.Input));
+        BoundPattern other = constant ? new BoundConstantPattern(new BoundTypeExpression(services.Input)) : new BoundDiscardPattern(services.Input);
+        BoundPattern pattern = either ? new BoundOrPattern(other, capture) : new BoundAndPattern(other, capture);
+        var failure = ParameterPatternCoverage.FindFailure(services, services.Input, pattern);
+        Assert.Equal(covered, failure is null);
+        if (!covered)
+            Assert.Same(pattern, failure!.Value.Pattern);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LogicalOperandChecksNestedTupleAndExtensionOutputs(bool compatible)
+    {
+        var services = new DispatchServices { Compatible = compatible };
+        services.Types = [services.Input];
+        var capture = new BoundDeclarationPattern(services.Narrowed, new BoundDiscardDesignator(services.Narrowed));
+        var nominal = new BoundDeconstructPattern(services.Input, services.Input, null, services.Method(true, 1), [capture]);
+        var tuple = new BoundPositionalPattern(services.Input, [nominal]);
+        var pattern = new BoundOrPattern(tuple, new BoundConstantPattern(new BoundTypeExpression(services.Input)));
+        Assert.Equal(compatible, ParameterPatternCoverage.FindFailure(services, services.Input, pattern) is null);
+    }
+
+    [Fact]
+    public void UnitConstantOnlyCoversUnit()
+    {
+        var services = new DispatchServices();
+        Set(services.UnitTypeSymbol, "get_SpecialType", SpecialType.System_Unit);
+        var pattern = new BoundConstantPattern(new BoundUnitExpression(services.UnitTypeSymbol));
+        Assert.Null(ParameterPatternCoverage.FindFailure(services, services.UnitTypeSymbol, pattern));
+        Assert.NotNull(ParameterPatternCoverage.FindFailure(services, services.Input, pattern));
+    }
+
+    [Theory]
+    [InlineData("Row(let x), Row(let y), x: int", true)]
+    [InlineData("Row(let x), Row(let x), z: int", true)]
+    [InlineData("Row(let x), Row(let y), z: int", false)]
+    [InlineData("Row(_), Row(_), z: int", false)]
+    public void NamedPatternsCheckLaterNamesAndBindInParameterOrder(string source, bool duplicate)
+    {
+        var services = new DispatchServices();
+        var syntax = SyntaxTree.ParseText($"func read({source}) {{ }}").GetRoot().DescendantNodes().OfType<ParameterSyntax>().ToArray();
+        Assert.Equal(3, syntax.Length);
+        var parameters = syntax.Select((node, index) =>
+        {
+            var parameter = Make<ParameterSymbol>(SymbolKind.Parameter, index == 2 ? node.Identifier.ValueText : "x");
+            Set(parameter, "get_Type", services.Input);
+            Set(parameter, "get_HasImplicitName", index != 2);
+            Set(parameter, "get_RefKind", RefKind.None);
+            Set(parameter, "get_DeclaringSyntaxReferences", ImmutableArray.Create(node.GetReference()));
+            return parameter;
+        }).ToImmutableArray();
+        var method = Make<MethodSymbol>(SymbolKind.Method, "read");
+        Set(method, "get_Parameters", parameters);
+        var statements = NamedParameterBinding.Bind(services, services.Diagnostics, method);
+        Assert.Equal(2, statements.Length);
+        for (var i = 0; i < statements.Length; i++)
+        {
+            var statement = Assert.IsType<BoundExpressionStatement>(statements[i]);
+            var assignment = Assert.IsType<BoundPatternAssignmentExpression>(statement.Expression);
+            Assert.Same(parameters[i], Assert.IsType<BoundParameterAccess>(assignment.Right).Parameter);
+        }
+        if (duplicate)
+            Assert.Equal("RAV0167", Assert.Single(services.Diagnostics.AsEnumerable()).Id);
+        else
+            Assert.True(services.Diagnostics.IsEmpty);
+    }
+
+    [Fact]
+    public void NoBindablePatternSkipsParameterNameLookup()
+    {
+        var services = new DispatchServices();
+        var byRef = Make<ParameterSymbol>(SymbolKind.Parameter, "first");
+        Set(byRef, "get_RefKind", RefKind.Ref);
+        var imported = Make<ParameterSymbol>(SymbolKind.Parameter, "second");
+        Set(imported, "get_RefKind", RefKind.None);
+        Set(imported, "get_DeclaringSyntaxReferences", ImmutableArray<SyntaxReference>.Empty);
+        var method = Make<MethodSymbol>(SymbolKind.Method, "read");
+        Set(method, "get_Parameters", ImmutableArray.Create(byRef, imported));
+        var statements = NamedParameterBinding.Bind(services, services.Diagnostics, method);
+        Assert.True(statements.IsEmpty);
+        Assert.True(services.Diagnostics.IsEmpty);
+    }
+
     private sealed class DispatchServices : Services, PatternAssignmentServices, DeconstructionAssignmentServices, BoundNodeTypeProvider, ParameterPatternServices
     {
         public List<string> LocalLookups { get; } = [];
@@ -392,7 +484,9 @@ public sealed class DeconstructPatternBindingTests
         public SequencePatternServices Sequence => this;
         public TypeSymbol Unwrap(TypeSymbol input) => input;
         public bool CanBeNull(TypeSymbol input) => NullableInput;
-        public bool IsTotal(TypeSymbol input, BoundPattern pattern) => pattern is BoundDiscardPattern or BoundDeclarationPattern;
+        public bool Equivalent(TypeSymbol left, TypeSymbol right) => ReferenceEquals(left, right);
+        public ImmutableArray<TypeSymbol> TupleElements(TypeSymbol input) => Types;
+        public PatternAssignmentServices Assignments => this;
         public BoundPattern? CachedPattern(PatternSyntax syntax) => Patterns.FirstOrDefault(entry => entry.Syntax == syntax).Pattern;
 
         public TypeSymbol GetSliceType(TypeSymbol input, TypeSymbol element, int? length)

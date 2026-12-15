@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Named parameter bindings and logical coverage (2026-12-15)
+
+C# and Raven build destructuring statements in parameter order and check
+captures against all explicit parameter names, including later ones. Both
+defer allocating the statement builder and name set until needed. Methods
+without parameter patterns avoid both allocations. By-reference parameters
+and imported parameters without syntax produce no binding statements.
+
+The pattern coverage component now evaluates constants, declarations and
+logical operands directly. It preserves the combined pattern as the failure
+site and skips the receiver when checking extension Deconstruct outputs.
+The host supplies tuple elements, type equivalence and assignment checks.
+
+On .NET 11 the baseline passed 622 tests. With 12 new shared cases, 634
+focused tests and 6,420 C# parity cases passed. The isolated Raven build
+passed 230 shared tests and IL verification. The temporary reference used
+the preceding slice's adjustments for friend access and the closed
+BoundPattern hierarchy. Production metadata was unchanged. These results
+do not establish full bootstrap or native neoCLR execution.
+
 ## Parameter pattern coverage (2026-12-15)
 
 C# and Raven now walk nested parameter patterns in source order and

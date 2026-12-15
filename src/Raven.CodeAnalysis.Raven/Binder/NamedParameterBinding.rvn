@@ -1,0 +1,65 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class NamedParameterBinding {
+    internal static func Bind(services: ParameterPatternServices, diagnostics: DiagnosticBag,
+        method: MethodSymbol) -> ImmutableArray<BoundStatement> {
+        let parameters = method.Parameters
+        var statements: ImmutableArray<BoundStatement>.Builder? = null
+        var names: HashSet<string>? = null
+        for parameter in parameters {
+            if RefKindFacts.IsByRef(parameter.RefKind) {
+                continue
+            }
+            let references = parameter.DeclaringSyntaxReferences
+            if references.IsDefaultOrEmpty {
+                continue
+            }
+            let syntax: ParameterSyntax = references[0].GetSyntax() else {
+                continue
+            }
+            let pattern: PatternSyntax = syntax.Pattern else {
+                continue
+            }
+
+            for node in pattern.DescendantNodesAndSelf() {
+                let designation: SingleVariableDesignationSyntax = node else {
+                    continue
+                }
+                let name = designation.Identifier.ValueText
+                if name == "_" {
+                    continue
+                }
+                let seen = names ?? ExplicitNames(parameters)
+                names = seen
+                if !seen.Add(name) {
+                    DiagnosticBagExtensions.ReportVariableAlreadyDefined(diagnostics, name, designation.GetLocation())
+                }
+            }
+
+            let assignment = PatternAssignmentBinding.BindAssignment(services.Assignments, diagnostics, pattern,
+                BoundParameterAccess(parameter), pattern, SyntaxKind.ValKeyword)
+            if let bound: BoundPatternAssignmentExpression = assignment {
+                ParameterPatternCoverage.Validate(services, diagnostics, pattern, parameter.Type, bound.Pattern)
+            }
+            let builder = statements ?? ImmutableArray.CreateBuilder<BoundStatement>()
+            builder.Add(BoundExpressionStatement(assignment))
+            statements = builder
+        }
+        return statements?.DrainToImmutable() ?? ImmutableArray<BoundStatement>.Empty
+    }
+
+    private static func ExplicitNames(parameters: ImmutableArray<ParameterSymbol>) -> HashSet<string> {
+        // A designation can also collide with a later parameter.
+        let names = HashSet<string>()
+        for parameter in parameters {
+            if !parameter.HasImplicitName {
+                names.Add(parameter.Name)
+            }
+        }
+        return names
+    }
+}

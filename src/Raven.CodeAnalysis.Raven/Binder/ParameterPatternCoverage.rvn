@@ -1,6 +1,7 @@
 namespace Raven.CodeAnalysis
 
 import System.*
+import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 import Raven.CodeAnalysis.Text.*
@@ -16,7 +17,11 @@ internal interface ParameterPatternServices {
 
     func CanAssign(target: TypeSymbol, source: TypeSymbol) -> bool
 
-    func IsTotal(input: TypeSymbol, pattern: BoundPattern) -> bool
+    func Equivalent(left: TypeSymbol, right: TypeSymbol) -> bool
+
+    func TupleElements(input: TypeSymbol) -> ImmutableArray<TypeSymbol>
+
+    val Assignments: PatternAssignmentServices { get; }
 
     func CachedPattern(syntax: PatternSyntax) -> BoundPattern?
 }
@@ -163,10 +168,79 @@ internal static class ParameterPatternCoverage {
                 return null
             }
             _ => {
-                if services.IsTotal(input, pattern) {
+                if IsTotal(services, input, pattern) {
                     return null
                 }
                 return ParameterPatternFailure(input, pattern)
+            }
+        }
+    }
+
+    // Logical operands are tested for totality without reporting a failure on either operand.
+    private static func IsTotal(services: ParameterPatternServices, input: TypeSymbol, pattern: BoundPattern) -> bool {
+        match pattern {
+            BoundDiscardPattern => {
+                return true
+            }
+            BoundConstantPattern constant => {
+                return input.SpecialType == SpecialType.System_Unit && constant.Expression is BoundUnitExpression
+            }
+            BoundDeclarationPattern declaration => {
+                let declared = services.Unwrap(declaration.DeclaredType)
+                return declared.TypeKind == TypeKind.Error || input.TypeKind == TypeKind.Error ||
+                    services.Equivalent(declared, input) || services.CanAssign(declared, input)
+            }
+            BoundPositionalPattern tuple => {
+                let types = services.TupleElements(input)
+                if types.IsEmpty {
+                    return input.SpecialType == SpecialType.System_Unit && tuple.Elements.IsEmpty
+                }
+                if types.Length != tuple.Elements.Length {
+                    return false
+                }
+                for i in 0..types.Length {
+                    if !IsTotal(services, services.Unwrap(types[i]), tuple.Elements[i]) {
+                        return false
+                    }
+                }
+                return true
+            }
+            BoundDeconstructPattern nominal => {
+                if services.CanBeNull(input) || nominal.NarrowedType is TypeSymbol receiver && !services.CanAssign(receiver, input) {
+                    return false
+                }
+                let method = nominal.DeconstructMethod
+                let parameters = method.Parameters
+                let offset = if method.IsExtensionMethod { 1 } else { 0 }
+                if parameters.Length - offset != nominal.Arguments.Length {
+                    return false
+                }
+                for i in 0..nominal.Arguments.Length {
+                    if !IsTotal(services, services.Unwrap(parameters[i + offset].Type), nominal.Arguments[i]) {
+                        return false
+                    }
+                }
+                return true
+            }
+            BoundPropertyPattern property => {
+                if services.CanBeNull(input) || property.NarrowedType is TypeSymbol narrowed && !services.CanAssign(narrowed, input) {
+                    return false
+                }
+                for member in property.Properties {
+                    if !IsTotal(services, services.Unwrap(member.Type), member.Pattern) {
+                        return false
+                    }
+                }
+                return true
+            }
+            BoundOrPattern either => {
+                return IsTotal(services, input, either.Left) || IsTotal(services, input, either.Right)
+            }
+            BoundAndPattern both => {
+                return IsTotal(services, input, both.Left) && IsTotal(services, input, both.Right)
+            }
+            _ => {
+                return false
             }
         }
     }

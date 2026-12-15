@@ -1,6 +1,4 @@
-using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Linq;
 
 using Raven.CodeAnalysis.Syntax;
 
@@ -9,32 +7,9 @@ namespace Raven.CodeAnalysis;
 internal partial class BlockBinder : ParameterPatternServices
 {
     internal ImmutableArray<BoundStatement> BindNamedParameterPatterns(MethodSymbol method)
-    {
-        var statements = ImmutableArray.CreateBuilder<BoundStatement>();
-        var names = new HashSet<string>(method.Parameters.Where(parameter => !parameter.HasImplicitName)
-            .Select(parameter => parameter.Name));
-        foreach (var parameter in method.Parameters)
-        {
-            if (parameter.RefKind.IsByRef)
-                continue;
-            if (parameter.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not ParameterSyntax { Pattern: { } pattern })
-                continue;
+        => NamedParameterBinding.Bind(this, _diagnostics, method);
 
-            foreach (var designation in pattern.DescendantNodesAndSelf().OfType<SingleVariableDesignationSyntax>())
-            {
-                var name = designation.Identifier.ValueText;
-                if (name != "_" && !names.Add(name))
-                    _diagnostics.ReportVariableAlreadyDefined(name, designation.GetLocation());
-            }
-
-            var assignment = BindPatternAssignment(pattern, new BoundParameterAccess(parameter), pattern, SyntaxKind.ValKeyword);
-            if (assignment is BoundPatternAssignmentExpression patternAssignment)
-                ValidateParameterPattern(pattern, parameter.Type, patternAssignment.Pattern);
-            statements.Add(new BoundExpressionStatement(assignment));
-        }
-
-        return statements.ToImmutable();
-    }
+    PatternAssignmentServices ParameterPatternServices.Assignments => this;
 
     private BoundPattern BindStructuralParameterPattern(
         PatternSyntax syntax, TypeSymbol inputType, SyntaxKind bindingKeyword)
@@ -64,7 +39,9 @@ internal partial class BlockBinder : ParameterPatternServices
 
     bool ParameterPatternServices.CanAssign(TypeSymbol target, TypeSymbol source) => IsAssignable(target, source, out _);
 
-    bool ParameterPatternServices.IsTotal(TypeSymbol input, BoundPattern pattern) => IsTotalPattern(input, pattern);
+    bool ParameterPatternServices.Equivalent(TypeSymbol left, TypeSymbol right) => ArePatternTypesEquivalent(left, right);
+
+    ImmutableArray<TypeSymbol> ParameterPatternServices.TupleElements(TypeSymbol input) => GetTupleElementTypes(input);
 
     BoundPattern? ParameterPatternServices.CachedPattern(PatternSyntax syntax) => TryGetCachedBoundNode(syntax) as BoundPattern;
 }

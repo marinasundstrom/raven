@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
@@ -10,7 +12,9 @@ internal interface ParameterPatternServices
     TypeSymbol Unwrap(TypeSymbol input);
     bool CanBeNull(TypeSymbol input);
     bool CanAssign(TypeSymbol target, TypeSymbol source);
-    bool IsTotal(TypeSymbol input, BoundPattern pattern);
+    bool Equivalent(TypeSymbol left, TypeSymbol right);
+    ImmutableArray<TypeSymbol> TupleElements(TypeSymbol input);
+    PatternAssignmentServices Assignments { get; }
     BoundPattern? CachedPattern(PatternSyntax syntax);
 }
 
@@ -130,7 +134,58 @@ internal static class ParameterPatternCoverage
                 return services.CanBeNull(input) || !dictionary.Entries.IsEmpty ? new ParameterPatternFailure(input, pattern) : null;
 
             default:
-                return services.IsTotal(input, pattern) ? null : new ParameterPatternFailure(input, pattern);
+                return IsTotal(services, input, pattern) ? null : new ParameterPatternFailure(input, pattern);
+        }
+    }
+
+    // Logical operands are tested for totality without reporting a failure on either operand.
+    private static bool IsTotal(ParameterPatternServices services, TypeSymbol input, BoundPattern pattern)
+    {
+        switch (pattern)
+        {
+            case BoundDiscardPattern:
+                return true;
+            case BoundConstantPattern constant:
+                return input.SpecialType == SpecialType.System_Unit && constant.Expression is BoundUnitExpression;
+            case BoundDeclarationPattern declaration:
+                var declared = services.Unwrap(declaration.DeclaredType);
+                return declared.TypeKind == TypeKind.Error || input.TypeKind == TypeKind.Error ||
+                    services.Equivalent(declared, input) || services.CanAssign(declared, input);
+            case BoundPositionalPattern tuple:
+                var types = services.TupleElements(input);
+                if (types.IsEmpty)
+                    return input.SpecialType == SpecialType.System_Unit && tuple.Elements.IsEmpty;
+                if (types.Length != tuple.Elements.Length)
+                    return false;
+                for (var i = 0; i < types.Length; i++)
+                    if (!IsTotal(services, services.Unwrap(types[i]), tuple.Elements[i]))
+                        return false;
+                return true;
+            case BoundDeconstructPattern nominal:
+                if (services.CanBeNull(input) || nominal.NarrowedType is { } receiver && !services.CanAssign(receiver, input))
+                    return false;
+                var method = nominal.DeconstructMethod;
+                var parameters = method.Parameters;
+                var offset = method.IsExtensionMethod ? 1 : 0;
+                if (parameters.Length - offset != nominal.Arguments.Length)
+                    return false;
+                for (var i = 0; i < nominal.Arguments.Length; i++)
+                    if (!IsTotal(services, services.Unwrap(parameters[i + offset].Type), nominal.Arguments[i]))
+                        return false;
+                return true;
+            case BoundPropertyPattern property:
+                if (services.CanBeNull(input) || property.NarrowedType is { } narrowed && !services.CanAssign(narrowed, input))
+                    return false;
+                foreach (var member in property.Properties)
+                    if (!IsTotal(services, services.Unwrap(member.Type), member.Pattern))
+                        return false;
+                return true;
+            case BoundOrPattern either:
+                return IsTotal(services, input, either.Left) || IsTotal(services, input, either.Right);
+            case BoundAndPattern both:
+                return IsTotal(services, input, both.Left) && IsTotal(services, input, both.Right);
+            default:
+                return false;
         }
     }
 
