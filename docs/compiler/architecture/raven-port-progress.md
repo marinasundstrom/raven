@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Binder type resolution contracts and generic arguments (2026-12-15)
+
+Started the Raven Binder partial with the type resolution options, results,
+failure kinds, issues and generic argument builder. The builder retains
+argument order, keeps nested diagnostics and distinguishes an ambiguous
+argument from an ambiguous outer type. It only creates diagnostic builders
+on failure. A successful list transfers its storage without a placeholder
+type lookup. The C# binder uses one construction path for simple, nested,
+qualified and namespace-qualified generic names.
+
+On .NET 11, 5,695 C# parity cases and 242 focused compiler tests passed,
+including target capability and native structural function binding tests.
+The isolated Raven partial compiled against the library from `7b30a2f1f`,
+passed IL verification and passed all four shared contract tests.
+The recursive binder dispatcher remains in C#. Native neoCLR execution
+was not tested.
+
 ## Full Raven library integration at `7b30a2f1f` (2026-12-15)
 
 The frozen .NET 11 bootstrap driver built the Raven library from the

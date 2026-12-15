@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Generic argument binding no longer resolves `System.Object` as a placeholder for success. Diagnostic storage is allocated only when an argument fails.
+
 - 2026-12-15: Fixed qualified lookup of non-generic types through metadata fallback and preserved ambiguous type candidates from the same scope.
 
 - 2026-12-15: Fixed a .NET `MissingMethodException` when calling imported methods with nested generic parameter or return types containing primitive arguments.

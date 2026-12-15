@@ -10,98 +10,6 @@ namespace Raven.CodeAnalysis;
 internal abstract partial class Binder
 {
     // -----------------------------
-    // Options + Result
-    // -----------------------------
-
-    public enum TypeResolutionFailureKind
-    {
-        None = 0,
-
-        UnsupportedTypeSyntax,
-        IntersectionTypeNotSupported,
-        TypeNotFound,
-        GenericTypeNotFound,
-        QualifiedTypeNotFound,
-        QualifiedGenericTypeNotFound,
-        UnknownPredefinedKeyword,
-        FrameworkTypeNotFound,
-
-        ArityMismatch,
-
-        TypeArgumentAmbiguous,
-        TypeArgumentFailed,
-
-        TupleElementFailed,
-        FunctionParameterFailed,
-        FunctionReturnFailed,
-        UnionElementFailed,
-
-        ArrayElementFailed,
-        ByRefElementFailed,
-        PointerElementFailed,
-        NullableUnderlyingFailed,
-        NullableValueTypesNotAllowed,
-        PointerTypeRequiresUnsafe,
-
-        Ambiguous
-    }
-
-    public enum SubstitutionPrecedence
-    {
-        BinderWins = 0,
-        OptionsWin = 1
-    }
-
-    public sealed class TypeResolutionOptions
-    {
-        /// <summary>
-        /// Optional substitutions used when binding identifier type syntax (e.g. "T").
-        /// If a name exists here, it wins over normal name lookup (subject to precedence).
-        /// </summary>
-        public IReadOnlyDictionary<string, TypeSymbol>? TypeParameterSubstitutions { get; init; }
-
-        /// <summary>
-        /// If provided, these scopes are used for name lookup instead of the binder’s usual imports.
-        /// </summary>
-        public IReadOnlyList<NamespaceOrTypeSymbol>? ImportedScopesOverride { get; init; }
-
-        public SubstitutionPrecedence SubstitutionPrecedence { get; init; } = SubstitutionPrecedence.OptionsWin;
-    }
-
-    public sealed record ResolveTypeResult
-    {
-        public required TypeSymbol ResolvedType { get; init; }
-        public NamedTypeSymbol? ResolvedNamedDefinition { get; init; }
-        public ImmutableArray<TypeSymbol> ResolvedTypeArguments { get; init; } = ImmutableArray<TypeSymbol>.Empty;
-
-        public bool IsAmbiguous { get; init; }
-        public ImmutableArray<NamedTypeSymbol> AmbiguousCandidates { get; init; } = ImmutableArray<NamedTypeSymbol>.Empty;
-
-        public bool Failed { get; init; }
-        public ImmutableArray<TypeResolutionFailureKind> FailureKinds { get; init; } = ImmutableArray<TypeResolutionFailureKind>.Empty;
-
-        public sealed record ResolutionIssue(
-            TypeSyntax Syntax,
-            TypeResolutionFailureKind Kind,
-            ImmutableArray<NamedTypeSymbol> Candidates)
-        {
-            public static ResolutionIssue Failure(TypeSyntax syntax, TypeResolutionFailureKind kind) =>
-                new(syntax, kind, ImmutableArray<NamedTypeSymbol>.Empty);
-
-            public static ResolutionIssue Ambiguous(TypeSyntax syntax, IEnumerable<NamedTypeSymbol> candidates) =>
-                new(syntax, TypeResolutionFailureKind.Ambiguous, candidates.ToImmutableArray());
-        }
-
-        public ImmutableArray<ResolutionIssue> Issues { get; init; } = ImmutableArray<ResolutionIssue>.Empty;
-
-        public bool Success =>
-            ResolvedType is not null &&
-            ResolvedType.TypeKind != TypeKind.Error &&
-            !IsAmbiguous &&
-            !Failed;
-    }
-
-    // -----------------------------
     // Public/Protected entry points (Roslyn-ish)
     // -----------------------------
 
@@ -329,9 +237,9 @@ internal abstract partial class Binder
         if (name == "ReturnType" && Compilation.SupportsFunctionReturnTypeProjection)
         {
             var arguments = BindTypeArguments(g.TypeArgumentList, typeParams, importedScopes, allowBinderLookup);
-            if (!arguments.Success) return arguments;
-            if (arguments.ResolvedTypeArguments.Length != 1) return Fail(g, TypeResolutionFailureKind.GenericTypeNotFound);
-            var operand = arguments.ResolvedTypeArguments[0];
+            if (arguments.Failure is { } failure) return failure;
+            if (arguments.Arguments.Length != 1) return Fail(g, TypeResolutionFailureKind.GenericTypeNotFound);
+            var operand = arguments.Arguments[0];
             if (operand is StructuralFunctionTypeSymbol function)
                 return new ResolveTypeResult { ResolvedType = function.ReturnType.SpecialType == SpecialType.System_Void ? Compilation.GetSpecialType(SpecialType.System_Unit) : function.ReturnType };
             if (operand is TypeParameterSymbol parameter && parameter.ConstraintKind.HasFlag(TypeParameterConstraintKind.FunctionType))
@@ -357,20 +265,7 @@ internal abstract partial class Binder
         if (definition is null)
             return Fail(g, TypeResolutionFailureKind.GenericTypeNotFound);
 
-        if (HasOmittedTypeArguments(g.TypeArgumentList))
-        {
-            return new ResolveTypeResult
-            {
-                ResolvedType = definition,
-                ResolvedNamedDefinition = definition
-            };
-        }
-
-        var args = BindTypeArguments(g.TypeArgumentList, typeParams, importedScopes, allowBinderLookup);
-        if (!args.Success)
-            return args;
-
-        return Construct(definition, args.ResolvedTypeArguments);
+        return BindGenericDefinition(definition, g.TypeArgumentList, typeParams, importedScopes, allowBinderLookup);
     }
 
     // -----------------------------
@@ -439,22 +334,7 @@ internal abstract partial class Binder
 
                     if (nestedCandidates.Length == 1)
                     {
-                        var nestedDef = nestedCandidates[0];
-
-                        if (HasOmittedTypeArguments(rg.TypeArgumentList))
-                        {
-                            return new ResolveTypeResult
-                            {
-                                ResolvedType = nestedDef,
-                                ResolvedNamedDefinition = nestedDef
-                            };
-                        }
-
-                        var args = BindTypeArguments(rg.TypeArgumentList, typeParams, importedScopes, allowBinderLookup);
-                        if (!args.Success)
-                            return args;
-
-                        return Construct(nestedDef, args.ResolvedTypeArguments);
+                        return BindGenericDefinition(nestedCandidates[0], rg.TypeArgumentList, typeParams, importedScopes, allowBinderLookup);
                     }
 
                     if (nestedCandidates.Length > 1)
@@ -486,21 +366,7 @@ internal abstract partial class Binder
             if (lookup.Definition is null)
                 return Fail(q, TypeResolutionFailureKind.QualifiedGenericTypeNotFound);
 
-            if (HasOmittedTypeArguments(g.TypeArgumentList))
-            {
-                return new ResolveTypeResult
-                {
-                    ResolvedType = lookup.Definition,
-                    ResolvedNamedDefinition = lookup.Definition
-                };
-            }
-
-            // ✅ same arg resolution as GenericName
-            var args = BindTypeArguments(g.TypeArgumentList, typeParams, importedScopes, allowBinderLookup);
-            if (!args.Success)
-                return args;
-
-            return Construct(lookup.Definition, args.ResolvedTypeArguments);
+            return BindGenericDefinition(lookup.Definition, g.TypeArgumentList, typeParams, importedScopes, allowBinderLookup);
         }
 
         var nameParts = Flatten(q);
@@ -557,24 +423,7 @@ internal abstract partial class Binder
         if (genericDefinition is null)
             return null;
 
-        if (HasOmittedTypeArguments(generic.TypeArgumentList))
-        {
-            return new ResolveTypeResult
-            {
-                ResolvedType = genericDefinition,
-                ResolvedNamedDefinition = genericDefinition
-            };
-        }
-
-        var arguments = BindTypeArguments(
-            generic.TypeArgumentList,
-            typeParams,
-            importedScopes,
-            allowBinderLookup);
-
-        return arguments.Success
-            ? Construct(genericDefinition, arguments.ResolvedTypeArguments)
-            : arguments;
+        return BindGenericDefinition(genericDefinition, generic.TypeArgumentList, typeParams, importedScopes, allowBinderLookup);
 
         NamedTypeSymbol? SelectNamespaceDefinition(string name, int requiredArity)
         {
@@ -978,59 +827,33 @@ internal abstract partial class Binder
     // Type arguments (shared, binder-aware, options-preserving)
     // -----------------------------
 
-    private ResolveTypeResult BindTypeArguments(
+    private ResolveTypeResult BindGenericDefinition(NamedTypeSymbol definition, TypeArgumentListSyntax list,
+        IReadOnlyDictionary<string, TypeSymbol> typeParams,
+        IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
+        bool allowBinderLookup)
+    {
+        if (HasOmittedTypeArguments(list))
+            return new ResolveTypeResult { ResolvedType = definition, ResolvedNamedDefinition = definition };
+
+        var result = BindTypeArguments(list, typeParams, importedScopes, allowBinderLookup);
+        return result.Failure ?? Construct(definition, result.Arguments);
+    }
+
+    private TypeArgumentResolution BindTypeArguments(
         TypeArgumentListSyntax list,
         IReadOnlyDictionary<string, TypeSymbol> typeParams,
         IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
         bool allowBinderLookup)
     {
-        var failures = ImmutableArray.CreateBuilder<TypeResolutionFailureKind>();
-        var issues = ImmutableArray.CreateBuilder<ResolveTypeResult.ResolutionIssue>();
-        var args = ImmutableArray.CreateBuilder<TypeSymbol>(list.Arguments.Count);
-
-        for (int i = 0; i < list.Arguments.Count; i++)
+        var arguments = list.Arguments;
+        var builder = new TypeArgumentBuilder(arguments.Count);
+        for (var i = 0; i < arguments.Count; i++)
         {
-            var argSyntax = list.Arguments[i].Type;
-            var resolved = BindTypeCore(argSyntax, typeParams, importedScopes, allowBinderLookup);
-
-            if (resolved.IsAmbiguous)
-            {
-                failures.Add(TypeResolutionFailureKind.TypeArgumentAmbiguous);
-                issues.Add(ResolveTypeResult.ResolutionIssue.Ambiguous(argSyntax, resolved.AmbiguousCandidates));
-                continue;
-            }
-
-            if (!resolved.Success)
-            {
-                failures.Add(TypeResolutionFailureKind.TypeArgumentFailed);
-                issues.Add(ResolveTypeResult.ResolutionIssue.Failure(argSyntax, TypeResolutionFailureKind.TypeArgumentFailed));
-                if (!resolved.Issues.IsDefaultOrEmpty) issues.AddRange(resolved.Issues);
-                if (!resolved.FailureKinds.IsDefaultOrEmpty) failures.AddRange(resolved.FailureKinds);
-                continue;
-            }
-
-            args.Add(resolved.ResolvedType);
+            var syntax = arguments[i].Type;
+            builder.Add(syntax, BindTypeCore(syntax, typeParams, importedScopes, allowBinderLookup));
         }
 
-        if (failures.Count > 0)
-        {
-            return new ResolveTypeResult
-            {
-                ResolvedType = Compilation.ErrorTypeSymbol,
-                Failed = true,
-                FailureKinds = failures.ToImmutable(),
-                Issues = issues.ToImmutable()
-            };
-        }
-
-        // Note: this result is used as an intermediate carrier for resolved type arguments.
-        // Callers construct the final named/constructed type, so `ResolvedType` must be a
-        // non-error placeholder to make `ResolveTypeResult.Success` true.
-        return new ResolveTypeResult
-        {
-            ResolvedType = Compilation.GetSpecialType(SpecialType.System_Object),
-            ResolvedTypeArguments = args.ToImmutable()
-        };
+        return builder.Finish(Compilation);
     }
 
     private static bool HasOmittedTypeArguments(TypeArgumentListSyntax list)

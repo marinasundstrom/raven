@@ -1,0 +1,132 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class Binder {
+    enum TypeResolutionFailureKind {
+        None = 0,
+        UnsupportedTypeSyntax,
+        IntersectionTypeNotSupported,
+        TypeNotFound,
+        GenericTypeNotFound,
+        QualifiedTypeNotFound,
+        QualifiedGenericTypeNotFound,
+        UnknownPredefinedKeyword,
+        FrameworkTypeNotFound,
+        ArityMismatch,
+        TypeArgumentAmbiguous,
+        TypeArgumentFailed,
+        TupleElementFailed,
+        FunctionParameterFailed,
+        FunctionReturnFailed,
+        UnionElementFailed,
+        ArrayElementFailed,
+        ByRefElementFailed,
+        PointerElementFailed,
+        NullableUnderlyingFailed,
+        NullableValueTypesNotAllowed,
+        PointerTypeRequiresUnsafe,
+        Ambiguous
+    }
+
+    enum SubstitutionPrecedence {
+        BinderWins = 0,
+        OptionsWin = 1
+    }
+
+    class TypeResolutionOptions {
+        /// <summary>Optional type parameter substitutions subject to the selected precedence.</summary>
+        val TypeParameterSubstitutions: IReadOnlyDictionary<string, TypeSymbol>? { get; init; }
+
+        /// <summary>Use these scopes instead of the binder's usual imports when provided.</summary>
+        val ImportedScopesOverride: IReadOnlyList<NamespaceOrTypeSymbol>? { get; init; }
+
+        val SubstitutionPrecedence: SubstitutionPrecedence { get; init; } = Binder.SubstitutionPrecedence.OptionsWin
+    }
+
+    record class ResolveTypeResult {
+        required val ResolvedType: TypeSymbol { get; init; }
+
+        val ResolvedNamedDefinition: NamedTypeSymbol? { get; init; }
+
+        val ResolvedTypeArguments: ImmutableArray<TypeSymbol> { get; init; } = ImmutableArray<TypeSymbol>.Empty
+
+        val IsAmbiguous: bool { get; init; }
+
+        val AmbiguousCandidates: ImmutableArray<NamedTypeSymbol> { get; init; } = ImmutableArray<NamedTypeSymbol>.Empty
+
+        val Failed: bool { get; init; }
+
+        val FailureKinds: ImmutableArray<TypeResolutionFailureKind> { get; init; } = ImmutableArray<TypeResolutionFailureKind>.Empty
+
+        record class ResolutionIssue(Syntax: TypeSyntax, Kind: TypeResolutionFailureKind, Candidates: ImmutableArray<NamedTypeSymbol>) {
+            static func Failure(syntax: TypeSyntax, kind: TypeResolutionFailureKind) -> ResolutionIssue =>
+                ResolutionIssue(syntax, kind, ImmutableArray<NamedTypeSymbol>.Empty)
+
+            static func Ambiguous(syntax: TypeSyntax, candidates: ImmutableArray<NamedTypeSymbol>) -> ResolutionIssue =>
+                ResolutionIssue(syntax, TypeResolutionFailureKind.Ambiguous, candidates)
+        }
+
+        val Issues: ImmutableArray<ResolutionIssue> { get; init; } = ImmutableArray<ResolutionIssue>.Empty
+
+        val Success: bool =>
+            ResolvedType is not null &&
+            ResolvedType.TypeKind != TypeKind.Error &&
+            !IsAmbiguous &&
+            !Failed
+    }
+
+    internal readonly record struct TypeArgumentResolution(Arguments: ImmutableArray<TypeSymbol>, Failure: ResolveTypeResult?)
+
+    // One builder per argument list. Only allocate diagnostic storage after a failure.
+    internal struct TypeArgumentBuilder(count: int) {
+        private readonly field _arguments: ImmutableArray<TypeSymbol>.Builder = ImmutableArray.CreateBuilder<TypeSymbol>(count)
+
+        private field _failures: ImmutableArray<TypeResolutionFailureKind>.Builder?
+
+        private field _issues: ImmutableArray<ResolveTypeResult.ResolutionIssue>.Builder?
+
+        internal func Add(syntax: TypeSyntax, result: ResolveTypeResult) -> () {
+            if result.Success {
+                _arguments.Add(result.ResolvedType)
+                return
+            }
+
+            let failures = _failures ?? ImmutableArray.CreateBuilder<TypeResolutionFailureKind>()
+            let issues = _issues ?? ImmutableArray.CreateBuilder<ResolveTypeResult.ResolutionIssue>()
+            _failures = failures
+            _issues = issues
+            if result.IsAmbiguous {
+                failures.Add(TypeResolutionFailureKind.TypeArgumentAmbiguous)
+                issues.Add(ResolveTypeResult.ResolutionIssue.Ambiguous(syntax, result.AmbiguousCandidates))
+                return
+            }
+
+            failures.Add(TypeResolutionFailureKind.TypeArgumentFailed)
+            issues.Add(ResolveTypeResult.ResolutionIssue.Failure(syntax, TypeResolutionFailureKind.TypeArgumentFailed))
+            if !result.Issues.IsDefaultOrEmpty {
+                issues.AddRange(result.Issues)
+            }
+            if !result.FailureKinds.IsDefaultOrEmpty {
+                failures.AddRange(result.FailureKinds)
+            }
+        }
+
+        internal func Finish(services: TypeConstructionServices) -> TypeArgumentResolution {
+            if _failures is ImmutableArray<TypeResolutionFailureKind>.Builder failures &&
+                _issues is ImmutableArray<ResolveTypeResult.ResolutionIssue>.Builder issues {
+                return TypeArgumentResolution(ImmutableArray<TypeSymbol>.Empty, ResolveTypeResult() {
+                    ResolvedType = services.ErrorTypeSymbol,
+                    Failed = true,
+                    FailureKinds = failures.DrainToImmutable(),
+                    Issues = issues.DrainToImmutable()
+                })
+            }
+
+            return TypeArgumentResolution(_arguments.DrainToImmutable(), null)
+        }
+    }
+}

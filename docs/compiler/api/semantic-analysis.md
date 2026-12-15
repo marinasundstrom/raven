@@ -25,6 +25,15 @@ Repeated imports of the same definition count once. Distinct terminal
 definitions that survive source and metadata identity selection remain
 ambiguity candidates, even when a single scope supplied them.
 
+## Generic argument resolution
+
+The binder collects type arguments in source order. A successful argument
+list can be empty and needs no framework type to represent success.
+Construction only proceeds after all arguments resolve. A failed list
+exposes no partial arguments and retains nested failure details in source
+order. An ambiguous argument carries its candidate types on the issue for
+that argument, independently of ambiguity in the outer name.
+
 ## Type parameters in nested declarations
 
 Type lookup walks from the innermost method or type toward its enclosing
