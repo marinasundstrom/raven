@@ -1,5 +1,7 @@
 using System.Collections.Immutable;
 
+using Raven.CodeAnalysis.Symbols;
+
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
 namespace Raven.CodeAnalysis.Tests.BoundTree;
@@ -94,6 +96,82 @@ public sealed class IteratorAnalysisContractTests
         Assert.True(IteratorAnalysis.ContainsYield(new BoundBlockStatement([nested, new BoundExpressionStatement(expression)])));
         var statement = new BoundYieldStatement(value, type, IteratorMethodKind.AsyncEnumerable, ForIterationInfo.ForNonGeneric(type));
         Assert.True(IteratorAnalysis.ContainsYield(new BoundBlockStatement([new BoundBlockStatement([statement])])));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LambdaInferenceNormalizesLiteralsAndUsesDelegatedElementTypes(bool async)
+    {
+        var item = Named("Core", "Item");
+        Set(item, "get_IsUnion", false);
+        Set(item, "get_IsUnionCase", false);
+        var literal = new LiteralTypeSymbol(item, 42, Make<AssemblySymbol>(SymbolKind.Assembly, "Owner"));
+        var services = InferenceServices(async, item, out var sequence);
+        var kind = async ? IteratorMethodKind.AsyncEnumerable : IteratorMethodKind.Enumerable;
+        var direct = new BoundYieldExpression(new BoundDefaultValueExpression(literal), item, kind, item);
+        var delegated = new BoundYieldStatement(new BoundDefaultValueExpression(Named("Core", "Collection")),
+            item, kind, ForIterationInfo.ForNonGeneric(item));
+        var body = new BoundBlockExpression([delegated, new BoundExpressionStatement(direct), delegated], item);
+
+        Assert.Same(sequence, IteratorAnalysis.InferLambdaReturnType(services, direct, async));
+        Assert.Same(sequence, IteratorAnalysis.InferLambdaReturnType(services, delegated, async));
+        Assert.Same(sequence, IteratorAnalysis.InferLambdaReturnType(services, body, async));
+        Assert.True(IteratorAnalysis.ContainsYield(body));
+    }
+
+    [Fact]
+    public void LambdaInferenceSkipsNestedYieldsWithoutResolvingDefinitions()
+    {
+        var type = Named("Core", "Item");
+        var expression = new BoundYieldExpression(new BoundDefaultValueExpression(type), type, IteratorMethodKind.Enumerable, type);
+        var lambda = new BoundFunctionExpression([], type, expression, Make<MethodSymbol>(SymbolKind.Method, "Nested"), type, [], []);
+        Assert.Null(IteratorAnalysis.InferLambdaReturnType(new Services(), lambda, false));
+        Assert.False(IteratorAnalysis.ContainsYield(lambda));
+    }
+
+    [Fact]
+    public void LambdaInferenceDistinguishesUnusableYieldsFromMissingDefinitions()
+    {
+        var error = Make<NamedTypeSymbol>(SymbolKind.Type, "Error", TypeKind.Error);
+        var body = new BoundYieldStatement(new BoundDefaultValueExpression(error), error, IteratorMethodKind.AsyncEnumerable);
+        var fallback = Named("Core", "Object");
+        var services = InferenceServices(true, fallback, out var sequence);
+        Assert.Same(sequence, IteratorAnalysis.InferLambdaReturnType(services, body, true));
+
+        Set(services, "get_ErrorTypeSymbol", error);
+        Set(services, "GetTypeByMetadataName", null);
+        Assert.Same(error, IteratorAnalysis.InferLambdaReturnType(services, body, true));
+        Set(services, "GetSpecialType", error);
+        Assert.Same(error, IteratorAnalysis.InferLambdaReturnType(services, body, false));
+    }
+
+    private static AsyncReturnTypeServices InferenceServices(bool async, NamedTypeSymbol expected, out NamedTypeSymbol sequence)
+    {
+        var services = Make<AsyncReturnTypeServices>(SymbolKind.Type, "Services");
+        var definition = Named("Core", "Sequence");
+        var constructed = Named("Core", "SequenceOfItem");
+        sequence = constructed;
+        Set(definition, "Construct", (Func<object?[]?, object?>)(args =>
+        {
+            Assert.Same(expected, Assert.Single((TypeSymbol[])args![0]!));
+            return constructed;
+        }));
+        Set(services, "GetSpecialType", (Func<object?[]?, object?>)(args => (SpecialType)args![0]! switch
+        {
+            SpecialType.System_Object => expected,
+            SpecialType.System_Collections_Generic_IEnumerable_T when !async => definition,
+            _ => throw new InvalidOperationException()
+        }));
+        if (async)
+        {
+            Set(services, "GetTypeByMetadataName", (Func<object?[]?, object?>)(args =>
+            {
+                Assert.Equal("System.Collections.Generic.IAsyncEnumerable`1", args![0]);
+                return definition;
+            }));
+        }
+        return services;
     }
 
     private static NamespaceSymbol GenericNamespace(string root = "System")

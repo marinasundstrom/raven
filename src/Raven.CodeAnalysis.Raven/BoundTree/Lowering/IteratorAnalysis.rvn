@@ -1,12 +1,36 @@
 namespace Raven.CodeAnalysis
 
+import System.Collections.Generic.*
+
 internal readonly record struct IteratorSignature(Kind: IteratorMethodKind, ElementType: TypeSymbol)
 
 internal static class IteratorAnalysis {
-    internal static func ContainsYield(body: BoundBlockStatement) -> bool {
+    internal static func ContainsYield(body: BoundNode) -> bool {
         let finder = YieldFinder()
-        finder.VisitBlockStatement(body)
+        finder.Visit(body)
         return finder.Found
+    }
+
+    internal static func InferLambdaReturnType(services: AsyncReturnTypeServices, body: BoundNode, isAsync: bool) -> TypeSymbol? {
+        let collector = YieldCollector()
+        collector.Visit(body)
+        if !collector.Found {
+            return null
+        }
+
+        let candidate = if isAsync {
+            services.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerable`1")
+        } else {
+            services.GetSpecialType(SpecialType.System_Collections_Generic_IEnumerable_T)
+        }
+        let definition: NamedTypeSymbol = candidate else {
+            return services.ErrorTypeSymbol
+        }
+        if definition.TypeKind == TypeKind.Error {
+            return services.ErrorTypeSymbol
+        }
+
+        return definition.Construct(collector.InferElementType(services))
     }
 
     internal static func Classify(services: AsyncReturnTypeServices, type: TypeSymbol?) -> IteratorSignature {
@@ -68,6 +92,57 @@ internal static class IteratorAnalysis {
         } else {
             IteratorMethodKind.None
         }
+    }
+
+    private class YieldCollector : BoundTreeWalker {
+        private var _first: TypeSymbol? = null
+
+        private var _multiple: List<TypeSymbol>? = null
+
+        internal val Found: bool { get; private set; }
+
+        internal func InferElementType(services: AsyncReturnTypeServices) -> TypeSymbol {
+            return if let types: List<TypeSymbol> = _multiple {
+                TypeSymbolNormalization.GetBestCommonType(types)
+            } else {
+                _first ?? services.GetSpecialType(SpecialType.System_Object)
+            }
+        }
+
+        private func Add(candidate: TypeSymbol?) {
+            Found = true
+            let type: TypeSymbol = candidate else {
+                return
+            }
+            if type.TypeKind == TypeKind.Error {
+                return
+            }
+
+            let normalized = TypeSymbolNormalization.NormalizeForInference(type)
+            if let first: TypeSymbol = _first {
+                if let types: List<TypeSymbol> = _multiple {
+                    types.Add(normalized)
+                } else {
+                    _multiple = [first, normalized]
+                }
+            } else {
+                _first = normalized
+            }
+        }
+
+        override func VisitYieldStatement(node: BoundYieldStatement) {
+            Add(node.Iteration?.ElementType ?? node.Expression.Type)
+            base.VisitYieldStatement(node)
+        }
+
+        override func VisitYieldExpression(node: BoundYieldExpression) {
+            Add(node.Iteration?.ElementType ?? node.Expression.Type)
+            base.VisitYieldExpression(node)
+        }
+
+        override func VisitFunctionExpression(node: BoundFunctionExpression) { }
+
+        override func VisitFunctionStatement(node: BoundFunctionStatement) { }
     }
 
     private class YieldFinder : BoundTreeWalker {

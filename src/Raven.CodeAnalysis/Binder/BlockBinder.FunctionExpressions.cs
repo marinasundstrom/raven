@@ -30,48 +30,6 @@ partial class BlockBinder
         }
     }
 
-    private sealed class IteratorYieldCollector : BoundTreeWalker
-    {
-        private readonly List<TypeSymbol> _yieldTypes = [];
-
-        public bool HasYield { get; private set; }
-
-        public override void VisitFunctionExpression(BoundFunctionExpression node)
-        {
-        }
-
-        public override void VisitYieldStatement(BoundYieldStatement node)
-        {
-            HasYield = true;
-
-            if ((node.Iteration?.ElementType ?? node.Expression.Type) is TypeSymbol { TypeKind: not TypeKind.Error } type)
-                _yieldTypes.Add(TypeSymbolNormalization.NormalizeForInference(type));
-
-            base.VisitYieldStatement(node);
-        }
-
-        public override void VisitYieldExpression(BoundYieldExpression node)
-        {
-            HasYield = true;
-
-            if ((node.Iteration?.ElementType ?? node.Expression.Type) is TypeSymbol { TypeKind: not TypeKind.Error } type)
-                _yieldTypes.Add(TypeSymbolNormalization.NormalizeForInference(type));
-
-            base.VisitYieldExpression(node);
-        }
-
-        public TypeSymbol InferElementType(Compilation compilation)
-        {
-            if (_yieldTypes.Count == 0)
-                return compilation.GetSpecialType(SpecialType.System_Object);
-
-            if (_yieldTypes.Count == 1)
-                return _yieldTypes[0];
-
-            return TypeSymbolNormalization.GetBestCommonType(_yieldTypes);
-        }
-    }
-
     private BoundExpression BindLambdaExpression(FunctionExpressionSyntax syntax)
     {
         var parameterSyntaxes = syntax switch
@@ -477,12 +435,6 @@ partial class BlockBinder
             bodyExpr = new BoundBlockExpression(destructuringPrologue, Compilation.GetSpecialType(SpecialType.System_Unit));
         }
 
-        var iteratorYieldCollector = new IteratorYieldCollector();
-        iteratorYieldCollector.Visit(bodyExpr);
-
-        var hasIteratorBody = iteratorYieldCollector.HasYield;
-        TypeSymbol? inferredIteratorReturn = null;
-
         BoundExpression RebindLambdaBody(TypeSymbol updatedReturnType)
         {
             lambdaSymbol.SetReturnType(updatedReturnType);
@@ -501,18 +453,14 @@ partial class BlockBinder
             return reboundBody;
         }
 
-        if (returnTypeSyntax is null &&
-            hasIteratorBody &&
-            !lambdaSymbol.IsIterator)
-        {
-            var inferredIteratorElementType = iteratorYieldCollector.InferElementType(Compilation);
-            inferredIteratorReturn = CreateInferredIteratorReturnType(isAsyncLambda, inferredIteratorElementType);
+        var inferIterator = returnTypeSyntax is null && !lambdaSymbol.IsIterator;
+        var inferredIteratorReturn = inferIterator
+            ? IteratorAnalysis.InferLambdaReturnType(Compilation, bodyExpr, isAsyncLambda)
+            : null;
+        if (inferredIteratorReturn is not null)
             bodyExpr = RebindLambdaBody(inferredIteratorReturn);
 
-            iteratorYieldCollector = new IteratorYieldCollector();
-            iteratorYieldCollector.Visit(bodyExpr);
-            hasIteratorBody = iteratorYieldCollector.HasYield;
-        }
+        var hasIteratorBody = (!inferIterator || inferredIteratorReturn is not null) && IteratorAnalysis.ContainsYield(bodyExpr);
 
         var inferred = bodyExpr.Type;
         var collectedReturn = ReturnTypeCollector.Infer(bodyExpr);
@@ -2013,9 +1961,7 @@ partial class BlockBinder
             ? ReturnTypeCollector.InferAsync(Compilation, body)
             : ReturnTypeCollector.Infer(body);
 
-        var iteratorYieldCollector = new IteratorYieldCollector();
-        iteratorYieldCollector.Visit(body);
-        var hasIteratorBody = iteratorYieldCollector.HasYield;
+        var hasIteratorBody = IteratorAnalysis.ContainsYield(body);
 
         if (hasIteratorBody && !lambdaSymbol.IsIterator)
         {
@@ -2304,18 +2250,6 @@ partial class BlockBinder
             default:
                 return false;
         }
-    }
-
-    private TypeSymbol CreateInferredIteratorReturnType(bool isAsync, TypeSymbol elementType)
-    {
-        var definition = isAsync
-            ? Compilation.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerable`1") as NamedTypeSymbol
-            : Compilation.GetSpecialType(SpecialType.System_Collections_Generic_IEnumerable_T) as NamedTypeSymbol;
-
-        if (definition is null || definition.TypeKind == TypeKind.Error)
-            return Compilation.ErrorTypeSymbol;
-
-        return definition.Construct(elementType);
     }
 
     private bool HasCachedLambdaBodyBindings(ExpressionSyntax syntax)

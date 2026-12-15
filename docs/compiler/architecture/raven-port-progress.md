@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Iterator lambda return inference (2026-12-15)
+
+Moved the yield collector and sequence construction out of the C#
+lambda binder and ported both to Raven in `IteratorAnalysis`. Replay
+and rebound bodies use the presence check on either expressions or
+statements. The binder still owns delegate selection and rebinding.
+
+On .NET 11, 342 focused tests and 5,449 C# parity cases passed.
+All 14 iterator analysis contracts also passed against the isolated
+Raven sources, including the current `AsyncReturnTypeUtilities` because
+the dependency checkpoint predates its nested-type checks. IL verification
+passed. The combined build at `1557519a0` predates this slice. Native
+neoCLR execution remains unverified.
+
 ## Async iterator cancellation diagnostics (2026-12-15)
 
 Ported the common method and lambda diagnostic path. Both C# binders

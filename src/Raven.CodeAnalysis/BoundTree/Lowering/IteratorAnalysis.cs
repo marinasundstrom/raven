@@ -1,14 +1,32 @@
+using System.Collections.Generic;
+
 namespace Raven.CodeAnalysis;
 
 internal readonly record struct IteratorSignature(IteratorMethodKind Kind, TypeSymbol ElementType);
 
 internal static class IteratorAnalysis
 {
-    internal static bool ContainsYield(BoundBlockStatement body)
+    internal static bool ContainsYield(BoundNode body)
     {
         var finder = new YieldFinder();
-        finder.VisitBlockStatement(body);
+        finder.Visit(body);
         return finder.Found;
+    }
+
+    internal static TypeSymbol? InferLambdaReturnType(AsyncReturnTypeServices services, BoundNode body, bool isAsync)
+    {
+        var collector = new YieldCollector();
+        collector.Visit(body);
+        if (!collector.Found)
+            return null;
+
+        var definition = isAsync
+            ? services.GetTypeByMetadataName("System.Collections.Generic.IAsyncEnumerable`1")
+            : services.GetSpecialType(SpecialType.System_Collections_Generic_IEnumerable_T);
+        if (definition is null || definition.TypeKind == TypeKind.Error)
+            return services.ErrorTypeSymbol;
+
+        return definition.Construct(collector.InferElementType(services));
     }
 
     internal static IteratorSignature Classify(AsyncReturnTypeServices services, TypeSymbol? type)
@@ -58,6 +76,46 @@ internal static class IteratorAnalysis
                 Name: "Generic",
                 ContainingNamespace: { Name: "Collections", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } }
             } ? kind : IteratorMethodKind.None;
+    }
+
+    private sealed class YieldCollector : BoundTreeWalker
+    {
+        private TypeSymbol? _first;
+        private List<TypeSymbol>? _multiple;
+
+        internal bool Found { get; private set; }
+
+        internal TypeSymbol InferElementType(AsyncReturnTypeServices services) =>
+            _multiple is { } types ? TypeSymbolNormalization.GetBestCommonType(types)
+                : _first ?? services.GetSpecialType(SpecialType.System_Object);
+
+        private void Add(TypeSymbol? type)
+        {
+            Found = true;
+            if (type is null || type.TypeKind == TypeKind.Error)
+                return;
+
+            var normalized = TypeSymbolNormalization.NormalizeForInference(type);
+            if (_first is null)
+                _first = normalized;
+            else
+                (_multiple ??= [_first]).Add(normalized);
+        }
+
+        public override void VisitYieldStatement(BoundYieldStatement node)
+        {
+            Add(node.Iteration?.ElementType ?? node.Expression.Type);
+            base.VisitYieldStatement(node);
+        }
+
+        public override void VisitYieldExpression(BoundYieldExpression node)
+        {
+            Add(node.Iteration?.ElementType ?? node.Expression.Type);
+            base.VisitYieldExpression(node);
+        }
+
+        public override void VisitFunctionExpression(BoundFunctionExpression node) { }
+        public override void VisitFunctionStatement(BoundFunctionStatement node) { }
     }
 
     private sealed class YieldFinder : BoundTreeWalker

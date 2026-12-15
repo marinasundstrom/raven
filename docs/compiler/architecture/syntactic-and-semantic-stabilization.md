@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Iterator lambda inference (2026-12-15)
+
+The binder collected and normalized every yield type during delegate
+replay and after rebinding, even though those paths only needed
+presence. Both sources now separate detection from inference.
+The inference walker allocates a candidate list only on the second
+usable yield. A missing sequence definition produces the error symbol,
+while an ordinary lambda does not look up a sequence definition.
+
 ## Async iterator cancellation selection (2026-12-15)
 
 Both binders previously built several candidate arrays and formatted

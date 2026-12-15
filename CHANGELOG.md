@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Port iterator lambda return inference to Raven. Skip type collection during replay and avoid a list for zero or one usable yield.
+
 - 2026-12-15: Share async iterator cancellation checks across methods and lambdas. Resolve the token type once per analysis and avoid allocating candidate arrays.
 
 - 2026-12-15: Port the await-for adapter and avoid repeated compilation and cancellation type lookups during async loop lowering.

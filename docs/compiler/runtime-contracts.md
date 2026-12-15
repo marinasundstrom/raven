@@ -1,5 +1,19 @@
 # Runtime Contracts
 
+## Iterator lambda inference (2026-12-15)
+
+The lambda binder asks `IteratorAnalysis` for the inferred sequence
+type only when the return annotation is absent and the lambda is not
+already an iterator. Nested functions own their yields. A delegated
+yield contributes its iteration element, and a direct yield contributes
+its normalized expression type. With yields but no usable types the
+element defaults to object. A body without yields continues through
+ordinary lambda inference.
+
+The .NET definitions remain `IEnumerable<T>` and `IAsyncEnumerable<T>`.
+This extraction does not enable generator bodies for a runtime that
+only supplies interfaces for consuming sequences.
+
 ## Async iterator cancellation diagnostics (2026-12-15)
 
 The binders and lowering use the same parameter selection rules. For
