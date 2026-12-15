@@ -564,19 +564,39 @@ for x in 0..=10 by 2 {
         boundFor.Iteration.RangeStep.ShouldBeOfType<BoundLiteralExpression>().Value.ShouldBe(2);
     }
 
-    [Fact]
-    public void ForRange_ByClauseZeroStep_ReportsDiagnostic()
+    [Theory]
+    [InlineData("0")]
+    [InlineData("(0)")]
+    [InlineData("2 - 2")]
+    [InlineData("Zero")]
+    public void ForRange_ByClauseZeroStep_ReportsDiagnostic(string step)
     {
-        const string source = """
-for x in 0..=10 by 0 {
-}
-""";
+        var source = $$"""
+            const Zero: int = 0
+            for x in 0..=10 by {{step}} {
+            }
+            """;
 
         var (compilation, _) = CreateCompilation(source);
         compilation.EnsureSetup();
 
-        var diagnostics = compilation.GetDiagnostics();
-        diagnostics.Select(d => d.Id).ShouldContain("RAV2604");
+        var diagnostic = compilation.GetDiagnostics().Single(d => d.Id == "RAV2604");
+        diagnostic.Location.SourceSpan.Start.ShouldBe(source.LastIndexOf(step, StringComparison.Ordinal));
+        diagnostic.Location.SourceSpan.Length.ShouldBe(step.Length);
+    }
+
+    [Fact]
+    public void ForRange_ByClauseNonzeroConstant_IsAccepted()
+    {
+        const string source = """
+            const Step: int = 3
+            for x in 0..=10 by Step - 1 {
+            }
+            """;
+
+        var (compilation, _) = CreateCompilation(source);
+        compilation.EnsureSetup();
+        compilation.GetDiagnostics().ShouldBeEmpty();
     }
 
     [Fact]

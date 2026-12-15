@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Range loops now report `RAV2604` for zero-valued constant expressions and named constants in `by` clauses.
+
 - 2026-12-15: Fixed pattern-based `for` loops shadowing source variables such as `__forPattern0` with compiler-generated iteration storage.
 
 - 2026-12-15: Restored pattern scopes after cancelled binding of discarded conditionals and guarded declarations. Guarded declarations now check for conflicting binding keywords once.

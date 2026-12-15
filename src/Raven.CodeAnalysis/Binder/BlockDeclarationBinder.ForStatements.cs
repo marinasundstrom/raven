@@ -7,8 +7,6 @@ internal abstract partial class BlockDeclarationBinder
 {
     protected abstract bool IsAwaitExpressionAllowed();
     protected abstract ForIterationInfo ClassifyAwaitForIteration(BoundExpression collection, ExpressionSyntax iterationSyntax);
-    protected abstract (BoundExpression Collection, ForIterationInfo Iteration) BindForRangeIteration(
-        ForStatementSyntax statement, RangeExpressionSyntax range);
     protected abstract void ReportInvalidIterationTarget(TypeSymbol source, TypeSymbol target, Location location);
 
     protected BoundForStatement BindForLoop(ForStatementSyntax statement, BlockDeclarationBinder loop)

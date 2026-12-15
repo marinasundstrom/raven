@@ -9,9 +9,6 @@ internal abstract partial class BlockDeclarationBinder {
 
     protected abstract func ClassifyAwaitForIteration(collection: BoundExpression, iterationSyntax: ExpressionSyntax) -> ForIterationInfo
 
-    protected abstract func BindForRangeIteration(statement: ForStatementSyntax, range: RangeExpressionSyntax) ->
-        (Collection: BoundExpression, Iteration: ForIterationInfo)
-
     protected abstract func ReportInvalidIterationTarget(source: TypeSymbol, target: TypeSymbol, location: Location)
 
     protected func BindForLoop(statement: ForStatementSyntax, loopBinder: BlockDeclarationBinder) -> BoundForStatement {

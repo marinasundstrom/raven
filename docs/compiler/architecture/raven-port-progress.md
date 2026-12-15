@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Range iteration (2026-12-15)
+
+Ported endpoint binding, typed default start and step, range classification
+and step validation. Loops, comprehensions and range spreads now share
+endpoint conversion and one index type lookup per range. The concrete
+binder still supplies best common type inference and index/range symbols.
+
+On .NET 11, 373 focused tests passed on rerun, along with 6,111 C# parity
+tests and 561 isolated Raven tests. ILVerify passed. The isolated suite
+checked boxed defaults for all twelve supported numeric and character types.
+One combined run of ForRange_SupportsCharAndDecimalBounds printed only its
+character output. It passed alone, on the full focused rerun and in three
+additional five-test range runs. The intermittent failure remains unexplained.
+No full library or native neoCLR execution was attempted for this slice.
+
 ## For statement binding (2026-12-15)
 
 Ported collection dispatch and iteration targets, including typed locals,

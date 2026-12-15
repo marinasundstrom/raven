@@ -212,8 +212,10 @@ for x in 10..=0 by -3 { }
 for x in 0..=10.0 by 0.1 { }
 ```
 
-The optional `by` step must be non-zero and is only valid for a range loop. A
-positive step proceeds toward a larger end; a negative step proceeds toward a
+The optional `by` step must be non-zero and is only valid for a range loop.
+The compiler reports `RAV2604` when a step is a compile-time constant equal
+to zero, including `by (0)`, `by 2 - 2` and references to zero-valued constants.
+A positive step proceeds toward a larger end and a negative step toward a
 smaller end. Inclusive ranges compare with `<=` or `>=`, while exclusive ranges
 use `<` or `>`.
 

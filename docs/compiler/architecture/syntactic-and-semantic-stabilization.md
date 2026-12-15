@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Constant range steps (2026-12-15)
+
+RAV2604 previously checked only a literal node. The .NET bootstrap compiler
+accepted `by (0)`, `by 2 - 2` and `by Zero` for a zero-valued constant.
+Both binders now check the converted literal directly or ask the existing
+constant evaluator about a nonliteral step. The diagnostic covers the step
+expression. Runtime-dependent steps receive no new compile-time restriction.
+
+ForStatementSemanticTests covers all three failures and a nonzero expression.
+The isolated binder tests use parenthesized steps with a syntax evaluator.
+The full compiler tests exercise arithmetic and constant references through
+the bound numeric evaluator.
+
 ## Pattern loop storage and source lookup (2026-12-15)
 
 A pattern loop registered its temporary element as a source local named

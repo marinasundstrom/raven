@@ -12011,10 +12011,10 @@ partial class BlockBinder : BlockDeclarationBinder
         return ReplayLambda(lambda, delegateType) ?? expression;
     }
 
-    private TypeSymbol GetIndexType() =>
+    protected override TypeSymbol GetIndexType() =>
         Compilation.GetTypeByMetadataName("System.Index") ?? Compilation.ErrorTypeSymbol;
 
-    private TypeSymbol GetRangeType() =>
+    protected override TypeSymbol GetRangeType() =>
         Compilation.GetTypeByMetadataName("System.Range") ?? Compilation.ErrorTypeSymbol;
 
     protected override BoundExpression ApplyConversion(BoundExpression expression, TypeSymbol targetType, Conversion conversion, SyntaxNode? syntax = null)
@@ -14832,70 +14832,8 @@ partial class BlockBinder : BlockDeclarationBinder
         out BoundExpression loweredSource,
         out TypeSymbol iterationType)
     {
-        loweredSource = ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-        iterationType = Compilation.ErrorTypeSymbol;
-
-        var rangeInfo = BindCollectionComprehensionRangeInfo(rangeSyntax);
-        if (!rangeInfo.IsValid)
-            return false;
-
-        var rangeExpression = new BoundRangeExpression(
-            new BoundIndexExpression(rangeInfo.Start!, isFromEnd: false, GetIndexType()),
-            new BoundIndexExpression(rangeInfo.End!, isFromEnd: false, GetIndexType()),
-            GetRangeType(),
-            rangeSyntax.EqualsToken.Kind != SyntaxKind.EqualsToken);
-
-        loweredSource = rangeExpression;
-        iterationType = rangeInfo.ElementType!;
-        return true;
-    }
-
-    private ComprehensionRangeInfo BindCollectionComprehensionRangeInfo(RangeExpressionSyntax rangeSyntax)
-    {
-        var start = BindForRangeBoundary(rangeSyntax.LeftExpression);
-        if (start is BoundErrorExpression)
-            return ComprehensionRangeInfo.Invalid;
-
-        var end = BindForRangeBoundary(rangeSyntax.RightExpression);
-        if (end is BoundErrorExpression)
-            return ComprehensionRangeInfo.Invalid;
-
-        if (end is null)
-        {
-            _diagnostics.ReportRangeForLoopRequiresEnd(rangeSyntax.GetLocation());
-            return ComprehensionRangeInfo.Invalid;
-        }
-
-        var endType = TypeSymbolNormalization.NormalizeForInference(end.Type ?? Compilation.ErrorTypeSymbol);
-        var startType = TypeSymbolNormalization.NormalizeForInference(start?.Type ?? endType);
-
-        if (!TryInferBestCommonType(startType, endType, out var elementType))
-        {
-            ReportCannotConvertFromTypeToType(
-                startType.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                endType.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                rangeSyntax.GetLocation());
-            return ComprehensionRangeInfo.Invalid;
-        }
-
-        elementType = elementType.UnwrapLiteralType() ?? elementType;
-        if (!IsSupportedForRangeLoopType(elementType))
-        {
-            ReportCannotConvertFromTypeToType(
-                elementType.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                Compilation.GetSpecialType(SpecialType.System_Int32).ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                rangeSyntax.GetLocation());
-            return ComprehensionRangeInfo.Invalid;
-        }
-
-        var startValue = start ?? CreateZeroForRangeLoop(elementType);
-        if (!TryConvertForRangeBoundary(startValue, elementType, rangeSyntax.LeftExpression ?? rangeSyntax, out var convertedStart))
-            return ComprehensionRangeInfo.Invalid;
-
-        if (!TryConvertForRangeBoundary(end, elementType, rangeSyntax.RightExpression!, out var convertedEnd))
-            return ComprehensionRangeInfo.Invalid;
-
-        return new ComprehensionRangeInfo(true, convertedStart, convertedEnd, elementType);
+        (loweredSource, iterationType) = BindIterationRange(rangeSyntax);
+        return loweredSource is BoundRangeExpression;
     }
 
     private static bool TryGetStaticallyKnownCollectionLength(
@@ -15084,11 +15022,6 @@ partial class BlockBinder : BlockDeclarationBinder
         return addMethod is not null;
     }
 
-    private readonly record struct ComprehensionRangeInfo(bool IsValid, BoundExpression? Start, BoundExpression? End, TypeSymbol? ElementType)
-    {
-        public static ComprehensionRangeInfo Invalid => new(false, null, null, null);
-    }
-
     private enum CountableRangeEndpointKind
     {
         Integral,
@@ -15140,7 +15073,7 @@ partial class BlockBinder : BlockDeclarationBinder
         return true;
     }
 
-    private bool TryInferBestCommonType(TypeSymbol left, TypeSymbol right, out TypeSymbol bestCommonType)
+    protected override bool TryInferBestCommonType(TypeSymbol left, TypeSymbol right, out TypeSymbol bestCommonType)
     {
         bestCommonType = Compilation.ErrorTypeSymbol;
 

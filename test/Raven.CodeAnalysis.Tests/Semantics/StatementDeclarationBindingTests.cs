@@ -1322,6 +1322,7 @@ public sealed class StatementDeclarationBindingTests
     {
         var scope = new Scope();
         scope.ConfigureDiscard();
+        Set(scope.Item, "get_SpecialType", SpecialType.System_Int32);
         var bound = scope.For(header, scope);
         Assert.Equal((ForIterationKind)kind, bound.Iteration.Kind);
         Assert.Equal(kind == (int)ForIterationKind.Range ? 0 : 1, scope.CollectionBinds);
@@ -1329,6 +1330,60 @@ public sealed class StatementDeclarationBindingTests
             Assert.Empty(scope.Diagnostics.AsEnumerable());
         else
             Assert.Equal(diagnostic, Assert.Single(scope.Diagnostics.AsEnumerable()).Id);
+    }
+
+    [Theory]
+    [InlineData(SpecialType.System_Byte, typeof(byte))]
+    [InlineData(SpecialType.System_SByte, typeof(sbyte))]
+    [InlineData(SpecialType.System_Int16, typeof(short))]
+    [InlineData(SpecialType.System_UInt16, typeof(ushort))]
+    [InlineData(SpecialType.System_Int32, typeof(int))]
+    [InlineData(SpecialType.System_UInt32, typeof(uint))]
+    [InlineData(SpecialType.System_Int64, typeof(long))]
+    [InlineData(SpecialType.System_UInt64, typeof(ulong))]
+    [InlineData(SpecialType.System_Char, typeof(char))]
+    [InlineData(SpecialType.System_Single, typeof(float))]
+    [InlineData(SpecialType.System_Double, typeof(double))]
+    [InlineData(SpecialType.System_Decimal, typeof(decimal))]
+    public void OmittedRangeStartAndStepUseElementType(SpecialType kind, Type runtimeType)
+    {
+        var scope = new Scope();
+        scope.ConfigureDiscard();
+        Set(scope.Item, "get_SpecialType", kind);
+        var bound = scope.For("for item in ..limit", scope);
+        Assert.Equal(ForIterationKind.Range, bound.Iteration.Kind);
+        Assert.True(bound.Iteration.RangeUpperExclusive);
+        var start = Assert.IsType<BoundLiteralExpression>(bound.Iteration.RangeStart);
+        var step = Assert.IsType<BoundLiteralExpression>(bound.Iteration.RangeStep);
+        Assert.IsType(runtimeType, start.Value);
+        Assert.IsType(runtimeType, step.Value);
+        Assert.Equal(0, Convert.ToInt32(start.Value));
+        Assert.Equal(1, Convert.ToInt32(step.Value));
+        Assert.Equal(1, scope.IndexLookups);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+    }
+
+    [Theory]
+    [InlineData("(0)", true)]
+    [InlineData("(1)", false)]
+    public void RangeStepUsesConstantEvaluation(string step, bool invalid)
+    {
+        var scope = new Scope();
+        scope.ConfigureDiscard();
+        Set(scope.Item, "get_SpecialType", SpecialType.System_Int32);
+        var bound = scope.For("for item in 1..=limit by " + step, scope);
+        Assert.Equal(1, scope.Evaluations);
+        if (invalid)
+        {
+            Assert.IsType<BoundErrorExpression>(bound.Collection);
+            Assert.Equal("RAV2604", Assert.Single(scope.Diagnostics.AsEnumerable()).Id);
+        }
+        else
+        {
+            Assert.Equal(ForIterationKind.Range, bound.Iteration.Kind);
+            Assert.False(bound.Iteration.RangeUpperExclusive);
+            Assert.Empty(scope.Diagnostics.AsEnumerable());
+        }
     }
 
     private static CompilationUnitSyntax Parse(string source)
@@ -1462,9 +1517,21 @@ public sealed class StatementDeclarationBindingTests
         protected override ForIterationInfo ClassifyAwaitForIteration(BoundExpression collection, ExpressionSyntax iterationSyntax)
             => new(ForIterationKind.Async, Item);
 
-        protected override (BoundExpression Collection, ForIterationInfo Iteration) BindForRangeIteration(
-            ForStatementSyntax statement, RangeExpressionSyntax range)
-            => (Literal(), new ForIterationInfo(ForIterationKind.Range, Item));
+        public int IndexLookups { get; private set; }
+
+        protected override TypeSymbol GetIndexType()
+        {
+            IndexLookups++;
+            return Item;
+        }
+
+        protected override TypeSymbol GetRangeType() => Item;
+
+        protected override bool TryInferBestCommonType(TypeSymbol left, TypeSymbol right, out TypeSymbol bestCommonType)
+        {
+            bestCommonType = Item;
+            return true;
+        }
 
         protected override void ReportInvalidIterationTarget(TypeSymbol source, TypeSymbol target, Location location)
             => throw new InvalidOperationException();
@@ -1551,8 +1618,14 @@ public sealed class StatementDeclarationBindingTests
 
         public override BoundExpression BindExpression(ExpressionSyntax expression)
         {
-            if (expression.Parent is ForStatementSyntax)
-                CollectionBinds++;
+            if (expression.Parent is ForStatementSyntax statement)
+            {
+                if (expression == statement.Expression)
+                    CollectionBinds++;
+                else if (expression is ParenthesizedExpressionSyntax grouped &&
+                    ConstantValueEvaluator.TryEvaluate(grouped.Expression, out var value))
+                    return new BoundParenthesizedExpression(new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, value, Item));
+            }
             if (Condition is not null)
                 return Condition;
             Assert.True(Diagnostics.IsReportingDisabled);
