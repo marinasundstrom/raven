@@ -556,7 +556,7 @@ public partial class Compilation
             return Finalize(new Conversion(isImplicit: true, isReference: true));
         }
 
-        if (IsExplicitReferenceConversion(source, destination))
+        if (ExplicitReferenceConversion.Exists(source, destination))
         {
             return Finalize(new Conversion(isImplicit: false, isReference: true));
         }
@@ -1559,53 +1559,6 @@ public partial class Compilation
 
         if (source.TypeKind == TypeKind.Interface && destination.SpecialType is SpecialType.System_Object)
             return true;
-
-        return false;
-    }
-
-    private bool IsExplicitReferenceConversion(TypeSymbol source, TypeSymbol destination)
-    {
-        if (source.IsValueType || destination.IsValueType)
-            return false;
-
-        if (source.MetadataIdentityEquals(destination))
-            return false;
-
-        var comparer = SymbolEqualityComparer.Default;
-
-        if (SemanticFacts.IsDerivedFrom(destination, source, comparer))
-            return true;
-
-        if (source.SpecialType is SpecialType.System_Object && !destination.IsValueType)
-            return true;
-
-        if (source is NamedTypeSymbol sourceInterface && sourceInterface.TypeKind == TypeKind.Interface)
-        {
-            if (destination.SpecialType is SpecialType.System_Object)
-                return true;
-
-            if (destination is NamedTypeSymbol destinationNamed &&
-                destinationNamed.TypeKind != TypeKind.Interface &&
-                (destinationNamed.TypeKind == TypeKind.Class && !destinationNamed.IsClosed ||
-                 SemanticFacts.ImplementsInterface(destinationNamed, sourceInterface, comparer)))
-            {
-                return true;
-            }
-
-            // One runtime object may implement unrelated interfaces. Their conversion
-            // is explicit unless an implicit interface relationship was found earlier.
-            if (destination.TypeKind == TypeKind.Interface)
-            {
-                return true;
-            }
-        }
-
-        if (destination is NamedTypeSymbol targetInterface && targetInterface.TypeKind == TypeKind.Interface &&
-            (source is NamedTypeSymbol { TypeKind: TypeKind.Class, IsClosed: false } ||
-             SemanticFacts.ImplementsInterface(source, targetInterface, comparer)))
-        {
-            return true;
-        }
 
         return false;
     }

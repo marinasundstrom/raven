@@ -144,6 +144,12 @@ runtime object and can fail to match; compatibility does not establish that the
 object implements the interface. These are shared language semantics for .NET and
 neoCLR.
 
+An interface value can be explicitly cast to an array type that implements
+the interface. The cast tests the runtime type and preserves array identity.
+It cannot establish a fixed array length. On .NET, for example, if
+`values` has type `IEnumerable<int>`, then `values as int[]` returns the
+original array for an `int[]` and null for a `List<int>`.
+
 Explicit interface implementations do not participate in unqualified class-member
 lookup, including inside their own accessor or method bodies. A forwarding getter
 such as `val IValue.Value: int => Value` resolves `Value` to the ordinary class

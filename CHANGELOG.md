@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Explicit interface-to-array casts now recognize interfaces implemented by the target array. On .NET, `values as int[]` accepts `IEnumerable<int>` and returns null for a list.
+
 - 2026-12-15: Fixed lifted user-defined `==` and `!=` on nullable value types. Both operands now run once, left to right, even when one has no value.
 
 - 2026-12-15: Fixed unary and binary operator lookup in extensions. A static operator now uses the extension’s declared receiver even when only the right operand has that type.

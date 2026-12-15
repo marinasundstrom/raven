@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Explicit reference conversions and array downcasts (2026-12-15)
+
+The compiler rejected a cast from an argument sequence to the array
+that stores the converted arguments. Both implementations now classify
+explicit reference conversions through the same rules, using the target
+array’s existing interface set. An interface cannot prove a fixed length.
+Open classes, unrelated interfaces and class hierarchy checks retain their
+previous behavior.
+
+All 51 baseline cases passed. The two target classification regressions
+and a .NET execution case failed before the fix. All five interface tests
+then passed, as did 146 adjacent tests. The .NET runtime preserved the
+original array and returned null for a list. neoCLR classification used
+host references. Four shared conversion cases also passed against the
+isolated Raven build.
+
 ## User-defined unary and binary operator binding (2026-12-15)
 
 C# and Raven share the same selection procedure for ordinary and checked

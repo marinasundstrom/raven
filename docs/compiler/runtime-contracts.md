@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## Interface-to-array downcasts (2026-12-15)
+
+Explicit reference classification checks the destination array’s interface
+set through the existing symbol provider. This includes inherited and
+target-supplied array interfaces. A runtime type test cannot establish
+a fixed array length. The .NET runtime test covers array identity and a
+failed list cast. The neoCLR semantic test uses host references and makes
+no claim about the native array interface set.
+
 ## User-defined operator calls (2026-12-15)
 
 Unary and binary binding share checked overload selection. An inapplicable

@@ -23,6 +23,49 @@ public sealed class InterfaceReferenceConversionTests
         }
         """;
 
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNetArrayInterfaceDowncastUsesRuntimeArrayIdentity()
+    {
+        var tree = SyntaxTree.ParseText("""
+            import System.Collections.Generic.*
+
+            class Probe {
+                static func Cast(values: IEnumerable<int>) -> int[]? => values as int[]
+            }
+            """);
+        var compilation = Compilation.Create("ArrayDowncast", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
+        var cast = loaded.Assembly.GetType("Probe")!.GetMethod("Cast")!;
+        int[] values = [1, 2];
+        Assert.Same(values, cast.Invoke(null, [values]));
+        Assert.Null(cast.Invoke(null, [new List<int>(values)]));
+    }
+
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNetArrayDowncastRequiresImplementedInterface() => AssertArrayConversions(TargetPlatform.DotNet);
+
+    [Fact, Trait("Target", "NeoCLR")]
+    public void NeoClrArrayDowncastRequiresImplementedInterface() => AssertArrayConversions(TargetPlatform.NeoCLR);
+
+    private static void AssertArrayConversions(TargetPlatform target)
+    {
+        var compilation = CreateCompilation(target);
+        var element = compilation.GetSpecialType(SpecialType.System_Int32);
+        var array = compilation.CreateArrayTypeSymbol(element);
+        var sequence = compilation.GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1")!.Construct(element);
+        Assert.True(compilation.ClassifyConversion(array, sequence, includeUserDefined: false).IsImplicit);
+        var downcast = compilation.ClassifyConversion(sequence, array, includeUserDefined: false);
+        Assert.True(downcast.Exists);
+        Assert.True(downcast.IsReference);
+        Assert.False(downcast.IsImplicit);
+        Assert.False(compilation.ClassifyConversion(sequence, compilation.CreateArrayTypeSymbol(element, fixedLength: 2), includeUserDefined: false).Exists);
+        Assert.False(compilation.ClassifyConversion(compilation.GetTypeByMetadataName("Left")!, array, includeUserDefined: false).Exists);
+    }
+
     [Fact]
     [Trait("Target", "DotNet")]
     public void DotNetUnrelatedInterfacesHaveExplicitReferenceConversions()
