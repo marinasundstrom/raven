@@ -20,6 +20,11 @@ also give the matched value a name for use in that branch.
   static type is `object` or another generic definition), explicit arguments are
   still required.
 
+  The same inference applies to a type test without a capture. When the
+  scrutinee has type `Box<int>?`, both `Box` and `Box box` test for a non-null
+  `Box<int>`. A bare identifier that resolves to a value follows the
+  [constant pattern rules](#constant-patterns).
+
   Inference only fills in omitted arguments. Inside a generic function with
   type parameter `T`, matching a `Box<int>` value against `Box<T> box` tests
   the actual `T` and gives `box` the type `Box<T>`. Writing `Box box` instead

@@ -1,0 +1,121 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly record struct PatternTypeArguments(Types: ImmutableArray<TypeSymbol>, Arity: int)
+
+internal interface PatternNameServices : ConstantPatternServices {
+    val Declarations: DeclarationPatternServices { get; }
+
+    val AmbientKeyword: SyntaxKind { get; }
+
+    func BindName(syntax: ExpressionSyntax, input: TypeSymbol) -> BoundExpression
+
+    func TryBindMember(syntax: TypeSyntax) -> BoundExpression?
+
+    func BindArguments(syntax: GenericNameSyntax) -> PatternTypeArguments?
+
+    func ValidateArguments(definition: NamedTypeSymbol, syntax: GenericNameSyntax, arguments: ImmutableArray<TypeSymbol>) -> bool
+
+    func Construct(definition: NamedTypeSymbol, arguments: ImmutableArray<TypeSymbol>, arity: int) -> TypeSymbol?
+}
+
+internal static class PatternNameBinding {
+    internal static func BindDeclaration(services: PatternNameServices, diagnostics: DiagnosticBag,
+        syntax: DeclarationPatternSyntax, input: TypeSymbol?) -> BoundPattern {
+        let designation = syntax.Designation
+        if syntax.Type is IdentifierNameSyntax identifier &&
+            designation is SingleVariableDesignationSyntax { Identifier.Kind: SyntaxKind.None } {
+            let location = identifier.GetLocation()
+            if let variant: BoundPattern = UnionCasePatternBinding.TryBind(services.UnionCases, diagnostics,
+                identifier.Identifier.ValueText, null, input, ImmutableArray<PatternSyntax>.Empty, null, location, location, true) {
+                return variant
+            }
+
+            let expected = input ?? services.ObjectType
+            let value = services.BindName(identifier, expected)
+            if value is not BoundTypeExpression && value.Symbol is not null &&
+                value.Type is TypeSymbol { TypeKind: not TypeKind.Error } {
+                return ConstantPatternBinding.BindValue(services, diagnostics, value, identifier, expected)
+            }
+        }
+
+        if designation is null || designation is SingleVariableDesignationSyntax single &&
+            (single.Identifier.IsMissing || single.Identifier.Kind == SyntaxKind.None) {
+            if services.TryBindMember(syntax.Type) is BoundExpression member && member is not BoundTypeExpression {
+                return ConstantPatternBinding.BindValue(services, diagnostics, member, syntax.Type, input ?? services.ObjectType)
+            }
+        }
+
+        return DeclarationPatternBinding.Bind(services.Declarations, syntax, input, services.AmbientKeyword)
+    }
+
+    internal static func BindConstant(services: PatternNameServices, diagnostics: DiagnosticBag,
+        syntax: ConstantPatternSyntax, input: TypeSymbol?) -> BoundPattern {
+        let expected = input ?? services.ObjectType
+        let name = syntax.Expression
+        if name is IdentifierNameSyntax identifier &&
+            UnionPatternTargets.IsContainingCase(services.ContainingSymbol, expected, identifier.Identifier.ValueText) {
+            if let variant: BoundPattern = UnionCasePatternBinding.TryBind(services.UnionCases, diagnostics,
+                identifier.Identifier.ValueText, null, expected, ImmutableArray<PatternSyntax>.Empty, null,
+                identifier.Identifier.GetLocation(), identifier.GetLocation(), false) {
+                return variant
+            }
+        }
+
+        // Resolve values first. Only a type or case name can infer arguments from the non-null input.
+        let expression = services.BindName(name, expected)
+        if let type: BoundTypeExpression = expression {
+            let receiver = expected.GetNonNullableType()
+            let declared = if let typeSyntax: TypeSyntax = name {
+                DeclarationPatternBinding.Resolve(services.Declarations, typeSyntax, receiver)
+            } else {
+                DeclarationPatternBinding.ResolveBound(services.Declarations, name, type.TypeSymbol, receiver)
+            }
+            return Declare(declared)
+        }
+
+        if expression is BoundUnionCaseExpression unionCase && name is (TypeSyntax or MemberAccessExpressionSyntax) {
+            return BindCase(services, diagnostics, name, unionCase.CaseType, expected.GetNonNullableType())
+        }
+
+        if expression is BoundErrorExpression && name is IdentifierNameSyntax missing {
+            DiagnosticBagExtensions.ReportUndeclaredConstantPatternHint(diagnostics, missing.Identifier.ValueText, missing.GetLocation())
+        }
+
+        return ConstantPatternBinding.BindValue(services, diagnostics, expression, name, expected)
+    }
+
+    private static func BindCase(services: PatternNameServices, diagnostics: DiagnosticBag,
+        name: ExpressionSyntax, definition: NamedTypeSymbol, input: TypeSymbol) -> BoundPattern {
+        let generic: GenericNameSyntax? = name match {
+            GenericNameSyntax simple => simple
+            MemberAccessExpressionSyntax member => member.Name as GenericNameSyntax
+            QualifiedNameSyntax qualified => qualified.Right as GenericNameSyntax
+            _ => null
+        }
+        var target: TypeSymbol = definition
+        if let syntax: GenericNameSyntax = generic {
+            let arguments: PatternTypeArguments = services.BindArguments(syntax) else {
+                return BoundDiscardPattern(services.ErrorType, BoundExpressionReason.TypeMismatch)
+            }
+            if arguments.Arity != definition.Arity {
+                DiagnosticBagExtensions.ReportTypeRequiresTypeArguments(diagnostics, definition.Name, definition.Arity, syntax.GetLocation())
+                return BoundDiscardPattern(services.ErrorType, BoundExpressionReason.TypeMismatch)
+            }
+            if !services.ValidateArguments(definition, syntax, arguments.Types) {
+                return BoundDiscardPattern(services.ErrorType, BoundExpressionReason.TypeMismatch)
+            }
+            target = services.Construct(definition, arguments.Types, arguments.Arity) ?? services.ErrorType
+        } else if let carrier: NamedTypeSymbol = input.TryGetUnion() {
+            target = UnionCasePatternBinding.Project(definition, carrier)
+        }
+
+        return Declare(DeclarationPatternBinding.ResolveBound(services.Declarations, name, target, input))
+    }
+
+    private static func Declare(type: TypeSymbol) -> BoundDeclarationPattern =>
+        BoundDeclarationPattern(type, BoundDiscardDesignator(type))
+}

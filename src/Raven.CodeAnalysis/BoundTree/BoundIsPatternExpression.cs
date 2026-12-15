@@ -484,59 +484,11 @@ internal partial class BlockBinder
 {
     public override BoundPattern BindPattern(PatternSyntax syntax, TypeSymbol? inputType = null)
     {
-        // Disambiguate bare identifiers in pattern position.
-        // The parser currently represents a lone identifier in a match arm as a DeclarationPatternSyntax
-        // with a missing designation. If the identifier binds as an in-scope value, treat it as a
-        // value pattern (expression-backed constant pattern) rather than a type/declaration pattern.
-        if (syntax is DeclarationPatternSyntax
-            {
-                Type: IdentifierNameSyntax identifierType,
-                Designation: SingleVariableDesignationSyntax { Identifier: { Kind: SyntaxKind.None } }
-            })
-        {
-            var location = identifierType.GetLocation();
-            if (UnionCasePatternBinding.TryBind(this, _diagnostics, identifierType.Identifier.ValueText,
-                null, inputType, [], null, location, location, bareIdentifier: true) is { } casePattern)
-            {
-                CacheBoundNode(syntax, casePattern);
-                return casePattern;
-            }
-
-            // Try bind as a value expression first.
-            var valueExpr = BindExpression(identifierType);
-
-            // If it resolved to a value symbol, reinterpret it as a constant pattern. Runtime
-            // values receive a diagnostic below; type expressions must stay declaration patterns.
-            if (valueExpr is not BoundTypeExpression &&
-                valueExpr.Symbol is not null &&
-                valueExpr.Type is not null &&
-                valueExpr.Type.TypeKind != TypeKind.Error)
-            {
-                var constant = ConstantPatternBinding.BindValue(this, _diagnostics, valueExpr, identifierType,
-                    inputType ?? Compilation.GetSpecialType(SpecialType.System_Object));
-                CacheBoundNode(syntax, constant);
-                return constant;
-            }
-        }
-
-        if (syntax is DeclarationPatternSyntax declarationSyntax &&
-            IsUndesignatedDeclarationPattern(declarationSyntax) &&
-            TryBindTypeSyntaxAsMemberAccessExpression(declarationSyntax.Type, out var valueExpression) &&
-            valueExpression is not BoundTypeExpression)
-        {
-            var constant = ConstantPatternBinding.BindValue(this, _diagnostics,
-                valueExpression,
-                declarationSyntax.Type,
-                inputType ?? Compilation.GetSpecialType(SpecialType.System_Object));
-            CacheBoundNode(syntax, constant);
-            return constant;
-        }
-
         var bound = syntax switch
         {
-            ConstantPatternSyntax constant => BindConstantPattern(constant, inputType),
+            ConstantPatternSyntax constant => PatternNameBinding.BindConstant(this, _diagnostics, constant, inputType),
             VariablePatternSyntax variable => BindVariablePattern(variable, inputType),
-            DeclarationPatternSyntax d => BindDeclarationPattern(d, inputType),
+            DeclarationPatternSyntax d => PatternNameBinding.BindDeclaration(this, _diagnostics, d, inputType),
             PositionalPatternSyntax t => BindPositionalPattern(t, inputType),
             SequencePatternSyntax s => BindSequencePattern(s, inputType),
             DictionaryPatternSyntax d => BindDictionaryPattern(d, inputType),
@@ -548,99 +500,7 @@ internal partial class BlockBinder
 
         CacheBoundNode(syntax, bound);
         return bound;
-
-        static bool IsUndesignatedDeclarationPattern(DeclarationPatternSyntax declaration)
-            => declaration.Designation is null
-               || declaration.Designation is SingleVariableDesignationSyntax { Identifier.IsMissing: true }
-               || declaration.Designation is SingleVariableDesignationSyntax { Identifier.Kind: SyntaxKind.None };
     }
-
-    private BoundPattern BindConstantPattern(ConstantPatternSyntax syntax, TypeSymbol? inputType)
-    {
-        inputType ??= Compilation.GetSpecialType(SpecialType.System_Object);
-
-        if (syntax.Expression is IdentifierNameSyntax identifier &&
-            UnionPatternTargets.IsContainingCase(_containingSymbol, inputType, identifier.Identifier.ValueText) &&
-            TryBindDiscriminatedUnionCasePattern(
-                caseName: identifier.Identifier.ValueText,
-                qualifierType: null,
-                inputType: inputType,
-                arguments: [],
-                designation: null,
-                caseNameLocation: identifier.Identifier.GetLocation(),
-                argumentListLocation: identifier.GetLocation(),
-                out var casePattern))
-        {
-            return casePattern!;
-        }
-
-        var expression = syntax.Expression is MemberBindingExpressionSyntax memberBinding
-            ? BindMemberBindingExpression(memberBinding, inputType)
-            : BindExpression(syntax.Expression);
-
-        // A bare name in pattern position is parsed as a constant-pattern expression so that
-        // value symbols (including enum members and static fields) remain available. Once that
-        // name binds to a type, however, it is a type test with an implicit discard designator.
-        var patternType = expression switch
-        {
-            BoundTypeExpression typeExpression => typeExpression.Type,
-            BoundUnionCaseExpression unionCase when syntax.Expression is TypeSyntax or MemberAccessExpressionSyntax
-                => unionCase.CaseType,
-            _ => null
-        };
-        if (patternType is not null)
-        {
-            if (expression is BoundUnionCaseExpression caseExpression)
-            {
-                var genericName = syntax.Expression switch
-                {
-                    GenericNameSyntax generic => generic,
-                    MemberAccessExpressionSyntax { Name: GenericNameSyntax generic } => generic,
-                    QualifiedNameSyntax { Right: GenericNameSyntax generic } => generic,
-                    _ => null
-                };
-                if (genericName is not null)
-                {
-                    if (!TryBindTypeArguments(genericName, out var arguments, out var arity))
-                        return new BoundDiscardPattern(Compilation.ErrorTypeSymbol, BoundExpressionReason.TypeMismatch);
-                    if (arity != caseExpression.CaseType.Arity)
-                    {
-                        _diagnostics.ReportTypeRequiresTypeArguments(caseExpression.CaseType.Name,
-                            caseExpression.CaseType.Arity, genericName.GetLocation());
-                        return new BoundDiscardPattern(Compilation.ErrorTypeSymbol, BoundExpressionReason.TypeMismatch);
-                    }
-                    if (!ValidateTypeArgumentConstraints(caseExpression.CaseType, arguments,
-                            i => GetTypeArgumentLocation(genericName.TypeArgumentList.Arguments, genericName.GetLocation(), i),
-                            caseExpression.CaseType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)))
-                        return new BoundDiscardPattern(Compilation.ErrorTypeSymbol, BoundExpressionReason.TypeMismatch);
-                    patternType = TryConstructGeneric(caseExpression.CaseType, arguments, arity) ?? Compilation.ErrorTypeSymbol;
-                }
-                else if (inputType.TryGetUnion() is NamedTypeSymbol carrier)
-                {
-                    patternType = UnionCasePatternBinding.Project(caseExpression.CaseType, carrier);
-                }
-            }
-            var declaredType = expression is BoundTypeExpression && syntax.Expression is TypeSyntax typeSyntax
-                ? DeclarationPatternBinding.Resolve(this, typeSyntax, inputType)
-                : DeclarationPatternBinding.ResolveBound(this, syntax.Expression, patternType, inputType);
-            return new BoundDeclarationPattern(declaredType, new BoundDiscardDesignator(declaredType));
-        }
-
-        if (expression is BoundErrorExpression)
-        {
-            // HACK
-            var syntax2 = SemanticModel.GetSyntax(expression);
-            if (syntax2 is IdentifierNameSyntax identifierName)
-            {
-                Diagnostics.ReportUndeclaredConstantPatternHint(identifierName.Identifier.ValueText, identifierName.GetLocation());
-            }
-        }
-
-        return ConstantPatternBinding.BindValue(this, _diagnostics, expression, syntax.Expression, inputType);
-    }
-
-    private BoundPattern BindDeclarationPattern(DeclarationPatternSyntax syntax, TypeSymbol? inputType)
-        => DeclarationPatternBinding.Bind(this, syntax, inputType, _ambientPatternDeclarationBindingKeyword);
 
     private BoundPattern BindPositionalPattern(PositionalPatternSyntax syntax, TypeSymbol? inputType)
         => PositionalPatternBinding.Bind(this, _diagnostics, syntax, inputType, null);
@@ -662,21 +522,6 @@ internal partial class BlockBinder
 
     private BoundPattern BindNominalDeconstructionPattern(NominalDeconstructionPatternSyntax syntax, TypeSymbol? inputType)
         => NominalPatternDispatch.Bind(this, _diagnostics, syntax, inputType);
-
-    private bool TryBindDiscriminatedUnionCasePattern(
-        string caseName,
-        TypeSymbol? qualifierType,
-        TypeSymbol? inputType,
-        ImmutableArray<PatternSyntax> arguments,
-        VariableDesignationSyntax? designation,
-        Location caseNameLocation,
-        Location argumentListLocation,
-        out BoundPattern? pattern)
-    {
-        pattern = UnionCasePatternBinding.TryBind(this, _diagnostics, caseName, qualifierType, inputType,
-            arguments, designation, caseNameLocation, argumentListLocation, bareIdentifier: false);
-        return pattern is not null;
-    }
 
     private MethodSymbol? FindDeconstructMethod(TypeSymbol inputType, int parameterCount)
         => DeconstructLookup.Find(this, inputType, parameterCount).Method;

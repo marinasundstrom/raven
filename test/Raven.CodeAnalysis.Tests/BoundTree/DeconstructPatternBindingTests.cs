@@ -9,6 +9,98 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 [Trait("Target", "Shared")]
 public sealed class DeconstructPatternBindingTests
 {
+    [Fact]
+    public void BarePatternNameInfersFromTheUnderlyingGenericType()
+    {
+        var services = new Services();
+        Set(services.Narrowed, "get_Arity", 1);
+        var input = Named("A", "Example.Narrowed");
+        Set(input, "get_OriginalDefinition", services.Narrowed);
+        Set(input, "get_TypeArguments", ImmutableArray.Create(services.Input));
+        Set(input, "get_IsNullable", false);
+        Set(input, "get_IsUnion", false);
+        Set(input, "get_IsUnionCase", false);
+        var nullable = Make<TypeSymbol>(SymbolKind.Type, "Maybe", TypeKind.Nullable);
+        Set(nullable, "get_IsNullable", true);
+        Set(nullable, "get_UnderlyingSymbol", input);
+        var syntax = SyntaxFactory.ConstantPattern(SyntaxFactory.IdentifierName(SyntaxFactory.Identifier("Narrowed")));
+        var diagnostics = new DiagnosticBag();
+        var result = PatternNameBinding.BindConstant(services, diagnostics, syntax, nullable);
+        Assert.True(diagnostics.IsEmpty);
+        Assert.Same(input, Assert.IsType<BoundDeclarationPattern>(result).DeclaredType);
+        Assert.Equal(0, services.TypeBindings);
+    }
+
+    [Theory]
+    [InlineData("Case<int>", 1, true)]
+    [InlineData("Choice.Case<int>", 1, true)]
+    [InlineData("Case<int>", 2, true)]
+    [InlineData("Case<int>", 1, false)]
+    public void PatternNameValidatesCaseArityAndConstraintsBeforeConstruction(string name, int arity, bool valid)
+    {
+        var services = new Services { ConstraintsSatisfied = valid };
+        Set(services.Narrowed, "get_Arity", arity);
+        services.Value = new BoundUnionCaseExpression((NamedTypeSymbol)services.Input, services.Narrowed, null, []);
+        var syntax = SyntaxTree.ParseText($"let result = value is {name} item")
+            .GetRoot().DescendantNodes().OfType<DeclarationPatternSyntax>().Single();
+        var diagnostics = new DiagnosticBag();
+        var result = PatternNameBinding.BindConstant(services, diagnostics, SyntaxFactory.ConstantPattern(syntax.Type), services.Input);
+        if (arity != 1)
+        {
+            Assert.Equal("RAV0305", Assert.Single(diagnostics.AsEnumerable()).Id);
+            Assert.Equal(0, services.Validations);
+        }
+        else
+        {
+            Assert.True(diagnostics.IsEmpty);
+            Assert.Equal(1, services.Validations);
+        }
+
+        if (arity == 1 && valid)
+        {
+            Assert.Equal(1, services.Constructions);
+            Assert.Same(services.Input, Assert.IsType<BoundDeclarationPattern>(result).DeclaredType);
+        }
+        else
+        {
+            Assert.Equal(0, services.Constructions);
+            Assert.Equal(BoundExpressionReason.TypeMismatch, Assert.IsType<BoundDiscardPattern>(result).Reason);
+        }
+    }
+
+    [Fact]
+    public void PatternNamePrefersAValueOverAnEquallyNamedType()
+    {
+        var services = new Services();
+        var field = Field("Narrowed", services.Input);
+        Set(field, "get_IsConst", true);
+        services.Value = new BoundFieldAccess(field);
+        var identifier = SyntaxFactory.IdentifierName(SyntaxFactory.Identifier("Narrowed"));
+        var missing = SyntaxFactory.Token(SyntaxKind.None);
+        var syntax = SyntaxFactory.DeclarationPattern(identifier, SyntaxFactory.SingleVariableDesignation(missing, missing));
+        var diagnostics = new DiagnosticBag();
+        var result = PatternNameBinding.BindDeclaration(services, diagnostics, syntax, services.Input);
+        Assert.True(diagnostics.IsEmpty);
+        Assert.Same(services.Value, Assert.IsType<BoundConstantPattern>(result).Expression);
+        Assert.Equal(0, services.TypeBindings);
+    }
+
+    [Fact]
+    public void PatternNameMissingIdentifierReportsHintAtTheOriginalName()
+    {
+        var services = new Services();
+        var error = Make<TypeSymbol>(SymbolKind.Type, "Error", TypeKind.Error);
+        services.Value = new BoundErrorExpression(error);
+        var syntax = SyntaxTree.ParseText("let result = value is Missing").GetRoot().DescendantNodes()
+            .OfType<ConstantPatternSyntax>().Single();
+        var diagnostics = new DiagnosticBag();
+        var result = PatternNameBinding.BindConstant(services, diagnostics, syntax, services.Input);
+        Assert.Equal(BoundExpressionReason.TypeMismatch, result.Reason);
+        var hint = Assert.Single(diagnostics.AsEnumerable());
+        Assert.Equal("RAV1608", hint.Id);
+        Assert.Equal(syntax.Expression.Span, hint.Location.SourceSpan);
+    }
+
     [Theory]
     [InlineData(true, true, false)]
     [InlineData(false, true, false)]
@@ -1037,7 +1129,7 @@ public sealed class DeconstructPatternBindingTests
         => SyntaxTree.ParseText($"let ({elements}) = input").GetRoot().DescendantNodes()
             .OfType<PositionalPatternSyntax>().Single();
 
-    private sealed class Services : ConstantPatternServices, UnionCasePatternServices, PropertyPatternServices, VariablePatternServices, PatternOperatorServices
+    private sealed class Services : PatternNameServices, UnionCasePatternServices, PropertyPatternServices, VariablePatternServices, PatternOperatorServices
     {
         public Services()
         {
@@ -1052,6 +1144,27 @@ public sealed class DeconstructPatternBindingTests
                 Set(type, "get_IsTupleType", false);
                 Set(type, "get_TypeParameters", ImmutableArray<TypeParameterSymbol>.Empty);
             }
+        }
+
+        public DeclarationPatternServices Declarations => this;
+        public bool ConstraintsSatisfied { get; set; }
+        public int Validations { get; private set; }
+        public int Constructions { get; private set; }
+
+        public BoundExpression BindName(ExpressionSyntax syntax, TypeSymbol input) => Value ?? new BoundTypeExpression(Narrowed);
+        public BoundExpression? TryBindMember(TypeSyntax syntax) => null;
+        public PatternTypeArguments? BindArguments(GenericNameSyntax syntax) => new PatternTypeArguments([Input], 1);
+
+        public bool ValidateArguments(NamedTypeSymbol definition, GenericNameSyntax syntax, ImmutableArray<TypeSymbol> arguments)
+        {
+            Validations++;
+            return ConstraintsSatisfied;
+        }
+
+        public TypeSymbol? Construct(NamedTypeSymbol definition, ImmutableArray<TypeSymbol> arguments, int arity)
+        {
+            Constructions++;
+            return arguments[0];
         }
 
         public TypeSymbol NullType => Narrowed;

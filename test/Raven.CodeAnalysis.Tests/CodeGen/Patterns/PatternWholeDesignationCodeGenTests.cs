@@ -10,6 +10,31 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class PatternWholeDesignationCodeGenTests
 {
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void BareGenericPatternNameMatchesOnlyNonNullValues()
+    {
+        var output = CompileAndRun("""
+            import System.Console.*
+
+            class Box<T> {}
+
+            func Check(value: Box<int>?) -> bool {
+                return match value {
+                    Box => true
+                    _ => false
+                }
+            }
+
+            func Main() {
+                WriteLine(Check(Box<int>()))
+                WriteLine(Check(null))
+            }
+            """);
+
+        Assert.Equal(["True", "False"], output);
+    }
+
     [Theory]
     [Trait("Target", "DotNet")]
     [InlineData("Guid.Empty")]

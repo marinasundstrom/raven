@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Pattern name resolution (2026-12-15)
+
+C# and Raven now resolve pattern names as cases, values or types and
+check explicit case arity before constraint validation and construction.
+The binder uses the original identifier for missing-name hints. Bound
+patterns pass through one cache write. The host still provides expression
+lookup and the general generic type construction and constraint APIs.
+
+A bare type name in a match arm previously lost generic inference for
+nullable inputs. Both implementations now use the non-null receiver for
+type inference after value lookup. Explicit type arguments are preserved.
+The .NET runtime regression checks a constructed instance and null.
+
+On .NET 11, 723 focused tests and a separate 126-case run including
+the final runtime and inference regressions passed. All 6,369 C# parity
+cases and 150 isolated Raven tests passed. IL verification passed.
+neoCLR checks ran on the host. Native execution and full bootstrap
+remain unverified.
+
 ## Constant values and member patterns (2026-12-15)
 
 C# and Raven now share constant conversion checks and the lookup order for

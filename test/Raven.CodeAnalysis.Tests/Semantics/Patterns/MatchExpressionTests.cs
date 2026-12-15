@@ -11,6 +11,36 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class MatchExpressionTests : DiagnosticTestBase
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("Box", "Box<int>", null)]
+    [InlineData("Box<int>", "Box<int>", null)]
+    [InlineData("Box<string>", "Box<string>", "RAV2102")]
+    public void PatternNameInfersOnlyOmittedArgumentsFromNullableInput(string pattern, string type, string? error)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            class Box<T> {}
+            func Test(value: Box<int>?) -> int {
+                return match value {
+                    {{pattern}} => 1
+                    _ => 0
+                }
+            }
+            """);
+        var compilation = Compilation.Create("NullablePatternName", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        if (error is null)
+            Assert.Empty(errors);
+        else
+            Assert.Equal(error, Assert.Single(errors).Id);
+
+        var syntax = tree.GetRoot().DescendantNodes().OfType<PatternSyntax>().First();
+        var bound = Assert.IsType<BoundDeclarationPattern>(compilation.GetSemanticModel(tree).GetBoundNode(syntax));
+        Assert.Equal(type, bound.DeclaredType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat));
+        Assert.IsType<BoundDiscardDesignator>(bound.Designator);
+    }
+
     [Fact]
     [Trait("Target", "DotNet")]
     public void TargetTypedValuePatternMissingMemberReportsTheSourceIdentifier()

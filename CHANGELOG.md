@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: A bare generic type pattern such as `Box` now infers `Box<int>` from a nullable `Box<int>?` input, just like `Box box`. Explicit type arguments are preserved.
+
 - 2026-12-15: Target-typed value patterns such as `.Empty` now accept the same static readonly fields and getter-only properties as qualified patterns. Missing members point to the source identifier.
 
 - 2026-12-15: Range patterns now report `RAV1606` at each incompatible endpoint and retain both bounds and upper-bound inclusivity during error recovery.
