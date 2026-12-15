@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Import binder (2026-12-15)
+
+The Raven import binder connects alias, type, namespace and extension lookup
+to the parent binder. Union case lookup walks through intervening namespace
+scopes. Both implementations request namespace lookup services through the
+binding runtime only when both namespace options permit promotion. Explicit
+type imports remain available independently.
+
+On .NET 11, 350 focused compiler tests and 5,860 C# parity cases passed.
+The combined Raven binder assembly passed IL verification and the isolated
+suite passed 293 tests, including seven new shared import cases. The suite
+uses the previous integration snapshot for dependencies. Its split assemblies
+require creating a proxy for an internal snapshot interface before proxies
+that return internal snapshot types. Otherwise test order can cause a
+DispatchProxy access failure. This setup is confined to the isolated harness.
+
 ## Global binder and metadata fallback (2026-12-15)
 
 The global binder now supplies the compilation and runtime inherited by

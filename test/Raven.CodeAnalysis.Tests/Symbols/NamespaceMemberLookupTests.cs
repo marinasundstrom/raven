@@ -65,7 +65,7 @@ public sealed class NamespaceMemberLookupTests
             Assert.Same(expected[i], result[i]);
     }
 
-    private sealed class Container(NamespaceSymbol owner, string name, bool promote)
+    internal sealed class Container(NamespaceSymbol owner, string name, bool promote)
         : SourceNamedTypeSymbol(name, null, TypeKind.Class, owner, null, owner, [], [], addAsMember: false),
           INamespaceMemberContainer
     {

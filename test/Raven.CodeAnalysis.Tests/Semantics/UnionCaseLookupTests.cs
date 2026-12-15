@@ -25,7 +25,7 @@ public sealed class UnionCaseLookupTests
         public TypeSymbol? ResolveTypeFromNamespaceName(NamespaceSymbol scope) => Resolved;
     }
 
-    private static UnionCaseTypeSymbol Case(string name = "Ok", int arity = 0)
+    internal static UnionCaseTypeSymbol Case(string name = "Ok", int arity = 0)
     {
         var item = Make<UnionCaseTypeSymbol>(SymbolKind.Type, name, TypeKind.Class);
         Set(item, "get_IsUnionCase", true);
@@ -33,7 +33,7 @@ public sealed class UnionCaseLookupTests
         return item;
     }
 
-    private static UnionSymbol Carrier(params UnionCaseTypeSymbol[] items)
+    internal static UnionSymbol Carrier(params UnionCaseTypeSymbol[] items)
     {
         var carrier = Make<UnionSymbol>(SymbolKind.Type, "Choice", TypeKind.Class);
         Set(carrier, "get_IsUnion", true);

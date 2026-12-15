@@ -78,7 +78,7 @@ public sealed class GlobalBinderTests
         Assert.Equal(1, declarations);
     }
 
-    private static ScopeRuntime CreateRuntime(bool suppressed)
+    internal static ScopeRuntime CreateRuntime(bool suppressed)
     {
         var runtime = Make<ScopeRuntime>(SymbolKind.Assembly, "Compiler");
         var assembly = Make<AssemblySymbol>(SymbolKind.Assembly, "Source");

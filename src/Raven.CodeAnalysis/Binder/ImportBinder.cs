@@ -55,9 +55,12 @@ class ImportBinder : Binder, ImportMemberServices, UnionCaseImports
 
     ImmutableArray<Symbol> ImportMemberServices.GetImportedNamespaceMembers(NamespaceSymbol scope, string name)
     {
-        var compilation = Compilation;
-        var options = compilation.Options;
-        return compilation.GetNamespaceMembers(scope, name, options.AllowNamespaceMembers && options.AllowNamespaceMemberImports);
+        var runtime = BindingRuntime;
+        var options = runtime.Options;
+        if (!options.AllowNamespaceMembers || !options.AllowNamespaceMemberImports)
+            return [];
+
+        return Compilation.LookupNamespaceMembers(runtime.NamespaceLookup, scope, name, includeNamespaceMemberImports: true);
     }
 
     internal static bool IsImportableTypeScopeMember(Symbol member)

@@ -7,6 +7,7 @@ internal interface BinderRuntime : TypeBindingRuntime, TypeInferenceServices, Me
     CompilationOptions Options { get; }
     AssemblySymbol Assembly { get; }
     CompilationSymbolLookup SymbolLookup { get; }
+    NamespaceLookupServices NamespaceLookup { get; }
     void EnsureSourceExtensionScopeDeclared(NamespaceSymbol scope);
     bool IsPreviousSubmissionAssembly(AssemblySymbol? assembly);
     bool IsAccessible(Symbol symbol, Symbol? within, string? filePath);

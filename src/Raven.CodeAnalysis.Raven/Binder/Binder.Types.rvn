@@ -10,6 +10,8 @@ internal interface BinderRuntime : TypeBindingRuntime, TypeInferenceServices, Me
 
     val SymbolLookup: CompilationSymbolLookup { get; }
 
+    val NamespaceLookup: NamespaceLookupServices { get; }
+
     func EnsureSourceExtensionScopeDeclared(scope: NamespaceSymbol)
 
     func IsPreviousSubmissionAssembly(assembly: AssemblySymbol?) -> bool

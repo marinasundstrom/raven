@@ -5,7 +5,7 @@ import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope {
+internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, UnionCaseScope {
     protected readonly field _diagnostics: DiagnosticBag
 
     protected init(parent: Binder?, diagnostics: DiagnosticBag? = null) {
@@ -28,6 +28,8 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope {
     protected val IsUnsafeEnabled: bool => BindingRuntime.Options.AllowUnsafe || IsInUnsafeContext
 
     val CurrentNamespace: NamespaceSymbol? => TypeResolutionScopes.CurrentNamespace(self)
+
+    val UnionCaseScope.ParentScope: UnionCaseScope? => ParentBinder
 
     val TypeResolutionScope.ParentTypeScope: TypeResolutionScope? => ParentBinder
 

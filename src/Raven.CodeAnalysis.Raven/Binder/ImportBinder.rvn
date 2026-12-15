@@ -1,0 +1,69 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Linq.*
+
+internal open class ImportBinder : Binder, ImportMemberServices, UnionCaseImports {
+    private readonly field _extensions: Lazy<ScopedExtensionSearch>
+
+    private readonly field _namespaceOrTypeScopeImports: IReadOnlyList<NamespaceOrTypeSymbol>
+
+    private readonly field _typeImports: IReadOnlyList<TypeSymbol>
+
+    private readonly field _aliases: IReadOnlyDictionary<string, IReadOnlyList<AliasSymbol>>
+
+    init(parent: Binder, namespaceOrTypeScopeImports: IReadOnlyList<NamespaceOrTypeSymbol>,
+        typeImports: IReadOnlyList<TypeSymbol>, aliases: IReadOnlyDictionary<string, IReadOnlyList<AliasSymbol>>) : base(parent) {
+        _namespaceOrTypeScopeImports = namespaceOrTypeScopeImports
+        _typeImports = typeImports
+        _aliases = aliases
+        _extensions = Lazy<ScopedExtensionSearch>(func() =>
+            ScopedExtensionSearch(self, ExtensionAggregation(self, ParentBinder, null, _namespaceOrTypeScopeImports, _typeImports)))
+    }
+
+    private val Imports: ImportScopeLookup => ImportScopeLookup(self, _namespaceOrTypeScopeImports, _typeImports, _aliases)
+
+    override func LookupType(name: string) -> TypeSymbol? => Imports.LookupType(name)
+
+    override func LookupSymbol(name: string) -> Symbol? => LookupSymbols(name).FirstOrDefault()
+
+    override func LookupNamespace(name: string) -> NamespaceSymbol? => Imports.LookupNamespace(name)
+
+    func GetImportedNamespacesOrTypeScopes() -> IReadOnlyList<NamespaceOrTypeSymbol> => _namespaceOrTypeScopeImports
+
+    func GetImportedTypes() -> IReadOnlyList<TypeSymbol> => _typeImports
+
+    func GetAliases() -> IReadOnlyDictionary<string, IReadOnlyList<AliasSymbol>> => _aliases
+
+    override func LookupSymbols(name: string) -> IEnumerable<Symbol> =>
+        ImportMemberLookup.LookupSymbols(self, _namespaceOrTypeScopeImports, _typeImports, _aliases, name)
+
+    func ImportMemberServices.GetImportedNamespaceMembers(scope: NamespaceSymbol, name: string) -> ImmutableArray<Symbol> {
+        let runtime = BindingRuntime
+        let options = runtime.Options
+        if !options.AllowNamespaceMembers || !options.AllowNamespaceMemberImports {
+            return ImmutableArray<Symbol>.Empty
+        }
+
+        return Compilation!.LookupNamespaceMembers(runtime.NamespaceLookup, scope, name, includeNamespaceMemberImports: true)
+    }
+
+    internal static func IsImportableTypeScopeMember(member: Symbol) -> bool =>
+        ImportMemberLookup.IsImportableTypeScopeMember(member)
+
+    func UnionCaseImports.ResolveTypeFromNamespaceName(scope: NamespaceSymbol) -> TypeSymbol? =>
+        ImportMemberLookup.ResolveTypeFromNamespaceName(self, scope)
+
+    internal func TryResolveTypeFromNamespaceName(namespaceSymbol: NamespaceSymbol, [NotNullWhen(true)] out type: TypeSymbol?) -> bool {
+        type = ImportMemberLookup.ResolveTypeFromNamespaceName(self, namespaceSymbol)
+        return type is not null
+    }
+
+    protected override func GetExtensionSource(cachedOnly: bool) -> ExtensionSearch? =>
+        ScopedExtensionSearch.Resolve(_extensions, cachedOnly)
+
+    override val TypeScopeImports: IReadOnlyList<NamespaceOrTypeSymbol> => _namespaceOrTypeScopeImports
+}
