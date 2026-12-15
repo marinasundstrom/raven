@@ -8,8 +8,10 @@ internal interface PatternAssignmentServices : PatternBindingServices
     BoundPattern BindStructural(PatternSyntax syntax, TypeSymbol input, SyntaxKind keyword);
     bool IsRefutable(TypeSymbol input, BoundPattern pattern);
     void Register(BoundPattern pattern);
-    BoundPattern? BindTarget(ExpressionSyntax syntax, TypeSymbol input);
-    BoundPattern BindExisting(SyntaxToken identifier, TypeSymbol input);
+    BoundNodeFactory Factory { get; }
+    DeconstructionAssignmentServices Stores { get; }
+    DeconstructionAssignmentContext? CurrentAssignment { get; set; }
+    LocalSymbol? LookupLocal(string name);
     TypeSymbol ResolveStorage(TypeSyntax syntax, Location location);
     bool CanAssign(TypeSymbol target, TypeSymbol source);
     void ReportAssignmentMismatch(TypeSymbol source, TypeSymbol target, Location location);
@@ -17,6 +19,74 @@ internal interface PatternAssignmentServices : PatternBindingServices
 
 internal static class PatternAssignmentBinding
 {
+    internal static BoundExpression BindAssignment(PatternAssignmentServices services, DiagnosticBag diagnostics,
+        PatternSyntax syntax, BoundExpression right, SyntaxNode node, SyntaxKind keyword)
+    {
+        var input = right.Type ?? services.Declarations.ErrorType;
+        var context = keyword == SyntaxKind.None ? new DeconstructionAssignmentContext(services.Stores) : null;
+        var pattern = BindInContext(services, diagnostics, syntax, input, node, keyword, context);
+        if (pattern.Reason == BoundExpressionReason.UnsupportedOperation)
+            return services.Factory.ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
+
+        var type = right.Type ?? pattern.Type ?? input;
+        var assignment = services.Factory.CreatePatternAssignmentExpression(type, pattern, right);
+        return context?.Complete(assignment) ?? assignment;
+    }
+
+    private static BoundPattern BindInContext(PatternAssignmentServices services, DiagnosticBag diagnostics,
+        PatternSyntax syntax, TypeSymbol input, SyntaxNode node, SyntaxKind keyword, DeconstructionAssignmentContext? context)
+    {
+        // A nested declaration must not write through the enclosing assignment.
+        var previous = services.CurrentAssignment;
+        try
+        {
+            services.CurrentAssignment = context;
+            return Bind(services, diagnostics, syntax, input, node, keyword);
+        }
+        finally
+        {
+            services.CurrentAssignment = previous;
+        }
+    }
+
+    private static BoundPattern BindExisting(PatternAssignmentServices services, DiagnosticBag diagnostics,
+        SyntaxToken identifier, TypeSymbol input)
+    {
+        if (services.CurrentAssignment is { } context)
+        {
+            // Keep the original position for ordinary assignment diagnostics.
+            var target = (IdentifierNameSyntax)SyntaxFactory.IdentifierName(identifier).Green
+                .CreateRed(identifier.Parent, identifier.Position);
+            return context.BindTarget(target, input);
+        }
+
+        var name = identifier.ValueText;
+        if (services.LookupLocal(name) is not { } local)
+        {
+            diagnostics.ReportTheNameDoesNotExistInTheCurrentContext(name, identifier.GetLocation());
+            return new BoundDiscardPattern(services.Declarations.ErrorType, BoundExpressionReason.NotFound);
+        }
+
+        var type = local.Type ?? services.Declarations.ErrorType;
+        var designator = new BoundSingleVariableDesignator(local);
+        if (!local.IsMutable)
+        {
+            diagnostics.ReportThisValueIsNotMutable(identifier.GetLocation());
+            return new BoundDeclarationPattern(type, designator, BoundExpressionReason.UnsupportedOperation);
+        }
+
+        var source = input.UnwrapLiteralType() ?? input;
+        if (type.TypeKind != TypeKind.Error && source.TypeKind != TypeKind.Error && !services.CanAssign(type, source))
+        {
+            services.ReportAssignmentMismatch(source, type, identifier.GetLocation());
+            return new BoundDeclarationPattern(type, designator, BoundExpressionReason.TypeMismatch);
+        }
+
+        if (identifier.Parent is SingleVariableDesignationSyntax single)
+            services.CacheDesignation(single, designator);
+        return new BoundDeclarationPattern(type, designator);
+    }
+
     internal static BoundPattern Bind(PatternAssignmentServices services, DiagnosticBag diagnostics,
         PatternSyntax syntax, TypeSymbol input, SyntaxNode node, SyntaxKind keyword)
     {
@@ -32,11 +102,11 @@ internal static class PatternAssignmentBinding
             SequencePatternSyntax sequence => SequencePatternBinding.Bind(services, diagnostics, sequence, input, keyword),
             DictionaryPatternSyntax dictionary => DictionaryPatternBinding.Bind(services, diagnostics, dictionary, input, keyword),
             DiscardPatternSyntax => new BoundDiscardPattern(Canonical(services, input)),
-            ConstantPatternSyntax { Expression: IdentifierNameSyntax name } => BindName(services, name, input, keyword),
-            ConstantPatternSyntax constant => services.BindTarget(constant.Expression, input) ?? Invalid(services, diagnostics, node),
+            ConstantPatternSyntax { Expression: IdentifierNameSyntax name } => BindName(services, diagnostics, name, input, keyword),
+            ConstantPatternSyntax constant => services.CurrentAssignment?.BindTarget(constant.Expression, input) ?? Invalid(services, diagnostics, node),
             DeclarationPatternSyntax { Type: IdentifierNameSyntax name } declaration
                 when Missing(declaration.Designation) && !string.IsNullOrEmpty(name.Identifier.ValueText)
-                => BindName(services, name, input, keyword),
+                => BindName(services, diagnostics, name, input, keyword),
             _ => Invalid(services, diagnostics, node)
         };
         services.CachePattern(syntax, bound);
@@ -86,7 +156,7 @@ internal static class PatternAssignmentBinding
         {
             case SingleVariableDesignationSyntax single:
                 return declaring ? Declare(services, single, single.Identifier, input, keyword)
-                    : services.BindExisting(single.Identifier, input);
+                    : BindExisting(services, diagnostics, single.Identifier, input);
             case ParenthesizedVariableDesignationSyntax tuple when declaring:
                 return PositionalPatternBinding.BindVariables(services, diagnostics, tuple, input, keyword == SyntaxKind.VarKeyword, true);
             case TypedVariableDesignationSyntax typed:
@@ -108,14 +178,14 @@ internal static class PatternAssignmentBinding
         }
     }
 
-    private static BoundPattern BindName(PatternAssignmentServices services, IdentifierNameSyntax name, TypeSymbol input, SyntaxKind keyword)
+    private static BoundPattern BindName(PatternAssignmentServices services, DiagnosticBag diagnostics, IdentifierNameSyntax name, TypeSymbol input, SyntaxKind keyword)
     {
         var identifier = name.Identifier;
         if (string.IsNullOrEmpty(identifier.ValueText) || identifier.Text == "_")
             return new BoundDiscardPattern(Canonical(services, input));
         return BlockDeclarationSyntax.IsDeclarationBindingKeyword(keyword)
             ? Declare(services, name, identifier, input, keyword)
-            : services.BindExisting(identifier, input);
+            : BindExisting(services, diagnostics, identifier, input);
     }
 
     private static TypeSymbol Canonical(PatternAssignmentServices services, TypeSymbol input)

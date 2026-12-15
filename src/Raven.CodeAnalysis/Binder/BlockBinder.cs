@@ -8950,36 +8950,6 @@ partial class BlockBinder : BlockDeclarationBinder
                 BoundExpressionReason.OtherError);
     }
 
-    protected override BoundExpression BindPatternAssignment(
-        PatternSyntax patternSyntax,
-        BoundExpression right,
-        SyntaxNode node,
-        SyntaxKind declarationBindingKeywordKind = SyntaxKind.None)
-    {
-        var valueType = right.Type ?? Compilation.ErrorTypeSymbol;
-        var previousContext = _deconstructionAssignment;
-        var context = declarationBindingKeywordKind == SyntaxKind.None ? new DeconstructionAssignmentContext(this) : null;
-        BoundPattern boundPattern;
-        try
-        {
-            _deconstructionAssignment = context;
-            boundPattern = BindPatternForAssignment(patternSyntax, valueType, node, declarationBindingKeywordKind);
-        }
-        finally
-        {
-            _deconstructionAssignment = previousContext;
-        }
-
-        if (boundPattern.Reason == BoundExpressionReason.UnsupportedOperation)
-        {
-            return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
-        }
-
-        var assignmentType = right.Type ?? boundPattern.Type ?? Compilation.ErrorTypeSymbol;
-        var assignment = BoundFactory.CreatePatternAssignmentExpression(assignmentType, boundPattern, right);
-        return context?.Complete(assignment) ?? assignment;
-    }
-
     private string GetPatternTypeDisplay(TypeSymbol type)
     {
         if (type is LiteralTypeSymbol literal)
@@ -9068,67 +9038,6 @@ partial class BlockBinder : BlockDeclarationBinder
         }
 
         return GetSequenceSliceType(valueType, elementType);
-    }
-
-    private BoundPattern BindIdentifierPatternForExistingLocalAssignment(
-        SyntaxToken identifier,
-        TypeSymbol valueType)
-    {
-        if (_deconstructionAssignment is not null)
-        {
-            // Retain the original source position for ordinary assignment diagnostics.
-            var target = (IdentifierNameSyntax)SyntaxFactory.IdentifierName(identifier).Green
-                .CreateRed(identifier.Parent, identifier.Position);
-            return _deconstructionAssignment.BindTarget(target, valueType);
-        }
-
-        var name = identifier.ValueText;
-
-        LocalSymbol? local = null;
-        if (_locals.TryGetValue(name, out var existingLocal))
-        {
-            local = existingLocal.Symbol;
-        }
-        else if (LookupSymbol(name) is LocalSymbol scopedLocal)
-        {
-            local = scopedLocal;
-        }
-
-        if (local is null)
-        {
-            _diagnostics.ReportTheNameDoesNotExistInTheCurrentContext(name, identifier.GetLocation());
-            return new BoundDiscardPattern(Compilation.ErrorTypeSymbol, BoundExpressionReason.NotFound);
-        }
-
-        if (!local.IsMutable)
-        {
-            _diagnostics.ReportThisValueIsNotMutable(identifier.GetLocation());
-            return new BoundDeclarationPattern(
-                local.Type ?? Compilation.ErrorTypeSymbol,
-                new BoundSingleVariableDesignator(local),
-                BoundExpressionReason.UnsupportedOperation);
-        }
-
-        var targetType = local.Type ?? Compilation.ErrorTypeSymbol;
-        var sourceType = valueType.UnwrapLiteralType() ?? valueType;
-
-        if (targetType.TypeKind != TypeKind.Error &&
-            sourceType.TypeKind != TypeKind.Error &&
-            !IsAssignable(targetType, sourceType, out _))
-        {
-            ReportCannotAssignFromTypeToType(sourceType, targetType, identifier.GetLocation());
-
-            return new BoundDeclarationPattern(
-                targetType,
-                new BoundSingleVariableDesignator(local),
-                BoundExpressionReason.TypeMismatch);
-        }
-
-        var designator = new BoundSingleVariableDesignator(local);
-        if (identifier.Parent is SingleVariableDesignationSyntax single)
-            CacheBoundNode(single, designator);
-
-        return new BoundDeclarationPattern(targetType, designator);
     }
 
     private static bool RequiresByRefType(TypeSyntax typeSyntax, RefKind refKindHint)

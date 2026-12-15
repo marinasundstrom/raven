@@ -11,9 +11,13 @@ internal interface PatternAssignmentServices : PatternBindingServices {
 
     func Register(pattern: BoundPattern) -> unit
 
-    func BindTarget(syntax: ExpressionSyntax, input: TypeSymbol) -> BoundPattern?
+    val Factory: BoundNodeFactory { get; }
 
-    func BindExisting(identifier: SyntaxToken, input: TypeSymbol) -> BoundPattern
+    val Stores: DeconstructionAssignmentServices { get; }
+
+    var CurrentAssignment: DeconstructionAssignmentContext? { get; set; }
+
+    func LookupLocal(name: string) -> LocalSymbol?
 
     func ResolveStorage(syntax: TypeSyntax, location: Location) -> TypeSymbol
 
@@ -23,6 +27,71 @@ internal interface PatternAssignmentServices : PatternBindingServices {
 }
 
 internal static class PatternAssignmentBinding {
+    internal static func BindAssignment(services: PatternAssignmentServices, diagnostics: DiagnosticBag,
+        syntax: PatternSyntax, right: BoundExpression, node: SyntaxNode, keyword: SyntaxKind) -> BoundExpression {
+        let input = right.Type ?? services.Declarations.ErrorType
+        let context: DeconstructionAssignmentContext? = if keyword == SyntaxKind.None {
+            DeconstructionAssignmentContext(services.Stores)
+        } else {
+            null
+        }
+        let pattern = BindInContext(services, diagnostics, syntax, input, node, keyword, context)
+        if pattern.Reason == BoundExpressionReason.UnsupportedOperation {
+            return services.Factory.ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation)
+        }
+
+        let type = right.Type ?? pattern.Type ?? input
+        let assignment = services.Factory.CreatePatternAssignmentExpression(type, pattern, right)
+        return context?.Complete(assignment) ?? assignment
+    }
+
+    private static func BindInContext(services: PatternAssignmentServices, diagnostics: DiagnosticBag,
+        syntax: PatternSyntax, input: TypeSymbol, node: SyntaxNode, keyword: SyntaxKind,
+        context: DeconstructionAssignmentContext?) -> BoundPattern {
+        // A nested declaration must not write through the enclosing assignment.
+        let previous = services.CurrentAssignment
+        try {
+            services.CurrentAssignment = context
+            return Bind(services, diagnostics, syntax, input, node, keyword)
+        } finally {
+            services.CurrentAssignment = previous
+        }
+    }
+
+    private static func BindExisting(services: PatternAssignmentServices, diagnostics: DiagnosticBag,
+        identifier: SyntaxToken, input: TypeSymbol) -> BoundPattern {
+        if let context: DeconstructionAssignmentContext = services.CurrentAssignment {
+            // Keep the original position for ordinary assignment diagnostics.
+            let target = (IdentifierNameSyntax)SyntaxFactory.IdentifierName(identifier).Green
+                .CreateRed(identifier.Parent, identifier.Position)
+            return context.BindTarget(target, input)
+        }
+
+        let name = identifier.ValueText
+        let local: LocalSymbol = services.LookupLocal(name) else {
+            DiagnosticBagExtensions.ReportTheNameDoesNotExistInTheCurrentContext(diagnostics, name, identifier.GetLocation())
+            return BoundDiscardPattern(services.Declarations.ErrorType, BoundExpressionReason.NotFound)
+        }
+
+        let type = local.Type ?? services.Declarations.ErrorType
+        let designator = BoundSingleVariableDesignator(local)
+        if !local.IsMutable {
+            DiagnosticBagExtensions.ReportThisValueIsNotMutable(diagnostics, identifier.GetLocation())
+            return BoundDeclarationPattern(type, designator, BoundExpressionReason.UnsupportedOperation)
+        }
+
+        let source = input.UnwrapLiteralType() ?? input
+        if type.TypeKind != TypeKind.Error && source.TypeKind != TypeKind.Error && !services.CanAssign(type, source) {
+            services.ReportAssignmentMismatch(source, type, identifier.GetLocation())
+            return BoundDeclarationPattern(type, designator, BoundExpressionReason.TypeMismatch)
+        }
+
+        if let single: SingleVariableDesignationSyntax = identifier.Parent {
+            services.CacheDesignation(single, designator)
+        }
+        return BoundDeclarationPattern(type, designator)
+    }
+
     internal static func Bind(services: PatternAssignmentServices, diagnostics: DiagnosticBag,
         syntax: PatternSyntax, input: TypeSymbol, node: SyntaxNode, keyword: SyntaxKind) -> BoundPattern {
         let bound: BoundPattern = syntax match {
@@ -36,10 +105,10 @@ internal static class PatternAssignmentBinding {
             SequencePatternSyntax sequence => SequencePatternBinding.Bind(services, diagnostics, sequence, input, keyword)
             DictionaryPatternSyntax dictionary => DictionaryPatternBinding.Bind(services, diagnostics, dictionary, input, keyword)
             DiscardPatternSyntax => BoundDiscardPattern(Canonical(services, input))
-            ConstantPatternSyntax { Expression: IdentifierNameSyntax name } => BindName(services, name, input, keyword)
-            ConstantPatternSyntax constant => services.BindTarget(constant.Expression, input) ?? Invalid(services, diagnostics, node)
+            ConstantPatternSyntax { Expression: IdentifierNameSyntax name } => BindName(services, diagnostics, name, input, keyword)
+            ConstantPatternSyntax constant => services.CurrentAssignment?.BindTarget(constant.Expression, input) ?? Invalid(services, diagnostics, node)
             DeclarationPatternSyntax { Type: IdentifierNameSyntax name } declaration when Missing(declaration.Designation) &&
-                !String.IsNullOrEmpty(name.Identifier.ValueText) => BindName(services, name, input, keyword)
+                !String.IsNullOrEmpty(name.Identifier.ValueText) => BindName(services, diagnostics, name, input, keyword)
             _ => Invalid(services, diagnostics, node)
         }
         services.CachePattern(syntax, bound)
@@ -91,7 +160,7 @@ internal static class PatternAssignmentBinding {
                 return if declaring {
                     Declare(services, single, single.Identifier, input, keyword)
                 } else {
-                    services.BindExisting(single.Identifier, input)
+                    BindExisting(services, diagnostics, single.Identifier, input)
                 }
             }
             ParenthesizedVariableDesignationSyntax tuple when declaring => {
@@ -118,7 +187,7 @@ internal static class PatternAssignmentBinding {
         }
     }
 
-    private static func BindName(services: PatternAssignmentServices, name: IdentifierNameSyntax,
+    private static func BindName(services: PatternAssignmentServices, diagnostics: DiagnosticBag, name: IdentifierNameSyntax,
         input: TypeSymbol, keyword: SyntaxKind) -> BoundPattern {
         let identifier = name.Identifier
         if String.IsNullOrEmpty(identifier.ValueText) || identifier.Text == "_" {
@@ -127,7 +196,7 @@ internal static class PatternAssignmentBinding {
         return if BlockDeclarationSyntax.IsDeclarationBindingKeyword(keyword) {
             Declare(services, name, identifier, input, keyword)
         } else {
-            services.BindExisting(identifier, input)
+            BindExisting(services, diagnostics, identifier, input)
         }
     }
 

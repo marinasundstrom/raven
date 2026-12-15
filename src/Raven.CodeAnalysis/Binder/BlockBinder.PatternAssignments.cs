@@ -18,11 +18,18 @@ partial class BlockBinder : PatternAssignmentServices
 
     void PatternAssignmentServices.Register(BoundPattern pattern) => RegisterConditionLocals(pattern);
 
-    BoundPattern? PatternAssignmentServices.BindTarget(ExpressionSyntax syntax, TypeSymbol input)
-        => _deconstructionAssignment?.BindTarget(syntax, input);
+    protected override BoundExpression BindPatternAssignment(PatternSyntax patternSyntax, BoundExpression right,
+        SyntaxNode node, SyntaxKind declarationBindingKeywordKind = SyntaxKind.None)
+        => PatternAssignmentBinding.BindAssignment(this, _diagnostics, patternSyntax, right, node, declarationBindingKeywordKind);
 
-    BoundPattern PatternAssignmentServices.BindExisting(SyntaxToken identifier, TypeSymbol input)
-        => BindIdentifierPatternForExistingLocalAssignment(identifier, input);
+    BoundNodeFactory PatternAssignmentServices.Factory => BoundFactory;
+
+    DeconstructionAssignmentServices PatternAssignmentServices.Stores => this;
+
+    DeconstructionAssignmentContext? PatternAssignmentServices.CurrentAssignment { get; set; }
+
+    LocalSymbol? PatternAssignmentServices.LookupLocal(string name)
+        => _locals.TryGetValue(name, out var local) ? local.Symbol : LookupSymbol(name) as LocalSymbol;
 
     TypeSymbol PatternAssignmentServices.ResolveStorage(TypeSyntax syntax, Location location)
         => EnsureTypeValidForStorageLocation(EnsureTypeAccessible(ResolveTypeSyntaxOrError(syntax), location), location);

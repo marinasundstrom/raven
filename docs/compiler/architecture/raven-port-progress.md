@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Assignment scope and existing locals (2026-12-15)
+
+C# and Raven now enter and restore the deconstruction context around
+pattern binding, including when binding is cancelled. Declarations clear
+the active context for their duration. Ordinary assignments preserve the
+identifier position when delegating to the store binder. Without a store
+context, both implementations validate the existing local and cache its
+designator only after a successful mutable write check. The host provides
+local lookup, the factory, storage operations and the current context.
+
+On .NET 11 the baseline passed 865 tests. The updated compiler passed
+872 focused tests and 6,393 C# parity cases. The isolated Raven build
+combined the assignment, mutation and pattern binders, passed 203 shared
+tests and passed IL verification. The probe used the same temporary
+reference adjustments for friend access and the closed BoundPattern
+hierarchy as the preceding slice. Production metadata was unchanged.
+These results do not establish native neoCLR execution or self-hosting.
+
 ## Assignment patterns and typed designations (2026-12-15)
 
 C# and Raven now distinguish declarations from writes through the same

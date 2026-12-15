@@ -92,12 +92,13 @@ public sealed class DeconstructPatternBindingTests
         if (declaring)
         {
             Assert.Equal(("item", mutable, services.Input), Assert.Single(services.Captures));
-            Assert.Empty(services.Writes);
+            Assert.Empty(services.LocalLookups);
         }
         else
         {
             Assert.Empty(services.Captures);
-            Assert.Equal(("item", services.Input), Assert.Single(services.Writes));
+            Assert.Equal("item", Assert.Single(services.LocalLookups));
+            Assert.IsType<BoundDeclarationPattern>(bound);
         }
     }
 
@@ -110,7 +111,7 @@ public sealed class DeconstructPatternBindingTests
         var syntax = Typed(Single("item"));
         var result = PatternAssignmentBinding.BindDesignation(services, services.Diagnostics, syntax, services.Input, keyword);
         Assert.Equal((services.Input, (TypeSymbol)services.Narrowed), Assert.Single(services.Mismatches));
-        Assert.Empty(services.Writes);
+        Assert.Empty(services.LocalLookups);
         if (keyword == SyntaxKind.None)
         {
             Assert.Empty(services.Captures);
@@ -145,21 +146,116 @@ public sealed class DeconstructPatternBindingTests
         }
     }
 
-    private sealed class DispatchServices : Services, PatternAssignmentServices
+    [Theory]
+    [InlineData(true, true, true, "None")]
+    [InlineData(false, true, true, "NotFound")]
+    [InlineData(true, false, false, "UnsupportedOperation")]
+    [InlineData(true, true, false, "TypeMismatch")]
+    public void ExistingDesignationCachesOnlySuccessfulWrites(bool found, bool mutable, bool compatible, string reason)
     {
-        public List<(string Name, TypeSymbol Type)> Writes { get; } = [];
+        var services = new DispatchServices { Found = found, Mutable = mutable, Compatible = compatible };
+        var syntax = Single("item");
+        var bound = PatternAssignmentBinding.BindDesignation(services, services.Diagnostics, syntax, services.Input, SyntaxKind.None);
+        Assert.Equal(Enum.Parse<BoundExpressionReason>(reason), bound.Reason);
+        Assert.Equal("item", Assert.Single(services.LocalLookups));
+        Assert.Empty(services.Captures);
+        Assert.Equal(found && mutable, services.Diagnostics.IsEmpty);
+        Assert.Equal(found && mutable && !compatible ? 1 : 0, services.Mismatches.Count);
+        if (bound.Reason == BoundExpressionReason.None)
+            Assert.Same(Assert.IsType<BoundDeclarationPattern>(bound).Designator, services.Cached[syntax]);
+        else
+            Assert.Empty(services.Cached);
+    }
+
+    [Theory]
+    [InlineData(SyntaxKind.None)]
+    [InlineData(SyntaxKind.LetKeyword)]
+    public void AssignmentScopesStoresAndRestoresOuterContext(SyntaxKind keyword)
+    {
+        var services = new DispatchServices();
+        var outer = services.CurrentAssignment = new DeconstructionAssignmentContext(services);
+        var syntax = SyntaxFactory.ParsePattern("   item");
+        var right = new BoundTypeExpression(services.Input);
+        var result = PatternAssignmentBinding.BindAssignment(services, services.Diagnostics, syntax, right, syntax, keyword);
+        Assert.Same(outer, services.CurrentAssignment);
+        Assert.True(services.Diagnostics.IsEmpty);
+        Assert.Same(services.UnitTypeSymbol, result.Type);
+        Assert.Empty(services.LocalLookups);
+        if (keyword == SyntaxKind.None)
+        {
+            Assert.NotNull(services.StoreContext);
+            Assert.NotSame(outer, services.StoreContext);
+            Assert.Equal(syntax.Span, Assert.Single(services.Targets).Span);
+            Assert.Empty(services.Captures);
+        }
+        else
+        {
+            Assert.Empty(services.Targets);
+            Assert.Null(services.ContextAtCache);
+            Assert.Single(services.Captures);
+            Assert.Same(right, Assert.IsType<BoundPatternAssignmentExpression>(result).Right);
+        }
+    }
+
+    [Fact]
+    public void FailedStoreRestoresOuterContextDuringUnwind()
+    {
+        var services = new DispatchServices { CancelStore = true };
+        var outer = services.CurrentAssignment = new DeconstructionAssignmentContext(services);
+        var syntax = SyntaxFactory.ParsePattern("item");
+        Assert.Throws<OperationCanceledException>(() => PatternAssignmentBinding.BindAssignment(
+            services, services.Diagnostics, syntax, new BoundTypeExpression(services.Input), syntax, SyntaxKind.None));
+        Assert.Same(outer, services.CurrentAssignment);
+        Assert.Empty(services.Patterns);
+    }
+
+    private sealed class DispatchServices : Services, PatternAssignmentServices, DeconstructionAssignmentServices, BoundNodeTypeProvider
+    {
+        public List<string> LocalLookups { get; } = [];
+        public List<ExpressionSyntax> Targets { get; } = [];
+        public bool Found { get; init; } = true;
+        public bool Mutable { get; init; } = true;
+        public bool CancelStore { get; init; }
+        public NamedTypeSymbol UnitTypeSymbol { get; } = Named("A", "Example.Unit");
+        public TypeSymbol NullTypeSymbol => NullType;
+        public TypeSymbol ErrorTypeSymbol => ErrorType;
+        public BoundNodeFactory Factory => new(this);
+        public DeconstructionAssignmentServices Stores => this;
+        public DeconstructionAssignmentContext? CurrentAssignment { get; set; }
+        public DeconstructionAssignmentContext? StoreContext { get; private set; }
+        public DeconstructionAssignmentContext? ContextAtCache { get; private set; }
         public bool Refutable { get; init; }
         public BoundPattern? Registered { get; private set; }
 
         public BoundPattern BindStructural(PatternSyntax syntax, TypeSymbol input, SyntaxKind keyword) => new BoundDiscardPattern(input);
         public bool IsRefutable(TypeSymbol input, BoundPattern pattern) => Refutable;
         public void Register(BoundPattern pattern) => Registered = pattern;
-        public BoundPattern? BindTarget(ExpressionSyntax syntax, TypeSymbol input) => null;
 
-        public BoundPattern BindExisting(SyntaxToken identifier, TypeSymbol input)
+        public LocalSymbol? LookupLocal(string name)
         {
-            Writes.Add((identifier.ValueText, input));
-            return new BoundDiscardPattern(input);
+            LocalLookups.Add(name);
+            return Found ? Local(name, Narrowed, Mutable) : null;
+        }
+
+        private static LocalSymbol Local(string name, TypeSymbol type, bool mutable)
+        {
+            var local = Make<LocalSymbol>(SymbolKind.Local, name);
+            Set(local, "get_Type", type);
+            Set(local, "get_IsMutable", mutable);
+            return local;
+        }
+
+        public LocalSymbol CreateTemporary(string name, TypeSymbol type, ExpressionSyntax syntax) => Local(name, type, true);
+        public LocalSymbol CreateLocation(TypeSymbol type, SyntaxNode syntax) => throw new InvalidOperationException();
+
+        public BoundExpression BindStore(ExpressionSyntax syntax, BoundExpression value)
+        {
+            if (CancelStore)
+                throw new OperationCanceledException();
+            StoreContext = CurrentAssignment;
+            Targets.Add(syntax);
+            var local = Local("item", Input, true);
+            return new BoundLocalAssignmentExpression(local, new BoundLocalAccess(local), value, UnitTypeSymbol);
         }
 
         public TypeSymbol ResolveStorage(TypeSyntax syntax, Location location) => Narrowed;
@@ -171,7 +267,11 @@ public sealed class DeconstructPatternBindingTests
         public List<(PatternSyntax Syntax, BoundPattern Pattern)> Patterns { get; } = [];
         public List<(TypeSymbol Source, TypeSymbol Target)> Conversions { get; } = [];
 
-        public void CachePattern(PatternSyntax syntax, BoundPattern pattern) => Patterns.Add((syntax, pattern));
+        public void CachePattern(PatternSyntax syntax, BoundPattern pattern)
+        {
+            ContextAtCache = CurrentAssignment;
+            Patterns.Add((syntax, pattern));
+        }
 
         public override BoundPattern BindArgument(PatternSyntax syntax, TypeSymbol? expected)
             => PatternBinding.Bind(this, Diagnostics, syntax, expected);
