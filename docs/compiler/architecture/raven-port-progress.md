@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Dictionary pattern binding (2026-12-15)
+
+Matching and deconstruction now use one entry-binding pass in each
+language. The host resolves the dictionary interface, binds the key
+conversion and delegates nested patterns to the appropriate binding
+context. A hash set replaces the repeated search through earlier keys.
+Single-entry patterns skip the set. The exact-size builder transfers its
+storage to the bound pattern without a copy. The Raven block binder still
+needs to implement the services when its host is ported.
+
+On .NET 11, 164 focused cases and all 6,214 C# parity cases passed.
+Eight shared tests passed against an isolated Raven build, including
+constant conversions, diagnostic locations, binding order and recovery.
+IL verification passed. The probe grants internal access and removes the
+closed marker from BoundPattern in a reference copy from 7b30a2f1f to
+include the newer dictionary pattern across assemblies. The production
+hierarchy is unchanged. No full bootstrap or native neoCLR execution was
+performed. Native map lookup and its runtime representation remain outside
+this shared pattern pass.
+
 ## Existing deconstruction destinations (2026-12-15)
 
 Ported DeconstructionAssignmentContext and its binder services. Each

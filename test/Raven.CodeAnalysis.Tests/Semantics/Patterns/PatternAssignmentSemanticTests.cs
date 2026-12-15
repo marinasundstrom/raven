@@ -504,6 +504,39 @@ let ["a": first] = value
             diagnostic => diagnostic.Descriptor == CompilerDiagnostics.DictionaryDeconstructionRequiresDictionaryType);
     }
 
+    [Theory]
+    [InlineData("let [1 + 1: first, 2: second] = values")]
+    [InlineData("let result = match values { [1 + 1: let first, 2: 1] => first; _ => 0 }")]
+    public void DictionaryPatternKeys_CompareConvertedConstantValues(string statement)
+    {
+        var source = $$"""
+            import System.Collections.Generic.*
+
+            let values: Dictionary<long, int> = [2: 1]
+            {{statement}}
+            """;
+        var diagnostics = CreateVerifier(source).GetResult().Compilation.GetDiagnostics();
+        var duplicate = Assert.Single(diagnostics, d => d.Severity == Raven.CodeAnalysis.DiagnosticSeverity.Error);
+        Assert.Equal(CompilerDiagnostics.DuplicateDictionaryKey, duplicate.Descriptor);
+        Assert.Equal(source.LastIndexOf("2:", StringComparison.Ordinal), duplicate.Location.SourceSpan.Start);
+    }
+
+    [Fact]
+    public void DictionaryPatternKeys_UserDefinedConversionsAreNotConstant()
+    {
+        const string source = """
+            import System.Collections.Generic.*
+
+            class Key {
+                static func implicit(value: int) -> Key => Key()
+            }
+            let values = Dictionary<Key, int>()
+            let [1: first, 1: second] = values
+            """;
+        var diagnostics = CreateVerifier(source).GetResult().Compilation.GetDiagnostics();
+        Assert.DoesNotContain(diagnostics, d => d.Severity == Raven.CodeAnalysis.DiagnosticSeverity.Error);
+    }
+
     [Fact]
     public void DictionaryPatternAssignment_WithDuplicateConstantKeys_ReportsDuplicateKey()
     {

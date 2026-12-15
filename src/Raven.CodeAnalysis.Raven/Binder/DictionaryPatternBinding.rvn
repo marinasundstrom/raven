@@ -1,0 +1,94 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Globalization.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface DictionaryPatternServices {
+    val ErrorType: TypeSymbol { get; }
+
+    func ResolveReceiver(type: TypeSymbol) -> NamedTypeSymbol?
+
+    func BindKey(syntax: ExpressionSyntax, keyType: TypeSymbol) -> BoundExpression
+
+    func IsChecked(expression: BoundExpression) -> bool
+
+    func BindValue(syntax: PatternSyntax, type: TypeSymbol, keyword: SyntaxKind?) -> BoundPattern
+
+    func BindDesignation(syntax: VariableDesignationSyntax?, type: TypeSymbol) -> BoundDesignator?
+
+    func ReportInvalidDeconstruction(type: TypeSymbol, location: Location) -> unit
+}
+
+internal static class DictionaryPatternBinding {
+    // A null keyword denotes matching. SyntaxKind.None assigns to existing storage.
+    internal static func Bind(services: DictionaryPatternServices, diagnostics: DiagnosticBag,
+        syntax: DictionaryPatternSyntax, input: TypeSymbol, keyword: SyntaxKind?) -> BoundDictionaryPattern {
+        let receiver = services.ResolveReceiver(if keyword is null {
+            input.GetNonNullableType()
+        } else {
+            input
+        })
+        if receiver is null {
+            if keyword is not null {
+                services.ReportInvalidDeconstruction(input, syntax.GetLocation())
+            } else if input.TypeKind != TypeKind.Error {
+                DiagnosticBagExtensions.ReportDictionaryPatternRequiresDictionaryType(diagnostics,
+                    input.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation())
+            }
+        }
+
+        let keyType = receiver?.TypeArguments[0] ?? services.ErrorType
+        let valueType = receiver?.TypeArguments[1] ?? services.ErrorType
+        let entries = syntax.Entries
+        let bound = ImmutableArray.CreateBuilder<BoundDictionarySubpattern>(entries.Count)
+        let seen = if entries.Count > 1 {
+            HashSet<object?>()
+        } else {
+            null
+        }
+        let isChecked: (BoundExpression) -> bool = services.IsChecked
+        for entry in entries {
+            let key = services.BindKey(entry.Key, keyType)
+            let pattern = services.BindValue(entry.Pattern, valueType, keyword)
+            bound.Add(BoundDictionarySubpattern(key, pattern))
+            if let keys: HashSet<object?> = seen {
+                if TryGetConstant(key, isChecked, out let value) && !keys.Add(value) {
+                    DiagnosticBagExtensions.ReportDuplicateDictionaryKey(diagnostics, FormatKey(value), entry.Key.GetLocation())
+                }
+            }
+        }
+
+        let designator = if keyword is null {
+            services.BindDesignation(syntax.Designation, input)
+        } else {
+            null
+        }
+        let reason = if receiver is null {
+            BoundExpressionReason.TypeMismatch
+        } else {
+            BoundExpressionReason.None
+        }
+        return BoundDictionaryPattern(input, receiver ?? services.ErrorType, keyType, valueType, designator,
+            bound.MoveToImmutable(), reason)
+    }
+
+    private static func TryGetConstant(key: BoundExpression, isChecked: (BoundExpression) -> bool, out value: object?) -> bool {
+        // Preserve the boxed value, but never look through a user-defined conversion.
+        var current = key
+        while current is BoundConversionExpression conversion && !conversion.IsUserDefined &&
+            (conversion.Conversion.IsBoxing || conversion.Conversion.IsReference) {
+            current = conversion.Expression
+        }
+        return BoundNumericConstantEvaluator.Evaluate(current, isChecked, out value) == BoundNumericConstantEvaluator.Status.Constant
+    }
+
+    private static func FormatKey(value: object?) -> string => match value {
+        null => "null"
+        IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture)
+        _ => value!.ToString() ?? string.Empty
+    }
+}

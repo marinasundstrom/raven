@@ -1192,72 +1192,8 @@ internal partial class BlockBinder
     }
 
     private BoundPattern BindDictionaryPattern(DictionaryPatternSyntax syntax, TypeSymbol? inputType)
-    {
-        inputType ??= Compilation.GetSpecialType(SpecialType.System_Object);
-
-        var reason = BoundExpressionReason.None;
-        var receiverType = Compilation.ErrorTypeSymbol;
-        var keyType = Compilation.ErrorTypeSymbol;
-        var valueType = Compilation.ErrorTypeSymbol;
-
-        if (inputType.GetNonNullableType() is NamedTypeSymbol namedInput &&
-            TryGetDictionaryInterfaceInfo(namedInput, out var dictionaryReceiverType, out var dictionaryKeyType, out var dictionaryValueType))
-        {
-            receiverType = dictionaryReceiverType;
-            keyType = dictionaryKeyType;
-            valueType = dictionaryValueType;
-        }
-        else
-        {
-            if (inputType.TypeKind != TypeKind.Error)
-            {
-                _diagnostics.Report(Diagnostic.Create(
-                    CompilerDiagnostics.DictionaryPatternRequiresDictionaryType,
-                    syntax.GetLocation(),
-                    inputType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)));
-            }
-
-            reason = BoundExpressionReason.TypeMismatch;
-        }
-
-        var entries = ImmutableArray.CreateBuilder<BoundDictionarySubpattern>(syntax.Entries.Count);
-
-        foreach (var entrySyntax in syntax.Entries)
-        {
-            var key = keyType.TypeKind == TypeKind.Error
-                ? BindExpression(entrySyntax.Key)
-                : BindExpressionWithTargetType(entrySyntax.Key, keyType);
-
-            if (keyType.TypeKind != TypeKind.Error &&
-                key.Type?.TypeKind != TypeKind.Error &&
-                ShouldAttemptConversion(key))
-            {
-                if (IsAssignable(keyType, key.Type!, out var keyConversion))
-                    key = ApplyConversion(key, keyType, keyConversion, entrySyntax.Key);
-                else
-                    ReportCannotConvertFromTypeToType(
-                        key.Type!.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                        keyType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                        entrySyntax.Key.GetLocation());
-            }
-
-            var boundPattern = BindPattern(entrySyntax.Pattern, valueType);
-            entries.Add(new BoundDictionarySubpattern(key, boundPattern));
-        }
-
-        ReportDuplicateDictionaryKeys(
-            entries.Select((entry, index) => (entry.Key, (SyntaxNode)syntax.Entries[index].Key)));
-
-        var designator = BindWholePatternDesignation(syntax.Designation, inputType);
-        return new BoundDictionaryPattern(
-            inputType,
-            receiverType,
-            keyType,
-            valueType,
-            designator,
-            entries.ToImmutable(),
-            reason);
-    }
+        => DictionaryPatternBinding.Bind(this, _diagnostics, syntax,
+            inputType ?? Compilation.GetSpecialType(SpecialType.System_Object), null);
 
     private bool TryGetSequencePatternElementType(TypeSymbol inputType, out TypeSymbol elementType)
     {

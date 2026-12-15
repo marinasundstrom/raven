@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Dictionary matching and deconstruction now report `RAV1615` for repeated constant keys after built-in numeric conversion. User-defined key conversions no longer cause false duplicate diagnostics.
+
 - 2026-12-15: Match exhaustiveness now rejects recovered deconstruction patterns with missing or extra arguments as proof of full coverage. This prevents a compiler crash on missing arguments and a false exhaustive result on extra arguments.
 
 - 2026-12-15: Struct-union flow checks now use the values reaching loop exits when checking calls, returns and defensive match arms. This fixes missing and spurious `RAV0405`, `RAV0406` and `RAV2103` diagnostics after `loop`.

@@ -1,5 +1,21 @@
 # Syntactic and semantic stabilization
 
+## Dictionary pattern key equality (2026-12-15)
+
+Both binding paths used a linear search over earlier keys and recursively
+stripped conversions. The original implementation missed the equal keys
+`1 + 1` and `2` in a dictionary with long keys. It also rejected two uses
+of `1` when a user-defined conversion constructs a fresh key each time.
+All three cases failed in the C# source tests before extraction.
+
+The shared pattern binder uses the built-in constant evaluator after key
+binding. Boxing and reference conversions preserve the constant value.
+User-defined conversions and unknown runtime values do not take part in
+the duplicate check. Each repeated constant reports RAV1615 on its own
+key syntax. This check does not model a runtime dictionary comparer.
+The grammar and the target-specific choice of dictionary representation
+are unchanged.
+
 ## Deconstruction arity in match coverage (2026-12-15)
 
 A recovered deconstruction may have a different number of arguments from

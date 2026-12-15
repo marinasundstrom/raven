@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -8995,48 +8994,6 @@ partial class BlockBinder : BlockDeclarationBinder
             location,
             GetPatternTypeDisplay(type)));
 
-    private void ReportDictionaryDeconstructionRequiresDictionaryType(TypeSymbol type, Location location)
-        => _diagnostics.Report(Diagnostic.Create(
-            CompilerDiagnostics.DictionaryDeconstructionRequiresDictionaryType,
-            location,
-            GetPatternTypeDisplay(type)));
-
-    private void ReportDuplicateDictionaryKey(Location location, object? key)
-        => _diagnostics.Report(Diagnostic.Create(
-            CompilerDiagnostics.DuplicateDictionaryKey,
-            location,
-            FormatDictionaryKeyForDiagnostic(key)));
-
-    private static string FormatDictionaryKeyForDiagnostic(object? key)
-        => key switch
-        {
-            null => "null",
-            string text => text,
-            char ch => ch.ToString(),
-            IFormattable formattable => formattable.ToString(format: null, CultureInfo.InvariantCulture),
-            _ => key.ToString() ?? string.Empty
-        };
-
-    private void ReportDuplicateDictionaryKeys(
-        IEnumerable<(BoundExpression Key, SyntaxNode Syntax)> keyedEntries)
-    {
-        var seen = new List<(object? Value, Location FirstLocation)>();
-
-        foreach (var (keyExpression, syntax) in keyedEntries)
-        {
-            if (!TryGetExpressionConstantValue(keyExpression, out var keyValue))
-                continue;
-
-            if (seen.Any(existing => Equals(existing.Value, keyValue)))
-            {
-                ReportDuplicateDictionaryKey(syntax.GetLocation(), keyValue);
-                continue;
-            }
-
-            seen.Add((keyValue, syntax.GetLocation()));
-        }
-    }
-
     private BoundPattern BindPatternForAssignment(
         PatternSyntax patternSyntax,
         TypeSymbol valueType,
@@ -9056,7 +9013,7 @@ partial class BlockBinder : BlockDeclarationBinder
             VariablePatternSyntax variablePattern => BindVariablePatternForAssignment(variablePattern, valueType, declarationBindingKeywordKind),
             PositionalPatternSyntax tuplePattern => BindPositionalPatternForAssignment(tuplePattern, valueType, declarationBindingKeywordKind),
             SequencePatternSyntax sequencePattern => BindSequencePatternForAssignment(sequencePattern, valueType, declarationBindingKeywordKind),
-            DictionaryPatternSyntax dictionaryPattern => BindDictionaryPatternForAssignment(dictionaryPattern, valueType, declarationBindingKeywordKind),
+            DictionaryPatternSyntax dictionaryPattern => DictionaryPatternBinding.Bind(this, _diagnostics, dictionaryPattern, valueType, declarationBindingKeywordKind),
             DiscardPatternSyntax => new BoundDiscardPattern(valueType.TypeKind == TypeKind.Error ? Compilation.ErrorTypeSymbol : valueType),
             ConstantPatternSyntax { Expression: IdentifierNameSyntax identifierName }
                 => BindIdentifierPatternForAssignment(identifierName, valueType, declarationBindingKeywordKind),
@@ -9303,72 +9260,6 @@ partial class BlockBinder : BlockDeclarationBinder
             elementWidths: elementWidths,
             elementKinds: elementKinds,
             isSequence: true);
-    }
-
-    private BoundPattern BindDictionaryPatternForAssignment(
-        DictionaryPatternSyntax pattern,
-        TypeSymbol valueType,
-        SyntaxKind declarationBindingKeywordKind)
-    {
-        var receiverType = Compilation.ErrorTypeSymbol;
-        var keyType = Compilation.ErrorTypeSymbol;
-        var elementValueType = Compilation.ErrorTypeSymbol;
-        var reason = BoundExpressionReason.None;
-
-        if (valueType is NamedTypeSymbol namedValueType &&
-            TryGetDictionaryInterfaceInfo(namedValueType, out var dictionaryReceiverType, out var dictionaryKeyType, out var dictionaryValueType))
-        {
-            receiverType = dictionaryReceiverType;
-            keyType = dictionaryKeyType;
-            elementValueType = dictionaryValueType;
-        }
-        else
-        {
-            ReportDictionaryDeconstructionRequiresDictionaryType(
-                valueType,
-                pattern.GetLocation());
-            reason = BoundExpressionReason.TypeMismatch;
-        }
-
-        var entries = ImmutableArray.CreateBuilder<BoundDictionarySubpattern>(pattern.Entries.Count);
-
-        foreach (var entrySyntax in pattern.Entries)
-        {
-            var key = keyType.TypeKind == TypeKind.Error
-                ? BindExpression(entrySyntax.Key)
-                : BindExpressionWithTargetType(entrySyntax.Key, keyType);
-
-            if (keyType.TypeKind != TypeKind.Error &&
-                key.Type?.TypeKind != TypeKind.Error &&
-                ShouldAttemptConversion(key))
-            {
-                if (IsAssignable(keyType, key.Type!, out var keyConversion))
-                    key = ApplyConversion(key, keyType, keyConversion, entrySyntax.Key);
-                else
-                    ReportCannotConvertFromTypeToType(
-                        key.Type!.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                        keyType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                        entrySyntax.Key.GetLocation());
-            }
-
-            var boundPattern = BindPatternForAssignment(
-                entrySyntax.Pattern,
-                elementValueType,
-                entrySyntax.Pattern,
-                declarationBindingKeywordKind);
-            entries.Add(new BoundDictionarySubpattern(key, boundPattern));
-        }
-
-        ReportDuplicateDictionaryKeys(pattern.Entries.Select((entry, index) => (entries[index].Key, (SyntaxNode)entry.Key)));
-
-        return new BoundDictionaryPattern(
-            valueType,
-            receiverType,
-            keyType,
-            elementValueType,
-            designator: null,
-            entries: entries.ToImmutable(),
-            reason: reason);
     }
 
     private bool TryGetSequenceDeconstructionElementType(TypeSymbol valueType, out TypeSymbol elementType)

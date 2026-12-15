@@ -23,6 +23,13 @@ fail even when the value type permits null.
 Entries are evaluated from left to right. A key is evaluated before its value
 is read and matched.
 
+In both matching and deconstruction, each repeated constant key produces
+`RAV1615` at the later key. The compiler compares constant values after
+built-in key conversion. For example, `[1 + 1: _, 2: _]` repeats the key
+`2` in a dictionary with `long` keys. The compiler does not execute
+user-defined conversions or consult a dictionary’s runtime comparer to
+decide whether two keys are duplicates.
+
 ## Dictionary deconstruction
 
 The same keyed shape can extract values in a declaration or assignment:
