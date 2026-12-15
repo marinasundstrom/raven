@@ -10,7 +10,7 @@ namespace Raven.CodeAnalysis;
 
 internal readonly record struct SyntaxReferenceKey(SyntaxTree SyntaxTree, TextSpan Span)
 {
-    internal static bool TryCreate(Symbol symbol, out SyntaxReferenceKey key)
+    internal static bool TryCreate(Symbol symbol, SyntaxNode? declaration, out SyntaxReferenceKey key)
     {
         var references = symbol.DeclaringSyntaxReferences;
         if (references.IsDefaultOrEmpty)
@@ -20,6 +20,11 @@ internal readonly record struct SyntaxReferenceKey(SyntaxTree SyntaxTree, TextSp
         }
 
         var reference = references[0];
+        // Source locals can reference the entire declarator or just its identifier.
+        if ((declaration ?? reference.GetSyntax()) is VariableDeclaratorSyntax variable &&
+            ReferenceEquals(variable.SyntaxTree, reference.SyntaxTree) && variable.Span == reference.Span)
+            return TryCreate(variable, out key);
+
         key = new(reference.SyntaxTree, reference.Span);
         return true;
     }
@@ -72,7 +77,7 @@ internal sealed class BlockDeclarationState
 
     public void AddDeclaredLocal(LocalSymbol local, SyntaxNode declaringSyntax)
     {
-        var hasKey = SyntaxReferenceKey.TryCreate(local, out var key);
+        var hasKey = SyntaxReferenceKey.TryCreate(local, declaringSyntax, out var key);
         if (hasKey && _bySyntax.TryGetValue(key, out var index))
         {
             if (!ReferenceEquals(_entries[index].Local, local))
@@ -148,7 +153,7 @@ internal sealed class BlockDeclarationState
 
     public bool TryGetScope(LocalSymbol local, out LexicalScopeKey scope)
     {
-        var index = SyntaxReferenceKey.TryCreate(local, out var key) && _bySyntax.TryGetValue(key, out var slot)
+        var index = SyntaxReferenceKey.TryCreate(local, null, out var key) && _bySyntax.TryGetValue(key, out var slot)
             ? slot : FindByReference(local);
         scope = index >= 0 ? _entries[index].Scope : default;
         return index >= 0;

@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 
+using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
@@ -12,6 +13,29 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "Shared")]
 public sealed class BlockDeclarationStateTests
 {
+    [Fact]
+    public void FullDeclaratorAndIdentifierReferencesShareOneDeclarationSlot()
+    {
+        var node = Parse().Single();
+        var state = new Declarations();
+        var original = new SourceLocalSymbol("item", Named("Core", "Item"), false,
+            Make<MethodSymbol>(SymbolKind.Method, "Read"), null, null,
+            [node.Identifier.GetLocation()], [node.GetReference()]);
+        state.AddDeclaredLocal(original, node);
+        Assert.True(state.TryGetDeclaredLocal(node, out var current));
+        Assert.Same(original, current);
+        Assert.Same(node, original.DeclaringSyntaxReferences.Single().GetSyntax());
+
+        var replacement = Local(node);
+        state.AddDeclaredLocal(replacement, node);
+        Assert.Same(replacement, Assert.Single(state.DeclaredLocals));
+        Assert.Equal(1, state.Version);
+        Assert.True(state.TryGetScope(original, out var scope));
+        Assert.Same(node.SyntaxTree, scope.Reference.SyntaxTree);
+        Assert.True(state.TryGetDeclaredLocal(node, out current));
+        Assert.Same(replacement, current);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

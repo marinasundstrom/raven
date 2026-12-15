@@ -8,7 +8,7 @@ import Raven.CodeAnalysis.Syntax.*
 import Raven.CodeAnalysis.Text.*
 
 internal readonly record struct SyntaxReferenceKey(SyntaxTree: SyntaxTree, Span: TextSpan) {
-    internal static func TryCreate(symbol: Symbol, out key: SyntaxReferenceKey) -> bool {
+    internal static func TryCreate(symbol: Symbol, declaration: SyntaxNode?, out key: SyntaxReferenceKey) -> bool {
         let references = symbol.DeclaringSyntaxReferences
         if references.IsDefaultOrEmpty {
             key = default
@@ -16,6 +16,12 @@ internal readonly record struct SyntaxReferenceKey(SyntaxTree: SyntaxTree, Span:
         }
 
         let reference = references[0]
+        // Source locals can reference the entire declarator or just its identifier.
+        if (declaration ?? reference.GetSyntax()) is VariableDeclaratorSyntax variable &&
+            ReferenceEquals(variable.SyntaxTree, reference.SyntaxTree) && variable.Span == reference.Span {
+            return TryCreate(variable, out key)
+        }
+
         key = SyntaxReferenceKey(reference.SyntaxTree, reference.Span)
         return true
     }
@@ -71,7 +77,7 @@ internal class BlockDeclarationState {
     }
 
     func AddDeclaredLocal(local: LocalSymbol, declaringSyntax: SyntaxNode) {
-        let hasKey = SyntaxReferenceKey.TryCreate(local, out let key)
+        let hasKey = SyntaxReferenceKey.TryCreate(local, declaringSyntax, out let key)
         if hasKey && _bySyntax.TryGetValue(key, out let index) {
             if !ReferenceEquals(_entries[index].Local, local) {
                 ReplaceEntry(index, local, declaringSyntax)
@@ -154,7 +160,7 @@ internal class BlockDeclarationState {
     }
 
     func TryGetScope(local: LocalSymbol, out scope: LexicalScopeKey) -> bool {
-        let index = if SyntaxReferenceKey.TryCreate(local, out let key) && _bySyntax.TryGetValue(key, out let slot) {
+        let index = if SyntaxReferenceKey.TryCreate(local, null, out let key) && _bySyntax.TryGetValue(key, out let slot) {
             slot
         } else {
             FindByReference(local)

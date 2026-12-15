@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Local references covering the whole declarator (2026-12-15)
+
+A source local retains the syntax reference for its whole declarator.
+Function values and some other producers use only the identifier span.
+Registering the former and querying by identifier failed in both binders.
+Both forms now use the same declaration slot while preserving the original
+syntax reference. The shared regression creates a real source local, reads
+its declaration, then replays it with an identifier-backed replacement and
+checks the version and scope.
+
 ## Block-local declaration identity (2026-12-15)
 
 A block can see two syntax trees with identical paths and declaration
