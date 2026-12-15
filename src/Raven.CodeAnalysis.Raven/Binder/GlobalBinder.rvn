@@ -1,0 +1,49 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+
+internal class GlobalBinder : Binder {
+    internal init(compilation: Compilation, runtime: BinderRuntime) : base(null) {
+        Compilation = compilation
+        BindingRuntime = runtime
+        runtime.EnsureSetup()
+        DeclaredNamespace = runtime.SourceGlobalNamespace
+            ?? throw InvalidOperationException("The source namespace is unavailable before module creation.")
+    }
+
+    override val Compilation: Compilation { get; }
+
+    protected override val BindingRuntime: BinderRuntime { get; }
+
+    override val DeclaredNamespace: NamespaceSymbol { get; }
+
+    override func LookupType(name: string) -> TypeSymbol? {
+        if let type: TypeSymbol = base.LookupType(name) {
+            return type
+        }
+
+        // A metadata probe must not force completion of all source declarations.
+        let runtime = BindingRuntime
+        return if runtime.IsSourceNamespaceLookupDeclarationCompletionSuppressed {
+            runtime.SymbolLookup.GetTypeByMetadataNameMetadataOnly(name)
+        } else {
+            runtime.SymbolLookup.GetTypeByMetadataNameSourceFirst(name)
+        }
+    }
+
+    override func LookupExtensionMethods(name: string?, receiverType: TypeSymbol, includePartialMatches: bool = false) -> IEnumerable<MethodSymbol> =>
+        ExtensionScopeLookup.Methods(self, DeclaredNamespace, name, receiverType, includePartialMatches, isStatic: false)
+
+    override func LookupExtensionMethodsByName(name: string) -> IEnumerable<MethodSymbol> =>
+        ExtensionScopeLookup.MethodsByName(self, DeclaredNamespace, name)
+
+    override func LookupExtensionProperties(name: string?, receiverType: TypeSymbol, includePartialMatches: bool = false) -> IEnumerable<PropertySymbol> =>
+        ExtensionScopeLookup.Properties(self, DeclaredNamespace, name, receiverType, includePartialMatches, isStatic: false)
+
+    override func LookupExtensionStaticMethods(name: string?, receiverType: TypeSymbol, includePartialMatches: bool = false) -> IEnumerable<MethodSymbol> =>
+        ExtensionScopeLookup.Methods(self, DeclaredNamespace, name, receiverType, includePartialMatches, isStatic: true)
+
+    override func LookupExtensionStaticProperties(name: string?, receiverType: TypeSymbol, includePartialMatches: bool = false) -> IEnumerable<PropertySymbol> =>
+        ExtensionScopeLookup.Properties(self, DeclaredNamespace, name, receiverType, includePartialMatches, isStatic: true)
+}

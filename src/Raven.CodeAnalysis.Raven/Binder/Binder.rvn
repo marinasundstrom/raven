@@ -19,6 +19,8 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope {
 
     virtual val ContainingSymbol: Symbol? => null
 
+    virtual val Compilation: Compilation? => ParentBinder?.Compilation
+
     virtual val SemanticModel: SemanticModel? => ParentBinder?.SemanticModel
 
     protected virtual val IsInUnsafeContext: bool => ParentBinder?.IsInUnsafeContext ?? false

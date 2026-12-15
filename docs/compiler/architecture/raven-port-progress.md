@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Global binder and metadata fallback (2026-12-15)
+
+The global binder now supplies the compilation and runtime inherited by
+namespace binders. Setup precedes access to the source global namespace.
+A lookup that suppresses declaration completion still checks indexed source
+types before falling back to metadata alone. A miss at the source global
+namespace no longer repeats the same metadata root walk. Two regression
+cases reproduced the duplicate lookup with suppression enabled and disabled.
+
+C# passes the compilation as its own runtime. The Raven constructor accepts
+the compilation and its services separately until the production adapter is
+available. Tests use a real source namespace and compilation symbol lookup
+with a runtime fixture.
+
+On .NET 11, 5,853 C# parity cases and 228 focused tests passed. A combined
+assembly containing the ported binder directory, compilation symbol lookup,
+type substitution and inference helpers passed IL verification and 244
+shared C# tests. The remaining library came from the earlier integration
+snapshot. This does not establish self-hosting or native neoCLR execution.
+
 ## Namespace binder, extension lookup and source constraints (2026-12-15)
 
 Ported namespace declaration and lookup, lazy extension search, the

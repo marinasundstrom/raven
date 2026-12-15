@@ -13,6 +13,22 @@ public sealed class CompilationLookupContractTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public void MissingGlobalTypeProbesEachMetadataRootOnce(bool suppressed)
+    {
+        var services = new Services { IsSourceNamespaceLookupDeclarationCompletionSuppressed = suppressed };
+        var metadata = Make<NamespaceSymbol>(SymbolKind.Namespace, "");
+        Set(metadata, "LookupType", null);
+        ((IdentityProxy)metadata).ReadOnce.Add("LookupType");
+        Set(services.ReferencedAssemblySymbols[0], "get_GlobalNamespace", metadata);
+        var lookup = new CompilationSymbolLookup(services);
+
+        Assert.Null(lookup.LookupTypeSourceFirst(services.SourceGlobalNamespace, "Missing"));
+        Assert.DoesNotContain("LookupType", ((IdentityProxy)metadata).Values.Keys);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public void EarlyTypeLookupCannotHideLaterSourceType(bool metadataHit)
     {
         var services = new Services();

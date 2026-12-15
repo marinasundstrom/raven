@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Global type lookup now searches each referenced metadata root once on a miss, including when a semantic query suppresses source declaration completion.
+
 - 2026-12-15: Source constraint binding preserves the position of missing type syntax so later failures still report on the correct type after a speculative lookup.
 
 - 2026-12-15: On .NET, constructors that capture `self` in a lambda now initialize readonly properties through the original receiver, producing verifiable assemblies in Debug and Release.

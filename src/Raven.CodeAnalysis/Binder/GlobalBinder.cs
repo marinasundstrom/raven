@@ -1,51 +1,50 @@
 using System.Collections.Generic;
 
-using Raven.CodeAnalysis.Syntax;
-
 namespace Raven.CodeAnalysis;
 
 sealed class GlobalBinder : Binder
 {
-    private readonly NamespaceSymbol _currentNamespace;
+    public GlobalBinder(Compilation compilation) : this(compilation, compilation) { }
 
-    public GlobalBinder(Compilation compilation) : base(null)
+    internal GlobalBinder(Compilation compilation, BinderRuntime runtime) : base(null)
     {
         Compilation = compilation;
-        compilation.EnsureSetup();
-        _currentNamespace = compilation.SourceGlobalNamespace;
+        BindingRuntime = runtime;
+        runtime.EnsureSetup();
+        DeclaredNamespace = runtime.SourceGlobalNamespace
+            ?? throw new InvalidOperationException("The source namespace is unavailable before module creation.");
     }
 
     public override Compilation Compilation { get; }
 
-    public override NamespaceSymbol? DeclaredNamespace => _currentNamespace;
+    protected override BinderRuntime BindingRuntime { get; }
+
+    public override NamespaceSymbol DeclaredNamespace { get; }
 
     public override TypeSymbol? LookupType(string name)
     {
-        var type = base.LookupType(name); // Look in CurrentNamespace
-
-        if (type != null)
+        if (base.LookupType(name) is { } type)
             return type;
 
-        // Fallback to global metadata-based lookup. Semantic-query binder paths
-        // suppress source namespace completion and should not initialize all
-        // source declarations just to probe a metadata type.
-        return Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed
-            ? Compilation.SymbolLookup.GetTypeByMetadataNameMetadataOnly(name)
-            : Compilation.SymbolLookup.GetTypeByMetadataNameSourceFirst(name);
+        // A metadata probe must not force completion of all source declarations.
+        var runtime = BindingRuntime;
+        return runtime.IsSourceNamespaceLookupDeclarationCompletionSuppressed
+            ? runtime.SymbolLookup.GetTypeByMetadataNameMetadataOnly(name)
+            : runtime.SymbolLookup.GetTypeByMetadataNameSourceFirst(name);
     }
 
     public override IEnumerable<MethodSymbol> LookupExtensionMethods(string? name, TypeSymbol receiverType, bool includePartialMatches = false)
-        => ExtensionScopeLookup.Methods(this, _currentNamespace, name, receiverType, includePartialMatches, isStatic: false);
+        => ExtensionScopeLookup.Methods(this, DeclaredNamespace, name, receiverType, includePartialMatches, isStatic: false);
 
     public override IEnumerable<MethodSymbol> LookupExtensionMethodsByName(string name)
-        => ExtensionScopeLookup.MethodsByName(this, _currentNamespace, name);
+        => ExtensionScopeLookup.MethodsByName(this, DeclaredNamespace, name);
 
     public override IEnumerable<PropertySymbol> LookupExtensionProperties(string? name, TypeSymbol receiverType, bool includePartialMatches = false)
-        => ExtensionScopeLookup.Properties(this, _currentNamespace, name, receiverType, includePartialMatches, isStatic: false);
+        => ExtensionScopeLookup.Properties(this, DeclaredNamespace, name, receiverType, includePartialMatches, isStatic: false);
 
     public override IEnumerable<MethodSymbol> LookupExtensionStaticMethods(string? name, TypeSymbol receiverType, bool includePartialMatches = false)
-        => ExtensionScopeLookup.Methods(this, _currentNamespace, name, receiverType, includePartialMatches, isStatic: true);
+        => ExtensionScopeLookup.Methods(this, DeclaredNamespace, name, receiverType, includePartialMatches, isStatic: true);
 
     public override IEnumerable<PropertySymbol> LookupExtensionStaticProperties(string? name, TypeSymbol receiverType, bool includePartialMatches = false)
-        => ExtensionScopeLookup.Properties(this, _currentNamespace, name, receiverType, includePartialMatches, isStatic: true);
+        => ExtensionScopeLookup.Properties(this, DeclaredNamespace, name, receiverType, includePartialMatches, isStatic: true);
 }

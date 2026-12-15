@@ -213,7 +213,9 @@ internal sealed partial class CompilationSymbolLookup(CompilationLookupServices 
             return CanonicalMetadataType(metadataOrMergedType);
         }
 
-        if (!includeGlobalFallback)
+        // The source global namespace already searched every metadata root above.
+        if (!includeGlobalFallback || currentNamespace is SourceNamespaceSymbol { IsGlobalNamespace: true } &&
+            ReferenceEquals(currentNamespace, _compilation.SourceGlobalNamespace))
             return null;
 
         sourceType = _compilation.SourceGlobalNamespace?.LookupTypeDeclared(name);
