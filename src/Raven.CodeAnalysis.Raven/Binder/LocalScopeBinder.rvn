@@ -1,0 +1,20 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal class LocalScopeBinder(parent: Binder) : Binder(parent) {
+    internal override func BindIdentifierReference(node: IdentifierNameSyntax) -> SymbolInfo =>
+        ParentBinder?.BindIdentifierReference(node) ?? default(SymbolInfo)
+
+    internal override func BindMemberAccessReference(node: MemberAccessExpressionSyntax) -> SymbolInfo =>
+        ParentBinder?.BindMemberAccessReference(node) ?? default(SymbolInfo)
+
+    internal override func BindMemberBindingReference(node: MemberBindingExpressionSyntax) -> SymbolInfo =>
+        ParentBinder?.BindMemberBindingReference(node) ?? default(SymbolInfo)
+
+    internal override func BindInvocationReference(node: InvocationExpressionSyntax) -> SymbolInfo =>
+        ParentBinder?.BindInvocationReference(node) ?? default(SymbolInfo)
+
+    override func GetOrBindForSemanticQuery(node: SyntaxNode) -> BoundNode =>
+        ParentBinder?.GetOrBindForSemanticQuery(node) ?? base.GetOrBindForSemanticQuery(node)
+}

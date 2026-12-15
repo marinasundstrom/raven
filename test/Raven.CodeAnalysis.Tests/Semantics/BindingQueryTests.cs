@@ -6,6 +6,7 @@ using Raven.CodeAnalysis.Syntax;
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
 using BaseBinder = Raven.CodeAnalysis.Binder;
+using LocalScope = Raven.CodeAnalysis.LocalScopeBinder;
 using Model = Raven.CodeAnalysis.SemanticModel;
 
 namespace Raven.CodeAnalysis.Tests;
@@ -148,6 +149,24 @@ public sealed class BindingQueryTests
         Assert.Equal(2, binder.Calls);
         Assert.Same(value, model.TryGetCachedBoundNode(lambda));
         Assert.Equal(1, _instrumentation.BinderReentry.CaptureSnapshot().TotalBindExecutions);
+    }
+
+    [Fact]
+    public void LocalQuerySuppressesTheExecutingParentAndReusesItsBinding()
+    {
+        var model = CreateModel();
+        var expression = _tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        var value = new BoundTypeExpression(_type);
+        var parent = new Scope(model, value);
+        var local = new LocalScope(new LocalScope(parent));
+
+        Assert.Same(value, local.GetOrBindForSemanticQuery(expression));
+        Assert.True(parent.Suppressed);
+        Assert.True(model.IsCachedSymbolMappingNonReportingForTesting(expression));
+        Assert.False(parent.Diagnostics.IsReportingDisabled);
+        Assert.False(local.Diagnostics.IsReportingDisabled);
+        Assert.Same(value, parent.GetOrBind(expression));
+        Assert.Equal(1, parent.Calls);
     }
 
     [Fact]

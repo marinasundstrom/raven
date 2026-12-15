@@ -6,6 +6,7 @@ using Raven.CodeAnalysis.Syntax;
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
 using BaseBinder = Raven.CodeAnalysis.Binder;
+using LocalScope = Raven.CodeAnalysis.LocalScopeBinder;
 using NamespaceScope = Raven.CodeAnalysis.NamespaceBinder;
 using ScopeRuntime = Raven.CodeAnalysis.BinderRuntime;
 
@@ -343,21 +344,35 @@ public sealed class BinderInstanceTests
     }
 
     [Theory]
-    [InlineData("obj.Item", "access")]
-    [InlineData(".Item", "binding")]
-    [InlineData("Read()", "invocation")]
-    public void ExpressionQueryDispatchesToTheSpecificHook(string text, string expected)
+    [InlineData("item", "identifier", true)]
+    [InlineData("obj.Item", "access", false)]
+    [InlineData("obj.Item", "access", true)]
+    [InlineData(".Item", "binding", false)]
+    [InlineData(".Item", "binding", true)]
+    [InlineData("Read()", "invocation", false)]
+    [InlineData("Read()", "invocation", true)]
+    public void ExpressionQueryDispatchesToTheSpecificHook(string text, string expected, bool nested)
     {
-        var binder = new ReferenceScope(CreateRuntime()) { Value = Named("Source", "Item") };
+        var parent = new ExpressionScope(CreateRuntime()) { Value = Named("Source", "Item") };
+        BaseBinder binder = nested ? new LocalScope(new LocalScope(parent)) : parent;
         var root = SyntaxTree.ParseText(text).GetRoot();
         var statement = Assert.IsType<GlobalStatementSyntax>(Assert.Single(root.Members));
         var expression = Assert.IsType<ExpressionStatementSyntax>(statement.Statement).Expression;
 
-        Assert.Same(binder.Value, binder.BindReferencedSymbol(expression).Symbol);
-        Assert.Equal(expected, Assert.Single(binder.Queries));
+        Assert.Same(parent.Value, binder.BindReferencedSymbol(expression).Symbol);
+        Assert.Equal(expected, Assert.Single(parent.Queries));
     }
 
-    private sealed class ReferenceScope(ScopeRuntime runtime) : BaseBinder(null)
+    private sealed class ExpressionScope(ScopeRuntime runtime) : ReferenceScope(runtime)
+    {
+        internal override SymbolInfo BindIdentifierReference(IdentifierNameSyntax node)
+        {
+            Queries.Add("identifier");
+            return new SymbolInfo(Value);
+        }
+    }
+
+    private class ReferenceScope(ScopeRuntime runtime) : BaseBinder(null)
     {
         protected override ScopeRuntime BindingRuntime => runtime;
         public List<string> Queries { get; } = [];

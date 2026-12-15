@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Local scope binder (2026-12-15)
+
+Both implementations pass the parent to the base binder through a primary
+constructor. Nested local scopes forward identifier, member access, member
+binding and invocation queries to the enclosing binder. A semantic query
+suppresses diagnostics on the binder that executes the query, so its result
+can be reused without hiding later diagnostics.
+
+On .NET 11, 84 focused tests and 5,886 C# parity cases passed. The combined
+Raven binder and semantic model passed IL verification and 334 isolated
+tests with the integration snapshot supplying remaining dependencies.
+
 ## Bound-node caching and semantic queries (2026-12-15)
 
 The Raven binder now dispatches expression, statement and arrow-clause
