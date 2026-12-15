@@ -70,8 +70,7 @@ public partial class SemanticModel
     private ConcurrentDictionary<SyntaxNode, byte> _functionExpressionParameterLookupInProgress => _bindingState.FunctionExpressionParameterLookupInProgress;
     private ConcurrentDictionary<SyntaxNode, byte> _functionExpressionRebindInProgress => _bindingState.FunctionExpressionRebindInProgress;
     private ConcurrentDictionary<SyntaxNode, byte> _typeMemberSignaturesDeclared => _bindingState.TypeMemberSignaturesDeclared;
-    private ConcurrentDictionary<BoundNode, SyntaxNode> _syntaxCache => _bindingState.SyntaxCache;
-    private ConcurrentDictionary<BoundNode, SyntaxNode> _loweredSyntaxCache => _bindingState.LoweredSyntaxCache;
+    private readonly BoundSyntaxMap _boundSyntax = new();
     private ConcurrentDictionary<SyntaxNode, ImmutableArray<Compilation.VisibleValueDeclaration>> _visibleValueScopeCache => _bindingState.VisibleValueScopeCache;
     private IImmutableList<Diagnostic>? _diagnostics
     {
@@ -154,8 +153,6 @@ public partial class SemanticModel
         public ConcurrentDictionary<SyntaxNode, byte> FunctionExpressionParameterLookupInProgress { get; } = new();
         public ConcurrentDictionary<SyntaxNode, byte> FunctionExpressionRebindInProgress { get; } = new();
         public ConcurrentDictionary<SyntaxNode, byte> TypeMemberSignaturesDeclared { get; } = new();
-        public ConcurrentDictionary<BoundNode, SyntaxNode> SyntaxCache { get; } = new(ReferenceEqualityComparer.Instance);
-        public ConcurrentDictionary<BoundNode, SyntaxNode> LoweredSyntaxCache { get; } = new(ReferenceEqualityComparer.Instance);
         public ConcurrentDictionary<SyntaxNode, ImmutableArray<Compilation.VisibleValueDeclaration>> VisibleValueScopeCache { get; } = new();
         public DiagnosticBag DeclarationDiagnostics { get; } = new();
         public IImmutableList<Diagnostic>? Diagnostics { get; set; }
@@ -14950,38 +14947,10 @@ public partial class SemanticModel
 
     private bool TryFindBoundNodeBySyntax(BoundNode root, SyntaxNode targetSyntax, out BoundNode boundNode)
     {
-        var stack = new Stack<BoundNode>();
-        var visited = new HashSet<BoundNode>(ReferenceEqualityComparer.Instance);
-        stack.Push(root);
-
-        while (stack.Count > 0)
-        {
-            var current = stack.Pop();
-            if (!visited.Add(current))
-                continue;
-
-            var currentSyntax = GetSyntax(current);
-            if (currentSyntax is not null && ReferenceEquals(currentSyntax, targetSyntax))
-            {
-                boundNode = current;
-                return true;
-            }
-
-            if (currentSyntax is not null &&
-                currentSyntax.Kind == targetSyntax.Kind &&
-                currentSyntax.Span == targetSyntax.Span)
-            {
-                boundNode = current;
-                return true;
-            }
-
-            foreach (var child in EnumerateBoundChildren(current))
-                stack.Push(child);
-        }
-
-        boundNode = null!;
-        return false;
+        boundNode = _boundSyntax.Find(root, targetSyntax)!;
+        return boundNode is not null;
     }
+
     private BoundNode LowerBoundNode(SyntaxNode syntaxNode, Binder binder, BoundNode boundNode)
     {
         boundNode = RewriteAsyncIfNeeded(syntaxNode, binder, boundNode);

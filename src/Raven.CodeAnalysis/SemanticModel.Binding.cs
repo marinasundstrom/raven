@@ -1,12 +1,10 @@
 using System;
-using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading;
 
@@ -25,8 +23,6 @@ public partial class SemanticModel
     private readonly Dictionary<string, List<LabelSymbol>> _labelsByName = new(StringComparer.Ordinal);
     private readonly Dictionary<GotoStatementSyntax, LabelSymbol> _gotoTargets = new();
     private readonly Dictionary<AttributeSyntax, AttributeData?> _attributeCache = new();
-    private static readonly object s_boundChildPropertyCacheGate = new();
-    private static readonly Dictionary<Type, PropertyInfo[]> s_boundChildPropertyCache = new();
     private static readonly DiagnosticDescriptor s_globalStatementsDisabled = DiagnosticDescriptor.Create(
         "RAV7001",
         "Top-level statements are disabled",
@@ -8094,7 +8090,7 @@ public partial class SemanticModel
             ? IsNonReportingBinder(binder)
             : _nonReportingBoundNodeCache.ContainsKey(node);
 
-        _syntaxCache[selectedBound] = node;
+        _boundSyntax.RegisterOriginal(selectedBound, node);
         UpdateNonReportingBoundNodeCache(node, selectedBound, bound, binder);
         CacheSymbolInfo(node, selectedBound, selectedBoundIsNonReporting);
         if (IsDebuggingEnabled && binder is not null)
@@ -8138,7 +8134,7 @@ public partial class SemanticModel
             ? IsNonReportingBinder(binder)
             : _nonReportingContextualBoundNodeCache.ContainsKey(key);
 
-        _syntaxCache[selectedBound] = node;
+        _boundSyntax.RegisterOriginal(selectedBound, node);
         UpdateNonReportingBoundNodeCache(key, selectedBound, bound, binder);
         CacheSymbolInfo(node, selectedBound, selectedBoundIsNonReporting);
         if (IsDebuggingEnabled && binder is not null)
@@ -8226,8 +8222,7 @@ public partial class SemanticModel
     internal void CacheLoweredBoundNode(SyntaxNode node, BoundNode bound, Binder? binder = null)
     {
         _loweredBoundNodeCache[node] = bound;
-        _loweredSyntaxCache[bound] = node;
-        PropagateLoweredSyntaxMappings(bound, node);
+        _boundSyntax.RegisterLowered(bound, node, replaceRoot: true);
         if (IsDebuggingEnabled && binder is not null)
         {
             _loweredBoundNodeCache2[node] = (binder, bound);
@@ -8235,181 +8230,20 @@ public partial class SemanticModel
     }
 
     internal void RegisterLoweredSyntaxMappings(BoundNode loweredRoot, SyntaxNode fallbackSyntax)
-        => PropagateLoweredSyntaxMappings(loweredRoot, fallbackSyntax);
-
-    private void PropagateLoweredSyntaxMappings(BoundNode loweredRoot, SyntaxNode fallbackSyntax)
-    {
-        var resolving = new HashSet<BoundNode>(ReferenceEqualityComparer.Instance);
-        if (!_loweredSyntaxCache.ContainsKey(loweredRoot))
-            _loweredSyntaxCache[loweredRoot] = fallbackSyntax;
-
-        foreach (var child in EnumerateBoundChildren(loweredRoot))
-            _ = ResolveLoweredSyntax(child, fallbackSyntax, resolving);
-    }
-
-    private SyntaxNode ResolveLoweredSyntax(
-        BoundNode node,
-        SyntaxNode fallbackSyntax,
-        HashSet<BoundNode> resolving)
-    {
-        if (_loweredSyntaxCache.TryGetValue(node, out var loweredSyntax))
-            return loweredSyntax;
-
-        if (_syntaxCache.TryGetValue(node, out var originalSyntax))
-        {
-            _loweredSyntaxCache[node] = originalSyntax;
-            return originalSyntax;
-        }
-
-        if (!resolving.Add(node))
-            return fallbackSyntax;
-
-        SyntaxNode? resolvedSyntax = null;
-        foreach (var child in EnumerateBoundChildren(node))
-        {
-            var childSyntax = ResolveLoweredSyntax(child, fallbackSyntax, resolving);
-            if (childSyntax is null)
-                continue;
-
-            resolvedSyntax = ChoosePreferredLoweredSyntax(fallbackSyntax, resolvedSyntax, childSyntax);
-        }
-
-        resolving.Remove(node);
-
-        resolvedSyntax ??= fallbackSyntax;
-        _loweredSyntaxCache[node] = resolvedSyntax;
-        return resolvedSyntax;
-    }
-
-    private static SyntaxNode ChoosePreferredLoweredSyntax(
-        SyntaxNode fallbackSyntax,
-        SyntaxNode? currentBest,
-        SyntaxNode candidate)
-    {
-        if (currentBest is null)
-            return candidate;
-
-        var candidateScore = ScoreLoweredSyntaxCandidate(candidate, fallbackSyntax);
-        var currentScore = ScoreLoweredSyntaxCandidate(currentBest, fallbackSyntax);
-
-        if (candidateScore.CompareTo(currentScore) > 0)
-            return candidate;
-
-        return currentBest;
-    }
-
-    private static (int DiffersFromFallback, int IsContainedByFallback, int SpanLength, int EarlierStart) ScoreLoweredSyntaxCandidate(
-        SyntaxNode candidate,
-        SyntaxNode fallbackSyntax)
-    {
-        var differsFromFallback = candidate.Span != fallbackSyntax.Span ? 1 : 0;
-        var isContainedByFallback = ContainsSpan(fallbackSyntax.Span, candidate.Span) ? 1 : 0;
-        var spanLength = candidate.Span.Length;
-        var earlierStart = -candidate.Span.Start;
-        return (differsFromFallback, isContainedByFallback, spanLength, earlierStart);
-    }
-
-    private static bool ContainsSpan(TextSpan outer, TextSpan inner)
-        => outer.Start <= inner.Start && outer.End >= inner.End;
-
-    private static IEnumerable<BoundNode> EnumerateBoundChildren(BoundNode node)
-    {
-        foreach (var property in GetBoundChildProperties(node.GetType()))
-        {
-            var value = property.GetValue(node);
-            switch (value)
-            {
-                case null:
-                    continue;
-                case BoundNode child:
-                    yield return child;
-                    break;
-                case IEnumerable enumerable:
-                    foreach (var item in enumerable)
-                    {
-                        if (item is BoundNode boundChild)
-                            yield return boundChild;
-                    }
-
-                    break;
-            }
-        }
-    }
-
-    private static PropertyInfo[] GetBoundChildProperties(Type type)
-    {
-        lock (s_boundChildPropertyCacheGate)
-        {
-            if (s_boundChildPropertyCache.TryGetValue(type, out var cached))
-                return cached;
-
-            var properties = type.GetProperties(BindingFlags.Instance | BindingFlags.Public)
-                .Where(static p => p.GetIndexParameters().Length == 0)
-                .Where(static p => IsCandidateBoundChildProperty(p.PropertyType))
-                .ToArray();
-
-            s_boundChildPropertyCache[type] = properties;
-            return properties;
-        }
-    }
-
-    private static bool IsCandidateBoundChildProperty(Type propertyType)
-    {
-        if (typeof(BoundNode).IsAssignableFrom(propertyType))
-            return true;
-
-        return TryGetEnumerableElementType(propertyType, out var elementType) &&
-               typeof(BoundNode).IsAssignableFrom(elementType);
-    }
-
-    private static bool TryGetEnumerableElementType(Type type, [NotNullWhen(true)] out Type? elementType)
-    {
-        elementType = null;
-
-        if (type == typeof(string) || !typeof(IEnumerable).IsAssignableFrom(type))
-            return false;
-
-        if (type.IsArray)
-        {
-            elementType = type.GetElementType();
-            return elementType is not null;
-        }
-
-        if (type.IsGenericType &&
-            type.GetGenericTypeDefinition() == typeof(IEnumerable<>))
-        {
-            elementType = type.GetGenericArguments()[0];
-            return true;
-        }
-
-        foreach (var @interface in type.GetInterfaces())
-        {
-            if (!@interface.IsGenericType ||
-                @interface.GetGenericTypeDefinition() != typeof(IEnumerable<>))
-            {
-                continue;
-            }
-
-            elementType = @interface.GetGenericArguments()[0];
-            return true;
-        }
-
-        return false;
-    }
+        => _boundSyntax.RegisterLowered(loweredRoot, fallbackSyntax);
 
     internal void RemoveCachedBoundNode(SyntaxNode node)
     {
         RemoveBoundDiagnostics(node);
 
-        if (_boundNodeCache.TryGetValue(node, out var bound))
-            _syntaxCache.TryRemove(bound, out _);
+        if (_boundNodeCache.TryRemove(node, out var bound))
+            _boundSyntax.RemoveOriginal(bound);
 
-        _boundNodeCache.TryRemove(node, out _);
         _nonReportingBoundNodeCache.TryRemove(node, out _);
         foreach (var key in _contextualBoundNodeCache.Keys.Where(key => ReferenceEquals(key.Node, node)))
         {
             if (_contextualBoundNodeCache.TryRemove(key, out var contextualBound))
-                _syntaxCache.TryRemove(contextualBound, out _);
+                _boundSyntax.RemoveOriginal(contextualBound);
 
             _nonReportingContextualBoundNodeCache.TryRemove(key, out _);
 
@@ -8428,10 +8262,8 @@ public partial class SemanticModel
             _functionExpressionSymbolCreationInProgress.TryRemove(functionExpression, out _);
         }
 
-        if (_loweredBoundNodeCache.TryGetValue(node, out var loweredBound))
-            _loweredSyntaxCache.TryRemove(loweredBound, out _);
-
-        _loweredBoundNodeCache.TryRemove(node, out _);
+        if (_loweredBoundNodeCache.TryRemove(node, out var loweredBound))
+            _boundSyntax.RemoveLowered(loweredBound);
 
         if (IsDebuggingEnabled)
         {
@@ -8452,19 +8284,9 @@ public partial class SemanticModel
         }
     }
 
-    internal SyntaxNode? GetSyntax(BoundNode? node)
-        => node is null
-            ? null
-            : _syntaxCache.TryGetValue(node, out var syntax)
-                ? syntax
-                : _loweredSyntaxCache.TryGetValue(node, out var loweredSyntax)
-                    ? loweredSyntax
-                    : null;
+    internal SyntaxNode? GetSyntax(BoundNode? node) => _boundSyntax.GetSyntax(node);
 
-    internal SyntaxNode? GetOriginalSyntax(BoundNode? node)
-        => node is not null && _syntaxCache.TryGetValue(node, out var syntax)
-            ? syntax
-            : null;
+    internal SyntaxNode? GetOriginalSyntax(BoundNode? node) => _boundSyntax.GetOriginalSyntax(node);
 
     private void RegisterDeclaredTypeSymbol(SyntaxNode node, SourceNamedTypeSymbol symbol)
     {

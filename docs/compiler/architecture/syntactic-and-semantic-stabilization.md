@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Bound syntax traversal (2026-12-15)
+
+A union case can carry a default immutable argument array. Enumerating
+that array threw during source propagation. Both traversals now skip absent
+arrays while visiting populated ones. Reverse lookup also checks tree
+identity before matching by kind and span, preventing cross-document
+matches. Shared tests cover both cases, a cycle with a source-bearing
+sibling, and a chain of 10,000 nested nodes. Explicit frames preserve the
+child order used to choose a synthetic parent’s source location.
+
 ## Method groups and array overloads (2026-12-15)
 
 The bound syntax property cache exposed RAV0121 for a method group passed

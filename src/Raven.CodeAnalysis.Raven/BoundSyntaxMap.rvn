@@ -1,0 +1,207 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Reflection.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class BoundSyntaxMap {
+    private readonly record struct ChildProperty(Property: PropertyInfo, DefaultArray: object?)
+
+    private static readonly field s_childProperties: ConcurrentDictionary<Type, ChildProperty[]> = ConcurrentDictionary<Type, ChildProperty[]>()
+
+    private readonly field _original: ConcurrentDictionary<BoundNode, SyntaxNode> = ConcurrentDictionary<BoundNode, SyntaxNode>(ReferenceEqualityComparer.Instance)
+
+    private readonly field _lowered: ConcurrentDictionary<BoundNode, SyntaxNode> = ConcurrentDictionary<BoundNode, SyntaxNode>(ReferenceEqualityComparer.Instance)
+
+    internal func RegisterOriginal(node: BoundNode, syntax: SyntaxNode) {
+        _original[node] = syntax
+    }
+
+    internal func RemoveOriginal(node: BoundNode) {
+        _original.TryRemove(node, out _)
+    }
+
+    internal func RemoveLowered(node: BoundNode) {
+        _lowered.TryRemove(node, out _)
+    }
+
+    internal func GetOriginalSyntax(node: BoundNode?) -> SyntaxNode? {
+        let key: BoundNode = node else {
+            return null
+        }
+
+        return if _original.TryGetValue(key, out let syntax) then syntax else null
+    }
+
+    internal func GetSyntax(node: BoundNode?) -> SyntaxNode? {
+        let key: BoundNode = node else {
+            return null
+        }
+
+        if _original.TryGetValue(key, out let original) {
+            return original
+        }
+
+        return if _lowered.TryGetValue(key, out let syntax) then syntax else null
+    }
+
+    internal func Find(root: BoundNode, target: SyntaxNode) -> BoundNode? {
+        let pending: List<BoundNode> = [root]
+        let visited = HashSet<BoundNode>(ReferenceEqualityComparer.Instance)
+        while pending.Count != 0 {
+            let index = pending.Count - 1
+            let current = pending[index]
+            pending.RemoveAt(index)
+            if !visited.Add(current) {
+                continue
+            }
+
+            if let syntax: SyntaxNode = GetSyntax(current) {
+                if object.ReferenceEquals(syntax, target) ||
+                    (syntax.Kind == target.Kind && syntax.Span == target.Span && object.ReferenceEquals(syntax.SyntaxTree, target.SyntaxTree)) {
+                    return current
+                }
+            }
+
+            AppendChildren(current, pending)
+        }
+
+        return null
+    }
+
+    private readonly record struct Frame(Node: BoundNode, Next: int, Start: int, Best: SyntaxNode?)
+
+    internal func RegisterLowered(root: BoundNode, fallback: SyntaxNode, replaceRoot: bool = false) {
+        if replaceRoot {
+            _lowered[root] = fallback
+        } else {
+            _lowered.TryAdd(root, fallback)
+        }
+
+        // Each frame owns a suffix of the same list. Resolve children before
+        // their parent without recursing or allocating an iterator per node.
+        let children = List<BoundNode>()
+        AppendChildren(root, children)
+        if children.Count == 0 {
+            return
+        }
+
+        let frames = Stack<Frame>()
+        let resolving = HashSet<BoundNode>(ReferenceEqualityComparer.Instance)
+        var index = 0
+        var best: SyntaxNode? = null
+        loop {
+            var candidate = fallback
+            if index < children.Count {
+                let node = children[index]
+                index++
+                if _lowered.TryGetValue(node, out let lowered) {
+                    candidate = lowered
+                } else if _original.TryGetValue(node, out let original) {
+                    candidate = _lowered.GetOrAdd(node, original)
+                } else if resolving.Add(node) {
+                    frames.Push(Frame(node, index, children.Count, best))
+                    index = children.Count
+                    best = null
+                    AppendChildren(node, children)
+                    continue
+                }
+            } else {
+                if frames.Count == 0 {
+                    return
+                }
+
+                let frame = frames.Pop()
+                resolving.Remove(frame.Node)
+                candidate = _lowered.GetOrAdd(frame.Node, best ?? fallback)
+                children.RemoveRange(frame.Start, children.Count - frame.Start)
+                index = frame.Next
+                best = frame.Best
+            }
+
+            if frames.Count == 0 {
+                continue
+            }
+
+            if let current: SyntaxNode = best {
+                if Prefer(candidate, current, fallback) {
+                    best = candidate
+                }
+            } else {
+                best = candidate
+            }
+        }
+    }
+
+    private static func Prefer(candidate: SyntaxNode, current: SyntaxNode, fallback: SyntaxNode) -> bool {
+        let outer = fallback.Span
+        let left = candidate.Span
+        let right = current.Span
+        if left == outer || right == outer {
+            return left != outer
+        }
+
+        let leftInside = outer.Start <= left.Start && left.End <= outer.End
+        let rightInside = outer.Start <= right.Start && right.End <= outer.End
+        if leftInside != rightInside {
+            return leftInside
+        }
+
+        return if left.Length != right.Length then left.Length > right.Length else left.Start < right.Start
+    }
+
+    private static func GetChildProperties(type: Type) -> ChildProperty[] {
+        let result = List<ChildProperty>()
+        for property in type.GetProperties(BindingFlags.Instance | BindingFlags.Public) {
+            let valueType = property.PropertyType
+            if property.GetIndexParameters().Length != 0 ||
+                (!typeof(BoundNode).IsAssignableFrom(valueType) && !typeof(IEnumerable<BoundNode>).IsAssignableFrom(valueType)) {
+                continue
+            }
+
+            // Default immutable arrays represent absent children but throw on enumeration.
+            let defaultArray: object? = if valueType.IsGenericType && valueType.GetGenericTypeDefinition() == typeof(ImmutableArray<>) {
+                Activator.CreateInstance(valueType)
+            } else {
+                null
+            }
+            result.Add(ChildProperty(property, defaultArray))
+        }
+
+        return result.ToArray()
+    }
+
+    private static func AppendChildren(node: BoundNode, children: List<BoundNode>) {
+        let properties = s_childProperties.GetOrAdd(node.GetType(), GetChildProperties)
+        for entry in properties {
+            match entry.Property.GetValue(node) {
+                BoundNode child => {
+                    children.Add(child)
+                }
+                IEnumerable<BoundNode> items when !object.Equals(entry.DefaultArray, items) => {
+                    for item in items {
+                        if item is not null {
+                            children.Add(item)
+                        }
+                    }
+                }
+                _ => { }
+            }
+        }
+    }
+}
+
+public open partial class SemanticModel {
+    private readonly field _boundSyntax: BoundSyntaxMap = BoundSyntaxMap()
+
+    internal func GetSyntax(node: BoundNode?) -> SyntaxNode? => _boundSyntax.GetSyntax(node)
+
+    internal func GetOriginalSyntax(node: BoundNode?) -> SyntaxNode? => _boundSyntax.GetOriginalSyntax(node)
+
+    internal func RegisterLoweredSyntaxMappings(loweredRoot: BoundNode, fallbackSyntax: SyntaxNode) {
+        _boundSyntax.RegisterLowered(loweredRoot, fallbackSyntax)
+    }
+}

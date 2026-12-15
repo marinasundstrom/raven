@@ -1,5 +1,13 @@
 # Runtime Contracts
 
+## Source mapping across lowering (2026-12-15)
+
+The semantic model keeps source associations by bound node identity. Lowering
+propagates locations without recursive calls and treats default immutable
+child arrays as empty. This shared compiler behavior changes neither the
+union representation nor the metadata format on either target. Validation
+used .NET 11.
+
 ## Method groups in overload resolution (2026-12-15)
 
 The shared argument evaluator checks method groups against delegate signatures

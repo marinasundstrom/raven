@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bound syntax mappings (2026-12-15)
+
+Ported original and lowered source lookup, removal, propagation and reverse
+lookup. The C# semantic model delegates cache updates to the map. The Raven
+model exposes the lookup and propagation paths internally. Populating the
+original map from Raven binding still depends on porting the binder cache.
+Both implementations use an explicit traversal stack and one child buffer
+per walk. Revisit generated child accessors when porting bound generation
+to remove reflection and boxing from this path.
+
+On .NET 11, 5,519 C# parity cases and 153 focused semantic, operation
+and lowering tests passed. The isolated Raven map and model passed IL
+verification and all seven shared mapping tests. The method group fix
+unblocked the array-valued property cache. Its isolated Raven build passed
+IL verification and 33 shared argument tests. The C# bootstrap passed 40
+focused argument and invocation tests. These checks cover components only.
+
 ## Semantic access and query scopes (2026-12-15)
 
 Ported blocking, asynchronous and immediate semantic access, ambient

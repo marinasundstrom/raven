@@ -133,6 +133,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/LambdaReturnAnalysisContractTests.cs" Link="LambdaReturnAnalysisContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/OperationClassificationContractTests.cs" Link="OperationClassificationContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/PrimaryConstructorCaptureAnalysisTests.cs" Link="PrimaryConstructorCaptureAnalysisTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/BoundSyntaxMappingTests.cs" Link="BoundSyntaxMappingTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/OperationQueryTests.cs" Link="OperationQueryTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/OperationTreeContractTests.cs" Link="OperationTreeContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/IteratorHelperLoweringContractTests.cs" Link="IteratorHelperLoweringContractTests.cs" />

@@ -221,6 +221,18 @@ For example, if `T` is constrained to `U` and `U` to a class or interface,
 `T` satisfies that bound too. A union argument must satisfy the bound for
 every alternative. An intersection bound (neoCLR only) requires every constituent.
 
+## Source locations after lowering
+
+The semantic model preserves original source associations when lowering
+rewrites a bound tree. A synthesized node can share a source location with
+one of its children. The model prefers a span distinct from the enclosing
+fallback, then a contained span, then the longer span and finally the earlier
+one. Without a source-bearing child it uses the enclosing fallback.
+
+Reverse lookup can match equivalent syntax nodes by kind and span within
+one syntax tree. The same span in another document cannot establish a match.
+Consumers can continue to query the semantic model using source syntax.
+
 ## Operations
 
 For syntax-agnostic analysis, call `SemanticModel.GetOperation`. The semantic
