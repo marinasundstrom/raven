@@ -904,6 +904,23 @@ let genericType = typeof(Outer.Callback<int>)
         Assert.Equal(1, genericType.Arity);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("class Outer { public class Box<T> {} }", "Outer.Box")]
+    [InlineData("", "System.Collections.Generic.List")]
+    public void QualifiedMissingTypeArgumentsRetainTheDefinition(string declaration, string name)
+    {
+        var (compilation, tree) = CreateCompilation(
+            $"{declaration}\nlet value: {name} = null",
+            options: new CompilationOptions(OutputKind.ConsoleApplication));
+        var syntax = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single().TypeAnnotation!.Type;
+        var binder = compilation.GetSemanticModel(tree).GetBinder(syntax);
+        var result = binder.BindTypeSyntax(syntax);
+        Assert.Equal(Binder.TypeResolutionFailureKind.ArityMismatch, Assert.Single(result.FailureKinds));
+        Assert.Equal(1, result.ResolvedNamedDefinition?.Arity);
+        binder.BindTypeSyntaxAndReport(syntax);
+        Assert.Contains(binder.Diagnostics.AsEnumerable(), d => d.Descriptor == CompilerDiagnostics.TypeRequiresTypeArguments);
+    }
+
     [Fact]
     public void BindTypeSyntax_ReportsMissingNestedTypeArity()
     {

@@ -1,0 +1,157 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface QualifiedNameBindingServices : GenericNameBindingServices {
+    func LookupNamespace(name: NameSyntax) -> NamespaceSymbol?
+
+    func GetNamespaceMembers(scope: NamespaceSymbol, name: string) -> ImmutableArray<Symbol>
+
+    func LookupMetadataDefinition(metadataName: string) -> NamedTypeSymbol?
+
+    func LookupQualifiedType(parts: string[], arity: int?) -> NamedTypeLookupResult
+}
+
+internal abstract partial class Binder {
+    internal static func BindQualifiedName<T>(syntax: QualifiedNameSyntax, context: T) -> ResolveTypeResult where T: QualifiedNameBindingServices {
+        let right: SimpleNameSyntax = syntax.Right else {
+            return Fail(context.ErrorTypeSymbol, syntax, TypeResolutionFailureKind.QualifiedTypeNotFound)
+        }
+
+        let name = right.Identifier.ValueText
+        let generic = right as GenericNameSyntax
+        let arity = if let written: GenericNameSyntax = generic {
+            TypeNameSyntaxFacts.Arity(written)
+        } else {
+            0
+        }
+        let left = syntax.Left
+
+        // Probing a type first can re-enter binding of an incomplete base list.
+        if let scope: NamespaceSymbol = context.LookupNamespace(left) {
+            if let member: NamedTypeSymbol = SelectNamespaceDefinition(context, scope, name, arity) {
+                return BindQualifiedMember(member, generic, context)
+            }
+        }
+
+        let owner = context.Resolve(left)
+        if owner.Success && owner.ResolvedType is NamedTypeSymbol type {
+            if let nested: ResolveTypeResult = BindNestedMember(syntax, context, type, name, arity, generic) {
+                return nested
+            }
+        } else if owner.Failed && owner.FailureKinds.Contains(TypeResolutionFailureKind.ArityMismatch) &&
+            !CanUseLogicalSealedHierarchyQualifier(context, left, name) {
+            return owner
+        }
+
+        let requested: int? = if generic is null then null else arity
+        let lookup = context.LookupQualifiedType(TypeNameSyntaxFacts.Flatten(syntax), requested)
+        if lookup.IsAmbiguous {
+            return Ambiguous(context.ErrorTypeSymbol, syntax, lookup.Candidates)
+        }
+        let definition: NamedTypeSymbol = lookup.Definition else {
+            let kind = if generic is null {
+                TypeResolutionFailureKind.QualifiedTypeNotFound
+            } else {
+                TypeResolutionFailureKind.QualifiedGenericTypeNotFound
+            }
+            return Fail(context.ErrorTypeSymbol, syntax, kind)
+        }
+        if generic is null && RequiresExplicitTypeArguments(definition) {
+            return Fail(context.ErrorTypeSymbol, syntax, TypeResolutionFailureKind.ArityMismatch, definition)
+        }
+
+        return BindQualifiedMember(definition, generic, context)
+    }
+
+    private static func BindQualifiedMember<T>(definition: NamedTypeSymbol, generic: GenericNameSyntax?, context: T) -> ResolveTypeResult where T: QualifiedNameBindingServices {
+        return if let written: GenericNameSyntax = generic {
+            BindGenericDefinition(definition, written.TypeArgumentList, context)
+        } else {
+            NamedResult(definition)
+        }
+    }
+
+    private static func SelectNamespaceDefinition<T>(context: T, scope: NamespaceSymbol, name: string, arity: int) -> NamedTypeSymbol? where T: QualifiedNameBindingServices {
+        for member in context.GetNamespaceMembers(scope, name) {
+            let candidate: NamedTypeSymbol = member else {
+                continue
+            }
+            let normalized = NormalizeDefinition(candidate)
+            if normalized.Arity != arity {
+                continue
+            }
+            let definition = if candidate is ConstructedNamedTypeSymbol then candidate else normalized
+            if definition.OriginalDefinition is SourceNamedTypeSymbol {
+                return definition
+            }
+
+            // Namespace enumeration alone does not establish metadata identity.
+            return context.LookupMetadataDefinition(definition.ToFullyQualifiedMetadataName()) ?? definition
+        }
+
+        return null
+    }
+
+    private static func BindNestedMember<T>(syntax: QualifiedNameSyntax, context: T, owner: NamedTypeSymbol,
+        name: string, arity: int, generic: GenericNameSyntax?) -> ResolveTypeResult? where T: QualifiedNameBindingServices {
+        var selected: NamedTypeSymbol? = null
+        var mismatch: NamedTypeSymbol? = null
+        var mismatchCount = 0
+        var ambiguous: ImmutableArray<NamedTypeSymbol>.Builder? = null
+        for member in owner.GetMembers(name) {
+            let candidate: NamedTypeSymbol = member else {
+                continue
+            }
+            if candidate.Arity != arity {
+                mismatch = candidate
+                mismatchCount += 1
+                continue
+            }
+
+            if let first: NamedTypeSymbol = selected {
+                let matches = ambiguous ?? ImmutableArray.CreateBuilder<NamedTypeSymbol>()
+                if ambiguous is null {
+                    matches.Add(first)
+                    ambiguous = matches
+                }
+                matches.Add(candidate)
+            } else {
+                selected = candidate
+            }
+        }
+
+        if let matches: ImmutableArray<NamedTypeSymbol>.Builder = ambiguous {
+            return Ambiguous(context.ErrorTypeSymbol, syntax, matches.DrainToImmutable())
+        }
+        if let found: NamedTypeSymbol = selected {
+            return BindQualifiedMember(found, generic, context)
+        }
+        if mismatchCount == 0 {
+            return null
+        }
+
+        let definition = if mismatchCount == 1 then mismatch else null
+        return Fail(context.ErrorTypeSymbol, syntax, TypeResolutionFailureKind.ArityMismatch, definition)
+    }
+
+    private static func CanUseLogicalSealedHierarchyQualifier<T>(context: T, left: NameSyntax, name: string) -> bool where T: QualifiedNameBindingServices {
+        let lookup = context.LookupQualifiedType(TypeNameSyntaxFacts.Flatten(left), null)
+        let root: NamedTypeSymbol = lookup.Definition else {
+            return false
+        }
+        if !root.IsSealedHierarchy {
+            return false
+        }
+
+        for member in root.GetMembers(name) {
+            if member is NamedTypeSymbol type && TypeParameterScope.IsDirectCase(root, type) {
+                return true
+            }
+        }
+
+        return false
+    }
+}

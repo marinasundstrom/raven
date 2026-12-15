@@ -1,9 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Linq;
-
-using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
@@ -47,208 +44,10 @@ internal abstract partial class Binder
         bool allowBinderLookup)
         => BindTypeCore(syntax, new TypeBindingContext(this, typeParams, importedScopes, allowBinderLookup));
 
-    // -----------------------------
-    // QualifiedName: A.B.C or A.B.C<T>  (critical: uses SAME arg resolver)
-    // -----------------------------
-
-    private ResolveTypeResult BindQualifiedName(
-        QualifiedNameSyntax q,
-        IReadOnlyDictionary<string, TypeSymbol> typeParams,
-        IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
-        bool allowBinderLookup)
-    {
-        // Resolve namespace chains before probing nested types: type probing can
-        // re-enter member binding while a recursive base list is still incomplete.
-        if (allowBinderLookup && ResolveNamespace(q.Left) is { } namespaceSymbol)
-        {
-            var namespaceMember = BindNamespaceQualifiedType(
-                namespaceSymbol,
-                q.Right,
-                typeParams,
-                importedScopes,
-                allowBinderLookup);
-
-            if (namespaceMember is not null)
-                return namespaceMember;
-        }
-
-        // Fast-path: nested type lookup when the left side is a TYPE (including constructed generic types).
-        // This is required for forms like `Outer<int>.Inner<string>` and `Foo<int>.Bar`.
-        // If the left side resolves to a named type, we bind the right side as a nested type member.
-        {
-            var leftAsType = BindTypeCore((TypeSyntax)q.Left, typeParams, importedScopes, allowBinderLookup);
-            if (leftAsType.Success && leftAsType.ResolvedType is NamedTypeSymbol leftNamed)
-            {
-                // Right side: Identifier (non-generic nested type)
-                if (q.Right is IdentifierNameSyntax rid)
-                {
-                    var nestedName = rid.Identifier.ValueText;
-                    var nestedCandidates = leftNamed.GetTypeMembers(nestedName, arity: 0);
-
-                    if (nestedCandidates.Length == 1)
-                    {
-                        var nested = nestedCandidates[0];
-                        return new ResolveTypeResult
-                        {
-                            ResolvedType = nested,
-                            ResolvedNamedDefinition = nested
-                        };
-                    }
-
-                    if (nestedCandidates.Length > 1)
-                        return Ambiguous(q, nestedCandidates.ToImmutableArray());
-
-                    if (!leftNamed.GetTypeMembers(nestedName).IsEmpty)
-                        return Fail(q, TypeResolutionFailureKind.ArityMismatch);
-
-                    // If not found as nested type, fall back to namespace-qualified lookup below.
-                }
-
-                // Right side: GenericName (generic nested type)
-                if (q.Right is GenericNameSyntax rg)
-                {
-                    var nestedName = rg.Identifier.ValueText;
-                    var nestedArity = TypeNameSyntaxFacts.Arity(rg);
-                    var nestedCandidates = leftNamed.GetTypeMembers(nestedName, nestedArity);
-
-                    if (nestedCandidates.Length == 1)
-                    {
-                        return BindGenericDefinition(nestedCandidates[0], rg.TypeArgumentList, typeParams, importedScopes, allowBinderLookup);
-                    }
-
-                    if (nestedCandidates.Length > 1)
-                        return Ambiguous(q, nestedCandidates.ToImmutableArray());
-
-                    if (!leftNamed.GetTypeMembers(nestedName).IsEmpty)
-                        return Fail(q, TypeResolutionFailureKind.ArityMismatch);
-
-                    // If not found as nested type, fall back to namespace-qualified lookup below.
-                }
-            }
-            else if (leftAsType.Failed &&
-                     leftAsType.FailureKinds.Contains(TypeResolutionFailureKind.ArityMismatch) &&
-                     !CanUseLogicalSealedHierarchyQualifier(q, importedScopes))
-            {
-                return leftAsType;
-            }
-        }
-
-        if (q.Right is GenericNameSyntax g)
-        {
-            var parts = TypeNameSyntaxFacts.Flatten(q);
-
-            var arity = TypeNameSyntaxFacts.Arity(g);
-            var lookup = LookupNamedTypeByParts(parts, importedScopes, arity);
-            if (lookup.IsAmbiguous)
-                return Ambiguous(q, lookup.Candidates);
-
-            if (lookup.Definition is null)
-                return Fail(q, TypeResolutionFailureKind.QualifiedGenericTypeNotFound);
-
-            return BindGenericDefinition(lookup.Definition, g.TypeArgumentList, typeParams, importedScopes, allowBinderLookup);
-        }
-
-        var nameParts = TypeNameSyntaxFacts.Flatten(q);
-
-        var lookup2 = LookupNamedTypeByParts(nameParts, importedScopes);
-        if (lookup2.IsAmbiguous)
-            return Ambiguous(q, lookup2.Candidates);
-
-        if (lookup2.Definition is null)
-            return Fail(q, TypeResolutionFailureKind.QualifiedTypeNotFound);
-
-        return new ResolveTypeResult
-        {
-            ResolvedType = lookup2.Definition,
-            ResolvedNamedDefinition = lookup2.Definition
-        };
-    }
-
-    private ResolveTypeResult? BindNamespaceQualifiedType(
-        NamespaceSymbol namespaceSymbol,
-        UnqualifiedNameSyntax right,
-        IReadOnlyDictionary<string, TypeSymbol> typeParams,
-        IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
-        bool allowBinderLookup)
-    {
-        var memberName = right switch
-        {
-            IdentifierNameSyntax name => name.Identifier.ValueText,
-            GenericNameSyntax name => name.Identifier.ValueText,
-            _ => null
-        };
-        if (memberName is not null && Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed)
-            Compilation.TryDeclareIndexedSourceType(namespaceSymbol, memberName, out _);
-
-        if (right is IdentifierNameSyntax identifier)
-        {
-            var definition = SelectNamespaceDefinition(identifier.Identifier.ValueText, requiredArity: 0);
-
-            return definition is null
-                ? null
-                : new ResolveTypeResult
-                {
-                    ResolvedType = definition,
-                    ResolvedNamedDefinition = definition
-                };
-        }
-
-        if (right is not GenericNameSyntax generic)
-            return null;
-
-        var arity = TypeNameSyntaxFacts.Arity(generic);
-        var genericDefinition = SelectNamespaceDefinition(generic.Identifier.ValueText, arity);
-
-        if (genericDefinition is null)
-            return null;
-
-        return BindGenericDefinition(genericDefinition, generic.TypeArgumentList, typeParams, importedScopes, allowBinderLookup);
-
-        NamedTypeSymbol? SelectNamespaceDefinition(string name, int requiredArity)
-        {
-            var definition = SelectByArity(namespaceSymbol.GetMembers(name).OfType<NamedTypeSymbol>(), requiredArity);
-            if (definition is null || definition.OriginalDefinition is SourceNamedTypeSymbol)
-                return definition;
-
-            // Namespace enumeration is not a metadata identity selection policy.
-            // Match imports and metadata-name queries without forcing declaration completion.
-            var metadataName = definition.ToFullyQualifiedMetadataName();
-            return (Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed
-                ? Compilation.SymbolLookup.GetTypeByMetadataNameMetadataOnly(metadataName)
-                : Compilation.GetTypeByMetadataName(metadataName)) ?? definition;
-        }
-    }
-
-    private bool CanUseLogicalSealedHierarchyQualifier(
-        QualifiedNameSyntax syntax,
-        IReadOnlyList<NamespaceOrTypeSymbol> importedScopes)
-    {
-        var leftLookup = LookupNamedTypeByParts(TypeNameSyntaxFacts.Flatten(syntax.Left), importedScopes);
-        if (leftLookup.Definition is not NamedTypeSymbol leftDefinition ||
-            !leftDefinition.IsSealedHierarchy)
-        {
-            return false;
-        }
-
-        var rightName = syntax.Right switch
-        {
-            IdentifierNameSyntax id => id.Identifier.ValueText,
-            GenericNameSyntax generic => generic.Identifier.ValueText,
-            _ => null
-        };
-
-        if (rightName is null)
-            return false;
-
-        return leftDefinition.GetTypeMembers(rightName)
-            .OfType<NamedTypeSymbol>()
-            .Any(member => TypeParameterScope.IsDirectCase(leftDefinition, member));
-    }
-
     private readonly struct TypeBindingContext(Binder binder,
         IReadOnlyDictionary<string, TypeSymbol> typeParams,
         IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
-        bool allowBinderLookup) : TypeDispatchServices, IdentifierBindingServices, GenericNameBindingServices
+        bool allowBinderLookup) : TypeDispatchServices, IdentifierBindingServices, QualifiedNameBindingServices
     {
         public TypeBindingServices Services => binder.Compilation;
         public bool IsUnsafeEnabled => binder.IsUnsafeEnabled;
@@ -292,8 +91,25 @@ internal abstract partial class Binder
 
         public ResolveTypeResult ResolveGeneric(GenericNameSyntax syntax) => BindGenericName(syntax, this);
 
-        public ResolveTypeResult ResolveQualified(QualifiedNameSyntax syntax)
-            => binder.BindQualifiedName(syntax, typeParams, importedScopes, allowBinderLookup);
+        public ResolveTypeResult ResolveQualified(QualifiedNameSyntax syntax) => BindQualifiedName(syntax, this);
+
+        public NamespaceSymbol? LookupNamespace(NameSyntax name)
+            => allowBinderLookup ? binder.ResolveNamespace(name) : null;
+
+        public ImmutableArray<Symbol> GetNamespaceMembers(NamespaceSymbol scope, string name)
+        {
+            if (binder.Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed)
+                binder.Compilation.TryDeclareIndexedSourceType(scope, name, out _);
+            return scope.GetMembers(name);
+        }
+
+        public NamedTypeSymbol? LookupMetadataDefinition(string metadataName)
+            => binder.Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed
+                ? binder.Compilation.SymbolLookup.GetTypeByMetadataNameMetadataOnly(metadataName)
+                : binder.Compilation.GetTypeByMetadataName(metadataName);
+
+        public NamedTypeLookupResult LookupQualifiedType(string[] parts, int? arity)
+            => binder.LookupNamedTypeByParts(parts, importedScopes, arity);
 
         public TypeSymbol ErrorTypeSymbol => binder.Compilation.ErrorTypeSymbol;
 
@@ -323,24 +139,12 @@ internal abstract partial class Binder
     // Type arguments (shared, binder-aware, options-preserving)
     // -----------------------------
 
-    private ResolveTypeResult BindGenericDefinition(NamedTypeSymbol definition, TypeArgumentListSyntax list,
-        IReadOnlyDictionary<string, TypeSymbol> typeParams,
-        IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
-        bool allowBinderLookup)
-        => BindGenericDefinition(definition, list, new TypeBindingContext(this, typeParams, importedScopes, allowBinderLookup));
-
     private TypeArgumentResolution BindTypeArguments(
         TypeArgumentListSyntax list,
         IReadOnlyDictionary<string, TypeSymbol> typeParams,
         IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
         bool allowBinderLookup)
         => BindTypeArguments(list, new TypeBindingContext(this, typeParams, importedScopes, allowBinderLookup));
-
-    private ResolveTypeResult Ambiguous(TypeSyntax syntax, ImmutableArray<NamedTypeSymbol> candidates)
-        => Ambiguous(Compilation.ErrorTypeSymbol, syntax, candidates);
-
-    private ResolveTypeResult Fail(TypeSyntax syntax, TypeResolutionFailureKind kind)
-        => Fail(Compilation.ErrorTypeSymbol, syntax, kind);
 
     private IReadOnlyDictionary<string, TypeSymbol> GetInScopeTypeParameters()
         => TypeParameterScope.Collect(ContainingSymbol);

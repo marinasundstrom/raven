@@ -86,6 +86,14 @@ Repeated imports of the same definition count once. Distinct terminal
 definitions that survive source and metadata identity selection remain
 ambiguity candidates, even when a single scope supplied them.
 
+For a qualified type annotation, the binder probes a namespace before
+trying the left operand as a type. This avoids re-entering an incomplete
+base declaration. Nested lookup examines the selected owner's members
+once and keeps the owner substitutions. A unique wrong-arity definition
+is available as `ResolvedNamedDefinition` on the failed result, so the
+diagnostic can identify the expected number of arguments. If several
+definitions have different arities, the binder does not guess one.
+
 ## Imported generic names
 
 Import binding and early semantic lookup use the terminal identifier and

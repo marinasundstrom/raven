@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Qualified type annotations now report RAV0305 when a unique generic declaration requires missing arguments. Nested lookup keeps the declaration for diagnostics and scans the requested members once.
+
 - 2026-12-15: Generic and simple type names now share accessible and imported type lookup. The neoCLR binder resolves a single `ReturnType<T>` operand without building a generic argument array.
 
 - 2026-12-15: Simple type lookup now defers arity diagnostics until accessible and imported alternatives have been checked. Generic definition checks reuse the resolved parameter and argument lists.

@@ -1250,23 +1250,6 @@ internal abstract partial class Binder : ExtensionBinder, NameLookup, BinderLook
         return type;
     }
 
-    private static NamedTypeSymbol? SelectByArity(IEnumerable<NamedTypeSymbol> candidates, int arity)
-    {
-        foreach (var candidate in candidates)
-        {
-            var definition = NormalizeDefinition(candidate);
-            if (definition.Arity != arity)
-                continue;
-
-            if (candidate is ConstructedNamedTypeSymbol constructed)
-                return constructed;
-
-            return definition;
-        }
-
-        return null;
-    }
-
     protected bool IsValidAsyncReturnType(TypeSymbol? type)
         => AsyncReturnTypeUtilities.IsValidAsyncReturnType(type) ||
             AsyncReturnTypeUtilities.TryGetRuntimeIterator(Compilation, type, out _, out _);

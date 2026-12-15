@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Qualified name binding (2026-12-15)
+
+Ported namespace-first resolution, nested member selection, sealed
+hierarchy qualification and imported path fallback. The selected owner
+is queried once for nested members, with a candidate builder allocated
+only for ambiguity. The shared regression suite checks that unique
+wrong-arity definitions survive lookup. Live tests now report RAV0305
+for both source and framework examples.
+
+On .NET 11, 5,784 C# parity cases and 840 focused compiler tests passed,
+including pattern inference, sealed hierarchies and native target policy.
+The isolated Raven assembly passed IL verification and 131 C# tests,
+including 11 qualified name cases. The live binding context and scope
+collection still need porting. Native neoCLR execution remains unverified.
+
 ## Generic names and result projection (2026-12-15)
 
 Ported generic name binding, recursive argument resolution and the

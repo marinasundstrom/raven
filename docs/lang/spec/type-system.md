@@ -374,6 +374,13 @@ types preserve their type arguments. On .NET they use ordinary CLR generic
 instantiations and interoperate directly with .NET libraries; neoCLR uses native
 generic metadata and runtime support.
 
+In a type annotation, qualifying a name with its namespace or containing
+type does not supply missing generic arguments. For example, given
+`class Outer { public class Box<T> {} }`, use `Outer.Box<int>` for a box
+of integers. Writing `Outer.Box` here produces RAV0305. This rule leaves
+[type pattern inference](fundamental-patterns.md#type-and-binding-patterns)
+and explicit open generic imports unchanged.
+
 A call can provide type arguments explicitly or let Raven infer them from
 arguments and the expected result. If those inputs do not produce one
 consistent choice, the type arguments must be written.

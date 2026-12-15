@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Missing arguments on qualified types (2026-12-15)
+
+The live binder accepted `System.Collections.Generic.List` as a type
+annotation without arguments. For `Outer.Box` with a nested `Box<T>`,
+it recorded an arity mismatch but discarded the definition, causing
+diagnostic projection to report an unknown name. Both paths now keep
+a unique definition and report RAV0305. Open syntax such as `Box<>`
+still selects the definition explicitly. The nested search retains
+all exact matches and does not infer a required arity from competing
+mismatches.
+
 ## Type arity across explicit import scopes (2026-12-15)
 
 With `ImportedScopesOverride`, looking up `Value` in a scope containing
