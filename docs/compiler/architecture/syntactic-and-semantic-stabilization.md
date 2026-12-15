@@ -1,5 +1,20 @@
 # Syntactic and semantic stabilization
 
+## Primary-constructor field retention (2026-12-15)
+
+The pattern operation port exposed extra private fields for every plain
+primary parameter, even when forwarding arguments or initializing a
+single property. Reading member syntax before field synthesis now avoids
+retaining these inputs. The decision is conservative until member bodies
+can be bound. Revisit shadowed references and initializer blocks when
+semantic capture tracking is available.
+
+The .NET regression constructs a derived instance, reads initialized values
+and checks its private fields. Struct equality now follows the stored length
+in the test, independent of the string used to compute it. Partial declarations
+preserve reads across parts. The shared capture tests exercise the C# and
+Raven analysis helpers independently of the binder.
+
 ## Operation constant values and generic consumers (2026-12-15)
 
 Literal values and constant patterns can carry null. Both compiler APIs

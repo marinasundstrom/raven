@@ -11,6 +11,25 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public sealed class ClassPrimaryConstructorSemanticTests : CompilationTestBase
 {
     [Fact]
+    [Trait("Target", "Shared")]
+    public void PrimaryConstructor_CapturesMemberReadsAcrossPartialDeclarations()
+    {
+        var (compilation, _) = CreateCompilation("""
+            partial class Item(stored: int, temporary: int, unused: int) {
+                val Value: int { get; } = temporary
+            }
+            partial class Item {
+                func Read() -> int => stored
+            }
+            """);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var type = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.SourceGlobalNamespace.LookupType("Item"));
+        Assert.Single(type.GetMembers("stored").OfType<FieldSymbol>());
+        Assert.Empty(type.GetMembers("temporary"));
+        Assert.Empty(type.GetMembers("unused"));
+    }
+
+    [Fact]
     public void PrimaryConstructor_ParameterWithoutBindingKeyword_IsCapturedButNotPromoted()
     {
         var source = """

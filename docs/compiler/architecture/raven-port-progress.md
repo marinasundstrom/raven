@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Primary-constructor capture analysis (2026-12-15)
+
+The C# semantic model now uses the capture analysis ported alongside it.
+The Raven helper is ready for the declaration binder port. The five
+pattern operation classes have the same declared field types on both
+sides after re-emission. Only the single-variable operation stores a
+local. The original bound node is no longer retained.
+
+On .NET 11, 5,498 C# parity cases and 199 focused tests passed. The
+isolated Raven assembly passed IL verification and all 15 shared cases
+covering capture analysis and operation traversal.
+
 ## Pattern and designator operations (2026-12-15)
 
 Ported the pattern and designator bases plus discard patterns, discard

@@ -6602,6 +6602,19 @@ public partial class SemanticModel
             methodKind: MethodKind.Constructor,
             declaredAccessibility: constructorAccessibility);
 
+        // A base call or a member initializer can read the parameter directly.
+        // Inspect effective members across all parts before publishing storage.
+        HashSet<string>? constructorOnly = null;
+        if (!isRecord)
+        {
+            foreach (var parameter in classDecl.ParameterList!.Parameters)
+            {
+                if (parameter.BindingKeyword.Kind is not (SyntaxKind.ValKeyword or SyntaxKind.VarKeyword) &&
+                    ParameterSyntaxUtilities.GetRefKind(parameter) == RefKind.None)
+                    (constructorOnly ??= new(StringComparer.Ordinal)).Add(parameter.Identifier.ValueText);
+            }
+        }
+
         // An explicitly declared member hides a primary parameter in ordinary
         // member bodies. Do not synthesize competing capture storage under its name.
         var declaredMemberNames = new HashSet<string>(StringComparer.Ordinal);
@@ -6612,6 +6625,9 @@ public partial class SemanticModel
             foreach (var effectiveMember in declaringModel.GetEffectiveTypeMembers(declaration))
             {
                 var member = effectiveMember.EffectiveSyntax;
+                if (constructorOnly is { Count: > 0 })
+                    PrimaryConstructorCaptureAnalysis.InspectMember(member.Green, constructorOnly);
+
                 var storageDeclaration = member switch
                 {
                     FieldDeclarationSyntax field => field.Declaration,
@@ -6732,8 +6748,7 @@ public partial class SemanticModel
             {
                 // Record positional parameters always synthesize properties. For class/struct primary
                 // constructors, only `val`/`var` parameters are promoted.
-                var shouldPromoteToPropertyWithoutRef = isRecord || bindingKeywordKind is SyntaxKind.ValKeyword or SyntaxKind.VarKeyword;
-                if (shouldPromoteToPropertyWithoutRef)
+                if (shouldPromoteToProperty)
                 {
                     if (string.Equals(parameterSymbol.Name, classSymbol.Name, StringComparison.Ordinal))
                     {
@@ -6776,10 +6791,9 @@ public partial class SemanticModel
                         deconstructProperties.Add(propertySymbol);
                     }
                 }
-                else if (!declaredMemberNames.Contains(parameterSyntax.Identifier.ValueText))
+                else if (!declaredMemberNames.Contains(parameterSymbol.Name) && constructorOnly?.Contains(parameterSymbol.Name) != true)
                 {
-                    // For class/struct primary constructors, non-promoted parameters are still
-                    // captured in private instance storage so members can reference them.
+                    // Only parameter references that can outlive initialization need storage.
                     _ = new SourceFieldSymbol(
                         parameterSyntax.Identifier.ValueText,
                         parameterType,

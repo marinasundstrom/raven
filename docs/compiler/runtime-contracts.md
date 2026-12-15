@@ -1,5 +1,20 @@
 # Runtime Contracts
 
+## Primary-constructor capture storage (2026-12-15)
+
+The shared binder decides whether a plain parameter needs an instance field
+before either target sees the type. It inspects effective members across
+partial declarations, using the existing primary constructor scope to bind
+initializer reads. Explicit properties and positional records keep their
+storage. Source member queries and emitted metadata now agree about omitted
+fields. A value type with fewer fields can have different layout, hashing
+and field-based equality.
+
+This is a conservative declaration-time check. Shadowed names, possible
+macro references, explicit self references in initializers and deeply nested
+members may retain extra storage. Native neoCLR consumes the shared symbol
+shape and needs no new metadata flag. Runtime verification here covers .NET.
+
 ## Typed operation visitors (2026-12-15)
 
 The generated visitors use the operation kind and its interface before

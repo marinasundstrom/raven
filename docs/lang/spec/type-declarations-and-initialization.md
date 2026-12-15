@@ -72,6 +72,24 @@ field. Partial declarations share the same primary parameter scope, regardless
 of which file is queried first. Semantic queries report the parameter in the
 initializer and the explicit member in the member body.
 
+A plain parameter used only to forward a base argument or compute an
+instance field or property initializer needs no separate instance field.
+For example, after construction this class needs only the length and
+the prefix. It can release the original text.
+
+```raven
+class LabelInfo(text: string, prefix: string) {
+    val Length: int { get; } = text.Length
+
+    func Display() -> string => prefix
+}
+```
+
+Here `prefix` needs private storage because `Display` reads it later.
+A struct's default field-based equality can therefore depend on the
+computed value without also depending on the original constructor input.
+Use `val` or `var` to make the input an explicit property.
+
 ## Static classes
 
 Classes marked `static` are utility containers. They are implicitly `abstract`
@@ -325,7 +343,7 @@ For `class` / `struct`, parameter promotion is explicit:
 * `val` parameter: promoted to an instance `val` auto-property.
 * `var` parameter: promoted to an instance `var` auto-property.
 * promoted parameters may specify an access modifier (`public`, `internal`, `protected`, `private`) before `val`/`var` to control synthesized property accessibility (default is `public`).
-* no binding keyword: captured in synthesized private instance storage for member access, but not promoted to a public property.
+* no binding keyword: available as a constructor parameter, with private capture storage when needed for member access.
 * constructor calls must use invocation syntax (`Foo()`); a standalone type name (`Foo`) is not a value expression.
 * within members, an unqualified reference to a captured or promoted parameter
   refers to that primary-constructor value.
@@ -409,7 +427,7 @@ parameters are rejected. `readonly` does not apply to record classes.
 
 Primary-constructor semantics differ between nominal types and records:
 
-* `class` / `struct`: only `val`/`var` parameters are promoted to properties; parameters without a binding keyword are captured in synthesized private instance storage for member access. Access modifiers on primary-constructor parameters are valid only when the parameter is promoted.
+* `class` / `struct`: only `val`/`var` parameters are promoted to properties; parameters without a binding keyword use private capture storage when required by member bodies. Access modifiers on primary-constructor parameters are valid only when the parameter is promoted.
 * `record class` / `record struct`: positional parameters are promoted to properties by default (as `val` when no binding keyword is specified, or `var` when `var` is specified). The compiler synthesizes equality, hashing and copying from instance storage, including private fields and auto-property backing fields. Deconstruction describes positional parameters; display describes public readable properties and public fields.
 
 A generated record-class `Equals` overload accepts a nullable reference to the same
