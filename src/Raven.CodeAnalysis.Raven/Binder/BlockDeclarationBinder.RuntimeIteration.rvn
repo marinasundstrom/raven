@@ -1,0 +1,171 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal abstract partial class BlockDeclarationBinder {
+    protected func TryClassifyTargetIteration(collection: TypeSymbol, contract: RuntimeIterationContract,
+        out iteration: ForIterationInfo, out reason: string, asynchronous: bool = false) -> bool {
+        let result = FindTargetIteration(collection, contract, asynchronous)
+        reason = result.Reason
+        iteration = result.Iteration ?? ForIterationInfo.ForNonGeneric(AsyncReturns.ErrorTypeSymbol)
+        return result.Iteration is not null
+    }
+
+    private func FindTargetIteration(collection: TypeSymbol, contract: RuntimeIterationContract, asynchronous: bool) ->
+        (Iteration: ForIterationInfo?, Reason: string) {
+        let invalid = "missing or incompatible iterable/iterator declarations"
+        let selected: RuntimeAsyncIterationContract? = if asynchronous then contract.Async else null
+        let iterableName = selected?.IterableTypeName ?? contract.IterableTypeName
+        let iteratorName = selected?.IteratorTypeName ?? contract.IteratorTypeName
+        let acquisition = selected?.AcquisitionMethod ?? contract.AcquisitionMethod
+        let advancement = selected?.AdvanceMethod ?? contract.AdvanceMethod
+        let currentName = selected?.CurrentProperty ?? contract.CurrentProperty
+        let named: NamedTypeSymbol = collection else {
+            return (null, invalid)
+        }
+        if String.IsNullOrWhiteSpace(contract.AssemblyName) ||
+            String.IsNullOrWhiteSpace(iterableName) || String.IsNullOrWhiteSpace(iteratorName) ||
+            String.IsNullOrWhiteSpace(acquisition) || String.IsNullOrWhiteSpace(advancement) ||
+            String.IsNullOrWhiteSpace(currentName) || (asynchronous && String.IsNullOrWhiteSpace(selected?.DisposalMethod)) {
+            return (null, invalid)
+        }
+
+        let iterable: NamedTypeSymbol = IterationInterface(iterableName, contract.AssemblyName) else {
+            return (null, invalid)
+        }
+        let iterator: NamedTypeSymbol = IterationInterface(iteratorName, contract.AssemblyName) else {
+            return (null, invalid)
+        }
+        let source: NamedTypeSymbol = UniqueIterable(named, iterable) else {
+            return (null, "collection must implement exactly one selected iterable instantiation")
+        }
+        if source.TypeArguments.Length != 1 {
+            return (null, invalid)
+        }
+        let element = source.TypeArguments[0]
+        let cursor: NamedTypeSymbol = iterator.Construct(element) else {
+            return (null, invalid)
+        }
+
+        let incompatible = "required acquisition, Boolean advance or element getter has an incompatible or ambiguous signature"
+        let acquire: MethodSymbol = UniqueIterationMethod(source, acquisition, cursor, false) else {
+            return (null, incompatible)
+        }
+        let advance: MethodSymbol = UniqueIterationMethod(cursor, advancement, null, asynchronous) else {
+            return (null, incompatible)
+        }
+        let current: MethodSymbol = UniqueElementGetter(cursor, currentName, element) else {
+            return (null, incompatible)
+        }
+
+        let protocol: RuntimeAsyncIterationContract = selected else {
+            return (ForIterationInfo.ForGeneric(source, cursor, acquire, advance, current), "")
+        }
+        let dispose: MethodSymbol = UniqueDisposal(cursor, protocol.DisposalMethod) else {
+            return (null, "asynchronous disposal must have one accessible parameterless method awaiting to void or unit")
+        }
+        return (ForIterationInfo.ForAsync(element, acquire, advance, current, dispose), "")
+    }
+
+    private func IterationInterface(name: string, assembly: string) -> NamedTypeSymbol? {
+        let definition: NamedTypeSymbol = AsyncReturns.GetTypeByMetadataName(name) else {
+            return null
+        }
+        return if definition.TypeKind == TypeKind.Interface && definition.Arity == 1 &&
+            definition.ContainingAssembly?.Name == assembly && IsSymbolAccessible(definition) {
+            definition
+        } else {
+            null
+        }
+    }
+
+    private static func UniqueIterable(receiver: NamedTypeSymbol, definition: NamedTypeSymbol) -> NamedTypeSymbol? {
+        var found: NamedTypeSymbol? = if SymbolEqualityComparer.Default.Equals(receiver.OriginalDefinition, definition) then receiver else null
+        for candidate in receiver.AllInterfaces {
+            if !SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, definition) {
+                continue
+            }
+            if found is not null {
+                return null
+            }
+            found = candidate
+        }
+        return found
+    }
+
+    private func UniqueIterationMethod(owner: NamedTypeSymbol, name: string, cursor: NamedTypeSymbol?, asynchronous: bool) -> MethodSymbol? {
+        var found: MethodSymbol? = null
+        for member in owner.GetMembers(name) {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            if !IsCallableEnumeratorMember(method) {
+                continue
+            }
+            let valid = if cursor is not null {
+                SymbolEqualityComparer.Default.Equals(method.ReturnType, cursor)
+            } else if asynchronous {
+                IsAsyncMoveNextReturnType(method.ReturnType)
+            } else {
+                method.ReturnType.SpecialType == SpecialType.System_Boolean
+            }
+            if !valid {
+                continue
+            }
+            if found is not null {
+                return null
+            }
+            found = method
+        }
+        return found
+    }
+
+    private func UniqueElementGetter(cursor: NamedTypeSymbol, name: string, element: TypeSymbol) -> MethodSymbol? {
+        var found: MethodSymbol? = null
+        for member in cursor.GetMembers(name) {
+            let property: PropertySymbol = member else {
+                continue
+            }
+            let getter: MethodSymbol = property.GetMethod else {
+                continue
+            }
+            if property.IsStatic || !property.Parameters.IsEmpty || !IsCallableEnumeratorMember(getter) ||
+                !IsSymbolAccessible(property) || !SymbolEqualityComparer.Default.Equals(property.Type, element) {
+                continue
+            }
+            if found is not null {
+                return null
+            }
+            found = getter
+        }
+        return found
+    }
+
+    private func UniqueDisposal(cursor: NamedTypeSymbol, name: string) -> MethodSymbol? {
+        var found: MethodSymbol? = null
+        let inherited = cursor.AllInterfaces
+        // Visit the cursor first, then its interfaces. A shared inherited method counts once.
+        for i in -1..inherited.Length {
+            let owner = if i < 0 then cursor else inherited[i]
+            for member in owner.GetMembers(name) {
+                let method: MethodSymbol = member else {
+                    continue
+                }
+                if !IsCallableEnumeratorMember(method) ||
+                    !AwaitablePattern.TryFind(method.ReturnType, IsSymbolAccessible, out let pattern, out _, out _) {
+                    continue
+                }
+                let result = pattern.GetResultMethod.ReturnType.SpecialType
+                if result != SpecialType.System_Void && result != SpecialType.System_Unit {
+                    continue
+                }
+                if found is not null && !SymbolEqualityComparer.Default.Equals(found, method) {
+                    return null
+                }
+                found = method
+            }
+        }
+        return found
+    }
+}

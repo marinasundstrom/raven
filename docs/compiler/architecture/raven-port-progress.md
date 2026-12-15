@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Configured iteration contracts (2026-12-15)
+
+Ported nominal sync and async iteration validation into paired
+`BlockDeclarationBinder.RuntimeIteration` files. Both use the existing
+runtime service for metadata lookup, scan members without intermediate
+candidate arrays and stop at the first failed lookup. The C# host still
+selects the protocol and reports its diagnostic.
+
+Raven uses typed `let … else` bindings for required methods. A combined
+null check followed by an early return does not narrow nullable values
+under Raven's [type rules](../../lang/spec/type-system.md). C# uses
+short-circuit pattern captures for the same lookup order.
+
+The shared fixture covers ten configured protocol cases. .NET 11 checks
+include 325 focused tests, 6,136 C# parity cases and 586 isolated Raven
+cases with IL verification. These cover contract selection in the host
+and member validation in both binders, without native neoCLR execution.
+
 ## .NET enumerator factory lookup (2026-12-15)
 
 Moved synchronous and asynchronous factory selection into paired

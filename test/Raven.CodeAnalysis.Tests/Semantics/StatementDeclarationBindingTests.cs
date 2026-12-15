@@ -1541,6 +1541,86 @@ public sealed class StatementDeclarationBindingTests
         return cursor;
     }
 
+    [Theory]
+    [InlineData(false, null)]
+    [InlineData(true, null)]
+    [InlineData(false, "missing-element")]
+    [InlineData(false, "ambiguous-source")]
+    [InlineData(false, "ambiguous-acquisition")]
+    [InlineData(true, "ambiguous-advance")]
+    [InlineData(false, "hidden-property")]
+    [InlineData(true, "missing-disposal")]
+    [InlineData(true, "duplicate-path")]
+    [InlineData(true, "wrong-assembly")]
+    public void ConfiguredIterationRequiresUniqueAccessibleMembers(bool asynchronous, string? scenario)
+    {
+        var scope = new Scope();
+        var assembly = Make<AssemblySymbol>(SymbolKind.Assembly, "Library");
+        var source = IterationDefinition("Sequence", assembly);
+        var iterator = IterationDefinition("Cursor", assembly);
+        var cursor = CompleteType();
+        Set(source, "get_TypeArguments", scenario == "missing-element"
+            ? ImmutableArray<TypeSymbol>.Empty : ImmutableArray.Create<TypeSymbol>(scope.Item));
+        Set(source, "get_AllInterfaces", scenario == "ambiguous-source"
+            ? ImmutableArray.Create(source) : ImmutableArray<NamedTypeSymbol>.Empty);
+        Set(iterator, "Construct", (Func<object?[]?, object?>)(args =>
+        {
+            Assert.Same(scope.Item, Assert.Single(Assert.IsType<TypeSymbol[]>(args![0])));
+            return cursor;
+        }));
+        var acquire = CursorMethod("Open", cursor);
+        Members(source, scenario == "ambiguous-acquisition" ? [acquire, CursorMethod("Open", cursor)] : [acquire]);
+        var boolean = CompleteType();
+        Set(boolean, "get_SpecialType", SpecialType.System_Boolean);
+        var advance = CursorMethod("Next", asynchronous ? Awaitable(boolean) : boolean);
+        var getter = CursorMethod("get_Item", scope.Item);
+        var property = CursorProperty("Item", getter);
+        Set(property, "get_Parameters", ImmutableArray<ParameterSymbol>.Empty);
+        if (scenario == "hidden-property")
+            Set(property, "get_DeclaredAccessibility", Accessibility.Private);
+        var unit = CompleteType();
+        Set(unit, "get_SpecialType", SpecialType.System_Unit);
+        var dispose = CursorMethod("Close", Awaitable(unit));
+        var cleanup = CompleteType();
+        Members(cleanup, scenario == "missing-disposal" ? [] : [dispose]);
+        Set(cursor, "get_AllInterfaces", ImmutableArray.Create(cleanup));
+        Members(cursor, scenario switch
+        {
+            "ambiguous-advance" => [advance, CursorMethod("Next", advance.ReturnType), property],
+            "duplicate-path" => [advance, property, dispose],
+            _ => [advance, property]
+        });
+
+        var contract = new RuntimeIterationContract(scenario == "wrong-assembly" ? "Other" : "Library",
+            "Sequence", "Cursor", "Open", "Next", "Item",
+            Async: new("AsyncSequence", "AsyncCursor", "Open", "Next", "Item", "Close"));
+        var result = scope.SelectedIteration(source, iterator, contract, asynchronous);
+        if (scenario is not (null or "duplicate-path"))
+        {
+            Assert.False(result.Success);
+            Assert.NotEmpty(result.Reason);
+            Assert.Same(scope.Error, result.Iteration.ElementType);
+            return;
+        }
+        Assert.True(result.Success, result.Reason);
+        Assert.Empty(result.Reason);
+        Assert.Same(scope.Item, result.Iteration.ElementType);
+        Assert.Same(acquire, result.Iteration.GetEnumeratorMethod);
+        Assert.Same(advance, asynchronous ? result.Iteration.MoveNextAsyncMethod : result.Iteration.MoveNextMethod);
+        Assert.Same(getter, result.Iteration.CurrentGetter);
+        Assert.Same(asynchronous ? dispose : null, result.Iteration.DisposeAsyncMethod);
+    }
+
+    private static NamedTypeSymbol IterationDefinition(string name, AssemblySymbol assembly)
+    {
+        var definition = Named(assembly.Name, name);
+        Set(definition, "get_TypeKind", TypeKind.Interface);
+        Set(definition, "get_Arity", 1);
+        Set(definition, "get_ContainingAssembly", assembly);
+        Set(definition, "get_DeclaredAccessibility", Accessibility.Public);
+        return definition;
+    }
+
     private static MethodSymbol CursorMethod(string name, TypeSymbol result)
     {
         var method = Make<MethodSymbol>(SymbolKind.Method, name);
@@ -1701,6 +1781,21 @@ public sealed class StatementDeclarationBindingTests
         public (MethodSymbol? Advance, MethodSymbol? Current, MethodSymbol? Dispose) ResolveCursor(TypeSymbol cursor, bool asynchronous)
         {
             return ResolveEnumeratorMembers(cursor, asynchronous);
+        }
+
+        public (bool Success, ForIterationInfo Iteration, string Reason) SelectedIteration(NamedTypeSymbol source,
+            NamedTypeSymbol iterator, RuntimeIterationContract contract, bool asynchronous)
+        {
+            Set(AsyncReturns, "GetTypeByMetadataName", (Func<object?[]?, object?>)(args =>
+            {
+                var name = (string)args![0]!;
+                if (name == (asynchronous ? "AsyncSequence" : "Sequence"))
+                    return source;
+                Assert.Equal(asynchronous ? "AsyncCursor" : "Cursor", name);
+                return iterator;
+            }));
+            var success = TryClassifyTargetIteration(source, contract, out var iteration, out var reason, asynchronous);
+            return (success, iteration, reason);
         }
 
         public ForIterationInfo? FindFactory(TypeSymbol type, bool asynchronous) => FindDotNetEnumerator(type, asynchronous);

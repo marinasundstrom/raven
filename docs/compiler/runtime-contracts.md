@@ -6160,6 +6160,10 @@ The iterable and iterator must be accessible single-parameter interfaces in the
 parent contract's assembly. Acquisition is parameterless and returns the selected
 iterator; advancement awaits to Boolean; `Current` returns the element type;
 required asynchronous disposal awaits to void or unit. Member names are configurable.
+Both synchronous and asynchronous lookup require exactly one selected
+iterable instantiation with one element type. The element property and its
+getter must both be accessible. Multiple paths to the same inherited async
+disposal method count once. Distinct matching methods are ambiguous.
 Malformed contracts report RAVT001 without falling back to a different protocol.
 A null Async selection preserves .NET's IAsyncEnumerable/pattern rules.
 

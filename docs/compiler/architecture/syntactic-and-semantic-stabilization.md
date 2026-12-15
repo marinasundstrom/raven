@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Configured iteration member validation (2026-12-15)
+
+The configured protocol checked getter accessibility alone and indexed
+the first type argument without verifying that the constructed iterable
+supplied one. Both binders now reject an inaccessible property even when
+the getter is accessible, and reject malformed element lists before
+constructing the cursor. The host reports the existing RAVT001 diagnostic.
+
+`ConfiguredIterationRequiresUniqueAccessibleMembers` exercises both
+failures, renamed sync and async members, ambiguous acquisition and
+advancement, and inherited cleanup. The default .NET pattern lookup
+remains independent of this configured protocol.
+
 ## Async enumerator overload order (2026-12-15)
 
 The .NET pattern lookup took the first callable factory. With the optional
