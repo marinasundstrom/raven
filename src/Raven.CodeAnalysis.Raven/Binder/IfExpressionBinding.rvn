@@ -1,0 +1,236 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface IfExpressionServices : CommonTypeServices {
+    val BranchLocals: Dictionary<string, (Symbol: LocalSymbol, Depth: int)> { get; }
+
+    val ErrorType: TypeSymbol { get; }
+
+    val ObjectType: TypeSymbol { get; }
+
+    func BindCondition(syntax: ExpressionSyntax) -> BoundExpression
+
+    func ConditionalTarget(syntax: ExpressionSyntax) -> TypeSymbol?
+
+    func RegisterCondition(pattern: BoundPattern) -> unit
+
+    func BindBranch(scope: SyntaxNode, expression: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression
+
+    func ConvertBranch(target: TypeSymbol, expression: BoundExpression, syntax: ExpressionSyntax) -> BoundExpression
+}
+
+internal static class IfExpressionBinding {
+    private readonly record struct Shadow(Name: string, Symbol: LocalSymbol?, Depth: int)
+
+    internal static func Bind(services: IfExpressionServices, diagnostics: DiagnosticBag, syntax: IfExpressionSyntax) -> BoundExpression =>
+        Bind(services, diagnostics, syntax, (syntax.Condition as IsPatternExpressionSyntax)?.Pattern, syntax.Expression, syntax.ElseClause)
+
+    internal static func Bind(services: IfExpressionServices, diagnostics: DiagnosticBag, syntax: IfPatternExpressionSyntax) -> BoundExpression =>
+        Bind(services, diagnostics, syntax, syntax.Pattern, syntax.Expression, syntax.ElseClause)
+
+    private static func Bind(services: IfExpressionServices, diagnostics: DiagnosticBag,
+        syntax: ExpressionSyntax, pattern: PatternSyntax?, body: ExpressionSyntax, alternative: ElseExpressionClauseSyntax?) -> BoundExpression {
+        let branches = BindThen(services, syntax, pattern, body, alternative)
+        let clause: ElseExpressionClauseSyntax = alternative else {
+            DiagnosticBagExtensions.ReportIfExpressionRequiresElse(diagnostics, syntax.GetLocation())
+            return BoundErrorExpression(services.ErrorType, null, BoundExpressionReason.OtherError)
+        }
+
+        let first = branches.First
+        let target = branches.Target
+        let second = branches.Second ?? services.BindBranch(clause, clause.Expression,
+            Usable(target ?? (if NeedsTarget(clause.Expression) then first.Type else null)))
+        let left = first.Type ?? services.ErrorType
+        let right = second.Type ?? services.ErrorType
+        let result: TypeSymbol = ResultType(services, left, right, target) else {
+            DiagnosticBagExtensions.ReportCannotConvertFromTypeToType(diagnostics,
+                left.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                right.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation())
+            return BoundErrorExpression(services.ErrorType, null, BoundExpressionReason.TypeMismatch)
+        }
+
+        return BoundIfExpression(branches.Condition,
+            services.ConvertBranch(result, first, body),
+            services.ConvertBranch(result, second, clause.Expression))
+    }
+
+    private static func BindThen(services: IfExpressionServices, syntax: ExpressionSyntax, pattern: PatternSyntax?,
+        body: ExpressionSyntax, alternative: ElseExpressionClauseSyntax?) ->
+        (Condition: BoundExpression, Target: TypeSymbol?, First: BoundExpression, Second: BoundExpression?) {
+        let shadows: List<Shadow>? = if let test: PatternSyntax = pattern then Capture(services, test) else null
+        try {
+            let condition = services.BindCondition(syntax)
+            let target = services.ConditionalTarget(syntax)
+            var second: BoundExpression? = null
+            if target is null && alternative is ElseExpressionClauseSyntax clause && NeedsTarget(body) && !NeedsTarget(clause.Expression) {
+                // Bind the independent branch outside the condition's temporary scope.
+                let active = Suspend(services, shadows)
+                second = services.BindBranch(clause, clause.Expression, null)
+                Restore(services, active)
+            }
+
+            // Cached conditions retain their symbols but not their temporary scope.
+            if let bound: BoundIsPatternExpression = condition {
+                services.RegisterCondition(bound.Pattern)
+            }
+            let first = services.BindBranch(syntax, body, Usable(target ?? second?.Type))
+            return (condition, target, first, second)
+        } finally {
+            Restore(services, shadows)
+        }
+    }
+
+    private static func Usable(type: TypeSymbol?) -> TypeSymbol? =>
+        if type?.TypeKind == TypeKind.Error then null else type
+
+    private static func NeedsTarget(expression: ExpressionSyntax) -> bool {
+        var current = expression
+        loop {
+            match current {
+                ParenthesizedExpressionSyntax wrapper => {
+                    current = wrapper.Expression
+                }
+                BlockSyntax block => {
+                    let statements = block.Statements
+                    if statements.Count == 0 || statements[statements.Count - 1] is not ExpressionStatementSyntax last {
+                        return false
+                    }
+                    current = last.Expression
+                }
+                _ => {
+                    return current is CollectionExpressionSyntax { Elements.Count: 0 }
+                }
+            }
+        }
+    }
+
+    private static func Capture(services: IfExpressionServices, pattern: PatternSyntax) -> List<Shadow>? {
+        var shadows: List<Shadow>? = null
+        for node in pattern.DescendantNodesAndSelf() {
+            let designation: SingleVariableDesignationSyntax = node else {
+                continue
+            }
+            let identifier = designation.Identifier
+            let name = identifier.ValueText
+            if string.IsNullOrEmpty(name) || identifier.Text == "_" {
+                continue
+            }
+            let captured = shadows ?? List<Shadow>()
+            captured.Add(Read(services, name))
+            shadows = captured
+        }
+        return shadows
+    }
+
+    private static func Read(services: IfExpressionServices, name: string) -> Shadow {
+        if services.BranchLocals.TryGetValue(name, out let slot) {
+            return Shadow(name, slot.Symbol, slot.Depth)
+        }
+        return Shadow(name, null, 0)
+    }
+
+    private static func Suspend(services: IfExpressionServices, shadows: List<Shadow>?) -> List<Shadow>? {
+        let slots: List<Shadow> = shadows else {
+            return null
+        }
+        let active = List<Shadow>(slots.Count)
+        for shadow in slots {
+            active.Add(Read(services, shadow.Name))
+        }
+        Restore(services, slots)
+        return active
+    }
+
+    private static func Restore(services: IfExpressionServices, shadows: List<Shadow>?) -> unit {
+        let slots: List<Shadow> = shadows else {
+            return
+        }
+        let locals = services.BranchLocals
+        for shadow in slots {
+            if let symbol: LocalSymbol = shadow.Symbol {
+                locals[shadow.Name] = (symbol, shadow.Depth)
+            } else {
+                locals.Remove(shadow.Name)
+            }
+        }
+    }
+
+    internal static func ResultType(services: IfExpressionServices, left: TypeSymbol, right: TypeSymbol, target: TypeSymbol?) -> TypeSymbol? {
+        let inferred = CommonTypeBinding.Infer(services, left, right)
+        if let expected: TypeSymbol = target {
+            if expected.TypeKind != TypeKind.Error && Accepts(services, expected, left, right) &&
+                (inferred is not TypeSymbol actual || !PreferInferred(actual, expected)) {
+                return expected
+            }
+            return inferred ?? services.ErrorType
+        }
+
+        if SymbolEqualityComparer.Default.Equals(left, right) {
+            return inferred
+        }
+
+        if ReferenceLike(left) && ReferenceLike(right) {
+            if inferred is null || inferred?.SpecialType == SpecialType.System_Object {
+                let nominal = TypeSymbolNormalization.GetBestCommonType([left, right])
+                if Accepts(services, nominal, left, right) {
+                    return nominal
+                }
+            }
+            if inferred is TypeSymbol common && common.TypeKind != TypeKind.Error {
+                if Accepts(services, common, left, right) {
+                    return if common.SpecialType == SpecialType.System_ValueType then null else common
+                }
+                let root = services.ObjectType
+                if root.TypeKind != TypeKind.Error && Accepts(services, root, left, right) {
+                    return root
+                }
+            }
+        }
+
+        if inferred?.SpecialType == SpecialType.System_ValueType ||
+            inferred is NamedTypeSymbol { TypeKind: TypeKind.Interface or TypeKind.TypeParameter } {
+            return null
+        }
+        return inferred
+    }
+
+    private static func ReferenceLike(type: TypeSymbol) -> bool =>
+        !type.IsValueType && type.TypeKind is not (TypeKind.Error or TypeKind.TypeParameter)
+
+    private static func Accepts(services: IfExpressionServices, target: TypeSymbol, left: TypeSymbol, right: TypeSymbol) -> bool =>
+        services.CanAssign(target, left) && services.CanAssign(target, right)
+
+    private static func PreferInferred(inferred: TypeSymbol, target: TypeSymbol) -> bool {
+        if target is TypeParameterSymbol {
+            return inferred is not TypeParameterSymbol
+        }
+        let expected: NamedTypeSymbol = target else {
+            return false
+        }
+        let actual: NamedTypeSymbol = inferred else {
+            return false
+        }
+
+        let placeholders = expected.TypeArguments
+        if placeholders.IsDefaultOrEmpty {
+            return false
+        }
+        let arguments = actual.TypeArguments
+        if arguments.IsDefaultOrEmpty || placeholders.Length != arguments.Length ||
+            !SymbolEqualityComparer.Default.Equals(expected.OriginalDefinition as NamedTypeSymbol ?? expected,
+                actual.OriginalDefinition as NamedTypeSymbol ?? actual) {
+            return false
+        }
+
+        for i in 0..arguments.Length {
+            if placeholders[i] is TypeParameterSymbol && arguments[i] is not TypeParameterSymbol {
+                return true
+            }
+        }
+        return false
+    }
+}

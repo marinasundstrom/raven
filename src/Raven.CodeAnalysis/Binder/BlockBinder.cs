@@ -14,7 +14,7 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : BlockDeclarationBinder, CommonTypeServices
+partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
 {
     private static readonly DiagnosticDescriptor s_macroUsedLikeAType = DiagnosticDescriptor.Create(
         "RAVM015",
@@ -808,8 +808,8 @@ partial class BlockBinder : BlockDeclarationBinder, CommonTypeServices
             StackAllocExpressionSyntax stackAllocExpression => BindStackAllocExpression(stackAllocExpression),
             NameOfExpressionSyntax nameOfExpression => BindNameOfExpression(nameOfExpression),
             TupleExpressionSyntax tupleExpression => BindTupleExpression(tupleExpression),
-            IfExpressionSyntax ifExpression => BindIfExpression(ifExpression),
-            IfPatternExpressionSyntax ifPatternExpression => BindIfPatternExpression(ifPatternExpression),
+            IfExpressionSyntax ifExpression => IfExpressionBinding.Bind(this, _diagnostics, ifExpression),
+            IfPatternExpressionSyntax ifPatternExpression => IfExpressionBinding.Bind(this, _diagnostics, ifPatternExpression),
             BlockSyntax block => BindBlock(block, allowReturn: _allowReturnsInExpression || _allowReturnsInBlockExpressionsOnly),
             UnsafeExpressionSyntax unsafeExpression => BindUnsafeExpression(unsafeExpression, _allowReturnsInExpression || _allowReturnsInBlockExpressionsOnly),
             IsPatternExpressionSyntax isPatternExpression => BindIsPatternExpression(isPatternExpression),
@@ -3387,319 +3387,55 @@ partial class BlockBinder : BlockDeclarationBinder, CommonTypeServices
         return null;
     }
 
-    private BoundExpression BindIfExpression(IfExpressionSyntax ifExpression)
+    Dictionary<string, (LocalSymbol Symbol, int Depth)> IfExpressionServices.BranchLocals => _locals;
+
+    TypeSymbol IfExpressionServices.ErrorType => Compilation.ErrorTypeSymbol;
+
+    TypeSymbol IfExpressionServices.ObjectType => Compilation.GetSpecialType(SpecialType.System_Object);
+
+    BoundExpression IfExpressionServices.BindCondition(ExpressionSyntax syntax) => syntax is IfExpressionSyntax test
+        ? BindBooleanCondition(BindExpression(test.Condition), test.Condition)
+        : BindIfPatternCondition((IfPatternExpressionSyntax)syntax);
+
+    TypeSymbol? IfExpressionServices.ConditionalTarget(ExpressionSyntax syntax) => GetTargetType(syntax);
+
+    void IfExpressionServices.RegisterCondition(BoundPattern pattern) => RegisterConditionLocals(pattern);
+
+    BoundExpression IfExpressionServices.BindBranch(SyntaxNode scope, ExpressionSyntax expression, TypeSymbol? target)
     {
-        Dictionary<string, (LocalSymbol Symbol, int Depth)?>? patternLocalShadows = null;
-        if (ifExpression.Condition is IsPatternExpressionSyntax isPatternExpression)
-        {
-            patternLocalShadows = new Dictionary<string, (LocalSymbol Symbol, int Depth)?>(StringComparer.Ordinal);
-            CapturePatternLocalShadows(isPatternExpression.Pattern, patternLocalShadows);
-        }
-
-        var condition = BindBooleanCondition(BindExpression(ifExpression.Condition), ifExpression.Condition);
-
-        return BindIfExpressionCore(
-            ifExpression,
-            condition,
-            ifExpression.Expression,
-            ifExpression.ElseClause,
-            patternLocalShadows);
-    }
-
-    private BoundExpression BindIfPatternExpression(IfPatternExpressionSyntax ifExpression)
-    {
-        var patternLocalShadows = new Dictionary<string, (LocalSymbol Symbol, int Depth)?>(StringComparer.Ordinal);
-        CapturePatternLocalShadows(ifExpression.Pattern, patternLocalShadows);
-        var condition = BindIfPatternCondition(ifExpression);
-        return BindIfExpressionCore(
-            ifExpression,
-            condition,
-            ifExpression.Expression,
-            ifExpression.ElseClause,
-            patternLocalShadows);
-    }
-
-    private BoundExpression BindIfExpressionCore(
-        ExpressionSyntax ifExpression,
-        BoundExpression condition,
-        ExpressionSyntax thenExpression,
-        ElseExpressionClauseSyntax? elseClause,
-        Dictionary<string, (LocalSymbol Symbol, int Depth)?>? patternLocalShadows)
-    {
-        var targetType = GetTargetType(ifExpression);
-
-        var thenNeedsCollectionTarget = NeedsEmptyCollectionTarget(thenExpression);
-        var elseNeedsCollectionTarget = elseClause is not null && NeedsEmptyCollectionTarget(elseClause.Expression);
-        BoundExpression? earlierElse = null;
-        if (targetType is null && thenNeedsCollectionTarget && !elseNeedsCollectionTarget && elseClause is not null)
-        {
-            // Bind the branch with an independent type first, outside the condition's
-            // pattern bindings. Restore those bindings before entering the then branch.
-            Dictionary<string, (LocalSymbol Symbol, int Depth)?>? conditionBindings = null;
-            if (patternLocalShadows is not null)
-            {
-                conditionBindings = new(StringComparer.Ordinal);
-                foreach (var name in patternLocalShadows.Keys)
-                    conditionBindings[name] = _locals.TryGetValue(name, out var local) ? local : null;
-            }
-
-            RestorePatternLocals(patternLocalShadows);
-            try
-            {
-                earlierElse = BindBranchExpression(SemanticModel.GetBinder(elseClause, this), elseClause.Expression, null);
-            }
-            finally
-            {
-                RestorePatternLocals(conditionBindings);
-            }
-        }
-
-        BoundExpression thenExpr;
+        var binder = FindEnclosingBlockBinder(SemanticModel.GetBinder(scope, this)) ?? this;
+        var previous = _allowReturnsInBlockExpressionsOnly;
+        _allowReturnsInBlockExpressionsOnly = false;
         try
         {
-            // A cached condition retains its symbols, not their temporary lookup scope.
-            // Natural argument inference may have restored that scope before this
-            // contextual pass binds nested calls in the successful branch.
-            if (condition is BoundIsPatternExpression patternCondition)
-                RegisterConditionLocals(patternCondition.Pattern);
-
-            thenExpr = BindBranchExpression(SemanticModel.GetBinder(ifExpression, this), thenExpression,
-                targetType ?? (thenNeedsCollectionTarget ? earlierElse?.Type : null));
+            return binder.BindExpressionWithTargetType(expression, target,
+                allowReturn: _allowReturnsInExpression, allowReturnInBlockExpressionsOnly: false);
         }
         finally
         {
-            RestorePatternLocals(patternLocalShadows);
+            _allowReturnsInBlockExpressionsOnly = previous;
         }
+    }
 
-        if (elseClause is null)
-        {
-            _diagnostics.ReportIfExpressionRequiresElse(ifExpression.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.OtherError);
-        }
+    BoundExpression IfExpressionServices.ConvertBranch(TypeSymbol target, BoundExpression expression, ExpressionSyntax syntax)
+    {
+        if (target.TypeKind == TypeKind.Error || !ShouldAttemptConversion(expression))
+            return expression;
 
-        var elseExpr = earlierElse ?? BindBranchExpression(SemanticModel.GetBinder(elseClause, this), elseClause.Expression,
-            targetType ?? (elseNeedsCollectionTarget ? thenExpr.Type : null));
+        var sourceType = expression.Type;
+        if (sourceType is null || SymbolEqualityComparer.Default.Equals(sourceType, target))
+            return expression;
 
-        var thenType = thenExpr.Type ?? Compilation.ErrorTypeSymbol;
-        var elseType = elseExpr.Type ?? Compilation.ErrorTypeSymbol;
-
-        var hasInferredResultType = TryInferBestCommonType(thenType, elseType, out var inferredResultType);
-        var resultType = hasInferredResultType ? inferredResultType : Compilation.ErrorTypeSymbol;
-        var usedReferenceFallbackResultType = false;
-
-        if (targetType is null && IsReferenceLike(thenType) && IsReferenceLike(elseType))
-        {
-            if (hasInferredResultType && resultType.TypeKind == TypeKind.Interface &&
-                IsAssignable(resultType, thenType, out _) && IsAssignable(resultType, elseType, out _))
-            {
-                usedReferenceFallbackResultType = true;
-            }
-            else if (!hasInferredResultType || resultType.SpecialType == SpecialType.System_Object)
-            {
-                var nominalType = TypeSymbolNormalization.GetBestCommonType([thenType, elseType]);
-                if (IsAssignable(nominalType, thenType, out _) && IsAssignable(nominalType, elseType, out _))
-                {
-                    resultType = nominalType;
-                    hasInferredResultType = true;
-                    usedReferenceFallbackResultType = true;
-                }
-            }
-        }
-
-        if (targetType is null &&
-            hasInferredResultType &&
-            !SymbolEqualityComparer.Default.Equals(thenType, elseType) &&
-            TryGetReferenceFallbackCommonType(resultType, thenType, elseType, out var referenceFallbackType))
-        {
-            resultType = referenceFallbackType;
-            usedReferenceFallbackResultType = true;
-        }
-
-        if (!hasInferredResultType && targetType is null)
+        if (!IsAssignable(target, sourceType, out var conversion))
         {
             ReportCannotConvertFromTypeToType(
-                thenType.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                elseType.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                ifExpression.GetLocation());
-            return new BoundErrorExpression(Compilation.ErrorTypeSymbol, null, BoundExpressionReason.TypeMismatch);
+                sourceType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                syntax.GetLocation());
+            return new BoundErrorExpression(target, null, BoundExpressionReason.TypeMismatch);
         }
 
-        if (targetType is null &&
-            hasInferredResultType &&
-            !SymbolEqualityComparer.Default.Equals(thenType, elseType) &&
-            IsDisallowedImplicitCommonType(resultType) &&
-            !usedReferenceFallbackResultType)
-        {
-            ReportCannotConvertFromTypeToType(
-                thenType.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                elseType.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                ifExpression.GetLocation());
-            return new BoundErrorExpression(Compilation.ErrorTypeSymbol, null, BoundExpressionReason.TypeMismatch);
-        }
-
-        if (targetType is not null &&
-            targetType.TypeKind != TypeKind.Error &&
-            IsAssignable(targetType, thenType, out _) &&
-            IsAssignable(targetType, elseType, out _))
-        {
-            if (!ShouldPreferInferredResultType(resultType, targetType))
-                resultType = targetType;
-        }
-
-        thenExpr = ConvertIfNeeded(resultType, thenExpr, thenExpression);
-        elseExpr = ConvertIfNeeded(resultType, elseExpr, elseClause.Expression);
-
-        return new BoundIfExpression(condition, thenExpr, elseExpr);
-
-        BoundExpression BindBranchExpression(Binder? branchScope, ExpressionSyntax expression, TypeSymbol? branchTarget)
-        {
-            var blockBinder = FindEnclosingBlockBinder(branchScope) ?? this;
-            var previousAllowReturnsInBlockExpressionsOnly = _allowReturnsInBlockExpressionsOnly;
-            _allowReturnsInBlockExpressionsOnly = false;
-            try
-            {
-                return blockBinder.BindExpressionWithTargetType(
-                    expression,
-                    branchTarget?.TypeKind == TypeKind.Error ? null : branchTarget,
-                    allowReturn: _allowReturnsInExpression,
-                    allowReturnInBlockExpressionsOnly: false);
-            }
-            finally
-            {
-                _allowReturnsInBlockExpressionsOnly = previousAllowReturnsInBlockExpressionsOnly;
-            }
-        }
-
-        void RestorePatternLocals(Dictionary<string, (LocalSymbol Symbol, int Depth)?>? bindings)
-        {
-            if (bindings is null)
-                return;
-            foreach (var (name, binding) in bindings)
-            {
-                if (binding is null)
-                    _locals.Remove(name);
-                else
-                    _locals[name] = binding.Value;
-            }
-        }
-
-        static bool NeedsEmptyCollectionTarget(ExpressionSyntax expression)
-            => expression switch
-            {
-                CollectionExpressionSyntax collection => collection.Elements.Count == 0,
-                ParenthesizedExpressionSyntax parenthesized => NeedsEmptyCollectionTarget(parenthesized.Expression),
-                BlockSyntax block when block.Statements.LastOrDefault() is ExpressionStatementSyntax last
-                    => NeedsEmptyCollectionTarget(last.Expression),
-                _ => false
-            };
-
-        BoundExpression ConvertIfNeeded(TypeSymbol target, BoundExpression expression, ExpressionSyntax syntax)
-        {
-            if (target.TypeKind == TypeKind.Error || !ShouldAttemptConversion(expression))
-                return expression;
-
-            var sourceType = expression.Type;
-            if (sourceType is null || SymbolEqualityComparer.Default.Equals(sourceType, target))
-                return expression;
-
-            if (!IsAssignable(target, sourceType, out var conversion))
-            {
-                ReportCannotConvertFromTypeToType(
-                    sourceType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    syntax.GetLocation());
-                return new BoundErrorExpression(target, null, BoundExpressionReason.TypeMismatch);
-            }
-
-            return ApplyConversion(expression, target, conversion, syntax);
-        }
-
-        static bool ShouldPreferInferredResultType(TypeSymbol inferredType, TypeSymbol targetType)
-        {
-            if (SymbolEqualityComparer.Default.Equals(inferredType, targetType))
-                return false;
-
-            if (targetType is TypeParameterSymbol && inferredType is not TypeParameterSymbol)
-                return true;
-
-            if (targetType is not NamedTypeSymbol targetNamed ||
-                inferredType is not NamedTypeSymbol inferredNamed ||
-                targetNamed.TypeArguments.IsDefaultOrEmpty ||
-                inferredNamed.TypeArguments.IsDefaultOrEmpty ||
-                targetNamed.TypeArguments.Length != inferredNamed.TypeArguments.Length)
-            {
-                return false;
-            }
-
-            var targetDefinition = targetNamed.OriginalDefinition as NamedTypeSymbol ?? targetNamed;
-            var inferredDefinition = inferredNamed.OriginalDefinition as NamedTypeSymbol ?? inferredNamed;
-            if (!SymbolEqualityComparer.Default.Equals(targetDefinition, inferredDefinition))
-                return false;
-
-            var targetHasPlaceholder = false;
-            var inferredIsMoreConcrete = false;
-
-            for (var i = 0; i < targetNamed.TypeArguments.Length; i++)
-            {
-                var targetArgument = targetNamed.TypeArguments[i];
-                var inferredArgument = inferredNamed.TypeArguments[i];
-
-                if (targetArgument is TypeParameterSymbol)
-                {
-                    targetHasPlaceholder = true;
-                    if (inferredArgument is not TypeParameterSymbol)
-                        inferredIsMoreConcrete = true;
-                }
-            }
-
-            return targetHasPlaceholder && inferredIsMoreConcrete;
-        }
-
-        static bool IsDisallowedImplicitCommonType(TypeSymbol type)
-        {
-            if (type.SpecialType == SpecialType.System_ValueType)
-                return true;
-
-            if (type is NamedTypeSymbol named &&
-                named.TypeKind is TypeKind.Interface or TypeKind.TypeParameter)
-            {
-                return true;
-            }
-
-            return false;
-        }
-
-        bool TryGetReferenceFallbackCommonType(
-            TypeSymbol inferredType,
-            TypeSymbol thenType,
-            TypeSymbol elseType,
-            out TypeSymbol fallbackType)
-        {
-            fallbackType = Compilation.ErrorTypeSymbol;
-
-            if (inferredType.TypeKind == TypeKind.Error ||
-                (IsAssignable(inferredType, thenType, out _) && IsAssignable(inferredType, elseType, out _)))
-            {
-                return false;
-            }
-
-            if (!IsReferenceLike(thenType) || !IsReferenceLike(elseType))
-                return false;
-
-            var objectType = Compilation.GetSpecialType(SpecialType.System_Object);
-            if (objectType.TypeKind == TypeKind.Error)
-                return false;
-
-            if (!IsAssignable(objectType, thenType, out _) || !IsAssignable(objectType, elseType, out _))
-                return false;
-
-            fallbackType = objectType;
-            return true;
-        }
-
-        static bool IsReferenceLike(TypeSymbol type)
-            => !type.IsValueType &&
-               type.TypeKind is not TypeKind.Error and not TypeKind.TypeParameter;
+        return ApplyConversion(expression, target, conversion, syntax);
     }
 
     protected override TypeSymbol? GetTargetType(SyntaxNode node)
@@ -10063,20 +9799,6 @@ partial class BlockBinder : BlockDeclarationBinder, CommonTypeServices
         }
 
         return condition;
-    }
-
-    private void CapturePatternLocalShadows(
-        PatternSyntax patternSyntax,
-        Dictionary<string, (LocalSymbol Symbol, int Depth)?> shadowedLocals)
-    {
-        foreach (var designation in patternSyntax.DescendantNodesAndSelf().OfType<SingleVariableDesignationSyntax>())
-        {
-            var name = designation.Identifier.ValueText;
-            if (string.IsNullOrEmpty(name) || designation.Identifier.Text == "_" || shadowedLocals.ContainsKey(name))
-                continue;
-
-            shadowedLocals[name] = _locals.TryGetValue(name, out var existing) ? existing : null;
-        }
     }
 
     protected virtual void OnComprehensionTargetBound(IdentifierNameSyntax syntax, LocalSymbol local)

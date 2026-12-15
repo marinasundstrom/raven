@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Conditional expression binding (2026-12-15)
+
+C# and Raven share the binding procedure for `if` and `if let` expressions.
+The block binder supplies condition binding, contextual typing, conversions
+and access to local symbols. An empty collection can take its target from
+the other branch, even inside parentheses or at the end of a block.
+The independent branch binds once, outside the condition's temporary scope.
+A finally block now covers condition binding and early branch inference
+as well as the then branch. Cancellation restores prior symbols and depths
+and removes new captures. Cached conditions re-register their captures
+before the then branch.
+
+On .NET 11 the focused suite grew from 156 to 164 passing tests.
+All 6,518 C# parity cases passed. The isolated Raven component passed
+ILVerify and 348 tests against the bootstrap reference from `7b30a2f1f`
+with test-only friend access and the cross-assembly BoundPattern closure
+restriction removed. This run did not rebuild the full Raven library or
+execute native neoCLR.
+
 ## Dictionary spread constraints (2026-12-15)
 
 C# and Raven select the pair symbol and its two type arguments together

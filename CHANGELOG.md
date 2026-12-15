@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Conditional expression binding now restores shadowed locals and removes temporary pattern captures if binding stops during the condition or an early `else` branch.
+
 - 2026-12-15: Dictionary spreads recognize source type parameters constrained to `IEnumerable<KeyValuePair<TKey, TValue>>`. Binding and .NET emission now select the same pair type for inferred and explicitly typed dictionaries.
 
 - 2026-12-15: Spreads and comprehensions recognize `IEnumerable<T>` constraints and preserve generic items on .NET. A generic container that implements only non-generic `IEnumerable` now contributes `object` instead of its unrelated type argument.
