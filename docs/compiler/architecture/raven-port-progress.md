@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Property patterns in guarded declarations (2026-12-15)
+
+The builder port exposed a mismatch between statement lookahead and the
+existing pattern grammar. Both parsers now route property guards to the
+pattern parser, including untyped, named, generic and predefined receiver
+forms. The parser reuses the successful else lookahead. No new tokens or
+grammar productions are needed. The existing pattern binding and language
+service paths consume the resulting syntax.
+
+Four shared parser cases and one .NET 11 runtime case first reproduced
+the failure. The runtime case checks a successful capture, a different
+property value and an incompatible receiver. All nine shared guard cases
+also passed against the isolated Raven parser using temporary friend
+access on a reference copy.
+
 ## Collection expression binding (2026-12-15)
 
 C# and Raven now share the same binding sequence for contextual, inferred

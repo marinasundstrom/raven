@@ -213,6 +213,20 @@ let [first, second] pair = values else {
 
 `pair` retains the input collection's type, including when it is a struct.
 
+A [property pattern](sequence-and-property-patterns.md#property-patterns)
+can also name the whole value. Here `text` is a string in the final
+statement. Both a non-string input and a string of any other length take
+the failure branch.
+
+```raven
+func Read(input: object) -> int {
+    let string { Length: 3 } text = input else {
+        return -1
+    }
+    return text.Length
+}
+```
+
 The `else` branch must leave the current control-flow region with `return`,
 `throw`, `break`, or `continue`. This guarantees that the pattern bindings are
 initialized in the surrounding scope after the declaration. The captures are not

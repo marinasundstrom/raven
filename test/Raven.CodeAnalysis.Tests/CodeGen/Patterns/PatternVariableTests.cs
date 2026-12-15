@@ -8,6 +8,34 @@ namespace Raven.CodeAnalysis.Tests;
 public class PatternVariableTests
 {
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_LetElsePropertyGuard_ExposesCaptureOnlyAfterMatch()
+    {
+        const string code = """
+class Runner {
+    static func Read(input: object) -> int {
+        let string { Length: 3 } text = input else {
+            return -1
+        }
+        return text.Length
+    }
+}
+""";
+        var compilation = Compilation.Create("let_else_property", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(code))
+            .AddReferences(TestMetadataReferences.Default);
+
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(System.Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, compilation.References);
+        var read = loaded.Assembly.GetType("Runner")!.GetMethod("Read")!;
+        Assert.Equal(3, read.Invoke(null, ["abc"]));
+        Assert.Equal(-1, read.Invoke(null, ["four"]));
+        Assert.Equal(-1, read.Invoke(null, [42]));
+    }
+
+    [Fact]
     public void LetElseTypedNullablePattern_EmitsSuccessfully()
     {
         var code = """

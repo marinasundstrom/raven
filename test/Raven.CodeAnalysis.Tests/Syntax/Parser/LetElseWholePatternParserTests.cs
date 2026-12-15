@@ -21,6 +21,10 @@ public sealed class LetElseWholePatternParserTests
     }
 
     [Theory]
+    [InlineData("Widget { Name: \"item\" }", SyntaxKind.PropertyPattern)]
+    [InlineData("Box<int> { Value: 1 }", SyntaxKind.PropertyPattern)]
+    [InlineData("string { Length: 3 }", SyntaxKind.PropertyPattern)]
+    [InlineData("{ Length: 3 }", SyntaxKind.PropertyPattern)]
     [InlineData("[item]", SyntaxKind.SequencePattern)]
     [InlineData("(first, second)", SyntaxKind.PositionalPattern)]
     public void GuardedDeclarationPreservesWholeDesignation(string pattern, SyntaxKind expectedKind)
@@ -32,6 +36,7 @@ public sealed class LetElseWholePatternParserTests
         Assert.Equal(expectedKind, statement.Left.Kind);
         var designation = statement.Left switch
         {
+            PropertyPatternSyntax property => property.Designation,
             SequencePatternSyntax sequence => sequence.Designation,
             PositionalPatternSyntax positional => positional.Designation,
             _ => throw new InvalidOperationException()

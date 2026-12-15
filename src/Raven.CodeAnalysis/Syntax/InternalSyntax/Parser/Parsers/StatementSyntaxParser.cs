@@ -1280,11 +1280,12 @@ internal class StatementSyntaxParser : SyntaxParser
             case SyntaxKind.VarKeyword:
             case SyntaxKind.ConstKeyword:
                 if (token.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword &&
-                    CanTokenBeIdentifier(PeekToken(1)) &&
-                    PeekToken(2).Kind == SyntaxKind.ColonToken &&
+                    (PeekToken(1).Kind == SyntaxKind.OpenBraceToken ||
+                     PeekToken(2).Kind == SyntaxKind.OpenBraceToken ||
+                     CanTokenBeIdentifier(PeekToken(1)) && PeekToken(2).Kind is SyntaxKind.ColonToken or SyntaxKind.LessThanToken) &&
                     HasTopLevelElseClauseAhead())
                 {
-                    return ParseCollectionPatternDeclarationAssignmentStatement();
+                    return ParseCollectionPatternDeclarationAssignmentStatement(guarded: true);
                 }
 
                 if (PeekToken(1).Kind == SyntaxKind.OpenBracketToken &&
@@ -1401,9 +1402,9 @@ internal class StatementSyntaxParser : SyntaxParser
         return false;
     }
 
-    private PatternDeclarationAssignmentStatementSyntax ParseCollectionPatternDeclarationAssignmentStatement()
+    private PatternDeclarationAssignmentStatementSyntax ParseCollectionPatternDeclarationAssignmentStatement(bool guarded = false)
     {
-        var allowWholePatternDesignation = HasTopLevelElseClauseAhead();
+        var allowWholePatternDesignation = guarded || HasTopLevelElseClauseAhead();
         var bindingKeyword = ReadToken();
 
         SetTreatNewlinesAsTokens(false);

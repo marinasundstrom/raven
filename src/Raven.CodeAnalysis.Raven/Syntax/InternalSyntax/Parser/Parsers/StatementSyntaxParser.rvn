@@ -1112,10 +1112,11 @@ internal open class StatementSyntaxParser : SyntaxParser {
         match token.Kind {
             SyntaxKind.ScopedKeyword or SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword or SyntaxKind.ConstKeyword => {
                 if (token.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword &&
-                    CanTokenBeIdentifier(PeekToken(1)) &&
-                    PeekToken(2).Kind == SyntaxKind.ColonToken &&
+                    (PeekToken(1).Kind == SyntaxKind.OpenBraceToken ||
+                     PeekToken(2).Kind == SyntaxKind.OpenBraceToken ||
+                     CanTokenBeIdentifier(PeekToken(1)) && PeekToken(2).Kind is SyntaxKind.ColonToken or SyntaxKind.LessThanToken) &&
                     HasTopLevelElseClauseAhead()) {
-                    return ParseCollectionPatternDeclarationAssignmentStatement()
+                    return ParseCollectionPatternDeclarationAssignmentStatement(guarded: true)
                 }
 
                 if (PeekToken(1).Kind == SyntaxKind.OpenBracketToken &&
@@ -1221,8 +1222,8 @@ internal open class StatementSyntaxParser : SyntaxParser {
         return false
     }
 
-    private func ParseCollectionPatternDeclarationAssignmentStatement() -> PatternDeclarationAssignmentStatementSyntax {
-        let allowWholePatternDesignation = HasTopLevelElseClauseAhead()
+    private func ParseCollectionPatternDeclarationAssignmentStatement(guarded: bool = false) -> PatternDeclarationAssignmentStatementSyntax {
+        let allowWholePatternDesignation = guarded || HasTopLevelElseClauseAhead()
         let bindingKeyword = ReadToken()
 
         SetTreatNewlinesAsTokens(false)

@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Guarded `let`, `val` and `var` declarations now parse property patterns, including a trailing capture of the whole matched value. The capture is available after the guard succeeds.
+
 - 2026-12-15: Fixed-length array literal mismatches now report the declared length as expected and the computed element count as actual in `RAV0133`, including spreads.
 
 - 2026-12-15: A `break` or `continue` that ends a block in a `match` expression now transfers control to the correct loop. The .NET compiler previously failed during emission for retained `for` loops.
