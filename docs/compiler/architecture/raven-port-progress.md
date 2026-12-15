@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Implicit reference conversion and generic variance (2026-12-15)
+
+Both implementations now classify implicit reference conversions through
+a shared procedure. Delegate matching reads argument lists once and checks
+arity before indexing. Class constraints are traversed with cycle detection.
+Interface and base-type checks reuse the semantic facts already ported.
+
+An unconstrained type parameter previously permitted unsafe conversions
+for covariant delegates, contravariant delegates and arrays. All three
+negative tests reproduced the error. The class-constrained forms remained
+valid. The .NET 11 run passed 345 tests including 11 intersection conversion
+cases. All 6,721 C# parity cases and 599 isolated Raven tests passed.
+ILVerify passed on the isolated assembly. This is semantic coverage of
+intersection types, without native neoCLR execution.
+
 ## Array conversions and aliases (2026-12-15)
 
 Both compilers check rank and fixed length before requesting a standard

@@ -5,6 +5,10 @@ internal interface StandardConversionServices {
 }
 
 internal static class StandardConversion {
+    // Unconstrained type parameters can be instantiated with value types.
+    internal static func SupportsVariance(type: TypeSymbol) -> bool =>
+        if let parameter: TypeParameterSymbol = type then parameter.IsReferenceType else true
+
     internal static func Unalias(input: TypeSymbol) -> TypeSymbol {
         var type = input
         while type.IsAlias {
@@ -43,7 +47,8 @@ internal static class ArrayConversion {
 
         // Narrowing tests the actual array type. It never converts individual elements.
         let element = host.ClassifyStandard(from, to)
-        if !element.IsIdentity && !(allowCovariance && element.IsReference) {
+        if !element.IsIdentity && (!allowCovariance || !element.IsReference ||
+            !StandardConversion.SupportsVariance(from) || !StandardConversion.SupportsVariance(to)) {
             return Conversion.None
         }
 

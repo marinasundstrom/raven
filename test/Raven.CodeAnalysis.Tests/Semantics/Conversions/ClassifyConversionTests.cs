@@ -127,6 +127,35 @@ public sealed class ClassifyConversionTests : CompilationTestBase
         Assert.False(conversion.IsUserDefined);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("System.Func`1", "", false)]
+    [InlineData("System.Func`1", "where T: Root", true)]
+    [InlineData("System.Action`1", "", false)]
+    [InlineData("System.Action`1", "where T: Root", true)]
+    [InlineData("array", "", false)]
+    [InlineData("array", "where T: Root", true)]
+    public void VarianceRequiresKnownReference(string shape, string constraint, bool expected)
+    {
+        var (compilation, tree) = CreateCompilation($$"""
+            open class Root {}
+            class Probe {
+                static func Keep<T>(value: T) -> T {{constraint}} => value
+            }
+            """);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(
+            tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single()));
+        var parameter = method.Parameters[0].Type;
+        var obj = compilation.GetSpecialType(SpecialType.System_Object);
+        var from = shape == "System.Action`1" ? obj : parameter;
+        var to = shape == "System.Action`1" ? parameter : obj;
+        TypeSymbol Construct(TypeSymbol type) => shape == "array"
+            ? compilation.CreateArrayTypeSymbol(type)
+            : compilation.GetTypeByMetadataName(shape)!.Construct(type);
+
+        Assert.Equal(expected, compilation.ClassifyConversion(Construct(from), Construct(to)).IsImplicit);
+    }
+
     [Theory]
     [InlineData("System.Func`1", SpecialType.System_String, SpecialType.System_Object, true)]
     [InlineData("System.Func`1", SpecialType.System_Object, SpecialType.System_String, false)]

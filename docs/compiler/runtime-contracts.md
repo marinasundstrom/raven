@@ -1,5 +1,15 @@
 # Runtime Contracts
 
+## Implicit reference conversions (2026-12-15)
+
+The shared classifier checks delegate variance against standard conversions
+in the declared direction. Delegate arguments and array elements that differ
+must have known reference semantics. Class constraints can establish that
+fact through other type parameters. The interface classifier already checks
+reference semantics and handles inherited interface constraints. The
+intersection membership check continues to exclude boxing and user-defined
+conversions.
+
 ## Interface-to-array downcasts (2026-12-15)
 
 Explicit reference classification checks the destination array’s interface

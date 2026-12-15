@@ -7,6 +7,10 @@ internal interface StandardConversionServices
 
 internal static class StandardConversion
 {
+    // Unconstrained type parameters can be instantiated with value types.
+    internal static bool SupportsVariance(TypeSymbol type) =>
+        type is not TypeParameterSymbol parameter || parameter.IsReferenceType;
+
     internal static TypeSymbol Unalias(TypeSymbol type)
     {
         while (type.IsAlias && type.UnderlyingSymbol is TypeSymbol underlying)
@@ -41,7 +45,8 @@ internal static class ArrayConversion
 
         // Narrowing tests the actual array type. It never converts individual elements.
         var element = host.ClassifyStandard(from, to);
-        if (!element.IsIdentity && !(allowCovariance && element.IsReference))
+        if (!element.IsIdentity && (!allowCovariance || !element.IsReference ||
+            !StandardConversion.SupportsVariance(from) || !StandardConversion.SupportsVariance(to)))
             return Conversion.None;
 
         var identity = sameLength && element.IsIdentity;

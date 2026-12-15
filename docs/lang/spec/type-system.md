@@ -528,6 +528,13 @@ The rules apply equally to Raven declarations and imported .NET metadata. For
 example, `IEnumerable<string>` converts to `IEnumerable<object>`, while
 `IComparer<object>` can be used where `IComparer<string>` is required.
 
+When type arguments differ, variance requires a reference conversion.
+An unconstrained `T` might be a value type, so `Func<T>` cannot widen to
+`Func<object>`, and `Action<object>` cannot substitute for `Action<T>`.
+A class constraint such as `where T: Root` establishes reference semantics.
+The same requirement applies to `T[]` widening to `object[]` when array
+covariance is enabled.
+
 Generic method inference also respects these variance positions. For example,
 if `Pick<T>(value: T, comparer: IComparer<T>)` receives a non-nullable `string`
 and an `IComparer<string?>`, it infers `T` as `string`. The comparer accepting

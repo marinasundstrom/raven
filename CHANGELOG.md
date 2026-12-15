@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Fixed implicit delegate and array variance for generic code. Differing type arguments require a known reference conversion. An unconstrained `T` can no longer make `Func<T>` implicitly convertible to `Func<object>`.
+
 - 2026-12-15: With array covariance enabled, explicit casts and `as` now support reference-array narrowing such as `object[]` to `string[]`. Implicit narrowing and changes of rank remain invalid.
 
 - 2026-12-15: Explicit interface-to-array casts now recognize interfaces implemented by the target array. On .NET, `values as int[]` accepts `IEnumerable<int>` and returns null for a list.
