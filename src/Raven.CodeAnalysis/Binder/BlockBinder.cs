@@ -2831,7 +2831,7 @@ partial class BlockBinder : Binder
     {
         if (targetType.TypeKind != TypeKind.Error && ShouldAttemptConversion(right))
         {
-            if (!IsAssignable(targetType, right.Type!, out var conversion))
+            if (!IsAssignable(targetType, right, out var conversion))
             {
                 ReportCannotAssignFromTypeToType(right.Type!, targetType, syntax.GetLocation());
                 return new BoundErrorExpression(targetType, null, BoundExpressionReason.TypeMismatch);
@@ -8038,7 +8038,7 @@ partial class BlockBinder : Binder
                 ShouldAttemptConversion(arrayRightExpression))
             {
                 var right = BindLambdaToDelegateIfNeeded(arrayRightExpression, arrayType);
-                if (!IsAssignable(arrayType, right.Type, out var conversion))
+                if (!IsAssignable(arrayType, right, out var conversion))
                 {
                     ReportCannotAssignFromTypeToType(right.Type, arrayType, rightSyntax.GetLocation());
                     return new BoundErrorExpression(arrayType, null, BoundExpressionReason.TypeMismatch);
@@ -8068,7 +8068,7 @@ partial class BlockBinder : Binder
                 ShouldAttemptConversion(indexerRightExpression))
             {
                 var right = BindLambdaToDelegateIfNeeded(indexerRightExpression, indexer.Type);
-                if (!IsAssignable(indexer.Type, right.Type, out var conversion))
+                if (!IsAssignable(indexer.Type, right, out var conversion))
                 {
                     ReportCannotAssignFromTypeToType(right.Type, indexer.Type, rightSyntax.GetLocation());
                     return new BoundErrorExpression(indexer.Type, null, BoundExpressionReason.TypeMismatch);
@@ -8104,7 +8104,7 @@ partial class BlockBinder : Binder
                 ShouldAttemptConversion(right))
             {
                 right = BindLambdaToDelegateIfNeeded(right, fieldSymbol.Type);
-                if (!IsAssignable(fieldSymbol.Type, right.Type!, out var conversion))
+                if (!IsAssignable(fieldSymbol.Type, right, out var conversion))
                 {
                     ReportCannotAssignFromTypeToType(right.Type!, fieldSymbol.Type, rightSyntax.GetLocation());
                     return new BoundErrorExpression(fieldSymbol.Type, null, BoundExpressionReason.TypeMismatch);
@@ -8161,7 +8161,7 @@ partial class BlockBinder : Binder
                 ShouldAttemptConversion(right))
             {
                 right = BindLambdaToDelegateIfNeeded(right, propertySymbol.Type);
-                if (!IsAssignable(propertySymbol.Type, right.Type!, out var conversion))
+                if (!IsAssignable(propertySymbol.Type, right, out var conversion))
                 {
                     ReportCannotAssignFromTypeToType(right.Type!, propertySymbol.Type, rightSyntax.GetLocation());
                     return new BoundErrorExpression(propertySymbol.Type, null, BoundExpressionReason.TypeMismatch);

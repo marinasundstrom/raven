@@ -175,6 +175,12 @@ their underlying primitive type. When a literal appears in a context that
 supplies a target type, the compiler may apply implicit constant conversions
 before considering explicit casts.
 
+Simple assignment also uses the destination type for constant conversions.
+For example, if `items` is a `byte[]`, `items[0] = 250 + 5` is valid.
+Assigning `256` or a nonconstant `int` requires an explicit conversion.
+This rule also applies to writable locals, parameters, fields, properties,
+and indexers, including conditional writes.
+
 Overload resolution applies the same rule: a literal argument converts to its
 underlying type when selecting among method overloads. For example,
 `Console.WriteLine(1)` binds to `Console.WriteLine(int)` if such an overload

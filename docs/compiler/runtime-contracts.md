@@ -1,5 +1,12 @@
 # Runtime Contracts
 
+## Constant conversions on assignment (2026-12-15)
+
+The shared binder classifies the right-hand expression against the
+destination type so a folded constant can use an existing implicit constant
+conversion. A nonconstant integer does not gain a narrowing conversion.
+Each target still determines the available types and conversions.
+
 ## Generic receivers in .NET delegates (2026-12-15)
 
 A closed instance delegate requires an object target. The .NET emitter

@@ -1,5 +1,21 @@
 # Syntactic and semantic stabilization
 
+## Assignment of integer constants (2026-12-15)
+
+Storing zero in a `ConcurrentDictionary<SyntaxTree, byte>` during
+incremental state registration failed with RAV1504. Assignment had lost
+the constant value by checking only the expression type. The binder now
+passes the expression to the shared classifier. Both implementations
+return immediately for ordinary implicit conversions and unwrap the
+source once on the slower path. A generic service parameter lets the
+bootstrap adapter use a readonly struct without boxing on the fast path.
+
+The .NET regression reads back 255 after assigning `250 + 5` through
+ten writable destinations. Diagnostic tests reject negative, oversized
+and nonconstant integers for byte array elements. All 13 classifier
+contracts passed against the isolated Raven implementation, which
+also passed IL verification.
+
 ## Generic method groups (2026-12-15)
 
 Passing `services.IsChecked` from the expression classifier to the numeric
