@@ -1,0 +1,86 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Threading.*
+
+internal interface CompilationConversionServices {
+    val SourceDeclarationsComplete: bool { get; }
+
+    val UseGraphemeChar: bool { get; }
+
+    val AllowArrayCovariance: bool { get; }
+
+    val SupportsFunctionReturnTypeProjection: bool { get; }
+
+    val ErasedValueCarrierMetadataName: string? { get; }
+
+    func GetSpecialType(specialType: SpecialType) -> NamedTypeSymbol
+
+    func GetExtensionConversionContainers() -> IEnumerable<NamedTypeSymbol>
+}
+
+public open partial class Compilation {
+    private field _conversions: CompilationConversions?
+
+    internal func GetConversions(services: CompilationConversionServices) -> CompilationConversions
+        => CompilationConversions.GetOrCreate(ref _conversions, services)
+}
+
+internal class CompilationConversions(private val services: CompilationConversionServices) :
+    ConversionClassifierServices, ExtensionConversionServices, UncachedConversionServices {
+    private readonly field _extensionConversions: ExtensionConversionLookup = ExtensionConversionLookup()
+
+    private readonly field _conversionCache: ConversionCache = ConversionCache()
+
+    internal static func GetOrCreate(ref slot: CompilationConversions?, services: CompilationConversionServices) -> CompilationConversions {
+        if let current: CompilationConversions = Volatile.Read(ref slot) {
+            return current
+        }
+
+        let created = CompilationConversions(services)
+        return Interlocked.CompareExchange(ref slot, created, null) ?? created
+    }
+
+    func ClassifyConversion(source: TypeSymbol, destination: TypeSymbol, includeUserDefined: bool = true) -> Conversion {
+        if source is null || destination is null {
+            return Conversion.None
+        }
+
+        return _conversionCache.Classify(self, source, destination, includeUserDefined,
+            canCache: services.SourceDeclarationsComplete && !_extensionConversions.IsDiscovering)
+    }
+
+    internal func ClassifyCheckedConversion(source: TypeSymbol, destination: TypeSymbol) -> Conversion {
+        if source is null || destination is null {
+            return Conversion.None
+        }
+
+        return ConversionClassifier.Classify(self, source, destination, includeUserDefined: true, isChecked: true)
+    }
+
+    func StandardConversionServices.ClassifyStandard(source: TypeSymbol, destination: TypeSymbol) -> Conversion
+        => ClassifyConversion(source, destination, includeUserDefined: false)
+
+    func UncachedConversionServices.ClassifyUncached(source: TypeSymbol, destination: TypeSymbol, includeUserDefined: bool) -> Conversion
+        => ConversionClassifier.Classify(self, source, destination, includeUserDefined, isChecked: false)
+
+    val ConversionClassifierServices.UseGraphemeChar: bool => services.UseGraphemeChar
+
+    val ConversionClassifierServices.AllowArrayCovariance: bool => services.AllowArrayCovariance
+
+    val ConversionClassifierServices.SupportsFunctionReturnTypeProjection: bool => services.SupportsFunctionReturnTypeProjection
+
+    val ConversionClassifierServices.ErasedValueCarrierMetadataName: string? => services.ErasedValueCarrierMetadataName
+
+    func ConversionClassifierServices.GetSpecialType(specialType: SpecialType) -> NamedTypeSymbol
+        => services.GetSpecialType(specialType)
+
+    func UserDefinedConversionServices.MatchesUnionCase(source: TypeSymbol, parameter: TypeSymbol) -> bool
+        => DiscriminatedUnionConversion.MatchesCase(source, parameter)
+
+    func UserDefinedConversionServices.Extensions(source: TypeSymbol, destination: TypeSymbol) -> IEnumerable<MethodSymbol>
+        => _extensionConversions.Candidates(self, source, destination, services.SourceDeclarationsComplete)
+
+    func ExtensionConversionServices.GetExtensionConversionContainers() -> IEnumerable<NamedTypeSymbol>
+        => services.GetExtensionConversionContainers()
+}

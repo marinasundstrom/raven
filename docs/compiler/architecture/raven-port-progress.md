@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Compilation conversion dispatch (2026-12-15)
+
+Both implementations publish one conversion service per compilation on first
+use. Its cache and extension lookup share the same lifetime. Declaration
+completion is read on demand. Recursive extension discovery bypasses the
+cache, and checked casts stay independent of ordinary operator selection.
+The C# public entry points supply the live host. The Raven partial accepts
+the host through GetConversions pending full compilation setup integration.
+
+On .NET 11, 241 focused tests and 6,844 C# parity tests passed. The isolated
+Raven assembly passed IL verification and 765 tests. Six shared cases
+exercise publication, provisional and recursive misses, operator selection
+and missing endpoints. The neoCLR source-core metadata probe passed and
+ImportedConversions, RecordCopy and Consumer returned 42 in the interpreter.
+
 ## Explicit interface native aliases (2026-12-15)
 
 Both PE importers normalize native integer aliases in explicit interface
