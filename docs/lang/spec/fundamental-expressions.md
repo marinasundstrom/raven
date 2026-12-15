@@ -23,6 +23,13 @@ applicability still uses the annotated parameter and return types. For example,
 including null input. An applicable operator controls the conversion result;
 reference annotations do not turn that call into a null-short-circuit operation.
 
+When multiple conversion operators apply, Raven prefers implicit operators.
+Within the remaining set, a winner must be at least as good as each alternative
+on both the input and the result, and strictly better on at least one of them.
+An exact parameter or result type is preferred. If both the source and the
+destination declare the same exact implicit conversion, the conversion is
+ambiguous. Discovering the same declaration more than once counts only once.
+
 When a name in parentheses could also be a value, start the cast operand
 on the same line as the closing parenthesis. In `(T)value`, the parser reads
 a cast. A line break or closing brace after `(value)` leaves the name grouped.

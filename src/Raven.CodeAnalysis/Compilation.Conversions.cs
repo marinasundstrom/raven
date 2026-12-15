@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : StandardConversionServices, NullableConversionServices
+public partial class Compilation : UserDefinedConversionServices, NullableConversionServices
 {
     Conversion StandardConversionServices.ClassifyStandard(TypeSymbol source, TypeSymbol destination) =>
         ClassifyConversion(source, destination, includeUserDefined: false);
@@ -211,7 +211,7 @@ public partial class Compilation : StandardConversionServices, NullableConversio
               // compatible. A type parameter at either position is freely compatible; two concrete
               // args must be equal. This prevents Ok<int> → Result<(), E> while still allowing
               // Error<E> → Result<T[], E> (type params) and Ok<int> → Result<int, string> (E open).
-              ConcreteTypeArgumentsAreCompatible(sourceUnionForCase, (TypeSymbol)destinationUnion))))
+              TypeArgumentsAreCompatible(sourceUnionForCase, (TypeSymbol)destinationUnion))))
         {
             var unionConstructor = FindUnionCarrierConstructor(source, destination);
             if (unionConstructor is not null)
@@ -229,7 +229,7 @@ public partial class Compilation : StandardConversionServices, NullableConversio
             sourceUnionForCase is not null &&
             destinationUnion is not null &&
             SymbolEqualityComparer.Default.Equals(sourceUnionForCase.OriginalDefinition, destinationUnion.OriginalDefinition) &&
-            !ConcreteTypeArgumentsAreCompatible(sourceUnionForCase, (TypeSymbol)destinationUnion))
+            !TypeArgumentsAreCompatible(sourceUnionForCase, (TypeSymbol)destinationUnion))
         {
             return Conversion.None;
         }
@@ -418,87 +418,11 @@ public partial class Compilation : StandardConversionServices, NullableConversio
             return Finalize(covariantReadOnlySpanConversion);
         }
 
-        // Nullable reference annotations do not own members. Discover operators on
-        // their underlying declarations, but check applicability against the original
-        // annotated types so nullable input/output contracts are still enforced.
-        var sourceNamed = (source is NullableTypeSymbol { UnderlyingType.IsReferenceType: true } sourceReference
-            ? sourceReference.UnderlyingType : source) as NamedTypeSymbol;
-        var destinationNamed = (destination is NullableTypeSymbol { UnderlyingType.IsReferenceType: true } destinationReference
-            ? destinationReference.UnderlyingType : destination) as NamedTypeSymbol;
-
-        if (includeUserDefined && (sourceNamed != null || destinationNamed != null))
+        if (includeUserDefined)
         {
-            IEnumerable<MethodSymbol> candidateConversions =
-                Enumerable.Empty<MethodSymbol>();
-
-            if (sourceNamed != null)
-                candidateConversions = candidateConversions.Concat(sourceNamed.GetMembers().OfType<MethodSymbol>());
-            if (destinationNamed != null && !source.MetadataIdentityEquals(destination))
-                candidateConversions = candidateConversions.Concat(destinationNamed.GetMembers().OfType<MethodSymbol>());
-
-            candidateConversions = candidateConversions.Concat(GetExtensionConversionCandidates(source, destination));
-
-            var applicableConversions = ImmutableArray.CreateBuilder<MethodSymbol>();
-            var seenConversions = new HashSet<MethodSymbol>(ReferenceEqualityComparer.Instance);
-
-            foreach (var candidate in candidateConversions)
-            {
-                // Checked explicit conversions replace only their paired ordinary declaration.
-                // Other ordinary and implicit conversions still participate in best-candidate selection.
-                var method = isChecked && candidate.Name == "op_Explicit"
-                    ? candidate.ContainingType.GetMembers("op_CheckedExplicit").OfType<MethodSymbol>().FirstOrDefault(m =>
-                        m.Parameters.Length == 1 && candidate.Parameters.Length == 1 &&
-                        SymbolEqualityComparer.Default.Equals(m.Parameters[0].Type, candidate.Parameters[0].Type) &&
-                        SymbolEqualityComparer.Default.Equals(m.ReturnType, candidate.ReturnType)) ?? candidate
-                    : candidate;
-                if (method.MethodKind is not MethodKind.Conversion ||
-                    (method.Name is not ("op_Implicit" or "op_Explicit") && !(isChecked && method.Name == "op_CheckedExplicit")) ||
-                    method.Parameters.Length != 1)
-                {
-                    continue;
-                }
-
-                if (ContainsUnboundTypeParameter(method.Parameters[0].Type) ||
-                    ContainsUnboundTypeParameter(method.ReturnType))
-                {
-                    continue;
-                }
-
-                if (!SatisfiesMethodAndContainingTypeConstraints(method))
-                    continue;
-
-                if (source.TypeKind == TypeKind.Null)
-                    continue;
-
-                var sourceConversion = ClassifyConversion(source, method.Parameters[0].Type, includeUserDefined: false);
-                var sourceConvertible = sourceConversion.Exists && sourceConversion.IsImplicit;
-
-                if (!sourceConvertible && SourceMatchesDiscriminatedUnionCase(source, method.Parameters[0].Type))
-                    sourceConvertible = true;
-
-                if (sourceConvertible &&
-                    ClassifyConversion(method.ReturnType, destination, includeUserDefined: false) is { Exists: true, IsImplicit: true })
-                {
-                    if (method.Name == "op_Implicit" &&
-                        SymbolEqualityComparer.Default.Equals(source, method.Parameters[0].Type) &&
-                        SymbolEqualityComparer.Default.Equals(method.ReturnType, destination))
-                    {
-                        return Finalize(new Conversion(
-                            isImplicit: true,
-                            isUserDefined: true,
-                            methodSymbol: method));
-                    }
-
-                    if (seenConversions.Add(method))
-                        applicableConversions.Add(method);
-                }
-            }
-
-            if (SelectBestUserDefinedConversion(source, destination, applicableConversions) is { } bestConversion)
-            {
-                var isImplicit = bestConversion.Name == "op_Implicit";
-                return Finalize(new Conversion(isImplicit: isImplicit, isUserDefined: true, methodSymbol: bestConversion));
-            }
+            var userDefined = UserDefinedConversion.Classify(this, source, destination, isChecked);
+            if (userDefined.Exists)
+                return Finalize(userDefined);
         }
 
         if (source.TryGetUnionCase() is { } unionCase &&
@@ -510,212 +434,38 @@ public partial class Compilation : StandardConversionServices, NullableConversio
         }
 
         return Conversion.None;
-
-        bool SourceMatchesDiscriminatedUnionCase(TypeSymbol sourceType, TypeSymbol parameterType)
-        {
-            var sourceCase = sourceType.TryGetUnionCase();
-            var parameterUnion = parameterType.TryGetUnion();
-            var sourceUnion = ResolveSourceUnionForCase(sourceType, sourceCase);
-
-            if (sourceCase is null || sourceUnion is null || parameterUnion is null)
-                return false;
-
-            if (SymbolEqualityComparer.Default.Equals(sourceUnion, parameterUnion))
-                return true;
-
-            if (!SymbolEqualityComparer.Default.Equals(sourceUnion.OriginalDefinition, parameterUnion.OriginalDefinition))
-                return false;
-
-            return ConcreteTypeArgumentsAreCompatible(sourceUnion, (TypeSymbol)parameterUnion);
-        }
-
-        // Returns true when, for each type argument position, at least one side is a type parameter
-        // (freely compatible) or both concrete args are equal. This allows Error<E> → Result<T,E>
-        // (type params) and Ok<int> → Result<int,string> (E open on source side) while blocking
-        // Ok<int> → Result<(),string> (int ≠ () in the same position).
-        bool ConcreteTypeArgumentsAreCompatible(TypeSymbol sourceUnion, TypeSymbol destUnion)
-        {
-            return TypeArgumentsAreCompatible(sourceUnion, destUnion);
-        }
-
-        static TypeSymbol? ResolveSourceUnionForCase(TypeSymbol sourceType, UnionCaseTypeSymbol? sourceCase)
-        {
-            if (sourceCase is null || sourceCase.Union is not NamedTypeSymbol sourceUnion)
-                return null;
-
-            if (sourceType is NamedTypeSymbol sourceNamed &&
-                UnionCarrierInference.Project(sourceNamed, sourceCase) is { } projectedUnion)
-            {
-                return projectedUnion;
-            }
-
-            return sourceUnion;
-        }
-
-        static bool ContainsUnboundTypeParameter(TypeSymbol type)
-        {
-            type = type.GetNonNullableType();
-
-            return type switch
-            {
-                TypeParameterSymbol => true,
-                ArrayTypeSymbol array => ContainsUnboundTypeParameter(array.ElementType),
-                NamedTypeSymbol named when !named.TypeArguments.IsDefaultOrEmpty =>
-                    named.TypeArguments.Any(ContainsUnboundTypeParameter),
-                NamedTypeSymbol => false,
-                _ => false
-            };
-        }
-
-        static bool SatisfiesMethodAndContainingTypeConstraints(MethodSymbol method)
-        {
-            var methodDefinition = method.OriginalDefinition ?? method;
-            var methodTypeParameters = methodDefinition.TypeParameters;
-
-            if (!methodTypeParameters.IsDefaultOrEmpty && methodTypeParameters.Length > 0)
-            {
-                var methodTypeArguments = method.TypeArguments;
-                if (methodTypeArguments.IsDefaultOrEmpty || methodTypeArguments.Length != methodTypeParameters.Length)
-                    return false;
-
-                for (int i = 0; i < methodTypeParameters.Length; i++)
-                {
-                    var argument = methodTypeArguments[i];
-                    if (argument is TypeParameterSymbol || !argument.SatisfiesConstraints(methodTypeParameters[i]))
-                        return false;
-                }
-            }
-
-            if (method.ContainingType is not NamedTypeSymbol containingType)
-                return true;
-
-            var containerDefinition = containingType.ConstructedFrom as NamedTypeSymbol ?? containingType;
-            var containerTypeParameters = containerDefinition.TypeParameters;
-            if (containerTypeParameters.IsDefaultOrEmpty || containerTypeParameters.Length == 0)
-                return true;
-
-            var containerTypeArguments = containingType.TypeArguments;
-            if (containerTypeArguments.IsDefaultOrEmpty || containerTypeArguments.Length != containerTypeParameters.Length)
-                return false;
-
-            for (int i = 0; i < containerTypeParameters.Length; i++)
-            {
-                var argument = containerTypeArguments[i];
-                if (argument is TypeParameterSymbol || !argument.SatisfiesConstraints(containerTypeParameters[i]))
-                    return false;
-            }
-
-            return true;
-        }
     }
 
-    private MethodSymbol? SelectBestUserDefinedConversion(
-        TypeSymbol source,
-        TypeSymbol destination,
-        ImmutableArray<MethodSymbol>.Builder applicableConversions)
+    bool UserDefinedConversionServices.MatchesUnionCase(TypeSymbol sourceType, TypeSymbol parameterType)
     {
-        if (applicableConversions.Count == 0)
+        var sourceCase = sourceType.TryGetUnionCase();
+        var parameterUnion = parameterType.TryGetUnion();
+        var sourceUnion = ResolveSourceUnionForCase(sourceType, sourceCase);
+
+        if (sourceCase is null || sourceUnion is null || parameterUnion is null)
+            return false;
+
+        if (SymbolEqualityComparer.Default.Equals(sourceUnion, parameterUnion))
+            return true;
+
+        if (!SymbolEqualityComparer.Default.Equals(sourceUnion.OriginalDefinition, parameterUnion.OriginalDefinition))
+            return false;
+
+        return TypeArgumentsAreCompatible(sourceUnion, (TypeSymbol)parameterUnion);
+    }
+
+    private static TypeSymbol? ResolveSourceUnionForCase(TypeSymbol sourceType, UnionCaseTypeSymbol? sourceCase)
+    {
+        if (sourceCase is null || sourceCase.Union is not NamedTypeSymbol sourceUnion)
             return null;
 
-        var implicitConversions = applicableConversions
-            .Where(static method => method.Name == "op_Implicit")
-            .ToImmutableArray();
-        var candidates = implicitConversions.IsEmpty
-            ? applicableConversions.ToImmutable()
-            : implicitConversions;
-
-        if (candidates.Length == 1)
-            return candidates[0];
-
-        MethodSymbol? best = null;
-        foreach (var candidate in candidates)
+        if (sourceType is NamedTypeSymbol sourceNamed &&
+            UnionCarrierInference.Project(sourceNamed, sourceCase) is { } projectedUnion)
         {
-            var dominatesEveryOtherCandidate = true;
-            foreach (var other in candidates)
-            {
-                if (ReferenceEquals(candidate, other) ||
-                    SymbolEqualityComparer.Default.Equals(candidate, other))
-                {
-                    continue;
-                }
-
-                if (!IsBetterUserDefinedConversion(candidate, other, source, destination))
-                {
-                    dominatesEveryOtherCandidate = false;
-                    break;
-                }
-            }
-
-            if (!dominatesEveryOtherCandidate)
-                continue;
-
-            if (best is not null && !SymbolEqualityComparer.Default.Equals(best, candidate))
-                return null;
-
-            best = candidate;
+            return projectedUnion;
         }
 
-        return best;
-    }
-
-    private bool IsBetterUserDefinedConversion(
-        MethodSymbol candidate,
-        MethodSymbol other,
-        TypeSymbol source,
-        TypeSymbol destination)
-    {
-        var sourceComparison = CompareUserDefinedSourceTypes(
-            candidate.Parameters[0].Type,
-            other.Parameters[0].Type,
-            source);
-        var targetComparison = CompareUserDefinedTargetTypes(
-            candidate.ReturnType,
-            other.ReturnType,
-            destination);
-
-        return sourceComparison <= 0 &&
-            targetComparison <= 0 &&
-            (sourceComparison < 0 || targetComparison < 0);
-    }
-
-    private int CompareUserDefinedSourceTypes(
-        TypeSymbol candidate,
-        TypeSymbol other,
-        TypeSymbol source)
-    {
-        if (SymbolEqualityComparer.Default.Equals(candidate, other))
-            return 0;
-        if (SymbolEqualityComparer.Default.Equals(candidate, source))
-            return -1;
-        if (SymbolEqualityComparer.Default.Equals(other, source))
-            return 1;
-
-        var candidateToOther = ClassifyConversion(candidate, other, includeUserDefined: false).IsImplicit;
-        var otherToCandidate = ClassifyConversion(other, candidate, includeUserDefined: false).IsImplicit;
-        if (candidateToOther != otherToCandidate)
-            return candidateToOther ? -1 : 1;
-
-        return 0;
-    }
-
-    private int CompareUserDefinedTargetTypes(
-        TypeSymbol candidate,
-        TypeSymbol other,
-        TypeSymbol destination)
-    {
-        if (SymbolEqualityComparer.Default.Equals(candidate, other))
-            return 0;
-        if (SymbolEqualityComparer.Default.Equals(candidate, destination))
-            return -1;
-        if (SymbolEqualityComparer.Default.Equals(other, destination))
-            return 1;
-
-        var candidateToOther = ClassifyConversion(candidate, other, includeUserDefined: false).IsImplicit;
-        var otherToCandidate = ClassifyConversion(other, candidate, includeUserDefined: false).IsImplicit;
-        if (candidateToOther != otherToCandidate)
-            return otherToCandidate ? -1 : 1;
-
-        return 0;
+        return sourceUnion;
     }
 
     private bool TryClassifyCovariantReadOnlySpanConversion(
@@ -828,7 +578,7 @@ public partial class Compilation : StandardConversionServices, NullableConversio
         }
     }
 
-    private IEnumerable<MethodSymbol> GetExtensionConversionCandidates(TypeSymbol source, TypeSymbol destination)
+    IEnumerable<MethodSymbol> UserDefinedConversionServices.Extensions(TypeSymbol source, TypeSymbol destination)
     {
         var extensionOperators = GetExtensionConversionOperators();
         if (extensionOperators.IsDefaultOrEmpty)
@@ -1183,6 +933,10 @@ public partial class Compilation : StandardConversionServices, NullableConversio
         }
     }
 
+    // Returns true when, for each type argument position, at least one side is a type parameter
+    // (freely compatible) or both concrete args are equal. This allows Error<E> → Result<T,E>
+    // (type params) and Ok<int> → Result<int,string> (E open on source side) while blocking
+    // Ok<int> → Result<(),string> (int ≠ () in the same position).
     private static bool TypeArgumentsAreCompatible(TypeSymbol sourceType, TypeSymbol destinationType)
     {
         if (sourceType is not NamedTypeSymbol sourceNamed ||

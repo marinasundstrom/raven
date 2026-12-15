@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## User-defined conversion selection (2026-12-15)
+
+C# and Raven now collect conversion operators from both declarations and
+the host's extension candidates, check constraints and applicability, and
+rank by input and result. The first applicable operator needs no candidate
+collection. Additional distinct operators share a builder without copying
+the set to filter implicit methods. The previous early return hid equally
+good exact implicit operators on the two owners, reproduced with both
+diagnostic query orders.
+
+The .NET 11 build passed 230 focused tests and 6,776 C# parity cases.
+The isolated Raven component passed ILVerify and 654 shared cases including
+eleven operator selection cases. Source binding, extension construction
+and union case matching still use the C# host. Native neoCLR execution
+and a full self-hosted build remain unverified.
+
+When porting extension discovery, review concurrent and recursive access
+to the cache. The existing initialization flag is set before collection
+finishes. Preserve the recursion guard while checking that other callers
+cannot cache a provisional empty result.
+
 ## Nullable conversions (2026-12-15)
 
 C# and Raven share the nullable conversion algorithm through a small

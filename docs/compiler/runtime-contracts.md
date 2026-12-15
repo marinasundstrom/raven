@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## User-defined conversion selection (2026-12-15)
+
+`Compilation.ClassifyConversion` reports no conversion when distinct exact
+implicit operators tie. The shared classifier compares the declared and
+extension candidates using standard conversions for parameter and result
+ranking. Checked explicit operators replace only their matching ordinary
+declarations. The compilation supplies extension construction and generic
+union case matching. Target metadata and runtime encodings are unchanged.
+
 ## Nullable conversion classification (2026-12-15)
 
 Lifting preserves explicitness, alias and operator information, and any

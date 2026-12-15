@@ -259,6 +259,29 @@ public class ConversionsTests : CompilationTestBase
         Assert.NotNull(explicitConversion.MethodSymbol);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UserDefinedConversion_ExactOperatorsOnBothTypesAreAmbiguous(bool diagnosticsFirst)
+    {
+        var (compilation, _) = CreateCompilation("""
+            class Source {
+                static func implicit(value: Source) -> Target { return default! }
+            }
+            class Target {
+                static func implicit(value: Source) -> Target { return default! }
+            }
+            """, options: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        if (diagnosticsFirst)
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+
+        var source = compilation.GetTypeByMetadataName("Source")!;
+        var target = compilation.GetTypeByMetadataName("Target")!;
+        Assert.False(compilation.ClassifyConversion(source, target).Exists);
+        if (!diagnosticsFirst)
+            Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
