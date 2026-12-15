@@ -226,6 +226,23 @@ time without forcing one model onto the other.
 
 Pipeline syntax is documented in [Pipe expressions](pipe-expressions.md).
 
+#### Static operators
+
+An in-scope extension can declare unary and binary operators. The extension
+declares the receiver type. All parameters of the operator are explicit
+operands, so the receiver type can appear on the right of a binary expression.
+
+```raven
+class Number(val Value: int) { }
+
+extension NumberOps for Number {
+    static func +(left: int, right: Number) -> Number => Number(left + right.Value)
+    static func -(value: Number) -> Number => Number(-value.Value)
+}
+
+let answer = 45 + -Number(3)
+```
+
 ### Extension indexers
 
 A final array `params` parameter accepts expanded arguments or an explicit array.

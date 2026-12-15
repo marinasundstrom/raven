@@ -150,7 +150,7 @@ Supported static operator tokens are `+`, `-`, `*`, `/`, `%`, `^`, `&`, `|`,
 Operators mirror methods: they take a parenthesized parameter list, optional
 return-type arrow, and either a block body or expression body. The parameter
 count must match the chosen operator (unary or binary). Operator declarations
-are supported in classes, structs, and extensions.
+are supported in classes, structs, and [extensions](extensions.md#static-operators).
 
 ```raven
 class Vector {

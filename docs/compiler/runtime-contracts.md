@@ -1,5 +1,13 @@
 # Runtime Contracts
 
+## Static extension operators (2026-12-15)
+
+For a static user-defined operator, receiver lookup uses the extension
+declaration or metadata provider before considering the first parameter.
+This keeps both operands available for overload resolution. Conversion
+operators and ordinary extension methods retain their receiver rules.
+This is shared symbol logic and requires no new runtime encoding.
+
 ## Compound operator binding and initializer execution (2026-12-15)
 
 The shared binder selects the binary operator using the original operand

@@ -35,6 +35,11 @@ public static partial class SymbolExtensions
         if (method is ProjectedMethodSymbol)
             return null;
 
+        // An extension operator's parameters are operands, including the first one.
+        if (method.MethodKind == MethodKind.UserDefinedOperator && method.ContainingType is not null &&
+            method.IsStatic && ResolveDeclaredReceiver(method) is { } declared)
+            return declared;
+
         if (method.MethodKind is MethodKind.Conversion or MethodKind.UserDefinedOperator || method.IsExtensionMethod)
         {
             if (!MethodParameterQueries.TryGetFirstType(method, out var parameter))
@@ -111,6 +116,9 @@ public static partial class SymbolExtensions
             return ExtensionMemberKind.None;
         if (method.IsExtensionMethod)
             return ExtensionMemberKind.Instance;
+        if (method.MethodKind == MethodKind.UserDefinedOperator && method.ContainingType is not null &&
+            method.IsStatic && ResolveDeclaredReceiver(method) is not null)
+            return ExtensionMemberKind.Static;
 
         if (method.MethodKind is MethodKind.Conversion or MethodKind.UserDefinedOperator)
         {

@@ -8,6 +8,32 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class UserDefinedOperatorCodeGenTests
 {
+    [Fact, Trait("Target", "DotNet")]
+    public void ExtensionOperator_DotNetUsesBothOperandsAndUnaryResult()
+    {
+        var tree = SyntaxTree.ParseText("""
+            class Number(val Value: int) { }
+
+            extension NumberOps for Number {
+                static func +(left: int, right: Number) -> Number => Number(left + right.Value)
+                static func -(value: Number) -> Number => Number(-value.Value)
+            }
+
+            class Probe {
+                static func Run() -> int => (45 + -Number(3)).Value
+            }
+            """);
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("ExtensionOperators", [tree], references,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var result = compilation.Emit(image);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
+        var probe = loaded.Assembly.GetType("Probe")!;
+        Assert.Equal(42, probe.GetMethod("Run")!.Invoke(null, []));
+    }
+
     [Fact]
     public void BinaryExpression_InvokesUserDefinedEqualityOperator()
     {

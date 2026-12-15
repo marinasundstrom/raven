@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Static extension operator receivers (2026-12-15)
+
+The old binary extension fixture checked a missing symbol in malformed code.
+Valid unary and binary expressions reproduced failed lookup. Both symbol
+implementations now use the declared extension receiver for static operators,
+including when only the right operand matches. Known instance extensions
+still bypass signature inspection.
+
+On .NET 11, 312 focused tests and all 6,684 C# parity cases passed. The
+isolated Raven build passed ILVerify and 562 cases including 33 receiver
+contracts. The probe compiled the receiver partial under a separate name
+against the earlier Raven library, hiding its older receiver overloads.
+The C# compiler also emitted and ran the combined unary and binary example.
+Full self-hosting and native neoCLR execution remain unverified.
+
 ## Checked and unchecked binding (2026-12-15)
 
 C# and Raven now use `CheckedBinding` for lexical overflow context, target

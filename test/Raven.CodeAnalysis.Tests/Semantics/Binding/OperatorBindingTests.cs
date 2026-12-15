@@ -98,29 +98,34 @@ class Counter
             d => d.Descriptor == CompilerDiagnostics.OperatorParameterCountInvalid);
     }
 
-    [Fact]
-    public void ExtensionOperator_BinaryExpressionBindsUserDefinedOperator()
+    [Theory]
+    [InlineData("left + right", "op_Addition")]
+    [InlineData("1 + right", "op_Addition")]
+    [InlineData("-left", "op_UnaryNegation")]
+    public void ExtensionOperator_BindsUserDefinedOperator(string usage, string expected)
     {
-        var source = """
-namespace Sample {
-    class Number { }
+        var source = $$"""
+            class Number { }
 
-    extension NumberOps for Number {
-        static func +(left: Number, right: Number) -> Number { return left }
-    }
+            extension NumberOps for Number {
+                static func +(left: Number, right: Number) -> Number => left
+                static func +(left: int, right: Number) -> Number => right
+                static func -(value: Number) -> Number => value
+            }
 
-    let a = Number()
-    let b = Number()
-    let c = a + b
-}
-""";
-
+            func Combine(left: Number, right: Number) -> Number {
+                return {{usage}}
+            }
+            """;
         var tree = SyntaxTree.ParseText(source);
         var compilation = CreateCompilation(tree);
-        var model = compilation.GetSemanticModel(tree);
-        var expression = tree.GetRoot().DescendantNodes().OfType<InfixOperatorExpressionSyntax>().Single();
-
-        Assert.Null(model.GetSymbolInfo(expression).Symbol);
+        Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        var expression = tree.GetRoot().DescendantNodes().OfType<ExpressionSyntax>()
+            .Single(node => node is InfixOperatorExpressionSyntax or PrefixOperatorExpressionSyntax);
+        var symbol = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(tree).GetSymbolInfo(expression).Symbol);
+        Assert.Equal(MethodKind.UserDefinedOperator, symbol.MethodKind);
+        Assert.Equal(expected, symbol.Name);
+        Assert.Equal("NumberOps", symbol.ContainingType!.Name);
     }
 
     [Fact]

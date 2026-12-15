@@ -138,6 +138,19 @@ public sealed class ExtensionReceiverContractTests
         Assert.Equal(ExtensionMemberKind.Instance, Extensions.GetExtensionMemberKind(method));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StaticOperatorUsesDeclaredReceiverRegardlessOfFirstOperand(bool same)
+    {
+        var receiver = Type("Receiver");
+        var method = Method(Provider(receiver), MethodKind.UserDefinedOperator, receiver: same ? receiver : Type("Other"));
+        Set(method, "get_IsStatic", true);
+
+        Assert.Same(receiver, Extensions.GetExtensionReceiverType(method));
+        Assert.Equal(ExtensionMemberKind.Static, Extensions.GetExtensionMemberKind(method));
+    }
+
     [Fact]
     public void DefinitionProviderReceivesConstructedMemberContext()
     {
