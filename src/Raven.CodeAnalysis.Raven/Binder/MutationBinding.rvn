@@ -12,13 +12,29 @@ internal interface MutationBindingServices {
     func CreateLocation(type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol
 }
 
-internal class MutationBinding(services: MutationBindingServices, syntax: SyntaxNode) : BoundTreeRewriter {
-    private readonly field _statements = List<BoundStatement>()
+internal class MutationBinding(services: MutationBindingServices, syntax: SyntaxNode, captures: List<BoundStatement>?) : BoundTreeRewriter {
+    private readonly field _statements = captures ?? List<BoundStatement>()
 
     private readonly field _replacements = Dictionary<BoundNode, BoundExpression>(ReferenceEqualityComparer.Instance)
 
+    internal static func GetTarget(assignment: BoundAssignmentExpression) -> BoundExpression? {
+        return match assignment {
+            BoundFieldAssignmentExpression fieldAccess => BoundFieldAccess(fieldAccess.Receiver, fieldAccess.Field)
+            BoundPropertyAssignmentExpression property => BoundMemberAccessExpression(property.Receiver, property.Property)
+            _ => assignment.Left
+        }
+    }
+
+    internal static func CaptureAssignment(host: MutationBindingServices, assignment: BoundAssignmentExpression,
+        location: SyntaxNode, captures: List<BoundStatement>) -> BoundAssignmentExpression =>
+        (BoundAssignmentExpression)StabilizeCore(host, assignment, GetTarget(assignment), location, captures)
+
     internal static func Stabilize(host: MutationBindingServices, result: BoundExpression,
-        target: BoundExpression?, location: SyntaxNode) -> BoundExpression {
+        target: BoundExpression?, location: SyntaxNode) -> BoundExpression =>
+        StabilizeCore(host, result, target, location, null)
+
+    private static func StabilizeCore(host: MutationBindingServices, result: BoundExpression,
+        target: BoundExpression?, location: SyntaxNode, captures: List<BoundStatement>?) -> BoundExpression {
         // Locals, parameters and static members need no captures or rewrite state.
         let storage: BoundExpression = target else {
             return result
@@ -28,13 +44,17 @@ internal class MutationBinding(services: MutationBindingServices, syntax: Syntax
             return result
         }
 
-        let binding = MutationBinding(host, location)
+        let binding = MutationBinding(host, location, captures)
         binding.Storage(storage)
-        if binding._statements.Count == 0 {
+        if binding._replacements.Count == 0 {
             return result
         }
 
         let rewritten = (BoundExpression)binding.Visit(result)!
+        if captures is not null {
+            return rewritten
+        }
+
         binding._statements.Add(BoundExpressionStatement(rewritten))
         return BoundBlockExpression(binding._statements, result.Type!)
     }
@@ -131,12 +151,10 @@ internal class MutationBinding(services: MutationBindingServices, syntax: Syntax
         }
 
         let target: BoundExpression = match assignment {
-            BoundFieldAssignmentExpression fieldAccess => BoundFieldAccess(fieldAccess.Receiver, fieldAccess.Field)
-            BoundPropertyAssignmentExpression property => BoundMemberAccessExpression(property.Receiver, property.Property)
             // A parameter access already reads through a ref/out slot.
             BoundByRefAssignmentExpression { Reference: BoundParameterAccess parameter } when RefKindFacts.IsByRef(parameter.Parameter.RefKind) => parameter
             BoundByRefAssignmentExpression byRef => BoundDereferenceExpression(byRef.Reference, byRef.ElementType)
-            _ => assignment.Left!
+            _ => GetTarget(assignment)!
         }
         let nullValue = BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, host.NullType)
         let condition = BoundIsPatternExpression(target, BoundConstantPattern(nullValue), host.BooleanType)

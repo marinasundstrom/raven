@@ -100,11 +100,80 @@ public sealed class MutationBindingTests
         Assert.Empty(_services.Captures);
     }
 
+    [Theory]
+    [InlineData("field")]
+    [InlineData("property")]
+    [InlineData("array")]
+    public void ExistingTargetBindsSourceValueAndCapturesDestinationOnce(string kind)
+    {
+        var type = Named("A", "Example.Container");
+        Set(type, "get_IsReferenceType", true);
+        var source = Named("A", "Example.Source");
+        var destination = Named("A", "Example.Destination");
+        var syntax = SyntaxFactory.IdentifierName("target");
+        var receiver = Literal(type);
+        var field = Make<FieldSymbol>(SymbolKind.Field, "Value");
+        Set(field, "get_Type", destination);
+        var property = Make<PropertySymbol>(SymbolKind.Property, "Value");
+        Set(property, "get_Type", destination);
+        var context = new DeconstructionAssignmentContext(_services);
+        _services.Store = (target, value) =>
+        {
+            Assert.Same(syntax, target);
+            Assert.Same(source, value.Type);
+            var converted = Literal(destination);
+            return kind switch
+            {
+                "field" => new BoundFieldAssignmentExpression(receiver, field, converted, type),
+                "property" => new BoundPropertyAssignmentExpression(receiver, property, receiver, converted, type),
+                _ => new BoundArrayAssignmentExpression(new BoundArrayAccessExpression(receiver, [Literal(type)], destination), converted, type)
+            };
+        };
+
+        var pattern = Assert.IsType<BoundDeclarationPattern>(context.BindTarget(syntax, source));
+        var designator = Assert.IsType<BoundSingleVariableDesignator>(pattern.Designator);
+        Assert.Same(source, designator.Local.Type);
+        Assert.Equal<TypeSymbol>([source, destination], _services.Temporaries);
+        Assert.Equal(kind == "array" ? 2 : 1, _services.Captures.Count);
+        var assignment = new BoundPatternAssignmentExpression(source, pattern, Literal(source), type);
+        Assert.Same(type, context.Complete(assignment).Type);
+    }
+
+    [Fact]
+    public void FailedTargetProducesNoConversionOrWrite()
+    {
+        var context = new DeconstructionAssignmentContext(_services);
+        var type = Named("A", "Example.Value");
+        _services.Store = (_, _) => new BoundErrorExpression(_services.ErrorType);
+        var pattern = Assert.IsType<BoundDiscardPattern>(context.BindTarget(SyntaxFactory.IdentifierName("invalid"), type));
+        Assert.Equal(BoundExpressionReason.UnsupportedOperation, pattern.Reason);
+        Assert.Same(_services.ErrorType, pattern.Type);
+        Assert.Same(type, Assert.Single(_services.Temporaries));
+        Assert.Empty(_services.Captures);
+        var assignment = new BoundPatternAssignmentExpression(type, pattern, Literal(type), type);
+        Assert.Same(assignment, context.Complete(assignment));
+    }
+
     private static BoundLiteralExpression Literal(TypeSymbol type)
         => new(BoundLiteralExpressionKind.NumericLiteral, 1, type);
 
-    private sealed class Services : MutationBindingServices
+    private sealed class Services : DeconstructionAssignmentServices
     {
+        public TypeSymbol ErrorType { get; } = Named("A", "Example.Error");
+        public List<TypeSymbol> Temporaries { get; } = [];
+        public Func<ExpressionSyntax, BoundExpression, BoundExpression> Store { get; set; }
+            = (_, _) => throw new InvalidOperationException("Unexpected store");
+
+        public BoundExpression BindStore(ExpressionSyntax syntax, BoundExpression value) => Store(syntax, value);
+
+        public LocalSymbol CreateTemporary(string name, TypeSymbol type, ExpressionSyntax syntax)
+        {
+            Temporaries.Add(type);
+            var local = Make<LocalSymbol>(SymbolKind.Local, name);
+            Set(local, "get_Type", type);
+            return local;
+        }
+
         public TypeSymbol NullType { get; } = Named("A", "Example.Null");
         public TypeSymbol BooleanType { get; } = Named("A", "Example.Boolean");
         public List<TypeSymbol> Captures { get; } = [];

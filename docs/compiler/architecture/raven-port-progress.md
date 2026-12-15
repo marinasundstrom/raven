@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Existing deconstruction destinations (2026-12-15)
+
+Ported DeconstructionAssignmentContext and its binder services. Each
+destination uses ordinary assignment binding to determine its conversion.
+The context captures receivers and indices before evaluating the right
+side and completes every conversion before the first store. The mutation
+helper now appends directly to the capture list, avoiding a temporary
+block, array copy and enumeration per complex destination. Compound and
+coalescing assignments share field and property destination lookup with
+deconstruction. The C# host scopes and restores the context across
+recursive binding. The corresponding Raven host is still pending.
+
+On .NET 11, 173 focused tests and 6,206 C# parity cases passed. A new
+runtime test observes both implicit conversions running exactly once
+before either setter is invoked. The 13 shared mutation tests
+also passed against an isolated Raven build of both components, including
+field, property, array and invalid destinations. The reference copy
+grants internal access without changing the closed bound hierarchy.
+IL verification passed. Full bootstrap and native neoCLR execution remain
+unverified.
+
 ## Mutation locations and coalescing assignment (2026-12-15)
 
 Extracted MutationBinding in both languages. The C# block binder supplies

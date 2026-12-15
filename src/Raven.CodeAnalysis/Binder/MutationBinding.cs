@@ -14,31 +14,51 @@ internal interface MutationBindingServices
 
 internal sealed class MutationBinding : BoundTreeRewriter
 {
-    private readonly List<BoundStatement> _statements = [];
+    private readonly List<BoundStatement> _statements;
     private readonly Dictionary<BoundNode, BoundExpression> _replacements = new(ReferenceEqualityComparer.Instance);
     private readonly MutationBindingServices _services;
     private readonly SyntaxNode _syntax;
 
-    private MutationBinding(MutationBindingServices services, SyntaxNode syntax)
+    private MutationBinding(MutationBindingServices services, SyntaxNode syntax, List<BoundStatement>? captures)
     {
         _services = services;
         _syntax = syntax;
+        _statements = captures ?? [];
     }
+
+    internal static BoundExpression? GetTarget(BoundAssignmentExpression assignment)
+        => assignment switch
+        {
+            BoundFieldAssignmentExpression field => new BoundFieldAccess(field.Receiver, field.Field),
+            BoundPropertyAssignmentExpression property => new BoundMemberAccessExpression(property.Receiver, property.Property),
+            _ => assignment.Left
+        };
+
+    internal static BoundAssignmentExpression CaptureAssignment(MutationBindingServices services,
+        BoundAssignmentExpression assignment, SyntaxNode syntax, List<BoundStatement> captures)
+        => (BoundAssignmentExpression)StabilizeCore(services, assignment, GetTarget(assignment), syntax, captures);
 
     internal static BoundExpression Stabilize(MutationBindingServices services, BoundExpression result,
         BoundExpression? target, SyntaxNode syntax)
+        => StabilizeCore(services, result, target, syntax, null);
+
+    private static BoundExpression StabilizeCore(MutationBindingServices services, BoundExpression result,
+        BoundExpression? target, SyntaxNode syntax, List<BoundStatement>? captures)
     {
         // Locals, parameters and static members need no captures or rewrite state.
         if (result is BoundErrorExpression || target is not (BoundArrayAccessExpression or BoundIndexerAccessExpression
             or BoundFieldAccess { Receiver: not null } or BoundMemberAccessExpression { Receiver: not null }))
             return result;
 
-        var binding = new MutationBinding(services, syntax);
+        var binding = new MutationBinding(services, syntax, captures);
         binding.Storage(target);
-        if (binding._statements.Count == 0)
+        if (binding._replacements.Count == 0)
             return result;
 
         var rewritten = (BoundExpression)binding.Visit(result)!;
+        if (captures is not null)
+            return rewritten;
+
         binding._statements.Add(new BoundExpressionStatement(rewritten));
         return new BoundBlockExpression(binding._statements, result.Type!);
     }
@@ -131,13 +151,11 @@ internal sealed class MutationBinding : BoundTreeRewriter
 
         var target = assignment switch
         {
-            BoundFieldAssignmentExpression field => new BoundFieldAccess(field.Receiver, field.Field),
-            BoundPropertyAssignmentExpression property => new BoundMemberAccessExpression(property.Receiver, property.Property),
             // A parameter access already reads through a ref/out slot. Adding
             // a dereference here would load through the resulting value again.
             BoundByRefAssignmentExpression { Reference: BoundParameterAccess parameter } when parameter.Parameter.IsByRefParameter => parameter,
             BoundByRefAssignmentExpression byRef => new BoundDereferenceExpression(byRef.Reference, byRef.ElementType),
-            _ => assignment.Left
+            _ => GetTarget(assignment)!
         };
         // A null pattern uses identity/HasValue semantics, never overloaded ==.
         var nullValue = new BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, services.NullType);

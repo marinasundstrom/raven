@@ -4292,14 +4292,9 @@ partial class BlockBinder : BlockDeclarationBinder
         if (operatorTokenKind == SyntaxKind.QuestionQuestionEqualsToken)
             return GuardNullCoalescingAssignment(result, leftSyntax);
 
-        var target = result switch
-        {
-            BoundFieldAssignmentExpression field => new BoundFieldAccess(field.Receiver, field.Field),
-            BoundPropertyAssignmentExpression property => new BoundMemberAccessExpression(property.Receiver, property.Property),
-            BoundAssignmentExpression assignment => assignment.Left,
-            _ => null,
-        };
-        return target is null ? result : StabilizeMutation(result, target, leftSyntax);
+        return result is BoundAssignmentExpression assignment
+            ? MutationBinding.Stabilize(this, assignment, MutationBinding.GetTarget(assignment), leftSyntax)
+            : result;
     }
 
     private BoundExpression BindCompoundAssignmentCore(
@@ -8964,7 +8959,7 @@ partial class BlockBinder : BlockDeclarationBinder
     {
         var valueType = right.Type ?? Compilation.ErrorTypeSymbol;
         var previousContext = _deconstructionAssignment;
-        var context = declarationBindingKeywordKind == SyntaxKind.None ? new DeconstructionAssignmentContext() : null;
+        var context = declarationBindingKeywordKind == SyntaxKind.None ? new DeconstructionAssignmentContext(this) : null;
         BoundPattern boundPattern;
         try
         {
@@ -8983,14 +8978,7 @@ partial class BlockBinder : BlockDeclarationBinder
 
         var assignmentType = right.Type ?? boundPattern.Type ?? Compilation.ErrorTypeSymbol;
         var assignment = BoundFactory.CreatePatternAssignmentExpression(assignmentType, boundPattern, right);
-        if (context is null || context.Stores.Count == 0)
-            return assignment;
-
-        var statements = context.Captures;
-        statements.Add(new BoundExpressionStatement(assignment));
-        statements.AddRange(context.Conversions);
-        statements.AddRange(context.Stores);
-        return new BoundBlockExpression(statements, assignment.Type!);
+        return context?.Complete(assignment) ?? assignment;
     }
 
     private string GetPatternTypeDisplay(TypeSymbol type)
@@ -9073,7 +9061,7 @@ partial class BlockBinder : BlockDeclarationBinder
             ConstantPatternSyntax { Expression: IdentifierNameSyntax identifierName }
                 => BindIdentifierPatternForAssignment(identifierName, valueType, declarationBindingKeywordKind),
             ConstantPatternSyntax constant when _deconstructionAssignment is not null
-                => BindExistingDeconstructionTarget(constant.Expression, valueType),
+                => _deconstructionAssignment.BindTarget(constant.Expression, valueType),
             DeclarationPatternSyntax declaration => BindDeclarationPatternForAssignment(declaration, valueType, node, declarationBindingKeywordKind),
             _ => Misc(node)
         };
@@ -9619,7 +9607,7 @@ partial class BlockBinder : BlockDeclarationBinder
             // Retain the original source position for ordinary assignment diagnostics.
             var target = (IdentifierNameSyntax)SyntaxFactory.IdentifierName(identifier).Green
                 .CreateRed(identifier.Parent, identifier.Position);
-            return BindExistingDeconstructionTarget(target, valueType);
+            return _deconstructionAssignment.BindTarget(target, valueType);
         }
 
         var name = identifier.ValueText;

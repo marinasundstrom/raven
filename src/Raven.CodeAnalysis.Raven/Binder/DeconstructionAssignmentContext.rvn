@@ -1,0 +1,47 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface DeconstructionAssignmentServices : MutationBindingServices {
+    val ErrorType: TypeSymbol { get; }
+
+    func CreateTemporary(name: string, type: TypeSymbol, syntax: ExpressionSyntax) -> LocalSymbol
+
+    func BindStore(syntax: ExpressionSyntax, value: BoundExpression) -> BoundExpression
+}
+
+internal class DeconstructionAssignmentContext(services: DeconstructionAssignmentServices) {
+    private readonly field _captures = List<BoundStatement>()
+
+    private readonly field _conversions = List<BoundStatement>()
+
+    private readonly field _stores = List<BoundStatement>()
+
+    internal func BindTarget(syntax: ExpressionSyntax, valueType: TypeSymbol) -> BoundPattern {
+        let value = services.CreateTemporary("deconstructionValue", valueType, syntax)
+        let assignment: BoundAssignmentExpression = services.BindStore(syntax, BoundLocalAccess(value)) else {
+            return BoundDiscardPattern(services.ErrorType, BoundExpressionReason.UnsupportedOperation)
+        }
+
+        let stable = MutationBinding.CaptureAssignment(services, assignment, syntax, _captures)
+        let converted = services.CreateTemporary("deconstructionConverted", stable.Right.Type!, syntax)
+        _conversions.Add(BoundLocalDeclarationStatement([BoundVariableDeclarator(converted, stable.Right)]))
+        let store = MutationBinding.ReplaceValue(stable, BoundLocalAccess(converted))
+        _stores.Add(BoundAssignmentStatement(store))
+        return BoundDeclarationPattern(valueType, BoundSingleVariableDesignator(value))
+    }
+
+    internal func Complete(assignment: BoundPatternAssignmentExpression) -> BoundExpression {
+        if _stores.Count == 0 {
+            return assignment
+        }
+
+        // Capture every destination before the RHS, then finish all conversions before any write.
+        _captures.EnsureCapacity(_captures.Count + 1 + _conversions.Count + _stores.Count)
+        _captures.Add(BoundExpressionStatement(assignment))
+        _captures.AddRange(_conversions)
+        _captures.AddRange(_stores)
+        return BoundBlockExpression(_captures, assignment.UnitType)
+    }
+}

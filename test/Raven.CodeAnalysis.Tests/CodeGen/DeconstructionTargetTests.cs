@@ -65,6 +65,34 @@ public sealed class DeconstructionTargetTests
     }
 
     [Fact]
+    public void ConversionsRunOnceBeforeAnySetter()
+    {
+        Assert.Equal("12AB", Run("""
+            class Item(val Id: int) {
+                static func implicit(item: Item) -> int {
+                    Runner.Trace += item.Id.ToString()
+                    return item.Id
+                }
+            }
+            public class Runner {
+                static field Trace: string = ""
+                private static var First: int {
+                    get => 0
+                    set { Trace += "A" }
+                }
+                private static var Second: int {
+                    get => 0
+                    set { Trace += "B" }
+                }
+                static func Run() -> string {
+                    (First, Second) = (Item(1), Item(2))
+                    return Trace
+                }
+            }
+            """));
+    }
+
+    [Fact]
     public void NestedTargetsAndFieldSwapUseOriginalValues()
     {
         Assert.Equal(213, Run("""
