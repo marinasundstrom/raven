@@ -1,0 +1,112 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal static class BlockDeclarationSyntax {
+    internal static func IsDeclarationBindingKeyword(kind: SyntaxKind) -> bool =>
+        kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword
+
+    internal static func IsExistingTarget(designation: SingleVariableDesignationSyntax) -> bool {
+        if IsDeclarationBindingKeyword(designation.BindingKeyword.Kind) {
+            return false
+        }
+
+        var current = designation.Parent
+        while let node: SyntaxNode = current {
+            match node {
+                VariablePatternSyntax pattern when IsDeclarationBindingKeyword(pattern.BindingKeyword.Kind) &&
+                    Contains(pattern.Designation, designation) => {
+                    return false
+                }
+                PatternDeclarationAssignmentStatementSyntax declaration when Contains(declaration.Left, designation) => {
+                    return false
+                }
+                AssignmentStatementSyntax statement when Contains(statement.Left, designation) => {
+                    return true
+                }
+                AssignmentExpressionSyntax expression when Contains(expression.Left, designation) => {
+                    return true
+                }
+                _ => {}
+            }
+            current = node.Parent
+        }
+
+        return false
+    }
+
+    private static func Contains(root: SyntaxNode, node: SyntaxNode) -> bool =>
+        ReferenceEquals(root.SyntaxTree, node.SyntaxTree) && root.Span.Contains(node.Span)
+
+    internal static func GetBindingOwner(designation: SingleVariableDesignationSyntax) -> SyntaxNode? {
+        // Owner precedence matters when patterns are nested inside other constructs.
+        if let matched: MatchExpressionSyntax = designation.FirstAncestorOrSelf<MatchExpressionSyntax>() {
+            return matched
+        }
+        if let postfix: PostfixMatchExpressionSyntax = designation.FirstAncestorOrSelf<PostfixMatchExpressionSyntax>() {
+            return postfix
+        }
+        if let statement: MatchStatementSyntax = designation.FirstAncestorOrSelf<MatchStatementSyntax>() {
+            return statement
+        }
+        if designation.FirstAncestorOrSelf<IfStatementSyntax>() is IfStatementSyntax conditional && Contains(conditional.Condition, designation) {
+            return conditional
+        }
+        if let test: IsPatternExpressionSyntax = designation.FirstAncestorOrSelf<IsPatternExpressionSyntax>() {
+            return test
+        }
+        if let ifStatement: IfPatternStatementSyntax = designation.FirstAncestorOrSelf<IfPatternStatementSyntax>() {
+            return ifStatement
+        }
+        if let ifExpression: IfPatternExpressionSyntax = designation.FirstAncestorOrSelf<IfPatternExpressionSyntax>() {
+            return ifExpression
+        }
+        if let whileStatement: WhilePatternStatementSyntax = designation.FirstAncestorOrSelf<WhilePatternStatementSyntax>() {
+            return whileStatement
+        }
+        if let iteration: ForStatementSyntax = designation.FirstAncestorOrSelf<ForStatementSyntax>() {
+            return iteration
+        }
+        if let collection: CollectionComprehensionElementSyntax = designation.FirstAncestorOrSelf<CollectionComprehensionElementSyntax>() {
+            return collection.FirstAncestorOrSelf<CollectionExpressionSyntax>() ?? collection
+        }
+        if let dictionary: DictionaryComprehensionElementSyntax = designation.FirstAncestorOrSelf<DictionaryComprehensionElementSyntax>() {
+            return dictionary.FirstAncestorOrSelf<CollectionExpressionSyntax>() ?? dictionary
+        }
+        if let declaration: PatternDeclarationAssignmentStatementSyntax = designation.FirstAncestorOrSelf<PatternDeclarationAssignmentStatementSyntax>() {
+            return declaration
+        }
+        if designation.FirstAncestorOrSelf<AssignmentStatementSyntax>() is AssignmentStatementSyntax assignment && Contains(assignment.Left, designation) {
+            return assignment
+        }
+        if designation.FirstAncestorOrSelf<AssignmentExpressionSyntax>() is AssignmentExpressionSyntax expression && Contains(expression.Left, designation) {
+            return expression
+        }
+
+        return null
+    }
+
+    internal static func GetLexicalScope(declaration: SyntaxNode) -> SyntaxNode {
+        if let designation: SingleVariableDesignationSyntax = declaration {
+            if let owner: SyntaxNode = GetBindingOwner(designation) {
+                return if owner is PatternDeclarationAssignmentStatementSyntax {
+                    owner.Parent ?? owner
+                } else {
+                    owner
+                }
+            }
+        }
+
+        var current: SyntaxNode? = declaration
+        while let node: SyntaxNode = current {
+            if node is BlockSyntax or BlockStatementSyntax or CompilationUnitSyntax {
+                return node
+            }
+            current = node.Parent
+        }
+
+        return declaration.Parent ?? declaration
+    }
+}

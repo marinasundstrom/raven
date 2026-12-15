@@ -156,7 +156,7 @@ partial class BlockBinder : Binder
 
     private LocalSymbol? BindDeclaredPatternLocal(SingleVariableDesignationSyntax singleVariableDesignation)
     {
-        if (IsExistingAssignmentTargetDesignation(singleVariableDesignation))
+        if (BlockDeclarationSyntax.IsExistingTarget(singleVariableDesignation))
             return null;
 
         EnsurePrecedingStatementDeclarations(singleVariableDesignation);
@@ -164,10 +164,7 @@ partial class BlockBinder : Binder
         if (TryGetCachedBoundNode(singleVariableDesignation) is BoundSingleVariableDesignator cachedDesignator)
             return cachedDesignator.Local;
 
-        if (TryGetPatternDeclarationOwner(
-            singleVariableDesignation,
-            PatternDeclarationOwnerPurpose.Binding,
-            out var owner))
+        if (BlockDeclarationSyntax.GetBindingOwner(singleVariableDesignation) is { } owner)
         {
             BindPatternDeclarationOwner(owner);
 
@@ -177,157 +174,6 @@ partial class BlockBinder : Binder
         }
 
         return BindSingleVariableDesignation(singleVariableDesignation)?.Local;
-    }
-
-    private static bool IsExistingAssignmentTargetDesignation(SingleVariableDesignationSyntax designation)
-    {
-        if (HasInlinePatternBindingKeyword(designation))
-            return false;
-
-        for (SyntaxNode? current = designation; current is not null; current = current.Parent)
-        {
-            if (current.Parent is PatternDeclarationAssignmentStatementSyntax patternDeclaration &&
-                ContainsNode(patternDeclaration.Left, designation))
-            {
-                return false;
-            }
-
-            if (current.Parent is AssignmentStatementSyntax assignmentStatement &&
-                ContainsNode(assignmentStatement.Left, designation))
-            {
-                return true;
-            }
-
-            if (current.Parent is AssignmentExpressionSyntax assignmentExpression &&
-                ContainsNode(assignmentExpression.Left, designation))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool HasInlinePatternBindingKeyword(SingleVariableDesignationSyntax designation)
-    {
-        if (IsDeclarationBindingKeyword(designation.BindingKeyword.Kind))
-            return true;
-
-        return designation
-            .Ancestors()
-            .OfType<VariablePatternSyntax>()
-            .Any(pattern =>
-                IsDeclarationBindingKeyword(pattern.BindingKeyword.Kind) &&
-                ContainsNode(pattern.Designation, designation));
-    }
-
-    private static bool ContainsNode(SyntaxNode root, SyntaxNode node)
-        => ReferenceEquals(root.SyntaxTree, node.SyntaxTree) &&
-           node.Span.Start >= root.Span.Start &&
-           node.Span.End <= root.Span.End;
-
-    private enum PatternDeclarationOwnerPurpose
-    {
-        Binding,
-        LexicalScope
-    }
-
-    private static bool TryGetPatternDeclarationOwner(
-        SingleVariableDesignationSyntax designation,
-        PatternDeclarationOwnerPurpose purpose,
-        out SyntaxNode owner)
-    {
-        if (designation.GetAncestor<MatchExpressionSyntax>() is { } matchExpression)
-        {
-            owner = matchExpression;
-            return true;
-        }
-
-        if (designation.GetAncestor<PostfixMatchExpressionSyntax>() is { } postfixMatchExpression)
-        {
-            owner = postfixMatchExpression;
-            return true;
-        }
-
-        if (designation.GetAncestor<MatchStatementSyntax>() is { } matchStatement)
-        {
-            owner = matchStatement;
-            return true;
-        }
-
-        if (designation.GetAncestor<IfStatementSyntax>() is { } ifStatement &&
-            ContainsNode(ifStatement.Condition, designation))
-        {
-            owner = ifStatement;
-            return true;
-        }
-
-        if (designation.GetAncestor<IsPatternExpressionSyntax>() is { } isPatternExpression)
-        {
-            owner = isPatternExpression;
-            return true;
-        }
-
-        if (designation.GetAncestor<IfPatternStatementSyntax>() is { } ifPatternStatement)
-        {
-            owner = ifPatternStatement;
-            return true;
-        }
-
-        if (designation.GetAncestor<IfPatternExpressionSyntax>() is { } ifPatternExpression)
-        {
-            owner = ifPatternExpression;
-            return true;
-        }
-
-        if (designation.GetAncestor<WhilePatternStatementSyntax>() is { } whilePatternStatement)
-        {
-            owner = whilePatternStatement;
-            return true;
-        }
-
-        if (designation.GetAncestor<ForStatementSyntax>() is { } forStatement)
-        {
-            owner = forStatement;
-            return true;
-        }
-
-        if (designation.GetAncestor<CollectionComprehensionElementSyntax>() is { } collectionComprehension)
-        {
-            owner = collectionComprehension.GetAncestor<CollectionExpressionSyntax>() ?? (SyntaxNode)collectionComprehension;
-            return true;
-        }
-
-        if (designation.GetAncestor<DictionaryComprehensionElementSyntax>() is { } dictionaryComprehension)
-        {
-            owner = dictionaryComprehension.GetAncestor<CollectionExpressionSyntax>() ?? (SyntaxNode)dictionaryComprehension;
-            return true;
-        }
-
-        if (designation.GetAncestor<PatternDeclarationAssignmentStatementSyntax>() is { } patternDeclarationAssignment)
-        {
-            owner = purpose == PatternDeclarationOwnerPurpose.LexicalScope
-                ? patternDeclarationAssignment.Parent ?? patternDeclarationAssignment
-                : patternDeclarationAssignment;
-            return true;
-        }
-
-        if (designation.GetAncestor<AssignmentStatementSyntax>() is { } assignmentStatement &&
-            ContainsNode(assignmentStatement.Left, designation))
-        {
-            owner = assignmentStatement;
-            return true;
-        }
-
-        if (designation.GetAncestor<AssignmentExpressionSyntax>() is { } assignmentExpression &&
-            ContainsNode(assignmentExpression.Left, designation))
-        {
-            owner = assignmentExpression;
-            return true;
-        }
-
-        owner = null!;
-        return false;
     }
 
     private LocalSymbol BindDeclaredLocalSymbol(VariableDeclaratorSyntax variableDeclarator)
@@ -1836,34 +1682,12 @@ partial class BlockBinder : Binder
 
         private static LexicalScopeKey GetLexicalScopeKey(SyntaxNode declaringSyntax)
         {
-            var scopeNode = GetLexicalScopeNode(declaringSyntax);
+            var scopeNode = BlockDeclarationSyntax.GetLexicalScope(declaringSyntax);
             return TryGetSyntaxReferenceKey(scopeNode, out var key)
                 ? new LexicalScopeKey(scopeNode.Kind, key)
                 : default;
         }
 
-        private static SyntaxNode GetLexicalScopeNode(SyntaxNode declaringSyntax)
-        {
-            if (declaringSyntax is SingleVariableDesignationSyntax designation &&
-                TryGetPatternDeclarationOwner(
-                    designation,
-                    PatternDeclarationOwnerPurpose.LexicalScope,
-                    out var patternOwner))
-            {
-                return patternOwner;
-            }
-
-            if (declaringSyntax.AncestorsAndSelf()
-                .FirstOrDefault(static ancestor => ancestor is BlockSyntax or BlockStatementSyntax) is { } block)
-            {
-                return block;
-            }
-
-            if (declaringSyntax.AncestorsAndSelf().OfType<CompilationUnitSyntax>().FirstOrDefault() is { } compilationUnit)
-                return compilationUnit;
-
-            return declaringSyntax.Parent ?? declaringSyntax;
-        }
     }
 
     private sealed class StatementDeclarationProgress
@@ -12408,7 +12232,7 @@ partial class BlockBinder : Binder
             PatternSyntax structural when structural is NominalDeconstructionPatternSyntax or PropertyPatternSyntax &&
                 structural.Ancestors().OfType<ParameterSyntax>().Any()
                 => BindStructuralParameterPattern(structural, valueType, declarationBindingKeywordKind),
-            NominalDeconstructionPatternSyntax nominal when IsDeclarationBindingKeyword(declarationBindingKeywordKind)
+            NominalDeconstructionPatternSyntax nominal when BlockDeclarationSyntax.IsDeclarationBindingKeyword(declarationBindingKeywordKind)
                 => BindNominalDeclarationPattern(nominal, valueType, declarationBindingKeywordKind),
             VariablePatternSyntax variablePattern => BindVariablePatternForAssignment(variablePattern, valueType, declarationBindingKeywordKind),
             PositionalPatternSyntax tuplePattern => BindPositionalPatternForAssignment(tuplePattern, valueType, declarationBindingKeywordKind),
@@ -12453,7 +12277,7 @@ partial class BlockBinder : Binder
         SyntaxKind declarationBindingKeywordKind)
     {
         var bindingKeywordKind = GetPatternAssignmentBindingKeywordKind(pattern, declarationBindingKeywordKind);
-        if (!IsDeclarationBindingKeyword(bindingKeywordKind))
+        if (!BlockDeclarationSyntax.IsDeclarationBindingKeyword(bindingKeywordKind))
         {
             return BindVariableDesignationForExistingAssignment(pattern.Designation, valueType);
         }
@@ -12466,11 +12290,11 @@ partial class BlockBinder : Binder
         VariablePatternSyntax pattern,
         SyntaxKind declarationBindingKeywordKind)
     {
-        if (IsDeclarationBindingKeyword(pattern.BindingKeyword.Kind))
+        if (BlockDeclarationSyntax.IsDeclarationBindingKeyword(pattern.BindingKeyword.Kind))
             return pattern.BindingKeyword.Kind;
 
         if (pattern.Designation is SingleVariableDesignationSyntax single &&
-            IsDeclarationBindingKeyword(single.BindingKeyword.Kind))
+            BlockDeclarationSyntax.IsDeclarationBindingKeyword(single.BindingKeyword.Kind))
         {
             return single.BindingKeyword.Kind;
         }
@@ -12500,7 +12324,7 @@ partial class BlockBinder : Binder
             if (identifier.Identifier.Text == "_")
                 return new BoundDiscardPattern(valueType.TypeKind == TypeKind.Error ? Compilation.ErrorTypeSymbol : valueType);
 
-            if (IsDeclarationBindingKeyword(declarationBindingKeywordKind))
+            if (BlockDeclarationSyntax.IsDeclarationBindingKeyword(declarationBindingKeywordKind))
             {
                 return BindIdentifierTokenForDeclarationAssignment(
                     identifier.Identifier,
@@ -12930,7 +12754,7 @@ partial class BlockBinder : Binder
         TypeSymbol valueType,
         SyntaxKind declarationBindingKeywordKind)
     {
-        if (IsDeclarationBindingKeyword(declarationBindingKeywordKind))
+        if (BlockDeclarationSyntax.IsDeclarationBindingKeyword(declarationBindingKeywordKind))
             return BindIdentifierPatternForDeclarationAssignment(identifierName, valueType, declarationBindingKeywordKind);
 
         var name = identifierName.Identifier.ValueText;
@@ -13035,9 +12859,6 @@ partial class BlockBinder : Binder
 
         return new BoundDeclarationPattern(type, designator);
     }
-
-    private static bool IsDeclarationBindingKeyword(SyntaxKind kind)
-        => kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword;
 
     private static bool IsMutableBindingKeyword(SyntaxKind kind)
         => kind == SyntaxKind.VarKeyword;

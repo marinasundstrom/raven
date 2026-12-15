@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Block declaration syntax (2026-12-15)
+
+The block binder now delegates pattern binding ownership, lexical scope
+and existing assignment target recognition to matching C# and Raven syntax
+helpers. The assignment check walks parents once, including inline binding
+keywords. Ordinary locals find their nearest block or compilation unit
+without allocating ancestor iterators. Pattern owners retain the existing
+priority order. A future optimization could combine the ordered ancestor
+queries after checking nested matches, conditions and comprehensions.
+
+On .NET 11, 145 focused binder and workspace tests and 5,952 C# parity
+cases passed. The isolated Raven binder assembly passed IL verification
+and 402 tests including 15 new shared cases. The separate top-level
+sequence assignment fix passed 109 focused parser tests and all 25
+compilation-unit tests against the isolated Raven parser with IL verification.
+These assemblies use the integration snapshot for remaining dependencies.
+
 ## Top-level Result inference (2026-12-15)
 
 C# and Raven now collect top-level Result payloads in a per-query struct.
