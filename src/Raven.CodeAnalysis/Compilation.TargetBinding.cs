@@ -1,7 +1,12 @@
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : TypeBindingRuntime
+public partial class Compilation : BinderRuntime
 {
+    CompilationSymbolLookup BinderRuntime.SymbolLookup => SymbolLookup;
+    bool BinderRuntime.IsPreviousSubmissionAssembly(AssemblySymbol? assembly) => IsPreviousSubmissionAssembly(assembly);
+    bool BinderRuntime.IsAccessible(Symbol symbol, Symbol? within, string? filePath)
+        => AccessibilityUtilities.IsAccessible(symbol, within, filePath);
+
     private Targets.LockMethods? _lockMethods;
 
     internal Targets.LockMethods? GetLockMethods()

@@ -2,11 +2,18 @@ using System.Collections.Generic;
 
 namespace Raven.CodeAnalysis;
 
+internal interface BinderRuntime : TypeBindingRuntime
+{
+    CompilationOptions Options { get; }
+    AssemblySymbol Assembly { get; }
+    CompilationSymbolLookup SymbolLookup { get; }
+    bool IsPreviousSubmissionAssembly(AssemblySymbol? assembly);
+    bool IsAccessible(Symbol symbol, Symbol? within, string? filePath);
+}
+
 internal abstract partial class Binder : TypeBindingHost, NameResolutionHost
 {
-    // -----------------------------
-    // Public/Protected entry points (Roslyn-ish)
-    // -----------------------------
+    protected virtual BinderRuntime BindingRuntime => Compilation;
 
     public ResolveTypeResult BindType(TypeSyntax syntax)
         => BindTypeSyntax(syntax, options: null);
@@ -20,7 +27,7 @@ internal abstract partial class Binder : TypeBindingHost, NameResolutionHost
     public ResolveTypeResult BindTypeSyntax(TypeSyntax syntax, TypeResolutionOptions? options)
         => ResolveTypeSyntax(this, syntax, options);
 
-    TypeBindingRuntime TypeBindingHost.Runtime => Compilation;
+    TypeBindingRuntime TypeBindingHost.Runtime => BindingRuntime;
     bool TypeBindingHost.IsUnsafeEnabled => IsUnsafeEnabled;
     NamedTypeSymbol? TypeBindingHost.FindAccessibleNamedType(string name, int arity) => FindAccessibleNamedType(name, arity);
     NamespaceSymbol? TypeBindingHost.ResolveNamespace(NameSyntax name) => ResolveNamespace(this, name);
@@ -32,7 +39,7 @@ internal abstract partial class Binder : TypeBindingHost, NameResolutionHost
         IReadOnlyDictionary<string, TypeSymbol> typeParams,
         IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
         bool allowBinderLookup)
-        => BindTypeArguments(list, new TypeBindingContext(this, Compilation, typeParams, importedScopes, allowBinderLookup));
+        => BindTypeArguments(list, new TypeBindingContext(this, BindingRuntime, typeParams, importedScopes, allowBinderLookup));
 
     private IReadOnlyDictionary<string, TypeSymbol> GetInScopeTypeParameters()
         => TypeParameterScope.Collect(ContainingSymbol);
@@ -53,7 +60,7 @@ internal abstract partial class Binder : TypeBindingHost, NameResolutionHost
     /// </summary>
     protected NamedTypeLookupResult LookupNamedTypeByParts(string[] parts,
         IReadOnlyList<NamespaceOrTypeSymbol> importedScopes, int? arity = null)
-        => NamedTypeLookup.Find(Compilation, parts, importedScopes, arity);
+        => NamedTypeLookup.Find(BindingRuntime, parts, importedScopes, arity);
 
     internal bool TryResolveNamedTypeFromTypeSyntax(TypeSyntax syntax, out NamedTypeSymbol? namedType)
     {

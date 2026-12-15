@@ -8,7 +8,7 @@ sealed class GlobalBinder : Binder
 {
     private readonly NamespaceSymbol _currentNamespace;
 
-    public GlobalBinder(Compilation compilation) : base(null!)
+    public GlobalBinder(Compilation compilation) : base(null)
     {
         Compilation = compilation;
         compilation.EnsureSetup();

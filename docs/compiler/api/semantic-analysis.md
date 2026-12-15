@@ -22,6 +22,13 @@ use the ordinary semantic model queries for attached nodes.
 
 ## Recursive type resolution
 
+The instance binder supplies lexical context, including its parent scopes,
+imports, containing symbol and diagnostic bag. The internal `BinderRuntime`
+contract supplies compilation options, assembly identity, symbol lookup and
+accessibility checks. The C# compiler implements it on `Compilation`. Target
+capabilities still come from the selected type binding runtime. This division
+keeps namespace and generic candidate selection common across targets.
+
 The binder carries the same substitutions, import scopes and lookup policy
 through nested type syntax. It skips grouping parentheses before resolving
 a type. Each successful type passes through the target's normalization

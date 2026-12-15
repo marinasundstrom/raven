@@ -1,0 +1,136 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope {
+    protected readonly field _diagnostics: DiagnosticBag
+
+    protected init(parent: Binder?, diagnostics: DiagnosticBag? = null) {
+        ParentBinder = parent
+        _diagnostics = diagnostics ?? DiagnosticBag()
+    }
+
+    val ParentBinder: Binder? { get; }
+
+    val Diagnostics: DiagnosticBag => _diagnostics
+
+    virtual val ContainingSymbol: Symbol? => null
+
+    virtual val SemanticModel: SemanticModel? => ParentBinder?.SemanticModel
+
+    protected virtual val IsInUnsafeContext: bool => ParentBinder?.IsInUnsafeContext ?? false
+
+    protected val IsUnsafeEnabled: bool => BindingRuntime.Options.AllowUnsafe || IsInUnsafeContext
+
+    val CurrentNamespace: NamespaceSymbol? => TypeResolutionScopes.CurrentNamespace(self)
+
+    val TypeResolutionScope.ParentTypeScope: TypeResolutionScope? => ParentBinder
+
+    virtual val DeclaredNamespace: NamespaceSymbol? => null
+
+    virtual val TypeScopeImports: IReadOnlyList<NamespaceOrTypeSymbol>? => null
+
+    val BinderLookupServices.ParentLookup: NameLookup? => ParentBinder
+
+    val BinderLookupServices.Compilation: CompilationLookupServices => BindingRuntime
+
+    val BinderLookupServices.SymbolLookup: CompilationSymbolLookup => BindingRuntime.SymbolLookup
+
+    val BinderLookupServices.Assembly: AssemblySymbol => BindingRuntime.Assembly
+
+    protected override func GetExtensionSource(cachedOnly: bool) -> ExtensionSearch? => ParentBinder
+
+    virtual func LookupType(name: string) -> TypeSymbol? {
+        let scope = CurrentNamespace
+        return NamespaceScopeLookup.TypeInNamespace(self, scope, name, includeGlobalFallback: scope?.IsGlobalNamespace != false)
+            ?? ParentBinder?.LookupType(name)
+    }
+
+    virtual func LookupNamespace(name: string) -> NamespaceSymbol? {
+        let scope = CurrentNamespace
+        let lookup = BindingRuntime.SymbolLookup
+        if let current: NamespaceSymbol = lookup.LookupNamespaceSourceFirst(scope, name,
+            includeGlobalFallback: scope?.IsGlobalNamespace != false) {
+            return current
+        }
+
+        return ParentBinder?.LookupNamespace(name) ?? lookup.LookupNamespaceSourceFirst(null, name)
+    }
+
+    virtual func LookupSymbol(name: string) -> Symbol? => ParentBinder?.LookupSymbol(name)
+
+    virtual func LookupSymbols(name: string) -> IEnumerable<Symbol> =>
+        ParentBinder?.LookupSymbols(name) ?? Enumerable.Empty<Symbol>()
+
+    internal func IsSymbolAccessible(candidate: Symbol?) -> bool {
+        let symbol: Symbol = candidate else {
+            return true
+        }
+
+        let runtime = BindingRuntime
+        if symbol is not SymbolBase { IsFileScoped: true } &&
+            symbol.DeclaredAccessibility is (Accessibility.Internal or Accessibility.ProtectedOrInternal) &&
+            runtime.IsPreviousSubmissionAssembly(symbol.ContainingAssembly) {
+            return true
+        }
+
+        return runtime.IsAccessible(symbol, GetAccessibilityContext(runtime), SemanticModel?.SyntaxTree?.FilePath)
+    }
+
+    private func GetAccessibilityContext(runtime: BinderRuntime) -> Symbol {
+        var cursor: Binder? = self
+        while let current: Binder = cursor {
+            if let owner: Symbol = current.ContainingSymbol {
+                if owner is MethodSymbol { IsExtensionMethod: true } method &&
+                    method.ContainingType?.OriginalDefinition is SourceNamedTypeSymbol { IsExtensionDeclaration: true } {
+                    return runtime.Assembly
+                }
+
+                return owner
+            }
+
+            cursor = current.ParentBinder
+        }
+
+        return runtime.Assembly
+    }
+
+    protected func LookupNamedTypeCandidates(name: string) -> IEnumerable<NamedTypeSymbol> {
+        let seen = HashSet<NamedTypeSymbol>(SymbolEqualityComparer.Default)
+        for symbol in LookupSymbols(name) {
+            let named: NamedTypeSymbol = symbol else {
+                continue
+            }
+            let normalized = NormalizeDefinition(named)
+            if IsSymbolAccessible(normalized) && seen.Add(normalized) {
+                yield normalized
+            }
+        }
+
+        // Retain every arity in the current namespace, even when LookupType returns one declaration.
+        if let current: NamespaceSymbol = CurrentNamespace {
+            for member in current.GetMembers(name) {
+                let named: NamedTypeSymbol = member else {
+                    continue
+                }
+                let normalized = NormalizeDefinition(named)
+                if IsSymbolAccessible(normalized) && seen.Add(normalized) {
+                    yield normalized
+                }
+            }
+        }
+
+        if let fallback: NamedTypeSymbol = LookupType(name) {
+            let normalized = NormalizeDefinition(fallback)
+            if IsSymbolAccessible(normalized) && seen.Add(normalized) {
+                yield normalized
+            }
+        }
+    }
+
+    protected func FindAccessibleNamedType(name: string, arity: int) -> NamedTypeSymbol? =>
+        TypeLookupUtilities.SelectBestNamedTypeByArity(LookupNamedTypeCandidates(name), arity)
+}

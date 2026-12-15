@@ -1,0 +1,63 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface BinderRuntime : TypeBindingRuntime {
+    val Options: CompilationOptions { get; }
+
+    val Assembly: AssemblySymbol { get; }
+
+    val SymbolLookup: CompilationSymbolLookup { get; }
+
+    func IsPreviousSubmissionAssembly(assembly: AssemblySymbol?) -> bool
+
+    func IsAccessible(symbol: Symbol, within: Symbol?, filePath: string?) -> bool
+}
+
+internal abstract partial class Binder : TypeBindingHost, NameResolutionHost {
+    protected abstract val BindingRuntime: BinderRuntime { get; }
+
+    func BindType(syntax: TypeSyntax) -> ResolveTypeResult => BindTypeSyntax(syntax, null)
+
+    func BindType(syntax: TypeSyntax, options: TypeResolutionOptions?) -> ResolveTypeResult => BindTypeSyntax(syntax, options)
+
+    func BindTypeSyntax(syntax: TypeSyntax) -> ResolveTypeResult => BindTypeSyntax(syntax, null)
+
+    func BindTypeSyntax(syntax: TypeSyntax, options: TypeResolutionOptions?) -> ResolveTypeResult =>
+        ResolveTypeSyntax(self, syntax, options)
+
+    val TypeBindingHost.Runtime: TypeBindingRuntime => BindingRuntime
+
+    val TypeBindingHost.IsUnsafeEnabled: bool => IsUnsafeEnabled
+
+    func TypeBindingHost.FindAccessibleNamedType(name: string, arity: int) -> NamedTypeSymbol? =>
+        FindAccessibleNamedType(name, arity)
+
+    func TypeBindingHost.ResolveNamespace(name: NameSyntax) -> NamespaceSymbol? => ResolveNamespace(self, name)
+
+    protected func ResolveName(name: NameSyntax) -> Symbol? => ResolveName(self, name)
+
+    private func BindTypeArguments(list: TypeArgumentListSyntax, typeParams: IReadOnlyDictionary<string, TypeSymbol>,
+        importedScopes: IReadOnlyList<NamespaceOrTypeSymbol>, allowBinderLookup: bool) -> TypeArgumentResolution =>
+        BindTypeArguments(list, TypeBindingContext(self, BindingRuntime, typeParams, importedScopes, allowBinderLookup))
+
+    private func GetInScopeTypeParameters() -> IReadOnlyDictionary<string, TypeSymbol> =>
+        TypeParameterScope.Collect(ContainingSymbol)
+
+    protected func GetImportedScopesForTypeResolution() -> IReadOnlyList<NamespaceOrTypeSymbol> =>
+        TypeResolutionScopes.Collect(self)
+
+    protected func LookupNamedTypeByParts(parts: string[], importedScopes: IReadOnlyList<NamespaceOrTypeSymbol>,
+        arity: int? = null) -> NamedTypeLookupResult =>
+        NamedTypeLookup.Find(BindingRuntime, parts, importedScopes, arity)
+
+    internal func TryResolveNamedTypeFromTypeSyntax(syntax: TypeSyntax, out namedType: NamedTypeSymbol?) -> bool =>
+        TryBindNamedTypeFromTypeSyntax(syntax, out namedType, reportDiagnostics: true)
+
+    internal func TryBindNamedTypeFromTypeSyntax(syntax: TypeSyntax, out namedType: NamedTypeSymbol?,
+        options: TypeResolutionOptions? = null, reportDiagnostics: bool = false) -> bool {
+        namedType = BindNamedType(self, syntax, options, reportDiagnostics)
+        return namedType is not null
+    }
+}

@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Instance binders now use a shared compilation contract for type lookup, unsafe context and accessibility. Generic candidate lookup avoids an intermediate filtered sequence when scanning namespace members.
+
 - 2026-12-15: Type resolution now points to the inner generic name and reports the required argument count (RAV0305) when a nested type such as `Container<Box>` omits arguments for `Box<A, B>`.
 
 - 2026-12-15: On .NET, `left ?? right` now emits valid code when both operands have the same nullable value type. A present value, including zero, skips the fallback.

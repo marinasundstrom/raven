@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Instance binder and type queries (2026-12-15)
+
+The Raven binder now owns its parent and diagnostic bag, implements the
+name and type binding hosts, and runs recursive queries through the instance
+entry points. Both implementations walk the enclosing scopes to determine
+accessibility, preserve previous-submission access, and search all generic
+arities in the local namespace without a filtered LINQ iterator.
+
+C# supplies `BinderRuntime` through `Compilation`. The Raven binder leaves
+the runtime property abstract while compilation setup, accessibility and
+global binder integration are incomplete. Ten shared cases subclass the
+actual binder in each language and supply a runtime fixture. They exercise
+namespace indexing, substitution, suppressed and reporting queries, unsafe
+contexts, generic selection and previous submissions.
+
+On .NET 11, 5,828 C# parity cases and 558 focused tests passed against the
+same verified compiler build. The isolated Raven binder passed IL verification
+and 175 shared tests. This slice does not establish full-library or native
+neoCLR execution.
+
 ## Name resolution and speculative type queries (2026-12-15)
 
 The C# binder and Raven port now share the same lookup order for simple names

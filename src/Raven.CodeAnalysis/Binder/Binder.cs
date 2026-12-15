@@ -14,7 +14,7 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
 
     protected Binder(Binder? parent, DiagnosticBag? diagnostics = null)
     {
-        ParentBinder = parent!;
+        ParentBinder = parent;
         _diagnostics = diagnostics ?? new DiagnosticBag();
     }
 
@@ -44,7 +44,7 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
 
     protected virtual bool IsInUnsafeContext => ParentBinder?.IsInUnsafeContext ?? false;
 
-    protected bool IsUnsafeEnabled => Compilation.Options.AllowUnsafe || IsInUnsafeContext;
+    protected bool IsUnsafeEnabled => BindingRuntime.Options.AllowUnsafe || IsInUnsafeContext;
 
     protected BoundErrorExpression ErrorExpression(
         TypeSymbol? type = null,
@@ -171,39 +171,41 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
             _ => false,
         };
 
-    protected internal bool IsSymbolAccessible(Symbol symbol)
+    protected internal bool IsSymbolAccessible(Symbol? symbol)
     {
         if (symbol is null)
             return true;
 
+        var runtime = BindingRuntime;
         if (symbol is not SymbolBase { IsFileScoped: true } &&
             symbol.DeclaredAccessibility is (Accessibility.Internal or Accessibility.ProtectedOrInternal) &&
-            Compilation.IsPreviousSubmissionAssembly(symbol.ContainingAssembly))
+            runtime.IsPreviousSubmissionAssembly(symbol.ContainingAssembly))
         {
             return true;
         }
 
-        var within = GetAccessibilityContext();
-        return AccessibilityUtilities.IsAccessible(symbol, within, GetCurrentSourceFilePath());
+        var within = GetAccessibilityContext(runtime);
+        return runtime.IsAccessible(symbol, within, GetCurrentSourceFilePath());
     }
 
-    private Symbol? GetAccessibilityContext()
+    private Symbol GetAccessibilityContext(BinderRuntime runtime)
     {
         for (var current = this; current is not null; current = current.ParentBinder)
         {
             // Explicit ExtensionAttribute methods still belong to ordinary static
             // classes and retain access to their private implementation helpers.
-            if (current.ContainingSymbol is MethodSymbol { IsExtensionMethod: true } method &&
+            var owner = current.ContainingSymbol;
+            if (owner is MethodSymbol { IsExtensionMethod: true } method &&
                 method.ContainingType?.OriginalDefinition is SourceNamedTypeSymbol { IsExtensionDeclaration: true })
             {
-                return Compilation.Assembly;
+                return runtime.Assembly;
             }
 
-            if (current.ContainingSymbol is not null)
-                return current.ContainingSymbol;
+            if (owner is not null)
+                return owner;
         }
 
-        return Compilation.Assembly;
+        return runtime.Assembly;
     }
 
     private string? GetCurrentSourceFilePath()
@@ -318,9 +320,9 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
     NameLookup? BinderLookupServices.ParentLookup => ParentBinder;
 
     UnionCaseScope? UnionCaseScope.ParentScope => ParentBinder;
-    CompilationLookupServices BinderLookupServices.Compilation => Compilation;
-    CompilationSymbolLookup BinderLookupServices.SymbolLookup => Compilation.SymbolLookup;
-    AssemblySymbol BinderLookupServices.Assembly => Compilation.Assembly;
+    CompilationLookupServices BinderLookupServices.Compilation => BindingRuntime;
+    CompilationSymbolLookup BinderLookupServices.SymbolLookup => BindingRuntime.SymbolLookup;
+    AssemblySymbol BinderLookupServices.Assembly => BindingRuntime.Assembly;
 
     public virtual TypeSymbol? LookupType(string name)
     {
@@ -332,7 +334,8 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
     public virtual NamespaceSymbol? LookupNamespace(string name)
     {
         var scope = CurrentNamespace;
-        var currentNamespace = Compilation.SymbolLookup.LookupNamespaceSourceFirst(scope, name,
+        var lookup = BindingRuntime.SymbolLookup;
+        var currentNamespace = lookup.LookupNamespaceSourceFirst(scope, name,
             includeGlobalFallback: scope?.IsGlobalNamespace != false);
         if (currentNamespace is not null)
             return currentNamespace;
@@ -341,7 +344,7 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
         if (namespaceFromParent is not null)
             return namespaceFromParent;
 
-        return Compilation.SymbolLookup.LookupNamespaceSourceFirst(null, name);
+        return lookup.LookupNamespaceSourceFirst(null, name);
     }
 
     public virtual Symbol? LookupSymbol(string name)
@@ -373,8 +376,11 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
         // arity selection (including unqualified constructor expressions).
         if (CurrentNamespace is { } currentNamespace)
         {
-            foreach (var named in currentNamespace.GetMembers(name).OfType<NamedTypeSymbol>())
+            foreach (var member in currentNamespace.GetMembers(name))
             {
+                if (member is not NamedTypeSymbol named)
+                    continue;
+
                 var normalized = NormalizeDefinition(named);
                 if (IsSymbolAccessible(normalized) && seen.Add(normalized))
                     yield return normalized;
