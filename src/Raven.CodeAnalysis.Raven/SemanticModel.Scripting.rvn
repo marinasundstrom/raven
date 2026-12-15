@@ -1,0 +1,59 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface SubmissionDeclarationServices {
+    func EnsureBindingReady()
+
+    func EnsureSourceDeclarationsComplete()
+
+    func DeclareFunctions(root: CompilationUnitSyntax)
+
+    func BindProgram(root: CompilationUnitSyntax)
+
+    func GetBindableGlobals(root: CompilationUnitSyntax) -> IReadOnlyList<GlobalStatementSyntax>
+
+    func GetFileScope(root: CompilationUnitSyntax) -> FileScopeInfo
+
+    func GetDeclaredSymbol(node: SyntaxNode) -> Symbol?
+}
+
+public open partial class SemanticModel {
+    internal func GetSubmissionDeclarations<T>(services: T) -> ImmutableArray<Symbol> where T: SubmissionDeclarationServices {
+        if !Compilation.IsSubmission {
+            return ImmutableArray<Symbol>.Empty
+        }
+
+        use semanticAccess = EnterSemanticAccess(CancellationToken.None)
+        use semanticQueryBinding = EnterSemanticQueryBinding()
+
+        services.EnsureBindingReady()
+        services.EnsureSourceDeclarationsComplete()
+        let root = SyntaxTree.GetRoot()
+        services.DeclareFunctions(root)
+        services.BindProgram(root)
+
+        let declarations = ImmutableArray.CreateBuilder<Symbol>()
+        for global in services.GetBindableGlobals(root) {
+            let local: LocalDeclarationStatementSyntax = global.Statement else {
+                continue
+            }
+            for declarator in local.Declaration.Declarators {
+                if let variable: LocalSymbol = services.GetDeclaredSymbol(declarator) {
+                    declarations.Add(variable)
+                }
+            }
+        }
+
+        for global in services.GetFileScope(root).Functions {
+            if let method: MethodSymbol = services.GetDeclaredSymbol(global.Statement) {
+                declarations.Add(method)
+            }
+        }
+
+        return declarations.DrainToImmutable()
+    }
+}

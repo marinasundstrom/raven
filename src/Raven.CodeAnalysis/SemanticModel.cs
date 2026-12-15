@@ -14885,10 +14885,11 @@ public partial class SemanticModel : MacroLoweringServices
             return null;
         }
 
-        var globals = GetTopLevelGlobalStatements(compilationUnit).ToArray();
-        var functionGlobals = GetTopLevelFunctionGlobalStatements(compilationUnit).ToArray();
-        if (functionGlobals.Length == 0)
+        var functionGlobals = Compilation.GetFileScopeInfo(compilationUnit).Functions;
+        if (functionGlobals.IsEmpty)
             return;
+
+        var globals = GetTopLevelGlobalStatements(compilationUnit).ToArray();
 
         var topLevelBinder = FindTopLevelBinder(GetTopLevelFunctionDeclarationBinder(compilationUnit))
             ?? (globals.Length > 0 ? FindTopLevelBinder(GetTopLevelFunctionDeclarationBinder(globals[0])) : null);
@@ -14919,12 +14920,6 @@ public partial class SemanticModel : MacroLoweringServices
                 ? GetBinder(node)
                 : GetBinderForIncrementalSemanticQuery(node);
     }
-
-    private static IEnumerable<GlobalStatementSyntax> GetTopLevelFunctionGlobalStatements(CompilationUnitSyntax compilationUnit)
-        => compilationUnit
-            .DescendantNodes()
-            .OfType<GlobalStatementSyntax>()
-            .Where(Compilation.IsTopLevelFunctionMember);
 
     private IEnumerable<GlobalStatementSyntax> GetTopLevelGlobalStatements(CompilationUnitSyntax compilationUnit)
     {

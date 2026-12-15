@@ -2799,12 +2799,8 @@ public partial class SemanticModel
             hadDisabledGlobalStatements = true;
         }
 
-        var topLevelFunctionMembers = GetTopLevelFunctionMembers(cu).ToArray();
-        var topLevelMainFunctions = topLevelFunctionMembers
-            .Where(static function => function.Identifier.ValueText == "Main")
-            .ToArray();
-
-        var hasTopLevelMainFunction = topLevelMainFunctions.Length > 0;
+        var fileScope = Compilation.GetFileScopeInfo(cu);
+        var hasTopLevelMainFunction = fileScope.HasMain;
         if (hasTopLevelMainFunction)
         {
             foreach (var statement in bindableGlobals)
@@ -2872,14 +2868,12 @@ public partial class SemanticModel
         // rebuilding it.
         CacheBinder(cu, topLevelBinder);
 
-        var topLevelFunctionGlobals = topLevelFunctionMembers
-            .Select(static function => (GlobalStatementSyntax)function.Parent!)
-            .ToArray();
+        foreach (var statement in bindableGlobals)
+            CacheBinder(statement, topLevelBinder);
+        foreach (var function in fileScope.Functions)
+            CacheBinder(function, topLevelBinder);
 
-        foreach (var stmt in bindableGlobals.Concat(topLevelFunctionGlobals))
-            CacheBinder(stmt, topLevelBinder);
-
-        topLevelBinder.DeclareGlobalFunctions(topLevelFunctionGlobals);
+        topLevelBinder.DeclareGlobalFunctions(fileScope.Functions);
 
         return topLevelBinder;
 
@@ -2897,18 +2891,6 @@ public partial class SemanticModel
                 ?.SyntaxTree;
 
             return firstEligibleSyntaxTree == current.SyntaxTree;
-        }
-    }
-
-    private static IEnumerable<FunctionStatementSyntax> GetTopLevelFunctionMembers(CompilationUnitSyntax compilationUnit)
-    {
-        foreach (var global in compilationUnit.DescendantNodes().OfType<GlobalStatementSyntax>())
-        {
-            if (Compilation.IsTopLevelFunctionMember(global) &&
-                global.Statement is FunctionStatementSyntax function)
-            {
-                yield return function;
-            }
         }
     }
 

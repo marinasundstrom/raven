@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Syntax;
 
@@ -9,19 +8,10 @@ public partial class Compilation
 {
     private readonly ConcurrentDictionary<SyntaxTree, FileScopeInfo> _fileScopes = new();
 
-    internal sealed class FileScopeInfo(IReadOnlyList<GlobalStatementSyntax> globals, bool hasMain,
-        bool hasNonGlobalMembers, bool hasMacroCandidates)
-    {
-        internal IReadOnlyList<GlobalStatementSyntax> Globals { get; } = globals;
-        internal bool HasMain { get; } = hasMain;
-        internal bool HasNonGlobalMembers { get; } = hasNonGlobalMembers;
-        internal bool HasMacroCandidates { get; } = hasMacroCandidates;
-    }
-
     internal FileScopeInfo GetFileScopeInfo(CompilationUnitSyntax root)
         => root.SyntaxTree is { } tree
-            ? _fileScopes.GetOrAdd(tree, static (_, unit) => CollectFileScope(unit), root)
-            : CollectFileScope(root);
+            ? _fileScopes.GetOrAdd(tree, static (_, unit) => FileScopeInfo.Collect(unit), root)
+            : FileScopeInfo.Collect(root);
 
     internal bool HasNonGlobalMembers(CompilationUnitSyntax compilationUnit)
         => GetFileScopeInfo(compilationUnit).HasNonGlobalMembers;
@@ -33,45 +23,6 @@ public partial class Compilation
     internal static bool IsTopLevelFunctionMember(GlobalStatementSyntax globalStatement)
         => globalStatement.Parent is CompilationUnitSyntax or FileScopedNamespaceDeclarationSyntax or NamespaceDeclarationSyntax
             && globalStatement.Statement is FunctionStatementSyntax;
-
-    private static FileScopeInfo CollectFileScope(CompilationUnitSyntax root)
-    {
-        var globals = ImmutableArray.CreateBuilder<GlobalStatementSyntax>();
-        var hasMain = false;
-        var hasNonGlobalMembers = false;
-        var hasMacroCandidates = false;
-
-        Visit(root.Members);
-        return new FileScopeInfo(globals.ToImmutable(), hasMain, hasNonGlobalMembers, hasMacroCandidates);
-
-        void Visit(SyntaxList<MemberDeclarationSyntax> members)
-        {
-            foreach (var member in members)
-            {
-                switch (member)
-                {
-                    case GlobalStatementSyntax global when IsBindableGlobalStatement(global):
-                        globals.Add(global);
-                        if (global.Statement is ExpressionStatementSyntax { Expression: FreestandingMacroExpressionSyntax })
-                            hasMacroCandidates = true;
-                        break;
-                    case GlobalStatementSyntax global when IsTopLevelFunctionMember(global):
-                        hasNonGlobalMembers = true;
-                        if (global.Statement is FunctionStatementSyntax { Identifier.ValueText: "Main" })
-                            hasMain = true;
-                        break;
-                    case BaseNamespaceDeclarationSyntax ns:
-                        if (ns is not FileScopedNamespaceDeclarationSyntax)
-                            hasNonGlobalMembers = true;
-                        Visit(ns.Members);
-                        break;
-                    default:
-                        hasNonGlobalMembers = true;
-                        break;
-                }
-            }
-        }
-    }
 
     internal static bool ContainsAwaitExpressionOutsideNestedFunctions(StatementSyntax statement)
         => ContainsAwaitExpressionOutsideNestedFunctions((SyntaxNode)statement);

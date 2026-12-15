@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## File scope and script declaration queries (2026-12-15)
+
+File scope now retains file and namespace functions in source order while
+collecting executable statements separately. Compilation unit binding,
+function declaration and script continuation queries reuse this information
+instead of walking every descendant. The Raven semantic model enters the
+semantic access and query scopes and runs the same preparation and symbol
+selection as C#. The production C# adapter supplies binding operations.
+The Raven tests supply them directly pending top-level binding.
+
+On .NET 11, 115 focused compiler tests and 5,904 C# parity cases passed.
+The isolated assembly including the Raven file scope collector, semantic
+model and binders passed IL verification and 352 tests. The compilation
+and remaining dependencies came from the integration snapshot.
+
 ## Script overload identity (2026-12-15)
 
 The submission port exposed a shared overload matching defect across
