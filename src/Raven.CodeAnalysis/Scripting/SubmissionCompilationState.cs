@@ -1,186 +1,155 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Linq;
+using System.Diagnostics.CodeAnalysis;
+using System.Threading;
 
 using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis.Scripting;
 
-/// <summary>
-/// Owns the lazily derived compiler state for one script submission.
-/// </summary>
-internal sealed class SubmissionCompilationState
+internal interface SubmissionServices
 {
-    private readonly Compilation _compilation;
+    SubmissionCompilationState? Previous { get; }
+    MetadataReference? PreviousReference { get; }
+    AssemblySymbol Assembly { get; }
+    AssemblySymbol? ResolveReference(MetadataReference reference);
+    IEnumerable<Symbol> GetDeclarations();
+}
+
+internal sealed class SubmissionCompilationState(SubmissionServices services)
+{
+    private readonly SubmissionServices _services = services;
     private readonly object _declarationsGate = new();
     private readonly Dictionary<LocalSymbol, SubmissionVariableSymbol> _variables = new(SymbolEqualityComparer.Default);
     private ImmutableArray<Symbol> _visibleDeclarations;
-
-    internal SubmissionCompilationState(Compilation compilation)
-    {
-        _compilation = compilation;
-    }
-
-    internal static MetadataReference[] AddPreviousReferences(
-        IEnumerable<MetadataReference> references,
-        Compilation previousCompilation,
-        MetadataReference? previousCompilationReference)
-    {
-        var builder = references.ToList();
-        var previous = previousCompilation;
-        var emittedReference = previousCompilationReference;
-
-        while (previous is not null)
-        {
-            var referenceToAdd = emittedReference ?? previous.ToMetadataReference();
-            if (!builder.Contains(referenceToAdd))
-                builder.Add(referenceToAdd);
-
-            emittedReference = previous.ScriptCompilationInfo?.PreviousScriptCompilationReference;
-            previous = previous.ScriptCompilationInfo?.PreviousScriptCompilation;
-        }
-
-        return builder.ToArray();
-    }
+    private int _variableCount;
+    private bool _initialized;
 
     internal ImmutableArray<Symbol> GetPreviousDeclarations()
     {
-        var declarations = _compilation.ScriptCompilationInfo?.PreviousScriptCompilation?
-            .SubmissionState.GetVisibleDeclarations() ?? ImmutableArray<Symbol>.Empty;
+        var declarations = _services.Previous?.GetVisibleDeclarations() ?? [];
+        ImmutableArray<Symbol>.Builder? mapped = null;
+        for (var i = 0; i < declarations.Length; i++)
+        {
+            if (declarations[i] is MethodSymbol method && MapPreviousMethod(method) is { } replacement)
+            {
+                mapped ??= declarations.ToBuilder();
+                mapped[i] = replacement;
+            }
+        }
 
-        return declarations.IsDefaultOrEmpty
-            ? declarations
-            : declarations.Select(MapPreviousDeclaration).ToImmutableArray();
+        return mapped?.MoveToImmutable() ?? declarations;
     }
 
-    internal bool TryGetVariable(LocalSymbol local, out SubmissionVariableSymbol variable)
+    internal bool TryGetVariable(LocalSymbol local, [NotNullWhen(true)] out SubmissionVariableSymbol? variable)
     {
-        _ = GetVisibleDeclarations();
-        return _variables.TryGetValue(local, out variable!);
+        EnsureDeclarations();
+        return _variables.TryGetValue(local, out variable);
     }
 
     internal int VariableCount
-        => GetVisibleDeclarations()
-            .OfType<SubmissionVariableSymbol>()
-            .Select(static variable => variable.Slot + 1)
-            .DefaultIfEmpty()
-            .Max();
+    {
+        get
+        {
+            EnsureDeclarations();
+            return _variableCount;
+        }
+    }
 
     internal bool IsPreviousAssembly(AssemblySymbol? assembly)
     {
         if (assembly is null)
             return false;
 
-        for (var previous = _compilation.ScriptCompilationInfo?.PreviousScriptCompilation;
-             previous is not null;
-             previous = previous.ScriptCompilationInfo?.PreviousScriptCompilation)
-        {
-            if (SymbolEqualityComparer.Default.Equals(previous.Assembly, assembly))
+        for (var previous = _services.Previous; previous is not null; previous = previous._services.Previous)
+            if (SymbolEqualityComparer.Default.Equals(previous._services.Assembly, assembly))
                 return true;
-        }
 
         return false;
     }
 
     internal ImmutableArray<Symbol> GetVisibleDeclarations()
     {
-        if (!_visibleDeclarations.IsDefault)
-            return _visibleDeclarations;
+        EnsureDeclarations();
+        return _visibleDeclarations;
+    }
+
+    private void EnsureDeclarations()
+    {
+        if (Volatile.Read(ref _initialized))
+            return;
 
         lock (_declarationsGate)
         {
-            if (!_visibleDeclarations.IsDefault)
-                return _visibleDeclarations;
+            if (_initialized)
+                return;
 
             var values = new Dictionary<string, Symbol>(StringComparer.Ordinal);
             var functions = new List<MethodSymbol>();
-            var nextVariableSlot = 0;
-
-            if (_compilation.ScriptCompilationInfo?.PreviousScriptCompilation is { } previous)
+            var nextSlot = 0;
+            if (_services.Previous is { } previous)
             {
-                foreach (var declaration in previous.SubmissionState.GetVisibleDeclarations())
+                foreach (var declaration in previous.GetVisibleDeclarations())
                 {
-                    AddDeclaration(declaration);
-                    if (declaration is SubmissionVariableSymbol previousVariable)
-                        nextVariableSlot = Math.Max(nextVariableSlot, previousVariable.Slot + 1);
+                    if (declaration is MethodSymbol method)
+                        functions.Add(method);
+                    else
+                        values[declaration.Name] = declaration;
+                }
+                nextSlot = previous.VariableCount;
+            }
+
+            foreach (var declaration in _services.GetDeclarations())
+            {
+                switch (declaration)
+                {
+                    case LocalSymbol local:
+                        if (!_variables.TryGetValue(local, out var variable))
+                        {
+                            variable = new SubmissionVariableSymbol(local, nextSlot);
+                            _variables.Add(local, variable);
+                        }
+                        nextSlot = Math.Max(nextSlot, variable.Slot + 1);
+                        values[variable.Name] = variable;
+                        break;
+
+                    case MethodSymbol method:
+                        functions.Add(method);
+                        break;
                 }
             }
 
-            foreach (var syntaxTree in _compilation.SyntaxTrees)
-            {
-                var semanticModel = _compilation.GetSemanticModel(syntaxTree);
-                foreach (var declaration in semanticModel.GetSubmissionDeclarations())
-                {
-                    switch (declaration)
-                    {
-                        case LocalSymbol local:
-                            if (!_variables.TryGetValue(local, out var variable))
-                            {
-                                variable = new SubmissionVariableSymbol(local, nextVariableSlot);
-                                _variables.Add(local, variable);
-                            }
-
-                            nextVariableSlot = Math.Max(nextVariableSlot, variable.Slot + 1);
-                            AddDeclaration(variable);
-                            break;
-
-                        case MethodSymbol method:
-                            AddDeclaration(method);
-                            break;
-                    }
-                }
-            }
-
-            _visibleDeclarations = values.Values
-                .Concat<Symbol>(functions)
-                .ToImmutableArray();
-            return _visibleDeclarations;
-
-            void AddDeclaration(Symbol declaration)
-            {
-                if (declaration is MethodSymbol method)
-                    functions.Add(method);
-                else
-                    values[declaration.Name] = declaration;
-            }
+            var visible = ImmutableArray.CreateBuilder<Symbol>(values.Count + functions.Count);
+            visible.AddRange(values.Values);
+            visible.AddRange(functions);
+            _visibleDeclarations = visible.MoveToImmutable();
+            _variableCount = nextSlot;
+            Volatile.Write(ref _initialized, true);
         }
     }
 
-    private Symbol MapPreviousDeclaration(Symbol declaration)
+    private MethodSymbol? MapPreviousMethod(MethodSymbol method)
     {
-        if (declaration is not MethodSymbol method ||
-            method.ContainingAssembly is not SourceAssemblySymbol sourceAssembly ||
-            !TryGetPreviousReference(sourceAssembly.Compilation, out var reference) ||
-            _compilation.GetAssemblyOrModuleSymbol(reference) is not AssemblySymbol assembly ||
-            method.ContainingType is not { } containingType ||
-            assembly.GetTypeByMetadataName(containingType.MetadataName) is not { } metadataType)
-        {
-            return declaration;
-        }
+        if (method.ContainingAssembly is not { } source || method.ContainingType is not { } owner)
+            return null;
 
-        return metadataType.GetMembers(method.MetadataName)
-            .OfType<MethodSymbol>()
-            .FirstOrDefault(candidate => HaveEquivalentSignature(method, candidate))
-            ?? declaration;
-    }
-
-    private bool TryGetPreviousReference(Compilation previousCompilation, out MetadataReference reference)
-    {
-        for (var info = _compilation.ScriptCompilationInfo;
-             info?.PreviousScriptCompilation is { } previous;
-             info = previous.ScriptCompilationInfo)
+        var current = this;
+        while (current._services.Previous is { } previous)
         {
-            if (ReferenceEquals(previous, previousCompilation) &&
-                info.PreviousScriptCompilationReference is { } emittedReference)
+            if (current._services.PreviousReference is { } reference && ReferenceEquals(previous._services.Assembly, source))
             {
-                reference = emittedReference;
-                return true;
+                var type = _services.ResolveReference(reference)?.GetTypeByMetadataName(owner.MetadataName);
+                if (type is not null)
+                    foreach (var member in type.GetMembers(method.MetadataName))
+                        if (member is MethodSymbol candidate && HaveEquivalentSignature(method, candidate))
+                            return candidate;
+                break;
             }
+            current = previous;
         }
 
-        reference = null!;
-        return false;
+        return null;
     }
 
     private static bool HaveEquivalentSignature(MethodSymbol source, MethodSymbol metadata)

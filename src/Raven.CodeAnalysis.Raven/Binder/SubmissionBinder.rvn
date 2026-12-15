@@ -1,0 +1,17 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+// Earlier submissions are persistent script state, separate from the current method's locals.
+internal class SubmissionBinder(parent: Binder, declarations: ImmutableArray<Symbol>) : Binder(parent) {
+    internal func LookupSubmissionSymbols(name: string) -> IEnumerable<Symbol> {
+        for declaration in declarations {
+            if declaration.Name == name {
+                yield declaration
+            }
+        }
+    }
+
+    internal func GetSubmissionSymbols() -> ImmutableArray<Symbol> => declarations
+}

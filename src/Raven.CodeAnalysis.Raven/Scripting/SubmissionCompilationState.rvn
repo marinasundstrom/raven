@@ -1,0 +1,188 @@
+namespace Raven.CodeAnalysis.Scripting
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import System.Threading.*
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface SubmissionServices {
+    val Previous: SubmissionCompilationState? { get; }
+
+    val PreviousReference: MetadataReference? { get; }
+
+    val Assembly: AssemblySymbol { get; }
+
+    func ResolveReference(reference: MetadataReference) -> AssemblySymbol?
+
+    func GetDeclarations() -> IEnumerable<Symbol>
+}
+
+internal class SubmissionCompilationState(services: SubmissionServices) {
+    private readonly field _services: SubmissionServices = services
+
+    private readonly field _declarationsGate: object = object()
+
+    private readonly field _variables = Dictionary<LocalSymbol, SubmissionVariableSymbol>(SymbolEqualityComparer.Default)
+
+    private field _visibleDeclarations: ImmutableArray<Symbol> = default
+
+    private field _variableCount: int = 0
+
+    private field _initialized: bool = false
+
+    internal func GetPreviousDeclarations() -> ImmutableArray<Symbol> {
+        let declarations = _services.Previous?.GetVisibleDeclarations() ?? ImmutableArray<Symbol>.Empty
+        var mapped: ImmutableArray<Symbol>.Builder? = null
+        for i in 0..declarations.Length {
+            let method: MethodSymbol = declarations[i] else {
+                continue
+            }
+            if let replacement: MethodSymbol = MapPreviousMethod(method) {
+                let builder = mapped ?? declarations.ToBuilder()
+                builder[i] = replacement
+                mapped = builder
+            }
+        }
+
+        return mapped?.MoveToImmutable() ?? declarations
+    }
+
+    internal func TryGetVariable(local: LocalSymbol, [NotNullWhen(true)] out variable: SubmissionVariableSymbol?) -> bool {
+        EnsureDeclarations()
+        return _variables.TryGetValue(local, out variable)
+    }
+
+    internal val VariableCount: int {
+        get {
+            EnsureDeclarations()
+            return _variableCount
+        }
+    }
+
+    internal func IsPreviousAssembly(assembly: AssemblySymbol?) -> bool {
+        if assembly is null {
+            return false
+        }
+
+        var cursor = _services.Previous
+        while let previous: SubmissionCompilationState = cursor {
+            if SymbolEqualityComparer.Default.Equals(previous._services.Assembly, assembly) {
+                return true
+            }
+            cursor = previous._services.Previous
+        }
+        return false
+    }
+
+    internal func GetVisibleDeclarations() -> ImmutableArray<Symbol> {
+        EnsureDeclarations()
+        return _visibleDeclarations
+    }
+
+    private func EnsureDeclarations() {
+        if Volatile.Read(ref _initialized) {
+            return
+        }
+
+        lock _declarationsGate {
+            if _initialized {
+                return
+            }
+
+            let values = Dictionary<string, Symbol>(StringComparer.Ordinal)
+            let functions = List<MethodSymbol>()
+            var nextSlot = 0
+            if let previous: SubmissionCompilationState = _services.Previous {
+                for declaration in previous.GetVisibleDeclarations() {
+                    if let method: MethodSymbol = declaration {
+                        functions.Add(method)
+                    } else {
+                        values[declaration.Name] = declaration
+                    }
+                }
+                nextSlot = previous.VariableCount
+            }
+
+            for declaration in _services.GetDeclarations() {
+                declaration match {
+                    LocalSymbol local => {
+                        if !_variables.TryGetValue(local, out var variable) {
+                            variable = SubmissionVariableSymbol(local, nextSlot)
+                            _variables.Add(local, variable)
+                        }
+                        nextSlot = Math.Max(nextSlot, variable.Slot + 1)
+                        values[variable.Name] = variable
+                    }
+                    MethodSymbol method => {
+                        functions.Add(method)
+                    }
+                    _ => { }
+                }
+            }
+
+            let visible = ImmutableArray.CreateBuilder<Symbol>(values.Count + functions.Count)
+            visible.AddRange(values.Values)
+            visible.AddRange(functions)
+            _visibleDeclarations = visible.MoveToImmutable()
+            _variableCount = nextSlot
+            Volatile.Write(ref _initialized, true)
+        }
+    }
+
+    private func MapPreviousMethod(method: MethodSymbol) -> MethodSymbol? {
+        let source: AssemblySymbol = method.ContainingAssembly else {
+            return null
+        }
+        let owner: NamedTypeSymbol = method.ContainingType else {
+            return null
+        }
+
+        var current = self
+        while let previous: SubmissionCompilationState = current._services.Previous {
+            if current._services.PreviousReference is MetadataReference reference &&
+                object.ReferenceEquals(previous._services.Assembly, source) {
+                if let type: NamedTypeSymbol = _services.ResolveReference(reference)?.GetTypeByMetadataName(owner.MetadataName) {
+                    for member in type.GetMembers(method.MetadataName) {
+                        if member is MethodSymbol candidate && HaveEquivalentSignature(method, candidate) {
+                            return candidate
+                        }
+                    }
+                }
+                break
+            }
+            current = previous
+        }
+        return null
+    }
+
+    private static func HaveEquivalentSignature(source: MethodSymbol, metadata: MethodSymbol) -> bool {
+        if source.Arity != metadata.Arity || source.Parameters.Length != metadata.Parameters.Length {
+            return false
+        }
+
+        for i in 0..source.Parameters.Length {
+            if source.Parameters[i].RefKind != metadata.Parameters[i].RefKind ||
+                !HaveEquivalentType(source.Parameters[i].Type, metadata.Parameters[i].Type) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func HaveEquivalentType(source: TypeSymbol, metadata: TypeSymbol) -> bool {
+        if source.SpecialType != SpecialType.None || metadata.SpecialType != SpecialType.None {
+            return source.SpecialType == metadata.SpecialType
+        }
+
+        if !string.Equals(source.MetadataName, metadata.MetadataName, StringComparison.Ordinal) {
+            return false
+        }
+
+        return source is not NamedTypeSymbol sourceNamed ||
+            metadata is not NamedTypeSymbol metadataNamed ||
+            sourceNamed.TypeArguments.Length == metadataNamed.TypeArguments.Length
+    }
+}

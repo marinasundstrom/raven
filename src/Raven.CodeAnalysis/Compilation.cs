@@ -308,7 +308,7 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
 
         if (previousScriptCompilation is not null)
         {
-            references = SubmissionCompilationState.AddPreviousReferences(
+            references = AddPreviousReferences(
                 references,
                 previousScriptCompilation,
                 previousScriptCompilationReference);
@@ -438,11 +438,11 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     internal ImmutableArray<Symbol> GetPreviousSubmissionDeclarations()
         => IsSubmission ? SubmissionState.GetPreviousDeclarations() : ImmutableArray<Symbol>.Empty;
 
-    internal bool TryGetSubmissionVariable(LocalSymbol local, out SubmissionVariableSymbol variable)
+    internal bool TryGetSubmissionVariable(LocalSymbol local, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out SubmissionVariableSymbol? variable)
     {
         if (!IsSubmission)
         {
-            variable = null!;
+            variable = null;
             return false;
         }
 

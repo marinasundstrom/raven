@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Script submission state and binder (2026-12-15)
+
+The submission binder receives the visible declarations from earlier
+submissions. Both state implementations publish the declarations, variable
+slots and slot count together. A shadowing variable gets a new slot and
+overloads retain their order. A continuation reuses the declaration array
+unless an emitted reference supplies a replacement method.
+
+The C# compilation supplies previous state, assembly identity, reference
+resolution and current declarations through SubmissionServices. The Raven
+tests supply these services directly until the top-level semantic model and
+compilation adapter have been ported.
+
+On .NET 11, 71 focused tests including C# script execution and 5,894 C#
+parity tests passed. The isolated Raven binder and submission state passed
+IL verification and 342 shared tests with dependencies from the integration
+snapshot. This includes concurrent initialization and a three-submission chain.
+
 ## Compilation unit binder (2026-12-15)
 
 Each compilation unit supplies the semantic model inherited by its local
