@@ -682,6 +682,13 @@ top-level function helpers. Projections mask text without changing its length or
 newlines, preserve namespace envelopes, and reparse with equivalent options and
 the original file path. Position queries retain half-open declaration boundaries.
 
+When macro signature checking reports errors, recovery can mask individual
+`macro` declarations or types implementing `IMacroDefinition` or
+`IMacroExecutor` that qualify as local providers. It matches diagnostics
+by syntax tree identity and full declaration span. If an error has no
+such owner, or no usable macro remains, the compiler skips the partial
+build. A retained sibling must still compile without the masked code.
+
 
 `AttachedMacroContext` separates syntax/argument behavior from its compiler-host
 adapter. Its public C# constructor, Compilation/SemanticModel properties and null

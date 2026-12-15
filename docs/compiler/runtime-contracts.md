@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## Recovery in mixed local macro partitions (2026-12-15)
+
+Recovery recognizes top-level and namespace macro declarations and
+locally constructible macro providers. It preserves source coordinates
+when masking a broken declaration. An error outside these declarations
+prevents partial compilation, as does a second failure after masking.
+The original diagnostics remain visible. This is compiler recovery on
+the .NET host and does not change the target runtime contract.
+
 ## Reused local macro diagnostics (2026-12-15)
 
 A local macro partition can contain diagnostics from the authored

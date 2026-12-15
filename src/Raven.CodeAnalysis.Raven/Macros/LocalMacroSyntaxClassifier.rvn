@@ -2,6 +2,7 @@ namespace Raven.CodeAnalysis.Macros
 
 import System.*
 import System.Collections.Generic.*
+import System.Collections.Immutable.*
 import System.Linq.*
 import Raven.CodeAnalysis.Syntax.*
 import Raven.CodeAnalysis.Text.*
@@ -128,8 +129,11 @@ internal static class LocalMacroSyntaxClassifier {
             .Any((attribute) => IsMarkerAttribute(attribute, markerName, markerAttributeName))
     }
 
+    private static func HasLocalMacroMarker(declaration: TypeDeclarationSyntax) -> bool =>
+        HasMarkerAttribute(declaration, DeclarationMarkerName, DeclarationMarkerAttributeName)
+
     private static func IsLocalMacroDeclaration(declaration: TypeDeclarationSyntax) -> bool {
-        return HasMarkerAttribute(declaration, DeclarationMarkerName, DeclarationMarkerAttributeName) || (ImplementsMacroInterface(declaration) && HasParameterlessConstructionShape(declaration))
+        return HasLocalMacroMarker(declaration) || (ImplementsMacroInterface(declaration) && HasParameterlessConstructionShape(declaration))
     }
 
     private static func HasParameterlessConstructionShape(declaration: TypeDeclarationSyntax) -> bool {
@@ -201,6 +205,79 @@ internal static class LocalMacroSyntaxClassifier {
         return string.Equals(identifier.ValueText, markerName, StringComparison.Ordinal) ||
             string.Equals(identifier.ValueText, markerAttributeName, StringComparison.Ordinal)
     }
+
+    internal static func RecoverValidTrees(trees: SyntaxTree[], diagnostics: ImmutableArray<Diagnostic>) -> SyntaxTree[] {
+        let errors = Dictionary<SyntaxTree, List<TextSpan>>()
+        for diagnostic in diagnostics {
+            if diagnostic.Severity != DiagnosticSeverity.Error {
+                continue
+            }
+
+            let tree: SyntaxTree = diagnostic.Location.SourceTree else {
+                return []
+            }
+
+            if !errors.TryGetValue(tree, out var spans) {
+                if !trees.Contains(tree) {
+                    return []
+                }
+
+                spans = List<TextSpan>()
+                errors.Add(tree, spans)
+            }
+
+            spans.Add(diagnostic.Location.SourceSpan)
+        }
+
+        if errors.Count == 0 {
+            return []
+        }
+
+        let result = trees.ToArray()
+        var hasValidMacro = false
+        for i in 0..trees.Length {
+            let tree = trees[i]
+            if !errors.TryGetValue(tree, out let spans) {
+                if !hasValidMacro {
+                    hasValidMacro = RecoverableDeclarations(tree).Any()
+                }
+                continue
+            }
+
+            // Declarations are disjoint and in source order. Consume all errors in each declaration together.
+            spans.Sort()
+            var next = 0
+            let invalid = List<MemberDeclarationSyntax>()
+            for declaration in RecoverableDeclarations(tree) {
+                let span = declaration.FullSpan
+                let first = next
+                while next < spans.Count && span.Contains(spans[next]) {
+                    next++
+                }
+
+                if first == next {
+                    hasValidMacro = true
+                } else {
+                    invalid.Add(declaration)
+                }
+            }
+
+            if next != spans.Count {
+                return []
+            }
+
+            result[i] = CreateConsumerProjection(tree, invalid)
+        }
+
+        return if hasValidMacro then result else []
+    }
+
+    private static func RecoverableDeclarations(tree: SyntaxTree) -> IEnumerable<MemberDeclarationSyntax> =>
+        tree.GetRoot().DescendantNodes().OfType<MemberDeclarationSyntax>().Where(static func(member) =>
+            (member.Parent is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax) &&
+            (member is MacroDeclarationSyntax ||
+                member is TypeDeclarationSyntax type && ImplementsMacroInterface(type) &&
+                (HasParameterlessConstructionShape(type) || HasLocalMacroMarker(type))))
 
     private static func CreateConsumerProjection(syntaxTree: SyntaxTree, declarations: IReadOnlyList<MemberDeclarationSyntax>) -> SyntaxTree {
         let text = syntaxTree.GetText()!.ToString().ToCharArray()

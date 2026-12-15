@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Local macro recovery (2026-12-15)
+
+Moved declaration recovery into the shared syntax classifier in C# and
+Raven. It uses the same source masking and parsing operations as the
+consumer projection. The C# bootstrap path calls it before retrying
+compilation of the surviving declarations.
+
+On .NET 11, 118 focused macro and workspace tests and all 5,573 C# parity
+cases passed. The isolated Raven classifier passed all 28 cases and IL
+verification. Both mixed-form expansions ran in the bootstrap compiler.
+
 ## Local macro reuse (2026-12-15)
 
 Ported activation checks, partition equivalence, publication and adoption,

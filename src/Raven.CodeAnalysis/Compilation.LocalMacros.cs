@@ -46,7 +46,7 @@ public partial class Compilation
         var macroImplementationCompilation = _macroSignatureCompilation;
         if (signatureDiagnostics.Any(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
         {
-            macroTreesToCompile = CreateValidLocalMacroTrees(signatureDiagnostics);
+            macroTreesToCompile = LocalMacroSyntaxClassifier.RecoverValidTrees(_macroSyntaxTrees, signatureDiagnostics);
             if (macroTreesToCompile.Length == 0)
                 return CompleteFailedLocalMacroPartition(signatureDiagnostics);
 
@@ -187,75 +187,6 @@ public partial class Compilation
                 authored.Descriptor == emitted.Descriptor &&
                 authored.Severity == emitted.Severity &&
                 authored.GetMessageArgs().SequenceEqual(emitted.GetMessageArgs()))));
-    }
-
-    private SyntaxTree[] CreateValidLocalMacroTrees(ImmutableArray<Diagnostic> diagnostics)
-    {
-        var invalidDeclarations = new Dictionary<SyntaxTree, HashSet<TextSpan>>();
-        foreach (var diagnostic in diagnostics)
-        {
-            if (diagnostic.Severity != DiagnosticSeverity.Error)
-                continue;
-
-            var syntaxTree = diagnostic.Location.SourceTree;
-            if (syntaxTree is null || !_macroSyntaxTrees.Contains(syntaxTree))
-                return [];
-
-            var declaration = syntaxTree.GetRoot()
-                .DescendantNodes()
-                .OfType<MacroDeclarationSyntax>()
-                .FirstOrDefault(candidate =>
-                    candidate.FullSpan.Contains(diagnostic.Location.SourceSpan));
-            if (declaration is null)
-                return [];
-
-            if (!invalidDeclarations.TryGetValue(syntaxTree, out var spans))
-            {
-                spans = [];
-                invalidDeclarations.Add(syntaxTree, spans);
-            }
-
-            spans.Add(declaration.FullSpan);
-        }
-
-        if (invalidDeclarations.Count == 0)
-            return [];
-
-        var validDeclarationCount = _macroSyntaxTrees
-            .SelectMany(static tree => tree.GetRoot()
-                .DescendantNodes()
-                .OfType<MacroDeclarationSyntax>())
-            .Count(declaration =>
-                !invalidDeclarations.TryGetValue(declaration.SyntaxTree, out var spans) ||
-                !spans.Contains(declaration.FullSpan));
-        if (validDeclarationCount == 0)
-            return [];
-
-        return _macroSyntaxTrees
-            .Select(tree => invalidDeclarations.TryGetValue(tree, out var spans)
-                ? MaskLocalMacroDeclarations(tree, spans)
-                : tree)
-            .ToArray();
-    }
-
-    private static SyntaxTree MaskLocalMacroDeclarations(
-        SyntaxTree syntaxTree,
-        HashSet<TextSpan> declarationSpans)
-    {
-        var source = syntaxTree.GetText()!.ToString().ToCharArray();
-        foreach (var span in declarationSpans)
-        {
-            for (var position = span.Start; position < span.End; position++)
-            {
-                if (source[position] is not ('\r' or '\n'))
-                    source[position] = ' ';
-            }
-        }
-
-        return SyntaxTree.ParseText(
-            SourceText.From(new string(source), syntaxTree.Encoding),
-            syntaxTree.Options,
-            syntaxTree.FilePath);
     }
 
     private MacroReference? CompleteFailedLocalMacroPartition(

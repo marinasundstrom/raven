@@ -937,6 +937,47 @@ public sealed class FreestandingMacroSemanticTests : CompilationTestBase
             diagnostic => ReferenceEquals(diagnostic.Location.SourceTree, macroTree));
     }
 
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MixedMacroFormsKeepTheValidSibling(bool brokenClass)
+    {
+        var source = $$"""
+            import Raven.CodeAnalysis.Macros.*
+            import Raven.CodeAnalysis.Syntax.*
+            import Raven.Macros.*
+
+            class AnswerMacro : IMacroDefinition {
+                val Name: {{(brokenClass ? "int" : "string")}} => "answer"
+                val Kind: MacroKind => MacroKind.Freestanding
+
+                func Expand(context: TokenTreeMacroContext) -> FreestandingMacroExpansionResult {
+                    FreestandingMacroExpansionResult {
+                        Expression = quote!{ 42 }
+                    }
+                }
+            }
+
+            macro Value() {
+                {{(brokenClass ? "" : "let invalid: int = \"bad\"")}}
+                expand SyntaxFactory.ParseExpression("42")
+            }
+
+            func Main() -> int => {{(brokenClass ? "Value!()" : "answer!{ }")}}
+            """;
+        var tree = SyntaxTree.ParseText(source, path: "mixed.rvn");
+        var compilation = Compilation.Create("Mixed", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddReferences(TestMetadataReferences.DefaultWithRavenMacros)
+            .AddSyntaxTreesWithLocalMacros(tree);
+        var consumer = Assert.Single(compilation.SyntaxTrees);
+        var invocation = Assert.Single(consumer.GetRoot().DescendantNodes().OfType<FreestandingMacroExpressionSyntax>());
+        var diagnostics = compilation.GetDiagnostics();
+        var macros = Assert.Single(compilation.MacroSyntaxTrees);
+        Assert.Contains(diagnostics, d => d.Severity == DiagnosticSeverity.Error && ReferenceEquals(d.Location.SourceTree, macros));
+        Assert.DoesNotContain(diagnostics, d => d.Id == "RAVM010");
+        Assert.Equal("42", compilation.GetSemanticModel(consumer).GetMacroExpansion(invocation)?.Expression?.ToString());
+    }
+
     [Fact]
     public void InvalidMacro_DoesNotPreventValidSiblingFromExpanding()
     {

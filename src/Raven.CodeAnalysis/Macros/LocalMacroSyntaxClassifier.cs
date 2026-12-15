@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 
 using Raven.CodeAnalysis.Syntax;
@@ -174,11 +175,11 @@ internal static class LocalMacroSyntaxClassifier
             .SelectMany(static list => list.Attributes)
             .Any(attribute => IsMarkerAttribute(attribute, markerName, markerAttributeName));
 
+    private static bool HasLocalMacroMarker(TypeDeclarationSyntax declaration)
+        => HasMarkerAttribute(declaration, DeclarationMarkerName, DeclarationMarkerAttributeName);
+
     private static bool IsLocalMacroDeclaration(TypeDeclarationSyntax declaration)
-        => HasMarkerAttribute(
-                declaration,
-                DeclarationMarkerName,
-                DeclarationMarkerAttributeName) ||
+        => HasLocalMacroMarker(declaration) ||
             ImplementsMacroInterface(declaration) && HasParameterlessConstructionShape(declaration);
 
     private static bool HasParameterlessConstructionShape(TypeDeclarationSyntax declaration)
@@ -266,6 +267,77 @@ internal static class LocalMacroSyntaxClassifier
         return string.Equals(identifier.ValueText, markerName, StringComparison.Ordinal) ||
                string.Equals(identifier.ValueText, markerAttributeName, StringComparison.Ordinal);
     }
+
+    internal static SyntaxTree[] RecoverValidTrees(SyntaxTree[] trees, ImmutableArray<Diagnostic> diagnostics)
+    {
+        var errors = new Dictionary<SyntaxTree, List<TextSpan>>();
+        foreach (var diagnostic in diagnostics)
+        {
+            if (diagnostic.Severity != DiagnosticSeverity.Error)
+                continue;
+
+            if (diagnostic.Location.SourceTree is not { } tree)
+                return [];
+
+            if (!errors.TryGetValue(tree, out var spans))
+            {
+                if (!trees.Contains(tree))
+                    return [];
+
+                spans = [];
+                errors.Add(tree, spans);
+            }
+
+            spans.Add(diagnostic.Location.SourceSpan);
+        }
+
+        if (errors.Count == 0)
+            return [];
+
+        var result = trees.ToArray();
+        var hasValidMacro = false;
+        for (var i = 0; i < trees.Length; i++)
+        {
+            var tree = trees[i];
+            if (!errors.TryGetValue(tree, out var spans))
+            {
+                if (!hasValidMacro)
+                    hasValidMacro = RecoverableDeclarations(tree).Any();
+                continue;
+            }
+
+            // Declarations are disjoint and in source order. Consume all errors in each declaration together.
+            spans.Sort();
+            var next = 0;
+            var invalid = new List<MemberDeclarationSyntax>();
+            foreach (var declaration in RecoverableDeclarations(tree))
+            {
+                var span = declaration.FullSpan;
+                var first = next;
+                while (next < spans.Count && span.Contains(spans[next]))
+                    next++;
+
+                if (first == next)
+                    hasValidMacro = true;
+                else
+                    invalid.Add(declaration);
+            }
+
+            if (next != spans.Count)
+                return [];
+
+            result[i] = CreateConsumerProjection(tree, invalid);
+        }
+
+        return hasValidMacro ? result : [];
+    }
+
+    private static IEnumerable<MemberDeclarationSyntax> RecoverableDeclarations(SyntaxTree tree)
+        => tree.GetRoot().DescendantNodes().OfType<MemberDeclarationSyntax>().Where(static member =>
+            (member.Parent is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax) &&
+            (member is MacroDeclarationSyntax ||
+             member is TypeDeclarationSyntax type && ImplementsMacroInterface(type) &&
+             (HasParameterlessConstructionShape(type) || HasLocalMacroMarker(type))));
 
     private static SyntaxTree CreateConsumerProjection(
         SyntaxTree syntaxTree,

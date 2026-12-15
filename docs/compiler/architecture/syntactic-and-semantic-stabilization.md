@@ -1,5 +1,17 @@
 # Syntactic and semantic stabilization
 
+## Recovery with mixed macro declarations (2026-12-15)
+
+A broken `macro` left a valid `IMacroDefinition` class unresolved
+with RAVM010. A broken class also prevented a valid `macro` from
+expanding. Both cases failed in the C# bootstrap compiler, which only
+considered `MacroDeclarationSyntax` during recovery.
+
+The classifier now groups errors by tree and consumes ordered spans
+during one declaration walk per affected file. A declaration with
+multiple errors is masked once. Shared tests check repeated and unordered
+errors, source positions, unchanged trees and errors outside declarations.
+
 ## Mixed local macro diagnostics (2026-12-15)
 
 A broken `Inspect` declaration and a working `Answer` macro produced

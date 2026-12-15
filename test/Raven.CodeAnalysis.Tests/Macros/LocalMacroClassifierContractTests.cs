@@ -3,6 +3,7 @@ using System.Linq;
 
 using Raven.CodeAnalysis.Macros;
 using Raven.CodeAnalysis.Syntax;
+using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis.Tests.Macros;
 
@@ -138,5 +139,61 @@ public sealed class LocalMacroClassifierContractTests
         var tree = SyntaxTree.ParseText("class C {}");
         Assert.Throws<ArgumentOutOfRangeException>(() => LocalMacroSyntaxClassifier.IsLocalMacroPosition(tree, -1));
         Assert.Throws<ArgumentOutOfRangeException>(() => LocalMacroSyntaxClassifier.IsLocalMacroPosition(tree, tree.Length + 1));
+    }
+
+    [Fact]
+    public void RecoveryMasksEachBrokenDeclarationOnceAndPreservesTheWorkingSibling()
+    {
+        const string source = "macro First() {\r\n    expand bad\r\n}\r\n" +
+            "class Working : IMacroDefinition {}\r\nmacro Last() { expand missing }\r\n";
+        var tree = SyntaxTree.ParseText(source, new ParseOptions { DocumentationMode = false }, path: "mixed.rvn");
+        var first = Issue(tree, "bad");
+        var result = LocalMacroSyntaxClassifier.RecoverValidTrees([tree],
+            [Issue(tree, "missing"), first, Issue(tree, "Working", DiagnosticSeverity.Warning), first, Issue(tree, "First")]);
+
+        var recovered = Assert.Single(result);
+        var text = recovered.GetText().ToString();
+        Assert.Equal(source, tree.GetText().ToString());
+        Assert.Equal(tree.FilePath, recovered.FilePath);
+        Assert.True(tree.Options.IsEquivalentTo(recovered.Options));
+        Assert.Equal(source.Length, text.Length);
+        Assert.Equal(source.IndexOf("Working", StringComparison.Ordinal), text.IndexOf("Working", StringComparison.Ordinal));
+        Assert.DoesNotContain("First", text);
+        Assert.DoesNotContain("Last", text);
+        for (var i = 0; i < source.Length; i++)
+        {
+            if (source[i] is '\r' or '\n')
+                Assert.Equal(source[i], text[i]);
+        }
+    }
+
+    [Fact]
+    public void RecoveryKeepsUntouchedTreesAndDoesNotMatchByPath()
+    {
+        var broken = SyntaxTree.ParseText("class Broken : IMacroDefinition {}", path: "same.rvn");
+        var working = SyntaxTree.ParseText("macro Working() { expand 1 }", path: "same.rvn");
+        var result = LocalMacroSyntaxClassifier.RecoverValidTrees([broken, working], [Issue(broken, "Broken")]);
+        Assert.Equal(2, result.Length);
+        Assert.NotSame(broken, result[0]);
+        Assert.Same(working, result[1]);
+        Assert.Empty(LocalMacroSyntaxClassifier.RecoverValidTrees([working], [Issue(broken, "Broken")]));
+    }
+
+    [Fact]
+    public void RecoveryRequiresAnIndependentMacroAndErrorsConfinedToDeclarations()
+    {
+        var tree = SyntaxTree.ParseText("func Helper() => 0\nmacro Only() { expand 1 }");
+        var working = SyntaxTree.ParseText("macro Working() { expand 2 }");
+        Assert.Empty(LocalMacroSyntaxClassifier.RecoverValidTrees([tree], [Issue(tree, "Only")]));
+        Assert.Empty(LocalMacroSyntaxClassifier.RecoverValidTrees([tree, working], [Issue(tree, "Helper")]));
+        Assert.Empty(LocalMacroSyntaxClassifier.RecoverValidTrees([tree, working], [Issue(tree, "Only", DiagnosticSeverity.Warning)]));
+        Assert.Empty(LocalMacroSyntaxClassifier.RecoverValidTrees([tree, working], [new Diagnostic(Issue(tree, "Only").Descriptor, Location.None, [])]));
+    }
+
+    private static Diagnostic Issue(SyntaxTree tree, string token, DiagnosticSeverity severity = DiagnosticSeverity.Error)
+    {
+        var start = tree.GetText().ToString().IndexOf(token, StringComparison.Ordinal);
+        var descriptor = DiagnosticDescriptor.Create("TEST001", "Title", null, "", "Problem", "Test", severity);
+        return new Diagnostic(descriptor, tree.GetLocation(new TextSpan(start, token.Length)), []);
     }
 }
