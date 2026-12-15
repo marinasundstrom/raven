@@ -13,8 +13,6 @@ internal abstract partial class BlockDeclarationBinder
 {
     protected readonly List<(LocalSymbol Local, int Depth)> _localsToDispose = new();
 
-    protected abstract LocalInitializerBinding BindLocalInitializer(VariableDeclaratorSyntax variableDeclarator, VariableDeclarationSyntax decl);
-
     protected BoundVariableDeclarator BindLocalDeclaration(VariableDeclaratorSyntax syntax, bool declarationOnly = false)
     {
         var name = syntax.Identifier.ValueText;

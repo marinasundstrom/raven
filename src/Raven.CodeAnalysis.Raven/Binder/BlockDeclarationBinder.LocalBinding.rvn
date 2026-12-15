@@ -12,9 +12,6 @@ internal abstract partial class BlockDeclarationBinder {
     protected readonly field _localsToDispose: List<(Local: LocalSymbol, Depth: int)> =
         List<(Local: LocalSymbol, Depth: int)>()
 
-    protected abstract func BindLocalInitializer(variableDeclarator: VariableDeclaratorSyntax,
-        decl: VariableDeclarationSyntax) -> LocalInitializerBinding
-
     protected func BindLocalDeclaration(syntax: VariableDeclaratorSyntax,
         declarationOnly: bool = false) -> BoundVariableDeclarator {
         let name = syntax.Identifier.ValueText

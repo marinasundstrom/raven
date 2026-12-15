@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Local initializer binding (2026-12-15)
+
+The C# and Raven binders now share the decisions for annotated and inferred
+initializers, generic function aliases, delegate inference, assignment and
+constant conversion fallback, scoped diagnostics and fixed storage. Each
+binder reads the lazy method-group delegate once, including a failed lookup,
+and caches the final initializer once. The C# use-target adapter avoids a
+second disposal lookup for identical types and computes display text only
+on failure.
+
+On .NET 11, 336 focused tests, 6,005 C# parity cases, 455 isolated Raven
+cases and 57 adjacent cleanup and target-contract tests passed. The isolated
+Raven assembly passed IL verification. The shared fixture supplies annotation
+and expression binding, assignment, method-group conversion, constant
+evaluation and use-target validation. The C# compiler exercises the live
+services. The neoCLR profile tests cover compiler contracts on .NET and
+do not establish native execution.
+
 ## Individual local declarations (2026-12-15)
 
 The paired declaration binders now reuse complete locals, upgrade provisional

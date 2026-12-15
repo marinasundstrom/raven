@@ -1,0 +1,132 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class BlockDeclarationBinder {
+    protected abstract func BindLocalAnnotation(syntax: TypeSyntax, location: Location) -> TypeSymbol
+
+    protected abstract func BindLocalValue(syntax: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression
+
+    protected abstract func BindLocalMethodGroup(group: BoundMethodGroupExpression, target: NamedTypeSymbol?,
+        syntax: ExpressionSyntax) -> BoundExpression
+
+    protected abstract func TryAssignInitializer(value: BoundExpression, type: TypeSymbol, syntax: ExpressionSyntax,
+        out result: BoundExpression) -> bool
+
+    protected abstract func ReportInvalidInitializer(value: BoundExpression, type: TypeSymbol, location: Location)
+
+    protected abstract func TryEvaluateInitializer(value: BoundExpression, syntax: ExpressionSyntax, out constant: object?) -> bool
+
+    protected abstract func ValidateUseTarget(syntax: VariableDeclaratorSyntax, initializerType: TypeSymbol?, type: TypeSymbol) -> bool
+
+    private func BindLocalInitializer(syntax: VariableDeclaratorSyntax, declaration: VariableDeclarationSyntax) -> LocalInitializerBinding {
+        let annotation = syntax.TypeAnnotation?.Type
+        let location = annotation?.GetLocation() ?? declaration.BindingKeyword.GetLocation()
+        let target: TypeSymbol? = if let written: TypeSyntax = annotation {
+            BindLocalAnnotation(written, location)
+        } else {
+            null
+        }
+        let initializer = syntax.Initializer?.Value
+        let name = syntax.Identifier.ValueText
+        var function: MethodSymbol? = null
+        var originalType: TypeSymbol? = null
+        var type = target ?? BindingRuntime.ErrorTypeSymbol
+        var value: BoundExpression = if let expression: ExpressionSyntax = initializer {
+            let bound = BindLocalValue(expression, target)
+            originalType = bound.Type
+            if target is not null {
+                bound
+            } else if bound is BoundFunctionExpression lambda && lambda.Symbol is MethodSymbol method &&
+                !method.TypeParameters.IsDefaultOrEmpty && IsExplicitFunction(expression) {
+                function = method
+                type = BindingRuntime.GetSpecialType(SpecialType.System_Object)
+                bound
+            } else if let group: BoundMethodGroupExpression = bound {
+                let inferred: NamedTypeSymbol? = if group.DelegateType is NamedTypeSymbol { TypeKind: TypeKind.Delegate } candidate {
+                    candidate
+                } else {
+                    null
+                }
+                type = inferred ?? BindingRuntime.ErrorTypeSymbol
+                BindLocalMethodGroup(group, inferred, expression)
+            } else {
+                if let source: TypeSymbol = originalType {
+                    type = TypeSymbolNormalization.NormalizeForInference(source)
+                }
+                bound
+            }
+        } else {
+            DiagnosticBagExtensions.ReportLocalVariableMustBeInitialized(_diagnostics, name, syntax.Identifier.GetLocation())
+            BoundErrorExpression(type, null, BoundExpressionReason.OtherError)
+        }
+
+        var constant: object? = null
+        var computed = false
+        if initializer is ExpressionSyntax sourceSyntax && type.TypeKind != TypeKind.Error &&
+            function is null && ShouldAttemptConversion(value) {
+            let success = TryAssignInitializer(value, type, sourceSyntax, out let assigned)
+            value = assigned
+            if !success {
+                if TryEvaluateInitializer(assigned, sourceSyntax, out let raw) && raw is not null &&
+                    ConstantValueEvaluator.TryConvert(type, raw, out constant) {
+                    computed = true
+                    if assigned is BoundLiteralExpression literal && literal.Type is TypeSymbol literalType {
+                        value = BoundLiteralExpression(literal.Kind, constant ?? literal.Value, literalType, type)
+                    }
+                } else {
+                    ReportInvalidInitializer(assigned, type, sourceSyntax.GetLocation())
+                    value = BoundErrorExpression(type, null, BoundExpressionReason.TypeMismatch)
+                }
+            }
+        }
+
+        type = ValidateLocalType(type, location)
+        if declaration.ScopedKeyword.Kind == SyntaxKind.ScopedKeyword && type is not RefTypeSymbol &&
+            type.TypeKind != TypeKind.Error && !SemanticFacts.MayBeRefLike(type) {
+            DiagnosticBagExtensions.ReportScopedModifierRequiresRefLikeTypeOrReference(_diagnostics, declaration.ScopedKeyword.GetLocation())
+        }
+
+        if let source: ExpressionSyntax = initializer {
+            if !computed && declaration.BindingKeyword.Kind == SyntaxKind.ConstKeyword &&
+                type.TypeKind != TypeKind.Error && value is not BoundErrorExpression {
+                if !TryEvaluateInitializer(value, source, out let rawValue) {
+                    DiagnosticBagExtensions.ReportConstLocalMustBeConstant(_diagnostics, name, source.GetLocation())
+                } else if !ConstantValueEvaluator.TryConvert(type, rawValue, out constant) {
+                    let display = type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+                    DiagnosticBagExtensions.ReportConstLocalCannotConvert(_diagnostics, name, display, source.GetLocation())
+                }
+            }
+            CacheBoundNode(source, value)
+        }
+
+        let isFixed = initializer is PrefixOperatorExpressionSyntax { Kind: SyntaxKind.FixedExpression }
+        let address: BoundAddressOfExpression? = if isFixed then GetFixedAddress(value) else null
+        let pinned: LocalSymbol? = if address?.Type is TypeSymbol addressType && type.TypeKind != TypeKind.Error {
+            SourceLocalSymbol("<" + name + ">pinned", addressType, true, _containingSymbol,
+                _containingSymbol.ContainingType as NamedTypeSymbol, _containingSymbol.ContainingNamespace, [], [])
+        } else {
+            null
+        }
+        let dispose = !isFixed && declaration.Parent is UseDeclarationStatementSyntax && ValidateUseTarget(syntax, originalType, type)
+        return LocalInitializerBinding(type, value, constant, function, address, pinned, dispose)
+    }
+
+    private static func IsExplicitFunction(syntax: ExpressionSyntax) -> bool => syntax match {
+        ParenthesizedFunctionExpressionSyntax p => p.FuncKeyword.Kind == SyntaxKind.FuncKeyword
+        SimpleFunctionExpressionSyntax s => s.FuncKeyword.Kind == SyntaxKind.FuncKeyword
+        _ => false
+    }
+
+    protected static func ShouldAttemptConversion(expression: BoundExpression) -> bool =>
+        expression is BoundMethodGroupExpression || (expression.Type is TypeSymbol type && !type.ContainsErrorType())
+
+    private static func GetFixedAddress(expression: BoundExpression) -> BoundAddressOfExpression? {
+        var current = expression
+        while current is BoundConversionExpression conversion {
+            current = conversion.Expression
+        }
+        return current as BoundAddressOfExpression
+    }
+}

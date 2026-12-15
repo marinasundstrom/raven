@@ -7,7 +7,6 @@ using Raven.CodeAnalysis.Syntax;
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
 using DeclarationBinder = Raven.CodeAnalysis.BlockDeclarationBinder;
-using LocalInitializerBinding = Raven.CodeAnalysis.LocalInitializerBinding;
 using ScopeRuntime = Raven.CodeAnalysis.BinderRuntime;
 
 namespace Raven.CodeAnalysis.Tests;
@@ -233,6 +232,7 @@ public sealed class StatementDeclarationBindingTests
     private static NamedTypeSymbol CompleteType()
     {
         var type = Named("Core", "Item");
+        Set(type, "get_IsRefLikeType", false);
         Set(type, "get_Arity", 0);
         return type;
     }
@@ -246,19 +246,19 @@ public sealed class StatementDeclarationBindingTests
         var group = Assert.IsType<BoundLocalDeclarationStatement>(scope.BindGroup(Parse(source)));
         Assert.Equal(isUse, group.IsUsing);
         Assert.Equal(names.Split(','), group.Declarators.Select(d => d.Local.Name));
-        Assert.Equal(names.Split(',').Select(name => "bind " + name), scope.Events);
+        Assert.Equal(names.Split(',').SelectMany(name => new[] { "value", "validate" }), scope.Events);
     }
 
     [Theory]
     [InlineData("let _ = Read()", "discard")]
     [InlineData("val _ = Read()", "discard")]
     [InlineData("use _ = Open()", "dispose discard")]
-    [InlineData("var _ = Read()", "bind _")]
+    [InlineData("var _ = Read()", "value,validate")]
     public void DiscardDispatchDependsOnDeclarationKind(string source, string expected)
     {
         var scope = new Scope();
         scope.BindGroup(Parse(source));
-        Assert.Equal(expected, Assert.Single(scope.Events));
+        Assert.Equal(expected, string.Join(",", scope.Events));
     }
 
     [Fact]
@@ -266,7 +266,7 @@ public sealed class StatementDeclarationBindingTests
     {
         var scope = new Scope();
         scope.SeedVariable(Variable(Parse("const item: int = 42"), "item"));
-        Assert.Equal("bind item", Assert.Single(scope.Events));
+        Assert.Equal(["value", "validate"], scope.Events);
         Assert.True(scope.Current.IsConst);
         Assert.Equal(42, scope.Current.ConstantValue);
     }
@@ -283,7 +283,7 @@ public sealed class StatementDeclarationBindingTests
         Assert.Same(scope.Item, bound.Initializer!.Type);
         Assert.Same(bound.Local, scope.Current);
         Assert.Same(bound.Local, scope.BindLocal(syntax, declarationOnly: true).Local);
-        Assert.Equal("bind item", Assert.Single(scope.Events));
+        Assert.Equal(["value", "validate"], scope.Events);
         Assert.Equal(2, scope.Version);
         Assert.Empty(scope.Diagnostics.AsEnumerable());
     }
@@ -292,9 +292,11 @@ public sealed class StatementDeclarationBindingTests
     public void GenericFunctionAliasRetainsItsTargetAndIdentifierReference()
     {
         var scope = new Scope { Method = Make<MethodSymbol>(SymbolKind.Method, "Identity") };
-        var syntax = Variable(Parse("let item = Read()"), "item");
+        Set(scope.Method!, "get_TypeParameters", ImmutableArray.Create(Parameter("T", 0)));
+        var syntax = Variable(Parse("let item = func<T>(value: T) -> T { return value }"), "item");
         var alias = Assert.IsType<SourceFunctionValueSymbol>(scope.BindLocal(syntax).Local);
         Assert.Same(scope.Method, alias.TargetMethod);
+        Assert.Equal(0, scope.Assignments);
         Assert.Equal(syntax.Identifier.Span, Assert.Single(alias.DeclaringSyntaxReferences).Span);
         Assert.Same(alias, scope.BindLocal(syntax, declarationOnly: true).Local);
     }
@@ -333,6 +335,102 @@ public sealed class StatementDeclarationBindingTests
         scope.BindLocal(Variable(Parse("let other = Read()"), "other"));
         var resource = scope.BindLocal(Variable(Parse("use item = Open()"), "item"));
         Assert.Same(resource.Local, Assert.Single(scope.Disposals));
+    }
+
+    [Theory]
+    [InlineData("let item: int", "RAV0166")]
+    [InlineData("const item: int = Read()", "RAV0169")]
+    [InlineData("scoped let item = Read()", "RAV0354")]
+    public void InitializerDiagnosticsAreReportedOnce(string source, string id)
+    {
+        var scope = new Scope();
+        var bound = scope.BindLocal(Variable(Parse(source), "item"));
+        Assert.Same(scope.Item, bound.Type);
+        Assert.Equal(id, Assert.Single(scope.Diagnostics.AsEnumerable()).Id);
+    }
+
+    [Fact]
+    public void ConstantFallbackConvertsTheLiteralOnlyOnce()
+    {
+        var scope = new Scope { Assignable = false };
+        scope.Value = new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 42L, scope.Item);
+        var bound = scope.BindLocal(Variable(Parse("const item: int = 42"), "item"));
+        var literal = Assert.IsType<BoundLiteralExpression>(bound.Initializer);
+        Assert.Same(scope.Item, literal.ConvertedType);
+        Assert.Equal(42, literal.Value);
+        Assert.Equal(42, bound.Local.ConstantValue);
+        Assert.Equal(1, scope.Evaluations);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+    }
+
+    [Fact]
+    public void FailedAssignmentDoesNotAlsoReportANonConstant()
+    {
+        var scope = new Scope { Assignable = false };
+        var bound = scope.BindLocal(Variable(Parse("const item: int = Read()"), "item"));
+        Assert.IsType<BoundErrorExpression>(bound.Initializer);
+        Assert.Equal(["value", "invalid", "validate"], scope.Events);
+        Assert.Equal(1, scope.Evaluations);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+    }
+
+    [Fact]
+    public void ScopedRefLikeValueKeepsItsScope()
+    {
+        var scope = new Scope();
+        Set(scope.Item, "get_IsRefLikeType", true);
+        var bound = scope.BindLocal(Variable(Parse("scoped let item = Read()"), "item"));
+        Assert.Equal(ScopedKind.ScopedValue, bound.Local.ScopedKind);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+    }
+
+    [Fact]
+    public void MethodGroupUsesTheInferredDelegateType()
+    {
+        var scope = new Scope();
+        var target = CompleteType();
+        Set(target, "get_TypeKind", TypeKind.Delegate);
+        Set(target, "GetMembers", ImmutableArray<Symbol>.Empty);
+        scope.Value = new BoundMethodGroupExpression(null, [Make<MethodSymbol>(SymbolKind.Method, "Read")],
+            scope.Item, () => target);
+        var bound = scope.BindLocal(Variable(Parse("let item = Read"), "item"));
+        Assert.Same(target, bound.Type);
+        Assert.Same(target, bound.Initializer!.Type);
+        Assert.Equal(1, scope.Assignments);
+    }
+
+    [Fact]
+    public void MissingDelegateIsInferredOnce()
+    {
+        var scope = new Scope();
+        var calls = 0;
+        scope.Value = new BoundMethodGroupExpression(null, [Make<MethodSymbol>(SymbolKind.Method, "Read")],
+            scope.Item, () => { calls++; return null; });
+        var bound = scope.BindLocal(Variable(Parse("let item = Read"), "item"));
+        Assert.Same(scope.Error, bound.Type);
+        Assert.Equal(1, calls);
+        Assert.Equal(0, scope.Assignments);
+    }
+
+    [Fact]
+    public void InvalidUseTargetIsNotTrackedForDisposal()
+    {
+        var scope = new Scope { Disposable = false };
+        scope.BindLocal(Variable(Parse("use item = Read()"), "item"));
+        Assert.Empty(scope.Disposals);
+    }
+
+    [Fact]
+    public void FixedAddressInsideConversionUsesPinnedStorageWithoutDisposal()
+    {
+        var scope = new Scope();
+        var address = new BoundAddressOfExpression(null, scope.Item);
+        scope.Value = new BoundConversionExpression(address, scope.Item, default);
+        var bound = scope.BindLocal(Variable(Parse("use item = fixed &value"), "item"));
+        Assert.Same(address, bound.FixedAddressInitializer);
+        Assert.Equal("<item>pinned", bound.FixedPinnedLocal!.Name);
+        Assert.Same(address.Type, bound.FixedPinnedLocal.Type);
+        Assert.Empty(scope.Disposals);
     }
 
     private static CompilationUnitSyntax Parse(string source)
@@ -426,13 +524,47 @@ public sealed class StatementDeclarationBindingTests
         public BoundVariableDeclarator BindLocal(VariableDeclaratorSyntax node, bool declarationOnly = false)
             => BindLocalDeclaration(node, declarationOnly);
 
-        protected override LocalInitializerBinding BindLocalInitializer(VariableDeclaratorSyntax variableDeclarator, VariableDeclarationSyntax decl)
+        public BoundExpression? Value { get; set; }
+        public bool Assignable { get; init; } = true;
+        public bool Disposable { get; init; } = true;
+        public int Evaluations { get; private set; }
+        public int Assignments { get; private set; }
+
+        protected override TypeSymbol BindLocalAnnotation(TypeSyntax syntax, Location location)
         {
-            Events.Add("bind " + variableDeclarator.Identifier.ValueText);
-            return new LocalInitializerBinding(Item, new BoundTypeExpression(Item),
-                decl.BindingKeyword.Kind == SyntaxKind.ConstKeyword ? 42 : null,
-                Method, null, null, decl.Parent is UseDeclarationStatementSyntax);
+            Set(Item, "get_SpecialType", SpecialType.System_Int32);
+            return Item;
         }
+
+        protected override BoundExpression BindLocalValue(ExpressionSyntax syntax, TypeSymbol? target)
+        {
+            Events.Add("value");
+            if (Method is { } method && syntax is FunctionExpressionSyntax)
+                return new BoundFunctionExpression([], Item, new BoundTypeExpression(Item), method, Item, [], []);
+            return Value ?? new BoundTypeExpression(Item);
+        }
+
+        protected override BoundExpression BindLocalMethodGroup(BoundMethodGroupExpression group, NamedTypeSymbol? target, ExpressionSyntax syntax)
+            => target is null ? new BoundErrorExpression(Error) : new BoundTypeExpression(target);
+
+        protected override bool TryAssignInitializer(BoundExpression value, TypeSymbol type, ExpressionSyntax syntax, out BoundExpression result)
+        {
+            Assignments++;
+            result = value;
+            return Assignable;
+        }
+
+        protected override void ReportInvalidInitializer(BoundExpression value, TypeSymbol type, Location location)
+            => Events.Add("invalid");
+
+        protected override bool TryEvaluateInitializer(BoundExpression value, ExpressionSyntax syntax, out object? constant)
+        {
+            Evaluations++;
+            return ConstantValueEvaluator.TryEvaluate(syntax, out constant);
+        }
+
+        protected override bool ValidateUseTarget(VariableDeclaratorSyntax syntax, TypeSymbol? initializerType, TypeSymbol type)
+            => Disposable;
 
         protected override BoundStatement BindDiscardDeclarator(VariableDeclaratorSyntax variableDeclarator, bool isUseDeclaration)
         {

@@ -321,218 +321,55 @@ partial class BlockBinder : BlockDeclarationBinder
         return new SymbolInfo(Compilation.SourceGlobalNamespace);
     }
 
-    protected override LocalInitializerBinding BindLocalInitializer(
-        VariableDeclaratorSyntax variableDeclarator, VariableDeclarationSyntax decl)
+    protected override TypeSymbol BindLocalAnnotation(TypeSyntax syntax, Location location)
+        => EnsureTypeValidForStorageLocation(ResolveTypeSyntaxOrError(syntax), location);
+
+    protected override BoundExpression BindLocalValue(ExpressionSyntax syntax, TypeSymbol? target)
     {
-        var name = variableDeclarator.Identifier.ValueText;
-        var bindingKeyword = decl.BindingKeyword;
-        var isUseDeclaration = decl.Parent is UseDeclarationStatementSyntax;
-        var isFixedInitializer = variableDeclarator.Initializer?.Value is PrefixOperatorExpressionSyntax { Kind: SyntaxKind.FixedExpression };
-        var initializer = variableDeclarator.Initializer;
-        var isConst = bindingKeyword.IsKind(SyntaxKind.ConstKeyword);
-        var shouldDispose = isUseDeclaration && !isFixedInitializer;
+        // Only nested block expressions may use early exits, not inline if/match arms.
+        var value = BindExpressionWithTargetType(syntax, target, allowReturn: false, allowReturnInBlockExpressionsOnly: true);
+        return BindImplicitParameterlessConstructionIfNeeded(value, syntax, target);
+    }
 
-        TypeSymbol type = Compilation.ErrorTypeSymbol;
-        BoundExpression? boundInitializer = null;
-        TypeSymbol? initializerValueType = null;
-        TypeSymbol? annotatedType = null;
-        MethodSymbol? functionValueTargetMethod = null;
-        BoundAddressOfExpression? fixedAddressInitializer = null;
-        LocalSymbol? fixedPinnedLocal = null;
-        var typeLocation = variableDeclarator.TypeAnnotation?.Type.GetLocation()
-            ?? bindingKeyword.GetLocation();
-        object? constantValue = null;
-        if (variableDeclarator.TypeAnnotation is not null)
-        {
-            annotatedType = ResolveTypeSyntaxOrError(variableDeclarator.TypeAnnotation.Type);
-            annotatedType = EnsureTypeValidForStorageLocation(annotatedType, typeLocation);
-        }
-        if (initializer is not null)
-        {
-            // Initializers evaluate to values, but block expressions can still be used
-            // as scoped early-exit helpers. Allow early-exit statements inside block
-            // expressions only, while keeping inline expression arms (`if`/`match`)
-            // under expression-context restrictions.
-            boundInitializer = BindExpressionWithTargetType(
-                initializer.Value,
-                annotatedType,
-                allowReturn: false,
-                allowReturnInBlockExpressionsOnly: true);
-            boundInitializer = BindImplicitParameterlessConstructionIfNeeded(boundInitializer, initializer.Value, annotatedType);
-            initializerValueType = boundInitializer?.Type;
-        }
+    protected override BoundExpression BindLocalMethodGroup(BoundMethodGroupExpression group, NamedTypeSymbol? target, ExpressionSyntax syntax)
+        => target is null ? ReportMethodGroupRequiresDelegate(group, syntax) : ConvertMethodGroupToDelegate(group, target, syntax);
 
-        if (initializer is null)
-        {
-            if (annotatedType is not null)
-                type = annotatedType;
+    protected override bool TryAssignInitializer(BoundExpression value, TypeSymbol type, ExpressionSyntax syntax, out BoundExpression result)
+    {
+        result = BindLambdaToDelegateIfNeeded(value, type);
+        if (!IsAssignable(type, result, out var conversion))
+            return false;
 
-            _diagnostics.ReportLocalVariableMustBeInitialized(name, variableDeclarator.Identifier.GetLocation());
-            boundInitializer = new BoundErrorExpression(type, null, BoundExpressionReason.OtherError);
-        }
-        else if (variableDeclarator.TypeAnnotation is null)
-        {
-            if (boundInitializer is BoundFunctionExpression lambdaInitializer &&
-                lambdaInitializer.Symbol is MethodSymbol lambdaMethod &&
-                !lambdaMethod.TypeParameters.IsDefaultOrEmpty &&
-                initializer?.Value is FunctionExpressionSyntax functionSyntax &&
-                functionSyntax switch
-                {
-                    ParenthesizedFunctionExpressionSyntax p => p.FuncKeyword.Kind == SyntaxKind.FuncKeyword,
-                    SimpleFunctionExpressionSyntax s => s.FuncKeyword.Kind == SyntaxKind.FuncKeyword,
-                    _ => false
-                })
-            {
-                functionValueTargetMethod = lambdaMethod;
+        result = ApplyConversion(result, type, conversion, syntax);
+        return true;
+    }
 
-                // Generic function values are method aliases, not runtime delegate instances.
-                type = Compilation.GetSpecialType(SpecialType.System_Object);
-            }
-            else
-            {
-                if (boundInitializer is BoundMethodGroupExpression methodGroup)
-                {
-                    var inferredDelegate = methodGroup.DelegateType ?? methodGroup.DelegateTypeFactory?.Invoke();
-                    if (inferredDelegate is NamedTypeSymbol delegateType && delegateType.TypeKind == TypeKind.Delegate)
-                    {
-                        boundInitializer = ConvertMethodGroupToDelegate(methodGroup, delegateType, initializer.Value);
-                        CacheBoundNode(initializer.Value, boundInitializer);
-                        type = delegateType;
-                    }
-                    else
-                    {
-                        boundInitializer = ReportMethodGroupRequiresDelegate(methodGroup, initializer.Value);
-                        CacheBoundNode(initializer.Value, boundInitializer);
-                        type = Compilation.ErrorTypeSymbol;
-                    }
-                }
-                else if (boundInitializer?.Type is { } initType)
-                {
-                    type = TypeSymbolNormalization.NormalizeForInference(initType);
-                }
-                else
-                {
-                    type = Compilation.ErrorTypeSymbol;
-                }
-            }
-        }
-        else
-        {
-            type = annotatedType ?? ResolveTypeSyntaxOrError(variableDeclarator.TypeAnnotation.Type);
-        }
+    protected override void ReportInvalidInitializer(BoundExpression value, TypeSymbol type, Location location)
+        => ReportCannotAssignExpressionToType(value, type, location);
 
-        var constantValueComputed = false;
+    protected override bool TryEvaluateInitializer(BoundExpression value, ExpressionSyntax syntax, out object? constant)
+        => TryEvaluateConstant(value, syntax, out constant);
 
-        if (type.TypeKind != TypeKind.Error &&
-            initializer is not null &&
-            boundInitializer is not null &&
-            functionValueTargetMethod is null &&
-            ShouldAttemptConversion(boundInitializer))
-        {
-            boundInitializer = BindLambdaToDelegateIfNeeded(boundInitializer, type);
-            if (!IsAssignable(type, boundInitializer, out var conversion))
-            {
-                if (initializer is not null &&
-                    TryEvaluateConstant(boundInitializer, initializer.Value, out var evaluated) &&
-                    evaluated is not null &&
-                    ConstantValueEvaluator.TryConvert(type, evaluated, out var converted))
-                {
-                    constantValue = converted;
-                    constantValueComputed = true;
+    protected override bool ValidateUseTarget(VariableDeclaratorSyntax variableDeclarator, TypeSymbol? initializerValueType, TypeSymbol type)
+    {
+        var preferAsyncDispose = PrefersAsyncUseDisposal();
+        if (Compilation.Options.RuntimeDisposalContract is { UseExceptionHandling: false } && UseRequiresSuspensionCleanup(variableDeclarator))
+            _diagnostics.Report(Targets.TargetDiagnostics.UnsupportedScopeExitCleanup(variableDeclarator.GetLocation()));
 
-                    if (boundInitializer is BoundLiteralExpression literal)
-                    {
-                        var literalValue = converted ?? literal.Value;
-                        boundInitializer = new BoundLiteralExpression(literal.Kind, literalValue!, literal.Type!, type);
-                    }
+        TypeSymbol? invalid = null;
+        if (initializerValueType is { TypeKind: not TypeKind.Error } && !IsValidUseDeclarationTarget(initializerValueType, preferAsyncDispose))
+            invalid = initializerValueType;
+        else if (type.TypeKind != TypeKind.Error && !ReferenceEquals(initializerValueType, type) && !IsValidUseDeclarationTarget(type, preferAsyncDispose))
+            invalid = type;
 
-                    CacheBoundNode(initializer.Value, boundInitializer);
-                }
-                else
-                {
-                    ReportCannotAssignExpressionToType(boundInitializer, type, initializer.Value.GetLocation());
-                    boundInitializer = new BoundErrorExpression(type, null, BoundExpressionReason.TypeMismatch);
-                }
-            }
-            else
-            {
-                boundInitializer = ApplyConversion(boundInitializer, type, conversion, initializer.Value);
-                CacheBoundNode(initializer.Value, boundInitializer);
-            }
-        }
+        if (invalid is null)
+            return true;
 
-        type = EnsureTypeAccessible(type, typeLocation);
-        type = EnsureTypeValidForStorageLocation(type, typeLocation);
-
-        if (decl.ScopedKeyword.IsKind(SyntaxKind.ScopedKeyword) &&
-            type is not RefTypeSymbol &&
-            type.TypeKind != TypeKind.Error &&
-            !SemanticFacts.MayBeRefLike(type))
-        {
-            _diagnostics.ReportScopedModifierRequiresRefLikeTypeOrReference(
-                decl.ScopedKeyword.GetLocation());
-        }
-
-        if (!constantValueComputed &&
-            isConst &&
-            initializer is not null &&
-            type.TypeKind != TypeKind.Error &&
-            boundInitializer is not BoundErrorExpression)
-        {
-            if (!TryEvaluateConstant(boundInitializer!, initializer.Value, out var rawConstant))
-            {
-                _diagnostics.ReportConstLocalMustBeConstant(name, initializer.Value.GetLocation());
-            }
-            else if (!ConstantValueEvaluator.TryConvert(type, rawConstant, out constantValue))
-            {
-                var display = type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
-                _diagnostics.ReportConstLocalCannotConvert(name, display, initializer.Value.GetLocation());
-            }
-        }
-
-        if (initializer is not null && boundInitializer is not null)
-            CacheBoundNode(initializer.Value, boundInitializer);
-
-        if (isFixedInitializer)
-        {
-            fixedAddressInitializer = TryGetFixedAddressInitializer(boundInitializer);
-            if (fixedAddressInitializer is not null && type.TypeKind != TypeKind.Error)
-            {
-                fixedPinnedLocal = CreateSynthesizedPinnedLocal(variableDeclarator, name, fixedAddressInitializer.Type);
-            }
-        }
-
-        if (isUseDeclaration && !isFixedInitializer)
-        {
-            var preferAsyncDispose = PrefersAsyncUseDisposal();
-            var expectedTargetDisplay = UseDisposalUtilities.GetExpectedUseTargetDisplay(Compilation, preferAsyncDispose);
-            if (Compilation.Options.RuntimeDisposalContract is { UseExceptionHandling: false } && UseRequiresSuspensionCleanup(variableDeclarator))
-                _diagnostics.Report(Targets.TargetDiagnostics.UnsupportedScopeExitCleanup(variableDeclarator.GetLocation()));
-
-            var initializerSupportsDispose = initializerValueType is not null &&
-                IsValidUseDeclarationTarget(initializerValueType, preferAsyncDispose);
-
-            if (!initializerSupportsDispose && initializerValueType is not null && initializerValueType.TypeKind != TypeKind.Error)
-            {
-                ReportCannotConvertFromTypeToType(
-                    initializerValueType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    expectedTargetDisplay,
-                    variableDeclarator.Identifier.GetLocation());
-                shouldDispose = false;
-            }
-            else if (type.TypeKind != TypeKind.Error &&
-                     !IsValidUseDeclarationTarget(type, preferAsyncDispose))
-            {
-                ReportCannotConvertFromTypeToType(
-                    type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    expectedTargetDisplay,
-                    variableDeclarator.Identifier.GetLocation());
-                shouldDispose = false;
-            }
-        }
-
-        return new LocalInitializerBinding(type, boundInitializer, constantValue, functionValueTargetMethod,
-            fixedAddressInitializer, fixedPinnedLocal, shouldDispose);
+        ReportCannotConvertFromTypeToType(
+            invalid.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            UseDisposalUtilities.GetExpectedUseTargetDisplay(Compilation, preferAsyncDispose),
+            variableDeclarator.Identifier.GetLocation());
+        return false;
     }
 
     protected override IEnumerable<Symbol> LookupLocalDeclarationSymbols(string name, bool includeTypeFields)
@@ -637,34 +474,6 @@ partial class BlockBinder : BlockDeclarationBinder
 
             current = current.ParentBinder;
         }
-    }
-
-    private static BoundAddressOfExpression? TryGetFixedAddressInitializer(BoundExpression? expression)
-    {
-        while (expression is BoundConversionExpression conversion)
-        {
-            if (conversion.Expression is BoundAddressOfExpression addressOf)
-                return addressOf;
-
-            expression = conversion.Expression;
-        }
-
-        return expression as BoundAddressOfExpression;
-    }
-
-    private LocalSymbol CreateSynthesizedPinnedLocal(VariableDeclaratorSyntax variableDeclarator, string name, TypeSymbol type)
-    {
-        return new SourceLocalSymbol(
-            $"<{name}>pinned",
-            type,
-            isMutable: true,
-            _containingSymbol,
-            _containingSymbol?.ContainingType as NamedTypeSymbol,
-            _containingSymbol?.ContainingNamespace,
-            [],
-            [],
-            isConst: false,
-            constantValue: null);
     }
 
     private bool UseRequiresSuspensionCleanup(SyntaxNode declaration)
@@ -12589,12 +12398,6 @@ partial class BlockBinder : BlockDeclarationBinder
         }
 
         return false;
-    }
-
-    private static bool ShouldAttemptConversion(BoundExpression expression)
-    {
-        return expression is BoundMethodGroupExpression ||
-            expression.Type is { } type && !type.ContainsErrorType();
     }
 
     private BoundExpression BindLambdaToDelegateIfNeeded(BoundExpression expression, TypeSymbol targetType)
