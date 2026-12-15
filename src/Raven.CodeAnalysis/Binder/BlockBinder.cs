@@ -17,7 +17,7 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : Binder
+partial class BlockBinder : BlockDeclarationBinder
 {
     private static readonly DiagnosticDescriptor s_macroUsedLikeAType = DiagnosticDescriptor.Create(
         "RAVM015",
@@ -60,7 +60,6 @@ partial class BlockBinder : Binder
     }
 
     private readonly Symbol _containingSymbol;
-    protected readonly object _executionGate = new();
     protected readonly Dictionary<string, (LocalSymbol Symbol, int Depth)> _locals = new();
     private readonly Dictionary<string, (SourceNamedTypeSymbol Symbol, int Depth)> _localTypes = new();
     private readonly List<(LocalSymbol Local, int Depth)> _localsToDispose = new();
@@ -72,8 +71,6 @@ partial class BlockBinder : Binder
     private readonly Dictionary<FunctionExpressionRebindKey, BoundFunctionExpression> _reboundLambdaCache = new();
     private readonly Stack<TargetTypeFrame> _targetTypeStack = new();
     private readonly InvocationResolver _invocationResolver;
-    private readonly BlockDeclarationState _declarationState = new();
-    private readonly StatementDeclarationProgress _statementDeclarationProgress = new();
     private readonly HashSet<SyntaxReferenceKey> _localDeclarationUpgradesInProgress = new();
     private readonly HashSet<Symbol> _isNotNullNarrowedSymbols = new(SymbolEqualityComparer.Default);
     private int _scopeDepth;
@@ -363,121 +360,20 @@ partial class BlockBinder : Binder
         return EnsureTypeValidForStorageLocation(type, initializer.GetLocation());
     }
 
-    private void EnsurePrecedingStatementDeclarations(SyntaxNode node)
+    protected override void DeclareVariable(VariableDeclaratorSyntax declarator, bool precedingReady)
     {
-        var statement = node.AncestorsAndSelf().OfType<StatementSyntax>().FirstOrDefault();
-        if (statement?.Parent is null)
-            return;
-
-        if (statement.Parent is GlobalStatementSyntax globalStatement)
-        {
-            EnsurePrecedingGlobalStatementDeclarations(globalStatement);
-            return;
-        }
-
-        var seededThrough = _statementDeclarationProgress.GetSeededThrough(statement.Parent);
-        foreach (var sibling in statement.Parent.ChildNodes().OfType<StatementSyntax>())
-        {
-            if (sibling.Span.Start >= statement.Span.Start)
-                break;
-
-            if (sibling.Span.Start <= seededThrough)
-                continue;
-
-            EnsureStatementDeclarations(sibling);
-            _statementDeclarationProgress.MarkSeededThrough(statement.Parent, sibling.Span.Start);
-        }
+        if (TryDeclareLocalSymbolShallow(declarator, allowInitializerBinding: false, ensurePrecedingDeclarations: !precedingReady) is null)
+            _ = BindLocalDeclaration(declarator, declarationOnly: true);
     }
 
-    internal void EnsurePrecedingStatementContextForSemanticQuery(SyntaxNode node)
-    {
-        EnsurePrecedingStatementDeclarations(node);
+    protected override void BindInferredLocals(LocalDeclarationStatementSyntax statement)
+        => BindLocalDeclarationStatement(statement);
 
-        var statement = node.AncestorsAndSelf().OfType<StatementSyntax>().FirstOrDefault();
-        if (statement?.Parent is null || statement.Parent is GlobalStatementSyntax)
-            return;
+    protected override void DeclarePattern(PatternDeclarationAssignmentStatementSyntax statement)
+        => BindPatternDeclarationAssignmentStatement(statement);
 
-        foreach (var sibling in statement.Parent.ChildNodes().OfType<StatementSyntax>())
-        {
-            if (sibling.Span.Start >= statement.Span.Start)
-                break;
-
-            if (sibling is LocalDeclarationStatementSyntax localDeclaration &&
-                localDeclaration.Declaration.Declarators.Any(RequiresInferredLocalBinding))
-            {
-                _ = BindLocalDeclarationStatement(localDeclaration);
-            }
-        }
-
-        bool RequiresInferredLocalBinding(VariableDeclaratorSyntax declarator)
-            => declarator.TypeAnnotation is null &&
-               (!TryGetDeclaredLocal(declarator, out var local) ||
-                !IsCompleteLocalDeclarationType(local.Type));
-    }
-
-    private void EnsurePrecedingGlobalStatementDeclarations(GlobalStatementSyntax globalStatement)
-    {
-        if (globalStatement.Parent is null)
-            return;
-
-        var seededThrough = _statementDeclarationProgress.GetSeededThrough(globalStatement.Parent);
-        foreach (var sibling in globalStatement.Parent.ChildNodes().OfType<GlobalStatementSyntax>())
-        {
-            if (sibling.Span.Start >= globalStatement.Span.Start)
-                break;
-
-            if (sibling.Span.Start <= seededThrough)
-                continue;
-
-            EnsureStatementDeclarations(sibling.Statement);
-            _statementDeclarationProgress.MarkSeededThrough(globalStatement.Parent, sibling.Span.Start);
-        }
-    }
-
-    internal override void EnsureStatementDeclarations(StatementSyntax statement)
-    {
-        using var scope = EnterExecutionScope();
-
-        switch (statement)
-        {
-            case LocalDeclarationStatementSyntax localDeclaration:
-                EnsureVariableDeclarationDeclarations(localDeclaration.Declaration);
-                break;
-
-            case UseDeclarationStatementSyntax { InBlockClause: null } useDeclaration:
-                EnsureVariableDeclarationDeclarations(useDeclaration.Declaration);
-                break;
-
-            case PatternDeclarationAssignmentStatementSyntax patternDeclarationAssignment:
-                _ = BindPatternDeclarationAssignmentStatement(patternDeclarationAssignment);
-                break;
-
-            case FunctionStatementSyntax function:
-                _ = BindFunction(function);
-                break;
-
-            case TypeDeclarationStatementSyntax typeDeclaration:
-                _ = SemanticModel.EnsureLocalTypeDeclarationBound(typeDeclaration.Declaration, this);
-                break;
-        }
-    }
-
-    private void EnsureVariableDeclarationDeclarations(VariableDeclarationSyntax declaration)
-    {
-        if ((declaration.BindingKeyword.IsKind(SyntaxKind.LetKeyword) ||
-             declaration.BindingKeyword.IsKind(SyntaxKind.ValKeyword)) &&
-            declaration.Declarators.Count > 0 &&
-            IsDiscardDeclarator(declaration.Declarators[0]))
-        {
-            return;
-        }
-
-        foreach (var declarator in declaration.Declarators)
-        {
-            if (TryDeclareLocalSymbolShallow(declarator, allowInitializerBinding: false) is null)
-                _ = BindLocalDeclaration(declarator, declarationOnly: true);
-        }
-    }
+    protected override void DeclareLocalType(TypeDeclarationStatementSyntax statement)
+        => SemanticModel.EnsureLocalTypeDeclarationBound(statement.Declaration, this);
 
     private void BindPatternDeclarationOwner(SyntaxNode owner)
     {
@@ -1111,20 +1007,6 @@ partial class BlockBinder : Binder
             (reference.Span == variableDeclarator.Span ||
              reference.Span == variableDeclarator.Identifier.Span));
 
-    private static bool IsCompleteLocalDeclarationType(TypeSymbol type)
-        => !type.ContainsErrorType() && !IsIncompleteGenericLocalType(type);
-
-    private static bool ShouldUpgradeLocalDeclarationType(TypeSymbol existingType, TypeSymbol replacementType)
-        => !replacementType.ContainsErrorType() &&
-           !IsIncompleteGenericLocalType(replacementType) &&
-           (existingType.ContainsErrorType() || IsIncompleteGenericLocalType(existingType));
-
-    private static bool IsIncompleteGenericLocalType(TypeSymbol type)
-        => type is NamedTypeSymbol { Arity: > 0 } namedType &&
-           (namedType.IsUnboundGenericType ||
-            namedType.TypeArguments.IsDefaultOrEmpty ||
-            namedType.TypeArguments.Length < namedType.TypeParameters.Length);
-
     private static BoundAddressOfExpression? TryGetFixedAddressInitializer(BoundExpression? expression)
     {
         while (expression is BoundConversionExpression conversion)
@@ -1449,9 +1331,6 @@ partial class BlockBinder : Binder
 
     internal int ActiveLocalLookupCountForTesting => _locals.Count;
 
-    private bool TryGetDeclaredLocal(SyntaxNode declaringSyntax, [NotNullWhen(true)] out LocalSymbol? local)
-        => _declarationState.TryGetDeclaredLocal(declaringSyntax, out local);
-
     internal bool TryGetDeclaredLocalForSemanticQuery(SyntaxNode declaringSyntax, [NotNullWhen(true)] out LocalSymbol? local)
         => TryGetDeclaredLocal(declaringSyntax, out local);
 
@@ -1748,12 +1627,6 @@ partial class BlockBinder : Binder
             boundDeclarators.Add(BindLocalDeclaration(declarator));
 
         return new BoundLocalDeclarationStatement(boundDeclarators.ToImmutable(), isUsing: true);
-    }
-
-    private static bool IsDiscardDeclarator(VariableDeclaratorSyntax variableDeclarator)
-    {
-        return !variableDeclarator.Identifier.IsMissing &&
-               variableDeclarator.Identifier.Text == "_";
     }
 
     private BoundStatement BindDiscardDeclarator(

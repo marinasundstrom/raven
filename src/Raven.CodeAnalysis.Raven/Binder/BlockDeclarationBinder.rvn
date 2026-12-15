@@ -1,0 +1,165 @@
+namespace Raven.CodeAnalysis
+
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract class BlockDeclarationBinder(parent: Binder?) : Binder(parent) {
+    protected readonly field _executionGate: object = object()
+
+    protected readonly field _declarationState: BlockDeclarationState = BlockDeclarationState()
+
+    protected readonly field _statementDeclarationProgress: StatementDeclarationProgress = StatementDeclarationProgress()
+
+    protected abstract func DeclareVariable(declarator: VariableDeclaratorSyntax, precedingReady: bool)
+
+    protected abstract func BindInferredLocals(statement: LocalDeclarationStatementSyntax)
+
+    protected abstract func DeclarePattern(statement: PatternDeclarationAssignmentStatementSyntax)
+
+    protected abstract func DeclareLocalType(statement: TypeDeclarationStatementSyntax)
+
+    protected func TryGetDeclaredLocal(syntax: SyntaxNode, [NotNullWhen(true)] out local: LocalSymbol?) -> bool =>
+        _declarationState.TryGetDeclaredLocal(syntax, out local)
+
+    protected func EnsurePrecedingStatementDeclarations(node: SyntaxNode) {
+        EnsurePreceding(node, inferLocals: false)
+    }
+
+    internal func EnsurePrecedingStatementContextForSemanticQuery(node: SyntaxNode) {
+        EnsurePreceding(node, inferLocals: true)
+    }
+
+    private func EnsurePreceding(node: SyntaxNode, inferLocals: bool) {
+        let statement: StatementSyntax = node.FirstAncestorOrSelf<StatementSyntax>() else {
+            return
+        }
+        let parentNode: SyntaxNode = statement.Parent else {
+            return
+        }
+
+        let global = parentNode as GlobalStatementSyntax
+        let owner = if global is null {
+            parentNode
+        } else {
+            parentNode.Parent
+        }
+        let scope: SyntaxNode = owner else {
+            return
+        }
+
+        let limit = global?.Span.Start ?? statement.Span.Start
+        let seededThrough = _statementDeclarationProgress.GetSeededThrough(scope)
+        if seededThrough < limit {
+            for child in scope.ChildNodes() {
+                let candidate = if global is null {
+                    child as StatementSyntax
+                } else {
+                    (child as GlobalStatementSyntax)?.Statement
+                }
+                let sibling: StatementSyntax = candidate else {
+                    continue
+                }
+
+                let start = child.Span.Start
+                if start >= limit {
+                    break
+                }
+                if start <= seededThrough {
+                    continue
+                }
+
+                EnsureStatementDeclarations(sibling, precedingReady: true)
+                _statementDeclarationProgress.MarkSeededThrough(scope, start)
+            }
+        }
+
+        // All preceding declarations must be visible before inferring any initializer.
+        if !inferLocals || global is not null {
+            return
+        }
+
+        for child in scope.ChildNodes() {
+            let sibling: StatementSyntax = child else {
+                continue
+            }
+            if sibling.Span.Start >= limit {
+                break
+            }
+            if sibling is LocalDeclarationStatementSyntax local && RequiresInference(local.Declaration) {
+                BindInferredLocals(local)
+            }
+        }
+    }
+
+    private func RequiresInference(declaration: VariableDeclarationSyntax) -> bool {
+        for declarator in declaration.Declarators {
+            if declarator.TypeAnnotation is not null {
+                continue
+            }
+            if !TryGetDeclaredLocal(declarator, out let local) {
+                return true
+            }
+            if !IsCompleteLocalDeclarationType(local!.Type) {
+                return true
+            }
+        }
+        return false
+    }
+
+    internal override func EnsureStatementDeclarations(statement: StatementSyntax) {
+        EnsureStatementDeclarations(statement, precedingReady: false)
+    }
+
+    private func EnsureStatementDeclarations(statement: StatementSyntax, precedingReady: bool) {
+        lock _executionGate {
+            match statement {
+                LocalDeclarationStatementSyntax local => DeclareVariables(local.Declaration, precedingReady)
+                UseDeclarationStatementSyntax resource when resource.InBlockClause is null =>
+                    DeclareVariables(resource.Declaration, precedingReady)
+                PatternDeclarationAssignmentStatementSyntax pattern => DeclarePattern(pattern)
+                FunctionStatementSyntax function => {
+                    BindFunction(function)
+                }
+                TypeDeclarationStatementSyntax type => DeclareLocalType(type)
+                _ => {}
+            }
+        }
+    }
+
+    private func DeclareVariables(declaration: VariableDeclarationSyntax, precedingReady: bool) {
+        let declarators = declaration.Declarators
+        if declaration.BindingKeyword.Kind is (SyntaxKind.LetKeyword or SyntaxKind.ValKeyword) &&
+            declarators.Count > 0 && IsDiscardDeclarator(declarators[0]) {
+            return
+        }
+
+        for declarator in declarators {
+            DeclareVariable(declarator, precedingReady)
+        }
+    }
+
+    protected static func IsDiscardDeclarator(declarator: VariableDeclaratorSyntax) -> bool =>
+        !declarator.Identifier.IsMissing && declarator.Identifier.Text == "_"
+
+    protected static func IsCompleteLocalDeclarationType(type: TypeSymbol) -> bool =>
+        !type.ContainsErrorType() && !IsIncompleteGenericLocalType(type)
+
+    protected static func ShouldUpgradeLocalDeclarationType(existingType: TypeSymbol, replacementType: TypeSymbol) -> bool =>
+        IsCompleteLocalDeclarationType(replacementType) && !IsCompleteLocalDeclarationType(existingType)
+
+    protected static func IsIncompleteGenericLocalType(type: TypeSymbol) -> bool {
+        let named: NamedTypeSymbol = type else {
+            return false
+        }
+        if named.Arity <= 0 {
+            return false
+        }
+        if named.IsUnboundGenericType {
+            return true
+        }
+
+        let arguments = named.TypeArguments
+        return arguments.IsDefaultOrEmpty || arguments.Length < named.TypeParameters.Length
+    }
+}

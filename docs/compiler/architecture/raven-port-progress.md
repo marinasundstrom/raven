@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preceding statement declarations (2026-12-15)
+
+The shared binder hierarchy now has a block declaration layer in both
+languages. It owns the execution gate, local declaration state, sibling
+progress and the decision to upgrade inferred types. A semantic query
+finds its statement once, declares earlier siblings in order, then revisits
+only block locals that need inference. Standalone declarations retain their
+preceding lookup. An ordered scan avoids recursively walking the same
+prefix for every local.
+
+The C# block binder implements the variable, pattern, local type and
+initializer hooks. Shared tests exercise those boundaries through a derived
+binder while the Raven implementations of those hooks are pending.
+On .NET 11, 168 focused compiler and workspace cases and 5,967 C# parity
+cases passed. The isolated Raven binder assembly passed IL verification
+and 417 cases against the integration snapshot.
+
 ## Block declaration state and statement progress (2026-12-15)
 
 C# and Raven now store the local symbol and lexical scope in one entry.
