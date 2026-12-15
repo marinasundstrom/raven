@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Full Raven library integration at `8d96e8f01` (2026-12-15)
+
+The frozen .NET 11 bootstrap driver built the Raven library in 57m48s
+with 3,366 warnings and zero errors. All 5,575 Raven parity tests and
+5,511 C# parity tests passed without skips. The isolated harness used
+`ProduceReferenceAssembly=false` to reference the preserved seed DLL
+directly. The driver, both copies of the seed used by the tests and
+the emitted Raven library match the SHA-256 hashes in
+`artifacts/compiler-port/integration-8d96e8f01/manifest.json`.
+
+This checkpoint predates incremental descriptor storage and transfer.
+The port still depends on C# services. Native neoCLR execution and
+self-hosting remain unverified.
+
 ## Incremental compilation state (2026-12-15)
 
 Ported tree-local descriptor storage, change tracking, matched owners
