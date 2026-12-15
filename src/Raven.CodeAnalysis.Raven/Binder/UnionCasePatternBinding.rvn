@@ -1,0 +1,153 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface UnionCasePatternServices {
+    val ErrorType: TypeSymbol { get; }
+
+    val UnitType: TypeSymbol { get; }
+
+    func BindArgument(syntax: PatternSyntax, expected: TypeSymbol?) -> BoundPattern
+
+    func BindDesignation(syntax: VariableDesignationSyntax?, type: TypeSymbol) -> BoundDesignator?
+}
+
+internal static class UnionCasePatternBinding {
+    internal static func TryBind(services: UnionCasePatternServices, diagnostics: DiagnosticBag,
+        name: string, qualifier: TypeSymbol?, input: TypeSymbol?, arguments: ImmutableArray<PatternSyntax>,
+        designation: VariableDesignationSyntax?, nameLocation: Location, argumentsLocation: Location, bareIdentifier: bool) -> BoundPattern? {
+        let lookup: TypeSymbol = (qualifier ?? input)?.GetNonNullableType() else {
+            return null
+        }
+        let carrier: UnionSymbol = lookup.TryGetUnion() ?? lookup.TryGetUnionCase()?.Union else {
+            return null
+        }
+
+        let cases = carrier.DeclaredCaseTypes
+        if cases.IsDefaultOrEmpty {
+            return null
+        }
+
+        for candidate in cases {
+            if !string.Equals(candidate.Name, name, StringComparison.Ordinal) {
+                continue
+            }
+
+            let variant = (Project(candidate, carrier) as UnionCaseTypeSymbol) ?? candidate
+            let accessor: MethodSymbol = UnionPatternAccessors.ForBinding(lookup, carrier, variant) else {
+                return if bareIdentifier {
+                    null
+                } else {
+                    BoundDiscardPattern(services.ErrorType, BoundExpressionReason.NotFound)
+                }
+            }
+
+            let bound = BindArguments(services, diagnostics, variant, arguments, argumentsLocation)
+            let designator = if bareIdentifier {
+                null
+            } else {
+                services.BindDesignation(designation, variant)
+            }
+            return BoundCasePattern(variant, accessor, bound, designator)
+        }
+
+        // Bare identifiers may still denote constants or types.
+        if bareIdentifier {
+            return null
+        }
+
+        DiagnosticBagExtensions.ReportCasePatternCaseNotFound(diagnostics,
+            carrier.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), name, nameLocation)
+        return BoundDiscardPattern(services.ErrorType, BoundExpressionReason.NotFound)
+    }
+
+    private static func BindArguments(services: UnionCasePatternServices, diagnostics: DiagnosticBag,
+        variant: UnionCaseTypeSymbol, arguments: ImmutableArray<PatternSyntax>, location: Location) -> ImmutableArray<BoundPattern> {
+        let parameters = variant.ConstructorParameters
+        if arguments.IsEmpty {
+            if parameters.IsEmpty {
+                return ImmutableArray<BoundPattern>.Empty
+            }
+
+            if parameters.Length == 1 {
+                let unitType = services.UnitType
+                let payload = parameters[0].Type
+                if payload.SpecialType == SpecialType.System_Unit || SymbolEqualityComparer.Default.Equals(payload, unitType) {
+                    return ImmutableArray.Create<BoundPattern>(BoundConstantPattern(BoundUnitExpression(unitType)))
+                }
+            }
+        }
+
+        if arguments.Length != parameters.Length {
+            DiagnosticBagExtensions.ReportCasePatternArgumentCountMismatch(diagnostics,
+                variant.Name, parameters.Length, arguments.Length, location)
+        }
+
+        let bound = ImmutableArray.CreateBuilder<BoundPattern>(Math.Max(parameters.Length, arguments.Length))
+        for i in 0..arguments.Length {
+            let expected = if i < parameters.Length {
+                parameters[i].Type
+            } else {
+                null
+            }
+            bound.Add(services.BindArgument(arguments[i], expected))
+        }
+        while bound.Count < parameters.Length {
+            bound.Add(BoundDiscardPattern(parameters[bound.Count].Type, BoundExpressionReason.TypeMismatch))
+        }
+        return bound.MoveToImmutable()
+    }
+
+    internal static func Project(variant: NamedTypeSymbol, carrier: NamedTypeSymbol) -> NamedTypeSymbol {
+        if !variant.IsGenericType {
+            return variant
+        }
+
+        let parameters = variant.TypeParameters
+        let unionParameters = carrier.TypeParameters
+        let arguments = carrier.TypeArguments
+        if parameters.IsDefaultOrEmpty || unionParameters.IsDefaultOrEmpty || arguments.IsDefaultOrEmpty {
+            return variant
+        }
+
+        let definition = (variant.OriginalDefinition as UnionCaseTypeSymbol) ?? (variant as UnionCaseTypeSymbol)
+        var projected: TypeSymbol[]? = null
+        for i in 0..parameters.Length {
+            let parameter = parameters[i]
+            var mapped: TypeSymbol = parameter
+            if definition is not UnionCaseTypeSymbol source || !UnionFacts.TryProjectCaseTypeParameterFromUnionArguments(
+                source, parameter, unionParameters, arguments, out mapped) {
+                for j in 0..Math.Min(unionParameters.Length, arguments.Length) {
+                    if string.Equals(unionParameters[j].Name, parameter.Name, StringComparison.Ordinal) {
+                        mapped = arguments[j]
+                        break
+                    }
+                }
+            }
+
+            if let existing: TypeSymbol[] = projected {
+                existing[i] = mapped
+                continue
+            }
+            if SymbolEqualityComparer.Default.Equals(mapped, parameter) {
+                continue
+            }
+
+            let buffer = TypeSymbol[](parameters.Length)
+            for j in 0..i {
+                buffer[j] = parameters[j]
+            }
+            buffer[i] = mapped
+            projected = buffer
+        }
+
+        return if let types: TypeSymbol[] = projected {
+            (NamedTypeSymbol)variant.Construct(types)
+        } else {
+            variant
+        }
+    }
+}

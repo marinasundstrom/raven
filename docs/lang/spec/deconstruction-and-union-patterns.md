@@ -72,8 +72,10 @@ or stylistic clarity:
 * `.Case(...)` — target-typed/member shorthand when the scrutinee determines the
   union.
 
-For a case carrying a single `unit` payload, a bare `Case` pattern is sugar for
-`Case(())`.
+For a case carrying a single `unit` payload, both `Case` and `Case()` are
+shorthand for `Case(())`. This rule uses the payload type after generic
+substitution. For example, if `Ok` carries a value of type `T` and `T` is
+`int`, the pattern `.Ok()` reports `RAV2106`. Use `.Ok(_)` to ignore the value.
 
 Parenthesized unions do not synthesize case names. They are matched using the
 ordinary pattern for one of their declared variant types:

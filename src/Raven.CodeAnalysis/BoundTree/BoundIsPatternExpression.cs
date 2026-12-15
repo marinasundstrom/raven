@@ -494,58 +494,12 @@ internal partial class BlockBinder
                 Designation: SingleVariableDesignationSyntax { Identifier: { Kind: SyntaxKind.None } }
             })
         {
-            // Prefer DU-case interpretation for bare identifiers in pattern position.
-            // Example: `match r { Ok => ...; Error(val e) => ... }`
-            var lookupType = inputType?.GetNonNullableType();
-            var unionType = lookupType?.TryGetUnion()
-                ?? lookupType?.TryGetUnionCase()?.Union;
-
-            if (unionType is not null)
+            var location = identifierType.GetLocation();
+            if (UnionCasePatternBinding.TryBind(this, _diagnostics, identifierType.Identifier.ValueText,
+                null, inputType, [], null, location, location, bareIdentifier: true) is { } casePattern)
             {
-                var caseName = identifierType.Identifier.ValueText;
-                var caseSymbol = unionType.DeclaredCaseTypes.FirstOrDefault(c => c.Name == caseName);
-
-                if (caseSymbol is not null)
-                {
-                    if (caseSymbol is NamedTypeSymbol caseNamed &&
-                        unionType is NamedTypeSymbol unionNamed)
-                    {
-                        caseSymbol = ProjectCaseSymbolToUnionArguments(caseNamed, unionNamed) as UnionCaseTypeSymbol
-                            ?? caseSymbol;
-                    }
-
-                    var tryGetMethod = UnionPatternAccessors.ForBinding(lookupType!, unionType, caseSymbol);
-                    if (tryGetMethod is not null)
-                    {
-                        var parameters = caseSymbol.ConstructorParameters;
-                        var boundArguments = ImmutableArray.CreateBuilder<BoundPattern>(parameters.Length);
-                        var implicitUnitArgument = parameters.Length == 1;
-
-                        if (implicitUnitArgument && IsUnitType(parameters[0].Type))
-                        {
-                            var unitType = Compilation.GetSpecialType(SpecialType.System_Unit);
-                            boundArguments.Add(new BoundConstantPattern(new BoundUnitExpression(unitType)));
-                        }
-                        else
-                        {
-                            if (parameters.Length != 0)
-                            {
-                                _diagnostics.ReportCasePatternArgumentCountMismatch(
-                                    caseSymbol.Name,
-                                    parameters.Length,
-                                    0,
-                                    identifierType.GetLocation());
-                            }
-
-                            for (var i = 0; i < parameters.Length; i++)
-                                boundArguments.Add(new BoundDiscardPattern(parameters[i].Type, BoundExpressionReason.TypeMismatch));
-                        }
-
-                        var casePattern = new BoundCasePattern(caseSymbol, tryGetMethod, boundArguments.ToImmutable());
-                        CacheBoundNode(syntax, casePattern);
-                        return casePattern;
-                    }
-                }
+                CacheBoundNode(syntax, casePattern);
+                return casePattern;
             }
 
             // Try bind as a value expression first.
@@ -876,7 +830,7 @@ internal partial class BlockBinder
                 }
                 else if (inputType.TryGetUnion() is NamedTypeSymbol carrier)
                 {
-                    patternType = ProjectCaseSymbolToUnionArguments(caseExpression.CaseType, carrier);
+                    patternType = UnionCasePatternBinding.Project(caseExpression.CaseType, carrier);
                 }
             }
             var declaredType = expression is BoundTypeExpression && syntax.Expression is TypeSyntax typeSyntax
@@ -1422,64 +1376,6 @@ internal partial class BlockBinder
             ?? BindCasePatternAsConstant(syntax, qualifierType, inputType);
     }
 
-    private static NamedTypeSymbol ProjectCaseSymbolToUnionArguments(NamedTypeSymbol caseType, NamedTypeSymbol unionType)
-    {
-        if (!caseType.IsGenericType || caseType.TypeParameters.IsDefaultOrEmpty)
-            return caseType;
-
-        var unionTypeParameters = unionType.TypeParameters;
-        var unionTypeArguments = unionType.TypeArguments;
-        if (unionTypeParameters.IsDefaultOrEmpty || unionTypeArguments.IsDefaultOrEmpty)
-            return caseType;
-
-        var nameToArgument = new Dictionary<string, TypeSymbol>(StringComparer.Ordinal);
-        var count = Math.Min(unionTypeParameters.Length, unionTypeArguments.Length);
-        for (var i = 0; i < count; i++)
-            nameToArgument[unionTypeParameters[i].Name] = unionTypeArguments[i];
-
-        var caseDefinition = caseType.OriginalDefinition as UnionCaseTypeSymbol ?? caseType as UnionCaseTypeSymbol;
-        var unionDefinition = unionType.OriginalDefinition as NamedTypeSymbol ?? unionType;
-        var projectedArguments = new TypeSymbol[caseType.TypeParameters.Length];
-        var changed = false;
-        for (var i = 0; i < caseType.TypeParameters.Length; i++)
-        {
-            var parameter = caseType.TypeParameters[i];
-            TypeSymbol? mapped = null;
-            if (caseDefinition is UnionCaseTypeParameterMapping mappingProvider &&
-                mappingProvider.TryGetProjectedUnionTypeParameter(parameter, out var unionParameter))
-            {
-                var unionIndex = -1;
-                for (var unionParameterIndex = 0; unionParameterIndex < unionDefinition.TypeParameters.Length; unionParameterIndex++)
-                {
-                    if (SymbolEqualityComparer.Default.Equals(unionDefinition.TypeParameters[unionParameterIndex], unionParameter))
-                    {
-                        unionIndex = unionParameterIndex;
-                        break;
-                    }
-                }
-
-                if (unionIndex >= 0 && unionIndex < unionTypeArguments.Length)
-                    mapped = unionTypeArguments[unionIndex];
-            }
-
-            if (mapped is null)
-                nameToArgument.TryGetValue(parameter.Name, out mapped);
-
-            if (mapped is not null)
-            {
-                projectedArguments[i] = mapped;
-                if (!SymbolEqualityComparer.Default.Equals(mapped, parameter))
-                    changed = true;
-            }
-            else
-            {
-                projectedArguments[i] = parameter;
-            }
-        }
-
-        return changed ? (NamedTypeSymbol)caseType.Construct(projectedArguments) : caseType;
-    }
-
     private BoundPattern BindCasePatternAsConstant(
         MemberPatternSyntax syntax,
         TypeSymbol? qualifierType,
@@ -1613,90 +1509,9 @@ internal partial class BlockBinder
         Location argumentListLocation,
         out BoundPattern? pattern)
     {
-        pattern = null;
-
-        var lookupType = (qualifierType ?? inputType)?.GetNonNullableType();
-        if (lookupType is null)
-            return false;
-
-        var unionType = lookupType.TryGetUnion()
-            ?? lookupType.TryGetUnionCase()?.Union;
-
-        if (unionType is null)
-            return false;
-
-        if (unionType.DeclaredCaseTypes.IsDefaultOrEmpty)
-            return false;
-
-        var caseSymbol = unionType.DeclaredCaseTypes.FirstOrDefault(c => c.Name == caseName);
-        if (caseSymbol is null)
-        {
-            _diagnostics.ReportCasePatternCaseNotFound(
-                unionType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                caseName,
-                caseNameLocation);
-
-            pattern = new BoundDiscardPattern(Compilation.ErrorTypeSymbol, BoundExpressionReason.NotFound);
-            return true;
-        }
-
-        if (caseSymbol is NamedTypeSymbol caseNamed &&
-            unionType is NamedTypeSymbol unionNamed)
-        {
-            caseSymbol = ProjectCaseSymbolToUnionArguments(caseNamed, unionNamed) as UnionCaseTypeSymbol
-                ?? caseSymbol;
-        }
-
-        var tryGetMethod = UnionPatternAccessors.ForBinding(lookupType, unionType, caseSymbol);
-        if (tryGetMethod is null)
-        {
-            pattern = new BoundDiscardPattern(Compilation.ErrorTypeSymbol, BoundExpressionReason.NotFound);
-            return true;
-        }
-
-        var parameters = caseSymbol.ConstructorParameters;
-        var argumentCount = arguments.Length;
-        var implicitUnitArgument = argumentCount == 0 && parameters.Length == 1;
-
-        if (!implicitUnitArgument && argumentCount != parameters.Length)
-        {
-            _diagnostics.ReportCasePatternArgumentCountMismatch(
-                caseSymbol.Name,
-                parameters.Length,
-                argumentCount,
-                argumentListLocation);
-        }
-
-        var boundArguments = ImmutableArray.CreateBuilder<BoundPattern>(Math.Max(parameters.Length, argumentCount));
-        var elementCount = Math.Min(parameters.Length, argumentCount);
-        var matchedArguments = elementCount;
-
-        if (implicitUnitArgument)
-        {
-            var unitType = Compilation.GetSpecialType(SpecialType.System_Unit);
-            boundArguments.Add(new BoundConstantPattern(new BoundUnitExpression(unitType)));
-            elementCount = 0;
-            matchedArguments = 1;
-        }
-
-        for (var i = 0; i < elementCount; i++)
-        {
-            var boundArgument = BindCasePatternArgument(arguments[i], parameters[i].Type);
-            boundArguments.Add(boundArgument);
-        }
-
-        for (var i = matchedArguments; i < parameters.Length; i++)
-            boundArguments.Add(new BoundDiscardPattern(parameters[i].Type, BoundExpressionReason.TypeMismatch));
-
-        for (var i = elementCount; i < argumentCount; i++)
-            boundArguments.Add(BindPattern(arguments[i]));
-
-        pattern = new BoundCasePattern(
-            caseSymbol,
-            tryGetMethod,
-            boundArguments.ToImmutable(),
-            BindWholePatternDesignation(designation, caseSymbol));
-        return true;
+        pattern = UnionCasePatternBinding.TryBind(this, _diagnostics, caseName, qualifierType, inputType,
+            arguments, designation, caseNameLocation, argumentListLocation, bareIdentifier: false);
+        return pattern is not null;
     }
 
     private bool TryGetCasePatternHead(
@@ -1806,11 +1621,6 @@ internal partial class BlockBinder
         memberType = projectedMemberType;
         tryGetMethod = resolvedTryGetMethod;
         return true;
-    }
-
-    private BoundPattern BindCasePatternArgument(PatternSyntax syntax, TypeSymbol parameterType)
-    {
-        return BindPattern(syntax, parameterType);
     }
 
     private BoundPattern BindPropertyPattern(PropertyPatternSyntax syntax, TypeSymbol? inputType)

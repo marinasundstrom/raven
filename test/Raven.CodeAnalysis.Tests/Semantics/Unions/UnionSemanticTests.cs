@@ -4859,29 +4859,69 @@ union Shape {
             string.Join(Environment.NewLine, diagnostics.Select(d => d.ToString())));
     }
 
-    [Fact]
-    public void CasePattern_ReportsArgumentCountMismatch()
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(".Done")]
+    [InlineData(".Done()")]
+    public void CasePattern_ImplicitUnitAcceptsUnitPayload(string pattern)
     {
-        const string source = """
-func format(result: Result<int>) -> string {
-    return match result {
-        .Ok() => "ok"
-        _ => "none"
+        var (compilation, _) = CreateCompilation($$"""
+            func check(status: Status) -> bool {
+                return match status {
+                    {{pattern}} => true
+                    _ => false
+                }
+            }
+
+            union Status {
+                case Done(value: unit)
+                case Pending
+            }
+            """, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+        Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
     }
-}
 
-union Result<T> {
-    case Ok(value: T)
-}
-""";
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("int", ".Ok()", true)]
+    [InlineData("int", ".Ok", true)]
+    [InlineData("int", ".Ok(_)", false)]
+    [InlineData("unit", ".Ok()", false)]
+    [InlineData("unit", ".Ok", false)]
+    public void DotNet_CasePattern_ReportsArgumentCountMismatch(string payload, string pattern, bool mismatch)
+        => VerifyCasePayload(payload, pattern, mismatch, TargetPlatform.DotNet);
 
-        var (compilation, _) = CreateCompilation(source, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        compilation.EnsureSetup();
+    [Theory]
+    [Trait("Target", "NeoCLR")]
+    [InlineData("int", ".Ok()", true)]
+    [InlineData("int", ".Ok(_)", false)]
+    [InlineData("unit", ".Ok()", false)]
+    public void NeoClr_CasePattern_ReportsArgumentCountMismatchWithHostReferences(string payload, string pattern, bool mismatch)
+        => VerifyCasePayload(payload, pattern, mismatch, TargetPlatform.NeoCLR);
 
-        var diagnostics = compilation.GetDiagnostics();
-        Assert.True(
-            diagnostics.IsEmpty || diagnostics.Any(d => d.Descriptor == CompilerDiagnostics.CasePatternArgumentCountMismatch),
-            string.Join(Environment.NewLine, diagnostics.Select(d => d.ToString())));
+    private static void VerifyCasePayload(string payload, string pattern, bool mismatch, TargetPlatform target)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            func format(result: Result<{{payload}}>) -> string {
+                return match result {
+                    {{pattern}} => "ok"
+                    _ => "none"
+                }
+            }
+
+            union Result<T> {
+                case Ok(value: T)
+            }
+            """);
+        var compilation = Compilation.Create("CasePayload", [tree], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(target));
+
+        var errors = compilation.GetSemanticModel(tree).GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        if (mismatch)
+            Assert.Equal(CompilerDiagnostics.CasePatternArgumentCountMismatch, Assert.Single(errors).Descriptor);
+        else
+            Assert.Empty(errors);
     }
 
     [Fact]

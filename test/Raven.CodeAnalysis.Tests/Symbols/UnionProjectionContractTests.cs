@@ -35,6 +35,31 @@ public sealed class UnionProjectionContractTests
     }
 
     [Fact]
+    public void CasePatternProjectsReboundParametersBeforeUsingNames()
+    {
+        var first = Parameter("T", 0);
+        var second = Parameter("E", 1);
+        var original = Parameter("Declared", 0);
+        var definition = MappedCase([original], original, second, first, second);
+        var variant = Make<UnionCaseTypeSymbol>(SymbolKind.Type, "Case");
+        Set(variant, "get_OriginalDefinition", definition);
+        Set(variant, "get_IsGenericType", true);
+        Set(variant, "get_TypeParameters", ImmutableArray.Create(Parameter("T", 0)));
+        var error = Argument("Error");
+        var carrier = definition.Union;
+        Set(carrier, "get_TypeArguments", ImmutableArray.Create(Argument("Value"), error));
+        var constructed = Make<UnionCaseTypeSymbol>(SymbolKind.Type, "Projected");
+        Set(variant, "Construct", (Func<object?[]?, object?>)(args =>
+        {
+            var arguments = Assert.IsType<TypeSymbol[]>(Assert.Single(args!));
+            Assert.Same(error, Assert.Single(arguments));
+            return constructed;
+        }));
+
+        Assert.Same(constructed, UnionCasePatternBinding.Project(variant, carrier));
+    }
+
+    [Fact]
     public void ReboundCaseParameterUsesDeclarationOrdinalMapping()
     {
         var unionParameter = Parameter("T", 0);

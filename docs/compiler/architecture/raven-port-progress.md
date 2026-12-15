@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Union case pattern binding (2026-12-15)
+
+Bare identifiers and explicit case patterns now use UnionCasePatternBinding
+in C# and Raven. An omitted single payload becomes a unit constant only
+when the substituted type is unit. The former explicit-case path accepted
+any single payload. The tightened Result<int> test reproduced the missing
+RAV2106 before the fix. Recovery preserves missing and excess arguments.
+
+Generic projection uses UnionFacts for declaration mappings, including
+rebound parameters. It allocates the argument array only when substitution
+changes a parameter and no longer builds a dictionary of names per lookup.
+
+On .NET 11, 300 focused tests and all 6,288 C# parity cases passed.
+The focused suite includes .NET and neoCLR semantic checks with host
+references for generic unit, omitted integer and discarded integer payloads.
+All 35 shared accessor and projection cases passed against the isolated
+Raven component, which also passed IL verification. These checks do not
+establish full bootstrap or native neoCLR execution.
+
 ## Sealed hierarchy case binding (2026-12-15)
 
 SealedCasePatternBinding now uses SealedHierarchyFacts to find and

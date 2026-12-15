@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
 
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
@@ -9,6 +10,135 @@ namespace Raven.CodeAnalysis.Tests.Semantics;
 [Trait("Target", "Shared")]
 public sealed class UnionPatternAccessorTests
 {
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public void OnlyUnitCanSupplyAnImplicitPayload(bool bare, bool unit)
+    {
+        var services = new PatternServices();
+        var payload = unit ? services.UnitType : Type("Number");
+        var union = WithCase(payload);
+        var diagnostics = new DiagnosticBag();
+        var result = Assert.IsType<BoundCasePattern>(UnionCasePatternBinding.TryBind(services, diagnostics,
+            "Item", null, union, [], null, Location.None, Location.None, bare));
+        Assert.Empty(services.Expected);
+        var argument = Assert.Single(result.Arguments);
+        if (unit)
+        {
+            Assert.True(diagnostics.IsEmpty);
+            var constant = Assert.IsType<BoundConstantPattern>(argument);
+            Assert.Same(payload, Assert.IsType<BoundUnitExpression>(constant.Expression).Type);
+        }
+        else
+        {
+            Assert.Equal("RAV2106", Assert.Single(diagnostics.AsEnumerable()).Id);
+            Assert.Same(payload, argument.Type);
+            Assert.Equal(BoundExpressionReason.TypeMismatch, Assert.IsType<BoundDiscardPattern>(argument).Reason);
+        }
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(1, 2)]
+    [InlineData(2, 1)]
+    [InlineData(2, 2)]
+    public void CaseArgumentsBindOnceInSourceOrderAndRecoverArity(int supplied, int required)
+    {
+        var services = new PatternServices();
+        var payloads = new[] { Type("First"), Type("Second") }.Take(required).ToArray();
+        var union = WithCase(payloads);
+        var syntax = SyntaxTree.ParseText("let (x, y) = value").GetRoot().DescendantNodes()
+            .OfType<PositionalPatternSyntax>().Single();
+        var arguments = syntax.Elements.Select(e => e.Pattern).Take(supplied).ToImmutableArray();
+        var diagnostics = new DiagnosticBag();
+        var result = Assert.IsType<BoundCasePattern>(UnionCasePatternBinding.TryBind(services, diagnostics,
+            "Item", union, null, arguments, null, Location.None, syntax.GetLocation(), false));
+        Assert.Equal(Math.Max(supplied, required), result.Arguments.Length);
+        Assert.Equal(supplied, services.Expected.Count);
+        for (var i = 0; i < supplied; i++)
+            Assert.Same(i < required ? payloads[i] : null, services.Expected[i]);
+        if (required == supplied)
+            Assert.True(diagnostics.IsEmpty);
+        else
+        {
+            var diagnostic = Assert.Single(diagnostics.AsEnumerable());
+            Assert.Equal("RAV2106", diagnostic.Id);
+            Assert.Equal(syntax.Span, diagnostic.Location.SourceSpan);
+        }
+        Assert.Same(result.CaseSymbol, result.Designator!.Type);
+    }
+
+    [Fact]
+    public void MissingBareIdentifierFallsThroughToConstantLookup()
+    {
+        var services = new PatternServices();
+        var diagnostics = new DiagnosticBag();
+        Assert.Null(UnionCasePatternBinding.TryBind(services, diagnostics, "Other", null, WithCase(),
+            [], null, Location.None, Location.None, true));
+        Assert.True(diagnostics.IsEmpty);
+    }
+
+    [Fact]
+    public void ProjectionPreservesUnmappedPrefixAndUsesCarrierParameterNames()
+    {
+        var variant = Type("Item");
+        var first = Parameter("Local", 0);
+        var second = Parameter("T", 1);
+        Set(variant, "get_IsGenericType", true);
+        Set(variant, "get_TypeParameters", ImmutableArray.Create(first, second));
+        var carrier = Type("Choice");
+        var number = Type("Number");
+        Set(carrier, "get_TypeParameters", ImmutableArray.Create(Parameter("T", 0)));
+        Set(carrier, "get_TypeArguments", ImmutableArray.Create<TypeSymbol>(number));
+        var constructed = Type("Projected");
+        Set(variant, "Construct", new Func<object?[]?, object?>(args =>
+        {
+            var projected = Assert.IsType<TypeSymbol[]>(Assert.Single(args!));
+            Assert.Same(first, projected[0]);
+            Assert.Same(number, projected[1]);
+            return constructed;
+        }));
+        Assert.Same(constructed, UnionCasePatternBinding.Project(variant, carrier));
+    }
+
+    private static UnionSymbol WithCase(params TypeSymbol[] payloads)
+    {
+        var variant = Make<UnionCaseTypeSymbol>(SymbolKind.Type, "Item");
+        Set(variant, "get_IsUnionCase", true);
+        Set(variant, "get_IsNullable", false);
+        Set(variant, "get_ConstructorParameters", payloads.Select(type =>
+        {
+            var parameter = Make<ParameterSymbol>(SymbolKind.Parameter, type.Name);
+            Set(parameter, "get_Type", type);
+            return parameter;
+        }).ToImmutableArray());
+        var union = Carrier(Accessor(variant));
+        Set(union, "get_IsNullable", false);
+        Set(union, "get_IsUnion", true);
+        Set(union, "get_DeclaredCaseTypes", ImmutableArray.Create(variant));
+        return union;
+    }
+
+    private sealed class PatternServices : UnionCasePatternServices
+    {
+        public TypeSymbol ErrorType { get; } = Type("Error");
+        public TypeSymbol UnitType { get; } = Type("Unit");
+        public List<TypeSymbol?> Expected { get; } = [];
+
+        public PatternServices() => Set(UnitType, "get_SpecialType", SpecialType.System_Unit);
+
+        public BoundPattern BindArgument(PatternSyntax syntax, TypeSymbol? expected)
+        {
+            Expected.Add(expected);
+            return new BoundDiscardPattern(expected ?? ErrorType);
+        }
+
+        public BoundDesignator BindDesignation(VariableDesignationSyntax? syntax, TypeSymbol type)
+            => new BoundDiscardDesignator(type);
+    }
+
     [Fact]
     public void PropagationResolvesAnUnspecifiedErrorCaseByOrdinalName()
     {
