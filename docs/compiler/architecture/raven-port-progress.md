@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Extension conversion discovery and construction (2026-12-15)
+
+C# and Raven now use a per-compilation snapshot of operators and receivers.
+A thread-local recursion guard keeps provisional lookups out of both caches.
+Concurrent readers publish one complete result without holding a lock across
+symbol binding. Closed nongeneric operators skip inference, and receiver
+selection no longer builds a temporary list. Generic operators are constructed
+for the actual receiver on each query.
+
+On .NET 11, 326 focused cases passed. The 6,785 C# parity cases and 663
+isolated Raven cases include nine shared discovery and construction tests.
+The isolated build passed ILVerify. The compilation adapter still runs in
+the C# host. Native neoCLR execution and self-hosting remain unverified.
+
+Follow up on the native metadata adapter. `NativeAssemblySymbol` returns
+an empty container set even though native types already read extension
+markers and native methods recognize conversion operators. Verify imported
+operators against a native image before claiming parity for this path.
+
 ## User-defined conversion selection (2026-12-15)
 
 C# and Raven now collect conversion operators from both declarations and
@@ -31,11 +50,6 @@ The isolated Raven component passed ILVerify and 654 shared cases including
 eleven operator selection cases. Source binding, extension construction
 and union case matching still use the C# host. Native neoCLR execution
 and a full self-hosted build remain unverified.
-
-When porting extension discovery, review concurrent and recursive access
-to the cache. The existing initialization flag is set before collection
-finishes. Preserve the recursion guard while checking that other callers
-cannot cache a provisional empty result.
 
 ## Nullable conversions (2026-12-15)
 

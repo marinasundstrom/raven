@@ -1,5 +1,20 @@
 # Runtime Contracts
 
+## Extension conversion discovery (2026-12-15)
+
+The compiler collects operators and their receiver types from the source
+and imported containers supplied by compilation lookup. Only completed
+declarations can populate the per-compilation snapshot. Concurrent readers
+can build independently and adopt the first published snapshot. Recursive
+discovery on the same thread skips the active lookup, and the compilation
+bypasses its conversion cache during that recursion. A failed enumeration
+leaves the lookup available for retry.
+
+Generic construction still depends on the actual receiver and its constraints.
+Duplicate applicable methods are filtered by user-defined conversion selection.
+This shared logic does not add native metadata discovery. The neoCLR native
+assembly adapter currently returns no imported extension conversion containers.
+
 ## User-defined conversion selection (2026-12-15)
 
 `Compilation.ClassifyConversion` reports no conversion when distinct exact

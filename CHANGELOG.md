@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Extension conversion lookup now publishes a complete operator set atomically. Recursive queries and unfinished declarations no longer populate the shared cache with provisional results.
+
 - 2026-12-15: User-defined conversion lookup now rejects equally good implicit operators declared on both the source and destination types. Repeated discovery of the same operator still counts once.
 
 - 2026-12-15: Nullable value targets now preserve explicit numeric narrowing and user-defined conversions. On .NET, an explicit cast from `object?` to `T?` for a value type `T` preserves null and checks the boxed type.

@@ -1,20 +1,18 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Linq;
 
 using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : UserDefinedConversionServices, NullableConversionServices
+public partial class Compilation : UserDefinedConversionServices, NullableConversionServices, ExtensionConversionServices
 {
     Conversion StandardConversionServices.ClassifyStandard(TypeSymbol source, TypeSymbol destination) =>
         ClassifyConversion(source, destination, includeUserDefined: false);
 
-    private ImmutableArray<MethodSymbol> _extensionConversionOperators;
-    private bool _extensionConversionOperatorsInitialized;
+    private readonly ExtensionConversionLookup _extensionConversions = new();
     private readonly ConcurrentDictionary<ConversionCacheKey, Conversion> _conversionCache = new(new ConversionCacheKeyComparer());
 
     public Conversion ClassifyConversion(TypeSymbol source, TypeSymbol destination, bool includeUserDefined = true)
@@ -24,7 +22,7 @@ public partial class Compilation : UserDefinedConversionServices, NullableConver
 
         // Declaration binding can query conversions before source base/interface
         // relationships are complete. Do not retain those provisional answers.
-        if (!SourceDeclarationsComplete)
+        if (!SourceDeclarationsComplete || _extensionConversions.IsDiscovering)
             return ClassifyConversionCore(source, destination, includeUserDefined);
 
         var key = new ConversionCacheKey(source, destination, includeUserDefined);
@@ -578,239 +576,11 @@ public partial class Compilation : UserDefinedConversionServices, NullableConver
         }
     }
 
-    IEnumerable<MethodSymbol> UserDefinedConversionServices.Extensions(TypeSymbol source, TypeSymbol destination)
-    {
-        var extensionOperators = GetExtensionConversionOperators();
-        if (extensionOperators.IsDefaultOrEmpty)
-            yield break;
+    IEnumerable<MethodSymbol> UserDefinedConversionServices.Extensions(TypeSymbol source, TypeSymbol destination) =>
+        _extensionConversions.Candidates(this, source, destination, SourceDeclarationsComplete);
 
-        var seen = new HashSet<MethodSymbol>(SymbolEqualityComparer.Default);
-        var receiverTypes = ImmutableArray.CreateBuilder<TypeSymbol>(4);
-        receiverTypes.Add(source);
-        receiverTypes.Add(destination);
-
-        if (source.TryGetUnionCase() is { } sourceUnionCase)
-            receiverTypes.Add(sourceUnionCase.Union);
-        if (destination.TryGetUnionCase() is { } destinationUnionCase)
-            receiverTypes.Add(destinationUnionCase.Union);
-
-        foreach (var method in extensionOperators)
-        {
-            MethodSymbol? constructed = null;
-
-            foreach (var receiverType in receiverTypes)
-            {
-                constructed = TryConstructExtensionConversion(method, receiverType);
-                if (constructed is not null)
-                    break;
-            }
-            if (constructed is null && !IsOpenGenericConversionMethod(method))
-                constructed = method;
-
-            if (constructed is not null && seen.Add(constructed))
-                yield return constructed;
-        }
-
-        static bool IsOpenGenericConversionMethod(MethodSymbol method)
-        {
-            if (!method.TypeParameters.IsDefaultOrEmpty && method.TypeParameters.Length > 0)
-                return true;
-
-            if (method.ContainingType is not NamedTypeSymbol containingType || !containingType.IsGenericType)
-                return false;
-
-            var typeArguments = containingType.TypeArguments;
-            if (!typeArguments.IsDefaultOrEmpty && typeArguments.Length > 0)
-                return typeArguments.Any(static argument => argument is TypeParameterSymbol);
-
-            return !containingType.TypeParameters.IsDefaultOrEmpty && containingType.TypeParameters.Length > 0;
-        }
-    }
-
-    private ImmutableArray<MethodSymbol> GetExtensionConversionOperators()
-    {
-        if (_extensionConversionOperatorsInitialized)
-            return _extensionConversionOperators;
-
-        _extensionConversionOperatorsInitialized = true;
-
-        var builder = ImmutableArray.CreateBuilder<MethodSymbol>();
-        var members = SymbolLookup.GetExtensionConversionContainers();
-
-        foreach (var type in members)
-        {
-            foreach (var member in type.GetMembers("op_Implicit").Concat(type.GetMembers("op_Explicit")))
-            {
-                if (member is not MethodSymbol method)
-                    continue;
-
-                if (method.MethodKind is not MethodKind.Conversion)
-                    continue;
-
-                if (!TryGetExtensionConversionReceiverType(method, out _))
-                    continue;
-
-                builder.Add(method);
-            }
-        }
-
-        _extensionConversionOperators = builder.ToImmutable();
-        return _extensionConversionOperators;
-
-        static bool TryGetExtensionConversionReceiverType(MethodSymbol method, out TypeSymbol? receiverType)
-        {
-            try
-            {
-                receiverType = method.GetExtensionReceiverType();
-                return receiverType is not null;
-            }
-            catch (InvalidOperationException)
-            {
-                receiverType = null;
-                return false;
-            }
-        }
-    }
-
-    private MethodSymbol? TryConstructExtensionConversion(MethodSymbol method, TypeSymbol receiverType)
-    {
-        var extensionReceiverType = method.GetExtensionReceiverType();
-        if (extensionReceiverType is null)
-            return null;
-
-        if (receiverType is null || receiverType.TypeKind == TypeKind.Error)
-            return null;
-
-        var methodDefinition = method.OriginalDefinition ?? method;
-        var substitutions = new Dictionary<TypeParameterSymbol, TypeSymbol>(SymbolEqualityComparer.Default);
-
-        if (!new ExtensionReceiverInference(this, includeUserDefined: false).TryUnify(extensionReceiverType, receiverType, substitutions))
-            return null;
-
-        if (!methodDefinition.TypeParameters.IsDefaultOrEmpty && methodDefinition.TypeParameters.Length > 0)
-        {
-            var methodTypeArguments = new TypeSymbol[methodDefinition.TypeParameters.Length];
-
-            for (int i = 0; i < methodDefinition.TypeParameters.Length; i++)
-            {
-                var typeParameter = methodDefinition.TypeParameters[i];
-                if (!TryGetMethodSubstitution(substitutions, typeParameter, out var typeArgument))
-                    return null;
-
-                methodTypeArguments[i] = typeArgument;
-            }
-
-            if (!SatisfiesTypeParameterConstraints(methodDefinition.TypeParameters, methodTypeArguments))
-                return null;
-
-            if (!SatisfiesContainingTypeConstraints(methodDefinition, substitutions))
-                return null;
-
-            return methodDefinition.Construct(methodTypeArguments);
-        }
-
-        if (methodDefinition.ContainingType is not NamedTypeSymbol container)
-            return null;
-
-        var containerDefinition = container.ConstructedFrom as NamedTypeSymbol ?? container;
-        if (!containerDefinition.IsGenericType ||
-            containerDefinition.TypeParameters.IsDefaultOrEmpty ||
-            containerDefinition.TypeParameters.Length == 0)
-        {
-            return method;
-        }
-
-        var typeArguments = new TypeSymbol[containerDefinition.TypeParameters.Length];
-
-        for (int i = 0; i < containerDefinition.TypeParameters.Length; i++)
-        {
-            var typeParameter = containerDefinition.TypeParameters[i];
-            if (!substitutions.TryGetValue(typeParameter, out var typeArgument))
-                return null;
-
-            typeArguments[i] = typeArgument;
-        }
-
-        if (!SatisfiesTypeParameterConstraints(containerDefinition.TypeParameters, typeArguments))
-            return null;
-
-        if (containerDefinition.Construct(typeArguments) is not NamedTypeSymbol constructedContainer)
-            return null;
-
-        var originalDefinition = methodDefinition;
-
-        foreach (var candidate in constructedContainer.GetMembers(method.Name).OfType<MethodSymbol>())
-        {
-            var candidateOriginal = candidate.OriginalDefinition ?? candidate;
-            if (SymbolEqualityComparer.Default.Equals(candidateOriginal, originalDefinition))
-                return candidate;
-        }
-
-        return null;
-
-        static bool TryGetMethodSubstitution(
-            Dictionary<TypeParameterSymbol, TypeSymbol> substitutions,
-            TypeParameterSymbol methodParameter,
-            out TypeSymbol typeArgument)
-        {
-            if (substitutions.TryGetValue(methodParameter, out typeArgument))
-                return true;
-
-            foreach (var (parameter, argument) in substitutions)
-            {
-                if (string.Equals(parameter.Name, methodParameter.Name, StringComparison.Ordinal) &&
-                    parameter.Ordinal == methodParameter.Ordinal)
-                {
-                    typeArgument = argument;
-                    return true;
-                }
-            }
-
-            typeArgument = null!;
-            return false;
-        }
-    }
-
-    private static bool SatisfiesTypeParameterConstraints(
-        ImmutableArray<TypeParameterSymbol> typeParameters,
-        TypeSymbol[] typeArguments)
-    {
-        if (typeParameters.Length != typeArguments.Length)
-            return false;
-
-        for (int i = 0; i < typeParameters.Length; i++)
-        {
-            if (!typeArguments[i].SatisfiesConstraints(typeParameters[i]))
-                return false;
-        }
-
-        return true;
-    }
-
-    private static bool SatisfiesContainingTypeConstraints(
-        MethodSymbol methodDefinition,
-        Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
-    {
-        if (methodDefinition.ContainingType is not NamedTypeSymbol containingType)
-            return true;
-
-        var containerDefinition = containingType.ConstructedFrom as NamedTypeSymbol ?? containingType;
-        if (!containerDefinition.IsGenericType || containerDefinition.TypeParameters.IsDefaultOrEmpty)
-            return true;
-
-        var typeArguments = new TypeSymbol[containerDefinition.TypeParameters.Length];
-
-        for (int i = 0; i < containerDefinition.TypeParameters.Length; i++)
-        {
-            var typeParameter = containerDefinition.TypeParameters[i];
-            if (!substitutions.TryGetValue(typeParameter, out var typeArgument))
-                return false;
-
-            typeArguments[i] = typeArgument;
-        }
-
-        return SatisfiesTypeParameterConstraints(containerDefinition.TypeParameters, typeArguments);
-    }
+    IEnumerable<NamedTypeSymbol> ExtensionConversionServices.GetExtensionConversionContainers() =>
+        SymbolLookup.GetExtensionConversionContainers();
 
     private static MethodSymbol? FindDiscriminatedUnionConversionMethod(TypeSymbol source, TypeSymbol destination)
     {
