@@ -1,0 +1,90 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface CompositionTypeServices {
+    func Resolve(syntax: TypeSyntax) -> Binder.ResolveTypeResult
+
+    val ErrorTypeSymbol: TypeSymbol { get; }
+
+    val SupportsIntersectionTypes: bool { get; }
+
+    val UsesStructuralCompositions: bool { get; }
+
+    func CreateIntersection(types: TypeSymbol[]) -> TypeSymbol
+
+    func CreateStructuralUnion(types: TypeSymbol[]) -> TypeSymbol
+
+    func CreateCarrierUnion(types: TypeSymbol[]) -> TypeSymbol?
+}
+
+internal abstract partial class Binder {
+    internal static func BindIntersectionConstraint<T>(intersection: IntersectionTypeSyntax, context: T) -> ResolveTypeResult where T: CompositionTypeServices {
+        let syntax = intersection.Types
+        let count = syntax.Count
+        if count == 0 || (!context.SupportsIntersectionTypes && !IsConstraintConjunction(intersection)) {
+            return Fail(context.ErrorTypeSymbol, intersection, TypeResolutionFailureKind.IntersectionTypeNotSupported)
+        }
+
+        let types = TypeSymbol[](count)
+        for i in 0..count {
+            let result = context.Resolve(syntax[i])
+            if !result.Success {
+                return result
+            }
+
+            let type = result.ResolvedType
+            if type is not (IntersectionTypeSymbol or NamedTypeSymbol { TypeKind: TypeKind.Interface }
+                or NamedTypeSymbol { TypeKind: TypeKind.Class, IsReferenceType: true, IsClosed: false }) {
+                return Fail(context.ErrorTypeSymbol, intersection, TypeResolutionFailureKind.IntersectionTypeNotSupported)
+            }
+            types[i] = type
+        }
+
+        return ResolveTypeResult() { ResolvedType = context.CreateIntersection(types) }
+    }
+
+    private static func IsConstraintConjunction(intersection: IntersectionTypeSyntax) -> bool {
+        var parent = intersection.Parent
+        while parent is ParenthesizedTypeSyntax or IntersectionTypeSyntax {
+            parent = parent?.Parent
+        }
+        return parent is TypeConstraintSyntax
+    }
+
+    internal static func BindUnion<T>(unionType: UnionTypeSyntax, context: T) -> ResolveTypeResult where T: CompositionTypeServices {
+        let syntax = unionType.Types
+        let types = TypeSymbol[](syntax.Count)
+        var failures = ResolutionFailures()
+        for i in 0..types.Length {
+            let element = syntax[i]
+            let result = context.Resolve(element)
+            if result.Success {
+                types[i] = result.ResolvedType
+            } else {
+                failures.Add(element, TypeResolutionFailureKind.UnionElementFailed, result)
+            }
+        }
+
+        if failures.Any {
+            return failures.Finish(context.ErrorTypeSymbol)
+        }
+
+        if context.UsesStructuralCompositions {
+            for type in types {
+                if !CompositionTypeBounds.IsUnionAlternative(type) {
+                    return Fail(context.ErrorTypeSymbol, unionType, TypeResolutionFailureKind.UnionElementFailed)
+                }
+            }
+
+            return ResolveTypeResult() { ResolvedType = context.CreateStructuralUnion(types) }
+        }
+
+        return if let carrier: TypeSymbol = context.CreateCarrierUnion(types) {
+            ResolveTypeResult() { ResolvedType = carrier }
+        } else {
+            Fail(context.ErrorTypeSymbol, unionType, TypeResolutionFailureKind.FrameworkTypeNotFound)
+        }
+    }
+}

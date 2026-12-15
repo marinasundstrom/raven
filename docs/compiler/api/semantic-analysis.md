@@ -14,6 +14,19 @@ use the ordinary semantic model queries for attached nodes.
 
 ---
 
+## Union and intersection type binding
+
+Union binding resolves all alternatives before requesting a runtime type.
+A failed alternative contributes its own diagnostic followed by any nested
+issues, in source order. The default .NET target looks up a generic union
+carrier of matching arity. The neoCLR target validates the resolved
+alternatives before constructing a structural union.
+
+Both targets accept `where T: A & B`, including nested parentheses. On
+.NET this expresses multiple constraints. Standalone intersection types
+are **neoCLR only**. Intersection binding stops at the first invalid or
+unresolved constituent.
+
 ## Tuple and function signatures
 
 Tuple elements and function parameters resolve in source order using the

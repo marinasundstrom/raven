@@ -109,6 +109,14 @@ internal abstract partial class Binder {
             }
     }
 
+    private static func Fail(error: TypeSymbol, syntax: TypeSyntax, kind: TypeResolutionFailureKind) -> ResolveTypeResult =>
+        ResolveTypeResult() {
+            ResolvedType = error,
+            Failed = true,
+            FailureKinds = ImmutableArray.Create(kind),
+            Issues = ImmutableArray.Create(ResolveTypeResult.ResolutionIssue.Failure(syntax, kind))
+        }
+
     private struct ResolutionFailures {
         private field _kinds: ImmutableArray<TypeResolutionFailureKind>.Builder?
 
@@ -140,8 +148,8 @@ internal abstract partial class Binder {
             ResolveTypeResult() {
                 ResolvedType = error,
                 Failed = true,
-                FailureKinds = _kinds!.DrainToImmutable(),
-                Issues = _issues!.DrainToImmutable()
+                FailureKinds = _kinds?.DrainToImmutable() ?? ImmutableArray<TypeResolutionFailureKind>.Empty,
+                Issues = _issues?.DrainToImmutable() ?? ImmutableArray<ResolveTypeResult.ResolutionIssue>.Empty
             }
     }
 }

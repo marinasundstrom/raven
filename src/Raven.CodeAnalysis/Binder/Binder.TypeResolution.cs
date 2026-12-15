@@ -122,6 +122,14 @@ internal abstract partial class Binder
                 : new(_arguments.DrainToImmutable(), null);
     }
 
+    private static ResolveTypeResult Fail(TypeSymbol error, TypeSyntax syntax, TypeResolutionFailureKind kind) => new()
+    {
+        ResolvedType = error,
+        Failed = true,
+        FailureKinds = ImmutableArray.Create(kind),
+        Issues = ImmutableArray.Create(ResolveTypeResult.ResolutionIssue.Failure(syntax, kind))
+    };
+
     private struct ResolutionFailures
     {
         private ImmutableArray<TypeResolutionFailureKind>.Builder? _kinds;
@@ -151,8 +159,8 @@ internal abstract partial class Binder
         {
             ResolvedType = error,
             Failed = true,
-            FailureKinds = _kinds!.DrainToImmutable(),
-            Issues = _issues!.DrainToImmutable()
+            FailureKinds = _kinds?.DrainToImmutable() ?? ImmutableArray<TypeResolutionFailureKind>.Empty,
+            Issues = _issues?.DrainToImmutable() ?? ImmutableArray<ResolveTypeResult.ResolutionIssue>.Empty
         };
     }
 }

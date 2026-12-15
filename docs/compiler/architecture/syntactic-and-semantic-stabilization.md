@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Nullable parent in the constraint walk (2026-12-15)
+
+Raven reported RAV0402 on `parent.Parent` inside
+`while parent is ParenthesizedTypeSyntax or IntersectionTypeSyntax`
+when `parent` was a mutable `SyntaxNode?`. C# narrows the parent in
+the loop body. The Raven implementation uses `parent?.Parent` and
+the shared nested-constraint test passes. Revisit loop flow analysis
+with a reduced test for disjunctions and reassignment before removing
+the conditional access. This case involves a nullable reference and
+does not require changing Result or Optional chaining.
+
 ## Pointer binding in type expressions (2026-12-15)
 
 A neoCLR semantic regression bound `*()` to a pointer to void in a

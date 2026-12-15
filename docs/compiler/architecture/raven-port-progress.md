@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Union and intersection binding (2026-12-15)
+
+Both binders now fill constituent arrays directly. The composition
+context provides the two target capabilities and construction hooks.
+Union errors share the lazy diagnostic accumulator with signatures and
+generic arguments. Conditional access on the optional builders removes
+the two RAV0403 warnings recorded in the preceding slice.
+
+On .NET 11, 5,737 C# parity cases and 294 focused compiler tests passed.
+The isolated Raven binder passed IL verification and all 23 shared
+resolution tests, including ten new composition cases. The recursive
+dispatcher and .NET carrier lookup adapter remain in C#. The tests
+exercise neoCLR policy without running the native runtime.
+
 ## Tuple and function signature binding (2026-12-15)
 
 Ported recursive component binding through a signature context that

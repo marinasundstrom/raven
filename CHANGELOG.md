@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Union and intersection binding now fills constituent arrays directly. Successful union binding skips diagnostic storage and preserves the existing target-specific representation.
+
 - 2026-12-15: Tuple and function type binding now allocates diagnostic storage only on failure and builds parameter arrays directly. Nested diagnostics retain source order.
 
 - 2026-12-15: Fixed neoCLR pointer type expressions so `*()` uses the same void element as a declaration when the runtime selects `System.Void` as unit. The default .NET target preserves unit.

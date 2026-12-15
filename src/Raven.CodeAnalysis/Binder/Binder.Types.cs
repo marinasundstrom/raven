@@ -57,8 +57,8 @@ internal abstract partial class Binder
             UnitTypeSyntax => BindUnit(),
             ParenthesizedTypeSyntax p => BindTypeCore(p.Type, typeParams, importedScopes, allowBinderLookup),
             TupleTypeSyntax t => BindTuple(t, new SignatureBindingContext(this, typeParams, importedScopes, allowBinderLookup)),
-            UnionTypeSyntax u => BindUnion(u, typeParams, importedScopes, allowBinderLookup),
-            IntersectionTypeSyntax i => BindIntersectionConstraint(i, typeParams, importedScopes, allowBinderLookup),
+            UnionTypeSyntax u => BindUnion(u, new SignatureBindingContext(this, typeParams, importedScopes, allowBinderLookup)),
+            IntersectionTypeSyntax i => BindIntersectionConstraint(i, new SignatureBindingContext(this, typeParams, importedScopes, allowBinderLookup)),
             FunctionTypeSyntax f => BindFunction(f, new SignatureBindingContext(this, typeParams, importedScopes, allowBinderLookup)),
             ArrayTypeSyntax a => BindArray(Compilation, a, BindElement(a.ElementType)),
             ByRefTypeSyntax br => BindByRef(br, BindElement(br.ElementType)),
@@ -501,7 +501,7 @@ internal abstract partial class Binder
     private readonly struct SignatureBindingContext(Binder binder,
         IReadOnlyDictionary<string, TypeSymbol> typeParams,
         IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
-        bool allowBinderLookup) : SignatureTypeServices
+        bool allowBinderLookup) : SignatureTypeServices, CompositionTypeServices
     {
         public ResolveTypeResult Resolve(TypeSyntax syntax)
             => binder.BindTypeCore(syntax, typeParams, importedScopes, allowBinderLookup);
@@ -513,102 +513,21 @@ internal abstract partial class Binder
 
         public TypeSymbol CreateFunction(TypeSymbol[] parameters, TypeSymbol returnType)
             => binder.Compilation.CreateFunctionTypeSymbol(parameters, returnType);
-    }
 
-    private ResolveTypeResult BindIntersectionConstraint(
-        IntersectionTypeSyntax intersection,
-        IReadOnlyDictionary<string, TypeSymbol> typeParams,
-        IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
-        bool allowBinderLookup)
-    {
-        // Ordinary targets admit constraint conjunctions only. The explicit native
-        // composition contract also admits structural signature/storage positions.
-        SyntaxNode root = intersection;
-        while (root.Parent is ParenthesizedTypeSyntax or IntersectionTypeSyntax)
-            root = root.Parent;
+        public bool SupportsIntersectionTypes => binder.Compilation.SupportsIntersectionTypes;
+        public bool UsesStructuralCompositions => binder.Compilation.UsesStructuralCompositions;
 
-        if ((!Compilation.SupportsIntersectionTypes && root.Parent is not TypeConstraintSyntax) || intersection.Types.Count == 0)
-            return Fail(intersection, TypeResolutionFailureKind.IntersectionTypeNotSupported);
+        public TypeSymbol CreateIntersection(TypeSymbol[] types)
+            => binder.Compilation.CreateIntersectionTypeSymbol(types);
 
-        var constituents = ImmutableArray.CreateBuilder<TypeSymbol>(intersection.Types.Count);
-        foreach (var syntax in intersection.Types)
+        public TypeSymbol CreateStructuralUnion(TypeSymbol[] types)
+            => binder.Compilation.CreateStructuralUnionTypeSymbol(types);
+
+        public TypeSymbol? CreateCarrierUnion(TypeSymbol[] types)
         {
-            var result = BindTypeCore(syntax, typeParams, importedScopes, allowBinderLookup);
-            if (!result.Success)
-                return result;
-            if (result.ResolvedType is not IntersectionTypeSymbol &&
-                (result.ResolvedType is not NamedTypeSymbol { TypeKind: TypeKind.Interface } &&
-                 result.ResolvedType is not NamedTypeSymbol { TypeKind: TypeKind.Class, IsReferenceType: true, IsClosed: false }))
-                return Fail(intersection, TypeResolutionFailureKind.IntersectionTypeNotSupported);
-            constituents.Add(result.ResolvedType);
+            var definition = binder.Compilation.GetTypeByMetadataName($"System.Union`{types.Length}");
+            return definition?.TypeParameters.Length == types.Length ? definition.Construct(types) : null;
         }
-
-        return new ResolveTypeResult
-        {
-            ResolvedType = Compilation.CreateIntersectionTypeSymbol(constituents.ToArray())
-        };
-    }
-
-    private ResolveTypeResult BindUnion(
-        UnionTypeSyntax union,
-        IReadOnlyDictionary<string, TypeSymbol> typeParams,
-        IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
-        bool allowBinderLookup)
-    {
-        var failures = ImmutableArray.CreateBuilder<TypeResolutionFailureKind>();
-        var issues = ImmutableArray.CreateBuilder<ResolveTypeResult.ResolutionIssue>();
-        var typeArguments = ImmutableArray.CreateBuilder<TypeSymbol>(union.Types.Count);
-
-        foreach (var typeSyntax in union.Types)
-        {
-            var resolved = BindTypeCore(typeSyntax, typeParams, importedScopes, allowBinderLookup);
-            if (!resolved.Success)
-            {
-                failures.Add(TypeResolutionFailureKind.UnionElementFailed);
-                if (!resolved.FailureKinds.IsDefaultOrEmpty)
-                    failures.AddRange(resolved.FailureKinds);
-
-                issues.Add(ResolveTypeResult.ResolutionIssue.Failure(typeSyntax, TypeResolutionFailureKind.UnionElementFailed));
-                if (!resolved.Issues.IsDefaultOrEmpty)
-                    issues.AddRange(resolved.Issues);
-                continue;
-            }
-
-            typeArguments.Add(resolved.ResolvedType);
-        }
-
-        if (failures.Count > 0)
-        {
-            return new ResolveTypeResult
-            {
-                ResolvedType = Compilation.ErrorTypeSymbol,
-                Failed = true,
-                FailureKinds = failures.ToImmutable(),
-                Issues = issues.ToImmutable()
-            };
-        }
-
-        var resolvedTypeArguments = typeArguments.ToImmutable();
-        if (Compilation.UsesStructuralCompositions)
-        {
-            if (!resolvedTypeArguments.All(CompositionTypeBounds.IsUnionAlternative))
-                return Fail(union, TypeResolutionFailureKind.UnionElementFailed);
-            return new ResolveTypeResult
-            {
-                ResolvedType = Compilation.CreateStructuralUnionTypeSymbol(resolvedTypeArguments.ToArray())
-            };
-        }
-        var unionMetadataName = $"System.Union`{resolvedTypeArguments.Length}";
-        if (Compilation.GetTypeByMetadataName(unionMetadataName) is NamedTypeSymbol unionDefinition &&
-            unionDefinition.TypeParameters.Length == resolvedTypeArguments.Length)
-        {
-            return new ResolveTypeResult
-            {
-                ResolvedType = unionDefinition.Construct(resolvedTypeArguments.ToArray())
-            };
-        }
-
-        return Fail(union, TypeResolutionFailureKind.FrameworkTypeNotFound);
     }
 
     // -----------------------------
@@ -658,15 +577,7 @@ internal abstract partial class Binder
     }
 
     private ResolveTypeResult Fail(TypeSyntax syntax, TypeResolutionFailureKind kind)
-    {
-        return new ResolveTypeResult
-        {
-            ResolvedType = Compilation.ErrorTypeSymbol,
-            Failed = true,
-            FailureKinds = ImmutableArray.Create(kind),
-            Issues = ImmutableArray.Create(ResolveTypeResult.ResolutionIssue.Failure(syntax, kind))
-        };
-    }
+        => Fail(Compilation.ErrorTypeSymbol, syntax, kind);
 
     private IReadOnlyDictionary<string, TypeSymbol> GetInScopeTypeParameters()
         => TypeParameterScope.Collect(ContainingSymbol);
