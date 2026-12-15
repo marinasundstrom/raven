@@ -69,6 +69,27 @@ public sealed class ObjectCreationLoweringContractTests
         Assert.Equal(1, count);
     }
 
+    [Fact]
+    public void CompoundInitializerUsesBoundResultAndPreservesSourceOperand()
+    {
+        var context = new Context();
+        var field = Make<FieldSymbol>(SymbolKind.Field, "Value");
+        Set(field, "get_Type", context.UnitType);
+        var marker = new BoundTypeExpression(context.Owner);
+        var operand = new BoundUnitExpression(context.UnitType);
+        var result = new BoundConversionExpression(operand, context.UnitType, new Conversion(isIdentity: true));
+        var store = new BoundFieldAssignmentExpression(marker, field, result, context.UnitType);
+        var entry = new BoundObjectInitializerAssignmentEntry(field, SyntaxKind.PlusEqualsToken, operand,
+            new InitializerOperation(marker, operand, store));
+        var node = new BoundObjectCreationExpression(context.Method(".ctor"), [],
+            initializer: new BoundObjectInitializer([entry]));
+        var block = Assert.IsType<BoundBlockExpression>(context.Lowering.Lower(node));
+        var assignment = Assert.IsType<BoundFieldAssignmentExpression>(Effect(block.Statements.ElementAt(1)));
+        Assert.Same(Effect(block.Statements.Last()), assignment.Receiver);
+        Assert.Same(operand, entry.Value);
+        Assert.Same(operand, Assert.IsType<BoundConversionExpression>(assignment.Right).Expression);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

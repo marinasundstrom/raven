@@ -96,33 +96,24 @@ internal readonly struct ObjectCreationLowering(
 
     private BoundExpression Assignment(BoundExpression receiver, BoundObjectInitializerAssignmentEntry entry)
     {
+        if (entry.Compound is { } compound)
+            return visitor.VisitExpression(compound.Apply(receiver, entry.Value))!;
         var value = visitor.VisitExpression(entry.Value)!;
         var kind = entry.OperatorTokenKind;
         switch (entry.Member)
         {
             case PropertySymbol property:
                 return new BoundPropertyAssignmentExpression(receiver, property, receiver,
-                    AssignedValue(receiver, property, property.Type, kind, value), services.UnitType);
+                    services.ConvertValue(value, property.Type), services.UnitType);
             case FieldSymbol field:
                 return new BoundFieldAssignmentExpression(receiver, field,
-                    AssignedValue(receiver, field, field.Type, kind, value), services.UnitType);
+                    services.ConvertValue(value, field.Type), services.UnitType);
             case EventSymbol evt:
                 var accessor = kind == SyntaxKind.PlusEqualsToken ? evt.AddMethod : evt.RemoveMethod;
                 return accessor is null ? value : new BoundInvocationExpression(accessor, [services.ConvertValue(value, evt.Type)], receiver);
             default:
                 return value;
         }
-    }
-
-    private BoundExpression AssignedValue(BoundExpression receiver, Symbol member, TypeSymbol type, SyntaxKind kind, BoundExpression value)
-    {
-        var right = services.ConvertValue(value, type);
-        if (GetBinaryOperatorFromAssignment(kind) is not { } binaryKind ||
-            !BoundBinaryOperator.TryLookup(operators, binaryKind, type, right.Type!, out var op))
-            return right;
-
-        var left = new BoundMemberAccessExpression(receiver, member);
-        return services.ConvertValue(new BoundBinaryExpression(left, op, right), type);
     }
 
     private BoundExpression Content(BoundExpression receiver, BoundExpression value)
@@ -144,25 +135,5 @@ internal readonly struct ObjectCreationLowering(
             }
         }
         return new BoundErrorExpression(operators.ErrorTypeSymbol, reason: BoundExpressionReason.TypeMismatch);
-    }
-
-    private static SyntaxKind? GetBinaryOperatorFromAssignment(SyntaxKind assignmentOperatorKind)
-    {
-        return assignmentOperatorKind switch
-        {
-            SyntaxKind.PlusEqualsToken => SyntaxKind.PlusToken,
-            SyntaxKind.MinusEqualsToken => SyntaxKind.MinusToken,
-            SyntaxKind.StarEqualsToken => SyntaxKind.StarToken,
-            SyntaxKind.SlashEqualsToken => SyntaxKind.SlashToken,
-            SyntaxKind.PercentEqualsToken => SyntaxKind.PercentToken,
-            SyntaxKind.LessThanLessThanEqualsToken => SyntaxKind.LessThanLessThanToken,
-            SyntaxKind.GreaterThanGreaterThanEqualsToken => SyntaxKind.GreaterThanGreaterThanToken,
-            SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken => SyntaxKind.GreaterThanGreaterThanGreaterThanToken,
-            SyntaxKind.AmpersandEqualsToken => SyntaxKind.AmpersandToken,
-            SyntaxKind.BarEqualsToken => SyntaxKind.BarToken,
-            SyntaxKind.CaretEqualsToken => SyntaxKind.CaretToken,
-            SyntaxKind.QuestionQuestionEqualsToken => SyntaxKind.QuestionQuestionToken,
-            _ => null
-        };
     }
 }

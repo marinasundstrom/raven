@@ -97,13 +97,16 @@ internal readonly struct ObjectCreationLowering(
     }
 
     private func Assignment(receiver: BoundExpression, entry: BoundObjectInitializerAssignmentEntry) -> BoundExpression {
+        if let compound: InitializerOperation = entry.Compound {
+            return visitor.VisitExpression(compound.Apply(receiver, entry.Value))!
+        }
         let value = visitor.VisitExpression(entry.Value)!
         let kind = entry.OperatorTokenKind
         return match entry.Member {
             PropertySymbol property => BoundPropertyAssignmentExpression(receiver, property, receiver,
-                AssignedValue(receiver, property, property.Type, kind, value), services.UnitType)
+                services.ConvertValue(value, property.Type), services.UnitType)
             FieldSymbol fieldSymbol => BoundFieldAssignmentExpression(receiver, fieldSymbol,
-                AssignedValue(receiver, fieldSymbol, fieldSymbol.Type, kind, value), services.UnitType)
+                services.ConvertValue(value, fieldSymbol.Type), services.UnitType)
             EventSymbol evt => {
                 let accessor = if kind == SyntaxKind.PlusEqualsToken { evt.AddMethod } else { evt.RemoveMethod }
                 if let method: MethodSymbol = accessor {
@@ -114,18 +117,6 @@ internal readonly struct ObjectCreationLowering(
             }
             _ => value
         }
-    }
-
-    private func AssignedValue(receiver: BoundExpression, member: Symbol, type: TypeSymbol, kind: SyntaxKind, value: BoundExpression) -> BoundExpression {
-        let right = services.ConvertValue(value, type)
-        let binaryKind: SyntaxKind = GetBinaryOperatorFromAssignment(kind) else {
-            return right
-        }
-        if !BoundBinaryOperator.TryLookup(operators, binaryKind, type, right.Type!, out let op) {
-            return right
-        }
-        let left = BoundMemberAccessExpression(receiver, member)
-        return services.ConvertValue(BoundBinaryExpression(left, op, right), type)
     }
 
     private func Content(receiver: BoundExpression, value: BoundExpression) -> BoundExpression {
@@ -149,21 +140,5 @@ internal readonly struct ObjectCreationLowering(
             }
         }
         return BoundErrorExpression(operators.ErrorTypeSymbol, reason: BoundExpressionReason.TypeMismatch)
-    }
-
-    private static func GetBinaryOperatorFromAssignment(kind: SyntaxKind) -> SyntaxKind? => match kind {
-        SyntaxKind.PlusEqualsToken => SyntaxKind.PlusToken
-        SyntaxKind.MinusEqualsToken => SyntaxKind.MinusToken
-        SyntaxKind.StarEqualsToken => SyntaxKind.StarToken
-        SyntaxKind.SlashEqualsToken => SyntaxKind.SlashToken
-        SyntaxKind.PercentEqualsToken => SyntaxKind.PercentToken
-        SyntaxKind.LessThanLessThanEqualsToken => SyntaxKind.LessThanLessThanToken
-        SyntaxKind.GreaterThanGreaterThanEqualsToken => SyntaxKind.GreaterThanGreaterThanToken
-        SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken => SyntaxKind.GreaterThanGreaterThanGreaterThanToken
-        SyntaxKind.AmpersandEqualsToken => SyntaxKind.AmpersandToken
-        SyntaxKind.BarEqualsToken => SyntaxKind.BarToken
-        SyntaxKind.CaretEqualsToken => SyntaxKind.CaretToken
-        SyntaxKind.QuestionQuestionEqualsToken => SyntaxKind.QuestionQuestionToken
-        _ => null
     }
 }

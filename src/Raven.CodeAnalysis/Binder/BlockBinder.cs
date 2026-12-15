@@ -1198,61 +1198,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         return null;
     }
 
-    private BoundExpression BindCompoundAssignmentValue(
-        BoundExpression leftValue,
-        BoundExpression rightValue,
-        TypeSymbol targetType,
-        SyntaxKind binaryOperatorKind,
-        ExpressionSyntax rightSyntax)
-    {
-        if (binaryOperatorKind == SyntaxKind.QuestionQuestionToken)
-        {
-            if (!targetType.IsReferenceType && targetType is not NullableTypeSymbol)
-            {
-                _diagnostics.ReportOperatorCannotBeAppliedToOperandOfType(
-                    "??=", targetType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), rightSyntax.GetLocation());
-                return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
-            }
-
-            // The enclosing assignment supplies the null guard. Keep the RHS
-            // inside that branch so neither it nor a setter runs for a value.
-            return PrepareRightForAssignment(rightValue, targetType, rightSyntax);
-        }
-
-        if (IsCheckedContext(rightSyntax.Parent) && targetType is NullableTypeSymbol or PointerTypeSymbol)
-        {
-            _diagnostics.ReportCheckedExpressionOperationNotSupported("compound assignment", rightSyntax.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
-        }
-
-        var preparedRight = IsShiftOperator(binaryOperatorKind)
-            ? rightValue
-            : PrepareRightForAssignment(rightValue, targetType, rightSyntax);
-
-        if (preparedRight is BoundErrorExpression)
-            return preparedRight;
-
-        var binary = BindBinaryExpression(binaryOperatorKind, leftValue, preparedRight, rightSyntax.GetLocation(), callSyntax: rightSyntax.Parent);
-
-        // Predefined operators promote small integral operands to int; compound
-        // assignment converts the result back to the storage type.
-        if (binary is BoundBinaryExpression { Operator.MethodSymbol: null } &&
-            targetType.SpecialType is SpecialType.System_SByte or SpecialType.System_Byte or
-                SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Char)
-        {
-            var conversion = Compilation.ClassifyConversion(binary.Type!, targetType);
-            return new BoundConversionExpression(binary, targetType, conversion, isChecked: IsCheckedContext(rightSyntax.Parent));
-        }
-
-        return ConvertValueForAssignment(binary, targetType, rightSyntax);
-    }
-
-    private static bool IsShiftOperator(SyntaxKind kind) => kind is
-        SyntaxKind.LessThanLessThanToken or SyntaxKind.GreaterThanGreaterThanToken or SyntaxKind.GreaterThanGreaterThanGreaterThanToken;
-
-    private BoundExpression BindCompoundRight(ExpressionSyntax syntax, TypeSymbol? targetType, SyntaxKind binaryOperator) =>
-        IsShiftOperator(binaryOperator) ? BindExpression(syntax) : BindExpressionWithTargetType(syntax, targetType);
-
     private BoundExpression PrepareRightForAssignment(BoundExpression right, TypeSymbol targetType, SyntaxNode syntax)
     {
         if (targetType.TypeKind != TypeKind.Error && ShouldAttemptConversion(right))
@@ -1267,26 +1212,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         }
 
         return right;
-    }
-
-    private static SyntaxKind? GetBinaryOperatorFromAssignment(SyntaxKind assignmentOperatorKind)
-    {
-        return assignmentOperatorKind switch
-        {
-            SyntaxKind.PlusEqualsToken => SyntaxKind.PlusToken,
-            SyntaxKind.MinusEqualsToken => SyntaxKind.MinusToken,
-            SyntaxKind.StarEqualsToken => SyntaxKind.StarToken,
-            SyntaxKind.SlashEqualsToken => SyntaxKind.SlashToken,
-            SyntaxKind.PercentEqualsToken => SyntaxKind.PercentToken,
-            SyntaxKind.LessThanLessThanEqualsToken => SyntaxKind.LessThanLessThanToken,
-            SyntaxKind.GreaterThanGreaterThanEqualsToken => SyntaxKind.GreaterThanGreaterThanToken,
-            SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken => SyntaxKind.GreaterThanGreaterThanGreaterThanToken,
-            SyntaxKind.AmpersandEqualsToken => SyntaxKind.AmpersandToken,
-            SyntaxKind.BarEqualsToken => SyntaxKind.BarToken,
-            SyntaxKind.CaretEqualsToken => SyntaxKind.CaretToken,
-            SyntaxKind.QuestionQuestionEqualsToken => SyntaxKind.QuestionQuestionToken,
-            _ => null,
-        };
     }
 
     private BoundExpression BindDiscardExpression(DiscardExpressionSyntax discardExpression)
@@ -3684,7 +3609,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         SyntaxNode node,
         SyntaxKind operatorTokenKind)
     {
-        var binaryOperator = GetBinaryOperatorFromAssignment(operatorTokenKind);
+        var binaryOperator = CompoundOperatorBinding.BinaryKind(operatorTokenKind);
         if (binaryOperator is null)
             return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
 
@@ -3818,7 +3743,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         SyntaxNode leftSyntax,
         SyntaxKind operatorTokenKind)
     {
-        var binaryOperator = GetBinaryOperatorFromAssignment(operatorTokenKind);
+        var binaryOperator = CompoundOperatorBinding.BinaryKind(operatorTokenKind);
         if (binaryOperator is null)
             return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
 
@@ -10552,36 +10477,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
                 // OK (normal setter)
             }
 
-            var right = BindExpressionWithTargetType(assignmentExpression, property.Type, allowReturn: false);
-            if (right is BoundErrorExpression)
-                return null;
-
-            if (operatorTokenKind == SyntaxKind.EqualsToken)
-            {
-                var value = PrepareRightForAssignment(right, property.Type, assignmentExpression);
-                if (value is BoundErrorExpression)
-                    return null;
-
-                return new BoundObjectInitializerAssignmentEntry(property, SyntaxKind.EqualsToken, value);
-            }
-
-            var binaryOperatorKind = GetBinaryOperatorFromAssignment(operatorTokenKind);
-            if (binaryOperatorKind is null)
-            {
-                _diagnostics.ReportOperatorCannotBeAppliedToOperandsOfTypes(
-                    operatorToken.Text,
-                    property.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    right.Type!.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    assignmentExpression.GetLocation());
-                return null;
-            }
-
-            var left = new BoundMemberAccessExpression(null, property);
-            var validated = BindCompoundAssignmentValue(left, right, property.Type, binaryOperatorKind.Value, assignmentExpression);
-            if (validated is BoundErrorExpression)
-                return null;
-
-            return new BoundObjectInitializerAssignmentEntry(property, operatorTokenKind, right);
+            return BindInitializerMember(receiverType, property, property.Type, operatorToken, assignmentExpression);
         }
 
         if (field is not null)
@@ -10595,36 +10491,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
                 return null;
             }
 
-            var right = BindExpressionWithTargetType(assignmentExpression, field.Type, allowReturn: false);
-            if (right is BoundErrorExpression)
-                return null;
-
-            if (operatorTokenKind == SyntaxKind.EqualsToken)
-            {
-                var value = PrepareRightForAssignment(right, field.Type, assignmentExpression);
-                if (value is BoundErrorExpression)
-                    return null;
-
-                return new BoundObjectInitializerAssignmentEntry(field, SyntaxKind.EqualsToken, value);
-            }
-
-            var binaryOperatorKind = GetBinaryOperatorFromAssignment(operatorTokenKind);
-            if (binaryOperatorKind is null)
-            {
-                _diagnostics.ReportOperatorCannotBeAppliedToOperandsOfTypes(
-                    operatorToken.Text,
-                    field.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    right.Type!.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    assignmentExpression.GetLocation());
-                return null;
-            }
-
-            var left = new BoundMemberAccessExpression(null, field);
-            var validated = BindCompoundAssignmentValue(left, right, field.Type, binaryOperatorKind.Value, assignmentExpression);
-            if (validated is BoundErrorExpression)
-                return null;
-
-            return new BoundObjectInitializerAssignmentEntry(field, operatorTokenKind, right);
+            return BindInitializerMember(receiverType, field, field.Type, operatorToken, assignmentExpression);
         }
 
         if (@event is not null)

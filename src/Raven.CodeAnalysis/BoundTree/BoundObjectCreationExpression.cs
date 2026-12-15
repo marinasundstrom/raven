@@ -56,12 +56,15 @@ internal sealed partial class BoundObjectInitializerAssignmentEntry : BoundObjec
     public Symbol Member { get; }
     public SyntaxKind OperatorTokenKind { get; }
     public BoundExpression Value { get; }
+    public InitializerOperation? Compound { get; }
 
-    public BoundObjectInitializerAssignmentEntry(Symbol member, SyntaxKind operatorTokenKind, BoundExpression value)
+    public BoundObjectInitializerAssignmentEntry(Symbol member, SyntaxKind operatorTokenKind, BoundExpression value,
+        InitializerOperation? compound = null)
     {
         Member = member;
         OperatorTokenKind = operatorTokenKind;
         Value = value;
+        Compound = compound;
     }
 
     public BoundObjectInitializerAssignmentEntry(Symbol member, BoundExpression value)

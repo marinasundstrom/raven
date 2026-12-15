@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Compound assignment now accepts distinct right operand types for user-defined operators, string concatenation and pointer offsets. Object initializers preserve the selected operation, including lazy `??=` writes.
+
 - 2026-12-15: Compound assignments through a managed reference now read and write the same element. Both `handle += n` and `*handle += n` update the referenced storage. A computed address is evaluated once.
 
 - 2026-12-15: Conditional field and property assignments now use the same input nullability as direct writes, including imported `AllowNull` and `DisallowNull` metadata.

@@ -206,6 +206,14 @@ its existing binary operator and assignment path. Ambiguity is an error, not a
 reason to fall back. Ordinary properties and indexers retain the binary-operation
 and setter path; a getter result is not an addressable variable.
 
+When Raven falls back to a binary operator, the operator can accept a
+different right operand type from the location being updated. For example,
+if `Counter + int` returns `Counter`, then `counter += 2` uses that operator
+and stores the resulting `Counter`. Similarly, `text += 2` appends the
+string representation of the integer. The location is evaluated once.
+Predefined numeric operators retain their operand conversions and checked
+overflow rules. Shift counts are bound independently of the storage type.
+
 This follows the [C# 14 in-place compound operator model](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/proposals/csharp-14.0/user-defined-compound-assignment).
 Raven keeps its existing unit-valued assignment expressions; it does not introduce
 C#'s receiver-valued assignment result. Binary operators remain independent and

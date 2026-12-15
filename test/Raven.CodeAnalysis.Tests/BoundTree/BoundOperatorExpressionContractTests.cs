@@ -115,7 +115,7 @@ public sealed class BoundOperatorExpressionContractTests
         }
     }
 
-    private sealed class Services : BinaryOperatorServices
+    internal sealed class Services : BinaryOperatorServices
     {
         private readonly Dictionary<SpecialType, NamedTypeSymbol> _types = [];
 

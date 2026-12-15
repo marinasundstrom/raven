@@ -45,6 +45,12 @@ receiver?.Member += delta
 
 Raven evaluates the receiver once and skips the write when it is `null`.
 
+An object initializer can also update a field or property. The update
+reads the value on the newly constructed instance and uses the selected
+binary operator and result conversion. For example, `Holder { Text += 2 }`
+appends `2` to the initial text. In `Holder { Text ??= Make() }`, the
+getter runs once. Only a null value causes `Make()` and the setter to run.
+
 Pattern assignments can update several existing locations at once. Their forms
 and extraction rules are described under [Matching and
 deconstruction](pattern-matching.md#matching-and-deconstruction).

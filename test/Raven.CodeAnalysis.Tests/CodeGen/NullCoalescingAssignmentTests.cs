@@ -59,6 +59,30 @@ public sealed class NullCoalescingAssignmentTests
             """));
     }
 
+    [Theory]
+    [InlineData("null", "GWS:filled")]
+    [InlineData("\"kept\"", "G:kept")]
+    public void InitializerPreservesLazyOperandAndSkipsSetter(string initial, string expected)
+    {
+        Assert.Equal(expected, Run($$"""
+            public class Holder {
+                public field Storage: string? = {{initial}}
+                var Value: string? {
+                    get { Runner.Trace += "G"; return Storage }
+                    set { Runner.Trace += "S"; Storage = value }
+                }
+            }
+            public class Runner {
+                static var Trace: string = ""
+                static func Make() -> string { Trace += "W"; return "filled" }
+                static func Run() -> string {
+                    let holder = Holder { Value ??= Make() }
+                    return Trace + ":" + holder.Storage!
+                }
+            }
+            """));
+    }
+
     [Fact]
     public void StaticCacheAndRefStoragePreserveLaziness()
     {

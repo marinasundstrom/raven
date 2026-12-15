@@ -1,0 +1,21 @@
+namespace Raven.CodeAnalysis
+
+// Preserve overload selection and conversions while keeping the source operand
+// independently available to operations and flow analysis.
+internal class InitializerOperation(receiver: BoundExpression, operand: BoundExpression, assignment: BoundExpression) {
+    internal func Apply(instance: BoundExpression, value: BoundExpression) -> BoundExpression =>
+        (BoundExpression)Substitute(receiver, instance, operand, value).Visit(assignment)!
+
+    private class Substitute(receiver: BoundExpression, instance: BoundExpression,
+        operand: BoundExpression, value: BoundExpression) : BoundTreeRewriter {
+        override func Visit(node: BoundNode?) -> BoundNode? {
+            if object.ReferenceEquals(node, receiver) {
+                return instance
+            }
+            if object.ReferenceEquals(node, operand) {
+                return value
+            }
+            return base.Visit(node)
+        }
+    }
+}

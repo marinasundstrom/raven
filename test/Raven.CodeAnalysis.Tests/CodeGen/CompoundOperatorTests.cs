@@ -96,6 +96,123 @@ public class CompoundOperatorTests
             """, 42);
     }
 
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("counter = counter + 2")]
+    [InlineData("counter += 2")]
+    public void DotNetBinaryFallbackUsesOperatorParameterType(string assignment)
+    {
+        Run($$"""
+            class Counter {
+                var Value: int = 40
+                static func +(left: Counter, right: int) -> Counter {
+                    let result = Counter()
+                    result.Value = left.Value + right
+                    return result
+                }
+            }
+            class Runner {
+                static func Run() -> int {
+                    var counter = Counter()
+                    {{assignment}}
+                    return counter.Value
+                }
+            }
+            """, 42);
+    }
+
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("text = text + 2")]
+    [InlineData("text += 2")]
+    public void DotNetBinaryFallbackAllowsStringConcatenation(string assignment)
+    {
+        Run($$"""
+            class Runner {
+                static func Run() -> int {
+                    var text = "4"
+                    {{assignment}}
+                    return if text == "42" then 42 else 0
+                }
+            }
+            """, 42);
+    }
+
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("var")]
+    [InlineData("field")]
+    public void DotNetBinaryFallbackInInitializerUsesSelectedOperator(string storage)
+    {
+        Run($$"""
+            class Counter {
+                var Value: int = 40
+                static func +(left: Counter, right: int) -> Counter {
+                    let result = Counter()
+                    result.Value = left.Value + right
+                    return result
+                }
+            }
+            class Holder {
+                public {{storage}} Item: Counter = Counter()
+            }
+            class Runner {
+                static func Run() -> int {
+                    let holder = Holder { Item += 2 }
+                    return holder.Item.Value
+                }
+            }
+            """, 42);
+    }
+
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNetBinaryFallbackInInitializerUsesStringConcatenation()
+    {
+        Run("""
+            class Holder {
+                var Text: string = "4"
+            }
+            class Runner {
+                static func Run() -> int {
+                    let holder = Holder { Text += 2 }
+                    return if holder.Text == "42" then 42 else 0
+                }
+            }
+            """, 42);
+    }
+
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("date = date + offset")]
+    [InlineData("date += offset")]
+    public void DotNetBinaryFallbackUsesImportedOperator(string assignment)
+    {
+        Run($$"""
+            class Runner {
+                static func Run() -> int {
+                    var date = System.DateTime(2026, 1, 1)
+                    let offset = System.TimeSpan(1, 0, 0, 0)
+                    {{assignment}}
+                    return date.Day
+                }
+            }
+            """, 2);
+    }
+
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("cursor = cursor + 2")]
+    [InlineData("cursor += 2")]
+    public void DotNetBinaryFallbackAllowsIntegralPointerOffset(string assignment)
+    {
+        Run($$"""
+            class Runner {
+                unsafe static func Run() -> int {
+                    var value = 0
+                    let start: *int = &value
+                    var cursor: *int = start
+                    {{assignment}}
+                    return (int)(cursor - start)
+                }
+            }
+            """, 2);
+    }
+
     [Fact]
     public void CompoundOperator_PrecedesBinaryFallback()
     {

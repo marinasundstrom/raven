@@ -7,6 +7,17 @@
 
 # neoCLR CLI bridge and native metadata replacement
 
+## Compound operators in initializers (2026-12-15)
+
+The shared binder selects the operator, conversions and any null guard.
+Object creation lowering substitutes the new instance into this operation
+before target emission. The CLI bridge uses its existing operator calls,
+member stores and conditional control flow. No additional encoding is
+needed. Native code generation must preserve the same operand order and
+conditional write wherever the underlying operations are available.
+The .NET tests for imported operators, concatenation and pointer arithmetic
+do not establish native availability of those APIs or operations.
+
 ## Compound writes through references (2026-12-15)
 
 The shared binder evaluates a computed reference once and uses the same

@@ -1,5 +1,19 @@
 # Runtime Contracts
 
+## Compound operator binding and initializer execution (2026-12-15)
+
+The shared binder selects the binary operator using the original operand
+for shifts, pointer arithmetic and nonnumeric class and struct operations.
+The result is converted for storage. Predefined small integer operations
+retain the checked context when converting the promoted result.
+
+A compound initializer keeps its source operand for semantic operations.
+The bound entry also retains the selected assignment and its receiver
+placeholder. Lowering substitutes the constructed instance and any
+rewritten operand, preserving conversions and the null guard for `??=`.
+These are compiler-internal nodes. No runtime configuration or metadata
+schema changed.
+
 ## Managed reference assignments (2026-12-15)
 
 The shared binder selects the element type for writes through a reference

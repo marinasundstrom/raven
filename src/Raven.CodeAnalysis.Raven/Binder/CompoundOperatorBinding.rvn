@@ -1,0 +1,79 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface CompoundOperatorServices {
+    val ErrorType: TypeSymbol { get; }
+
+    func Checked(syntax: SyntaxNode?) -> bool
+
+    func Prepare(right: BoundExpression, target: TypeSymbol, syntax: ExpressionSyntax) -> BoundExpression
+
+    func Binary(kind: SyntaxKind, left: BoundExpression, right: BoundExpression, syntax: ExpressionSyntax) -> BoundExpression
+
+    func Classify(source: TypeSymbol, target: TypeSymbol) -> Conversion
+
+    func ConvertResult(value: BoundExpression, target: TypeSymbol, syntax: ExpressionSyntax) -> BoundExpression
+}
+
+internal static class CompoundOperatorBinding {
+    internal static func Bind(host: CompoundOperatorServices, diagnostics: DiagnosticBag,
+        left: BoundExpression, right: BoundExpression, target: TypeSymbol, kind: SyntaxKind,
+        syntax: ExpressionSyntax) -> BoundExpression {
+        if kind == SyntaxKind.QuestionQuestionToken {
+            if target.IsReferenceType || target is NullableTypeSymbol {
+                return host.Prepare(right, target, syntax)
+            }
+            DiagnosticBagExtensions.ReportOperatorCannotBeAppliedToOperandOfType(diagnostics, "??=",
+                target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation())
+            return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.UnsupportedOperation)
+        }
+        if target is (NullableTypeSymbol or PointerTypeSymbol) && host.Checked(syntax.Parent) {
+            DiagnosticBagExtensions.ReportCheckedExpressionOperationNotSupported(diagnostics, "compound assignment", syntax.GetLocation())
+            return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.UnsupportedOperation)
+        }
+
+        // An overload may accept a different right operand. Convert its result for storage.
+        let operand = if UsesOriginalOperand(kind, target) then right else host.Prepare(right, target, syntax)
+        if operand is BoundErrorExpression {
+            return operand
+        }
+        let result = host.Binary(kind, left, operand, syntax)
+        if result is BoundErrorExpression {
+            return result
+        }
+        if result is BoundBinaryExpression { Operator.MethodSymbol: null } &&
+            target.SpecialType is SpecialType.System_SByte or SpecialType.System_Byte or
+                SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Char {
+            let conversion = host.Classify(result.Type!, target)
+            return BoundConversionExpression(result, target, conversion, isChecked: host.Checked(syntax.Parent))
+        }
+        return host.ConvertResult(result, target, syntax)
+    }
+
+    private static func UsesOriginalOperand(kind: SyntaxKind, target: TypeSymbol) -> bool =>
+        IsShift(kind) || target.TypeKind is TypeKind.Pointer or TypeKind.Class or TypeKind.Interface or TypeKind.TypeParameter ||
+        (target.TypeKind == TypeKind.Struct && !CommonTypeBinding.IsNumeric(target.SpecialType) &&
+            target.SpecialType is not (SpecialType.System_Char or SpecialType.System_Boolean or
+                SpecialType.System_IntPtr or SpecialType.System_UIntPtr))
+
+    internal static func IsShift(kind: SyntaxKind) -> bool => kind is
+        SyntaxKind.LessThanLessThanToken or SyntaxKind.GreaterThanGreaterThanToken or SyntaxKind.GreaterThanGreaterThanGreaterThanToken
+
+    internal static func BinaryKind(kind: SyntaxKind) -> SyntaxKind? => match kind {
+        SyntaxKind.PlusEqualsToken => SyntaxKind.PlusToken
+        SyntaxKind.MinusEqualsToken => SyntaxKind.MinusToken
+        SyntaxKind.StarEqualsToken => SyntaxKind.StarToken
+        SyntaxKind.SlashEqualsToken => SyntaxKind.SlashToken
+        SyntaxKind.PercentEqualsToken => SyntaxKind.PercentToken
+        SyntaxKind.LessThanLessThanEqualsToken => SyntaxKind.LessThanLessThanToken
+        SyntaxKind.GreaterThanGreaterThanEqualsToken => SyntaxKind.GreaterThanGreaterThanToken
+        SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken => SyntaxKind.GreaterThanGreaterThanGreaterThanToken
+        SyntaxKind.AmpersandEqualsToken => SyntaxKind.AmpersandToken
+        SyntaxKind.BarEqualsToken => SyntaxKind.BarToken
+        SyntaxKind.CaretEqualsToken => SyntaxKind.CaretToken
+        SyntaxKind.QuestionQuestionEqualsToken => SyntaxKind.QuestionQuestionToken
+        _ => null
+    }
+}

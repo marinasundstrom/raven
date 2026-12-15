@@ -49,10 +49,11 @@ internal partial class BoundObjectInitializerEntry : BoundNode {
 }
 
 internal partial class BoundObjectInitializerAssignmentEntry : BoundObjectInitializerEntry {
-    init(member: Symbol, operatorTokenKind: SyntaxKind, value: BoundExpression) {
+    init(member: Symbol, operatorTokenKind: SyntaxKind, value: BoundExpression, compound: InitializerOperation? = null) {
         Member = member
         OperatorTokenKind = operatorTokenKind
         Value = value
+        Compound = compound
     }
 
     init(member: Symbol, value: BoundExpression) : self(member, SyntaxKind.EqualsToken, value) {
@@ -63,6 +64,8 @@ internal partial class BoundObjectInitializerAssignmentEntry : BoundObjectInitia
     val OperatorTokenKind: SyntaxKind { get; }
 
     val Value: BoundExpression { get; }
+
+    val Compound: InitializerOperation? { get; }
 }
 
 internal partial class BoundObjectInitializerExpressionEntry : BoundObjectInitializerEntry {

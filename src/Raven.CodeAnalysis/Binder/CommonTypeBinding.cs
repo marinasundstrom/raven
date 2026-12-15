@@ -18,7 +18,7 @@ internal static class CommonTypeBinding
         SpecialType.System_Double, SpecialType.System_Decimal
     ];
 
-    private static bool IsNumeric(SpecialType kind) => kind is
+    internal static bool IsNumeric(SpecialType kind) => kind is
         SpecialType.System_Byte or SpecialType.System_SByte or SpecialType.System_Int16 or
         SpecialType.System_UInt16 or SpecialType.System_Int32 or SpecialType.System_UInt32 or
         SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_Single or

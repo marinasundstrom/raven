@@ -16,6 +16,35 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Compound operators and bound initializer updates (2026-12-15)
+
+C# and Raven now share the assignment token mapping, operand preparation
+rules and checked small-integer conversions in `CompoundOperatorBinding`.
+The original path rejected an integer for `Counter += int`, text
+concatenation and pointer offsets, and rejected an imported `TimeSpan`
+operand for `DateTime`. The expanded binary forms already worked.
+The language tests compare each pair. The C# host still supplies general
+binary overload resolution, conversion classification and lexical context.
+
+An initializer used to discard the selected operation. Repeating lookup
+during lowering lost concatenation in `Holder { Text += 2 }`. The entry now
+keeps the original source operand for semantic operations and a bound
+assignment for lowering. `InitializerOperation` substitutes the new receiver
+and any rewritten operand by identity. This also preserves the null guard
+for `??=`. Tests verify that an existing value skips the setter and operand.
+
+The focused baselines passed 125 and 53 tests. The final .NET 11 regression
+run passed 903 tests. Both .NET 10 and 11 compiler builds and both bound
+generators succeeded with documentation generation disabled. The C# parity
+suite passed 6,660 tests. All 24 new operator tests ran in the 507-case
+isolated Raven probe using the field-import snapshot adjustments below.
+Because the earlier Raven model lacks the new initializer property, a
+separate probe compiled Raven object creation lowering against the updated
+C# model with friend access and the old lowering names hidden. All eight
+lowering contracts passed, including the new initializer case. Both probes
+passed ILVerify. Neither probe validates a complete Raven compiler build
+or native neoCLR execution.
+
 ## Compound field and property assignments (2026-12-15)
 
 Direct and conditional compound writes now use `MemberAssignmentBinding` in
