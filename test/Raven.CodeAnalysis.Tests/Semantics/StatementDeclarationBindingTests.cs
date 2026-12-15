@@ -16,6 +16,60 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class StatementDeclarationBindingTests
 {
     [Theory]
+    [InlineData(true, 0)]
+    [InlineData(false, 1)]
+    public void MatchReachabilityOnlyCountsGuaranteedCatchAlls(bool guaranteed, int firstCatchAll)
+    {
+        var scope = new Scope();
+        scope.Condition = new BoundTypeExpression(scope.Item);
+        scope.MatchGuard = new BoundLiteralExpression(
+            guaranteed ? BoundLiteralExpressionKind.TrueLiteral : BoundLiteralExpressionKind.FalseLiteral, guaranteed, scope.Item);
+        var syntax = Parse("let result = match input { _ when check => 1\n _ => 2\n _ => 3 }")
+            .DescendantNodes().OfType<MatchExpressionSyntax>().Single();
+        scope.MatchPatterns = new([new BoundDiscardPattern(scope.Item), new BoundDiscardPattern(scope.Item), new BoundDiscardPattern(scope.Item)]);
+        scope.MatchValue(syntax);
+
+        Assert.Equal(firstCatchAll, scope.CatchAllIndex);
+        Assert.Equal(syntax.Arms.Skip(firstCatchAll + 1).Select(a => a.Pattern.Span),
+            scope.Diagnostics.AsEnumerable().OrderBy(d => d.Location.SourceSpan.Start).Select(d => d.Location.SourceSpan));
+    }
+
+    [Theory]
+    [InlineData("constant")]
+    [InlineData("comparison")]
+    [InlineData("range")]
+    [InlineData("nested")]
+    [InlineData("dictionaryKey")]
+    [InlineData("dictionaryValue")]
+    public void MatchReachabilityComparesPatternValuesAndHonorsUnknownGuards(string kind)
+    {
+        var scope = new Scope();
+        scope.Condition = new BoundTypeExpression(scope.Item);
+        BoundExpression Number(int value) => new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, value, scope.Item);
+        BoundPattern Pattern(int value) => kind switch
+        {
+            "constant" => new BoundConstantPattern(Number(value)),
+            "comparison" => new BoundComparisonPattern(scope.Item, BoundComparisonPatternOperator.LessThan, Number(value)),
+            "range" => new BoundRangePattern(scope.Item, null, Number(value)),
+            "dictionaryKey" => new BoundDictionaryPattern(scope.Item, scope.Item, scope.Item, scope.Item, null,
+                [new(Number(value), new BoundDiscardPattern(scope.Item))]),
+            "dictionaryValue" => new BoundDictionaryPattern(scope.Item, scope.Item, scope.Item, scope.Item, null,
+                [new(Number(0), new BoundConstantPattern(Number(value)))]),
+            "nested" => new BoundOrPattern(new BoundConstantPattern(Number(0)), new BoundConstantPattern(Number(value))),
+            _ => throw new InvalidOperationException()
+        };
+        var syntax = Parse("let result = match input { 1 when check => 1\n 1 => 2\n 2 => 3\n 1 => 4 }")
+            .DescendantNodes().OfType<MatchExpressionSyntax>().Single();
+        scope.MatchPatterns = new([Pattern(1), Pattern(1), Pattern(2), Pattern(1)]);
+        scope.MatchValue(syntax);
+
+        Assert.Equal(-1, scope.CatchAllIndex);
+        var diagnostic = Assert.Single(scope.Diagnostics.AsEnumerable());
+        Assert.Equal(CompilerDiagnostics.MatchExpressionArmUnreachable.Id, diagnostic.Id);
+        Assert.Equal(syntax.Arms[3].Pattern.Span, diagnostic.Location.SourceSpan);
+    }
+
+    [Theory]
     [InlineData("pattern")]
     [InlineData("guard")]
     [InlineData("value")]
@@ -1979,6 +2033,7 @@ public sealed class StatementDeclarationBindingTests
         public LocalSymbol? Active { get; set; }
         public MethodSymbol? Method { get; init; }
         public LocalSymbol Current => _locals["item"].Item1;
+        private LocalSymbol? CurrentOrNull => _locals.TryGetValue("item", out var entry) ? entry.Item1 : null;
         public int Version => _declarationState.Version;
 
         protected override IEnumerable<Symbol> LookupLocalDeclarationSymbols(string name, bool includeTypeFields)
@@ -2180,7 +2235,7 @@ public sealed class StatementDeclarationBindingTests
             if (syntax.Parent is MatchArmSyntax)
             {
                 MatchTarget = targetType;
-                ValueLocal = Current;
+                ValueLocal = CurrentOrNull;
                 if (CancelMatch == "value")
                     throw new OperationCanceledException();
                 return Value ?? Literal();
@@ -2224,6 +2279,8 @@ public sealed class StatementDeclarationBindingTests
                 _ => SyntaxKind.LetKeyword
             }, PatternKeyword);
             Assert.Same(Item, inputType);
+            if (MatchPatterns.TryDequeue(out var pattern))
+                return pattern;
             var capture = GetOrCreatePatternLocal(syntax, "item", false, Item);
             if (CancelPattern)
                 throw new OperationCanceledException();
@@ -2234,7 +2291,9 @@ public sealed class StatementDeclarationBindingTests
         {
             if (expression.Parent is WhenClauseSyntax)
             {
-                GuardLocal = Current;
+                GuardLocal = CurrentOrNull;
+                if (MatchGuard is not null)
+                    return MatchGuard;
                 if (CancelMatch == "guard")
                     throw new OperationCanceledException();
             }
@@ -2437,7 +2496,7 @@ public sealed class StatementDeclarationBindingTests
             if (CancelOnExpression)
                 throw new OperationCanceledException();
             if (Condition is not null)
-                BranchLocals.Add(_locals.TryGetValue("item", out var entry) ? entry.Item1 : null);
+                BranchLocals.Add(CurrentOrNull);
             FunctionsAtExpression = VisibleFunctions;
             TypeAtExpression = CurrentType;
             if (target is not null && ExpressionDepth > 0)
@@ -2474,9 +2533,20 @@ public sealed class StatementDeclarationBindingTests
 
         protected override BoundExpression BindLambdaToDelegateIfNeeded(BoundExpression expression, TypeSymbol targetType) => expression;
 
-        protected override void ValidateMatch(SyntaxNode syntax, SyntaxList<MatchArmSyntax> armSyntaxes,
-            BoundExpression scrutinee, ImmutableArray<BoundMatchArm> arms)
+        public Queue<BoundPattern> MatchPatterns { get; set; } = new();
+        public BoundExpression? MatchGuard { get; set; }
+        public int? CatchAllIndex { get; private set; }
+
+        protected override void EnsureMatchArmPatternValid(TypeSymbol scrutineeType, PatternSyntax patternSyntax, BoundPattern pattern)
         {
+            Assert.Equal(0, Depth);
+            Assert.Same(Item, scrutineeType);
+        }
+
+        protected override void EnsureMatchExhaustive(SyntaxNode syntax, SyntaxList<MatchArmSyntax> armSyntaxes,
+            BoundExpression scrutinee, ImmutableArray<BoundMatchArm> arms, TypeSymbol scrutineeType, int catchAllIndex)
+        {
+            CatchAllIndex = catchAllIndex;
             Assert.Equal(0, Depth);
             Assert.Equal(armSyntaxes.Count, arms.Length);
             Assert.Same(Condition, scrutinee);

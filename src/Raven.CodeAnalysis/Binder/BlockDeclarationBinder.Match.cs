@@ -8,9 +8,6 @@ namespace Raven.CodeAnalysis;
 
 internal abstract partial class BlockDeclarationBinder
 {
-    protected abstract void ValidateMatch(SyntaxNode syntax, SyntaxList<MatchArmSyntax> armSyntaxes,
-        BoundExpression scrutinee, ImmutableArray<BoundMatchArm> arms);
-
     protected abstract BoundExpression BindLambdaToDelegateIfNeeded(BoundExpression expression, TypeSymbol targetType);
 
     private BoundStatement BindMatchStatement(MatchStatementSyntax syntax)

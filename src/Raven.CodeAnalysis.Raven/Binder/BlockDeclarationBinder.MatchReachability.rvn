@@ -1,0 +1,233 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class BlockDeclarationBinder {
+    protected abstract func EnsureMatchArmPatternValid(scrutineeType: TypeSymbol, patternSyntax: PatternSyntax, pattern: BoundPattern)
+
+    protected abstract func EnsureMatchExhaustive(syntax: SyntaxNode, armSyntaxes: SyntaxList<MatchArmSyntax>,
+        scrutinee: BoundExpression, arms: ImmutableArray<BoundMatchArm>, scrutineeType: TypeSymbol, catchAllIndex: int)
+
+    private func ValidateMatch(syntax: SyntaxNode, armSyntaxes: SyntaxList<MatchArmSyntax>,
+        scrutinee: BoundExpression, arms: ImmutableArray<BoundMatchArm>) {
+        let input: TypeSymbol = scrutinee.Type else {
+            return
+        }
+        let type = UnwrapAlias(input)
+        if type.TypeKind == TypeKind.Error {
+            return
+        }
+
+        // Preserve diagnostic order across all arms before checking reachability.
+        for i in 0..arms.Length {
+            EnsureMatchArmPatternValid(type, armSyntaxes[i].Pattern, arms[i].Pattern)
+        }
+
+        var catchAllIndex = -1
+        for i in 0..arms.Length {
+            let arm = arms[i]
+            if catchAllIndex >= 0 || HasEarlierEquivalentArm(arms, i) {
+                DiagnosticBagExtensions.ReportMatchExpressionArmUnreachable(_diagnostics, armSyntaxes[i].Pattern.GetLocation())
+            }
+
+            if catchAllIndex < 0 && BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard) &&
+                MatchExhaustivenessEvaluator.IsCatchAllPattern(type, arm.Pattern) {
+                catchAllIndex = i
+            }
+        }
+
+        EnsureMatchExhaustive(syntax, armSyntaxes, scrutinee, arms, type, catchAllIndex)
+    }
+
+    private static func HasEarlierEquivalentArm(arms: ImmutableArray<BoundMatchArm>, index: int) -> bool {
+        let pattern = arms[index].Pattern
+        for i in 0..index {
+            let earlier = arms[i]
+            if BoundNodeFacts.MatchArmGuardGuaranteesMatch(earlier.Guard) &&
+                ArePatternsEquivalentForReachability(earlier.Pattern, pattern) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func ArePatternsEquivalentForReachability(left: BoundPattern, right: BoundPattern) -> bool {
+        if object.ReferenceEquals(left, right) {
+            return true
+        }
+        if left.GetType() != right.GetType() {
+            return false
+        }
+        return match left {
+            BoundCasePattern leftCase when right is BoundCasePattern rightCase =>
+                SymbolEqualityComparer.Default.Equals(leftCase.CaseSymbol, rightCase.CaseSymbol) &&
+                HaveEquivalentPatterns(leftCase.Arguments, rightCase.Arguments)
+            BoundUnionMemberPattern leftUnion when right is BoundUnionMemberPattern rightUnion =>
+                ArePatternTypesEquivalent(leftUnion.UnionType, rightUnion.UnionType) &&
+                ArePatternTypesEquivalent(leftUnion.MemberType, rightUnion.MemberType) &&
+                ArePatternsEquivalentForReachability(leftUnion.Pattern, rightUnion.Pattern)
+            BoundNotPattern leftNot when right is BoundNotPattern rightNot =>
+                ArePatternsEquivalentForReachability(leftNot.Pattern, rightNot.Pattern)
+            BoundAndPattern leftAnd when right is BoundAndPattern rightAnd =>
+                ArePatternsEquivalentForReachability(leftAnd.Left, rightAnd.Left) &&
+                ArePatternsEquivalentForReachability(leftAnd.Right, rightAnd.Right)
+            BoundOrPattern leftOr when right is BoundOrPattern rightOr =>
+                ArePatternsEquivalentForReachability(leftOr.Left, rightOr.Left) &&
+                ArePatternsEquivalentForReachability(leftOr.Right, rightOr.Right)
+            BoundDeclarationPattern leftDeclaration when right is BoundDeclarationPattern rightDeclaration =>
+                ArePatternTypesEquivalent(leftDeclaration.DeclaredType, rightDeclaration.DeclaredType)
+            BoundPositionalPattern leftPositional when right is BoundPositionalPattern rightPositional =>
+                ArePatternTypesEquivalent(leftPositional.Type, rightPositional.Type) &&
+                leftPositional.RestIndex == rightPositional.RestIndex &&
+                leftPositional.ElementWidths.SequenceEqual(rightPositional.ElementWidths) &&
+                leftPositional.ElementKinds.SequenceEqual(rightPositional.ElementKinds) &&
+                HaveEquivalentPatterns(leftPositional.Elements, rightPositional.Elements)
+            BoundDeconstructPattern leftDeconstruct when right is BoundDeconstructPattern rightDeconstruct =>
+                ArePatternTypesEquivalent(leftDeconstruct.InputType, rightDeconstruct.InputType) &&
+                ArePatternTypesEquivalent(leftDeconstruct.ReceiverType, rightDeconstruct.ReceiverType) &&
+                AreNullablePatternTypesEquivalent(leftDeconstruct.NarrowedType, rightDeconstruct.NarrowedType) &&
+                SymbolEqualityComparer.Default.Equals(leftDeconstruct.DeconstructMethod, rightDeconstruct.DeconstructMethod) &&
+                HaveEquivalentPatterns(leftDeconstruct.Arguments, rightDeconstruct.Arguments)
+            BoundConstantPattern leftConstant when right is BoundConstantPattern rightConstant =>
+                AreConstantPatternsEquivalent(leftConstant, rightConstant)
+            BoundDiscardPattern => true
+            BoundPropertyPattern leftProperty when right is BoundPropertyPattern rightProperty =>
+                ArePatternTypesEquivalent(leftProperty.InputType, rightProperty.InputType) &&
+                ArePatternTypesEquivalent(leftProperty.ReceiverType, rightProperty.ReceiverType) &&
+                AreNullablePatternTypesEquivalent(leftProperty.NarrowedType, rightProperty.NarrowedType) &&
+                HaveEquivalentPropertySubpatterns(leftProperty.Properties, rightProperty.Properties)
+            BoundDictionaryPattern leftDictionary when right is BoundDictionaryPattern rightDictionary =>
+                ArePatternTypesEquivalent(leftDictionary.InputType, rightDictionary.InputType) &&
+                ArePatternTypesEquivalent(leftDictionary.ReceiverType, rightDictionary.ReceiverType) &&
+                ArePatternTypesEquivalent(leftDictionary.KeyType, rightDictionary.KeyType) &&
+                ArePatternTypesEquivalent(leftDictionary.ValueType, rightDictionary.ValueType) &&
+                HaveEquivalentDictionarySubpatterns(leftDictionary.Entries, rightDictionary.Entries)
+            BoundComparisonPattern leftComparison when right is BoundComparisonPattern rightComparison =>
+                ArePatternTypesEquivalent(leftComparison.InputType, rightComparison.InputType) &&
+                leftComparison.Operator == rightComparison.Operator &&
+                AreExpressionsEquivalentForPatternValue(leftComparison.Value, rightComparison.Value)
+            BoundRangePattern leftRange when right is BoundRangePattern rightRange =>
+                ArePatternTypesEquivalent(leftRange.Type, rightRange.Type) &&
+                leftRange.IsUpperExclusive == rightRange.IsUpperExclusive &&
+                AreExpressionsEquivalentForPatternValue(leftRange.LowerBound, rightRange.LowerBound) &&
+                AreExpressionsEquivalentForPatternValue(leftRange.UpperBound, rightRange.UpperBound)
+            _ => false
+        }
+    }
+
+    private static func HaveEquivalentPatterns(left: ImmutableArray<BoundPattern>,
+        right: ImmutableArray<BoundPattern>) -> bool {
+        if left.Length != right.Length {
+            return false
+        }
+        for i in 0..left.Length {
+            if !ArePatternsEquivalentForReachability(left[i], right[i]) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func HaveEquivalentPropertySubpatterns(left: ImmutableArray<BoundPropertySubpattern>,
+        right: ImmutableArray<BoundPropertySubpattern>) -> bool {
+        if left.Length != right.Length {
+            return false
+        }
+        for i in 0..left.Length {
+            if !SymbolEqualityComparer.Default.Equals(left[i].Member, right[i].Member) ||
+                !ArePatternTypesEquivalent(left[i].Type, right[i].Type) ||
+                !ArePatternsEquivalentForReachability(left[i].Pattern, right[i].Pattern) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func HaveEquivalentDictionarySubpatterns(left: ImmutableArray<BoundDictionarySubpattern>,
+        right: ImmutableArray<BoundDictionarySubpattern>) -> bool {
+        if left.Length != right.Length {
+            return false
+        }
+        for i in 0..left.Length {
+            if !AreExpressionsEquivalentForPatternValue(left[i].Key, right[i].Key) ||
+                !ArePatternsEquivalentForReachability(left[i].Pattern, right[i].Pattern) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func AreConstantPatternsEquivalent(left: BoundConstantPattern, right: BoundConstantPattern) -> bool {
+        if !ArePatternTypesEquivalent(left.Type, right.Type) {
+            return false
+        }
+
+        let leftConstant = left.ConstantValue
+        let rightConstant = right.ConstantValue
+        if leftConstant is not null || rightConstant is not null {
+            return object.Equals(leftConstant, rightConstant)
+        }
+        return AreExpressionsEquivalentForPatternValue(left.Expression, right.Expression)
+    }
+
+    private static func AreExpressionsEquivalentForPatternValue(left: BoundExpression?, right: BoundExpression?) -> bool {
+        if object.ReferenceEquals(left, right) {
+            return true
+        }
+        let first: BoundExpression = left else {
+            return false
+        }
+        let second: BoundExpression = right else {
+            return false
+        }
+        if first.GetType() != second.GetType() {
+            return false
+        }
+        return match first {
+            BoundLiteralExpression leftLiteral when second is BoundLiteralExpression rightLiteral =>
+                object.Equals(leftLiteral.Value, rightLiteral.Value) &&
+                AreNullablePatternTypesEquivalent(leftLiteral.Type, rightLiteral.Type)
+            BoundConversionExpression leftConversion when second is BoundConversionExpression rightConversion =>
+                AreNullablePatternTypesEquivalent(leftConversion.Type, rightConversion.Type) &&
+                AreExpressionsEquivalentForPatternValue(leftConversion.Expression, rightConversion.Expression)
+            BoundFieldAccess leftField when second is BoundFieldAccess rightField =>
+                SymbolEqualityComparer.Default.Equals(leftField.Field, rightField.Field) &&
+                AreExpressionsEquivalentForPatternValue(leftField.Receiver, rightField.Receiver)
+            BoundPropertyAccess leftProperty when second is BoundPropertyAccess rightProperty =>
+                SymbolEqualityComparer.Default.Equals(leftProperty.Property, rightProperty.Property)
+            BoundLocalAccess leftLocal when second is BoundLocalAccess rightLocal =>
+                SymbolEqualityComparer.Default.Equals(leftLocal.Local, rightLocal.Local)
+            BoundParameterAccess leftParameter when second is BoundParameterAccess rightParameter =>
+                SymbolEqualityComparer.Default.Equals(leftParameter.Parameter, rightParameter.Parameter)
+            _ => false
+        }
+    }
+
+    private static func AreNullablePatternTypesEquivalent(left: TypeSymbol?, right: TypeSymbol?) -> bool {
+        let first: TypeSymbol = left else {
+            return right is null
+        }
+        let second: TypeSymbol = right else {
+            return false
+        }
+        return ArePatternTypesEquivalent(first, second)
+    }
+
+    // Sharing a generic definition does not imply coverage of its constructed types.
+    protected static func ArePatternTypesEquivalent(left: TypeSymbol, right: TypeSymbol) -> bool =>
+        SymbolEqualityComparer.Default.Equals(UnwrapAlias(left), UnwrapAlias(right))
+
+    protected static func UnwrapAlias(sourceType: TypeSymbol) -> TypeSymbol {
+        var type = sourceType
+        while type.IsAlias {
+            let aliasedType: TypeSymbol = type.UnderlyingSymbol else {
+                break
+            }
+            type = aliasedType
+        }
+        return type
+    }
+}

@@ -2989,14 +2989,6 @@ partial class BlockBinder : BlockDeclarationBinder
         return new BoundAsExpression(expression, resultType, conversion);
     }
 
-    protected override void ValidateMatch(SyntaxNode syntax, SyntaxList<MatchArmSyntax> armSyntaxes,
-        BoundExpression scrutinee, ImmutableArray<BoundMatchArm> arms)
-    {
-        EnsureMatchArmPatternsValid(scrutinee, syntax, armSyntaxes, arms);
-        EnsureMatchArmOrder(syntax, armSyntaxes, scrutinee, arms);
-        EnsureMatchExhaustive(syntax, armSyntaxes, scrutinee, arms);
-    }
-
     private BoundExpression BindTryExpression(TryExpressionSyntax tryExpression)
     {
         if (tryExpression.Expression is TryExpressionSyntax nestedTry)
@@ -3376,29 +3368,7 @@ partial class BlockBinder : BlockDeclarationBinder
         return false;
     }
 
-    private void EnsureMatchArmPatternsValid(
-        BoundExpression scrutinee,
-        SyntaxNode matchSyntax,
-        SyntaxList<MatchArmSyntax> armSyntaxes,
-        ImmutableArray<BoundMatchArm> arms)
-    {
-        if (scrutinee.Type is not TypeSymbol scrutineeType)
-            return;
-
-        scrutineeType = UnwrapAlias(scrutineeType);
-
-        if (scrutineeType.TypeKind == TypeKind.Error)
-            return;
-
-        for (var i = 0; i < arms.Length; i++)
-        {
-            var arm = arms[i];
-            var patternSyntax = armSyntaxes[i].Pattern;
-            EnsureMatchArmPatternValid(scrutineeType, patternSyntax, arm.Pattern);
-        }
-    }
-
-    private void EnsureMatchArmPatternValid(
+    protected override void EnsureMatchArmPatternValid(
         TypeSymbol scrutineeType,
         PatternSyntax patternSyntax,
         BoundPattern pattern)
@@ -3745,11 +3715,6 @@ partial class BlockBinder : BlockDeclarationBinder
         }
     }
 
-    private static bool ArePatternTypesEquivalent(TypeSymbol left, TypeSymbol right)
-        // Reachability compares complete types, including generic arguments and
-        // containing types. Sharing a generic definition does not imply coverage.
-        => SymbolEqualityComparer.Default.Equals(UnwrapAlias(left), UnwrapAlias(right));
-
     private static string GetMatchPatternDisplay(TypeSymbol patternType)
         => patternType switch
         {
@@ -3851,263 +3816,11 @@ partial class BlockBinder : BlockDeclarationBinder
         return ImmutableArray<TypeSymbol>.Empty;
     }
 
-    private void EnsureMatchArmOrder(
-        SyntaxNode matchSyntax,
-        SyntaxList<MatchArmSyntax> armSyntaxes,
-        BoundExpression scrutinee,
-        ImmutableArray<BoundMatchArm> arms)
+    protected override void EnsureMatchExhaustive(SyntaxNode matchSyntax, SyntaxList<MatchArmSyntax> armSyntaxes,
+        BoundExpression scrutinee, ImmutableArray<BoundMatchArm> arms, TypeSymbol scrutineeType, int catchAllIndex)
     {
-        if (scrutinee.Type is not TypeSymbol scrutineeType)
-            return;
-
-        scrutineeType = UnwrapAlias(scrutineeType);
-
-        if (scrutineeType.TypeKind == TypeKind.Error)
-            return;
-
-        var seenCatchAll = false;
-
-        for (var i = 0; i < arms.Length; i++)
-        {
-            var arm = arms[i];
-
-            if (seenCatchAll)
-            {
-                _diagnostics.ReportMatchExpressionArmUnreachable(
-                    armSyntaxes[i].Pattern.GetLocation());
-                continue;
-            }
-
-            for (var previousIndex = 0; previousIndex < i; previousIndex++)
-            {
-                var previousArm = arms[previousIndex];
-                if (!BoundNodeFacts.MatchArmGuardGuaranteesMatch(previousArm.Guard))
-                    continue;
-
-                if (!ArePatternsEquivalentForReachability(previousArm.Pattern, arm.Pattern))
-                    continue;
-
-                _diagnostics.ReportMatchExpressionArmUnreachable(
-                    armSyntaxes[i].Pattern.GetLocation());
-                goto NextArm;
-            }
-
-            if (BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard) &&
-                IsCatchAllPattern(scrutineeType, arm.Pattern))
-                seenCatchAll = true;
-
-        NextArm:
-            ;
-        }
-    }
-
-    private bool ArePatternsEquivalentForReachability(BoundPattern left, BoundPattern right)
-    {
-        if (ReferenceEquals(left, right))
-            return true;
-
-        if (left.GetType() != right.GetType())
-            return false;
-
-        switch (left)
-        {
-            case BoundCasePattern leftCase when right is BoundCasePattern rightCase:
-                return SymbolEqualityComparer.Default.Equals(leftCase.CaseSymbol, rightCase.CaseSymbol) &&
-                       HaveEquivalentPatterns(leftCase.Arguments, rightCase.Arguments);
-
-            case BoundUnionMemberPattern leftUnion when right is BoundUnionMemberPattern rightUnion:
-                return ArePatternTypesEquivalent(leftUnion.UnionType, rightUnion.UnionType) &&
-                       ArePatternTypesEquivalent(leftUnion.MemberType, rightUnion.MemberType) &&
-                       ArePatternsEquivalentForReachability(leftUnion.Pattern, rightUnion.Pattern);
-
-            case BoundNotPattern leftNot when right is BoundNotPattern rightNot:
-                return ArePatternsEquivalentForReachability(leftNot.Pattern, rightNot.Pattern);
-
-            case BoundAndPattern leftAnd when right is BoundAndPattern rightAnd:
-                return ArePatternsEquivalentForReachability(leftAnd.Left, rightAnd.Left) &&
-                       ArePatternsEquivalentForReachability(leftAnd.Right, rightAnd.Right);
-
-            case BoundOrPattern leftOr when right is BoundOrPattern rightOr:
-                return ArePatternsEquivalentForReachability(leftOr.Left, rightOr.Left) &&
-                       ArePatternsEquivalentForReachability(leftOr.Right, rightOr.Right);
-
-            case BoundDeclarationPattern leftDeclaration when right is BoundDeclarationPattern rightDeclaration:
-                return ArePatternTypesEquivalent(leftDeclaration.DeclaredType, rightDeclaration.DeclaredType);
-
-            case BoundPositionalPattern leftPositional when right is BoundPositionalPattern rightPositional:
-                return ArePatternTypesEquivalent(leftPositional.Type, rightPositional.Type) &&
-                       leftPositional.RestIndex == rightPositional.RestIndex &&
-                       leftPositional.ElementWidths.SequenceEqual(rightPositional.ElementWidths) &&
-                       leftPositional.ElementKinds.SequenceEqual(rightPositional.ElementKinds) &&
-                       HaveEquivalentPatterns(leftPositional.Elements, rightPositional.Elements);
-
-            case BoundDeconstructPattern leftDeconstruct when right is BoundDeconstructPattern rightDeconstruct:
-                return ArePatternTypesEquivalent(leftDeconstruct.InputType, rightDeconstruct.InputType) &&
-                       ArePatternTypesEquivalent(leftDeconstruct.ReceiverType, rightDeconstruct.ReceiverType) &&
-                       AreNullablePatternTypesEquivalent(leftDeconstruct.NarrowedType, rightDeconstruct.NarrowedType) &&
-                       SymbolEqualityComparer.Default.Equals(leftDeconstruct.DeconstructMethod, rightDeconstruct.DeconstructMethod) &&
-                       HaveEquivalentPatterns(leftDeconstruct.Arguments, rightDeconstruct.Arguments);
-
-            case BoundConstantPattern leftConstant when right is BoundConstantPattern rightConstant:
-                return AreConstantPatternsEquivalent(leftConstant, rightConstant);
-
-            case BoundDiscardPattern:
-                return true;
-
-            case BoundPropertyPattern leftProperty when right is BoundPropertyPattern rightProperty:
-                return ArePatternTypesEquivalent(leftProperty.InputType, rightProperty.InputType) &&
-                       ArePatternTypesEquivalent(leftProperty.ReceiverType, rightProperty.ReceiverType) &&
-                       AreNullablePatternTypesEquivalent(leftProperty.NarrowedType, rightProperty.NarrowedType) &&
-                       HaveEquivalentPropertySubpatterns(leftProperty.Properties, rightProperty.Properties);
-
-            case BoundDictionaryPattern leftDictionary when right is BoundDictionaryPattern rightDictionary:
-                return ArePatternTypesEquivalent(leftDictionary.InputType, rightDictionary.InputType) &&
-                       ArePatternTypesEquivalent(leftDictionary.ReceiverType, rightDictionary.ReceiverType) &&
-                       ArePatternTypesEquivalent(leftDictionary.KeyType, rightDictionary.KeyType) &&
-                       ArePatternTypesEquivalent(leftDictionary.ValueType, rightDictionary.ValueType) &&
-                       HaveEquivalentDictionarySubpatterns(leftDictionary.Entries, rightDictionary.Entries);
-
-            case BoundComparisonPattern leftComparison when right is BoundComparisonPattern rightComparison:
-                return ArePatternTypesEquivalent(leftComparison.InputType, rightComparison.InputType) &&
-                       leftComparison.Operator == rightComparison.Operator &&
-                       AreExpressionsEquivalentForPatternValue(leftComparison.Value, rightComparison.Value);
-
-            case BoundRangePattern leftRange when right is BoundRangePattern rightRange:
-                return ArePatternTypesEquivalent(leftRange.Type, rightRange.Type) &&
-                       leftRange.IsUpperExclusive == rightRange.IsUpperExclusive &&
-                       AreExpressionsEquivalentForPatternValue(leftRange.LowerBound, rightRange.LowerBound) &&
-                       AreExpressionsEquivalentForPatternValue(leftRange.UpperBound, rightRange.UpperBound);
-
-            default:
-                return false;
-        }
-    }
-
-    private bool HaveEquivalentPatterns(ImmutableArray<BoundPattern> left, ImmutableArray<BoundPattern> right)
-    {
-        if (left.Length != right.Length)
-            return false;
-
-        for (var i = 0; i < left.Length; i++)
-        {
-            if (!ArePatternsEquivalentForReachability(left[i], right[i]))
-                return false;
-        }
-
-        return true;
-    }
-
-    private bool HaveEquivalentPropertySubpatterns(
-        ImmutableArray<BoundPropertySubpattern> left,
-        ImmutableArray<BoundPropertySubpattern> right)
-    {
-        if (left.Length != right.Length)
-            return false;
-
-        for (var i = 0; i < left.Length; i++)
-        {
-            if (!SymbolEqualityComparer.Default.Equals(left[i].Member, right[i].Member) ||
-                !ArePatternTypesEquivalent(left[i].Type, right[i].Type) ||
-                !ArePatternsEquivalentForReachability(left[i].Pattern, right[i].Pattern))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private bool HaveEquivalentDictionarySubpatterns(
-        ImmutableArray<BoundDictionarySubpattern> left,
-        ImmutableArray<BoundDictionarySubpattern> right)
-    {
-        if (left.Length != right.Length)
-            return false;
-
-        for (var i = 0; i < left.Length; i++)
-        {
-            if (!AreExpressionsEquivalentForPatternValue(left[i].Key, right[i].Key) ||
-                !ArePatternsEquivalentForReachability(left[i].Pattern, right[i].Pattern))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private bool AreConstantPatternsEquivalent(BoundConstantPattern left, BoundConstantPattern right)
-    {
-        if (!ArePatternTypesEquivalent(left.Type, right.Type))
-            return false;
-
-        var leftConstant = left.ConstantValue;
-        var rightConstant = right.ConstantValue;
-        if (leftConstant is not null || rightConstant is not null)
-            return Equals(leftConstant, rightConstant);
-
-        return AreExpressionsEquivalentForPatternValue(left.Expression, right.Expression);
-    }
-
-    private bool AreExpressionsEquivalentForPatternValue(BoundExpression? left, BoundExpression? right)
-    {
-        if (ReferenceEquals(left, right))
-            return true;
-
-        if (left is null || right is null || left.GetType() != right.GetType())
-            return false;
-
-        switch (left)
-        {
-            case BoundLiteralExpression leftLiteral when right is BoundLiteralExpression rightLiteral:
-                return Equals(leftLiteral.Value, rightLiteral.Value) &&
-                       AreNullablePatternTypesEquivalent(leftLiteral.Type, rightLiteral.Type);
-
-            case BoundConversionExpression leftConversion when right is BoundConversionExpression rightConversion:
-                return AreNullablePatternTypesEquivalent(leftConversion.Type, rightConversion.Type) &&
-                       AreExpressionsEquivalentForPatternValue(leftConversion.Expression, rightConversion.Expression);
-
-            case BoundFieldAccess leftField when right is BoundFieldAccess rightField:
-                return SymbolEqualityComparer.Default.Equals(leftField.Field, rightField.Field) &&
-                       AreExpressionsEquivalentForPatternValue(leftField.Receiver, rightField.Receiver);
-
-            case BoundPropertyAccess leftProperty when right is BoundPropertyAccess rightProperty:
-                return SymbolEqualityComparer.Default.Equals(leftProperty.Property, rightProperty.Property);
-
-            case BoundLocalAccess leftLocal when right is BoundLocalAccess rightLocal:
-                return SymbolEqualityComparer.Default.Equals(leftLocal.Local, rightLocal.Local);
-
-            case BoundParameterAccess leftParameter when right is BoundParameterAccess rightParameter:
-                return SymbolEqualityComparer.Default.Equals(leftParameter.Parameter, rightParameter.Parameter);
-
-            default:
-                return false;
-        }
-    }
-
-    private static bool AreNullablePatternTypesEquivalent(TypeSymbol? left, TypeSymbol? right)
-    {
-        if (left is null || right is null)
-            return left is null && right is null;
-
-        return ArePatternTypesEquivalent(left, right);
-    }
-
-
-    private void EnsureMatchExhaustive(
-        SyntaxNode matchSyntax,
-        SyntaxList<MatchArmSyntax> armSyntaxes,
-        BoundExpression scrutinee,
-        ImmutableArray<BoundMatchArm> arms)
-    {
-        if (scrutinee.Type is not TypeSymbol scrutineeType ||
-            UnwrapAlias(scrutineeType).TypeKind == TypeKind.Error)
-        {
-            return;
-        }
-
-        scrutineeType = UnwrapAlias(scrutineeType);
-        ReportPartialMatchCoverageDiagnostics(armSyntaxes, arms, scrutineeType);
+        if (catchAllIndex < 0)
+            ReportPartialMatchCoverageDiagnostics(armSyntaxes, arms, scrutineeType);
 
         var evaluator = new MatchExhaustivenessEvaluator(
             Compilation,
@@ -4123,11 +3836,7 @@ partial class BlockBinder : BlockDeclarationBinder
             return;
         }
 
-        if (!result.HasCatchAll)
-            return;
-
-        var catchAllIndex = GetCatchAllArmIndex(scrutineeType, arms);
-        if (catchAllIndex < 0)
+        if (!result.HasCatchAll || catchAllIndex < 0)
             return;
 
         // Only preceding arms can make this arm unreachable. Unlike named-case
@@ -4160,15 +3869,10 @@ partial class BlockBinder : BlockDeclarationBinder
         ImmutableArray<BoundMatchArm> arms,
         TypeSymbol scrutineeType)
     {
-        var catchAllIndex = GetCatchAllArmIndex(scrutineeType, arms);
-        if (catchAllIndex >= 0)
-            return;
-
-        var reported = new HashSet<string>(StringComparer.Ordinal);
-
         if (!TypeCoverageHelper.TryGetSealedHierarchy(scrutineeType, out var sealedRoot))
             return;
 
+        var reported = new HashSet<string>(StringComparer.Ordinal);
         var projectedHierarchy = scrutineeType as NamedTypeSymbol ?? sealedRoot;
         var coverageTypes = TypeCoverageHelper.GetSealedHierarchyCoverageTypes(sealedRoot, projectedHierarchy);
         var sealedRemaining = new HashSet<TypeSymbol>(
@@ -4189,24 +3893,6 @@ partial class BlockBinder : BlockDeclarationBinder
 
             RemoveCoveredUnionMembers(sealedRemaining, arm.Pattern);
         }
-    }
-
-
-
-    private int GetCatchAllArmIndex(TypeSymbol scrutineeType, ImmutableArray<BoundMatchArm> arms)
-    {
-        for (var i = 0; i < arms.Length; i++)
-        {
-            var arm = arms[i];
-
-            if (!BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard))
-                continue;
-
-            if (IsCatchAllPattern(scrutineeType, arm.Pattern))
-                return i;
-        }
-
-        return -1;
     }
 
     private void ReportRedundantCatchAll(SyntaxList<MatchArmSyntax> armSyntaxes, int catchAllIndex)
@@ -4702,14 +4388,6 @@ partial class BlockBinder : BlockDeclarationBinder
             remaining.Remove(candidate);
             literalCoverage?.Remove(candidate);
         }
-    }
-
-    private static TypeSymbol UnwrapAlias(TypeSymbol type)
-    {
-        while (type.IsAlias && type.UnderlyingSymbol is TypeSymbol alias)
-            type = alias;
-
-        return type;
     }
 
     private static bool IsBooleanType(TypeSymbol type)

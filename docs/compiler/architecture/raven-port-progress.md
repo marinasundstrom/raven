@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Match arm reachability (2026-12-15)
+
+The paired declaration binders now check arm order and recursively compare
+patterns, including dictionary keys and nested values. They unwrap the
+input type once and pass the first guaranteed catch-all index to the
+host's exhaustiveness check. This removes two repeated searches and
+defers allocating the partial-coverage diagnostic set until a sealed
+hierarchy is found. Individual pattern validation and exhaustiveness
+evaluation still use host hooks.
+
+On .NET 11 the 445-test pattern baseline passed, followed by 692 focused
+tests, 6,173 C# parity cases and 622 isolated Raven binder cases after the
+port. These counts overlap. IL verification passed for the isolated binder.
+That probe removed IsClosedTypeAttribute from BoundPattern in a temporary
+copy of its older reference so the new dictionary node could be tested
+across assemblies. The separate bound-tree build below tested the real
+closed family. No production metadata or target policy changed.
+
 ## Dictionary pattern nodes (2026-12-15)
 
 Added BoundDictionaryPattern and the readonly BoundDictionarySubpattern
