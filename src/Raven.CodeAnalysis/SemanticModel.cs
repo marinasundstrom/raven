@@ -8110,7 +8110,7 @@ public partial class SemanticModel
     private bool TryGetCachedNodeInterestSymbolInfo(SyntaxNode node, out SymbolInfo info)
     {
         if (Compilation.TryGetNodeInterestSymbolDescriptor(node, out var cachedDescriptor) &&
-            TryResolveNodeInterestSymbolDescriptor(cachedDescriptor, out var cachedSymbol))
+            ResolveNodeInterestSymbolDescriptor(cachedDescriptor) is { } cachedSymbol)
         {
             info = new SymbolInfo(cachedSymbol);
             return true;
@@ -9043,78 +9043,37 @@ public partial class SemanticModel
     private static bool IsExpressionTreeDelegateParameter(TypeSymbol type)
         => ExpressionTreeTypes.IsExpressionTreeType(type);
 
-    private bool TryResolveNodeInterestSymbolDescriptor(
-        Compilation.NodeInterestSymbolDescriptor descriptor,
-        out Symbol symbol)
+    private Symbol? ResolveNodeInterestSymbolDescriptor(NodeInterestSymbolDescriptor descriptor)
     {
-        var candidate = SyntaxTree.GetRoot().FindNode(descriptor.ReferencedSpan, getInnermostNodeForTie: true);
-        for (var current = candidate; current is not null; current = current.Parent)
+        if (descriptor.FindDeclaration(SyntaxTree) is not { } current)
+            return null;
+
+        return current switch
         {
-            if (current.Kind != descriptor.ReferencedKind || current.Span != descriptor.ReferencedSpan)
-                continue;
-
-            symbol = current switch
-            {
-                ParameterSyntax parameter when parameter.Ancestors().OfType<FunctionExpressionSyntax>().Any()
-                    => null!,
-                ParameterSyntax parameter when TryResolveParameterSymbolFast(parameter, out var parameterSymbol)
-                    => parameterSymbol!,
-                VariableDeclaratorSyntax variableDeclarator when variableDeclarator.Initializer?.Value.DescendantNodesAndSelf().OfType<FunctionExpressionSyntax>().Any() == true
-                    => null!,
-                VariableDeclaratorSyntax variableDeclarator when TryGetAvailableLocalDeclarationSymbol(variableDeclarator, out var localSymbol, allowErrorType: true)
-                    => localSymbol!,
-                SingleVariableDesignationSyntax designation when TryResolveAvailablePatternDesignationSymbol(designation, out var designationSymbol, allowErrorType: true)
-                    => designationSymbol!,
-                FunctionExpressionSyntax functionExpression when TryGetFunctionExpressionSymbol(functionExpression, out var functionSymbol)
-                    => functionSymbol!,
-                SyntaxNode declaredNode when TryResolveAvailableDeclaredSymbol(declaredNode, out var declaredSymbol)
-                    => declaredSymbol!,
-                _ => GetDeclaredSymbol(current)!
-            };
-
-            if (symbol is not null)
-                return true;
-        }
-
-        symbol = null!;
-        return false;
+            ParameterSyntax parameter when parameter.Ancestors().OfType<FunctionExpressionSyntax>().Any()
+                => null,
+            ParameterSyntax parameter when TryResolveParameterSymbolFast(parameter, out var parameterSymbol)
+                => parameterSymbol,
+            VariableDeclaratorSyntax variableDeclarator when variableDeclarator.Initializer?.Value.DescendantNodesAndSelf().OfType<FunctionExpressionSyntax>().Any() == true
+                => null,
+            VariableDeclaratorSyntax variableDeclarator when TryGetAvailableLocalDeclarationSymbol(variableDeclarator, out var localSymbol, allowErrorType: true)
+                => localSymbol,
+            SingleVariableDesignationSyntax designation when TryResolveAvailablePatternDesignationSymbol(designation, out var designationSymbol, allowErrorType: true)
+                => designationSymbol,
+            FunctionExpressionSyntax functionExpression when TryGetFunctionExpressionSymbol(functionExpression, out var functionSymbol)
+                => functionSymbol,
+            SyntaxNode declaredNode when TryResolveAvailableDeclaredSymbol(declaredNode, out var declaredSymbol)
+                => declaredSymbol,
+            _ => GetDeclaredSymbol(current)
+        };
     }
 
     private void StoreNodeInterestSymbolDescriptor(SyntaxNode queryNode, Symbol symbol)
     {
-        if (TryCreateNodeInterestSymbolDescriptor(symbol, out var descriptor))
+        if (NodeInterestSymbolDescriptor.TryCreate(SyntaxTree, symbol, out var descriptor))
         {
             Compilation.StoreNodeInterestSymbolDescriptor(queryNode, descriptor);
         }
-    }
-
-    private bool TryCreateNodeInterestSymbolDescriptor(
-        Symbol symbol,
-        out Compilation.NodeInterestSymbolDescriptor descriptor)
-    {
-        var declarationReference = symbol.DeclaringSyntaxReferences.FirstOrDefault(reference => reference.SyntaxTree == SyntaxTree);
-        if (declarationReference?.GetSyntax() is not SyntaxNode declarationNode)
-        {
-            descriptor = default;
-            return false;
-        }
-
-        if (declarationNode is ParameterSyntax parameter &&
-            parameter.Ancestors().OfType<FunctionExpressionSyntax>().Any())
-        {
-            descriptor = default;
-            return false;
-        }
-
-        if (declarationNode is VariableDeclaratorSyntax variableDeclarator &&
-            variableDeclarator.Initializer?.Value.DescendantNodesAndSelf().OfType<FunctionExpressionSyntax>().Any() == true)
-        {
-            descriptor = default;
-            return false;
-        }
-
-        descriptor = new Compilation.NodeInterestSymbolDescriptor(declarationNode.Span, declarationNode.Kind);
-        return true;
     }
 
     private static SymbolInfo ProjectBackingFieldSymbolsToAssociatedProperty(SyntaxNode node, SymbolInfo info)
@@ -14368,7 +14327,7 @@ public partial class SemanticModel
         return new Compilation.FunctionExpressionRebindRootDescriptor(root.Span, root.Kind);
     }
 
-    internal Compilation.NodeInterestSymbolDescriptor? GetNodeInterestSymbolDescriptorForTesting(SyntaxNode node)
+    internal NodeInterestSymbolDescriptor? GetNodeInterestSymbolDescriptorForTesting(SyntaxNode node)
     {
         return Compilation.TryGetNodeInterestSymbolDescriptor(node, out var descriptor)
             ? descriptor

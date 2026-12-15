@@ -59,6 +59,12 @@ information when generating IL or determining the program entry point.【F:src/R
 
 ## Symbol and type queries
 
+For a promoted constructor parameter such as `class User(val Name: string)`,
+`GetSymbolInfo` on the name in `user.Name` returns the property before
+and after an unrelated edit. A constructor parameter and its property
+can share declaration syntax. A cached location alone cannot distinguish
+them, so the model resolves the member against its receiver.
+
 When an expression is rebound, type queries must reflect the new binding.
 The model invalidates both the direct association and the type fallback
 for equivalent syntax at the same tree, span and kind. Symbol lookup uses

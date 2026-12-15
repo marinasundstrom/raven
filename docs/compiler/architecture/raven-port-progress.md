@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Incremental symbol descriptors (2026-12-15)
+
+Ported selection of a declaration in the queried tree and location-based
+lookup after an edit. Parameter declarations are reusable only for
+parameter symbols. This resolves the member hover failure from the bound
+diagnostic pass. The C# model still owns declaration-to-symbol resolution
+and the transfer tables. Keep those dependencies in the next incremental
+state slices.
+
+The .NET 11 bootstrap passed 5,542 parity cases, 217 combined diagnostic
+and incremental cases and 48 adjacent constructor and symbol tests. The
+isolated Raven descriptor passed IL verification and all three shared
+tests. The workspace hover regression uses the C# bootstrap and verifies
+property identity by kind and name without binding the enclosing body.
+
 ## Bound diagnostics and executable owners (2026-12-15)
 
 Ported bound diagnostic storage and invalidation, owner selection, grouping

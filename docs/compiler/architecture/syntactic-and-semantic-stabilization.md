@@ -1,5 +1,19 @@
 # Syntactic and semantic stabilization
 
+## Promoted properties after an edit (2026-12-15)
+
+The member hover fixture used a plain constructor parameter as a public
+property. A reduced compilation reported RAV0103. With `val Name`, the
+first query correctly found a property, while a second snapshot returned
+the constructor parameter. Both declarations share a location. The old
+null-conditional name check also allowed a missing symbol to pass.
+
+Both compilers now skip parameter-location descriptors for properties
+and capture fields. The workspace regression requires a property before
+and after the edit and still checks that no root binder was created or
+expression rebound. Shared tests retain ordinary parameter reuse and
+exclude function expression parameters and their declarators.
+
 ## Diagnostic owner mismatches (2026-12-15)
 
 A runnable file was stored under a single compilation unit, yet its

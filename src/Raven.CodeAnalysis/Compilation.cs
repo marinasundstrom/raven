@@ -1300,7 +1300,6 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     internal readonly record struct VisibleValueDeclarationDescriptor(string Name, int Start, VisibleValueDeclarationNodeDescriptor Declaration);
     internal readonly record struct VisibleValueDeclaration(string Name, int Start, SyntaxNode DeclarationNode);
     internal readonly record struct NodeInterestSymbolKey(TextSpan Span, SyntaxKind Kind);
-    internal readonly record struct NodeInterestSymbolDescriptor(TextSpan ReferencedSpan, SyntaxKind ReferencedKind);
     internal readonly record struct ContextualBindingRootKey(TextSpan Span, SyntaxKind Kind);
     internal readonly record struct ContextualBindingRootDescriptor(TextSpan Span, SyntaxKind Kind);
     internal readonly record struct InterestBindingRootKey(TextSpan Span, SyntaxKind Kind);

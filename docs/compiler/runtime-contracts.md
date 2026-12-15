@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## Promoted properties across incremental queries (2026-12-15)
+
+A parameter declaration can also supply the syntax for a property or
+capture field. A location-only descriptor for that declaration resolves
+to the parameter. Both implementations now reserve that descriptor for
+parameter symbols. Member queries can still resolve the property from the
+available receiver type without binding the enclosing body. No metadata or
+target policy changes are involved.
+
 ## Diagnostic reuse in runnable files and macros (2026-12-15)
 
 A runnable file stores its source diagnostics relative to the compilation

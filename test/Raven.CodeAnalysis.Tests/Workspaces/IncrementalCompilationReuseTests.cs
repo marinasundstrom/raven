@@ -1884,7 +1884,7 @@ public sealed class IncrementalCompilationReuseTests
             "edited.rav",
             SourceText.From(
                 """
-                class User(Name: string)
+                class User(val Name: string)
 
                 class Edited {
                     func Changed() -> int {
@@ -1909,14 +1909,15 @@ public sealed class IncrementalCompilationReuseTests
             .Single();
         var initialMemberName = (IdentifierNameSyntax)initialMemberAccess.Name;
 
-        initialModel.GetSymbolInfo(initialMemberName).Symbol?.Name.ShouldBe("Name");
+        var initialInfo = initialModel.GetSymbolInfo(initialMemberName);
+        initialInfo.Symbol.ShouldBeAssignableTo<PropertySymbol>().Name.ShouldBe("Name");
 
         var editedDocument = workspace.CurrentSolution.GetProject(projectId)!.Documents.Single(document => document.FilePath == "/tmp/edited.rav");
         var updatedSolution = workspace.CurrentSolution.WithDocumentText(
             editedDocument.Id,
             SourceText.From(
                 """
-                class User(Name: string)
+                class User(val Name: string)
 
                 class Edited {
                     func Changed() -> int {
@@ -1945,7 +1946,7 @@ public sealed class IncrementalCompilationReuseTests
 
         var updatedInfo = updatedModel.GetSymbolInfo(updatedMemberName);
 
-        updatedInfo.Symbol?.Name.ShouldBe("Name");
+        updatedInfo.Symbol.ShouldBeAssignableTo<PropertySymbol>().Name.ShouldBe("Name");
         updatedModel.RootBinderCreated.ShouldBeFalse();
         updatedModel.GetMatchedExecutableOwnerForTesting(updatedMemberName).ShouldNotBeNull();
         instrumentation.BinderReentry.GetBindExecutionCount(updatedMemberName).ShouldBe(0);
