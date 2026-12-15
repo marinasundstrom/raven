@@ -131,7 +131,7 @@ public partial class Compilation : StandardConversionServices
             return Finalize(new Conversion(isUnboxing: true));
 
         if (source is IntersectionTypeSymbol or StructuralUnionTypeSymbol || destination is IntersectionTypeSymbol or StructuralUnionTypeSymbol)
-            return Finalize(ClassifyStructuralCompositionConversion(source, destination));
+            return Finalize(StructuralCompositionConversion.Classify(this, source, destination));
 
         if (TryGetExpressionTreeDelegateType(destination, out var expressionTreeDelegate) &&
             source is NamedTypeSymbol sourceDelegate &&
@@ -481,7 +481,7 @@ public partial class Compilation : StandardConversionServices
         if (source is LiteralTypeSymbol litSrc2)
             return Finalize(ClassifyConversion(litSrc2.UnderlyingType, destination, includeUserDefined));
 
-        if (IsReferenceConversion(source, destination))
+        if (ImplicitReferenceConversion.Exists(this, source, destination))
         {
             return Finalize(new Conversion(isImplicit: true, isReference: true));
         }
@@ -1405,9 +1405,6 @@ public partial class Compilation : StandardConversionServices
 
         return null;
     }
-
-    private bool IsReferenceConversion(TypeSymbol source, TypeSymbol destination) =>
-        ImplicitReferenceConversion.Exists(this, source, destination);
 
     private bool IsBoxingConversion(TypeSymbol source, TypeSymbol destination)
     {

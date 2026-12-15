@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Structural composition conversions (2026-12-15)
+
+C# and Raven now use the same membership checks for structural unions
+and intersection symbols. Traversal stops at the first decisive result
+without capturing recursive predicates. The classifier preserves exact
+value boxing, explicit extraction and implicit projection when every
+alternative satisfies the destination. General user conversions cannot
+prove membership. Runtime representations remain target-owned.
+
+All 61 baseline and 144 expanded conversion and symbol tests passed on
+.NET 11, including neoCLR semantic cases. All 6,729 C# parity cases and
+607 isolated Raven cases passed. Eight new shared-source tests exercised
+both implementations. The isolated assembly passed ILVerify. No native
+neoCLR execution or complete self-hosted build was performed.
+
 ## Implicit reference conversion and generic variance (2026-12-15)
 
 Both implementations now classify implicit reference conversions through
