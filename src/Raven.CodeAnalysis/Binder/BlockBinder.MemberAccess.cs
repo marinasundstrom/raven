@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : ConditionalAccessServices
+partial class BlockBinder : ConditionalChainServices
 {
     private ImmutableArray<MethodSymbol> LookupStaticMethodCandidates(string name, TypeSymbol receiverType, Location location)
     {
@@ -2438,112 +2438,46 @@ partial class BlockBinder : ConditionalAccessServices
     // Conditional access helpers
     // ============================
 
-    private BoundExpression GetConditionalAccessWhenNotNullReceiver(BoundExpression receiver, TypeSymbol? lookupType)
+    private BoundExpression BindConditionalAccessExpression(ConditionalAccessExpressionSyntax syntax)
     {
-        if (receiver.Type is null || lookupType is null)
-            return receiver;
-
-        var receiverType = receiver.Type.UnwrapLiteralType() ?? receiver.Type;
-        if (SymbolEqualityComparer.Default.Equals(receiverType, lookupType))
-            return receiver;
-
-        var plainReceiverType = receiverType.GetNonNullableType();
-        if (!SymbolEqualityComparer.Default.Equals(plainReceiverType, lookupType))
-            return receiver;
-
-        var conversion = new Conversion(
-            isImplicit: true,
-            isIdentity: true,
-            isReference: !lookupType.IsValueType,
-            isLifted: receiverType is NullableTypeSymbol);
-
-        return new BoundConversionExpression(
-            receiver,
-            lookupType,
-            conversion);
+        var receiver = BindExpressionAllowingEvent(syntax.Expression);
+        return ApplyConditionalCallPolicy(ConditionalAccessBinding.Bind(this, _diagnostics, syntax, receiver), syntax);
     }
 
-    // ============================
-    // Conditional access binding
-    // ============================
-
-    private BoundExpression BindConditionalAccessExpression(ConditionalAccessExpressionSyntax syntax)
-        => ApplyConditionalCallPolicy(BindConditionalAccessExpressionCore(syntax), syntax);
-
-    private BoundExpression BindConditionalAccessExpressionCore(ConditionalAccessExpressionSyntax syntax)
-        => BindConditionalAccessExpressionCore(syntax, BindExpressionAllowingEvent(syntax.Expression));
-
-    private BoundExpression BindConditionalAccessExpressionCore(ConditionalAccessExpressionSyntax syntax, BoundExpression receiver)
-        => ConditionalAccessBinding.Bind(this, _diagnostics, syntax, receiver);
-
     BoundExpression ConditionalAccessServices.BindContinuation(ExpressionSyntax syntax, BoundExpression receiver, TypeSymbol? lookup)
-        => BindConditionalAccessContinuation(syntax, receiver, lookup);
+        => ConditionalChainBinding.Bind(this, _diagnostics, syntax, receiver, lookup);
 
     BoundExpression ConditionalAccessServices.EventReceiver(EventSymbol symbol, BoundMemberAccessExpression access, ExpressionSyntax syntax)
         => BindEventInvocationReceiver(symbol, access, syntax);
 
-    // Bind the branch against an explicit receiver so nullable and carrier access
-    // share chain ownership without introducing ambient receiver state.
-    private BoundExpression BindConditionalAccessContinuation(
-        ExpressionSyntax syntax, BoundExpression receiver, TypeSymbol? lookupType, bool preferMethods = false)
-    {
-        BoundExpression result;
-        switch (syntax)
-        {
-            case MemberBindingExpressionSyntax member:
-                result = BindMemberAccessOnReceiver(receiver, member.Name, preferMethods,
-                    allowEventAccess: !preferMethods, suppressNullWarning: true,
-                    receiverTypeForLookup: lookupType, forceExtensionReceiver: true);
-                break;
-            case ReceiverBindingExpressionSyntax:
-                result = receiver;
-                break;
-            case ElementBindingExpressionSyntax element:
-                result = BindElementAccessExpression(receiver, element.ArgumentList, element, suppressNullWarning: true);
-                break;
-            case MemberAccessExpressionSyntax member:
-                var memberReceiver = BindConditionalAccessContinuation(member.Expression, receiver, lookupType);
-                result = member.IsKind(SyntaxKind.PointerMemberAccessExpression)
-                    ? BindPointerMemberAccessExpression(member, preferMethods, !preferMethods, memberReceiver)
-                    : BindMemberAccessOnReceiver(memberReceiver, member.Name, preferMethods,
-                        allowEventAccess: !preferMethods, suppressNullWarning: false,
-                        receiverTypeForLookup: null, forceExtensionReceiver: false);
-                break;
-            case ElementAccessExpressionSyntax element:
-                var elementReceiver = BindConditionalAccessContinuation(element.Expression, receiver, lookupType);
-                result = BindElementAccessExpression(elementReceiver, element.ArgumentList, element, suppressNullWarning: false);
-                break;
-            case InvocationExpressionSyntax invocation:
-                var target = BindConditionalAccessContinuation(invocation.Expression, receiver, lookupType, preferMethods: true);
-                if (IsErrorExpression(target))
-                    result = AsErrorExpression(target);
-                else if (target is BoundMethodGroupExpression methods)
-                    result = BindInvocationOnMethodGroup(methods, invocation);
-                else if (invocation.Expression is ReceiverBindingExpressionSyntax ||
-                    target.Type.GetNonNullableType().TypeKind == TypeKind.Delegate)
-                    result = BindInvocationExpressionCore(target, "Invoke", invocation.ArgumentList,
-                        invocation.Expression, invocation);
-                else
-                {
-                    if (TryGetInvokedMemberName(invocation.Expression, out var memberName))
-                        _diagnostics.ReportNonInvocableMember(memberName, invocation.GetLocation());
-                    else
-                        _diagnostics.ReportInvalidInvocation(invocation.GetLocation());
-                    result = ErrorExpression(reason: BoundExpressionReason.NotFound);
-                }
-                break;
-            case ConditionalAccessExpressionSyntax conditional:
-                var conditionalReceiver = BindConditionalAccessContinuation(conditional.Expression, receiver, lookupType);
-                result = BindConditionalAccessExpressionCore(conditional, conditionalReceiver);
-                break;
-            default:
-                result = ErrorExpression(reason: BoundExpressionReason.NotFound);
-                break;
-        }
+    BoundExpression ConditionalChainServices.Member(BoundExpression receiver, SimpleNameSyntax name,
+        bool preferMethods, bool conditional, TypeSymbol? lookup)
+        => BindMemberAccessOnReceiver(receiver, name, preferMethods, allowEventAccess: !preferMethods,
+            suppressNullWarning: conditional, receiverTypeForLookup: lookup, forceExtensionReceiver: conditional);
 
-        CacheBoundNode(syntax, result);
-        return result;
-    }
+    BoundExpression ConditionalChainServices.Pointer(BoundExpression receiver, MemberAccessExpressionSyntax member, bool preferMethods)
+        => BindPointerMemberAccessExpression(member, preferMethods, !preferMethods, receiver);
+
+    BoundExpression ConditionalChainServices.Element(BoundExpression receiver, BracketedArgumentListSyntax arguments,
+        ExpressionSyntax syntax, bool conditional)
+        => BindElementAccessExpression(receiver, arguments, syntax, suppressNullWarning: conditional);
+
+    BoundExpression ConditionalChainServices.Invoke(BoundExpression target, InvocationExpressionSyntax syntax)
+        => target is BoundMethodGroupExpression methods
+            ? BindInvocationOnMethodGroup(methods, syntax)
+            : BindInvocationExpressionCore(target, "Invoke", syntax.ArgumentList, syntax.Expression, syntax);
+
+    void ConditionalChainServices.Cache(ExpressionSyntax syntax, BoundExpression result)
+        => CacheBoundNode(syntax, result);
+
+    BoundExpression ConditionalChainServices.HasValue(BoundExpression receiver)
+        => CreateNullableHasValueCondition(receiver);
+
+    BoundExpression ConditionalChainServices.Assign(BoundExpression target, ExpressionSyntax right, SyntaxNode node,
+        ConditionalAccessExpressionSyntax left, SyntaxKind op)
+        => op == SyntaxKind.EqualsToken
+            ? BindSimpleAssignmentToBoundTarget(target, right, node, left)
+            : BindCompoundAssignmentToBoundTarget(target, right, node, left, op);
 
     private BoundExpression BindElementAccessExpression(ElementAccessExpressionSyntax syntax)
     {

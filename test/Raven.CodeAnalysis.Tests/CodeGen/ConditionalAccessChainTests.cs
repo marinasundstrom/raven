@@ -28,6 +28,52 @@ public class ConditionalAccessChainTests
         Assert.Equal(expected, method.Invoke(null, new object?[] { input }));
     }
 
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("=", 5)]
+    [InlineData("+=", 15)]
+    public void DotNet_ConditionalAssignmentEvaluatesReceiverOnceAndSkipsRightWhenNull(string op, int expected)
+    {
+        var source = $$"""
+            class Counter {
+                var Value: int = 10
+            }
+
+            class Probe {
+                static var Calls: string = ""
+
+                static func Receiver(value: Counter?) -> Counter? {
+                    Calls += "R"
+                    return value
+                }
+
+                static func Right() -> int {
+                    Calls += "V"
+                    return 5
+                }
+
+                static func Run(value: Counter?) -> string {
+                    Calls = ""
+                    Receiver(value)?.Value {{op}} Right()
+                    return Calls
+                }
+            }
+            """;
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("ConditionalAssignment", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(source)).AddReferences(references);
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var run = loaded.Assembly.GetType("Probe", true)!.GetMethod("Run")!;
+        var counter = loaded.Assembly.GetType("Counter", true)!;
+        var instance = Activator.CreateInstance(counter);
+        Assert.Equal("R", run.Invoke(null, new object?[] { null }));
+        Assert.Equal("RV", run.Invoke(null, new[] { instance }));
+        Assert.Equal(expected, counter.GetProperty("Value")!.GetValue(instance));
+    }
+
     [Fact]
     public void Chain_EvaluatesReceiverOnceAndSkipsArgumentsWhenNull()
     {

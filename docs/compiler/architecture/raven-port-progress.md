@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Conditional access chains and assignment (2026-12-15)
+
+C# and Raven now bind each member, invocation and index in a conditional
+branch against an explicit receiver. Only the guarded link suppresses
+nullable warnings. Method preference applies to the immediate call target.
+The host supplies lookup and overload resolution and caches each result,
+including errors. An invocation target without a value type, such as a
+bound namespace, now reaches the normal RAV1955 or RAV0030 diagnostic
+instead of requesting a non-nullable type from a missing symbol.
+
+Conditional assignment captures the receiver once. A reference is narrowed
+for the write, while a nullable value copy remains an invalid target.
+Two .NET execution tests check that simple and compound assignments evaluate
+the receiver before the right side and skip that side on null. The 78-case
+baseline and 91 focused cases including adjacent invocation diagnostics passed.
+
+All 6,554 C# parity cases passed on .NET 11. The isolated Raven build
+passed ILVerify and 379 tests using the conditional access reference
+adjustments. All 12 new shared cases ran on each implementation. No
+full Raven library rebuild or native neoCLR execution was performed.
+
 ## Conditional access and carrier mapping (2026-12-15)
 
 C# and Raven now share the procedure for conditional receiver lookup,

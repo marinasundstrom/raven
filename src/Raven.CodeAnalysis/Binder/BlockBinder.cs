@@ -3998,50 +3998,9 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         return new BoundBlockExpression(statements, Compilation.GetSpecialType(SpecialType.System_Unit));
     }
 
-    private BoundExpression BindConditionalAccessAssignment(
-        ConditionalAccessExpressionSyntax syntax,
-        BoundConditionalAccessExpression conditionalAccess,
-        ExpressionSyntax rightSyntax,
-        SyntaxNode node,
-        SyntaxKind operatorTokenKind)
-    {
-        var receiver = conditionalAccess.Receiver;
-        var receiverType = receiver.Type ?? Compilation.ErrorTypeSymbol;
-
-        if (receiverType is NullableTypeSymbol { UnderlyingType.IsValueType: true })
-        {
-            _diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(node.GetLocation());
-            return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
-        }
-
-        var receiverLocal = CreateTempLocal("conditionalReceiver", receiverType, syntax.Expression);
-        var receiverAccess = new BoundLocalAccess(receiverLocal);
-        var lookupType = ConditionalAccessBinding.LookupType(receiverType);
-        var whenNotNullReceiver = GetConditionalAccessWhenNotNullReceiver(receiverAccess, lookupType);
-
-        var target = BindConditionalAccessContinuation(syntax.WhenNotNull, whenNotNullReceiver, lookupType);
-
-        if (IsErrorExpression(target))
-            return AsErrorExpression(target);
-
-        var assignment = operatorTokenKind == SyntaxKind.EqualsToken
-            ? BindSimpleAssignmentToBoundTarget(target, rightSyntax, node, syntax)
-            : BindCompoundAssignmentToBoundTarget(target, rightSyntax, node, syntax, operatorTokenKind);
-
-        if (IsErrorExpression(assignment))
-            return AsErrorExpression(assignment);
-
-        var condition = CreateNullableHasValueCondition(receiverAccess);
-        if (condition is BoundErrorExpression conditionError)
-            return conditionError;
-
-        return new BoundBlockExpression(
-        [
-            new BoundLocalDeclarationStatement([new BoundVariableDeclarator(receiverLocal, receiver)]),
-            new BoundIfStatement(condition, new BoundExpressionStatement(assignment))
-        ],
-        Compilation.GetSpecialType(SpecialType.System_Unit));
-    }
+    private BoundExpression BindConditionalAccessAssignment(ConditionalAccessExpressionSyntax syntax,
+        BoundConditionalAccessExpression access, ExpressionSyntax right, SyntaxNode node, SyntaxKind op)
+        => ConditionalChainBinding.Assign(this, _diagnostics, syntax, access.Receiver, right, node, op);
 
     private BoundExpression BindSimpleAssignmentToBoundTarget(
         BoundExpression left,
@@ -8011,10 +7970,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             {
                 if (methodName == "Invoke")
                 {
-                    if (TryGetInvokedMemberName(receiverSyntax, out var memberName))
-                        _diagnostics.ReportNonInvocableMember(memberName, receiverSyntax.GetLocation());
-                    else
-                        _diagnostics.ReportInvalidInvocation(receiverSyntax.GetLocation());
+                    ConditionalChainBinding.ReportInvalidCall(_diagnostics, receiverSyntax, receiverSyntax.GetLocation());
                 }
                 else
                     _diagnostics.ReportMemberDoesNotContainDefinition(receiver.Type.Name, methodName, receiverSyntax.GetLocation());
@@ -8142,28 +8098,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         var (first, second) = UnionSymbolExtensions.FormatAmbiguousCasePair(pair.First, pair.Second);
         _diagnostics.ReportCallIsAmbiguous(first, second, call.GetLocation());
         return true;
-    }
-
-    private static bool TryGetInvokedMemberName(SyntaxNode receiverSyntax, out string memberName)
-    {
-        switch (receiverSyntax)
-        {
-            case IdentifierNameSyntax identifier:
-                memberName = identifier.Identifier.ValueText;
-                return !string.IsNullOrEmpty(memberName);
-            case GenericNameSyntax generic:
-                memberName = generic.Identifier.ValueText;
-                return !string.IsNullOrEmpty(memberName);
-            case MemberAccessExpressionSyntax memberAccess:
-                memberName = memberAccess.Name.Identifier.ValueText;
-                return !string.IsNullOrEmpty(memberName);
-            case MemberBindingExpressionSyntax memberBinding:
-                memberName = memberBinding.Name.Identifier.ValueText;
-                return !string.IsNullOrEmpty(memberName);
-            default:
-                memberName = string.Empty;
-                return false;
-        }
     }
 
     private BoundArgument[] BindInvocationArguments(SeparatedSyntaxList<ArgumentSyntax> arguments, out bool hasErrors)
