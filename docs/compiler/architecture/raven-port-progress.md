@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Numeric conversions and constant narrowing (2026-12-15)
+
+The C# and Raven classifiers use one destination-based widening table
+and range tests for Int32 constants. This removes repeated explicit
+conversion entries. The host still handles identity, enum conversion,
+grapheme policy and user-defined conversions. Native integer rules retain
+the portable ranges of the bootstrap compiler.
+
+All 186 baseline and 306 expanded tests passed on .NET 11. The fixed-width
+matrix now verifies existence, direction, numeric and identity flags.
+The compilation test covers all 144 pairs, and the shared classifier tests
+cover the 132 nonidentity pairs plus native integer and literal boundaries.
+All 6,746 C# parity cases and 624 isolated Raven cases passed. The Raven
+assembly passed ILVerify after removing redundant casts. This is component
+validation, without full self-hosting or native neoCLR execution.
+
 ## Structural composition conversions (2026-12-15)
 
 C# and Raven now use the same membership checks for structural unions

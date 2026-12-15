@@ -66,17 +66,12 @@ public partial class Compilation : StandardConversionServices
         source = StandardConversion.Unalias(source);
         destination = StandardConversion.Unalias(destination);
 
-        static bool IsNumericType(SpecialType type) => type is SpecialType.System_SByte or SpecialType.System_Byte
-            or SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Int32 or SpecialType.System_UInt32
-            or SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_Single or SpecialType.System_Double
-            or SpecialType.System_Decimal or SpecialType.System_IntPtr or SpecialType.System_UIntPtr;
-
         if (Options.UseGraphemeChar)
         {
             var from = source.UnwrapLiteralType().SpecialType;
             var to = destination.UnwrapLiteralType().SpecialType;
-            if (from != to && ((from == SpecialType.System_Char && IsNumericType(to))
-                || (to == SpecialType.System_Char && IsNumericType(from))))
+            if (from != to && ((from == SpecialType.System_Char && NumericConversion.IsNumeric(to))
+                || (to == SpecialType.System_Char && NumericConversion.IsNumeric(from))))
                 return Conversion.None;
         }
 
@@ -162,7 +157,7 @@ public partial class Compilation : StandardConversionServices
             // Integer constant zero has the standard implicit enumeration conversion.
             // Nullable destinations recurse through this rule when classifying their underlying type.
             if (destination.TypeKind == TypeKind.Enum &&
-                (IsIntegralType(underlying) || underlying.SpecialType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr) &&
+                (NumericConversion.IsFixedIntegral(underlying.SpecialType) || underlying.SpecialType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr) &&
                 literalSource.ConstantValue switch
                 {
                     sbyte or byte or short or ushort or int or uint or long or ulong => System.Convert.ToDecimal(literalSource.ConstantValue) == 0,
@@ -174,14 +169,9 @@ public partial class Compilation : StandardConversionServices
                 return Finalize(new Conversion(isImplicit: true, isNumeric: true));
             }
 
-            if (underlying.SpecialType == SpecialType.System_Int32)
-            {
-                if (TryGetInt32ConstantValue(literalSource.ConstantValue, out var intValue) &&
-                    IsImplicitInt32ConstantConversion(intValue, destination.SpecialType))
-                {
-                    return Finalize(new Conversion(isImplicit: true, isNumeric: true));
-                }
-            }
+            if (underlying.SpecialType == SpecialType.System_Int32 &&
+                NumericConversion.FitsInt32Constant(literalSource.ConstantValue, destination.SpecialType))
+                return Finalize(new Conversion(isImplicit: true, isNumeric: true));
         }
 
         if (source is NamedTypeSymbol { OriginalDefinition: { } taskSourceDefinition } taskSourceNamed &&
@@ -508,7 +498,7 @@ public partial class Compilation : StandardConversionServices
         // Treat them as explicit numeric conversions for ranking and diagnostics.
         if (source is NamedTypeSymbol sourceNamedEnum &&
             sourceNamedEnum.TypeKind == TypeKind.Enum &&
-            (IsIntegralType(destination) ||
+            (NumericConversion.IsFixedIntegral(destination.SpecialType) ||
              destination is NamedTypeSymbol { TypeKind: TypeKind.Enum }))
         {
             return Finalize(new Conversion(isImplicit: false, isNumeric: true));
@@ -516,20 +506,14 @@ public partial class Compilation : StandardConversionServices
 
         if (destination is NamedTypeSymbol destNamedEnum &&
             destNamedEnum.TypeKind == TypeKind.Enum &&
-            IsIntegralType(source))
+            NumericConversion.IsFixedIntegral(source.SpecialType))
         {
             return Finalize(new Conversion(isImplicit: false, isNumeric: true));
         }
 
-        if (IsImplicitNumericConversion(source, destination))
-        {
-            return Finalize(new Conversion(isImplicit: true, isNumeric: true));
-        }
-
-        if (IsExplicitNumericConversion(source, destination))
-        {
-            return Finalize(new Conversion(isImplicit: false, isNumeric: true));
-        }
+        var numeric = NumericConversion.Classify(source.SpecialType, destination.SpecialType);
+        if (numeric.Exists)
+            return Finalize(numeric);
 
         if (includeUserDefined &&
             TryClassifyCovariantReadOnlySpanConversion(source, destination, out var covariantReadOnlySpanConversion))
@@ -629,57 +613,6 @@ public partial class Compilation : StandardConversionServices
         }
 
         return Conversion.None;
-
-        static bool TryGetInt32ConstantValue(object? constantValue, out int value)
-        {
-            switch (constantValue)
-            {
-                case int i:
-                    value = i;
-                    return true;
-
-                case byte b:
-                    value = b;
-                    return true;
-
-                case char c:
-                    value = c;
-                    return true;
-
-                case sbyte sb:
-                    value = sb;
-                    return true;
-
-                case short s:
-                    value = s;
-                    return true;
-
-                case ushort us:
-                    value = us;
-                    return true;
-
-                default:
-                    value = default;
-                    return false;
-            }
-        }
-
-        static bool IsImplicitInt32ConstantConversion(int value, SpecialType destination)
-        {
-            // Match C#'s implicit constant expression conversions.
-            // An int constant can be implicitly converted to smaller integral types when the value fits.
-            return destination switch
-            {
-                SpecialType.System_SByte => value >= sbyte.MinValue && value <= sbyte.MaxValue,
-                SpecialType.System_Byte => (uint)value <= byte.MaxValue,
-                SpecialType.System_Int16 => value >= short.MinValue && value <= short.MaxValue,
-                SpecialType.System_UInt16 => (uint)value <= ushort.MaxValue,
-                SpecialType.System_UInt32 => value >= 0,
-                SpecialType.System_UInt64 => value >= 0,
-                SpecialType.System_Char => (uint)value <= char.MaxValue,
-                _ => false
-            };
-        }
 
         bool SourceMatchesDiscriminatedUnionCase(TypeSymbol sourceType, TypeSymbol parameterType)
         {
@@ -1438,166 +1371,5 @@ public partial class Compilation : StandardConversionServices
 
         return source is NamedTypeSymbol { TypeKind: TypeKind.Interface } sourceInterface &&
                SemanticFacts.ImplementsInterface(destination, sourceInterface, SymbolEqualityComparer.Default);
-    }
-
-    private bool IsImplicitNumericConversion(TypeSymbol source, TypeSymbol destination)
-    {
-        var sourceType = source.SpecialType;
-        var destType = destination.SpecialType;
-
-        // Native integer conversions use platform-independent ranges: native storage
-        // is at least 32 bits, but is not assumed to be 64 bits.
-        if (destType == SpecialType.System_IntPtr)
-            return sourceType is SpecialType.System_SByte or SpecialType.System_Byte
-                or SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Int32 or SpecialType.System_Char;
-        if (destType == SpecialType.System_UIntPtr)
-            return sourceType is SpecialType.System_Byte or SpecialType.System_UInt16 or SpecialType.System_UInt32 or SpecialType.System_Char;
-        if (sourceType == SpecialType.System_IntPtr && destType == SpecialType.System_Int64 ||
-            sourceType == SpecialType.System_UIntPtr && destType == SpecialType.System_UInt64)
-            return true;
-
-        // Fixed-width numeric conversions follow C# 10.2.3.
-        return sourceType switch
-        {
-            SpecialType.System_SByte => destType is
-                SpecialType.System_Int16 or
-                SpecialType.System_Int32 or
-                SpecialType.System_Int64 or
-                SpecialType.System_Single or
-                SpecialType.System_Double or
-                SpecialType.System_Decimal,
-            SpecialType.System_Byte => destType is
-                SpecialType.System_Int16 or
-                SpecialType.System_UInt16 or
-                SpecialType.System_Int32 or
-                SpecialType.System_UInt32 or
-                SpecialType.System_Int64 or
-                SpecialType.System_UInt64 or
-                SpecialType.System_Single or
-                SpecialType.System_Double or
-                SpecialType.System_Decimal,
-            SpecialType.System_Int16 => destType is
-                SpecialType.System_Int32 or
-                SpecialType.System_Int64 or
-                SpecialType.System_Single or
-                SpecialType.System_Double or
-                SpecialType.System_Decimal,
-            SpecialType.System_UInt16 => destType is
-                SpecialType.System_Int32 or
-                SpecialType.System_UInt32 or
-                SpecialType.System_Int64 or
-                SpecialType.System_UInt64 or
-                SpecialType.System_Single or
-                SpecialType.System_Double or
-                SpecialType.System_Decimal,
-            SpecialType.System_Int32 => destType is
-                SpecialType.System_Int64 or
-                SpecialType.System_Single or
-                SpecialType.System_Double or
-                SpecialType.System_Decimal,
-            SpecialType.System_UInt32 => destType is
-                SpecialType.System_Int64 or
-                SpecialType.System_UInt64 or
-                SpecialType.System_Single or
-                SpecialType.System_Double or
-                SpecialType.System_Decimal,
-            SpecialType.System_Int64 => destType is
-                SpecialType.System_Single or
-                SpecialType.System_Double or
-                SpecialType.System_Decimal,
-            SpecialType.System_UInt64 => destType is
-                SpecialType.System_Single or
-                SpecialType.System_Double or
-                SpecialType.System_Decimal,
-            SpecialType.System_Char => destType is
-                SpecialType.System_UInt16 or
-                SpecialType.System_Int32 or
-                SpecialType.System_UInt32 or
-                SpecialType.System_Int64 or
-                SpecialType.System_UInt64 or
-                SpecialType.System_Single or
-                SpecialType.System_Double or
-                SpecialType.System_Decimal,
-            SpecialType.System_Single => destType is
-                SpecialType.System_Double,
-            _ => false
-        };
-    }
-
-    private static bool IsIntegralType(TypeSymbol type)
-        => type.SpecialType is
-            SpecialType.System_SByte or
-            SpecialType.System_Byte or
-            SpecialType.System_Int16 or
-            SpecialType.System_UInt16 or
-            SpecialType.System_Int32 or
-            SpecialType.System_UInt32 or
-            SpecialType.System_Int64 or
-            SpecialType.System_UInt64 or
-            SpecialType.System_Char;
-
-    private bool IsExplicitNumericConversion(TypeSymbol source, TypeSymbol destination)
-    {
-        var sourceType = source.SpecialType;
-        var destType = destination.SpecialType;
-
-        // Native integer casts are built-in for integral operands; this also works
-        // with target libraries that do not declare nominal conversion operators.
-        if ((sourceType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr &&
-                (IsIntegralType(destination) || destType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr)) ||
-            (destType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr && IsIntegralType(source)))
-            return true;
-
-        // Every fixed-width integral pair has an explicit conversion when no
-        // implicit conversion was selected above.
-        if (IsIntegralType(source) && IsIntegralType(destination))
-            return true;
-
-        if (sourceType is SpecialType.System_Single or SpecialType.System_Double or SpecialType.System_Decimal &&
-            IsIntegralType(destination))
-            return true;
-
-        return (sourceType, destType) switch
-        {
-            // -------- to byte --------
-            (SpecialType.System_Int32, SpecialType.System_Byte) => true,
-            (SpecialType.System_Int64, SpecialType.System_Byte) => true,
-            (SpecialType.System_Char, SpecialType.System_Byte) => true,
-            (SpecialType.System_Single, SpecialType.System_Byte) => true,
-            (SpecialType.System_Double, SpecialType.System_Byte) => true,
-            (SpecialType.System_Decimal, SpecialType.System_Byte) => true,
-
-            // -------- to char --------
-            (SpecialType.System_Byte, SpecialType.System_Char) => true,
-            (SpecialType.System_Int32, SpecialType.System_Char) => true,
-            (SpecialType.System_Int64, SpecialType.System_Char) => true,
-            (SpecialType.System_Single, SpecialType.System_Char) => true,
-            (SpecialType.System_Double, SpecialType.System_Char) => true,
-            (SpecialType.System_Decimal, SpecialType.System_Char) => true,
-
-            // -------- floating to integral --------
-            (SpecialType.System_Double, SpecialType.System_Int32) => true,
-            (SpecialType.System_Double, SpecialType.System_Int64) => true,
-            (SpecialType.System_Single, SpecialType.System_Int32) => true,
-            (SpecialType.System_Single, SpecialType.System_Int64) => true,
-
-            // -------- integral narrowing --------
-            (SpecialType.System_Int64, SpecialType.System_Int32) => true,
-
-            // -------- decimal to integral --------
-            (SpecialType.System_Decimal, SpecialType.System_Int32) => true,
-            (SpecialType.System_Decimal, SpecialType.System_Int64) => true,
-
-            // -------- decimal <-> floating are explicit only in C# --------
-            (SpecialType.System_Decimal, SpecialType.System_Double) => true,
-            (SpecialType.System_Double, SpecialType.System_Decimal) => true,
-            (SpecialType.System_Decimal, SpecialType.System_Single) => true,
-            (SpecialType.System_Single, SpecialType.System_Decimal) => true,
-
-            // explicit from double to float
-            (SpecialType.System_Double, SpecialType.System_Single) => true,
-
-            _ => false
-        };
     }
 }
