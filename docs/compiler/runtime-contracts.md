@@ -1,5 +1,18 @@
 # Runtime Contracts
 
+## Generic parameter nullability (.NET only) (2026-12-15)
+
+In a non-nullable CLI context, unconstrained and constructor-only parameters
+carry NullableAttribute(2). Named bounds without a category or explicit
+notnull constraint use flag 0 on the parameter so the bounds supply the
+constraint. Explicit notnull retains flag 1. This changes neither CLR type
+identity nor the nullability of a particular type argument.
+
+Native neoCLR reads and writes explicit special constraint flags without
+the .NET nullable context. Its current flag mapping lacks an explicit
+notnull equivalent. Revisit that separately when the native metadata
+contract can preserve it.
+
 ## Operation constant contracts (2026-12-15)
 
 LiteralOperation.Value and ConstantPatternOperation.ConstantValue allow null. This corrects the compiler library annotations without changing the CLR property types or the target program representation.

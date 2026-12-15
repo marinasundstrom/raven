@@ -525,6 +525,40 @@ class C {
     }
 
     [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("", NullabilityState.Nullable)]
+    [InlineData(" : new()", NullabilityState.Nullable)]
+    [InlineData(" : IMarker", NullabilityState.Unknown)]
+    [InlineData(" : notnull", NullabilityState.NotNull)]
+    [InlineData(" : class", NullabilityState.NotNull)]
+    public void DotNet_GenericParametersPreserveNullabilityForConsumers(string constraint, NullabilityState expected)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            interface IMarker {}
+            class Box<T{{constraint}}> {
+                func Get(value: T) -> T => value
+                func Echo<U{{constraint}}>(value: U) -> U => value
+            }
+            """);
+        var compilation = Compilation.Create("GenericNullability", [tree],
+                new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddReferences(TestMetadataReferences.Default);
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+        stream.Position = 0;
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, TestMetadataReferences.Default);
+        var box = loaded.Assembly.GetType("Box`1", true)!;
+        var context = new NullabilityInfoContext();
+        foreach (var name in new[] { "Get", "Echo" })
+        {
+            var method = box.GetMethod(name)!;
+            Assert.Equal(expected, context.Create(method.ReturnParameter).ReadState);
+            Assert.Equal(expected, context.Create(Assert.Single(method.GetParameters())).ReadState);
+        }
+    }
+
+    [Theory]
     [InlineData("class", TypeParameterConstraintKind.ReferenceType)]
     [InlineData("struct", TypeParameterConstraintKind.ValueType)]
     [InlineData("new()", TypeParameterConstraintKind.Constructor)]

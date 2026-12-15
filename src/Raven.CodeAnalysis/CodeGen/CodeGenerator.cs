@@ -277,8 +277,20 @@ internal class CodeGenerator
         builder.SetGenericParameterAttributes(attributes);
         ApplyCustomAttributes(parameter.GetAttributes(), builder.SetCustomAttribute);
 
+        // A non-nullable context would otherwise imply "notnull" to C# callers.
+        // Named constraints carry their own nullability independently of the parameter.
         if ((parameter.ConstraintKind & TypeParameterConstraintKind.NotNull) != 0)
             ApplyNullableAnnotationAttribute(isNullable: false, builder.SetCustomAttribute);
+        else if ((parameter.ConstraintKind & (TypeParameterConstraintKind.ReferenceType | TypeParameterConstraintKind.ValueType)) == 0)
+        {
+            if (parameter.ConstraintTypes.IsDefaultOrEmpty)
+                ApplyNullableAnnotationAttribute(isNullable: true, builder.SetCustomAttribute);
+            else
+            {
+                EnsureNullableAttributeType();
+                builder.SetCustomAttribute(_nullableCtor!, CreateNullableByteAttributeBlob(0));
+            }
+        }
 
         if (parameter.ConstraintTypes.IsDefaultOrEmpty)
             return;

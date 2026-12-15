@@ -4,11 +4,12 @@
 
 Literal values and constant patterns can carry null. Both compiler APIs
 now annotate these payloads as nullable. The operation comparison also
-exposed a distinct emitter issue. A nullable-enabled C# caller passing
-OperationVisitor<string?> or forwarding an unconstrained T gets CS8714
-against Raven output only. Investigate generic parameter metadata without
-changing the source contract to TResult?. Reflection also reports NotNull
-instead of Unknown for the interface-constrained TSymbol getter.
+exposed a distinct emitter issue. The .NET emitter now annotates generic parameters so the
+surrounding nullable context cannot introduce an implicit notnull constraint.
+A nullable-enabled C# caller passing `OperationVisitor<string?>` or forwarding
+an unconstrained T compiled with zero warnings after reproducing CS8714.
+All 280 operation interface entries now match, including reflection states
+for `Accept<TResult>` and the interface-constrained symbol getter.
 
 ## Operation factory dispatch (2026-12-15)
 
