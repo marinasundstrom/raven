@@ -1,0 +1,79 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Diagnostics.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Compilation {
+    private readonly field _sourceDiagnosticSuppressionMaps: ConcurrentDictionary<SyntaxTree, SourceDiagnosticSuppressionMap> =
+        ConcurrentDictionary<SyntaxTree, SourceDiagnosticSuppressionMap>()
+
+    func GetSyntaxDiagnostics(syntaxTree: SyntaxTree, analyzerOptions: CompilationWithAnalyzersOptions? = null,
+        cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> {
+        ArgumentNullException.ThrowIfNull(syntaxTree, nameof(syntaxTree))
+        if !SyntaxTrees.Contains(syntaxTree) {
+            throw ArgumentException("Syntax tree is not part of compilation", nameof(syntaxTree))
+        }
+
+        cancellationToken.ThrowIfCancellationRequested()
+
+        var diagnostics: List<Diagnostic>? = null
+        let reportSuppressed = analyzerOptions?.ReportSuppressedDiagnostics ?? false
+        for diagnostic in syntaxTree.GetDiagnostics(cancellationToken) {
+            cancellationToken.ThrowIfCancellationRequested()
+            if let mapped: Diagnostic = ApplyCompilationOptions(diagnostic, reportSuppressed, cancellationToken) {
+                let items = diagnostics ?? List<Diagnostic>()
+                items.Add(mapped)
+                diagnostics = items
+            }
+        }
+
+        let items: List<Diagnostic> = diagnostics else {
+            return ImmutableArray<Diagnostic>.Empty
+        }
+        return items.OrderBy(static func(diagnostic) => diagnostic, DiagnosticComparer.Instance).ToImmutableArray()
+    }
+
+    internal func ApplyCompilationOptions(diagnostic: Diagnostic, reportSuppressedDiagnostics: bool = false,
+        cancellationToken: CancellationToken = default) -> Diagnostic? {
+        if !Options.EnableSuggestions &&
+            diagnostic.Properties.ContainsKey(SuggestionsDiagnosticProperties.OriginalCodeKey) &&
+            diagnostic.Properties.ContainsKey(SuggestionsDiagnosticProperties.RewrittenCodeKey) {
+            return null
+        }
+
+        let options = Options.SpecificDiagnosticOptions
+        if !options.TryGetValue(diagnostic.Id, out var report) {
+            options.TryGetValue("*", out report)
+        }
+
+        if report == ReportDiagnostic.Suppress ||
+            (report == ReportDiagnostic.Default && !diagnostic.Descriptor.IsEnabledByDefault) {
+            return if reportSuppressedDiagnostics { diagnostic.WithSuppression(true) } else { null }
+        }
+
+        let severity = report match {
+            ReportDiagnostic.Error => DiagnosticSeverity.Error
+            ReportDiagnostic.Warn => DiagnosticSeverity.Warning
+            ReportDiagnostic.Info => DiagnosticSeverity.Info
+            ReportDiagnostic.Hidden => DiagnosticSeverity.Hidden
+            _ => diagnostic.Severity
+        }
+        let mapped = if severity == diagnostic.Severity { diagnostic } else { diagnostic.WithSeverity(severity) }
+
+        // Source pragmas cannot suppress errors. Avoid scanning trivia for them.
+        if severity != DiagnosticSeverity.Error && mapped.Location.SourceTree is { } sourceTree {
+            let map = _sourceDiagnosticSuppressionMaps.GetOrAdd(sourceTree, static func(tree) => SourceDiagnosticSuppressionMap.Create(tree))
+            if map.IsSuppressed(mapped) {
+                return if reportSuppressedDiagnostics { mapped.WithSuppression(true) } else { null }
+            }
+        }
+
+        return mapped
+    }
+}

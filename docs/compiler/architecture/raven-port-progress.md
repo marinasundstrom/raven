@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Syntax diagnostics and compilation options (2026-12-15)
+
+Ported syntax diagnostics, severity and suppression policy, and rewrite
+suggestion properties. Exact settings precede the wildcard. The mapped
+severity determines whether a source pragma can suppress the diagnostic.
+Both implementations skip source-map lookup for errors and configured
+suppressions and allocate the syntax result list only on the first result.
+
+On .NET 11, 94 baseline tests passed, followed by 107 focused tests and
+6,865 C# parity tests. All 19 new shared cases passed in the final parity
+run and against the IL-verified Raven partial, using the integration
+snapshot for compilation inputs, syntax and diagnostic primitives.
+
 ## Global import snapshots (2026-12-15)
 
 Ported syntax-only global import discovery and publication. Both versions

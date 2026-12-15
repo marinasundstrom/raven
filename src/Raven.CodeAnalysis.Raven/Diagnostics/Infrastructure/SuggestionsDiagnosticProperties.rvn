@@ -1,0 +1,41 @@
+namespace Raven.CodeAnalysis.Diagnostics
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.*
+
+public static class SuggestionsDiagnosticProperties {
+    const OriginalCodeKey: string = "raven.suggestion.originalCode"
+
+    const RewrittenCodeKey: string = "raven.suggestion.rewrittenCode"
+
+    static func CreateRewriteSuggestion(originalCode: string, rewrittenCode: string) -> ImmutableDictionary<string, string?> {
+        return ImmutableDictionary<string, string?>.Empty
+            .Add(OriginalCodeKey, originalCode)
+            .Add(RewrittenCodeKey, rewrittenCode)
+    }
+
+    static func TryGetRewriteSuggestion(diagnostic: Diagnostic, out originalCode: string, out rewrittenCode: string) -> bool {
+        originalCode = string.Empty
+        rewrittenCode = string.Empty
+
+        let original: string = diagnostic.Properties.GetValueOrDefault(OriginalCodeKey) else {
+            return false
+        }
+        let rewritten: string = diagnostic.Properties.GetValueOrDefault(RewrittenCodeKey) else {
+            return false
+        }
+        if string.IsNullOrWhiteSpace(original) || string.IsNullOrWhiteSpace(rewritten) {
+            return false
+        }
+
+        originalCode = original
+        rewrittenCode = rewritten
+        return true
+    }
+
+    static func IsSuggestionModeEnabled(compilation: Compilation) -> bool {
+        ArgumentNullException.ThrowIfNull(compilation, nameof(compilation))
+        return compilation.Options.EnableSuggestions
+    }
+}

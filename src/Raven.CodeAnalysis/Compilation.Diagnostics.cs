@@ -406,19 +406,20 @@ public partial class Compilation
         if (!SyntaxTrees.Contains(syntaxTree))
             throw new ArgumentException("Syntax tree is not part of compilation", nameof(syntaxTree));
 
-        var diagnostics = new List<Diagnostic>();
-
         cancellationToken.ThrowIfCancellationRequested();
 
+        List<Diagnostic>? diagnostics = null;
+        var reportSuppressed = analyzerOptions?.ReportSuppressedDiagnostics ?? false;
         foreach (var diagnostic in syntaxTree.GetDiagnostics(cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var mapped = ApplyCompilationOptions(diagnostic, analyzerOptions?.ReportSuppressedDiagnostics ?? false, cancellationToken);
-            if (mapped is not null)
-                diagnostics.Add(mapped);
+            if (ApplyCompilationOptions(diagnostic, reportSuppressed, cancellationToken) is { } mapped)
+                (diagnostics ??= []).Add(mapped);
         }
 
-        return diagnostics.OrderBy(static diagnostic => diagnostic, DiagnosticComparer.Instance).ToImmutableArray();
+        return diagnostics is null
+            ? []
+            : diagnostics.OrderBy(static diagnostic => diagnostic, DiagnosticComparer.Instance).ToImmutableArray();
     }
 
     internal Diagnostic? ApplyCompilationOptions(
@@ -433,65 +434,32 @@ public partial class Compilation
             return null;
         }
 
-        var mappedDiagnostic = diagnostic;
-        var isSuppressed = false;
+        var options = Options.SpecificDiagnosticOptions;
+        if (!options.TryGetValue(diagnostic.Id, out var report))
+            options.TryGetValue("*", out report);
 
-        var hasConfiguredReport = TryGetReportDiagnostic(diagnostic.Descriptor.Id, out var report);
+        if (report == ReportDiagnostic.Suppress ||
+            (report == ReportDiagnostic.Default && !diagnostic.Descriptor.IsEnabledByDefault))
+            return reportSuppressedDiagnostics ? diagnostic.WithSuppression(true) : null;
 
-        if (!diagnostic.Descriptor.IsEnabledByDefault &&
-            (!hasConfiguredReport || report == ReportDiagnostic.Default))
+        var severity = report switch
         {
-            isSuppressed = true;
+            ReportDiagnostic.Error => DiagnosticSeverity.Error,
+            ReportDiagnostic.Warn => DiagnosticSeverity.Warning,
+            ReportDiagnostic.Info => DiagnosticSeverity.Info,
+            ReportDiagnostic.Hidden => DiagnosticSeverity.Hidden,
+            _ => diagnostic.Severity
+        };
+        var mapped = severity == diagnostic.Severity ? diagnostic : diagnostic.WithSeverity(severity);
+
+        // Source pragmas cannot suppress errors. Avoid scanning trivia for them.
+        if (severity != DiagnosticSeverity.Error && mapped.Location.SourceTree is { } sourceTree)
+        {
+            var map = _sourceDiagnosticSuppressionMaps.GetOrAdd(sourceTree, static tree => SourceDiagnosticSuppressionMap.Create(tree));
+            if (map.IsSuppressed(mapped))
+                return reportSuppressedDiagnostics ? mapped.WithSuppression(true) : null;
         }
 
-        if (hasConfiguredReport)
-        {
-            if (report == ReportDiagnostic.Suppress)
-                isSuppressed = true;
-
-            if (!isSuppressed && report != ReportDiagnostic.Default)
-            {
-                var severity = report switch
-                {
-                    ReportDiagnostic.Error => DiagnosticSeverity.Error,
-                    ReportDiagnostic.Warn => DiagnosticSeverity.Warning,
-                    ReportDiagnostic.Info => DiagnosticSeverity.Info,
-                    ReportDiagnostic.Hidden => DiagnosticSeverity.Hidden,
-                    _ => mappedDiagnostic.Severity
-                };
-
-                if (severity != mappedDiagnostic.Severity)
-                    mappedDiagnostic = mappedDiagnostic.WithSeverity(severity);
-            }
-        }
-
-        if (IsSuppressedInSource(mappedDiagnostic))
-            isSuppressed = true;
-
-        if (isSuppressed)
-            return reportSuppressedDiagnostics ? mappedDiagnostic.WithSuppression(true) : null;
-
-        return mappedDiagnostic;
-
-        bool IsSuppressedInSource(Diagnostic candidate)
-        {
-            var sourceTree = candidate.Location.SourceTree;
-            if (sourceTree is null)
-                return false;
-
-            var suppressionMap = _sourceDiagnosticSuppressionMaps.GetOrAdd(
-                sourceTree,
-                static syntaxTree => SourceDiagnosticSuppressionMap.Create(syntaxTree));
-
-            return suppressionMap.IsSuppressed(candidate);
-        }
-
-        bool TryGetReportDiagnostic(string diagnosticId, out ReportDiagnostic mappedReport)
-        {
-            if (Options.SpecificDiagnosticOptions.TryGetValue(diagnosticId, out mappedReport))
-                return true;
-
-            return Options.SpecificDiagnosticOptions.TryGetValue("*", out mappedReport);
-        }
+        return mapped;
     }
 }
