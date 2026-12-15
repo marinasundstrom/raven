@@ -8067,9 +8067,7 @@ public partial class SemanticModel
 
     internal void CacheBoundNode(SyntaxNode node, BoundNode bound, Binder? binder, TypeSymbol? targetType)
     {
-        var selected = _boundNodes.Store(node, bound, targetType, binder?.Diagnostics.IsReportingDisabled == true);
-        var selectedBound = selected.Bound;
-        CacheSymbolInfo(node, selectedBound, selected.NonReporting);
+        var selectedBound = CacheBoundNodeCore(node, bound, targetType, binder?.Diagnostics.IsReportingDisabled == true);
         if (IsDebuggingEnabled && binder is not null && ReferenceEquals(selectedBound, bound))
         {
             if (targetType is null)
@@ -8085,19 +8083,6 @@ public partial class SemanticModel
             RemoveCachedSymbolMapping(functionExpression);
             _ = TryUpgradeFunctionExpressionSymbolFromBoundFunction(functionExpression, boundFunction, out _);
         }
-    }
-
-    private void CacheSymbolInfo(SyntaxNode node, BoundNode bound, bool nonReporting)
-    {
-        var info = bound switch
-        {
-            BoundExpression expression => expression.GetSymbolInfo(),
-            BoundStatement statement => statement.GetSymbolInfo(),
-            _ => default
-        };
-
-        if (info.Symbol is not null || !info.CandidateSymbols.IsDefaultOrEmpty)
-            StoreSymbolMappingExact(node, info, nonReporting);
     }
 
     internal void CacheLoweredBoundNode(SyntaxNode node, BoundNode bound, Binder? binder = null)
@@ -8117,10 +8102,7 @@ public partial class SemanticModel
         RemoveBoundDiagnostics(node);
 
         _boundNodes.Remove(node);
-        _symbolMappings.TryRemove(node, out _);
-        _nonReportingSymbolMappings.TryRemove(node, out _);
-        _typeMappings.TryRemove(node, out _);
-        _nonReportingTypeMappings.TryRemove(node, out _);
+        RemoveCachedSymbolMapping(node);
         _operationCache.TryRemove(node, out _);
         if (node is FunctionExpressionSyntax functionExpression)
         {
@@ -8295,9 +8277,4 @@ public partial class SemanticModel
 
     internal bool TryGetUnionCaseSymbol(CaseDeclarationSyntax node, out SourceUnionCaseTypeSymbol symbol)
         => Compilation.TryGetUnionCaseSymbol(node, out symbol!);
-
-    private static SyntaxNodeMapKey GetSyntaxNodeMapKey(SyntaxNode node)
-        => new(node.SyntaxTree, node.Span, node.Kind);
-
-    private readonly record struct SyntaxNodeMapKey(SyntaxTree SyntaxTree, TextSpan Span, SyntaxKind Kind);
 }

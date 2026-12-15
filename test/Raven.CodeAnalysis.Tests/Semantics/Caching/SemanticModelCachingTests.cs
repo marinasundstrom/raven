@@ -10,6 +10,26 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public sealed class SemanticModelCachingTests : CompilationTestBase
 {
     [Fact, Trait("Target", "Shared")]
+    public void RemoveCachedBoundNode_RebindingDoesNotReuseTypeFromTheSameSpan()
+    {
+        var tree = SyntaxTree.ParseText("let value = Placeholder");
+        var compilation = CreateCompilation(tree);
+        var model = compilation.GetSemanticModel(tree);
+        var reference = tree.GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>().Single();
+        var first = compilation.GetSpecialType(SpecialType.System_Int32);
+        var second = compilation.GetSpecialType(SpecialType.System_String);
+
+        model.CacheBoundNode(reference, new BoundTypeExpression(first));
+        Assert.True(model.TryGetAvailableTypeInfo(reference, out var initial));
+        Assert.Same(first, initial.Type);
+
+        model.RemoveCachedBoundNode(reference);
+        model.CacheBoundNode(reference, new BoundTypeExpression(second));
+        Assert.True(model.TryGetAvailableTypeInfo(reference, out var rebound));
+        Assert.Same(second, rebound.Type);
+    }
+
+    [Fact, Trait("Target", "Shared")]
     public void GetSemanticModel_RegisteredGeneratedTreeKeepsOwnerBeforeTextProjection()
     {
         var owner = SyntaxTree.ParseText("class Owner {}");

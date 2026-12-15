@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Type fallback survived binding removal (2026-12-15)
+
+After a type query, removing a binding only removed its direct type entry.
+The next query recovered the old type from the location index even after
+the symbol changed. A C# semantic model regression reproduced `int` after
+rebinding to `string`. Removal now clears both lookups together. Shared
+tests cover visibility during diagnostics, the type-only fallback across
+equivalent syntax nodes and isolation between syntax trees.
+
 ## Bound syntax traversal (2026-12-15)
 
 A union case can carry a default immutable argument array. Enumerating

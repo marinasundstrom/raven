@@ -52,6 +52,13 @@ information when generating IL or determining the program entry point.【F:src/R
 
 ## Symbol and type queries
 
+When an expression is rebound, type queries must reflect the new binding.
+The model invalidates both the direct association and the type fallback
+for equivalent syntax at the same tree, span and kind. Symbol lookup uses
+the direct association. Diagnostic collection skips results from
+non-reporting queries. Callers continue to use `GetSymbolInfo` and
+`GetTypeInfo` without managing those associations.
+
 Struct `with` expressions bind to value copying independently of source or
 metadata record classification. No clone-method or copy-constructor symbol is
 required; the result retains the input struct type. Updates require accessible

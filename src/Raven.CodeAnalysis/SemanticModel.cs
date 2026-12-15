@@ -47,12 +47,6 @@ public partial class SemanticModel
     private ConcurrentDictionary<SyntaxNode, Binder> _binderCache => _bindingState.BinderCache;
     private ConcurrentDictionary<SyntaxNodeMapKey, Binder> _binderCacheByKey => _bindingState.BinderCacheByKey;
     private ConcurrentDictionary<Binder, BinderLifecycleSnapshot> _binderLifecycleSnapshots => _bindingState.BinderLifecycleSnapshots;
-    private ConcurrentDictionary<SyntaxNode, SymbolInfo> _symbolMappings => _bindingState.SymbolMappings;
-    private ConcurrentDictionary<SyntaxNode, TypeInfo> _typeMappings => _bindingState.TypeMappings;
-    private ConcurrentDictionary<SyntaxNodeMapKey, TypeInfo> _typeMappingsByKey => _bindingState.TypeMappingsByKey;
-    private ConcurrentDictionary<SyntaxNode, byte> _nonReportingSymbolMappings => _bindingState.NonReportingSymbolMappings;
-    private ConcurrentDictionary<SyntaxNode, byte> _nonReportingTypeMappings => _bindingState.NonReportingTypeMappings;
-    private ConcurrentDictionary<SyntaxNodeMapKey, byte> _nonReportingTypeMappingsByKey => _bindingState.NonReportingTypeMappingsByKey;
     private ConcurrentDictionary<SyntaxNode, (Binder, BoundNode)> _boundNodeCache2 => _bindingState.BoundNodeCacheWithBinder;
     private ConcurrentDictionary<SyntaxNode, ImmutableArray<Diagnostic>> _boundNodeDiagnostics => _bindingState.BoundNodeDiagnostics;
     private ConcurrentDictionary<SyntaxNode, (Binder, BoundNode)> _loweredBoundNodeCache2 => _bindingState.LoweredBoundNodeCacheWithBinder;
@@ -125,12 +119,6 @@ public partial class SemanticModel
         public ConcurrentDictionary<SyntaxNode, Binder> BinderCache { get; } = new();
         public ConcurrentDictionary<SyntaxNodeMapKey, Binder> BinderCacheByKey { get; } = new();
         public ConcurrentDictionary<Binder, BinderLifecycleSnapshot> BinderLifecycleSnapshots { get; } = new();
-        public ConcurrentDictionary<SyntaxNode, SymbolInfo> SymbolMappings { get; } = new();
-        public ConcurrentDictionary<SyntaxNode, TypeInfo> TypeMappings { get; } = new();
-        public ConcurrentDictionary<SyntaxNodeMapKey, TypeInfo> TypeMappingsByKey { get; } = new();
-        public ConcurrentDictionary<SyntaxNode, byte> NonReportingSymbolMappings { get; } = new();
-        public ConcurrentDictionary<SyntaxNode, byte> NonReportingTypeMappings { get; } = new();
-        public ConcurrentDictionary<SyntaxNodeMapKey, byte> NonReportingTypeMappingsByKey { get; } = new();
         public ConcurrentDictionary<SyntaxNode, (Binder, BoundNode)> BoundNodeCacheWithBinder { get; } = new();
         public ConcurrentDictionary<SyntaxNode, ImmutableArray<Diagnostic>> BoundNodeDiagnostics { get; } = new();
         public ConcurrentDictionary<SyntaxNode, (Binder, BoundNode)> LoweredBoundNodeCacheWithBinder { get; } = new();
@@ -3758,78 +3746,6 @@ public partial class SemanticModel
 
         info = default;
         return false;
-    }
-
-    private bool TryGetSymbolMapping(SyntaxNode node, out SymbolInfo info)
-    {
-        if (_isCollectingDiagnostics && _nonReportingSymbolMappings.ContainsKey(node))
-        {
-            info = default;
-            return false;
-        }
-
-        return _symbolMappings.TryGetValue(node, out info);
-    }
-
-    private bool TryGetCachedTypeInfo(SyntaxNode node, out TypeInfo info)
-    {
-        if (_isCollectingDiagnostics && _nonReportingTypeMappings.ContainsKey(node))
-        {
-            info = default;
-            return false;
-        }
-
-        if (_typeMappings.TryGetValue(node, out info))
-            return true;
-
-        var nodeKey = GetSyntaxNodeMapKey(node);
-        if (_isCollectingDiagnostics && _nonReportingTypeMappingsByKey.ContainsKey(nodeKey))
-        {
-            info = default;
-            return false;
-        }
-
-        return _typeMappingsByKey.TryGetValue(nodeKey, out info);
-    }
-
-    private void StoreSymbolMapping(SyntaxNode node, SymbolInfo info, bool nonReporting = false)
-    {
-        StoreSymbolMappingExact(node, info, nonReporting || !IsCollectingDiagnostics);
-    }
-
-    private void StoreSymbolMappingExact(SyntaxNode node, SymbolInfo info, bool nonReporting)
-    {
-        _symbolMappings[node] = info;
-        UpdateNonReportingSymbolMapping(node, nonReporting);
-    }
-
-    private void StoreTypeMapping(SyntaxNode node, TypeInfo info, bool nonReporting = false)
-    {
-        _typeMappings[node] = info;
-        _typeMappingsByKey[GetSyntaxNodeMapKey(node)] = info;
-        UpdateNonReportingTypeMapping(node, nonReporting || !IsCollectingDiagnostics);
-    }
-
-    private void UpdateNonReportingSymbolMapping(SyntaxNode node, bool isNonReporting)
-    {
-        if (isNonReporting)
-            _nonReportingSymbolMappings[node] = 0;
-        else
-            _nonReportingSymbolMappings.TryRemove(node, out _);
-    }
-
-    private void UpdateNonReportingTypeMapping(SyntaxNode node, bool isNonReporting)
-    {
-        if (isNonReporting)
-        {
-            _nonReportingTypeMappings[node] = 0;
-            _nonReportingTypeMappingsByKey[GetSyntaxNodeMapKey(node)] = 0;
-        }
-        else
-        {
-            _nonReportingTypeMappings.TryRemove(node, out _);
-            _nonReportingTypeMappingsByKey.TryRemove(GetSyntaxNodeMapKey(node), out _);
-        }
     }
 
     /// <summary>
@@ -14254,7 +14170,6 @@ public partial class SemanticModel
     {
         RemoveCachedBoundNode(node);
         RemoveCachedBinderIfAllowed(node);
-        RemoveCachedSymbolMapping(node);
         if (node is FunctionExpressionSyntax functionExpression)
         {
             _functionExpressionSymbolCache.TryRemove(functionExpression, out _);
@@ -14266,7 +14181,6 @@ public partial class SemanticModel
         {
             RemoveCachedBoundNode(child);
             RemoveCachedBinderIfAllowed(child);
-            RemoveCachedSymbolMapping(child);
             if (child is FunctionExpressionSyntax childFunctionExpression)
             {
                 _functionExpressionSymbolCache.TryRemove(childFunctionExpression, out _);
@@ -14282,7 +14196,6 @@ public partial class SemanticModel
 
             RemoveCachedBoundNode(ancestor);
             RemoveCachedBinderIfAllowed(ancestor);
-            RemoveCachedSymbolMapping(ancestor);
         }
     }
 
@@ -14292,17 +14205,6 @@ public partial class SemanticModel
             return;
 
         RemoveCachedBinder(node);
-    }
-
-    private void RemoveCachedSymbolMapping(SyntaxNode node)
-    {
-        _symbolMappings.TryRemove(node, out _);
-        _nonReportingSymbolMappings.TryRemove(node, out _);
-        _typeMappings.TryRemove(node, out _);
-        _nonReportingTypeMappings.TryRemove(node, out _);
-        var nodeKey = GetSyntaxNodeMapKey(node);
-        _typeMappingsByKey.TryRemove(nodeKey, out _);
-        _nonReportingTypeMappingsByKey.TryRemove(nodeKey, out _);
     }
 
     private static bool IsLikelyStaleFunctionBodyNode(BoundNode node)
@@ -14600,7 +14502,7 @@ public partial class SemanticModel
         => _boundNodes.IsNonReporting(node);
 
     internal bool IsCachedSymbolMappingNonReportingForTesting(SyntaxNode node)
-        => _nonReportingSymbolMappings.ContainsKey(node);
+        => _semanticInfo.IsSymbolNonReporting(node);
 
     internal void EnsureCompilationUnitDeclarationBindersCreated()
     {

@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Semantic symbol and type mappings (2026-12-15)
+
+Both models now publish the selected bound node, source and symbol
+through `CacheBoundNodeCore`. The port includes symbol and type lookup,
+diagnostic visibility and invalidation. The type fallback retains tree,
+span and kind, with a nullable tree for detached syntax. The C# binder
+calls this core. Raven binder entry points, function upgrades and full
+semantic queries remain outstanding.
+
+The .NET 11 bootstrap passed 5,534 parity tests and 249 focused cases,
+including a regression that previously returned the old type after
+rebinding. An isolated Raven build of the model, access scopes, bound
+cache, syntax map and semantic mappings passed IL verification and all
+22 shared cache and mapping cases. The full binding scenario currently
+runs on the C# bootstrap only.
+
 ## Bound node cache (2026-12-15)
 
 Ported ordinary, target-typed and lowered binding storage, source mapping,

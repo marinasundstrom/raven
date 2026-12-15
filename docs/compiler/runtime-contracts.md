@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## Semantic mapping invalidation (2026-12-15)
+
+Symbol and type mappings carry their own diagnostic visibility. Removing
+a bound node invalidates the direct symbol and type associations and the
+type fallback keyed by syntax tree, span and kind. The .NET 11 regression
+rebinds one expression from `int` to `string` and observes the replacement
+through the semantic model. The correction precedes target-specific
+lowering and requires no runtime or metadata changes.
+
 ## Bound node caching (2026-12-15)
 
 The semantic model stores each selected bound node and its non-reporting
