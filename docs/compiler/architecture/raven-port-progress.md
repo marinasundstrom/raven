@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Ambiguous indexers on generic receivers (2026-12-15)
+
+C# and Raven now detect ties between unrelated interfaces on a type
+parameter. Two .NET tests previously compiled without errors, one with a
+derived constraint and one with two explicit constraints. The host now
+reports only RAV0121, identifies both declaring interfaces and preserves
+the error type through expression-bodied returns. A class constraint
+continues to take precedence over a tied interface member.
+
+The 197-case baseline and 46 post-fix cases passed on .NET 11. All 6,593
+C# parity and 418 isolated Raven tests passed, including three added shared
+tie checks. ILVerify passed with the temporary reference adjustments
+documented for array access. No full Raven build or native neoCLR execution
+was performed.
+
 ## Ordinary indexer overload resolution (2026-12-15)
 
 C# and Raven now select instance and extension indexers, rank normal and

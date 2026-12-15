@@ -96,8 +96,16 @@ This does not reconstruct source coordinates inside generated macro code.
 ## Generic property and indexer access (2026-12-15)
 
 The binder includes indexers from a type parameter's class and interface
-constraints and keeps the normal accessibility and hiding checks. The CLI
-emitter passes the receiver required by the accessor. Interface dispatch on
+constraints and keeps the normal accessibility and hiding checks. When
+equally applicable candidates come from unrelated interfaces, a constrained
+receiver reports RAV0121 just like an interface receiver. A class constraint
+is considered before the interface constraints and does not participate in
+this interface tie check. An ambiguous access has the error type so that
+an enclosing expression body does not try to convert the receiver to its
+return type. The diagnostic identifies each indexer by its declaring type
+and parameter types.
+
+The CLI emitter passes the receiver required by the accessor. Interface dispatch on
 a potentially value-typed parameter uses an address, preserving the original
 storage when available. Receivers produced by a getter are evaluated once.
 Class access uses an object reference. The same emitter serves the neoCLR

@@ -10,13 +10,16 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 public sealed class IndexerOverloadResolutionTests
 {
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void OnlyUnrelatedInheritedTiesStopLookup(bool related)
+    [InlineData(TypeKind.Interface, TypeKind.Interface, true, false)]
+    [InlineData(TypeKind.Interface, TypeKind.Interface, false, true)]
+    [InlineData(TypeKind.TypeParameter, TypeKind.Interface, true, false)]
+    [InlineData(TypeKind.TypeParameter, TypeKind.Interface, false, true)]
+    [InlineData(TypeKind.TypeParameter, TypeKind.Class, false, false)]
+    public void OnlyUnrelatedInheritedTiesStopLookup(TypeKind receiver, TypeKind owner, bool related, bool ambiguous)
     {
         var host = new Services();
-        Set(host.Item, "get_TypeKind", TypeKind.Interface);
-        var left = Make<NamedTypeSymbol>(SymbolKind.Type, "Left", TypeKind.Interface);
+        Set(host.Item, "get_TypeKind", receiver);
+        var left = Make<NamedTypeSymbol>(SymbolKind.Type, "Left", owner);
         var right = Make<NamedTypeSymbol>(SymbolKind.Type, "Right", TypeKind.Interface);
         Set(left, "get_AllInterfaces", related ? ImmutableArray.Create(right) : ImmutableArray<NamedTypeSymbol>.Empty);
         Set(right, "get_AllInterfaces", ImmutableArray<NamedTypeSymbol>.Empty);
@@ -27,8 +30,8 @@ public sealed class IndexerOverloadResolutionTests
         host.Instance = [first, second];
         var result = host.Resolve(host.Item);
         Assert.False(host.ExtensionsRequested);
-        Assert.Equal(!related, result.Ambiguous);
-        if (related)
+        Assert.Equal(ambiguous, result.Ambiguous);
+        if (!ambiguous)
             Assert.Same(first, result.Indexer);
         else
             Assert.Null(result.Indexer);

@@ -185,7 +185,9 @@ Interface indexer lookup includes inherited interfaces, with generic arguments
 substituted. A more-derived declaration hides an inherited indexer with the same
 signature before getter/setter availability is checked: redeclaring a read-only
 indexer does not expose the hidden setter. Equally applicable indexers from
-unrelated interfaces are ambiguous; select a specific interface explicitly.
+unrelated interfaces are ambiguous. This also applies when the receiver is a
+type parameter constrained by both interfaces, directly or through a derived
+interface. Select a specific interface explicitly to disambiguate the access.
 
 ### Expression-bodied indexer emission
 

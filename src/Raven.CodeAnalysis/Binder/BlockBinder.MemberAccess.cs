@@ -2508,7 +2508,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
         if (resolution.Indexer is { } indexer)
             return CreateIndexerAccess(receiver, resolution, indexer, node);
         if (resolution.Ambiguous)
-            return new BoundErrorExpression(receiver.Type!, null, BoundExpressionReason.Ambiguous);
+            return new BoundErrorExpression(Compilation.ErrorTypeSymbol, null, BoundExpressionReason.Ambiguous);
         ReportIndexerResolutionFailure(receiver.Type!, arguments, node.GetLocation(), requireSetter: false);
         return new BoundErrorExpression(receiver.Type!, null, BoundExpressionReason.NotFound);
     }
@@ -2579,9 +2579,17 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
     void IndexerOverloadServices.Ambiguous(PropertySymbol first, PropertySymbol second, bool setter,
         SeparatedSyntaxList<ArgumentSyntax> syntax)
     {
-        var left = setter ? first.SetMethod ?? first.GetMethod : first.GetMethod;
-        var right = setter ? second.SetMethod ?? second.GetMethod : second.GetMethod;
-        _diagnostics.ReportCallIsAmbiguous("this[]", ImmutableArray.Create<MethodSymbol>(left!, right!),
+        static string Describe(PropertySymbol property, bool setter)
+        {
+            var accessor = setter ? property.SetMethod ?? property.GetMethod : property.GetMethod;
+            var owner = (accessor?.ContainingType ?? property.ContainingType)?.ToDisplayStringKeywordAware(
+                SymbolDisplayFormat.MinimallyQualifiedFormat);
+            var parameters = string.Join(", ", property.Parameters.Select(static p =>
+                p.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)));
+            return owner is null ? $"self[{parameters}]" : $"{owner}.self[{parameters}]";
+        }
+
+        _diagnostics.ReportCallIsAmbiguous(Describe(first, setter), Describe(second, setter),
             syntax.Count > 0 ? syntax[0].GetLocation() : Location.None);
     }
 
@@ -2734,7 +2742,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
                     setter: false, getter: false);
 
             if (resolution.Ambiguous)
-                return new BoundErrorExpression(receiver.Type!, null, BoundExpressionReason.Ambiguous);
+                return new BoundErrorExpression(Compilation.ErrorTypeSymbol, null, BoundExpressionReason.Ambiguous);
 
             var indexer = resolution.Indexer;
             var byRefElementType = indexer is null ? null : ElementAccessBinding.ByRefElement(indexer);

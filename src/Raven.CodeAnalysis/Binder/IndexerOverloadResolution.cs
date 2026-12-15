@@ -92,7 +92,8 @@ internal static class IndexerOverloadResolution
                 tied = null;
             }
             else if (expanded == bestExpanded && cost == bestCost && tied is null &&
-                (extensions || type.TypeKind == TypeKind.Interface && Unrelated(best, candidate)))
+                (extensions || type.TypeKind is TypeKind.Interface or TypeKind.TypeParameter &&
+                    UnrelatedInterfaces(best, candidate)))
             {
                 tied = candidate;
             }
@@ -105,9 +106,10 @@ internal static class IndexerOverloadResolution
         return new IndexerResolution(best, selected, null, null, false);
     }
 
-    private static bool Unrelated(PropertySymbol first, PropertySymbol second)
+    private static bool UnrelatedInterfaces(PropertySymbol first, PropertySymbol second)
     {
-        if (first.ContainingType is not { } left || second.ContainingType is not { } right)
+        if (first.ContainingType is not { TypeKind: TypeKind.Interface } left ||
+            second.ContainingType is not { TypeKind: TypeKind.Interface } right)
             return false;
         var comparer = SymbolEqualityComparer.Default;
         return !comparer.Equals(left, right) && !left.AllInterfaces.Contains(right, comparer) &&

@@ -31,7 +31,7 @@ public class ImportedInterfaceIndexerTests
         });
     }
 
-    [Theory, Trait("Target", "DotNet")]
+    [Theory]
     [InlineData("DerivedWrite", false)]
     [InlineData("ReadAgain", true)]
     public void ConstrainedIndexersRespectInheritedAccessorVisibility(string receiver, bool readOnly)
@@ -69,6 +69,27 @@ public class ImportedInterfaceIndexerTests
                 """)], references, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
             var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
             Assert.Equal("RAV0121", Assert.Single(errors).Id);
+        });
+    }
+
+    [Theory]
+    [InlineData("AmbiguousRead<int>")]
+    [InlineData("Read<int> & AlternativeRead<int>")]
+    public void ConstrainedReadRejectsUnrelatedInheritedIndexers(string constraint)
+    {
+        WithContracts(references =>
+        {
+            var tree = SyntaxTree.ParseText($$"""
+                import Contracts.*
+                func Read<T>(items: T) -> int where T: {{constraint}} => items[0]
+                """);
+            var compilation = Compilation.Create("AmbiguousConstrainedIndexer", [tree], references,
+                new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+            var error = Assert.Single(errors);
+            Assert.Equal("RAV0121", error.Id);
+            Assert.Contains("'Read<int>.self[int]'", error.GetMessage());
+            Assert.Contains("'AlternativeRead<int>.self[int]'", error.GetMessage());
         });
     }
 

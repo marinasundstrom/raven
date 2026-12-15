@@ -3722,7 +3722,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             var resolution = ImplicitIndexBinding.Resolve(this, receiver.Type!, args, elementAccess.ArgumentList.Arguments,
                 setter: true, getter: true);
             if (resolution.Ambiguous)
-                return new BoundErrorExpression(receiver.Type!, null, BoundExpressionReason.Ambiguous);
+                return new BoundErrorExpression(Compilation.ErrorTypeSymbol, null, BoundExpressionReason.Ambiguous);
             var indexer = resolution.Indexer;
 
             if (indexer is null || !HasAccessibleOrdinarySetter(indexer))

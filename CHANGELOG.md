@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Generic indexer access now reports RAV0121 when unrelated interface constraints provide equally applicable indexers. This also covers a single constraint inheriting both interfaces.
+
 - 2026-12-15: Ambiguous indexer reads and writes now report RAV0121 once, without retrying lookup or adding a misleading missing-indexer or assignment error.
 
 - 2026-12-15: Array reads and writes now report RAV0021 for a stored `System.Index` in any multidimensional coordinate, just as they do for `^1`. One-dimensional arrays still accept both forms.

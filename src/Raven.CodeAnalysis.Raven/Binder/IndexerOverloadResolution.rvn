@@ -94,7 +94,8 @@ internal static class IndexerOverloadResolution {
                 tied = null
             } else if expanded == bestExpanded && cost == bestCost && tied == null {
                 if let previous: PropertySymbol = best {
-                    if extensions || (type.TypeKind == TypeKind.Interface && Unrelated(previous, candidate)) {
+                    if extensions || ((type.TypeKind is TypeKind.Interface or TypeKind.TypeParameter) &&
+                        UnrelatedInterfaces(previous, candidate)) {
                         tied = candidate
                     }
                 }
@@ -109,11 +110,14 @@ internal static class IndexerOverloadResolution {
         return IndexerResolution(best, selected, null, null, false)
     }
 
-    private static func Unrelated(first: PropertySymbol, second: PropertySymbol) -> bool {
+    private static func UnrelatedInterfaces(first: PropertySymbol, second: PropertySymbol) -> bool {
         let left: NamedTypeSymbol = first.ContainingType else {
             return false
         }
         let right: NamedTypeSymbol = second.ContainingType else {
+            return false
+        }
+        if left.TypeKind != TypeKind.Interface || right.TypeKind != TypeKind.Interface {
             return false
         }
         let comparer = SymbolEqualityComparer.Default
