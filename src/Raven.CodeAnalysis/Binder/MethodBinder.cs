@@ -82,26 +82,6 @@ class MethodBinder : TypeMemberBinder
 
     internal int ScopeStateBuildCountForTesting => _scopeStateBuildCount;
 
-    protected override IReadOnlyDictionary<string, TypeSymbol> GetInScopeTypeParameters()
-    {
-        var map = new Dictionary<string, TypeSymbol>(StringComparer.Ordinal);
-
-        if (!_methodSymbol.TypeParameters.IsDefaultOrEmpty)
-        {
-            foreach (var tp in _methodSymbol.TypeParameters)
-                map.TryAdd(tp.Name, tp);
-        }
-
-        var containingType = _methodSymbol.ContainingType;
-        if (containingType is null || containingType.TypeParameters.IsDefaultOrEmpty)
-            return map;
-
-        foreach (var tp in containingType.TypeParameters)
-            map.TryAdd(tp.Name, tp);
-
-        return map;
-    }
-
     private MethodScopeState GetScopeState()
     {
         var signatureVersion = GetSignatureVersion();

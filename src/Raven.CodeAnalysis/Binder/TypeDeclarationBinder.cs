@@ -50,7 +50,7 @@ internal abstract class TypeDeclarationBinder : Binder
         if (nestedType is not null)
             return nestedType;
 
-        if (BlocksContainingTypeParameters())
+        if (TypeParameterScope.BlocksContainingParameters(ContainingSymbol))
             return null;
 
         return base.LookupType(name);
@@ -59,19 +59,6 @@ internal abstract class TypeDeclarationBinder : Binder
     public override Symbol? BindDeclaredSymbol(SyntaxNode node)
     {
         return node == Syntax ? ContainingSymbol : base.BindDeclaredSymbol(node);
-    }
-
-    protected override IReadOnlyDictionary<string, TypeSymbol> GetInScopeTypeParameters()
-    {
-        var map = new Dictionary<string, TypeSymbol>(StringComparer.Ordinal);
-
-        if (!ContainingSymbol.TypeParameters.IsDefaultOrEmpty)
-        {
-            foreach (var tp in ContainingSymbol.TypeParameters)
-                map.TryAdd(tp.Name, tp);
-        }
-
-        return map;
     }
 
     internal NominalTypeShape BindNominalTypeShape(
@@ -303,29 +290,4 @@ internal abstract class TypeDeclarationBinder : Binder
 
         return builder.ToImmutable();
     }
-
-    private bool BlocksContainingTypeParameters()
-    {
-        if (ContainingSymbol.ContainingType is not NamedTypeSymbol containingType ||
-            !containingType.IsSealedHierarchy ||
-            !containingType.IsGenericType)
-        {
-            return false;
-        }
-
-        if (ContainingSymbol.BaseType is NamedTypeSymbol baseType &&
-            SymbolEqualityComparer.Default.Equals(GetDefinition(baseType), containingType))
-        {
-            return true;
-        }
-
-        return ContainingSymbol.Interfaces.Any(interfaceType =>
-            SymbolEqualityComparer.Default.Equals(GetDefinition(interfaceType), containingType));
-    }
-
-    private static NamedTypeSymbol GetDefinition(NamedTypeSymbol type)
-        => type.ConstructedFrom is NamedTypeSymbol definition &&
-           !SymbolEqualityComparer.Default.Equals(type, definition)
-            ? definition
-            : type;
 }

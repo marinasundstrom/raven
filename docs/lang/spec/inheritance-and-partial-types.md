@@ -152,7 +152,9 @@ sealed interface Expr<T> {
 }
 ```
 
-Outer type parameters are therefore not in scope inside such direct cases unless the case declares its own type parameters.
+This rule applies throughout a direct case, including its method bodies. A type parameter declared by the case
+belongs to that case even if it has the same name as a root parameter. Ordinary nested types that do not directly
+inherit from or implement the root retain access to enclosing type parameters.
 
 This affects only the nested case declaration form. The sealed root itself still follows the normal generic rules everywhere
 it is used as a type:

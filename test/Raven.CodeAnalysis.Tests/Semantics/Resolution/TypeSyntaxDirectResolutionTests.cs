@@ -11,6 +11,79 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class TypeSyntaxResolutionTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NestedScopeRetainsOuterTypeParametersWhenImportsAreOverridden(bool method)
+    {
+        const string source = """
+            class Outer<T> {
+                class Inner<U> {
+                    func Read<V>(value: T) -> T => value
+                }
+            }
+            """;
+        var (compilation, tree) = CreateCompilation(source, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var declaration = tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>().Last();
+        var inner = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        var outer = Assert.IsAssignableFrom<NamedTypeSymbol>(inner.ContainingType);
+        var read = Assert.Single(inner.GetMembers("Read").OfType<MethodSymbol>());
+        var typeBinder = new ClassDeclarationBinder(model.GetBinder(declaration), inner, declaration);
+        Binder binder = method ? new MethodBinder(read, typeBinder) : typeBinder;
+        var syntax = SyntaxFactory.IdentifierName("T");
+        var options = new Binder.TypeResolutionOptions
+        {
+            ImportedScopesOverride = [],
+            TypeParameterSubstitutions = new Dictionary<string, TypeSymbol> { ["T"] = compilation.GetSpecialType(SpecialType.System_Int32) },
+            SubstitutionPrecedence = Binder.SubstitutionPrecedence.BinderWins
+        };
+        Assert.Same(Assert.Single(outer.TypeParameters), binder.BindType(syntax, options).ResolvedType);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void DirectCaseScopeDoesNotCaptureRootParameterInMethodBody()
+    {
+        const string source = """
+            sealed interface Expr<T> {
+                class Case : Expr<int> {
+                    func Read() {
+                        let local: T = 1
+                    }
+                }
+            }
+            """;
+        var (compilation, tree) = CreateCompilation(source, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single().TypeAnnotation!.Type;
+        var binder = Assert.IsAssignableFrom<BlockBinder>(model.GetBinder(syntax));
+        var result = binder.BindType(syntax);
+        Assert.False(result.Success);
+        Assert.Contains(Binder.TypeResolutionFailureKind.TypeNotFound, result.FailureKinds);
+        Assert.Contains(compilation.GetDiagnostics(), diagnostic =>
+            diagnostic.Severity == DiagnosticSeverity.Error && diagnostic.Location.SourceSpan == syntax.Span);
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void DirectCaseScopeRetainsItsOwnParameterInMethodBody()
+    {
+        const string source = """
+            sealed interface Expr<T> {
+                class Case<U> : Expr<U> {
+                    func Read(value: U) {
+                        let local: U = value
+                    }
+                }
+            }
+            """;
+        var (compilation, tree) = CreateCompilation(source, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single().TypeAnnotation!.Type;
+        var declaration = tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>().Single();
+        var owner = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetDeclaredSymbol(declaration));
+        Assert.Same(Assert.Single(owner.TypeParameters), model.GetBinder(syntax).BindType(syntax).ResolvedType);
+    }
+
     [Theory]
     [InlineData("interface Child<T> : Parent<T> {}")]
     [InlineData("class Container { interface Child<T> : Parent<T> {} }")]

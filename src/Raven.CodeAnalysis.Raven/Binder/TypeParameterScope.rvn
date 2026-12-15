@@ -1,0 +1,73 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+internal static class TypeParameterScope {
+    internal static func Collect(owner: Symbol?, substitutions: IReadOnlyDictionary<string, TypeSymbol>? = null,
+        preferSubstitutions: bool = true) -> IReadOnlyDictionary<string, TypeSymbol> {
+        var map: Dictionary<string, TypeSymbol>? = null
+        var cursor = owner
+        while let current: Symbol = cursor {
+            let parameters: ImmutableArray<TypeParameterSymbol> = current match {
+                MethodSymbol method => method.TypeParameters
+                NamedTypeSymbol type => type.TypeParameters
+                _ => default
+            }
+
+            if !parameters.IsDefaultOrEmpty {
+                let target = map ?? Dictionary<string, TypeSymbol>(parameters.Length, StringComparer.Ordinal)
+                for parameter in parameters {
+                    target.TryAdd(parameter.Name, parameter)
+                }
+                map = target
+            }
+
+            // A direct case owns its own parameters, independently of the hierarchy root.
+            if current is NamedTypeSymbol nested && BlocksContainingParameters(nested) {
+                break
+            }
+
+            cursor = current.ContainingSymbol
+        }
+
+        if let { Count: > 0 } supplied = substitutions {
+            let target = map ?? Dictionary<string, TypeSymbol>(supplied.Count, StringComparer.Ordinal)
+            for pair in supplied {
+                if preferSubstitutions {
+                    target[pair.Key] = pair.Value
+                } else {
+                    target.TryAdd(pair.Key, pair.Value)
+                }
+            }
+            map = target
+        }
+
+        if let result: Dictionary<string, TypeSymbol> = map {
+            return result
+        }
+
+        return ImmutableDictionary<string, TypeSymbol>.Empty
+    }
+
+    internal static func BlocksContainingParameters(type: NamedTypeSymbol) -> bool =>
+        type.ContainingType is { IsSealedHierarchy: true, IsGenericType: true } root && IsDirectCase(root, type)
+
+    internal static func IsDirectCase(root: NamedTypeSymbol, member: NamedTypeSymbol) -> bool {
+        if member.BaseType is NamedTypeSymbol baseType && HasDefinition(baseType, root) {
+            return true
+        }
+
+        for implemented in member.Interfaces {
+            if HasDefinition(implemented, root) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private static func HasDefinition(type: NamedTypeSymbol, root: NamedTypeSymbol) -> bool =>
+        SymbolEqualityComparer.Default.Equals(type.ConstructedFrom as NamedTypeSymbol ?? type, root)
+}

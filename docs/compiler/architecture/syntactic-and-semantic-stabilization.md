@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Nested type-parameter scope (2026-12-15)
+
+Before the fix, import overrides with binder precedence replaced an enclosing
+type parameter with an explicit substitution in method and declaration
+queries. A direct case of a generic sealed hierarchy also captured the
+root parameter in a method body. The shared scope walk now collects the
+nearest parameter first and stops at direct cases. Block lookup respects
+that boundary during fallback. Tests check the diagnostic location and
+the identity of parameters declared by a case.
+
 ## Predefined and explicit type lookup (2026-12-15)
 
 Two .NET regressions failed before the port. A malformed predefined node threw from the public compilation API, and `System . String` resolved to the error type during overload fallback because the lookup included whitespace. Both implementations now use the same keyword mapping and normalize qualified names through token values. Shared tests also cover the `()` spelling of unit, which had fallen through to the error case.

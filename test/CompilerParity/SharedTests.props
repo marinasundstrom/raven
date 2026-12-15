@@ -333,6 +333,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/DeclaredTypeLookupTests.cs" Link="DeclaredTypeLookupTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/SemanticAccessTests.cs" Link="SemanticAccessTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/SourceDeclarationAccessTests.cs" Link="SourceDeclarationAccessTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/TypeParameterScopeTests.cs" Link="TypeParameterScopeTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/TypeSyntaxLookupTests.cs" Link="TypeSyntaxLookupTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/SpecialTypeLookupTests.cs" Link="SpecialTypeLookupTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/MetadataTypeLookupTests.cs" Link="MetadataTypeLookupTests.cs" />

@@ -753,6 +753,8 @@ partial class BlockBinder : Binder
                 var typeParameter = typeDeclarationBinder.ContainingSymbol.TypeParameters.FirstOrDefault(tp => tp.Name == name);
                 if (typeParameter is not null)
                     return typeParameter;
+                if (TypeParameterScope.BlocksContainingParameters(typeDeclarationBinder.ContainingSymbol))
+                    break;
             }
         }
 

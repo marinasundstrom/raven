@@ -14,6 +14,19 @@ use the ordinary semantic model queries for attached nodes.
 
 ---
 
+## Type parameters in nested declarations
+
+Type lookup walks from the innermost method or type toward its enclosing
+declarations. The nearest declaration of a name wins. An import override
+changes the namespaces and types searched for names without removing
+lexical type parameters. For explicit substitutions, `BinderWins` retains
+a parameter from any visible enclosing declaration. The default
+`OptionsWin` gives the supplied substitution priority.
+
+The walk stops after collecting the parameters of a direct nested case
+of a generic sealed hierarchy. This rule also applies in a method body
+inside the case. An ordinary nested helper still sees the root's parameters.
+
 ## Building a compilation
 
 Create a `Compilation` by supplying syntax trees (and optional references):

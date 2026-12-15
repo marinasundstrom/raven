@@ -122,17 +122,10 @@ internal abstract partial class Binder
         if (syntax is UnitTypeSyntax)
             return FinishTypeResolution(syntax, BindUnit());
 
-        options ??= new TypeResolutionOptions();
-
-        // Binder-scope type parameters (method + containing types etc)
-        var binderTypeParams = GetInScopeTypeParameters();
-
-        // Merge optional substitutions
-        var mergedTypeParams = MergeTypeParameterMaps(binderTypeParams, options.TypeParameterSubstitutions, options.SubstitutionPrecedence);
-
-        // Imported scopes
-        var importedScopes = options.ImportedScopesOverride ?? GetImportedScopesForTypeResolution();
-        var allowBinderLookup = options.ImportedScopesOverride is null;
+        var mergedTypeParams = TypeParameterScope.Collect(ContainingSymbol, options?.TypeParameterSubstitutions,
+            preferSubstitutions: options?.SubstitutionPrecedence != SubstitutionPrecedence.BinderWins);
+        var importedScopes = options?.ImportedScopesOverride ?? GetImportedScopesForTypeResolution();
+        var allowBinderLookup = options?.ImportedScopesOverride is null;
 
         return BindTypeCore(syntax, mergedTypeParams, importedScopes, allowBinderLookup);
     }
@@ -624,23 +617,8 @@ internal abstract partial class Binder
 
         return leftDefinition.GetTypeMembers(rightName)
             .OfType<NamedTypeSymbol>()
-            .Any(member => IsLogicalSealedHierarchyCase(leftDefinition, member));
+            .Any(member => TypeParameterScope.IsDirectCase(leftDefinition, member));
     }
-
-    private static bool IsLogicalSealedHierarchyCase(NamedTypeSymbol root, NamedTypeSymbol member)
-    {
-        if (member.BaseType is NamedTypeSymbol baseType &&
-            SymbolEqualityComparer.Default.Equals(GetDefinition(baseType), root))
-        {
-            return true;
-        }
-
-        return member.Interfaces.Any(interfaceType =>
-            SymbolEqualityComparer.Default.Equals(GetDefinition(interfaceType), root));
-    }
-
-    private static NamedTypeSymbol GetDefinition(NamedTypeSymbol type)
-        => type.ConstructedFrom as NamedTypeSymbol ?? type;
 
     // -----------------------------
     // Predefined
@@ -1159,30 +1137,6 @@ internal abstract partial class Binder
         };
     }
 
-    private static IReadOnlyDictionary<string, TypeSymbol> MergeTypeParameterMaps(
-        IReadOnlyDictionary<string, TypeSymbol> binderMap,
-        IReadOnlyDictionary<string, TypeSymbol>? optionMap,
-        SubstitutionPrecedence precedence)
-    {
-        if (optionMap is null || optionMap.Count == 0)
-            return binderMap;
-
-        var merged = new Dictionary<string, TypeSymbol>(binderMap, StringComparer.Ordinal);
-
-        if (precedence == SubstitutionPrecedence.BinderWins)
-        {
-            foreach (var kv in optionMap)
-                merged.TryAdd(kv.Key, kv.Value);
-        }
-        else
-        {
-            foreach (var kv in optionMap)
-                merged[kv.Key] = kv.Value;
-        }
-
-        return merged;
-    }
-
     private static string[] Flatten(NameSyntax syntax)
     {
         var parts = new List<string>();
@@ -1208,36 +1162,8 @@ internal abstract partial class Binder
         return parts.ToArray();
     }
 
-    // -----------------------------
-    // Default hooks (can be overridden by specialized binders)
-    // -----------------------------
-
-    /// <summary>
-    /// Returns a map of in-scope type parameters keyed by name.
-    /// Default implementation collects type parameters from the containing symbol chain.
-    /// </summary>
-    protected virtual IReadOnlyDictionary<string, TypeSymbol> GetInScopeTypeParameters()
-    {
-        var map = new Dictionary<string, TypeSymbol>(StringComparer.Ordinal);
-
-        // Walk containing symbols (method -> type -> namespace/assembly)
-        for (Symbol? symbol = ContainingSymbol; symbol is not null; symbol = symbol.ContainingSymbol)
-        {
-            if (symbol is MethodSymbol m && !m.TypeParameters.IsDefaultOrEmpty)
-            {
-                foreach (var tp in m.TypeParameters)
-                    map.TryAdd(tp.Name, tp);
-            }
-
-            if (symbol is NamedTypeSymbol nt && !nt.TypeParameters.IsDefaultOrEmpty)
-            {
-                foreach (var tp in nt.TypeParameters)
-                    map.TryAdd(tp.Name, tp);
-            }
-        }
-
-        return map;
-    }
+    private IReadOnlyDictionary<string, TypeSymbol> GetInScopeTypeParameters()
+        => TypeParameterScope.Collect(ContainingSymbol);
 
     /// <summary>
     /// Returns a query-owned sequence of type lookup scopes, preserving import

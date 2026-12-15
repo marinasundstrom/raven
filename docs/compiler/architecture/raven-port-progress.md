@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Type-parameter scope (2026-12-15)
+
+Ported scope collection, substitution precedence and direct-case detection.
+The bootstrap binder now uses the same walk for declarations, methods and
+blocks. Each query allocates at most one parameter dictionary and uses a
+shared empty result when there are no parameters or substitutions.
+
+On .NET 11, 5,682 C# parity cases and 195 focused tests passed. A follow-up
+run passed 20 cases with stronger diagnostic and case-ownership checks.
+The isolated Raven assembly passed IL verification and 156 tests. Of 84
+adjacent tests, 83 passed. The nested metadata fixture failed with the same
+missing method in isolated runs using both the earlier compiler and this
+build. Track that emission issue separately. Native neoCLR was not run.
+
 ## Predefined types and explicit invocation arguments (2026-12-15)
 
 Ported keyword resolution and the overload resolver's fallback for explicit
