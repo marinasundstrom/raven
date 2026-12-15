@@ -316,6 +316,34 @@ public sealed class ClassPrimaryConstructorSemanticTests : CompilationTestBase
         Assert.Empty(compilation.GetDiagnostics());
     }
 
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("1", 1)]
+    [InlineData("1, 2", 2)]
+    public void NominalDeconstructionPattern_SelectsMatchingOverload(string arguments, int count)
+    {
+        var (compilation, tree) = CreateCompilation($$"""
+            let value: object = Pair()
+            let result = value is Pair({{arguments}})
+
+            class Pair {
+                func Deconstruct(out first: int) -> unit {
+                    first = 1
+                }
+
+                func Deconstruct(out first: int, out second: int) -> unit {
+                    first = 1
+                    second = 2
+                }
+            }
+            """);
+
+        Assert.Empty(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        var syntax = tree.GetRoot().DescendantNodes().OfType<NominalDeconstructionPatternSyntax>().Single();
+        var pattern = Assert.IsType<BoundDeconstructPattern>(compilation.GetSemanticModel(tree).GetBoundNode(syntax));
+        Assert.Equal(count, pattern.DeconstructMethod.Parameters.Length);
+    }
+
     [Fact]
     public void NominalDeconstructionPattern_BindsAgainstPrimaryConstructorClassDeconstruct()
     {

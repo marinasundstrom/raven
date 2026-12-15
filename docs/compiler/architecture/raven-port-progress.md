@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Deconstruct overload lookup (2026-12-15)
+
+C# and Raven now select a matching instance or extension method in one
+search. The first viable output count is retained for diagnostics only
+when no overload matches. The old nominal binder reported RAV1612 for a
+valid two-output method if a one-output method appeared first. Both
+ordinary and union-member nominal binding now use the same path. The
+host supplies member visibility, extension scope and receiver conversions.
+
+On .NET 11 the new semantic test reproduced RAV1612 before the fix.
+Afterwards 303 focused tests and all 6,258 C# parity cases passed.
+All 28 shared deconstruction cases passed against the isolated Raven
+components with IL verification. Native neoCLR execution remains untested.
+
 ## Tuple fallback and ordered deconstruction (2026-12-15)
 
 C# and Raven now share the same binding rules for positional patterns,

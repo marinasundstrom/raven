@@ -1591,94 +1591,7 @@ internal partial class BlockBinder
         inputType ??= Compilation.GetSpecialType(SpecialType.System_Object);
 
         var boundType = BindTypeSyntaxAsExpression(syntax.Type);
-        var recordType = EnsureTypeAccessible(boundType.Type, syntax.Type.GetLocation());
-
-        if (recordType.TypeKind == TypeKind.Error)
-        {
-            var props = BindNominalDeconstructionPatternSubpatternsAsDiscards(syntax);
-            return new BoundPropertyPattern(
-                inputType: inputType,
-                receiverType: Compilation.ErrorTypeSymbol,
-                narrowedType: recordType,
-                designator: BindWholePatternDesignation(syntax.Designation, inputType),
-                properties: props,
-                reason: BoundExpressionReason.TypeMismatch);
-        }
-
-        if (recordType is not NamedTypeSymbol)
-        {
-            _diagnostics.ReportNominalDeconstructionPatternRequiresDeconstructableType(
-                recordType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                syntax.Type.GetLocation());
-
-            var props = BindNominalDeconstructionPatternSubpatternsAsDiscards(syntax);
-            return new BoundPropertyPattern(
-                inputType: inputType,
-                receiverType: Compilation.ErrorTypeSymbol,
-                narrowedType: recordType,
-                designator: BindWholePatternDesignation(syntax.Designation, inputType),
-                properties: props,
-                reason: BoundExpressionReason.TypeMismatch);
-        }
-
-        if (recordType.TypeKind != TypeKind.Error &&
-            inputType.TypeKind != TypeKind.Error &&
-            !CanPatternMatchInputType(inputType, recordType))
-        {
-            _diagnostics.ReportNominalDeconstructionPatternTypeMismatch(
-                inputType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                recordType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                syntax.Type.GetLocation());
-        }
-
-        var deconstructArity = GetDeconstructArity(recordType);
-        if (deconstructArity is null)
-        {
-            _diagnostics.ReportNominalDeconstructionPatternRequiresDeconstructableType(
-                recordType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                syntax.Type.GetLocation());
-
-            var props = BindNominalDeconstructionPatternSubpatternsAsDiscards(syntax);
-            return new BoundPropertyPattern(
-                inputType: inputType,
-                receiverType: Compilation.ErrorTypeSymbol,
-                narrowedType: recordType,
-                designator: BindWholePatternDesignation(syntax.Designation, recordType),
-                properties: props,
-                reason: BoundExpressionReason.TypeMismatch);
-        }
-
-        var argumentList = syntax.ArgumentList;
-        var argumentCount = argumentList.Arguments.Count;
-
-        if (argumentCount != deconstructArity.Value)
-        {
-            _diagnostics.ReportNominalDeconstructionPatternArgumentCountMismatch(
-                recordType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                deconstructArity.Value,
-                argumentCount,
-                argumentList.GetLocation());
-        }
-
-        var deconstructMethod = FindDeconstructMethod(recordType, argumentCount);
-        if (deconstructMethod is null)
-        {
-            var props = BindNominalDeconstructionPatternSubpatternsAsDiscards(syntax);
-            return new BoundPropertyPattern(
-                inputType: inputType,
-                receiverType: recordType,
-                narrowedType: recordType,
-                designator: BindWholePatternDesignation(syntax.Designation, recordType),
-                properties: props,
-                reason: BoundExpressionReason.NotFound);
-        }
-
-        return BindDeconstructPattern(
-            syntax.ArgumentList.Arguments,
-            deconstructMethod,
-            inputType,
-            narrowedType: recordType,
-            designation: syntax.Designation);
+        return BindNominalDeconstructionPatternAgainstKnownType(syntax, inputType, boundType.Type);
     }
 
     private bool TryBindUnionMemberNominalDeconstructionPattern(
@@ -1769,8 +1682,10 @@ internal partial class BlockBinder
                 syntax.Type.GetLocation());
         }
 
-        var deconstructArity = GetDeconstructArity(recordType);
-        if (deconstructArity is null)
+        var argumentList = syntax.ArgumentList;
+        var argumentCount = argumentList.Arguments.Count;
+        var lookup = DeconstructLookup.Find(this, recordType, argumentCount);
+        if (lookup.Arity is not int deconstructArity)
         {
             _diagnostics.ReportNominalDeconstructionPatternRequiresDeconstructableType(
                 recordType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
@@ -1786,21 +1701,14 @@ internal partial class BlockBinder
                 reason: BoundExpressionReason.TypeMismatch);
         }
 
-        var argumentList = syntax.ArgumentList;
-        var argumentCount = argumentList.Arguments.Count;
-
-        if (argumentCount != deconstructArity.Value)
+        if (lookup.Method is not { } deconstructMethod)
         {
             _diagnostics.ReportNominalDeconstructionPatternArgumentCountMismatch(
                 recordType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                deconstructArity.Value,
+                deconstructArity,
                 argumentCount,
                 argumentList.GetLocation());
-        }
 
-        var deconstructMethod = FindDeconstructMethod(recordType, argumentCount);
-        if (deconstructMethod is null)
-        {
             var props = BindNominalDeconstructionPatternSubpatternsAsDiscards(syntax);
             return new BoundPropertyPattern(
                 inputType: inputType,
@@ -2113,86 +2021,8 @@ internal partial class BlockBinder
         }
     }
 
-    private IEnumerable<MethodSymbol> GetAccessibleDeconstructMethods(TypeSymbol inputType)
-        => (inputType is NamedTypeSymbol named
-            ? EnumerateTypeAndBaseMembers(named, "Deconstruct")
-            : inputType.GetMembers("Deconstruct"))
-            .OfType<MethodSymbol>().Where(IsSymbolAccessible);
-
     private MethodSymbol? FindDeconstructMethod(TypeSymbol inputType, int parameterCount)
-    {
-        foreach (var method in GetAccessibleDeconstructMethods(inputType))
-        {
-            if (IsInstanceDeconstructCandidate(method, parameterCount))
-                return method;
-        }
-
-        foreach (var method in LookupExtensionMethods("Deconstruct", inputType))
-        {
-            if (IsExtensionDeconstructCandidate(method, inputType, parameterCount))
-                return method;
-        }
-
-        return null;
-    }
-
-    private int? GetDeconstructArity(TypeSymbol inputType)
-    {
-        foreach (var method in GetAccessibleDeconstructMethods(inputType))
-        {
-            if (method.MethodKind == MethodKind.Ordinary &&
-                !method.IsStatic &&
-                method.ReturnType.SpecialType == SpecialType.System_Unit &&
-                method.Parameters.All(static parameter => parameter.RefKind == RefKind.Out))
-            {
-                return method.Parameters.Length;
-            }
-        }
-
-        foreach (var method in LookupExtensionMethods("Deconstruct", inputType))
-        {
-            if (method.MethodKind == MethodKind.Ordinary &&
-                method.IsStatic &&
-                method.Parameters.Length > 0 &&
-                method.ReturnType.SpecialType == SpecialType.System_Unit &&
-                SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, inputType) &&
-                method.Parameters.Skip(1).All(static parameter => parameter.RefKind == RefKind.Out))
-            {
-                return method.Parameters.Length - 1;
-            }
-        }
-
-        return null;
-    }
-
-    private static bool IsInstanceDeconstructCandidate(MethodSymbol method, int parameterCount)
-    {
-        return method.MethodKind == MethodKind.Ordinary &&
-               !method.IsStatic &&
-               method.Parameters.Length == parameterCount &&
-               method.ReturnType.SpecialType == SpecialType.System_Unit &&
-               method.Parameters.All(parameter => parameter.RefKind == RefKind.Out);
-    }
-
-    private bool IsExtensionDeconstructCandidate(MethodSymbol method, TypeSymbol inputType, int parameterCount)
-    {
-        if (!method.IsExtensionMethod || method.MethodKind != MethodKind.Ordinary || !method.IsStatic)
-            return false;
-
-        if (method.Parameters.Length != parameterCount + 1)
-            return false;
-
-        if (method.Parameters[0].RefKind != RefKind.None)
-            return false;
-
-        if (method.ReturnType.SpecialType != SpecialType.System_Unit)
-            return false;
-
-        if (method.Parameters.Skip(1).Any(parameter => parameter.RefKind != RefKind.Out))
-            return false;
-
-        return IsAssignable(method.Parameters[0].Type, inputType, out _);
-    }
+        => DeconstructLookup.Find(this, inputType, parameterCount).Method;
 
     private static int GetDeconstructParameterOffset(MethodSymbol deconstructMethod)
     {

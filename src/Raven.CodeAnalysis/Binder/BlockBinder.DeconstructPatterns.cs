@@ -1,10 +1,12 @@
+using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Linq;
 
 using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : PositionalPatternServices
+partial class BlockBinder : PositionalPatternServices, DeconstructLookupServices
 {
     TypeSymbol DeconstructPatternServices.ErrorType => Compilation.ErrorTypeSymbol;
 
@@ -45,4 +47,16 @@ partial class BlockBinder : PositionalPatternServices
         => assignment
             ? BindVariableDesignationForAssignment(syntax, expected ?? Compilation.ErrorTypeSymbol, isMutable)
             : BindVariableDesignation(syntax, isMutable, expected);
+
+    IEnumerable<MethodSymbol> DeconstructLookupServices.InstanceCandidates(TypeSymbol input)
+        => (input is NamedTypeSymbol named
+            ? EnumerateTypeAndBaseMembers(named, "Deconstruct")
+            : input.GetMembers("Deconstruct"))
+            .OfType<MethodSymbol>().Where(IsSymbolAccessible);
+
+    IEnumerable<MethodSymbol> DeconstructLookupServices.ExtensionCandidates(TypeSymbol input)
+        => LookupExtensionMethods("Deconstruct", input);
+
+    bool DeconstructLookupServices.AcceptsReceiver(TypeSymbol receiver, TypeSymbol input)
+        => IsAssignable(receiver, input, out _);
 }

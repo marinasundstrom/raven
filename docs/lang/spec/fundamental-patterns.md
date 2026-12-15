@@ -205,7 +205,11 @@ Range patterns participate in exhaustiveness and subsumption analysis alongside 
 
   * If the scrutinee type exposes a `Deconstruct` method with matching arity
     (including as an extension method), the positional pattern uses that method
-    to obtain positional values.
+    to obtain positional values. Both positional and nominal patterns
+    consider accessible instance methods before extension methods. A
+    different number of outputs on an earlier overload does not prevent
+    selection of a later matching overload. The extension receiver does
+    not count as an output.
 
   * ✅ `(let a, var b)` (explicit mutability)
   * ✅ `(a: int, b: string)` (inline type annotations)

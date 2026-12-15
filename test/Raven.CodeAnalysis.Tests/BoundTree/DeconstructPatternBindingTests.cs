@@ -165,11 +165,70 @@ public sealed class DeconstructPatternBindingTests
             Assert.Equal(BoundExpressionReason.TypeMismatch, result.Arguments[2].Reason);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LookupPrefersMatchingInstanceAndSkipsExtensionSearch(bool overloadFirst)
+    {
+        var services = new Services();
+        var match = services.Method(false);
+        var other = services.Method(false, 1);
+        services.Instances = overloadFirst ? [other, match] : [match, other];
+        var result = DeconstructLookup.Find(services, services.Input, 3);
+        Assert.Same(match, result.Method);
+        Assert.Equal(3, result.Arity);
+        Assert.Equal(0, services.ExtensionSearches);
+    }
+
+    [Theory]
+    [InlineData(true, 3)]
+    [InlineData(false, 1)]
+    public void LookupChecksExtensionReceiverAfterWrongInstanceArity(bool compatible, int arity)
+    {
+        var services = new Services { Compatible = compatible };
+        var extension = services.Method(true);
+        services.Instances = [services.Method(false, 1)];
+        services.Extensions = [extension];
+        var result = DeconstructLookup.Find(services, services.Input, 3);
+        Assert.Same(compatible ? extension : null, result.Method);
+        Assert.Equal(arity, result.Arity);
+        Assert.Equal(1, services.ExtensionSearches);
+    }
+
+    [Fact]
+    public void LookupRejectsMalformedCandidatesForBothSelectionAndDiagnostics()
+    {
+        var services = new Services();
+        var byRef = services.Method(true);
+        Set(byRef.Parameters[0], "get_RefKind", RefKind.Ref);
+        var missingReceiver = services.Method(true);
+        Set(missingReceiver, "get_Parameters", ImmutableArray<ParameterSymbol>.Empty);
+        var invalidOutput = services.Method(false);
+        Set(invalidOutput.Parameters[1], "get_RefKind", RefKind.None);
+        var notUnit = services.Method(false);
+        Set(notUnit, "get_ReturnType", services.Input);
+        services.Instances = [invalidOutput, notUnit];
+        services.Extensions = [byRef, missingReceiver];
+        var result = DeconstructLookup.Find(services, services.Input, 3);
+        Assert.Null(result.Method);
+        Assert.Null(result.Arity);
+    }
+
+    [Fact]
+    public void LookupRetainsZeroOutputArityWhenNoMatchExists()
+    {
+        var services = new Services();
+        services.Extensions = [services.Method(true, 0), services.Method(true, 1)];
+        var result = DeconstructLookup.Find(services, services.Input, 2);
+        Assert.Null(result.Method);
+        Assert.Equal(0, result.Arity);
+    }
+
     private static PositionalPatternSyntax Parse(string elements)
         => SyntaxTree.ParseText($"let ({elements}) = input").GetRoot().DescendantNodes()
             .OfType<PositionalPatternSyntax>().Single();
 
-    private sealed class Services : PositionalPatternServices
+    private sealed class Services : PositionalPatternServices, DeconstructLookupServices
     {
         public TypeSymbol ErrorType { get; } = Named("A", "Example.Error");
         public TypeSymbol Input { get; } = Named("A", "Example.Input");
@@ -205,7 +264,27 @@ public sealed class DeconstructPatternBindingTests
             return new BoundDiscardPattern(expected ?? ErrorType);
         }
 
-        public MethodSymbol Method(bool extension)
+        public MethodSymbol[] Instances { get; set; } = [];
+        public MethodSymbol[] Extensions { get; set; } = [];
+        public bool Compatible { get; set; } = true;
+        public int ExtensionSearches { get; private set; }
+
+        public IEnumerable<MethodSymbol> InstanceCandidates(TypeSymbol input) => Instances;
+
+        public IEnumerable<MethodSymbol> ExtensionCandidates(TypeSymbol input)
+        {
+            ExtensionSearches++;
+            return Extensions;
+        }
+
+        public bool AcceptsReceiver(TypeSymbol receiver, TypeSymbol input)
+        {
+            Assert.Same(Narrowed, receiver);
+            Assert.Same(Input, input);
+            return Compatible;
+        }
+
+        public MethodSymbol Method(bool extension, int count = 3)
         {
             Set(Narrowed, "get_Arity", 0);
             Set(Narrowed, "get_IsUnion", false);
@@ -213,12 +292,17 @@ public sealed class DeconstructPatternBindingTests
             Set(Narrowed, "get_IsTupleType", false);
             Set(Narrowed, "get_TypeParameters", ImmutableArray<TypeParameterSymbol>.Empty);
             var method = Make<MethodSymbol>(SymbolKind.Method, "Deconstruct");
+            var unit = Named("A", "Example.Unit");
+            Set(unit, "get_SpecialType", SpecialType.System_Unit);
+            Set(method, "get_ReturnType", unit);
+            Set(method, "get_MethodKind", MethodKind.Ordinary);
+            Set(method, "get_IsStatic", extension);
             Set(method, "get_IsExtensionMethod", extension);
             Set(method, "get_ContainingType", extension ? Input : Narrowed);
             var parameters = ImmutableArray.CreateBuilder<ParameterSymbol>();
             if (extension)
                 parameters.Add(Parameter("receiver", Narrowed));
-            foreach (var name in new[] { "A", "B", "C" })
+            foreach (var name in new[] { "A", "B", "C" }.Take(count))
                 parameters.Add(Parameter(name, Named("A", "Example." + name)));
             Set(method, "get_Parameters", parameters.ToImmutable());
             return method;
@@ -228,6 +312,7 @@ public sealed class DeconstructPatternBindingTests
         {
             var parameter = Make<ParameterSymbol>(SymbolKind.Parameter, name);
             Set(parameter, "get_Type", type);
+            Set(parameter, "get_RefKind", name == "receiver" ? RefKind.None : RefKind.Out);
             return parameter;
         }
 

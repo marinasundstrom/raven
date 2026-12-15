@@ -1,0 +1,71 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+internal interface DeconstructLookupServices {
+    func InstanceCandidates(input: TypeSymbol) -> IEnumerable<MethodSymbol>
+
+    func ExtensionCandidates(input: TypeSymbol) -> IEnumerable<MethodSymbol>
+
+    func AcceptsReceiver(receiver: TypeSymbol, input: TypeSymbol) -> bool
+}
+
+internal readonly record struct DeconstructLookupResult(Method: MethodSymbol?, Arity: int?)
+
+internal static class DeconstructLookup {
+    internal static func Find(services: DeconstructLookupServices, input: TypeSymbol, count: int) -> DeconstructLookupResult {
+        // Keep the first viable arity only for diagnostics if no overload matches.
+        var fallback: int? = null
+        for method in services.InstanceCandidates(input) {
+            if method.IsStatic || method.MethodKind != MethodKind.Ordinary {
+                continue
+            }
+
+            let parameters = method.Parameters
+            if fallback is not null && parameters.Length != count {
+                continue
+            }
+            if method.ReturnType.SpecialType != SpecialType.System_Unit || !AllOutputs(parameters, 0) {
+                continue
+            }
+
+            if parameters.Length == count {
+                return DeconstructLookupResult(method, count)
+            }
+            fallback = parameters.Length
+        }
+
+        for method in services.ExtensionCandidates(input) {
+            if !method.IsExtensionMethod || !method.IsStatic || method.MethodKind != MethodKind.Ordinary {
+                continue
+            }
+
+            let parameters = method.Parameters
+            let outputs = parameters.Length - 1
+            if outputs < 0 || (fallback is not null && outputs != count) {
+                continue
+            }
+            if parameters[0].RefKind != RefKind.None || method.ReturnType.SpecialType != SpecialType.System_Unit ||
+                !AllOutputs(parameters, 1) || !services.AcceptsReceiver(parameters[0].Type, input) {
+                continue
+            }
+
+            if outputs == count {
+                return DeconstructLookupResult(method, count)
+            }
+            fallback = outputs
+        }
+
+        return DeconstructLookupResult(null, fallback)
+    }
+
+    private static func AllOutputs(parameters: ImmutableArray<ParameterSymbol>, start: int) -> bool {
+        for i in start..parameters.Length {
+            if parameters[i].RefKind != RefKind.Out {
+                return false
+            }
+        }
+        return true
+    }
+}
