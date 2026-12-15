@@ -1,0 +1,126 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface DictionaryElementServices : ComprehensionSourceServices, CollectionElementServices {
+    func BindElementType(syntax: ExpressionSyntax) -> TypeSymbol?
+
+    func ReportConflict(left: TypeSymbol, right: TypeSymbol, syntax: SyntaxNode) -> unit
+}
+
+internal readonly record struct DictionaryElementTypes(Key: TypeSymbol, Value: TypeSymbol)
+
+internal static class DictionaryElementInference {
+    internal static func Infer(services: DictionaryElementServices, diagnostics: DiagnosticBag,
+        elements: SeparatedSyntaxList<CollectionElementSyntax>) -> DictionaryElementTypes? {
+        if elements.Count == 0 {
+            return null
+        }
+
+        let pairs = DictionaryElementTypes[](elements.Count)
+        for i in 0..pairs.Length {
+            match elements[i] {
+                DictionaryElementSyntax entry => {
+                    pairs[i] = Entry(services, entry.Key, entry.Value)
+                }
+                DictionarySpreadElementSyntax single => {
+                    pairs[i] = Entry(services, single.Key, single.Value)
+                }
+                SpreadElementSyntax spread => {
+                    let source = services.BindElementType(spread.Expression)
+                    let pair: DictionaryElementTypes = Spread(source) else {
+                        DiagnosticBagExtensions.ReportSpreadSourceMustBeEnumerable(diagnostics,
+                            source?.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat) ?? "error",
+                            spread.Expression.GetLocation())
+                        return null
+                    }
+                    pairs[i] = pair
+                }
+                DictionaryComprehensionElementSyntax comprehension => {
+                    let body = ComprehensionSourceBinding.BindDictionary(services, diagnostics, comprehension, null, null)
+                    pairs[i] = DictionaryElementTypes(body.KeyType, body.ValueType)
+                }
+                _ => {
+                    return null
+                }
+            }
+        }
+
+        // Bind in source order, then diagnose key conflicts before value conflicts.
+        let first = elements[0]
+        let key: TypeSymbol = Merge(services, pairs, first, true) else {
+            return null
+        }
+        let value: TypeSymbol = Merge(services, pairs, first, false) else {
+            return null
+        }
+        return DictionaryElementTypes(key, value)
+    }
+
+    private static func Entry(services: DictionaryElementServices, key: ExpressionSyntax, value: ExpressionSyntax) -> DictionaryElementTypes =>
+        DictionaryElementTypes(services.BindElementType(key) ?? services.ErrorType, services.BindElementType(value) ?? services.ErrorType)
+
+    private static func Merge(services: DictionaryElementServices, pairs: DictionaryElementTypes[], first: SyntaxNode, keys: bool) -> TypeSymbol? {
+        let initial = if keys then pairs[0].Key else pairs[0].Value
+        var inferred = initial
+        for i in 1..pairs.Length {
+            let next = if keys then pairs[i].Key else pairs[i].Value
+            let common: TypeSymbol = services.CommonType(inferred, next) else {
+                services.ReportConflict(inferred, next, first)
+                return null
+            }
+            inferred = common
+        }
+
+        if inferred.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType ||
+            inferred.TypeKind == TypeKind.Interface {
+            let other = if pairs.Length == 1 then initial else if keys then pairs[1].Key else pairs[1].Value
+            services.ReportConflict(initial, other, first)
+            return null
+        }
+        return inferred
+    }
+
+    internal static func Spread(source: TypeSymbol?) -> DictionaryElementTypes? {
+        if let array: ArrayTypeSymbol = source {
+            return Pair(array.ElementType)
+        }
+        let named: NamedTypeSymbol = source else {
+            return null
+        }
+        if let direct: DictionaryElementTypes = EnumerablePair(named) {
+            return direct
+        }
+        for contract in named.AllInterfaces {
+            if let inherited: DictionaryElementTypes = EnumerablePair(contract) {
+                return inherited
+            }
+        }
+        return null
+    }
+
+    private static func EnumerablePair(type: NamedTypeSymbol) -> DictionaryElementTypes? {
+        let definition: NamedTypeSymbol = type.OriginalDefinition else {
+            return null
+        }
+        if definition.ToFullyQualifiedMetadataName() != "System.Collections.Generic.IEnumerable`1" {
+            return null
+        }
+        let arguments = type.TypeArguments
+        return if arguments.Length == 1 then Pair(arguments[0]) else null
+    }
+
+    private static func Pair(type: TypeSymbol) -> DictionaryElementTypes? {
+        let named: NamedTypeSymbol = type else {
+            return null
+        }
+        let definition: NamedTypeSymbol = named.OriginalDefinition else {
+            return null
+        }
+        if definition.ToFullyQualifiedMetadataName() != "System.Collections.Generic.KeyValuePair`2" {
+            return null
+        }
+        let arguments = named.TypeArguments
+        return if arguments.Length == 2 then DictionaryElementTypes(arguments[0], arguments[1]) else null
+    }
+}

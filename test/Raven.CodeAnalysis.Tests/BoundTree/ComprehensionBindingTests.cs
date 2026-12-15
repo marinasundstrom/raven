@@ -9,6 +9,83 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 [Trait("Target", "Shared")]
 public sealed class ComprehensionBindingTests
 {
+    [Fact]
+    public void DictionaryInferenceBindsPairsInOrderAndMergesColumnsSeparately()
+    {
+        var services = new Services();
+        services.Inputs.Enqueue(services.Item);
+        services.Inputs.Enqueue(services.Item);
+        services.Inputs.Enqueue(services.Key);
+        services.Inputs.Enqueue(services.Key);
+        var result = DictionaryElementInference.Infer(services, new DiagnosticBag(), Elements("a: b, ...c: d"));
+        Assert.Equal(["a", "b", "c", "d"], services.Events);
+        Assert.True(result.HasValue);
+        Assert.Same(services.Value, result.Value.Key);
+        Assert.Same(services.Value, result.Value.Value);
+    }
+
+    [Fact]
+    public void DictionaryKeyConflictPrecedesValueConflict()
+    {
+        var services = new Services();
+        services.Inputs.Enqueue(services.Key);
+        services.Inputs.Enqueue(services.Value);
+        services.Inputs.Enqueue(services.Item);
+        services.Inputs.Enqueue(services.Key);
+        var elements = Elements("a: b, c: d");
+        Assert.Null(DictionaryElementInference.Infer(services, new DiagnosticBag(), elements));
+        Assert.Same(services.Key, services.Conflict.Left);
+        Assert.Same(services.Item, services.Conflict.Right);
+        Assert.Equal(elements[0].Span, services.Conflict.Syntax!.Span);
+    }
+
+    [Fact]
+    public void DictionaryComprehensionContributesBothSelectorTypes()
+    {
+        var services = new Services();
+        var result = DictionaryElementInference.Infer(services, new DiagnosticBag(), Elements("for i in values => key: value"));
+        Assert.True(result.HasValue);
+        Assert.Same(services.Item, result.Value.Key);
+        Assert.Same(services.Item, result.Value.Value);
+    }
+
+    [Fact]
+    public void MissingDictionarySpreadTypeReportsSourceAndStopsBinding()
+    {
+        var services = new Services();
+        services.Inputs.Enqueue(null);
+        var diagnostics = new DiagnosticBag();
+        var elements = Elements("...missing, key: value");
+        Assert.Null(DictionaryElementInference.Infer(services, diagnostics, elements));
+        Assert.Equal("RAV2022", Assert.Single(diagnostics.AsEnumerable()).Id);
+        Assert.Equal(["missing"], services.Events);
+    }
+
+    [Theory]
+    [InlineData(0, 2, false)]
+    [InlineData(1, 1, false)]
+    [InlineData(1, 2, true)]
+    public void DictionarySpreadChecksImportedGenericArity(int enumerableArity, int pairArity, bool valid)
+    {
+        var services = new Services();
+        var pair = Named("A", "System.Collections.Generic.KeyValuePair`2");
+        Set(pair, "get_TypeArguments", ImmutableArray.Create(services.Key, services.Value).Take(pairArity).ToImmutableArray());
+        var contract = Named("A", "System.Collections.Generic.IEnumerable`1");
+        Set(contract, "get_TypeArguments", ImmutableArray.Create<TypeSymbol>(pair).Take(enumerableArity).ToImmutableArray());
+        var container = Named("A", "Example.Container");
+        Set(container, "get_AllInterfaces", ImmutableArray.Create(contract));
+        var result = DictionaryElementInference.Spread(container);
+        Assert.Equal(valid, result.HasValue);
+        if (result is { } types)
+        {
+            Assert.Same(services.Key, types.Key);
+            Assert.Same(services.Value, types.Value);
+        }
+    }
+
+    private static SeparatedSyntaxList<CollectionElementSyntax> Elements(string source)
+        => SyntaxTree.ParseText($"let result = [{source}]").GetRoot().DescendantNodes().OfType<CollectionExpressionSyntax>().Single().Elements;
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -253,7 +330,7 @@ public sealed class ComprehensionBindingTests
         return result;
     }
 
-    private sealed class Services : ComprehensionSourceServices, CollectionLengthServices, CollectionElementServices
+    private sealed class Services : DictionaryElementServices, CollectionLengthServices
     {
         public TypeSymbol ErrorType { get; } = Named("A", "Example.Error");
         public bool HasDictionaryEntryType { get; init; } = true;
@@ -280,6 +357,18 @@ public sealed class ComprehensionBindingTests
         }
 
         public SpreadSource Spread(TypeSymbol type) => new(ReferenceEquals(type, Key), Item);
+
+        public Queue<TypeSymbol?> Inputs { get; } = new();
+        public (TypeSymbol? Left, TypeSymbol? Right, SyntaxNode? Syntax) Conflict { get; private set; }
+
+        public TypeSymbol? BindElementType(ExpressionSyntax syntax)
+        {
+            Events.Add(syntax.ToString().Trim());
+            return Inputs.Dequeue();
+        }
+
+        public void ReportConflict(TypeSymbol left, TypeSymbol right, SyntaxNode syntax)
+            => Conflict = (left, right, syntax);
 
         public TypeSymbol ObjectType => Value;
         public bool IsEnumerableFallback(NamedTypeSymbol type) => ReferenceEquals(type, Key);

@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Dictionary entry and spread inference (2026-12-15)
+
+C# and Raven bind the key and value expressions in source order. One
+fixed-size buffer holds pairs for entries, single-entry spreads, enumerable
+spreads and comprehensions. Keys merge before values so a key conflict
+still takes priority. The host supplies expression types, common-type
+selection and mismatch diagnostics. Target defaults are unchanged.
+
+Dictionary spread inference and contextual validation check the arity of
+imported enumerable and key/value pair contracts before indexing their
+arguments. Shared tests cover malformed contracts, the RAV2022 path for
+a missing source type, binding order and conflict priority.
+
+On .NET 11, 309 focused cases and 6,451 C# parity cases passed. The isolated
+Raven build passed IL verification and 281 shared cases with the same
+temporary reference adjustments as the collection element slice. The
+focused tests include host-side neoCLR checks. Native neoCLR execution
+and a full bootstrap remain unverified.
+
 ## Collection element inference and spread contracts (2026-12-15)
 
 C# and Raven now infer collection elements in source order, preserving the

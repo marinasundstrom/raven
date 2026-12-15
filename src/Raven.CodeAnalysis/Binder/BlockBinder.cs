@@ -10573,11 +10573,11 @@ partial class BlockBinder : BlockDeclarationBinder
         if (targetType is NamedTypeSymbol namedTargetType)
             return BindDictionaryExpressionToNamedTarget(syntax, syntaxElements, namedTargetType);
 
-        if (!TryInferDictionaryElementTypes(syntaxElements, out var inferredKeyType, out var inferredValueType))
+        if (DictionaryElementInference.Infer(this, _diagnostics, syntaxElements) is not { } inferred)
             return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
 
         if (!TryResolveDefaultCollectionTypes(Compilation.DefaultKeyedCollectionTypes,
-                [inferredKeyType, inferredValueType], syntax, out var exposedType, out var implementationType))
+                [inferred.Key, inferred.Value], syntax, out var exposedType, out var implementationType))
             return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
 
         var dictionary = BindDictionaryExpressionToNamedTarget(syntax, syntaxElements, implementationType);
@@ -10614,7 +10614,7 @@ partial class BlockBinder : BlockDeclarationBinder
                     break;
                 case SpreadElementSyntax spread:
                     var spreadExpression = BindExpression(spread.Expression);
-                    if (!TryGetDictionarySpreadElementTypes(spreadExpression.Type ?? Compilation.ErrorTypeSymbol, out var spreadKeyType, out var spreadValueType))
+                    if (DictionaryElementInference.Spread(spreadExpression.Type) is not { } pair)
                     {
                         _diagnostics.ReportSpreadSourceMustBeEnumerable(
                             spreadExpression.Type?.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat) ?? "error",
@@ -10622,18 +10622,18 @@ partial class BlockBinder : BlockDeclarationBinder
                     }
                     else
                     {
-                        if (!IsAssignable(keyType, spreadKeyType, out _))
+                        if (!IsAssignable(keyType, pair.Key, out _))
                         {
                             ReportCannotConvertFromTypeToType(
-                                spreadKeyType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                                pair.Key.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
                                 keyType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
                                 spread.Expression.GetLocation());
                         }
 
-                        if (!IsAssignable(valueType, spreadValueType, out _))
+                        if (!IsAssignable(valueType, pair.Value, out _))
                         {
                             ReportCannotConvertFromTypeToType(
-                                spreadValueType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                                pair.Value.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
                                 valueType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
                                 spread.Expression.GetLocation());
                         }
@@ -10722,71 +10722,6 @@ partial class BlockBinder : BlockDeclarationBinder
         return TryGetDictionaryInterfaceInfo(targetType, out _, out keyType, out valueType);
     }
 
-    private bool TryInferDictionaryElementTypes(
-        IEnumerable<CollectionElementSyntax> syntaxElements,
-        out TypeSymbol keyType,
-        out TypeSymbol valueType)
-    {
-        keyType = Compilation.ErrorTypeSymbol;
-        valueType = Compilation.ErrorTypeSymbol;
-
-        var keyTypes = new List<TypeSymbol>();
-        var valueTypes = new List<TypeSymbol>();
-
-        foreach (var elementSyntax in syntaxElements)
-        {
-            switch (elementSyntax)
-            {
-                case DictionaryElementSyntax entry:
-                    keyTypes.Add(BindExpression(entry.Key).Type ?? Compilation.ErrorTypeSymbol);
-                    valueTypes.Add(BindExpression(entry.Value).Type ?? Compilation.ErrorTypeSymbol);
-                    break;
-                case DictionarySpreadElementSyntax spreadEntry:
-                    keyTypes.Add(BindExpression(spreadEntry.Key).Type ?? Compilation.ErrorTypeSymbol);
-                    valueTypes.Add(BindExpression(spreadEntry.Value).Type ?? Compilation.ErrorTypeSymbol);
-                    break;
-                case SpreadElementSyntax spread:
-                    var spreadExpression = BindExpression(spread.Expression);
-                    if (!TryGetDictionarySpreadElementTypes(spreadExpression.Type ?? Compilation.ErrorTypeSymbol, out var spreadKeyType, out var spreadValueType))
-                    {
-                        _diagnostics.ReportSpreadSourceMustBeEnumerable(
-                            spreadExpression.Type?.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat) ?? "error",
-                            spread.Expression.GetLocation());
-                        return false;
-                    }
-
-                    keyTypes.Add(spreadKeyType);
-                    valueTypes.Add(spreadValueType);
-                    break;
-                case DictionaryComprehensionElementSyntax comprehension:
-                    var boundComprehension = ComprehensionSourceBinding.BindDictionary(this, _diagnostics, comprehension, null, null);
-                    keyTypes.Add(boundComprehension.KeyType);
-                    valueTypes.Add(boundComprehension.ValueType);
-                    break;
-            }
-        }
-
-        if (!TryInferBestCommonType(keyTypes, out keyType, out var keyConflict))
-        {
-            ReportCannotConvertFromTypeToType(
-                keyConflict.Left.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                keyConflict.Right.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                syntaxElements.First().GetLocation());
-            return false;
-        }
-
-        if (!TryInferBestCommonType(valueTypes, out valueType, out var valueConflict))
-        {
-            ReportCannotConvertFromTypeToType(
-                valueConflict.Left.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                valueConflict.Right.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                syntaxElements.First().GetLocation());
-            return false;
-        }
-
-        return true;
-    }
-
     private DictionaryEntryBinding BindDictionaryEntryElement(
         ExpressionSyntax keySyntax,
         ExpressionSyntax valueSyntax,
@@ -10827,104 +10762,6 @@ partial class BlockBinder : BlockDeclarationBinder
         }
 
         return new DictionaryEntryBinding(key, value);
-    }
-
-    private bool TryGetDictionarySpreadElementTypes(
-        TypeSymbol type,
-        out TypeSymbol keyType,
-        out TypeSymbol valueType)
-    {
-        keyType = Compilation.ErrorTypeSymbol;
-        valueType = Compilation.ErrorTypeSymbol;
-
-        if (type is ArrayTypeSymbol arrayType &&
-            TryGetKeyValuePairElementTypes(arrayType.ElementType, out keyType, out valueType))
-        {
-            return true;
-        }
-
-        if (type is not NamedTypeSymbol namedType)
-            return false;
-
-        foreach (var candidate in EnumerateSelfAndInterfaces(namedType))
-        {
-            if (candidate.OriginalDefinition is not NamedTypeSymbol definition ||
-                !string.Equals(definition.ToFullyQualifiedMetadataName(), "System.Collections.Generic.IEnumerable`1", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            if (TryGetKeyValuePairElementTypes(candidate.TypeArguments[0], out keyType, out valueType))
-                return true;
-        }
-
-        return false;
-
-        static IEnumerable<NamedTypeSymbol> EnumerateSelfAndInterfaces(NamedTypeSymbol type)
-        {
-            yield return type;
-            foreach (var iface in type.AllInterfaces)
-                yield return iface;
-        }
-    }
-
-    private bool TryGetKeyValuePairElementTypes(
-        TypeSymbol type,
-        out TypeSymbol keyType,
-        out TypeSymbol valueType)
-    {
-        keyType = Compilation.ErrorTypeSymbol;
-        valueType = Compilation.ErrorTypeSymbol;
-
-        if (type is not NamedTypeSymbol namedType ||
-            namedType.OriginalDefinition is not NamedTypeSymbol definition ||
-            !string.Equals(definition.ToFullyQualifiedMetadataName(), "System.Collections.Generic.KeyValuePair`2", StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        keyType = namedType.TypeArguments[0];
-        valueType = namedType.TypeArguments[1];
-        return true;
-    }
-
-    private bool TryInferBestCommonType(
-        IReadOnlyList<TypeSymbol> types,
-        out TypeSymbol inferredType,
-        out (TypeSymbol Left, TypeSymbol Right) conflict)
-    {
-        inferredType = Compilation.ErrorTypeSymbol;
-        conflict = (Compilation.ErrorTypeSymbol, Compilation.ErrorTypeSymbol);
-
-        if (types.Count == 0)
-            return false;
-
-        inferredType = types[0];
-
-        for (var i = 1; i < types.Count; i++)
-        {
-            if (!TryInferBestCommonType(inferredType, types[i], out var mergedType))
-            {
-                conflict = (inferredType, types[i]);
-                return false;
-            }
-
-            inferredType = mergedType;
-        }
-
-        if (IsDisallowedImplicitCollectionInferenceType(inferredType))
-        {
-            conflict = types.Count > 1 ? (types[0], types[1]) : (inferredType, inferredType);
-            return false;
-        }
-
-        return true;
-    }
-
-    private static bool IsDisallowedImplicitCollectionInferenceType(TypeSymbol type)
-    {
-        return type.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType ||
-               type.TypeKind == TypeKind.Interface;
     }
 
     private bool TryBindCollectionBuilderInvocation(

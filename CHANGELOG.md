@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Dictionary spread binding now checks the number of generic arguments on imported `IEnumerable<T>` and `KeyValuePair<TKey, TValue>` contracts before reading them. Malformed contracts follow the existing invalid spread diagnostic path (`RAV2022`).
+
 - 2026-12-15: Collection spreads and comprehensions now infer `T` from an implemented `IEnumerable<T>` even when the imported interface lacks a special-type marker. This matches `params` inference.
 
 - 2026-12-15: Array literals whose known length exceeds 2,147,483,647 elements now report `RAV0385`. Counting constant ranges and fixed-length spreads no longer wraps or throws during binding.

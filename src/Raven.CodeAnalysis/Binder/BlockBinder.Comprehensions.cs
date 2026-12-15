@@ -2,8 +2,16 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : ComprehensionSourceServices, CollectionLengthServices, CollectionElementServices
+partial class BlockBinder : DictionaryElementServices, CollectionLengthServices
 {
+    TypeSymbol? DictionaryElementServices.BindElementType(ExpressionSyntax syntax) => BindExpression(syntax).Type;
+
+    void DictionaryElementServices.ReportConflict(TypeSymbol left, TypeSymbol right, SyntaxNode syntax)
+        => ReportCannotConvertFromTypeToType(
+            left.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            right.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            syntax.GetLocation());
+
     object? CollectionLengthServices.EndpointValue(BoundExpression expression)
     {
         if (expression is BoundLiteralExpression literal)
