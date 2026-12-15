@@ -3,6 +3,12 @@ using System.Collections.Immutable;
 
 namespace Raven.CodeAnalysis;
 
+internal interface RecursiveTypeServices
+{
+    Binder.ResolveTypeResult Resolve(TypeSyntax syntax);
+    TypeSymbol ErrorTypeSymbol { get; }
+}
+
 internal abstract partial class Binder
 {
     public enum TypeResolutionFailureKind

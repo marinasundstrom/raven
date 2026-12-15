@@ -1,9 +1,7 @@
 namespace Raven.CodeAnalysis;
 
-internal interface SignatureTypeServices
+internal interface SignatureTypeServices : RecursiveTypeServices
 {
-    Binder.ResolveTypeResult Resolve(TypeSyntax syntax);
-    TypeSymbol ErrorTypeSymbol { get; }
     TypeSymbol CreateTuple((string? name, TypeSymbol type)[] elements);
     TypeSymbol CreateFunction(TypeSymbol[] parameters, TypeSymbol returnType);
 }

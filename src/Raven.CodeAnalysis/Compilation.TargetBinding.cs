@@ -1,6 +1,6 @@
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : TypeSyntaxLookupServices, ElementTypeServices
+public partial class Compilation : TypeBindingServices
 {
     private Targets.LockMethods? _lockMethods;
 
@@ -27,7 +27,9 @@ public partial class Compilation : TypeSyntaxLookupServices, ElementTypeServices
     internal bool SupportsIntersectionTypes => _target.RuntimeContract.SupportsIntersectionTypes;
     bool TypeSyntaxLookupServices.SupportsCharKeyword => _target.RuntimeContract.SupportsCharKeyword;
 
-    internal (TypeSymbol Type, NamedTypeSymbol? Definition) NormalizeResolvedTypeForTarget(
+    bool TypeBindingServices.AllowNullableValueTypes => Options.AllowNullableValueTypes;
+
+    (TypeSymbol Type, NamedTypeSymbol? Definition) TypeBindingServices.NormalizeResolvedTypeForTarget(
         TypeSymbol type, NamedTypeSymbol? definition)
         => _target.RuntimeContract.NormalizeResolvedType(this, type, definition);
 

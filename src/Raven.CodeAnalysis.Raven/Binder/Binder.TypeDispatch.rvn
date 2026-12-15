@@ -1,0 +1,99 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface TypeBindingServices : TypeSyntaxLookupServices, ElementTypeServices {
+    val AllowNullableValueTypes: bool { get; }
+
+    func NormalizeResolvedTypeForTarget(type: TypeSymbol, definition: NamedTypeSymbol?) -> (Type: TypeSymbol, Definition: NamedTypeSymbol?)
+}
+
+internal interface TypeDispatchServices : SignatureTypeServices, CompositionTypeServices {
+    val Services: TypeBindingServices { get; }
+
+    val IsUnsafeEnabled: bool { get; }
+
+    func ResolveIdentifier(syntax: IdentifierNameSyntax) -> Binder.ResolveTypeResult
+
+    func ResolveGeneric(syntax: GenericNameSyntax) -> Binder.ResolveTypeResult
+
+    func ResolveQualified(syntax: QualifiedNameSyntax) -> Binder.ResolveTypeResult
+}
+
+internal abstract partial class Binder {
+    internal static func BindTypeCore<T>(syntax: TypeSyntax, context: T) -> ResolveTypeResult where T: TypeDispatchServices {
+        var current = syntax
+        while let group: ParenthesizedTypeSyntax = current {
+            current = group.Type
+        }
+
+        let services = context.Services
+        let result = current match {
+            IdentifierNameSyntax id => context.ResolveIdentifier(id)
+            GenericNameSyntax generic => context.ResolveGeneric(generic)
+            QualifiedNameSyntax qualified => context.ResolveQualified(qualified)
+            PredefinedTypeSyntax predefined => BindPredefined(services, predefined)
+            UnitTypeSyntax => BindUnit(services)
+            TupleTypeSyntax tuple => BindTuple(tuple, context)
+            UnionTypeSyntax unionType => BindUnion(unionType, context)
+            IntersectionTypeSyntax intersection => BindIntersectionConstraint(intersection, context)
+            FunctionTypeSyntax function => BindFunction(function, context)
+            ArrayTypeSyntax array => BindArray(services, array, context.Resolve(array.ElementType))
+            ByRefTypeSyntax byRef => BindByRef(byRef, context.Resolve(byRef.ElementType))
+            PointerTypeSyntax pointer when !context.IsUnsafeEnabled => Fail(services.ErrorTypeSymbol, pointer, TypeResolutionFailureKind.PointerTypeRequiresUnsafe)
+            PointerTypeSyntax pointer => BindPointer(services, pointer, context.Resolve(pointer.ElementType))
+            NullableTypeSyntax nullable => BindNullable(nullable, context.Resolve(nullable.ElementType))
+            _ => Fail(services.ErrorTypeSymbol, current, TypeResolutionFailureKind.UnsupportedTypeSyntax)
+        }
+        return FinishTypeResolution(services, current, result)
+    }
+
+    private static func BindBuiltInType(services: TypeBindingServices, syntax: TypeSyntax) -> ResolveTypeResult {
+        let result = if let predefined: PredefinedTypeSyntax = syntax {
+            BindPredefined(services, predefined)
+        } else {
+            BindUnit(services)
+        }
+        return FinishTypeResolution(services, syntax, result)
+    }
+
+    private static func BindUnit(services: TypeBindingServices) -> ResolveTypeResult =>
+        ResolveTypeResult() { ResolvedType = services.GetSpecialType(SpecialType.System_Unit) }
+
+    private static func BindPredefined(services: TypeBindingServices, syntax: PredefinedTypeSyntax) -> ResolveTypeResult {
+        let special = TypeSyntaxLookup.GetPredefinedSpecialType(services, syntax.Keyword.Kind)
+        if special == SpecialType.None {
+            return Fail(services.ErrorTypeSymbol, syntax, TypeResolutionFailureKind.UnknownPredefinedKeyword)
+        }
+
+        let type = services.GetSpecialType(special)
+        return if type is null {
+            Fail(services.ErrorTypeSymbol, syntax, TypeResolutionFailureKind.FrameworkTypeNotFound)
+        } else {
+            ResolveTypeResult() { ResolvedType = type, ResolvedNamedDefinition = type }
+        }
+    }
+
+    private static func FinishTypeResolution(services: TypeBindingServices, syntax: TypeSyntax, result: ResolveTypeResult) -> ResolveTypeResult {
+        if !result.Success {
+            return result
+        }
+
+        let (type, definition) = services.NormalizeResolvedTypeForTarget(result.ResolvedType, result.ResolvedNamedDefinition)
+        if !services.AllowNullableValueTypes && IsNullableValueType(type) {
+            return Fail(services.ErrorTypeSymbol, syntax, TypeResolutionFailureKind.NullableValueTypesNotAllowed)
+        }
+
+        return if ReferenceEquals(type, result.ResolvedType) && ReferenceEquals(definition, result.ResolvedNamedDefinition) {
+            result
+        } else {
+            result with { ResolvedType = type, ResolvedNamedDefinition = definition }
+        }
+    }
+
+    private static func IsNullableValueType(type: TypeSymbol) -> bool =>
+        type is NullableTypeSymbol { UnderlyingType: { IsValueType: true } } ||
+        type is NamedTypeSymbol { OriginalDefinition: { SpecialType: SpecialType.System_Nullable_T } }
+}

@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Parenthesized types now skip repeated target normalization and nullable policy checks for each grouping layer.
+
 - 2026-12-15: Union and intersection binding now fills constituent arrays directly. Successful union binding skips diagnostic storage and preserves the existing target-specific representation.
 
 - 2026-12-15: Tuple and function type binding now allocates diagnostic storage only on failure and builds parameter arrays directly. Nested diagnostics retain source order.

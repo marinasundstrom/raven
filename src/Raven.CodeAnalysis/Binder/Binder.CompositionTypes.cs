@@ -2,10 +2,8 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal interface CompositionTypeServices
+internal interface CompositionTypeServices : RecursiveTypeServices
 {
-    Binder.ResolveTypeResult Resolve(TypeSyntax syntax);
-    TypeSymbol ErrorTypeSymbol { get; }
     bool SupportsIntersectionTypes { get; }
     bool UsesStructuralCompositions { get; }
     TypeSymbol CreateIntersection(TypeSymbol[] types);

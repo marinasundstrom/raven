@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Recursive type dispatch (2026-12-15)
+
+Ported the dispatcher for named, built-in, element, signature and composition
+types. The recursive context retains the surrounding lookup scope. Target
+services provide predefined types, projection and the nullable value type
+policy. Both implementations peel grouping parentheses iteratively and
+reuse unchanged resolution results. Named lookup and the live binder
+adapter remain in C#.
+
+On .NET 11, 5,748 C# parity cases and 391 focused compiler tests passed.
+The isolated Raven assembly passed IL verification and 65 shared C# tests
+covering the dispatcher, predefined lookup, elements, signatures, compositions
+and resolution results. These checks cover target policies on the .NET host.
+They do not establish native neoCLR execution or a self-hosted compiler.
+
 ## Union and intersection binding (2026-12-15)
 
 Both binders now fill constituent arrays directly. The composition

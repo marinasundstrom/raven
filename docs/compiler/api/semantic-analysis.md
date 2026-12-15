@@ -14,6 +14,16 @@ use the ordinary semantic model queries for attached nodes.
 
 ---
 
+## Recursive type resolution
+
+The binder carries the same substitutions, import scopes and lookup policy
+through nested type syntax. It skips grouping parentheses before resolving
+a type. Each successful type passes through the target's normalization
+hook once, before the compiler checks the nullable value type policy.
+A projection can replace the type and its named definition while retaining
+the resolved generic arguments. Failed lookups bypass projection so that
+their original issues reach the enclosing type.
+
 ## Union and intersection type binding
 
 Union binding resolves all alternatives before requesting a runtime type.

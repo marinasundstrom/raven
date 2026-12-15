@@ -25,10 +25,8 @@ internal abstract partial class Binder
     public ResolveTypeResult BindTypeSyntax(TypeSyntax syntax, TypeResolutionOptions? options)
     {
         // Built-in names cannot be shadowed by imports or type parameters.
-        if (syntax is PredefinedTypeSyntax predefined)
-            return FinishTypeResolution(syntax, BindPredefined(predefined));
-        if (syntax is UnitTypeSyntax)
-            return FinishTypeResolution(syntax, BindUnit());
+        if (syntax is PredefinedTypeSyntax or UnitTypeSyntax)
+            return BindBuiltInType(Compilation, syntax);
 
         var mergedTypeParams = TypeParameterScope.Collect(ContainingSymbol, options?.TypeParameterSubstitutions,
             preferSubstitutions: options?.SubstitutionPrecedence != SubstitutionPrecedence.BinderWins);
@@ -47,57 +45,7 @@ internal abstract partial class Binder
         IReadOnlyDictionary<string, TypeSymbol> typeParams,
         IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
         bool allowBinderLookup)
-    {
-        var result = syntax switch
-        {
-            IdentifierNameSyntax id => BindIdentifier(id, typeParams, importedScopes, allowBinderLookup),
-            GenericNameSyntax g => BindGenericName(g, typeParams, importedScopes, allowBinderLookup),
-            QualifiedNameSyntax q => BindQualifiedName(q, typeParams, importedScopes, allowBinderLookup),
-            PredefinedTypeSyntax p => BindPredefined(p),
-            UnitTypeSyntax => BindUnit(),
-            ParenthesizedTypeSyntax p => BindTypeCore(p.Type, typeParams, importedScopes, allowBinderLookup),
-            TupleTypeSyntax t => BindTuple(t, new SignatureBindingContext(this, typeParams, importedScopes, allowBinderLookup)),
-            UnionTypeSyntax u => BindUnion(u, new SignatureBindingContext(this, typeParams, importedScopes, allowBinderLookup)),
-            IntersectionTypeSyntax i => BindIntersectionConstraint(i, new SignatureBindingContext(this, typeParams, importedScopes, allowBinderLookup)),
-            FunctionTypeSyntax f => BindFunction(f, new SignatureBindingContext(this, typeParams, importedScopes, allowBinderLookup)),
-            ArrayTypeSyntax a => BindArray(Compilation, a, BindElement(a.ElementType)),
-            ByRefTypeSyntax br => BindByRef(br, BindElement(br.ElementType)),
-            PointerTypeSyntax p when !IsUnsafeEnabled => Fail(p, TypeResolutionFailureKind.PointerTypeRequiresUnsafe),
-            PointerTypeSyntax p => BindPointer(Compilation, p, BindElement(p.ElementType)),
-            NullableTypeSyntax n => BindNullable(n, BindElement(n.ElementType)),
-            _ => Fail(syntax, TypeResolutionFailureKind.UnsupportedTypeSyntax)
-        };
-
-        return FinishTypeResolution(syntax, result);
-
-        ResolveTypeResult BindElement(TypeSyntax element)
-            => BindTypeCore(element, typeParams, importedScopes, allowBinderLookup);
-    }
-
-    private ResolveTypeResult FinishTypeResolution(TypeSyntax syntax, ResolveTypeResult result)
-    {
-        if (result.Success)
-        {
-            var (type, definition) = Compilation.NormalizeResolvedTypeForTarget(
-                result.ResolvedType, result.ResolvedNamedDefinition);
-            if (!ReferenceEquals(type, result.ResolvedType) || !ReferenceEquals(definition, result.ResolvedNamedDefinition))
-                result = result with { ResolvedType = type, ResolvedNamedDefinition = definition };
-        }
-
-        if (!Compilation.Options.AllowNullableValueTypes && result.Success &&
-            IsNullableValueType(result.ResolvedType))
-            return Fail(syntax, TypeResolutionFailureKind.NullableValueTypesNotAllowed);
-
-        return result;
-    }
-
-    // -----------------------------
-    // Identifier type: consult merged map first, then binder name lookup
-    // -----------------------------
-
-    private static bool IsNullableValueType(TypeSymbol type)
-        => type is NullableTypeSymbol { UnderlyingType.IsValueType: true } ||
-           type is NamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T };
+        => BindTypeCore(syntax, new TypeBindingContext(this, typeParams, importedScopes, allowBinderLookup));
 
     private ResolveTypeResult BindIdentifier(
         IdentifierNameSyntax id,
@@ -470,41 +418,24 @@ internal abstract partial class Binder
             .Any(member => TypeParameterScope.IsDirectCase(leftDefinition, member));
     }
 
-    // -----------------------------
-    // Predefined
-    // -----------------------------
-
-    private ResolveTypeResult BindPredefined(PredefinedTypeSyntax p)
-    {
-        var specialType = TypeSyntaxLookup.GetPredefinedSpecialType(Compilation, p.Keyword.Kind);
-        if (specialType is SpecialType.None)
-            return Fail(p, TypeResolutionFailureKind.UnknownPredefinedKeyword);
-
-        if (Compilation.GetSpecialType(specialType) is not NamedTypeSymbol predefinedType)
-            return Fail(p, TypeResolutionFailureKind.FrameworkTypeNotFound);
-
-        return new ResolveTypeResult
-        {
-            ResolvedType = predefinedType,
-            ResolvedNamedDefinition = predefinedType
-        };
-    }
-
-    private ResolveTypeResult BindUnit()
-    {
-        return new ResolveTypeResult
-        {
-            ResolvedType = Compilation.GetSpecialType(SpecialType.System_Unit)
-        };
-    }
-
-    private readonly struct SignatureBindingContext(Binder binder,
+    private readonly struct TypeBindingContext(Binder binder,
         IReadOnlyDictionary<string, TypeSymbol> typeParams,
         IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
-        bool allowBinderLookup) : SignatureTypeServices, CompositionTypeServices
+        bool allowBinderLookup) : TypeDispatchServices
     {
-        public ResolveTypeResult Resolve(TypeSyntax syntax)
-            => binder.BindTypeCore(syntax, typeParams, importedScopes, allowBinderLookup);
+        public TypeBindingServices Services => binder.Compilation;
+        public bool IsUnsafeEnabled => binder.IsUnsafeEnabled;
+
+        public ResolveTypeResult Resolve(TypeSyntax syntax) => BindTypeCore(syntax, this);
+
+        public ResolveTypeResult ResolveIdentifier(IdentifierNameSyntax syntax)
+            => binder.BindIdentifier(syntax, typeParams, importedScopes, allowBinderLookup);
+
+        public ResolveTypeResult ResolveGeneric(GenericNameSyntax syntax)
+            => binder.BindGenericName(syntax, typeParams, importedScopes, allowBinderLookup);
+
+        public ResolveTypeResult ResolveQualified(QualifiedNameSyntax syntax)
+            => binder.BindQualifiedName(syntax, typeParams, importedScopes, allowBinderLookup);
 
         public TypeSymbol ErrorTypeSymbol => binder.Compilation.ErrorTypeSymbol;
 

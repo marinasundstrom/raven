@@ -3,11 +3,7 @@ namespace Raven.CodeAnalysis
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal interface CompositionTypeServices {
-    func Resolve(syntax: TypeSyntax) -> Binder.ResolveTypeResult
-
-    val ErrorTypeSymbol: TypeSymbol { get; }
-
+internal interface CompositionTypeServices : RecursiveTypeServices {
     val SupportsIntersectionTypes: bool { get; }
 
     val UsesStructuralCompositions: bool { get; }

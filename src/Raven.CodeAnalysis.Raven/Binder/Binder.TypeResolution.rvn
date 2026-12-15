@@ -5,6 +5,12 @@ import System.Collections.Generic.*
 import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Syntax.*
 
+internal interface RecursiveTypeServices {
+    func Resolve(syntax: TypeSyntax) -> Binder.ResolveTypeResult
+
+    val ErrorTypeSymbol: TypeSymbol { get; }
+}
+
 internal abstract partial class Binder {
     enum TypeResolutionFailureKind {
         None = 0,
