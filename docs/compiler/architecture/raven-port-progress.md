@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Sequence pattern binding and segment sizes (2026-12-15)
+
+Matching and deconstruction now share the same sequence binder in
+each language. It computes the total width while recording the layout,
+validates fixed-array lengths and binds nested patterns in source order.
+The layout and child builders transfer their arrays without copying.
+The host supplies element and slice types, nested binding and whole
+designations. The Raven block binder still needs to connect these services.
+
+On .NET 11, 312 focused tests and 6,230 C# parity cases passed. The same
+eight shared sequence-binding tests passed against an isolated Raven
+assembly with internal access and the original closed hierarchy. IL
+verification passed. Four source regressions cover the original compiler
+crash and width parsing errors. Full bootstrap and native neoCLR execution
+remain unverified.
+
 ## Sequence collection member lookup (2026-12-15)
 
 Both implementations resolve a sequence receiver, public instance length

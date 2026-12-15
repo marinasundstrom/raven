@@ -9012,7 +9012,7 @@ partial class BlockBinder : BlockDeclarationBinder
                 => BindNominalDeclarationPattern(nominal, valueType, declarationBindingKeywordKind),
             VariablePatternSyntax variablePattern => BindVariablePatternForAssignment(variablePattern, valueType, declarationBindingKeywordKind),
             PositionalPatternSyntax tuplePattern => BindPositionalPatternForAssignment(tuplePattern, valueType, declarationBindingKeywordKind),
-            SequencePatternSyntax sequencePattern => BindSequencePatternForAssignment(sequencePattern, valueType, declarationBindingKeywordKind),
+            SequencePatternSyntax sequencePattern => SequencePatternBinding.Bind(this, _diagnostics, sequencePattern, valueType, declarationBindingKeywordKind),
             DictionaryPatternSyntax dictionaryPattern => DictionaryPatternBinding.Bind(this, _diagnostics, dictionaryPattern, valueType, declarationBindingKeywordKind),
             DiscardPatternSyntax => new BoundDiscardPattern(valueType.TypeKind == TypeKind.Error ? Compilation.ErrorTypeSymbol : valueType),
             ConstantPatternSyntax { Expression: IdentifierNameSyntax identifierName }
@@ -9196,72 +9196,6 @@ partial class BlockBinder : BlockDeclarationBinder
         return new BoundPositionalPattern(tupleType, boundElements.ToImmutable());
     }
 
-    private BoundPattern BindSequencePatternForAssignment(
-        SequencePatternSyntax pattern,
-        TypeSymbol valueType,
-        SyntaxKind declarationBindingKeywordKind)
-    {
-        var elements = pattern.Elements;
-        var elementCount = elements.Count;
-        var boundElements = ImmutableArray.CreateBuilder<BoundPattern>(elementCount);
-        var elementType = Compilation.ErrorTypeSymbol;
-        var patternType = valueType;
-        var (elementWidths, elementKinds, restIndex) = GetSequencePatternLayout(elements);
-        if (GetSequenceElementType(valueType) is { } sequenceElementType)
-        {
-            elementType = sequenceElementType;
-        }
-        else if (valueType.TypeKind != TypeKind.Error)
-        {
-            ReportSequenceDeconstructionRequiresSequenceType(
-                valueType,
-                pattern.GetLocation());
-
-            patternType = Compilation.ErrorTypeSymbol;
-        }
-
-        if (valueType is ArrayTypeSymbol fixedArray && fixedArray.FixedLength is int fixedLength)
-        {
-            var requiredWidth = elementWidths.Where(width => width > 0).Sum();
-            var hasRestSegment = restIndex >= 0;
-            var matches = hasRestSegment ? requiredWidth <= fixedLength : requiredWidth == fixedLength;
-
-            if (!matches)
-            {
-                _diagnostics.ReportPositionalDeconstructionElementCountMismatch(
-                    requiredWidth,
-                    fixedLength,
-                    pattern.GetLocation());
-            }
-        }
-
-        for (var i = 0; i < elementCount; i++)
-        {
-            var elementSyntax = elements[i];
-            var expectedType = GetSequencePatternElementType(
-                valueType,
-                elementType,
-                elementWidths,
-                elementKinds,
-                restIndex,
-                i);
-            var boundElement = BindPatternForAssignment(
-                elementSyntax.Pattern,
-                expectedType,
-                elementSyntax.Pattern,
-                declarationBindingKeywordKind);
-            boundElements.Add(boundElement);
-        }
-
-        return new BoundPositionalPattern(
-            patternType,
-            boundElements.ToImmutable(),
-            restIndex: restIndex,
-            elementWidths: elementWidths,
-            elementKinds: elementKinds,
-            isSequence: true);
-    }
-
     private TypeSymbol? GetSequenceElementType(TypeSymbol input) => input switch
     {
         { TypeKind: TypeKind.Error } => null,
@@ -9337,64 +9271,6 @@ partial class BlockBinder : BlockDeclarationBinder
 
         return GetSequenceSliceType(valueType, elementType);
     }
-
-    private static int GetFirstSequenceSegmentIndex(SeparatedSyntaxList<SequencePatternElementSyntax> elements)
-    {
-        var index = -1;
-        for (var i = 0; i < elements.Count; i++)
-        {
-            if (!IsSequenceSegmentElement(elements[i]))
-                continue;
-
-            if (index >= 0)
-                return index;
-
-            index = i;
-        }
-
-        return index;
-    }
-
-    private static (ImmutableArray<int> Widths, ImmutableArray<BoundPositionalPattern.SequenceElementKind> Kinds, int RestIndex)
-        GetSequencePatternLayout(SeparatedSyntaxList<SequencePatternElementSyntax> elements)
-    {
-        var widths = ImmutableArray.CreateBuilder<int>(elements.Count);
-        var kinds = ImmutableArray.CreateBuilder<BoundPositionalPattern.SequenceElementKind>(elements.Count);
-        var restIndex = -1;
-
-        for (var i = 0; i < elements.Count; i++)
-        {
-            var element = elements[i];
-            var prefix = element.Prefix;
-            var prefixKind = prefix.OperatorToken.Kind;
-            if (prefixKind is not SyntaxKind.DotDotToken and not SyntaxKind.DotDotDotToken)
-            {
-                widths.Add(1);
-                kinds.Add(BoundPositionalPattern.SequenceElementKind.Single);
-                continue;
-            }
-
-            if (prefix.SegmentLengthToken.Kind == SyntaxKind.NumericLiteralToken)
-            {
-                var width = int.TryParse(prefix.SegmentLengthToken.Text, out var parsedWidth)
-                    ? parsedWidth
-                    : 0;
-                widths.Add(width);
-                kinds.Add(BoundPositionalPattern.SequenceElementKind.FixedSegment);
-                continue;
-            }
-
-            widths.Add(-1);
-            kinds.Add(BoundPositionalPattern.SequenceElementKind.RestSegment);
-            if (restIndex < 0)
-                restIndex = i;
-        }
-
-        return (widths.ToImmutable(), kinds.ToImmutable(), restIndex);
-    }
-
-    private static bool IsSequenceSegmentElement(SequencePatternElementSyntax element)
-        => element.Prefix.OperatorToken.Kind is SyntaxKind.DotDotToken or SyntaxKind.DotDotDotToken;
 
     private BoundPattern BindIdentifierPatternForAssignment(
         IdentifierNameSyntax identifierName,

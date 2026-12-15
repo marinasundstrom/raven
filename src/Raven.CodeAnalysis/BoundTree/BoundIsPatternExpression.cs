@@ -1142,54 +1142,8 @@ internal partial class BlockBinder
     }
 
     private BoundPattern BindSequencePattern(SequencePatternSyntax syntax, TypeSymbol? inputType)
-    {
-        inputType ??= Compilation.GetSpecialType(SpecialType.System_Object);
-
-        var elementPatterns = ImmutableArray.CreateBuilder<BoundPattern>(syntax.Elements.Count);
-        var patternType = inputType;
-        var reason = BoundExpressionReason.None;
-        var (elementWidths, elementKinds, restIndex) = GetSequencePatternLayout(syntax.Elements);
-        var elementType = GetSequenceInputElementType(inputType);
-        if (elementType is null)
-        {
-            if (inputType.TypeKind != TypeKind.Error)
-            {
-                _diagnostics.ReportMatchExpressionArmPatternInvalid(
-                    "for a sequence pattern",
-                    inputType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    syntax.GetLocation());
-            }
-
-            elementType = Compilation.ErrorTypeSymbol;
-            reason = BoundExpressionReason.TypeMismatch;
-        }
-
-        for (var i = 0; i < syntax.Elements.Count; i++)
-        {
-            var elementSyntax = syntax.Elements[i];
-            var expectedType = GetSequencePatternElementType(
-                inputType,
-                elementType,
-                elementWidths,
-                elementKinds,
-                restIndex,
-                i);
-            var boundElement = BindPositionalPatternElement(elementSyntax.Pattern, expectedType);
-            elementPatterns.Add(boundElement);
-        }
-
-        var designator = BindWholePatternDesignation(syntax.Designation, patternType);
-
-        return new BoundPositionalPattern(
-            patternType,
-            elementPatterns.ToImmutable(),
-            designator,
-            reason,
-            restIndex,
-            elementWidths,
-            elementKinds,
-            isSequence: true);
-    }
+        => SequencePatternBinding.Bind(this, _diagnostics, syntax,
+            inputType ?? Compilation.GetSpecialType(SpecialType.System_Object), null);
 
     private BoundPattern BindDictionaryPattern(DictionaryPatternSyntax syntax, TypeSymbol? inputType)
         => DictionaryPatternBinding.Bind(this, _diagnostics, syntax,

@@ -1388,6 +1388,31 @@ let (first, second, third) = (1, 2)
         verifier.Verify();
     }
 
+    [Theory]
+    [InlineData("..2147483648")]
+    [InlineData("..2147483647, _")]
+    [InlineData("..2147483647, ..2")]
+    public void SequencePatternWidthOutsideIntRangeReportsDiagnostic(string elements)
+    {
+        var source = $$"""
+            let values: int[2] = [1, 2]
+            let [{{elements}}] = values
+            """;
+        var diagnostics = CreateVerifier(source).GetResult().Compilation.GetDiagnostics();
+        Assert.Contains(diagnostics, d => d.Id == "RAV2001");
+    }
+
+    [Fact]
+    public void SequencePatternWidthUsesNumericTokenValue()
+    {
+        const string source = """
+            let values: int[2] = [1, 2]
+            let [..0x2 both] = values
+            """;
+        var diagnostics = CreateVerifier(source).GetResult().Compilation.GetDiagnostics();
+        Assert.DoesNotContain(diagnostics, d => d.Severity == Raven.CodeAnalysis.DiagnosticSeverity.Error);
+    }
+
     [Fact]
     public void CollectionPatternAssignment_FixedArrayLengthMismatch_ReportsDiagnostic()
     {

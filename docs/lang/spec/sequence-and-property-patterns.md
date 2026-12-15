@@ -28,8 +28,11 @@ about without unpacking the value step by step.
     ignores the unmatched subsequence. Likewise, a fixed-size segment may omit
     its designation as `..N` to skip exactly `N` elements without creating a
     binding. At most one open rest segment is permitted.
-  * Fixed-size segments may appear multiple times because their widths are fully
-    determined by the syntax.
+  * A pattern may contain several fixed-size segments. Each width must
+    be a non-negative `int` literal. For example, `..0x2` consumes two
+    elements. The total width of all fixed segments and plain elements
+    must fit in an `int`. An out-of-range width reports `RAV2001` on
+    the element that exceeds the limit.
   * In freestanding and inline sequence
     patterns, captures must use `let`/`var`/`val`; comparisons against existing
     values use `== value`. Type-constrained captures may be

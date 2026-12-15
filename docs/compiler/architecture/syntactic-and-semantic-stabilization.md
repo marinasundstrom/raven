@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Sequence segment widths (2026-12-15)
+
+The original binder parsed segment text as decimal and substituted zero
+on failure. A fixed array pattern with `..0x2` or `..2147483648` produced
+a misleading length mismatch. Adding a normal element or a second fixed
+segment after `..2147483647` threw OverflowException in the width sum.
+
+Both binders now consume the integer token value and check each addition
+against the remaining Int32 range. They report RAV2001 on the offending
+element and continue binding the children with a safe recovery width.
+An invalid layout skips the secondary fixed-length mismatch. Valid fixed
+arrays preserve known slice sizes, including an empty middle rest.
+
 ## Sequence member resolution (2026-12-15)
 
 Matching looked for Count alone and accepted private or static accessors.

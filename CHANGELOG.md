@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Sequence segments now use the parsed integer literal, so `..0x2` consumes two elements. An oversized segment or combined width reports `RAV2001` instead of silently consuming zero elements or crashing the compiler.
+
 - 2026-12-15: Sequence patterns and deconstruction now use the same public instance getters for length and integer indexing. Matching accepts `Length` as well as `Count` and rejects static or inaccessible getters. Directly indexable structs no longer require boxing through an interface.
 
 - 2026-12-15: Dictionary matching and deconstruction now report `RAV1615` for repeated constant keys after built-in numeric conversion. User-defined key conversions no longer cause false duplicate diagnostics.

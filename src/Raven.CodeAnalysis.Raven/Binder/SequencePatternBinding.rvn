@@ -1,0 +1,120 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+alias ElementKind = Raven.CodeAnalysis.BoundPositionalPattern.SequenceElementKind
+
+internal interface SequencePatternServices {
+    val ErrorType: TypeSymbol { get; }
+
+    func GetElementType(input: TypeSymbol) -> TypeSymbol?
+
+    func GetSliceType(input: TypeSymbol, element: TypeSymbol, length: int?) -> TypeSymbol
+
+    func BindElement(syntax: PatternSyntax, type: TypeSymbol, keyword: SyntaxKind?) -> BoundPattern
+
+    func BindDesignation(syntax: VariableDesignationSyntax?, type: TypeSymbol) -> BoundDesignator?
+
+    func ReportInvalidDeconstruction(type: TypeSymbol, location: Location) -> unit
+}
+
+internal static class SequencePatternBinding {
+    internal static func Bind(services: SequencePatternServices, diagnostics: DiagnosticBag,
+        syntax: SequencePatternSyntax, input: TypeSymbol, keyword: SyntaxKind?) -> BoundPositionalPattern {
+        let source = if keyword is null {
+            input.GetNonNullableType()
+        } else {
+            input
+        }
+        let resolved = services.GetElementType(source)
+        var patternType = input
+        var reason = BoundExpressionReason.None
+        if resolved is null {
+            if keyword is null {
+                if input.TypeKind != TypeKind.Error {
+                    DiagnosticBagExtensions.ReportMatchExpressionArmPatternInvalid(diagnostics, "for a sequence pattern",
+                        input.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation())
+                }
+                reason = BoundExpressionReason.TypeMismatch
+            } else if input.TypeKind != TypeKind.Error {
+                services.ReportInvalidDeconstruction(input, syntax.GetLocation())
+                patternType = services.ErrorType
+            }
+        }
+        let item = resolved ?? services.ErrorType
+        let elements = syntax.Elements
+        let widths = ImmutableArray.CreateBuilder<int>(elements.Count)
+        let kinds = ImmutableArray.CreateBuilder<ElementKind>(elements.Count)
+        var rest = -1
+        var requiredWidth = 0
+        var valid = true
+        for i in 0..elements.Count {
+            let element = elements[i]
+            let prefix = element.Prefix
+            var kind = ElementKind.Single
+            var width = 1
+            if prefix.OperatorToken.Kind is SyntaxKind.DotDotToken or SyntaxKind.DotDotDotToken {
+                let token = prefix.SegmentLengthToken
+                if token.Kind != SyntaxKind.NumericLiteralToken {
+                    if rest < 0 {
+                        rest = i
+                    }
+                    widths.Add(-1)
+                    kinds.Add(ElementKind.RestSegment)
+                    continue
+                }
+
+                kind = ElementKind.FixedSegment
+                width = if let size: int = token.Value {
+                    size
+                } else {
+                    -1
+                }
+            }
+
+            if width < 0 || width > Int32.MaxValue - requiredWidth {
+                DiagnosticBagExtensions.ReportNumericLiteralOutOfRange(diagnostics, element.GetLocation())
+                valid = false
+                width = 0
+            }
+            requiredWidth += width
+            widths.Add(width)
+            kinds.Add(kind)
+        }
+
+        let fixedLength = (source as ArrayTypeSymbol)?.FixedLength
+        if valid && keyword is not null && fixedLength is int length &&
+            (requiredWidth > length || (rest < 0 && requiredWidth != length)) {
+            DiagnosticBagExtensions.ReportPositionalDeconstructionElementCountMismatch(diagnostics,
+                requiredWidth, length, syntax.GetLocation())
+        }
+
+        let bound = ImmutableArray.CreateBuilder<BoundPattern>(elements.Count)
+        for i in 0..elements.Count {
+            var expected = item
+            if kinds[i] != ElementKind.Single {
+                var sliceLength: int? = null
+                if valid && fixedLength is int size {
+                    if kinds[i] == ElementKind.FixedSegment {
+                        sliceLength = widths[i]
+                    } else if size >= requiredWidth {
+                        sliceLength = size - requiredWidth
+                    }
+                }
+                expected = services.GetSliceType(source, item, sliceLength)
+            }
+            bound.Add(services.BindElement(elements[i].Pattern, expected, keyword))
+        }
+
+        let designator = if keyword is null {
+            services.BindDesignation(syntax.Designation, input)
+        } else {
+            null
+        }
+        return BoundPositionalPattern(patternType, bound.MoveToImmutable(), designator, reason,
+            rest, widths.MoveToImmutable(), kinds.MoveToImmutable(), isSequence: true)
+    }
+}
