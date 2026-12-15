@@ -18,24 +18,15 @@ public static partial class SymbolExtensions
     public static TypeSymbol GetByRefElementType(this ParameterSymbol parameter)
         => parameter.Type is RefTypeSymbol refType ? refType.ElementType : parameter.Type;
 
-    /// <summary>
-    /// Unwraps the actual type of a property symbol or local symbol. 
-    /// If the symbol is a type symbol, then return it, otherwise null.
-    /// </summary>
-    /// <param name="symbol"></param>
-    /// <returns></returns>
-    public static TypeSymbol? UnwrapType(this Symbol symbol)
+    /// <summary>Returns a value symbol's type, a type symbol itself, or null for other symbols.</summary>
+    public static TypeSymbol? UnwrapType(this Symbol symbol) => symbol switch
     {
-        if (symbol is PropertySymbol propertySymbol) return propertySymbol.Type;
-
-        if (symbol is FieldSymbol fieldSymbol) return fieldSymbol.Type;
-
-        if (symbol is ParameterSymbol parameterSymbol) return parameterSymbol.Type;
-
-        if (symbol is LocalSymbol localSymbol) return localSymbol.Type;
-
-        return symbol as TypeSymbol;
-    }
+        PropertySymbol property => property.Type,
+        FieldSymbol field => field.Type,
+        ParameterSymbol parameter => parameter.Type,
+        LocalSymbol local => local.Type,
+        _ => symbol as TypeSymbol
+    };
 
     public static NamedTypeSymbol? GetAbsoluteBaseType(this TypeSymbol symbol)
     {

@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Ref-safety storage diagnostics (2026-12-15)
+
+Ported capture, await and iterator storage diagnostics and SymbolExtensions.UnwrapType.
+Both implementations share one decision per symbol, prioritize scoped restrictions,
+and format a type only for a ref-like diagnostic. The iterator collector now hands
+its local set directly to reporting without copying it. Escape analysis and its
+diagnostics remain in C#. Raven uses fieldSymbol in the match because unescaped
+field denotes accessor storage.
+
+On .NET 11, 74 baseline cases, 84 focused tests and 6,939 C# parity cases passed.
+The isolated Raven component passed IL verification and 108 shared tests. The
+probe compiled the added extension under a separate class name beside the
+snapshot's existing symbol extensions. The neoCLR metadata probe passed and
+all three interpreter checks returned 42. These checks do not run native async
+state machines.
+
 ## Await capture and ref safety (2026-12-15)
 
 Ported AwaitCaptureWalker, shared by async rewriting and ref-safety reporting.

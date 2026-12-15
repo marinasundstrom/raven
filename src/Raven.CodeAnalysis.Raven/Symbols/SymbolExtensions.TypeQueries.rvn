@@ -7,6 +7,18 @@ import System.Runtime.CompilerServices.*
 import Raven.CodeAnalysis.Symbols.*
 
 public static partial class SymbolExtensions {
+    /// <summary>Returns a value symbol's type, a type symbol itself, or null for other symbols.</summary>
+    [Extension]
+    static func UnwrapType(symbol: Symbol) -> TypeSymbol? {
+        return symbol match {
+            PropertySymbol property => property.Type
+            FieldSymbol fieldSymbol => fieldSymbol.Type
+            ParameterSymbol parameter => parameter.Type
+            LocalSymbol local => local.Type
+            _ => symbol as TypeSymbol
+        }
+    }
+
     [Extension]
     static func GetByRefElementType(parameter: ParameterSymbol) -> TypeSymbol {
         return if let refType: RefTypeSymbol = parameter.Type {
