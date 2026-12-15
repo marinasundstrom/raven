@@ -1,5 +1,20 @@
 # Syntactic and semantic stabilization
 
+## Deconstruction arity in match coverage (2026-12-15)
+
+A recovered deconstruction may have a different number of arguments from
+the selected method. The shared extension-method fixture reproduced an
+IndexOutOfRangeException for zero arguments and a false exhaustive result
+for two when the method has one output. Both evaluators check the count
+after excluding the extension receiver and before indexing any argument.
+The one-output, one-argument case still proves full coverage.
+
+A separate null-flow issue surfaced while porting the diagnostic reporter.
+After a nullable local is initialized with ??= inside a loop, direct Add
+received RAV0402 but the asserted receiver received RAV0403 in the same
+position. The reporter binds the non-null set locally. Reduce this case
+and reconcile the binding and warning passes before simplifying it.
+
 ## Struct union state at loop exits (2026-12-15)
 
 The original flow pass skipped BoundLoopStatement. Three tests on 29cfaf216

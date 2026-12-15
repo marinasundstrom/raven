@@ -336,8 +336,11 @@ public sealed class MatchExhaustivenessContractTests
         Assert.True(Evaluate(root, pattern, new BoundDeclarationPattern(beta, new BoundDiscardDesignator(beta))).IsExhaustive);
     }
 
-    [Fact]
-    public void ExtensionDeconstructionSkipsItsReceiverParameter()
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public void ExtensionDeconstructionRequiresExactArityAfterSkippingReceiver(int count, bool exhaustive)
     {
         var boolean = Plain(SpecialType.System_Boolean);
         var receiver = Make<ParameterSymbol>(SymbolKind.Parameter, "self");
@@ -347,11 +350,11 @@ public sealed class MatchExhaustivenessContractTests
         var method = Make<MethodSymbol>(SymbolKind.Method, "Deconstruct");
         Set(method, "get_IsExtensionMethod", true);
         Set(method, "get_Parameters", ImmutableArray.Create(receiver, value));
-        var pattern = new BoundDeconstructPattern(boolean, boolean, null, method, [new BoundDiscardPattern(boolean)]);
+        var pattern = new BoundDeconstructPattern(boolean, boolean, null, method, Enumerable.Repeat<BoundPattern>(new BoundDiscardPattern(boolean), count).ToImmutableArray());
         var union = Make<StructuralUnionTypeSymbol>(SymbolKind.Type, "bool", TypeKind.Class);
         Set(union, "get_IsNullable", false);
         Set(union, "get_ConstituentTypes", ImmutableArray.Create(boolean));
-        Assert.True(Evaluate(union, pattern).IsExhaustive);
+        Assert.Equal(exhaustive, Evaluate(union, pattern).IsExhaustive);
     }
 
     [Theory]
@@ -384,6 +387,63 @@ public sealed class MatchExhaustivenessContractTests
         Set(deconstruct, "get_Parameters", ImmutableArray.Create(argument));
         var nested = new BoundDeconstructPattern(variant, variant, null, deconstruct, [new BoundDiscardPattern(integer)]);
         Assert.True(Evaluate(union, new BoundUnionMemberPattern(union, variant, tryGet, nested)).IsExhaustive);
+    }
+
+    [Fact]
+    public void MissingAlternativePointsToMatchKeyword()
+    {
+        var type = Plain(SpecialType.System_Boolean);
+        var match = ParseMatch("true => 1");
+        var diagnostic = Assert.Single(Report(match, type, -1, Constant(type, true)));
+        Assert.Equal("RAV2100", diagnostic.Id);
+        Assert.Equal(match.MatchKeyword.Span, diagnostic.Location.SourceSpan);
+    }
+
+    [Fact]
+    public void OnlyEarlierArmsCanMakeACatchAllRedundant()
+    {
+        var type = Plain(SpecialType.System_Boolean);
+        var yes = Constant(type, true);
+        var no = Constant(type, false);
+        var discard = new BoundDiscardPattern(type);
+        var match = ParseMatch("true => 1\nfalse => 2\n_ => 3");
+        var diagnostic = Assert.Single(Report(match, type, 2, yes, no, discard));
+        Assert.Equal("RAV2103", diagnostic.Id);
+        Assert.Equal(match.Arms[2].Pattern.Span, diagnostic.Location.SourceSpan);
+
+        var earlier = ParseMatch("true => 1\n_ => 2\nfalse => 3");
+        Assert.Empty(Report(earlier, type, 1, yes, discard, no));
+    }
+
+    [Fact]
+    public void PartialLeafCoverageIsReportedOnceAlongsideMissingCases()
+    {
+        var root = Named("Root", TypeKind.Class);
+        var leaf = Named("Leaf", TypeKind.Class);
+        Set(root, "get_IsAbstract", true);
+        Set(root, "get_IsSealedHierarchy", true);
+        Set(root, "get_PermittedDirectSubtypes", ImmutableArray.Create(leaf));
+        var boolean = Plain(SpecialType.System_Boolean);
+        var property = Make<PropertySymbol>(SymbolKind.Property, "Flag");
+        var partial = new BoundPropertyPattern(root, leaf, null, null,
+            [new BoundPropertySubpattern(property, boolean, Constant(boolean, true))]);
+        var match = ParseMatch("Leaf { Flag: true } => 1\nLeaf { Flag: true } => 2");
+        var diagnostics = Report(match, root, -1, partial, partial);
+        Assert.Equal(2, diagnostics.Length);
+        Assert.Equal(match.MatchKeyword.Span, Assert.Single(diagnostics, d => d.Id == "RAV2100").Location.SourceSpan);
+        Assert.Equal(match.Arms[0].Pattern.Span, Assert.Single(diagnostics, d => d.Id == "RAV2110").Location.SourceSpan);
+    }
+
+    private static MatchExpressionSyntax ParseMatch(string arms)
+        => SyntaxTree.ParseText($"let answer = match value {{\n{arms}\n}}").GetRoot()
+            .DescendantNodes().OfType<MatchExpressionSyntax>().Single();
+
+    private Diagnostic[] Report(MatchExpressionSyntax match, TypeSymbol type, int catchAllIndex, params BoundPattern[] patterns)
+    {
+        var diagnostics = new DiagnosticBag();
+        var arms = patterns.Select(pattern => new BoundMatchArm(pattern, null, Literal(type, 0))).ToImmutableArray();
+        Evaluator().ReportDiagnostics(match, match.Arms, Literal(type, 0), arms, type, catchAllIndex, diagnostics);
+        return diagnostics.AsEnumerable().ToArray();
     }
 
     private MatchExhaustivenessEvaluator Evaluator() => new(_services, _ => throw new InvalidOperationException("Unexpected syntax binding"));

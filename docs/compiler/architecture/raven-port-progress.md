@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Match exhaustiveness diagnostics (2026-12-15)
+
+The C# block binder delegates missing cases, partial hierarchy coverage
+and redundant catch-all diagnostics to the evaluator. Both evaluator
+implementations use the prefix before the first guaranteed catch-all,
+including unnamed enum values and the inactive struct union check.
+Removed duplicate coverage logic from the binder. Parameter patterns
+still have their own totality rules. The Raven declaration binder retains
+its abstract hook until the concrete host is ported.
+
+On .NET 11 the pattern and adjacent suites passed 945 tests. The C#
+parity project passed 6,193 cases. The isolated Raven build passed
+IL verification and 48 shared tests covering the evaluator and union
+flow. The fixture checks IDs and locations independently of the order
+in which the diagnostic bag enumerates them.
+
+The isolated reference copy from 7b30a2f1f grants internal access and
+omits the closed marker on BoundPattern so the newer dictionary pattern
+can compile in the probe assembly. Production hierarchies are unchanged.
+This does not validate a full Raven rebuild or native neoCLR execution.
+
 ## Struct union default-state flow (2026-12-15)
 
 Ported StructUnionDefaultStateFlow, a dependency of catch-all diagnostics

@@ -172,6 +172,9 @@ internal partial class MatchExhaustivenessEvaluator {
                     0
                 }
                 let parameterCount = parameters.Length - parameterOffset
+                if parameterCount != deconstructPattern.Arguments.Length {
+                    return false
+                }
                 for i in 0..parameterCount {
                     if !IsTotalPattern(parameters[i + parameterOffset].Type, deconstructPattern.Arguments[i], assumeNonNull) {
                         return false

@@ -1,0 +1,101 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal partial class MatchExhaustivenessEvaluator {
+    internal func ReportDiagnostics(matchSyntax: SyntaxNode, armSyntaxes: SyntaxList<MatchArmSyntax>,
+        scrutinee: BoundExpression, arms: ImmutableArray<BoundMatchArm>, scrutineeType: TypeSymbol,
+        catchAllIndex: int, diagnostics: DiagnosticBag) -> unit {
+        if catchAllIndex < 0 {
+            ReportPartialCoverage(armSyntaxes, arms, scrutineeType, diagnostics)
+        }
+
+        let options = MatchExhaustivenessOptions(false)
+        let result = Evaluate(matchSyntax, scrutinee, arms, options)
+        if !result.IsExhaustive {
+            let location = match matchSyntax {
+                MatchExpressionSyntax expression => expression.MatchKeyword.GetLocation()
+                PostfixMatchExpressionSyntax postfix => postfix.MatchKeyword.GetLocation()
+                MatchStatementSyntax statement => statement.MatchKeyword.GetLocation()
+                _ => Location.None
+            }
+            for missing in result.MissingCases {
+                DiagnosticBagExtensions.ReportMatchExpressionNotExhaustive(diagnostics, missing, location)
+            }
+            return
+        }
+
+        if !result.HasCatchAll || catchAllIndex < 0 {
+            return
+        }
+
+        // Only preceding arms count, and they must cover unnamed enum values too.
+        let reachability = MatchExhaustivenessEvaluator(_services, _getBoundNode, includeUnnamedEnumValues: true)
+        if !reachability.Evaluate(matchSyntax, scrutinee, arms.Slice(0, catchAllIndex), options).IsExhaustive {
+            return
+        }
+        if scrutineeType.TryGetUnion() is UnionSymbol { TypeKind: TypeKind.Struct } &&
+            StructUnionDefaultStateFlow.ContentsMayBeDefault(scrutinee, matchSyntax, _getBoundNode) {
+            return
+        }
+        DiagnosticBagExtensions.ReportMatchExpressionCatchAllRedundant(diagnostics, armSyntaxes[catchAllIndex].Pattern.GetLocation())
+    }
+
+    private func ReportPartialCoverage(armSyntaxes: SyntaxList<MatchArmSyntax>, arms: ImmutableArray<BoundMatchArm>,
+        scrutineeType: TypeSymbol, diagnostics: DiagnosticBag) -> unit {
+        if !TypeCoverageHelper.TryGetSealedHierarchy(scrutineeType, out let sealedRoot, out let projected) {
+            return
+        }
+
+        let root: NamedTypeSymbol = sealedRoot else {
+            return
+        }
+        let leaves = TypeCoverageHelper.GetSealedHierarchyCoverageTypes(root, projected)
+        let remaining = HashSet<TypeSymbol>(leaves.Cast<TypeSymbol>(), TypeSymbolReferenceComparer.Instance)
+        var reported: HashSet<string>? = null
+        for i in 0..arms.Length {
+            if remaining.Count == 0 {
+                break
+            }
+            let arm = arms[i]
+            if !BoundNodeFacts.MatchArmGuardGuaranteesMatch(arm.Guard) {
+                continue
+            }
+            if let name: string = GetPartialTypeName(remaining, arm.Pattern) {
+                let names = reported ?? HashSet<string>(StringComparer.Ordinal)
+                reported = names
+                if names.Add(name) {
+                    DiagnosticBagExtensions.ReportMatchArmPatternNotFullyCovered(diagnostics, name, armSyntaxes[i].Pattern.GetLocation())
+                }
+            }
+            RemoveCoveredUnionMembers(remaining, arm.Pattern)
+        }
+    }
+
+    private func GetPartialTypeName(remaining: HashSet<TypeSymbol>, pattern: BoundPattern) -> string? {
+        let target: TypeSymbol = match pattern {
+            BoundDeconstructPattern deconstruct => deconstruct.NarrowedType ?? deconstruct.ReceiverType
+            BoundDictionaryPattern dictionary => dictionary.ReceiverType
+            BoundPropertyPattern property => property.NarrowedType ?? property.ReceiverType
+            BoundPositionalPattern positional => positional.Type
+            BoundDeclarationPattern declaration => declaration.DeclaredType
+            _ => null
+        } else {
+            return null
+        }
+
+        let targetType = UnwrapAlias(target)
+        for member in remaining {
+            let candidate = UnwrapAlias(member)
+            if IsAssignable(targetType, candidate) && !IsTotalPattern(candidate, pattern) {
+                return candidate.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+            }
+        }
+        return null
+    }
+}

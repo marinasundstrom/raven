@@ -10,7 +10,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal sealed class MatchExhaustivenessEvaluator
+internal sealed partial class MatchExhaustivenessEvaluator
 {
     private readonly MatchExhaustivenessServices _services;
     private readonly Func<SyntaxNode, BoundNode?> _getBoundNode;
@@ -862,6 +862,9 @@ internal sealed class MatchExhaustivenessEvaluator
                     var parameters = deconstructPattern.DeconstructMethod.Parameters;
                     var parameterOffset = deconstructPattern.DeconstructMethod.IsExtensionMethod ? 1 : 0;
                     var parameterCount = parameters.Length - parameterOffset;
+                    if (parameterCount != deconstructPattern.Arguments.Length)
+                        return false;
+
                     for (var i = 0; i < parameterCount; i++)
                     {
                         if (!IsTotalPattern(parameters[i + parameterOffset].Type, deconstructPattern.Arguments[i], assumeNonNull))
