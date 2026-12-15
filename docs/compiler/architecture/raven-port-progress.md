@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async iterator cancellation diagnostics (2026-12-15)
+
+Ported the common method and lambda diagnostic path. Both C# binders
+call the helper, which shares parameter selection with iterator
+construction and yield-from binding. The surrounding binders still
+need porting.
+
+On .NET 11, 229 focused tests and 5,445 C# parity tests passed.
+The isolated Raven assembly passed IL verification and all 16 shared
+cancellation contracts against the previous Raven dependency build.
+The source diagnostic tests ran on the C# compiler. The combined build
+at `1557519a0` predates this slice.
+
+For neoCLR lowering, plan to reuse cleanup regions as native
+`try`/`finally` support expands. Keep `catch` separate and unavailable.
+Check that the target can preserve cleanup across suspension and exits
+before enabling awaited disposal. No native execution was tested here.
+
 ## Await-for lowering adapter (2026-12-15)
 
 `AwaitForLowerer` now implements the loop visitor directly in C# and

@@ -18,8 +18,42 @@ public sealed class IteratorCancellationContractTests
         var marked = Parameter(token, "EnumeratorCancellation");
         var wrongType = Parameter(Make<TypeSymbol>(SymbolKind.Type, "Other"), "EnumeratorCancellation");
         var method = Method(true, first, wrongType, marked);
-        Assert.Equal(new[] { first, marked }, AsyncIteratorCancellationUtilities.GetCancellationTokenParameters(services, method));
-        Assert.Same(marked, Assert.Single(AsyncIteratorCancellationUtilities.GetEnumeratorCancellationParameters(services, method)));
+        var analysis = AsyncIteratorCancellationUtilities.Analyze(services, method, IteratorMethodKind.AsyncEnumerable);
+        Assert.Same(first, analysis.FirstToken);
+        Assert.Same(marked, analysis.Marked);
+        Assert.Null(analysis.Duplicate);
+        Assert.Null(analysis.Missing);
+
+        var diagnostics = new DiagnosticBag();
+        AsyncIteratorCancellationUtilities.ReportDiagnostics(services, method, IteratorMethodKind.AsyncEnumerable, diagnostics);
+        Assert.True(diagnostics.IsEmpty);
+    }
+
+    [Fact]
+    public void AnalysisResolvesTokenOnceAndStopsAtSecondMarkedParameter()
+    {
+        var (services, token) = Context();
+        var lookups = 0;
+        Set(services, "GetTypeByMetadataName", (Func<object?[]?, object?>)(_ =>
+        {
+            lookups++;
+            return token;
+        }));
+        var first = Parameter(token);
+        var marked = Parameter(token, "EnumeratorCancellation");
+        var duplicate = Parameter(token, "EnumeratorCancellationAttribute");
+        var unread = Make<ParameterSymbol>(SymbolKind.Parameter, "unused");
+        var method = Method(true, first, marked, duplicate, unread);
+        AsyncIteratorCancellationUtilities.Analyze(services, method, IteratorMethodKind.None);
+        AsyncIteratorCancellationUtilities.Analyze(services, Method(true), IteratorMethodKind.AsyncEnumerable);
+        Assert.Equal(0, lookups);
+
+        var analysis = AsyncIteratorCancellationUtilities.Analyze(services, method, IteratorMethodKind.AsyncEnumerable);
+        Assert.Equal(1, lookups);
+        Assert.Same(first, analysis.FirstToken);
+        Assert.Same(marked, analysis.Marked);
+        Assert.Same(duplicate, analysis.Duplicate);
+        Assert.Null(analysis.Missing);
     }
 
     [Theory]
@@ -43,18 +77,18 @@ public sealed class IteratorCancellationContractTests
         var (services, token) = Context();
         var method = Method(async, Parameter(token));
         Assert.Null(AsyncIteratorCancellationUtilities.GetEffectiveEnumeratorCancellationParameter(services, method, kind));
-        Assert.False(AsyncIteratorCancellationUtilities.ShouldWarnAboutMissingEnumeratorCancellation(services, method, kind));
+        Assert.Null(AsyncIteratorCancellationUtilities.Analyze(services, method, kind).Missing);
     }
 
     [Fact]
     public void WarningRequiresUnannotatedTokenAndNoCandidate()
     {
         var (services, token) = Context();
-        Assert.True(AsyncIteratorCancellationUtilities.ShouldWarnAboutMissingEnumeratorCancellation(services, Method(true, Parameter(token)), IteratorMethodKind.AsyncEnumerable));
-        Assert.False(AsyncIteratorCancellationUtilities.ShouldWarnAboutMissingEnumeratorCancellation(services, Method(true), IteratorMethodKind.AsyncEnumerable));
-        Assert.False(AsyncIteratorCancellationUtilities.ShouldWarnAboutMissingEnumeratorCancellation(services, Method(true, Parameter(token), Parameter(token, "EnumeratorCancellation")), IteratorMethodKind.AsyncEnumerable));
+        Assert.NotNull(AsyncIteratorCancellationUtilities.Analyze(services, Method(true, Parameter(token)), IteratorMethodKind.AsyncEnumerable).Missing);
+        Assert.Null(AsyncIteratorCancellationUtilities.Analyze(services, Method(true), IteratorMethodKind.AsyncEnumerable).Missing);
+        Assert.Null(AsyncIteratorCancellationUtilities.Analyze(services, Method(true, Parameter(token), Parameter(token, "EnumeratorCancellation")), IteratorMethodKind.AsyncEnumerable).Missing);
         Set(services, "GetTypeByMetadataName", null);
-        Assert.Empty(AsyncIteratorCancellationUtilities.GetCancellationTokenParameters(services, Method(true, Parameter(token))));
+        Assert.Null(AsyncIteratorCancellationUtilities.Analyze(services, Method(true, Parameter(token)), IteratorMethodKind.AsyncEnumerable).FirstToken);
     }
 
     [Theory]

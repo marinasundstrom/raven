@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## Async iterator cancellation diagnostics (2026-12-15)
+
+The binders and lowering use the same parameter selection rules. For
+an async enumerable, a single marked cancellation token supplies the
+effective parameter. If no token is marked, the first token receives
+RAV2707. A second marked token receives RAV2708 and prevents selection.
+The method location is the fallback when the parameter lacks a location.
+No metadata format changes are required.
+
 ## Await-for lowering services (2026-12-15)
 
 Async methods, lambdas and iterator bodies pass their existing compiler

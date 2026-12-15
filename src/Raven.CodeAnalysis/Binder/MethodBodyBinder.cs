@@ -268,7 +268,7 @@ class MethodBodyBinder : BlockBinder
             _diagnostics.ReportAsyncLacksAwait(memberDescription, location);
         }
 
-        ReportAsyncIteratorCancellationDiagnostics(asyncMethod);
+        AsyncIteratorCancellationUtilities.ReportDiagnostics(Compilation, asyncMethod, asyncMethod.IteratorKind, _diagnostics);
     }
 
     private bool ShouldSkipTrailingExpressionCheck(TypeSymbol unitType)
@@ -314,42 +314,6 @@ class MethodBodyBinder : BlockBinder
             ArrowExpressionClauseSyntax arrow => arrow.GetLocation(),
             _ => _methodSymbol.Locations.FirstOrDefault() ?? Location.None
         };
-    }
-
-    private void ReportAsyncIteratorCancellationDiagnostics(SourceMethodSymbol asyncMethod)
-    {
-        if (asyncMethod.IteratorKind != IteratorMethodKind.AsyncEnumerable)
-            return;
-
-        var attributedParameters = AsyncIteratorCancellationUtilities.GetEnumeratorCancellationParameters(Compilation, asyncMethod);
-        var memberName = asyncMethod.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
-
-        if (attributedParameters.Length > 1)
-        {
-            _diagnostics.ReportMultipleEnumeratorCancellationParameters(
-                memberName,
-                attributedParameters[1].Locations.FirstOrDefault() ?? asyncMethod.Locations.FirstOrDefault() ?? Location.None);
-            return;
-        }
-
-        if (!AsyncIteratorCancellationUtilities.ShouldWarnAboutMissingEnumeratorCancellation(
-                Compilation,
-                asyncMethod,
-                asyncMethod.IteratorKind))
-        {
-            return;
-        }
-
-        var firstCancellationToken = AsyncIteratorCancellationUtilities
-            .GetCancellationTokenParameters(Compilation, asyncMethod)
-            .FirstOrDefault();
-        if (firstCancellationToken is null)
-            return;
-
-        _diagnostics.ReportEnumeratorCancellationAttributeMissing(
-            memberName,
-            firstCancellationToken.Name,
-            firstCancellationToken.Locations.FirstOrDefault() ?? asyncMethod.Locations.FirstOrDefault() ?? Location.None);
     }
 
     private sealed class OutParameterAssignmentAnalyzer

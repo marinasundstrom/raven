@@ -1,5 +1,13 @@
 # Syntactic and semantic stabilization
 
+## Async iterator cancellation selection (2026-12-15)
+
+Both binders previously built several candidate arrays and formatted
+the member name even when there was nothing to report. The C# and Raven
+helpers now scan once per request, stop at the second marked token and
+defer formatting until reporting. Regression cases cover ordering,
+lookups, syntax fallback and diagnostic locations for methods and lambdas.
+
 ## Await-for adapter and lookup lifetime (2026-12-15)
 
 The C# visitor used to allocate a separate adapter, resolve the source
@@ -7,10 +15,6 @@ assembly again and repeat the token metadata lookup for each factory
 parameter. Both implementations now use one visitor per rewrite. Tests
 cover missing and present token types across independent rewrites, local
 ownership, awaiter identity, void results, conversion and disposal.
-
-The method and lambda binders still independently collect cancellation
-parameters several times for the same diagnostic. Consolidate that
-analysis when porting cancellation diagnostics.
 
 ## Constructing a state machine after rebinding (2026-12-15)
 
