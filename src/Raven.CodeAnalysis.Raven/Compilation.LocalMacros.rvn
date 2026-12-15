@@ -1,0 +1,115 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.IO.*
+import System.Linq.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface LocalMacroCompilationServices {
+    func GetDiagnostics(compilation: Compilation, tree: SyntaxTree?) -> ImmutableArray<Diagnostic>
+
+    func Lower(compilation: Compilation, tree: SyntaxTree) -> SyntaxTree
+
+    func Emit(compilation: Compilation, image: Stream) -> EmitResult
+}
+
+public open partial class Compilation {
+    private field _macroSignatureCompilation: Compilation?
+
+    internal val MacroPartitionDiagnostics: ImmutableArray<Diagnostic> { get; private set; } = ImmutableArray<Diagnostic>.Empty
+
+    internal func InitializeLocalMacros(services: LocalMacroCompilationServices) -> MacroReference? {
+        if MacroSyntaxTrees.Length == 0 {
+            return null
+        }
+
+        let references = EnsureMacroContractsReference(_references)
+        let signatures = _macroSignatureCompilation ?? Compilation(
+            "${AssemblyName}.MacroSignatures", MacroSyntaxTrees, [], references,
+            _macroReferences, Options.WithOutputKind(OutputKind.DynamicallyLinkedLibrary))
+        _macroSignatureCompilation = signatures
+        if !RequiresLocalMacroActivation() {
+            MacroPartitionDiagnostics = RewriteLocalMacroDependencyCycles(
+                services, services.GetDiagnostics(signatures, null))
+            return null
+        }
+
+        if let artifact: LocalMacroPartitionArtifact = _localMacroPartitionArtifact {
+            MacroPartitionDiagnostics = artifact.GetDiagnostics(MacroSyntaxTrees)
+            if HasReusedLocalMacroPartition {
+                Options.PerformanceInstrumentation.Macros.RecordLocalPartitionReuse()
+            }
+            return artifact.Reference
+        }
+
+        let signatureDiagnostics = RewriteLocalMacroDependencyCycles(
+            services, services.GetDiagnostics(signatures, null))
+        var trees = MacroSyntaxTrees
+        var implementation = signatures
+        if signatureDiagnostics.Any(static func(diagnostic) => diagnostic.Severity == DiagnosticSeverity.Error) {
+            trees = LocalMacroSyntaxClassifier.RecoverValidTrees(MacroSyntaxTrees, signatureDiagnostics)
+            if trees.Length == 0 {
+                return CompleteFailedLocalMacroPartition(signatureDiagnostics)
+            }
+
+            implementation = Compilation(
+                "${AssemblyName}.MacroSignatures", trees, [], references,
+                _macroReferences, Options.WithOutputKind(OutputKind.DynamicallyLinkedLibrary))
+            let remaining = services.GetDiagnostics(implementation, null)
+            if remaining.Any(static func(diagnostic) => diagnostic.Severity == DiagnosticSeverity.Error) {
+                return CompleteFailedLocalMacroPartition(signatureDiagnostics.AddRange(remaining), trees)
+            }
+        }
+
+        let lowered = trees.Select(func(tree) => services.Lower(implementation, tree)).ToArray()
+        let partition = Compilation(
+            "${AssemblyName}.Macros", lowered, [], references,
+            _macroReferences, Options.WithOutputKind(OutputKind.DynamicallyLinkedLibrary))
+        use image = MemoryStream()
+        let result = services.Emit(partition, image)
+        MacroPartitionDiagnostics = LocalMacroDiagnostics.Combine(
+            signatureDiagnostics, RewriteLocalMacroDependencyCycles(services, result.Diagnostics),
+            MacroSyntaxTrees, lowered)
+        Options.PerformanceInstrumentation.Macros.RecordLocalPartitionCompilation()
+
+        let reference: MacroReference? = if result.Success {
+            MacroReference.CreateFromImage(image.ToArray(), display: "${AssemblyName} (local macro partition)")
+        } else {
+            null
+        }
+        StoreLocalMacroPartition(LocalMacroPartitionArtifact(
+            reference, MacroPartitionDiagnostics, MacroSyntaxTrees, trees, lowered))
+        return reference
+    }
+
+    private func CompleteFailedLocalMacroPartition(diagnostics: ImmutableArray<Diagnostic>,
+        implementation: SyntaxTree[]? = null) -> MacroReference? {
+        MacroPartitionDiagnostics = diagnostics
+        StoreLocalMacroPartition(LocalMacroPartitionArtifact(null, diagnostics, MacroSyntaxTrees, implementation))
+        Options.PerformanceInstrumentation.Macros.RecordLocalPartitionCompilation()
+        return null
+    }
+
+    private func RewriteLocalMacroDependencyCycles(services: LocalMacroCompilationServices,
+        diagnostics: ImmutableArray<Diagnostic>) -> ImmutableArray<Diagnostic> {
+        if SyntaxTrees.Length == 0 || diagnostics.IsDefaultOrEmpty {
+            return diagnostics
+        }
+
+        return LocalMacroDiagnostics.RewriteDependencyCycles(MacroSyntaxTrees, diagnostics, ProbeMacroDependencies(services))
+    }
+
+    private func ProbeMacroDependencies(services: LocalMacroCompilationServices) -> IEnumerable<Diagnostic> {
+        let probe = Compilation(
+            "${AssemblyName}.MacroDependencyProbe", MacroSyntaxTrees.Concat(SyntaxTrees).ToArray(), [],
+            EnsureMacroContractsReference(_references), _macroReferences,
+            Options.WithOutputKind(OutputKind.DynamicallyLinkedLibrary))
+        for tree in MacroSyntaxTrees {
+            for diagnostic in services.GetDiagnostics(probe, tree) {
+                yield diagnostic
+            }
+        }
+    }
+}

@@ -9,18 +9,46 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
+internal interface LocalMacroCompilationServices
+{
+    ImmutableArray<Diagnostic> GetDiagnostics(Compilation compilation, SyntaxTree? tree);
+    SyntaxTree Lower(Compilation compilation, SyntaxTree tree);
+    EmitResult Emit(Compilation compilation, Stream image);
+}
+
 public partial class Compilation
 {
-    private Compilation? _macroPartitionCompilation;
+    private sealed class BootstrapMacroServices : LocalMacroCompilationServices
+    {
+        internal static readonly BootstrapMacroServices Instance = new();
+
+        public ImmutableArray<Diagnostic> GetDiagnostics(Compilation compilation, SyntaxTree? tree) =>
+            tree is null ? compilation.GetDiagnostics() : compilation.GetDiagnostics(tree);
+
+        public SyntaxTree Lower(Compilation compilation, SyntaxTree tree) =>
+            MacroLowering.Lower(tree, compilation.GetSemanticModel(tree));
+
+        public EmitResult Emit(Compilation compilation, Stream image) => compilation.Emit(image);
+    }
+
+    internal ImmutableArray<Diagnostic> MacroPartitionDiagnostics => _macroPartitionDiagnostics;
+
     private Compilation? _macroSignatureCompilation;
 
-    private MacroReference? CompileLocalMacroPartition()
+    internal MacroReference? InitializeLocalMacros(LocalMacroCompilationServices services)
     {
         if (_macroSyntaxTrees.Length == 0)
             return null;
 
         var references = EnsureMacroContractsReference(_references);
         EnsureMacroSignatureCompilation(references);
+        var signatures = _macroSignatureCompilation!;
+        if (!RequiresLocalMacroActivation())
+        {
+            _macroPartitionDiagnostics = RewriteLocalMacroDependencyCycles(
+                services, services.GetDiagnostics(signatures, null));
+            return null;
+        }
 
         if (_localMacroPartitionArtifact is { } reusedArtifact)
         {
@@ -31,9 +59,9 @@ public partial class Compilation
         }
 
         var signatureDiagnostics = RewriteLocalMacroDependencyCycles(
-            _macroSignatureCompilation.GetDiagnostics());
+            services, services.GetDiagnostics(signatures, null));
         var macroTreesToCompile = _macroSyntaxTrees;
-        var macroImplementationCompilation = _macroSignatureCompilation;
+        var macroImplementationCompilation = signatures;
         if (signatureDiagnostics.Any(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error))
         {
             macroTreesToCompile = LocalMacroSyntaxClassifier.RecoverValidTrees(_macroSyntaxTrees, signatureDiagnostics);
@@ -47,7 +75,7 @@ public partial class Compilation
                 references,
                 _macroReferences,
                 Options.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
-            var remainingDiagnostics = macroImplementationCompilation.GetDiagnostics();
+            var remainingDiagnostics = services.GetDiagnostics(macroImplementationCompilation, null);
             if (remainingDiagnostics.Any(static diagnostic =>
                     diagnostic.Severity == DiagnosticSeverity.Error))
             {
@@ -57,11 +85,9 @@ public partial class Compilation
         }
 
         var loweredMacroTrees = macroTreesToCompile
-            .Select(tree => MacroLowering.Lower(
-                tree,
-                macroImplementationCompilation.GetSemanticModel(tree)))
+            .Select(tree => services.Lower(macroImplementationCompilation, tree))
             .ToArray();
-        _macroPartitionCompilation = new Compilation(
+        var partition = new Compilation(
             $"{AssemblyName}.Macros",
             loweredMacroTrees,
             [],
@@ -70,9 +96,9 @@ public partial class Compilation
             Options.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
 
         using var image = new MemoryStream();
-        var emitResult = _macroPartitionCompilation.Emit(image);
+        var emitResult = services.Emit(partition, image);
         _macroPartitionDiagnostics = LocalMacroDiagnostics.Combine(
-            signatureDiagnostics, RewriteLocalMacroDependencyCycles(emitResult.Diagnostics),
+            signatureDiagnostics, RewriteLocalMacroDependencyCycles(services, emitResult.Diagnostics),
             _macroSyntaxTrees, loweredMacroTrees);
         PerformanceInstrumentation.Macros.RecordLocalPartitionCompilation();
 
@@ -100,16 +126,6 @@ public partial class Compilation
             references ?? EnsureMacroContractsReference(_references),
             _macroReferences,
             Options.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
-    }
-
-    private void PrepareLocalMacroSignatures()
-    {
-        EnsureMacroSignatureCompilation();
-        if (_macroSignatureCompilation is null)
-            return;
-
-        _macroPartitionDiagnostics = RewriteLocalMacroDependencyCycles(
-            _macroSignatureCompilation.GetDiagnostics());
     }
 
     internal bool TryResolveLocalMacroDeclarationSymbol(
@@ -176,15 +192,15 @@ public partial class Compilation
     }
 
     private ImmutableArray<Diagnostic> RewriteLocalMacroDependencyCycles(
-        ImmutableArray<Diagnostic> diagnostics)
+        LocalMacroCompilationServices services, ImmutableArray<Diagnostic> diagnostics)
     {
         if (_syntaxTrees.Length == 0 || diagnostics.IsDefaultOrEmpty)
             return diagnostics;
 
-        return LocalMacroDiagnostics.RewriteDependencyCycles(_macroSyntaxTrees, diagnostics, ProbeMacroDependencies());
+        return LocalMacroDiagnostics.RewriteDependencyCycles(_macroSyntaxTrees, diagnostics, ProbeMacroDependencies(services));
     }
 
-    private IEnumerable<Diagnostic> ProbeMacroDependencies()
+    private IEnumerable<Diagnostic> ProbeMacroDependencies(LocalMacroCompilationServices services)
     {
         var probeCompilation = new Compilation(
             $"{AssemblyName}.MacroDependencyProbe",
@@ -195,7 +211,7 @@ public partial class Compilation
             Options.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
         foreach (var tree in _macroSyntaxTrees)
         {
-            foreach (var diagnostic in probeCompilation.GetDiagnostics(tree))
+            foreach (var diagnostic in services.GetDiagnostics(probeCompilation, tree))
                 yield return diagnostic;
         }
     }

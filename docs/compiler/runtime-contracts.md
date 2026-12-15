@@ -1,5 +1,11 @@
 # Runtime Contracts
 
+## Local macro compilation (2026-12-15)
+
+Both sources use `LocalMacroCompilationServices` for diagnostics, semantic lowering and stream emission. A null tree requests compilation-wide diagnostics. A dependency probe requests diagnostics for each authored macro tree in the combined compilation. The C# adapter supplies the live compiler operations. The Raven port currently exercises this boundary with shared tests.
+
+Unused macros still receive signature diagnostics. Activation can reuse an earlier success or failure, or lower and emit a fresh partition after rechecking any recovered declarations. Only the signature compilation needs to remain available for semantic queries. The temporary emission compilation is local to initialization.
+
 ## Macro dependency diagnostics (2026-12-15)
 
 The dependency check runs only for an unresolved name on an authored

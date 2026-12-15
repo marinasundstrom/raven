@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Local macro compilation (2026-12-15)
+
+Ported signature checks, activation, dependency probes, recovery, lowering and emission orchestration, and artifact reuse. A small internal service contract keeps the C# bootstrap adapter responsible for live semantic queries, lowering and emission. The temporary emission compilation no longer stays on the parent compilation.
+
+On .NET 11, 127 focused compiler tests and 5,582 C# parity cases passed. The isolated Raven assembly passed IL verification and 37 shared macro cases. Five new cases use controlled services to check both successful and failed reuse, signature-only checks, and recovery with and without a viable sibling. Native neoCLR and end-to-end Raven emission were not exercised by these cases.
+
 ## Local macro diagnostics (2026-12-15)
 
 Ported diagnostic merging and lazy consumer checks to Raven. Matching now preserves identical errors in distinct files and limits dependency-cycle rewrites to authored macro trees. The pre-fix probe retained only one of two files and misclassified a generated-tree diagnostic.
