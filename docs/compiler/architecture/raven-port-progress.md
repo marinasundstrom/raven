@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Shallow local binding (2026-12-15)
+
+The block declaration binder now creates source locals, tracks active names
+and scope depth, and reuses or upgrades declared symbols in both languages.
+It resolves annotations before probing initializers. Declaration seeding
+checks calls and function expressions in one traversal. Full speculative
+binding is limited to initializers containing a call and no longer repeats
+the preceding-statement scan. Accessibility and storage checks share a
+single source location.
+
+A full declarator reference previously missed the identifier-based lookup.
+The separate correction passed 182 focused tests, 5,968 C# parity cases
+and 418 isolated Raven cases. After the port, 195 focused tests, 5,981 C#
+parity cases and 431 isolated Raven cases passed on .NET 11. Both isolated
+assemblies passed IL verification. The Raven tests use the integration
+snapshot and supply lookup, validation, available type information and
+speculative binding through the test binder. Live workspace behavior was
+tested with the C# compiler.
+
 ## Preceding statement declarations (2026-12-15)
 
 The shared binder hierarchy now has a block declaration layer in both

@@ -59,8 +59,6 @@ partial class BlockBinder : BlockDeclarationBinder
         }
     }
 
-    private readonly Symbol _containingSymbol;
-    protected readonly Dictionary<string, (LocalSymbol Symbol, int Depth)> _locals = new();
     private readonly Dictionary<string, (SourceNamedTypeSymbol Symbol, int Depth)> _localTypes = new();
     private readonly List<(LocalSymbol Local, int Depth)> _localsToDispose = new();
     private readonly Dictionary<string, LabelSymbol> _labelsByName = new(StringComparer.Ordinal);
@@ -73,7 +71,6 @@ partial class BlockBinder : BlockDeclarationBinder
     private readonly InvocationResolver _invocationResolver;
     private readonly HashSet<SyntaxReferenceKey> _localDeclarationUpgradesInProgress = new();
     private readonly HashSet<Symbol> _isNotNullNarrowedSymbols = new(SymbolEqualityComparer.Default);
-    private int _scopeDepth;
     private bool _allowReturnsInExpression;
     private bool _allowReturnsInBlockExpressionsOnly;
     private int _loopDepth;
@@ -115,9 +112,8 @@ partial class BlockBinder : BlockDeclarationBinder
     private static bool IsInitOnly(PropertySymbol property)
         => property.SetMethod?.MethodKind == MethodKind.InitOnly;
 
-    public BlockBinder(Symbol containingSymbol, Binder parent) : base(parent)
+    public BlockBinder(Symbol containingSymbol, Binder parent) : base(containingSymbol, parent)
     {
-        _containingSymbol = containingSymbol;
         _invocationResolver = new InvocationResolver(this);
 
         if (parent is BlockBinder parentBlockBinder)
@@ -126,8 +122,6 @@ partial class BlockBinder : BlockDeclarationBinder
                 _targetTypeStack.Push(targetType);
         }
     }
-
-    public override Symbol ContainingSymbol => _containingSymbol;
 
     public override Symbol? BindDeclaredSymbol(SyntaxNode node)
     {
@@ -179,186 +173,13 @@ partial class BlockBinder : BlockDeclarationBinder
         return BindLocalDeclaration(variableDeclarator, declarationOnly: true).Local;
     }
 
-    internal LocalSymbol? TryDeclareLocalSymbolShallow(
-        VariableDeclaratorSyntax variableDeclarator,
-        bool allowInitializerBinding = true,
-        bool allowBoundInitializerBinding = true,
-        bool ensurePrecedingDeclarations = true)
-    {
-        if (variableDeclarator.Parent is not VariableDeclarationSyntax declaration)
-            return null;
+    protected override TypeInfo? GetAvailableInitializerInfo(ExpressionSyntax initializer)
+        => SemanticModel.TryGetAvailableTypeInfo(initializer, out var info) ? info : null;
 
-        var name = variableDeclarator.Identifier.ValueText;
-        if (variableDeclarator.Identifier.Text == "_" || variableDeclarator.Identifier.IsMissing)
-            return null;
+    protected override IDisposable EnterInitializerQuery() => EnterSemanticQueryScope();
 
-        if (ensurePrecedingDeclarations)
-            EnsurePrecedingStatementDeclarations(variableDeclarator);
-
-        if (TryGetDeclaredLocal(variableDeclarator, out var existingDeclaredLocal))
-        {
-            if (IsCompleteLocalDeclarationType(existingDeclaredLocal.Type) || !allowInitializerBinding)
-            {
-                RegisterLocalForCurrentLookup(name, existingDeclaredLocal);
-                return existingDeclaredLocal;
-            }
-        }
-
-        if (TryGetSameLocalFromCurrentLookup(name, variableDeclarator, out var sameLocal))
-        {
-            if (IsCompleteLocalDeclarationType(sameLocal.Type) || !allowInitializerBinding)
-            {
-                RegisterLocalForCurrentLookup(name, sameLocal);
-                OnLocalDeclared(sameLocal, variableDeclarator);
-                return sameLocal;
-            }
-        }
-
-        var isUseDeclaration = declaration.Parent is UseDeclarationStatementSyntax;
-        if (!isUseDeclaration &&
-            declaration.BindingKeyword.Kind is not (SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword or SyntaxKind.ConstKeyword))
-        {
-            return null;
-        }
-
-        var isMutable = declaration.BindingKeyword.Kind == SyntaxKind.VarKeyword;
-        var isConst = declaration.BindingKeyword.Kind == SyntaxKind.ConstKeyword;
-        var type = TryResolveLocalDeclaredTypeShallow(variableDeclarator)
-            ?? (allowInitializerBinding
-                ? TryInferLocalTypeFromExplicitGenericConstructorInitializer(variableDeclarator)
-                : null)
-            ?? (allowInitializerBinding || CanInferLocalTypeFromAvailableInitializerDuringDeclarationSeeding(variableDeclarator)
-                ? TryInferLocalTypeFromAvailableInitializer(variableDeclarator)
-                : null)
-            ?? (allowInitializerBinding && allowBoundInitializerBinding
-                ? TryInferLocalTypeFromBoundInitializer(variableDeclarator, ensurePrecedingDeclarations)
-                : null);
-        if (type is null && !allowInitializerBinding)
-            type = Compilation.ErrorTypeSymbol;
-
-        if (type is null)
-            return null;
-
-        var scopedKind = GetLocalScopedKind(declaration, type);
-        if (existingDeclaredLocal is not null &&
-            ShouldUpgradeLocalDeclarationType(existingDeclaredLocal.Type, type))
-        {
-            var upgradedLocal = CreateLocalSymbol(
-                variableDeclarator,
-                name,
-                isMutable,
-                type,
-                isConst,
-                scopedKind: scopedKind,
-                recordDeclaration: false);
-            _declarationState.ReplaceDeclaredLocal(existingDeclaredLocal, upgradedLocal, variableDeclarator);
-            return upgradedLocal;
-        }
-
-        return CreateLocalSymbol(variableDeclarator, name, isMutable, type, isConst, scopedKind: scopedKind);
-    }
-
-    private static bool CanInferLocalTypeFromAvailableInitializerDuringDeclarationSeeding(VariableDeclaratorSyntax variableDeclarator)
-    {
-        if (variableDeclarator.Initializer?.Value is not { } initializer)
-            return false;
-
-        return !initializer.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>().Any() &&
-            !initializer.DescendantNodesAndSelf().OfType<FunctionExpressionSyntax>().Any();
-    }
-
-    private TypeSymbol? TryInferLocalTypeFromExplicitGenericConstructorInitializer(VariableDeclaratorSyntax variableDeclarator)
-    {
-        if (variableDeclarator.TypeAnnotation is not null ||
-            variableDeclarator.Initializer?.Value is not InvocationExpressionSyntax
-            {
-                Expression: GenericNameSyntax genericName,
-                Initializer: null
-            } invocation ||
-            invocation.ArgumentList.Arguments.Count != 0)
-        {
-            return null;
-        }
-
-        if (LookupSymbols(genericName.Identifier.ValueText).OfType<MethodSymbol>().Any())
-            return null;
-
-        var result = BindTypeSyntax(genericName);
-        if (!result.Success || result.ResolvedType is not { } type)
-            return null;
-
-        if (type.TypeKind == TypeKind.Error || IsIncompleteGenericLocalType(type))
-            return null;
-
-        type = EnsureTypeAccessible(type, genericName.GetLocation());
-        return EnsureTypeValidForStorageLocation(type, genericName.GetLocation());
-    }
-
-    private TypeSymbol? TryResolveLocalDeclaredTypeShallow(VariableDeclaratorSyntax variableDeclarator)
-    {
-        if (variableDeclarator.TypeAnnotation?.Type is not { } typeSyntax)
-            return null;
-
-        var result = BindTypeSyntax(typeSyntax);
-        if (!result.Success || result.ResolvedType is null)
-            return Compilation.ErrorTypeSymbol;
-
-        var type = result.ResolvedType;
-        if (type.TypeKind == TypeKind.Error)
-            return type;
-
-        type = EnsureTypeAccessible(type, typeSyntax.GetLocation());
-        return EnsureTypeValidForStorageLocation(type, typeSyntax.GetLocation());
-    }
-
-    private TypeSymbol? TryInferLocalTypeFromAvailableInitializer(VariableDeclaratorSyntax variableDeclarator)
-    {
-        if (variableDeclarator.TypeAnnotation is not null ||
-            variableDeclarator.Initializer?.Value is not { } initializer)
-        {
-            return null;
-        }
-
-        if (!SemanticModel.TryGetAvailableTypeInfo(initializer, out var typeInfo))
-            return null;
-
-        var type = typeInfo.Type ?? typeInfo.ConvertedType;
-        if (type is null || type.TypeKind == TypeKind.Error)
-            return null;
-
-        type = TypeSymbolNormalization.NormalizeForInference(type);
-        type = EnsureTypeAccessible(type, initializer.GetLocation());
-        return EnsureTypeValidForStorageLocation(type, initializer.GetLocation());
-    }
-
-    private TypeSymbol? TryInferLocalTypeFromBoundInitializer(
-        VariableDeclaratorSyntax variableDeclarator,
-        bool ensurePrecedingDeclarations = true)
-    {
-        if (variableDeclarator.TypeAnnotation is not null ||
-            variableDeclarator.Initializer?.Value is not { } initializer)
-        {
-            return null;
-        }
-
-        if (!initializer.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>().Any())
-        {
-            return null;
-        }
-
-        if (ensurePrecedingDeclarations)
-            EnsurePrecedingStatementDeclarations(variableDeclarator);
-
-        using var _ = EnterSemanticQueryScope();
-        var boundInitializer = BindExpression(initializer);
-        var type = boundInitializer.Type ?? boundInitializer.GetConvertedType();
-        if (type is null || type.TypeKind == TypeKind.Error)
-            return null;
-
-        type = TypeSymbolNormalization.NormalizeForInference(type);
-        type = EnsureTypeAccessible(type, initializer.GetLocation());
-        return EnsureTypeValidForStorageLocation(type, initializer.GetLocation());
-    }
+    protected override TypeSymbol ValidateLocalType(TypeSymbol type, Location location)
+        => EnsureTypeValidForStorageLocation(EnsureTypeAccessible(type, location), location);
 
     protected override void DeclareVariable(VariableDeclaratorSyntax declarator, bool precedingReady)
     {
@@ -817,16 +638,6 @@ partial class BlockBinder : BlockDeclarationBinder
         return declarator;
     }
 
-    private static ScopedKind GetLocalScopedKind(
-        VariableDeclarationSyntax declaration,
-        TypeSymbol type)
-    {
-        if (!declaration.ScopedKeyword.IsKind(SyntaxKind.ScopedKeyword))
-            return ScopedKind.None;
-
-        return type is RefTypeSymbol ? ScopedKind.ScopedRef : ScopedKind.ScopedValue;
-    }
-
     private bool TryBindExistingLocalDeclaration(
         VariableDeclaratorSyntax variableDeclarator,
         string name,
@@ -864,24 +675,6 @@ partial class BlockBinder : BlockDeclarationBinder
         return false;
     }
 
-    private bool TryGetSameLocalFromCurrentLookup(
-        string name,
-        VariableDeclaratorSyntax variableDeclarator,
-        out LocalSymbol local)
-    {
-        foreach (var symbol in LookupLocalDeclarationSymbols(name, includeTypeFields: false).OfType<LocalSymbol>())
-        {
-            if (!IsSameDeclaringSyntax(symbol, variableDeclarator))
-                continue;
-
-            local = symbol;
-            return true;
-        }
-
-        local = null!;
-        return false;
-    }
-
     private bool TryLookupDeclarationForShadowing(string name, out Symbol symbol)
     {
         foreach (var candidate in LookupLocalDeclarationSymbols(name, includeTypeFields: true))
@@ -897,7 +690,7 @@ partial class BlockBinder : BlockDeclarationBinder
         return false;
     }
 
-    private IEnumerable<Symbol> LookupLocalDeclarationSymbols(string name, bool includeTypeFields)
+    protected override IEnumerable<Symbol> LookupLocalDeclarationSymbols(string name, bool includeTypeFields)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         Binder? current = this;
@@ -1000,12 +793,6 @@ partial class BlockBinder : BlockDeclarationBinder
             current = current.ParentBinder;
         }
     }
-
-    private static bool IsSameDeclaringSyntax(Symbol symbol, VariableDeclaratorSyntax variableDeclarator)
-        => symbol.DeclaringSyntaxReferences.Any(reference =>
-            reference.SyntaxTree == variableDeclarator.SyntaxTree &&
-            (reference.Span == variableDeclarator.Span ||
-             reference.Span == variableDeclarator.Identifier.Span));
 
     private static BoundAddressOfExpression? TryGetFixedAddressInitializer(BoundExpression? expression)
     {
@@ -1270,49 +1057,9 @@ partial class BlockBinder : BlockDeclarationBinder
         };
     }
 
-    private SourceLocalSymbol CreateLocalSymbol(
-        SyntaxNode declaringSyntax,
-        string name,
-        bool isMutable,
-        TypeSymbol type,
-        bool isConst = false,
-        object? constantValue = null,
-        ScopedKind scopedKind = ScopedKind.None,
-        bool recordDeclaration = true)
-    {
-        var location = declaringSyntax is VariableDeclaratorSyntax variableDeclarator
-            ? variableDeclarator.Identifier.GetLocation()
-            : declaringSyntax.GetLocation();
-        var syntaxReferences = GetDeclaringSyntaxReferences(declaringSyntax);
-
-        var symbol = new SourceLocalSymbol(
-            name,
-            type,
-            isMutable,
-            _containingSymbol,
-            _containingSymbol?.ContainingType as NamedTypeSymbol,
-            _containingSymbol?.ContainingNamespace,
-            [location],
-            syntaxReferences,
-            isConst,
-            constantValue,
-            scopedKind);
-
-        RegisterLocalForCurrentLookup(name, symbol);
-        if (recordDeclaration)
-            OnLocalDeclared(symbol, declaringSyntax);
-        return symbol;
-    }
-
-    private void RegisterLocalForCurrentLookup(string name, LocalSymbol local)
-        => _locals[name] = (local, _scopeDepth);
-
     private bool IsValidUseDeclarationTarget(TypeSymbol type, bool preferAsync)
         => !type.IsNullable &&
            UseDisposalUtilities.SupportsUseDisposal(Compilation, type, preferAsync);
-
-    protected virtual void OnLocalDeclared(LocalSymbol local, SyntaxNode declaringSyntax)
-        => _declarationState.AddDeclaredLocal(local, declaringSyntax);
 
     internal ImmutableArray<LocalSymbol> GetDeclaredLocalsForTesting()
         => _declarationState.DeclaredLocals;
@@ -1389,9 +1136,6 @@ partial class BlockBinder : BlockDeclarationBinder
             syntaxReferences,
             isImplicitlyDeclared: true);
     }
-
-    private static SyntaxReference[] GetDeclaringSyntaxReferences(SyntaxNode syntax)
-        => syntax.SyntaxTree is null ? [] : [syntax.GetReference()];
 
     public override BoundStatement BindStatement(StatementSyntax statement)
     {

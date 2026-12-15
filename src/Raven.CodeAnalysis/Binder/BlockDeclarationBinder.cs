@@ -5,8 +5,11 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal abstract class BlockDeclarationBinder(Binder? parent) : Binder(parent)
+internal abstract partial class BlockDeclarationBinder(Symbol containingSymbol, Binder? parent) : Binder(parent)
 {
+    protected readonly Symbol _containingSymbol = containingSymbol;
+    public override Symbol ContainingSymbol => _containingSymbol;
+
     protected readonly object _executionGate = new();
     protected readonly BlockDeclarationState _declarationState = new();
     protected readonly StatementDeclarationProgress _statementDeclarationProgress = new();

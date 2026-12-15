@@ -4,7 +4,11 @@ import System.Diagnostics.CodeAnalysis.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal abstract class BlockDeclarationBinder(parent: Binder?) : Binder(parent) {
+internal abstract partial class BlockDeclarationBinder(containingSymbol: Symbol, parent: Binder?) : Binder(parent) {
+    protected readonly field _containingSymbol: Symbol = containingSymbol
+
+    override val ContainingSymbol: Symbol => _containingSymbol
+
     protected readonly field _executionGate: object = object()
 
     protected readonly field _declarationState: BlockDeclarationState = BlockDeclarationState()

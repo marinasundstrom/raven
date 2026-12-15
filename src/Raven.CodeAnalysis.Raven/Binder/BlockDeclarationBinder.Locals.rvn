@@ -1,0 +1,213 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class BlockDeclarationBinder {
+    protected readonly field _locals: Dictionary<string, (Symbol: LocalSymbol, Depth: int)> =
+        Dictionary<string, (Symbol: LocalSymbol, Depth: int)>()
+
+    protected field _scopeDepth: int
+
+    protected abstract func LookupLocalDeclarationSymbols(name: string, includeTypeFields: bool) -> IEnumerable<Symbol>
+
+    protected abstract func GetAvailableInitializerInfo(initializer: ExpressionSyntax) -> TypeInfo?
+
+    protected abstract func EnterInitializerQuery() -> IDisposable
+
+    protected abstract func ValidateLocalType(type: TypeSymbol, location: Location) -> TypeSymbol
+
+    internal func TryDeclareLocalSymbolShallow(variableDeclarator: VariableDeclaratorSyntax,
+        allowInitializerBinding: bool = true, allowBoundInitializerBinding: bool = true,
+        ensurePrecedingDeclarations: bool = true) -> LocalSymbol? {
+        let declaration: VariableDeclarationSyntax = variableDeclarator.Parent else {
+            return null
+        }
+        let identifier = variableDeclarator.Identifier
+        if identifier.IsMissing || identifier.Text == "_" {
+            return null
+        }
+
+        if ensurePrecedingDeclarations {
+            EnsurePrecedingStatementDeclarations(variableDeclarator)
+        }
+
+        let name = identifier.ValueText
+        TryGetDeclaredLocal(variableDeclarator, out let existing)
+        if existing is LocalSymbol declared && (!allowInitializerBinding || IsCompleteLocalDeclarationType(declared.Type)) {
+            RegisterLocalForCurrentLookup(name, declared)
+            return declared
+        }
+
+        if TryGetSameLocalFromCurrentLookup(name, variableDeclarator, out let same) &&
+            same is LocalSymbol active && (!allowInitializerBinding || IsCompleteLocalDeclarationType(active.Type)) {
+            RegisterLocalForCurrentLookup(name, active)
+            OnLocalDeclared(active, variableDeclarator)
+            return active
+        }
+
+        let kind = declaration.BindingKeyword.Kind
+        if declaration.Parent is not UseDeclarationStatementSyntax &&
+            !BlockDeclarationSyntax.IsDeclarationBindingKeyword(kind) && kind != SyntaxKind.ConstKeyword {
+            return null
+        }
+
+        let inferred = ResolveShallowType(variableDeclarator, allowInitializerBinding, allowBoundInitializerBinding)
+        if inferred is null && allowInitializerBinding {
+            return null
+        }
+        let type = inferred ?? BindingRuntime.ErrorTypeSymbol
+        let upgrade = existing is LocalSymbol previous && ShouldUpgradeLocalDeclarationType(previous.Type, type)
+        let local = CreateLocalSymbol(variableDeclarator, name, kind == SyntaxKind.VarKeyword, type,
+            kind == SyntaxKind.ConstKeyword, scopedKind: GetLocalScopedKind(declaration, type), recordDeclaration: !upgrade)
+        if upgrade && existing is LocalSymbol oldLocal {
+            _declarationState.ReplaceDeclaredLocal(oldLocal, local, variableDeclarator)
+        }
+        return local
+    }
+
+    private func ResolveShallowType(declarator: VariableDeclaratorSyntax, allowInitializer: bool, allowBound: bool) -> TypeSymbol? {
+        if let annotation: TypeSyntax = declarator.TypeAnnotation?.Type {
+            let result = BindTypeSyntax(annotation)
+            if result.Success && result.ResolvedType is TypeSymbol declared {
+                return if declared.TypeKind == TypeKind.Error {
+                    declared
+                } else {
+                    ValidateLocalType(declared, annotation.GetLocation())
+                }
+            }
+            return BindingRuntime.ErrorTypeSymbol
+        }
+
+        let initializer: ExpressionSyntax = declarator.Initializer?.Value else {
+            return null
+        }
+        if !allowInitializer {
+            for node in initializer.DescendantNodesAndSelf() {
+                if node is InvocationExpressionSyntax or FunctionExpressionSyntax {
+                    return null
+                }
+            }
+        } else if initializer is InvocationExpressionSyntax call && call.Expression is GenericNameSyntax generic &&
+            call.Initializer is null && call.ArgumentList.Arguments.Count == 0 {
+            if let constructed: TypeSymbol = TryResolveConstructor(generic) {
+                return constructed
+            }
+        }
+
+        let info = GetAvailableInitializerInfo(initializer)
+        if let available: TypeSymbol = NormalizeInitializerType(info?.Type ?? info?.ConvertedType, initializer) {
+            return available
+        }
+
+        if allowInitializer && allowBound {
+            for node in initializer.DescendantNodesAndSelf() {
+                if node is not InvocationExpressionSyntax {
+                    continue
+                }
+
+                use scope = EnterInitializerQuery()
+                let bound = BindExpression(initializer)
+                return NormalizeInitializerType(bound.Type ?? bound.GetConvertedType(), initializer)
+            }
+        }
+
+        return null
+    }
+
+    private func TryResolveConstructor(generic: GenericNameSyntax) -> TypeSymbol? {
+        for symbol in LookupSymbols(generic.Identifier.ValueText) {
+            if symbol is MethodSymbol {
+                return null
+            }
+        }
+
+        let result = BindTypeSyntax(generic)
+        let type: TypeSymbol = result.ResolvedType else {
+            return null
+        }
+        if !result.Success || type.TypeKind == TypeKind.Error || IsIncompleteGenericLocalType(type) {
+            return null
+        }
+
+        return ValidateLocalType(type, generic.GetLocation())
+    }
+
+    private func NormalizeInitializerType(type: TypeSymbol?, initializer: ExpressionSyntax) -> TypeSymbol? {
+        let value: TypeSymbol = type else {
+            return null
+        }
+        if value.TypeKind == TypeKind.Error {
+            return null
+        }
+        return ValidateLocalType(TypeSymbolNormalization.NormalizeForInference(value), initializer.GetLocation())
+    }
+
+    protected static func GetLocalScopedKind(declaration: VariableDeclarationSyntax, type: TypeSymbol) -> ScopedKind {
+        if declaration.ScopedKeyword.Kind != SyntaxKind.ScopedKeyword {
+            return ScopedKind.None
+        }
+
+        return if type is RefTypeSymbol then ScopedKind.ScopedRef else ScopedKind.ScopedValue
+    }
+
+    protected func TryGetSameLocalFromCurrentLookup(name: string, declarator: VariableDeclaratorSyntax,
+        [NotNullWhen(true)] out local: LocalSymbol?) -> bool {
+        for symbol in LookupLocalDeclarationSymbols(name, includeTypeFields: false) {
+            if symbol is LocalSymbol candidate && IsSameDeclaringSyntax(candidate, declarator) {
+                local = candidate
+                return true
+            }
+        }
+
+        local = null
+        return false
+    }
+
+    protected static func IsSameDeclaringSyntax(symbol: Symbol, declarator: VariableDeclaratorSyntax) -> bool {
+        for reference in symbol.DeclaringSyntaxReferences {
+            if reference.SyntaxTree == declarator.SyntaxTree &&
+                (reference.Span == declarator.Span || reference.Span == declarator.Identifier.Span) {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    protected func CreateLocalSymbol(declaringSyntax: SyntaxNode, name: string, isMutable: bool,
+        type: TypeSymbol, isConst: bool = false, constantValue: object? = null,
+        scopedKind: ScopedKind = ScopedKind.None, recordDeclaration: bool = true) -> SourceLocalSymbol {
+        let location = if let variable: VariableDeclaratorSyntax = declaringSyntax {
+            variable.Identifier.GetLocation()
+        } else {
+            declaringSyntax.GetLocation()
+        }
+        let symbol = SourceLocalSymbol(name, type, isMutable, _containingSymbol,
+            _containingSymbol.ContainingType as NamedTypeSymbol, _containingSymbol.ContainingNamespace,
+            [location], GetDeclaringSyntaxReferences(declaringSyntax), isConst, constantValue, scopedKind)
+        RegisterLocalForCurrentLookup(name, symbol)
+        if recordDeclaration {
+            OnLocalDeclared(symbol, declaringSyntax)
+        }
+        return symbol
+    }
+
+    protected static func GetDeclaringSyntaxReferences(syntax: SyntaxNode) -> SyntaxReference[] {
+        if syntax.SyntaxTree is null {
+            return []
+        }
+        return [syntax.GetReference()]
+    }
+
+    protected func RegisterLocalForCurrentLookup(name: string, local: LocalSymbol) {
+        _locals[name] = (local, _scopeDepth)
+    }
+
+    protected virtual func OnLocalDeclared(local: LocalSymbol, declaringSyntax: SyntaxNode) {
+        _declarationState.AddDeclaredLocal(local, declaringSyntax)
+    }
+}

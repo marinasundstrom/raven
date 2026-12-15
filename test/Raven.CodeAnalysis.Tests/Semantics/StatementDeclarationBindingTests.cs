@@ -6,6 +6,7 @@ using Raven.CodeAnalysis.Syntax;
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
 using DeclarationBinder = Raven.CodeAnalysis.BlockDeclarationBinder;
+using ScopeRuntime = Raven.CodeAnalysis.BinderRuntime;
 
 namespace Raven.CodeAnalysis.Tests;
 
@@ -110,6 +111,112 @@ public sealed class StatementDeclarationBindingTests
         Assert.False(Scope.CanUpgrade(CompleteType(), generic));
     }
 
+    [Theory]
+    [InlineData("let", false, false, ScopedKind.None)]
+    [InlineData("var", true, false, ScopedKind.None)]
+    [InlineData("val", false, false, ScopedKind.None)]
+    [InlineData("const", false, true, ScopedKind.None)]
+    [InlineData("scoped let", false, false, ScopedKind.ScopedValue)]
+    public void ShallowAnnotatedLocalRetainsSourceAndBindingKind(string keyword, bool mutable, bool constant, ScopedKind scoped)
+    {
+        var node = Variable(Parse($"{keyword} item: int = Read()"), "item");
+        var binder = new Scope();
+        var local = Assert.IsAssignableFrom<LocalSymbol>(binder.TryDeclareLocalSymbolShallow(node));
+        Assert.Same(binder.Item, local.Type);
+        Assert.Same(binder.ContainingSymbol, local.ContainingSymbol);
+        Assert.Equal(mutable, local.IsMutable);
+        Assert.Equal(constant, local.IsConst);
+        Assert.Equal(scoped, local.ScopedKind);
+        Assert.Equal(node.Identifier.Span, Assert.Single(local.Locations).SourceSpan);
+        Assert.Same(node, Assert.Single(local.DeclaringSyntaxReferences).GetSyntax());
+        Assert.Same(local, binder.TryDeclareLocalSymbolShallow(node));
+        Assert.Same(local, binder.Current);
+        Assert.Equal(1, binder.Version);
+        Assert.Equal(["validate"], binder.Events);
+    }
+
+    [Theory]
+    [InlineData("Read()")]
+    [InlineData("1 + Read()")]
+    [InlineData("func() => 1")]
+    public void SeedingDefersCallsAndClosuresThenUpgradesFromAvailableType(string initializer)
+    {
+        var node = Variable(Parse($"let item = {initializer}"), "item");
+        var binder = new Scope();
+        binder.Available = new TypeInfo(null, binder.Item);
+        var placeholder = binder.TryDeclareLocalSymbolShallow(node, allowInitializerBinding: false);
+        Assert.Same(binder.Error, placeholder!.Type);
+        Assert.Same(placeholder, binder.TryDeclareLocalSymbolShallow(node, allowInitializerBinding: false));
+        Assert.Empty(binder.Events);
+
+        var upgraded = binder.TryDeclareLocalSymbolShallow(node, allowBoundInitializerBinding: false);
+        Assert.NotSame(placeholder, upgraded);
+        Assert.Same(binder.Item, upgraded!.Type);
+        Assert.Same(upgraded, binder.Current);
+        Assert.Same(upgraded, binder.TryDeclareLocalSymbolShallow(node));
+        Assert.Equal(2, binder.Version);
+        Assert.Equal(["available", "validate"], binder.Events);
+    }
+
+    [Fact]
+    public void SeedingMayUseAvailableSimpleInitializer()
+    {
+        var node = Variable(Parse("let item = 1"), "item");
+        var binder = new Scope();
+        binder.Available = new TypeInfo(binder.Item, null);
+        Assert.Same(binder.Item, binder.TryDeclareLocalSymbolShallow(node, allowInitializerBinding: false)!.Type);
+        Assert.Equal(["available", "validate"], binder.Events);
+    }
+
+    [Fact]
+    public void BoundFallbackIsSpeculativeAndRequiresAnInvocation()
+    {
+        var binder = new Scope();
+        var node = Variable(Parse("let item = Read()"), "item");
+        Assert.Null(binder.TryDeclareLocalSymbolShallow(node, allowBoundInitializerBinding: false));
+        Assert.Null(binder.TryDeclareLocalSymbolShallow(Variable(Parse("let item = unknown"), "item")));
+        Assert.Equal(["available", "available"], binder.Events);
+        binder.Events.Clear();
+        var local = binder.TryDeclareLocalSymbolShallow(node);
+        Assert.Same(binder.Item, local!.Type);
+        Assert.Equal(["available", "bind", "validate"], binder.Events);
+        Assert.False(binder.Diagnostics.IsReportingDisabled);
+    }
+
+    [Fact]
+    public void MethodWithGenericNameSuppressesConstructorShortcut()
+    {
+        var binder = new Scope { Method = Make<MethodSymbol>(SymbolKind.Method, "Box") };
+        var node = Variable(Parse("let item = Box<int>()"), "item");
+        Assert.Null(binder.TryDeclareLocalSymbolShallow(node, allowBoundInitializerBinding: false));
+        Assert.Equal(["lookup Box", "available"], binder.Events);
+    }
+
+    [Fact]
+    public void ActiveLocalIsReusedOnlyForTheSameDeclarationAndTree()
+    {
+        var binder = new Scope();
+        var node = Variable(Parse("let item = input"), "item");
+        var active = Make<LocalSymbol>(SymbolKind.Local, "item");
+        Set(active, "get_Type", binder.Item);
+        Set(active, "get_DeclaringSyntaxReferences", ImmutableArray.Create(node.GetReference()));
+        binder.Active = active;
+        Assert.Null(binder.TryDeclareLocalSymbolShallow(Variable(Parse("let item = input"), "item")));
+        Assert.Same(active, binder.TryDeclareLocalSymbolShallow(node));
+        Assert.Same(active, binder.Current);
+        Assert.Equal(1, binder.Version);
+    }
+
+    [Fact]
+    public void DiscardNeverEntersLookup()
+    {
+        var binder = new Scope();
+        var node = Variable(Parse("let _ = Read()"), "_");
+        Assert.Null(binder.TryDeclareLocalSymbolShallow(node));
+        Assert.Empty(binder.Events);
+        Assert.Equal(0, binder.Version);
+    }
+
     private static NamedTypeSymbol CompleteType()
     {
         var type = Named("Core", "Item");
@@ -127,8 +234,58 @@ public sealed class StatementDeclarationBindingTests
     private static VariableDeclaratorSyntax Variable(SyntaxNode root, string name)
         => root.DescendantNodes().OfType<VariableDeclaratorSyntax>().Single(node => node.Identifier.ValueText == name);
 
-    private sealed class Scope() : DeclarationBinder(null)
+    private sealed class Scope : DeclarationBinder
     {
+        public Scope() : base(Make<MethodSymbol>(SymbolKind.Method, "Read"), null)
+        {
+            BindingRuntime = Make<ScopeRuntime>(SymbolKind.Assembly, "Compilation");
+            Set(BindingRuntime, "get_ErrorTypeSymbol", Error);
+            Set(BindingRuntime, "get_AllowNullableValueTypes", true);
+            Set(BindingRuntime, "GetSpecialType", Item);
+            Set(BindingRuntime, "NormalizeResolvedTypeForTarget", (Func<object?[]?, object?>)(args =>
+                ((TypeSymbol)args![0]!, (NamedTypeSymbol?)args[1])));
+        }
+
+        protected override ScopeRuntime BindingRuntime { get; }
+        public NamedTypeSymbol Item { get; } = CompleteType();
+        public ErrorTypeSymbol Error { get; } = Make<ErrorTypeSymbol>(SymbolKind.Type, "Error", TypeKind.Error);
+        public TypeInfo? Available { get; set; }
+        public LocalSymbol? Active { get; set; }
+        public MethodSymbol? Method { get; init; }
+        public LocalSymbol Current => _locals["item"].Item1;
+        public int Version => _declarationState.Version;
+
+        protected override IEnumerable<Symbol> LookupLocalDeclarationSymbols(string name, bool includeTypeFields)
+            => Active is null ? [] : [Active];
+
+        public override IEnumerable<Symbol> LookupSymbols(string name)
+        {
+            Events.Add("lookup " + name);
+            return Method is null ? [] : [Method];
+        }
+
+        protected override TypeInfo? GetAvailableInitializerInfo(ExpressionSyntax initializer)
+        {
+            Events.Add("available");
+            return Available;
+        }
+
+        protected override IDisposable EnterInitializerQuery() => Diagnostics.CreateNonReportingScope();
+
+        public override BoundExpression BindExpression(ExpressionSyntax expression)
+        {
+            Assert.True(Diagnostics.IsReportingDisabled);
+            Events.Add("bind");
+            return new BoundTypeExpression(Item);
+        }
+
+        protected override TypeSymbol ValidateLocalType(TypeSymbol type, Location location)
+        {
+            Events.Add("validate");
+            return type;
+        }
+
+
         public List<string> Events { get; } = [];
         public int TrackedParents => _statementDeclarationProgress.Count;
         public void Seed(SyntaxNode node) => EnsurePrecedingStatementDeclarations(node);
