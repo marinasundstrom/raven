@@ -8,6 +8,32 @@ namespace Raven.CodeAnalysis.Tests;
 
 public class GenericMethodGroupContextTests
 {
+    [Theory]
+    [InlineData(42, TypeCode.Int32)]
+    [InlineData("text", TypeCode.String)]
+    [Trait("Target", "DotNet")]
+    public void InterfaceMethodGroupCapturesGenericReceiver(object value, TypeCode expected)
+    {
+        const string source = """
+            import System.*
+            class Operations {
+                static func Capture<T>(value: T) -> Func<TypeCode> where T: IConvertible {
+                    return value.GetTypeCode
+                }
+            }
+            """;
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("generic_receiver", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(source)).AddReferences(references);
+        using var stream = new MemoryStream();
+        var emitted = compilation.Emit(stream);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var capture = loaded.Assembly.GetType("Operations", true)!.GetMethod("Capture")!.MakeGenericMethod(value.GetType());
+        var callback = Assert.IsType<Func<TypeCode>>(capture.Invoke(null, [value]));
+        Assert.Equal(expected, callback());
+    }
+
     [Fact]
     [Trait("Target", "DotNet")]
     public void GetOrAddSelectsMethodGroupFactoryForArrayValues()

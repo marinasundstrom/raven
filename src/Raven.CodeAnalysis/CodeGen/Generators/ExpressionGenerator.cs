@@ -891,7 +891,7 @@ internal partial class ExpressionGenerator : Generator
 
             EmitExpression(receiver);
 
-            if (receiver.Type is { IsValueType: true } receiverType)
+            if (receiver.Type is { } receiverType && (receiverType is TypeParameterSymbol || receiverType.IsValueType))
                 ILGenerator.Emit(OpCodes.Box, ResolveClrType(receiverType));
 
             if (!BoundReceiverFacts.IsBaseReceiver(receiver) && method.ContainingType is { IsValueType: false } &&

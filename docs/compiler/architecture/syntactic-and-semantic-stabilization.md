@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Generic method groups (2026-12-15)
+
+Passing `services.IsChecked` from the expression classifier to the numeric
+evaluator produced unverifiable IL. Tests with a reference service passed,
+but capturing `IConvertible.GetTypeCode` on an integer threw
+`InvalidProgramException`. The .NET emitter now supplies an object receiver
+for either instantiation. The regression invokes the resulting delegates
+for both integer and string values.
+
 ## Promoted properties after an edit (2026-12-15)
 
 The member hover fixture used a plain constructor parameter as a public

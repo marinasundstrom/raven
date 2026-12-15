@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Fixed invalid .NET delegates created from interface methods on generic receivers, including struct implementations.
+
 - 2026-12-15: Fixed post-edit symbol queries that returned the constructor parameter for a promoted property such as `user.Name`.
 
 - 2026-12-15: Preserved diagnostics when reusing a runnable file and separated diagnostic entries for distinct macro declarations.

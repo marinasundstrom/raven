@@ -1,5 +1,12 @@
 # Runtime Contracts
 
+## Generic receivers in .NET delegates (2026-12-15)
+
+A closed instance delegate requires an object target. The .NET emitter
+boxes a type parameter before resolving the virtual method and constructing
+the delegate. This preserves reference identity for class instantiations and
+captures a boxed copy for value types. This change concerns CLI emission only.
+
 ## Promoted properties across incremental queries (2026-12-15)
 
 A parameter declaration can also supply the syntax for a property or
