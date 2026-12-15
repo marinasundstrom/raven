@@ -523,6 +523,7 @@ class C {
 
         var accessorSymbol = Assert.IsType<SourceMethodSymbol>(model.GetDeclaredSymbol(accessorSyntax));
         Assert.True(accessorSymbol.IsAsync);
+        Assert.Empty(compilation.GetDiagnostics(tree));
         Assert.Empty(compilation.GetDiagnostics());
     }
 

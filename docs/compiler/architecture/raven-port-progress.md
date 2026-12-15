@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bound async diagnostic decisions (2026-12-15)
+
+The Raven diagnostic collector now checks the bound body for suspension and tests
+task-returning accessors for a convertible return expression. Both implementations
+skip binding when syntax already establishes an await. The C# host still supplies
+the bound body and accessor return type. Shared tests cover convertible and
+incompatible returns, and the getter integration test checks both tree and full
+compilation diagnostics.
+
+On .NET 11, 163 focused tests and 6,898 C# parity tests passed. The isolated Raven
+component passed IL verification and 80 shared tests against the bootstrap snapshot
+with test binding services. This does not exercise a self-hosted binder. The neoCLR
+metadata probe passed and the imported conversion, record copy and consumer images
+each returned 42 in the interpreter. These probes do not cover native async execution.
+
 ## Bound await analysis (2026-12-15)
 
 Extracted the await walker from the C# async lowerer and ported it to

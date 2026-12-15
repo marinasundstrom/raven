@@ -9,7 +9,7 @@ import System.Threading.*
 import Raven.CodeAnalysis.Diagnostics.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal interface CompilationDiagnosticServices : DiagnosticSetupServices {
+internal interface CompilationDiagnosticServices : DiagnosticSetupServices, AsyncReturnTypeServices, TypeInferenceServices {
     func GetTargetDiagnostic() -> Diagnostic?
 
     val RegistryDiagnostics: ImmutableArray<Diagnostic> { get; }
@@ -22,7 +22,8 @@ internal interface CompilationDiagnosticServices : DiagnosticSetupServices {
 
     func GetBindableGlobalStatements(root: CompilationUnitSyntax) -> IReadOnlyList<GlobalStatementSyntax>
 
-    func HasBoundAwaitOrTaskReturn(tree: SyntaxTree, declaration: SyntaxNode, body: SyntaxNode) -> bool
+    func GetAsyncBody(tree: SyntaxTree, body: SyntaxNode, accessor: AccessorDeclarationSyntax?,
+        out accessorReturnType: TypeSymbol?) -> BoundNode?
 }
 
 public open partial class Compilation {
@@ -168,8 +169,24 @@ public open partial class Compilation {
         let syntax: SyntaxNode = body else {
             return false
         }
-        return ContainsAwaitExpressionOutsideNestedFunctions(syntax) ||
-            services.HasBoundAwaitOrTaskReturn(tree, declaration, syntax)
+        if ContainsAwaitExpressionOutsideNestedFunctions(syntax) {
+            return true
+        }
+
+        let bound: BoundNode = services.GetAsyncBody(tree, syntax, declaration as AccessorDeclarationSyntax, out let result) else {
+            return false
+        }
+        if bound is BoundBlockStatement block && result is { TypeKind: not TypeKind.Error } returnType &&
+            AsyncReturnTypeUtilities.ExtractAsyncResultType(services, returnType) is { SpecialType: SpecialType.System_Unit or SpecialType.System_Void } {
+            for statement in block.Statements {
+                if statement is BoundReturnStatement { Expression: { Type: { TypeKind: not TypeKind.Error } expressionType } } &&
+                    services.ClassifyConversion(expressionType, returnType, includeUserDefined: true).Exists {
+                    return true
+                }
+            }
+        }
+
+        return BoundAwaitAnalysis.ContainsAwait(bound)
     }
 
     private readonly field _sourceDiagnosticSuppressionMaps: ConcurrentDictionary<SyntaxTree, SourceDiagnosticSuppressionMap> =

@@ -3,6 +3,8 @@ using System.Collections.Immutable;
 using Raven.CodeAnalysis.Syntax;
 using Raven.CodeAnalysis.Text;
 
+using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
+
 namespace Raven.CodeAnalysis.Tests;
 
 [Trait("Target", "Shared")]
@@ -100,6 +102,34 @@ public sealed class CompilationDiagnosticCollectionTests
         }
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void TaskAccessorRequiresAConvertibleReturn(bool convertible, bool keep)
+    {
+        const string source = "class C { val Value: Task { async get { return Work() } } }";
+        var tree = SyntaxTree.ParseText(source);
+        var compilation = Compilation.Create("collection", [tree]);
+        var warning = Diagnostic.Create(CompilerDiagnostics.AsyncLacksAwait,
+            Location.Create(tree, new TextSpan(source.IndexOf("get", StringComparison.Ordinal), 3)));
+        var task = Named("Core", "System.Threading.Tasks.Task");
+        Set(task, "get_SpecialType", SpecialType.System_Threading_Tasks_Task);
+        Set(task, "get_IsNullable", false);
+        var value = new BoundDefaultValueExpression(Named("Core", "Example.Value"));
+        var services = new Services
+        {
+            Model = _ => ImmutableList.Create(warning),
+            AccessorType = task,
+            Body = new BoundBlockStatement([new BoundReturnStatement(null), new BoundReturnStatement(value)]),
+            Convertible = convertible
+        };
+
+        var result = compilation.CollectCompilationDiagnostics(services, tree);
+        Assert.Equal(keep, result.Contains(warning));
+        Assert.Equal(1, services.BoundQueries);
+        Assert.Equal(1, services.ConversionQueries);
+    }
+
     [Fact]
     public void FatalSetupFailuresBypassSuppressionAndInvalidTreesAreRejected()
     {
@@ -155,10 +185,42 @@ public sealed class CompilationDiagnosticCollectionTests
             return root.Members.OfType<GlobalStatementSyntax>().ToArray();
         }
 
-        public bool HasBoundAwaitOrTaskReturn(SyntaxTree tree, SyntaxNode declaration, SyntaxNode body)
+        internal TypeSymbol? AccessorType { get; init; }
+        internal BoundNode? Body { get; init; }
+        internal bool Convertible { get; init; }
+        internal int ConversionQueries { get; private set; }
+        public RuntimeIterationContract? RuntimeIterationContract => null;
+        public TypeSymbol ErrorTypeSymbol => throw new InvalidOperationException();
+        public NamedTypeSymbol? GetTypeByMetadataName(string metadataName) => throw new InvalidOperationException();
+
+        public NamedTypeSymbol GetSpecialType(SpecialType specialType)
+        {
+            Assert.Equal(SpecialType.System_Unit, specialType);
+            var unit = Named("Core", "System.Unit");
+            Set(unit, "get_SpecialType", specialType);
+            return unit;
+        }
+
+        public Conversion ClassifyConversion(TypeSymbol source, TypeSymbol destination, bool includeUserDefined)
+        {
+            ConversionQueries++;
+            Assert.Same(AccessorType, destination);
+            Assert.True(includeUserDefined);
+            return Convertible ? new Conversion(isImplicit: true, isReference: true) : Conversion.None;
+        }
+
+        public BoundNode? GetAsyncBody(SyntaxTree tree, SyntaxNode body, AccessorDeclarationSyntax? accessor,
+            out TypeSymbol? accessorReturnType)
         {
             BoundQueries++;
-            return BoundAwait;
+            accessorReturnType = accessor is null ? null : AccessorType;
+            if (!BoundAwait)
+                return Body;
+
+            var type = Named("Core", "Example.Value");
+            return new BoundAwaitExpression(new BoundDefaultValueExpression(type), type, type,
+                Make<MethodSymbol>(SymbolKind.Method, "GetAwaiter"), Make<MethodSymbol>(SymbolKind.Method, "GetResult"),
+                Make<PropertySymbol>(SymbolKind.Property, "IsCompleted"));
         }
     }
 }

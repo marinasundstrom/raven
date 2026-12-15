@@ -7,7 +7,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal interface CompilationDiagnosticServices : DiagnosticSetupServices
+internal interface CompilationDiagnosticServices : DiagnosticSetupServices, AsyncReturnTypeServices, TypeInferenceServices
 {
     Diagnostic? GetTargetDiagnostic();
     ImmutableArray<Diagnostic> RegistryDiagnostics { get; }
@@ -15,7 +15,7 @@ internal interface CompilationDiagnosticServices : DiagnosticSetupServices
     bool HasEntryPoint(CancellationToken cancellationToken);
     IImmutableList<Diagnostic> GetModelDiagnostics(SyntaxTree tree, CancellationToken cancellationToken);
     IReadOnlyList<GlobalStatementSyntax> GetBindableGlobalStatements(CompilationUnitSyntax root);
-    bool HasBoundAwaitOrTaskReturn(SyntaxTree tree, SyntaxNode declaration, SyntaxNode body);
+    BoundNode? GetAsyncBody(SyntaxTree tree, SyntaxNode body, AccessorDeclarationSyntax? accessor, out TypeSymbol? accessorReturnType);
 }
 
 public partial class Compilation : CompilationDiagnosticServices
@@ -30,23 +30,15 @@ public partial class Compilation : CompilationDiagnosticServices
     IReadOnlyList<GlobalStatementSyntax> CompilationDiagnosticServices.GetBindableGlobalStatements(CompilationUnitSyntax root) =>
         GetBindableGlobalStatements(root);
 
-    bool CompilationDiagnosticServices.HasBoundAwaitOrTaskReturn(SyntaxTree tree, SyntaxNode declaration, SyntaxNode body)
+    BoundNode? CompilationDiagnosticServices.GetAsyncBody(SyntaxTree tree, SyntaxNode body,
+        AccessorDeclarationSyntax? accessor, out TypeSymbol? accessorReturnType)
     {
         var model = GetSemanticModel(tree);
         var bound = model.GetBoundNode(body);
-        if (bound is BoundBlockStatement block && declaration is AccessorDeclarationSyntax accessor &&
-            model.GetDeclaredSymbol(accessor) is MethodSymbol { ReturnType: { TypeKind: not TypeKind.Error } returnType } &&
-            AsyncReturnTypeUtilities.ExtractAsyncResultType(this, returnType) is { SpecialType: SpecialType.System_Unit or SpecialType.System_Void })
-        {
-            foreach (var statement in block.Statements)
-            {
-                if (statement is BoundReturnStatement { Expression.Type: { TypeKind: not TypeKind.Error } expressionType } &&
-                    ClassifyConversion(expressionType, returnType).Exists)
-                    return true;
-            }
-        }
-
-        return bound is not null && AsyncLowerer.ContainsAwait(bound);
+        accessorReturnType = bound is BoundBlockStatement && accessor is not null
+            ? (model.GetDeclaredSymbol(accessor) as MethodSymbol)?.ReturnType
+            : null;
+        return bound;
     }
 
     public ImmutableArray<Diagnostic> GetDiagnostics(CompilationWithAnalyzersOptions? analyzerOptions = null, CancellationToken cancellationToken = default)
@@ -192,8 +184,24 @@ public partial class Compilation : CompilationDiagnosticServices
             AccessorDeclarationSyntax accessor => (SyntaxNode?)accessor.Body ?? accessor.ExpressionBody?.Expression,
             _ => null
         };
-        return body is not null && (ContainsAwaitExpressionOutsideNestedFunctions(body) ||
-            services.HasBoundAwaitOrTaskReturn(tree, declaration!, body));
+        if (body is null)
+            return false;
+        if (ContainsAwaitExpressionOutsideNestedFunctions(body))
+            return true;
+
+        var bound = services.GetAsyncBody(tree, body, declaration as AccessorDeclarationSyntax, out var returnType);
+        if (bound is BoundBlockStatement block && returnType is { TypeKind: not TypeKind.Error } &&
+            AsyncReturnTypeUtilities.ExtractAsyncResultType(services, returnType) is { SpecialType: SpecialType.System_Unit or SpecialType.System_Void })
+        {
+            foreach (var statement in block.Statements)
+            {
+                if (statement is BoundReturnStatement { Expression.Type: { TypeKind: not TypeKind.Error } expressionType } &&
+                    services.ClassifyConversion(expressionType, returnType, includeUserDefined: true).Exists)
+                    return true;
+            }
+        }
+
+        return bound is not null && BoundAwaitAnalysis.ContainsAwait(bound);
     }
 
     public ImmutableArray<Diagnostic> GetSyntaxDiagnostics(
