@@ -1,5 +1,17 @@
 # Syntactic and semantic stabilization
 
+## Accessors on constrained receivers (2026-12-15)
+
+IL verification rejected `left[i].FullSpan` in the macro tree comparison.
+A generic node value reached a getter expecting a reference. A reduced
+struct interface access also crashed the test host. Indexing a parameter
+constrained to `IList<int>` failed earlier in binding with RAV0021.
+
+Property and indexer access now share receiver and dispatch logic. The
+regression verifies the assembly before invoking getters and setters
+through a stream constraint, a collection interface and a list interface.
+It checks both the returned values and the original storage.
+
 ## Incremental option compatibility (2026-12-15)
 
 The bootstrap compiler carried an old diagnostic result across a switch

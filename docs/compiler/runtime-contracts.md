@@ -1,5 +1,15 @@
 # Runtime Contracts
 
+## Generic property and indexer access (2026-12-15)
+
+The binder includes indexers from a type parameter's class and interface
+constraints and keeps the normal accessibility and hiding checks. The CLI
+emitter passes the receiver required by the accessor. Interface dispatch on
+a potentially value-typed parameter uses an address, preserving the original
+storage when available. Receivers produced by a getter are evaluated once.
+Class access uses an object reference. The same emitter serves the neoCLR
+CLI bridge. Native neoCLR execution was not tested.
+
 ## Incremental reuse and binding options (2026-12-15)
 
 The snapshot compatibility check includes `AllowArrayCovariance`,

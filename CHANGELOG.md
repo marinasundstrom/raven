@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Fixed instance property dispatch for generic receivers on .NET and enabled indexer lookup through class and interface constraints.
+
 - 2026-12-15: Invalidated incremental semantic results when array covariance, null narrowing or the neoCLR terminal failure contract changes.
 
 - 2026-12-15: Fixed reuse of stale empty diagnostics when the current snapshot reports an error in an owner affected by a nested edit.

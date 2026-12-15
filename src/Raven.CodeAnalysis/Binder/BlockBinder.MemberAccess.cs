@@ -3277,9 +3277,15 @@ partial class BlockBinder
 
     private IEnumerable<PropertySymbol> GetIndexerCandidates(TypeSymbol receiverType, bool requireSetter, bool requireGetter = false)
     {
-        var types = receiverType.TypeKind == TypeKind.Interface
-            ? new[] { receiverType }.Concat(receiverType.AllInterfaces.OrderByDescending(i => i.AllInterfaces.Length))
-            : new[] { receiverType };
+        IEnumerable<TypeSymbol> types = receiverType switch
+        {
+            TypeParameterSymbol parameter => parameter.ConstraintTypes
+                .Where(static constraint => constraint.TypeKind == TypeKind.Class)
+                .Concat(parameter.AllInterfaces.OrderByDescending(static i => i.AllInterfaces.Length)),
+            { TypeKind: TypeKind.Interface } => new[] { receiverType }
+                .Concat(receiverType.AllInterfaces.OrderByDescending(static i => i.AllInterfaces.Length)),
+            _ => [receiverType]
+        };
         var visible = new List<PropertySymbol>();
         foreach (var type in types)
         {

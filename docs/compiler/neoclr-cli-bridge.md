@@ -7,6 +7,17 @@
 
 # neoCLR CLI bridge and native metadata replacement
 
+## Constrained accessor dispatch (2026-12-15)
+
+A generic receiver can read or write an accessible property or indexer
+through its constraints. The shared binder resolves the accessor. The
+CLI emitter supplies an object reference for a class receiver or a
+managed address for constrained interface dispatch. No native metadata
+encoding changes. Native dispatch must preserve receiver identity,
+writability and single evaluation without depending on CLI instructions.
+The .NET regression covers class and struct instantiations and IL
+verification. Native neoCLR execution remains unverified.
+
 ## Planned native try/finally support (2026-12-15)
 
 neoCLR plans to support protected regions with `finally` for scope cleanup.

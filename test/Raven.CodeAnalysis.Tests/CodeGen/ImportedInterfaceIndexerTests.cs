@@ -30,6 +30,30 @@ public class ImportedInterfaceIndexerTests
         });
     }
 
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("DerivedWrite", false)]
+    [InlineData("ReadAgain", true)]
+    public void ConstrainedIndexersRespectInheritedAccessorVisibility(string receiver, bool readOnly)
+    {
+        WithContracts(references =>
+        {
+            var tree = SyntaxTree.ParseText($$"""
+                import Contracts.*
+                func Read<T>(items: T) -> int where T: {{receiver}}<int> => items[0]
+                func Write<T>(items: T) where T: {{receiver}}<int> {
+                    items[0] = 42
+                }
+                """);
+            var compilation = Compilation.Create("ConstrainedIndexers", [tree], references,
+                new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+            if (readOnly)
+                Assert.Equal("RAV0131", Assert.Single(errors).Id);
+            else
+                Assert.Empty(errors);
+        });
+    }
+
     [Fact]
     public void UnrelatedInheritedIndexersDoNotChooseAnArbitraryInterface()
     {

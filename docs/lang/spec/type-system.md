@@ -435,6 +435,11 @@ requires a non-nullable value type and excludes `Nullable<T>`. Nominal class
 and interface constraints require the argument to inherit or implement those
 types. Several constraints are conjunctive.
 
+An expression of type `T` can access the instance properties and indexers
+provided by its constraints. For example, `where T: IList<int>` permits
+both `items[0]` and `items[0] = 42` when `items` has type `T`. An indexer
+with only a getter does not permit assignment.
+
 Constraints also make static abstract interface members available through a
 type parameter, as in the `IParsable<T>` example.
 
