@@ -1,5 +1,19 @@
 # Syntactic and semantic stabilization
 
+## Open generic imports and escaped names (2026-12-15)
+
+The import walkers treated the missing identifiers in `Dictionary<,>` as
+an unfinished import. They also overlooked a generic name at the root of
+an unqualified directive and included backticks from namespace segments
+in metadata keys. Three import regressions reproduced these failures.
+
+Use the terminal name for generic detection, preserve the written arity
+and use logical identifier values. Fully omitted arguments select an open
+definition. A partially supplied list remains incomplete. The binder and
+semantic model now diagnose unknown open types with RAV2021. After
+`import System.Func<,>`, `typeof(Func<int, string>)` resolves on .NET.
+A bare use of the type as a value reports RAV0120 instead of RAV0103.
+
 ## Qualified named-type fallback (2026-12-15)
 
 A direct binder query with no imported scopes found the generic List

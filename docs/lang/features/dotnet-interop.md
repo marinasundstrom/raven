@@ -18,7 +18,11 @@ names.Add("Raven")
 Console.WriteLine(names.Count)
 ```
 
-You can also keep a type qualified when that makes the boundary clearer.
+To bring only the generic list type into scope, replace the second import
+with `import System.Collections.Generic.List<>`. The empty brackets select
+the generic definition. The call to `List<string>()` supplies the element type.
+See [imports](../spec/namespaces-and-imports.md#imports) for types with more
+than one parameter.
 
 ## Use NuGet packages and framework references
 

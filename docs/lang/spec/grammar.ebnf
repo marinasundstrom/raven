@@ -11,7 +11,8 @@ TopLevelItem             ::= Declaration | Statement ;
    forms are structured directive trivia handled by the lexer. `#[` starts an
    attached macro. Freestanding macros use the `Name!` envelope. *)
 
-ImportDirective          ::= 'import' QualifiedName ('.' '*')? ; (* Namespace imports require '.*'; applying '.*' to a type imports its static members and nested types *)
+ImportDirective          ::= 'import' QualifiedName ('.' '*' | OpenTypeArguments)? ; (* Namespace imports require '.*'; applying '.*' to a type imports its static members and nested types *)
+OpenTypeArguments        ::= '<' {','} '>' ; (* Arity is one plus the number of commas. *)
 (* The char predefined-type keyword is .NET only; neoCLR uses System.Character. *)
 AliasDirective           ::= 'alias' Identifier '=' Type ; (* Target may be a fully qualified name, type expression, or predefined type: bool | byte | char | decimal | double | float | int | long | nint | nuint | object | sbyte | short | string | uint | ulong | unit | ushort | '()' *)
 

@@ -205,7 +205,7 @@ class BinderFactory
                 continue;
             }
 
-            if (IsIncompleteImportName(importDirective.Name))
+            if (TypeNameSyntaxFacts.IsIncompleteImportName(importDirective.Name))
                 continue;
 
             var namespaceSymbol = ResolveNamespace(nsSymbol!, importName);
@@ -215,8 +215,8 @@ class BinderFactory
                 continue;
             }
 
-            TypeSymbol? typeSymbol = HasTypeArguments(importDirective.Name)
-                ? ResolveOpenGenericType(nsSymbol!, importDirective.Name)
+            TypeSymbol? typeSymbol = TypeNameSyntaxFacts.Terminal(importDirective.Name) is GenericNameSyntax
+                ? ResolveGenericType(nsSymbol!, importDirective.Name, open: true)
                 : ResolveType(nsSymbol!, importName);
 
             if (typeSymbol != null)
@@ -420,7 +420,7 @@ class BinderFactory
             if (nsSymbol != null)
                 return [nsSymbol];
 
-            TypeSymbol? typeSymbol = HasTypeArguments(name)
+            TypeSymbol? typeSymbol = TypeNameSyntaxFacts.Terminal(name) is GenericNameSyntax
                 ? ResolveGenericType(current, name)
                 : ResolveType(current, name.ToValueString());
             if (typeSymbol != null)
@@ -430,7 +430,7 @@ class BinderFactory
             {
                 var memberName = GetRightmostIdentifier(name);
                 var left = qn.Left;
-                var leftHasTypeArguments = HasTypeArguments(left);
+                var leftHasTypeArguments = TypeNameSyntaxFacts.Terminal(left) is GenericNameSyntax;
 
                 TypeSymbol? containingType = leftHasTypeArguments
                     ? ResolveGenericType(current, left) ?? TryResolveTypeSyntaxSilently(left)
@@ -486,73 +486,21 @@ class BinderFactory
             return Array.Empty<Symbol>();
         }
 
-        static bool HasTypeArguments(NameSyntax nameSyntax)
-            => nameSyntax.DescendantNodes().OfType<GenericNameSyntax>().Any();
-
-        static bool IsIncompleteImportName(NameSyntax nameSyntax)
-            => nameSyntax.DescendantNodesAndSelf()
-                .OfType<SimpleNameSyntax>()
-                .Any(static name => name.Identifier.IsMissing);
-
-        TypeSymbol? ResolveGenericType(NamespaceSymbol current, NameSyntax name)
+        TypeSymbol? ResolveGenericType(NamespaceSymbol current, NameSyntax name, bool open = false)
         {
-            if (name is GenericNameSyntax g)
-            {
-                var baseName = g.Identifier.ValueText + "`" + g.TypeArgumentList.Arguments.Count;
-                var unconstructed = ResolveScopedMetadataType(current, baseName);
-                if (unconstructed is null)
-                    return null;
+            if (TypeNameSyntaxFacts.Terminal(name) is not GenericNameSyntax generic)
+                return null;
 
-                if (!TryResolveTypeArgumentsSilently(g.TypeArgumentList, out var args))
-                    return null;
+            var metadataName = TypeNameSyntaxFacts.ImportMetadataName(name);
+            var definition = name is QualifiedNameSyntax
+                ? ResolveMetadataTypeByName(metadataName) ?? ResolveScopedMetadataType(current, metadataName)
+                : ResolveScopedMetadataType(current, metadataName);
+            if (definition is null || open)
+                return definition;
 
-                return _compilation.ConstructGenericType(unconstructed, args);
-            }
-
-            if (name is QualifiedNameSyntax { Right: GenericNameSyntax gen })
-            {
-                var leftName = ((QualifiedNameSyntax)name).Left.ToString();
-                var baseName = leftName + "." + gen.Identifier.ValueText + "`" + gen.TypeArgumentList.Arguments.Count;
-                var unconstructed = ResolveMetadataTypeByName(baseName)
-                    ?? ResolveScopedMetadataType(current, baseName);
-                if (unconstructed is null)
-                    return null;
-
-                if (!TryResolveTypeArgumentsSilently(gen.TypeArgumentList, out var args))
-                    return null;
-
-                return _compilation.ConstructGenericType(unconstructed, args);
-            }
-
-            return null;
-        }
-
-        TypeSymbol? ResolveOpenGenericType(NamespaceSymbol current, NameSyntax name)
-        {
-            if (name is GenericNameSyntax g)
-            {
-                var baseName = g.Identifier.ValueText + "`" + (g.TypeArgumentList.Arguments.SeparatorCount + 1);
-                var unconstructed = ResolveScopedMetadataType(current, baseName);
-                if (unconstructed is null)
-                    return null;
-
-                if (!TryResolveTypeArgumentsSilently(g.TypeArgumentList, out var args))
-                    return null;
-
-                return _compilation.ConstructGenericType(unconstructed, args);
-            }
-
-            if (name is QualifiedNameSyntax { Right: GenericNameSyntax gen })
-            {
-                var leftName = ((QualifiedNameSyntax)name).Left.ToString();
-                var baseName = leftName + "." + gen.Identifier.ValueText + "`" + (gen.TypeArgumentList.Arguments.SeparatorCount + 1);
-                var unconstructed = ResolveMetadataTypeByName(baseName)
-                    ?? ResolveScopedMetadataType(current, baseName);
-                if (unconstructed is not null)
-                    return unconstructed;
-            }
-
-            return null;
+            return TryResolveTypeArgumentsSilently(generic.TypeArgumentList, out var args)
+                ? _compilation.ConstructGenericType(definition, args)
+                : null;
         }
 
         TypeSymbol? TryResolveTypeSyntaxSilently(TypeSyntax syntax)

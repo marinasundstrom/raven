@@ -247,7 +247,7 @@ internal abstract partial class Binder
             return Fail(g, TypeResolutionFailureKind.GenericTypeNotFound);
         }
 
-        var arity = ComputeGenericArity(g);
+        var arity = TypeNameSyntaxFacts.Arity(g);
         NamedTypeSymbol? definition = null;
 
         if (allowBinderLookup)
@@ -329,7 +329,7 @@ internal abstract partial class Binder
                 if (q.Right is GenericNameSyntax rg)
                 {
                     var nestedName = rg.Identifier.ValueText;
-                    var nestedArity = ComputeGenericArity(rg);
+                    var nestedArity = TypeNameSyntaxFacts.Arity(rg);
                     var nestedCandidates = leftNamed.GetTypeMembers(nestedName, nestedArity);
 
                     if (nestedCandidates.Length == 1)
@@ -356,9 +356,9 @@ internal abstract partial class Binder
 
         if (q.Right is GenericNameSyntax g)
         {
-            var parts = Flatten(q);
+            var parts = TypeNameSyntaxFacts.Flatten(q);
 
-            var arity = ComputeGenericArity(g);
+            var arity = TypeNameSyntaxFacts.Arity(g);
             var lookup = LookupNamedTypeByParts(parts, importedScopes, arity);
             if (lookup.IsAmbiguous)
                 return Ambiguous(q, lookup.Candidates);
@@ -369,7 +369,7 @@ internal abstract partial class Binder
             return BindGenericDefinition(lookup.Definition, g.TypeArgumentList, typeParams, importedScopes, allowBinderLookup);
         }
 
-        var nameParts = Flatten(q);
+        var nameParts = TypeNameSyntaxFacts.Flatten(q);
 
         var lookup2 = LookupNamedTypeByParts(nameParts, importedScopes);
         if (lookup2.IsAmbiguous)
@@ -417,7 +417,7 @@ internal abstract partial class Binder
         if (right is not GenericNameSyntax generic)
             return null;
 
-        var arity = ComputeGenericArity(generic);
+        var arity = TypeNameSyntaxFacts.Arity(generic);
         var genericDefinition = SelectNamespaceDefinition(generic.Identifier.ValueText, arity);
 
         if (genericDefinition is null)
@@ -444,7 +444,7 @@ internal abstract partial class Binder
         QualifiedNameSyntax syntax,
         IReadOnlyList<NamespaceOrTypeSymbol> importedScopes)
     {
-        var leftLookup = LookupNamedTypeByParts(Flatten(syntax.Left), importedScopes);
+        var leftLookup = LookupNamedTypeByParts(TypeNameSyntaxFacts.Flatten(syntax.Left), importedScopes);
         if (leftLookup.Definition is not NamedTypeSymbol leftDefinition ||
             !leftDefinition.IsSealedHierarchy)
         {
@@ -832,7 +832,7 @@ internal abstract partial class Binder
         IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
         bool allowBinderLookup)
     {
-        if (HasOmittedTypeArguments(list))
+        if (TypeNameSyntaxFacts.HasOmittedTypeArguments(list))
             return new ResolveTypeResult { ResolvedType = definition, ResolvedNamedDefinition = definition };
 
         var result = BindTypeArguments(list, typeParams, importedScopes, allowBinderLookup);
@@ -854,21 +854,6 @@ internal abstract partial class Binder
         }
 
         return builder.Finish(Compilation);
-    }
-
-    private static bool HasOmittedTypeArguments(TypeArgumentListSyntax list)
-    {
-        if (list.Arguments.Count == 0)
-            return true;
-
-        foreach (var argument in list.Arguments)
-        {
-            if (argument.Type is not IdentifierNameSyntax { Identifier.IsMissing: true } &&
-                !argument.Type.IsMissing)
-                return false;
-        }
-
-        return true;
     }
 
     // -----------------------------
@@ -955,31 +940,6 @@ internal abstract partial class Binder
             FailureKinds = ImmutableArray.Create(kind),
             Issues = ImmutableArray.Create(ResolveTypeResult.ResolutionIssue.Failure(syntax, kind))
         };
-    }
-
-    private static string[] Flatten(NameSyntax syntax)
-    {
-        var parts = new List<string>();
-
-        void Walk(NameSyntax n)
-        {
-            switch (n)
-            {
-                case IdentifierNameSyntax id:
-                    parts.Add(id.Identifier.ValueText);
-                    break;
-                case GenericNameSyntax g:
-                    parts.Add(g.Identifier.ValueText);
-                    break;
-                case QualifiedNameSyntax q:
-                    Walk(q.Left);
-                    Walk(q.Right);
-                    break;
-            }
-        }
-
-        Walk(syntax);
-        return parts.ToArray();
     }
 
     private IReadOnlyDictionary<string, TypeSymbol> GetInScopeTypeParameters()

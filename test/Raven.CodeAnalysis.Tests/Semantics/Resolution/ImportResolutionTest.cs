@@ -4,6 +4,44 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class ImportResolutionTest : DiagnosticTestBase
 {
+    [Theory]
+    [InlineData("System.`Collections`.Generic.List<>", "List<int>")]
+    [InlineData("System.`Collections`.Generic.Dictionary<,>", "Dictionary<int, string>")]
+    public void OpenGenericImportUsesLogicalNamespaceIdentifiers(string import, string type)
+    {
+        CreateVerifier($"import {import}\n\nlet resolved = typeof({type})").Verify();
+    }
+
+    [Fact]
+    public void MissingOpenGenericTypeIsDiagnosedEvenWithOmittedArguments()
+    {
+        CreateVerifier("import System.Missing<,>",
+            [new DiagnosticResult("RAV2021").WithSpan(1, 8, 1, 25)]).Verify();
+    }
+
+    [Fact]
+    public void GenericAliasUsesLogicalIdentifiersAndConstructsTheRequestedType()
+    {
+        CreateVerifier("""
+            alias Numbers = System.`Collections`.Generic.List<int>
+
+            let values: Numbers = Numbers()
+            values.Add(1)
+            """).Verify();
+    }
+
+    [Fact]
+    public void OpenGenericImportUsesCurrentNamespaceForUnqualifiedName()
+    {
+        CreateVerifier("""
+            namespace System.Collections.Generic
+
+            import List<>
+
+            let resolved = typeof(List<int>)
+            """).Verify();
+    }
+
     [Fact]
     public void NamespaceSystemNotImportedStringNotAvailable_Should_ProduceDiagnostic()
     {
@@ -144,7 +182,19 @@ public class ImportResolutionTest : DiagnosticTestBase
     }
 
     [Fact]
-    public void ImportOpenGenericFunc_DoesNotMakeTypeAvailable()
+    [Trait("Target", "DotNet")]
+    public void DotNetOpenGenericFuncImportMakesTypeAvailable()
+    {
+        CreateVerifier("""
+            import System.Func<,>
+
+            let resolved = typeof(Func<int, string>)
+            """).Verify();
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNetOpenGenericFuncImportRejectsTypeUsedAsValue()
     {
         string testCode =
             """
@@ -156,7 +206,7 @@ public class ImportResolutionTest : DiagnosticTestBase
         var verifier = CreateVerifier(
             testCode,
             [
-                new DiagnosticResult(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext.Id).WithSpan(3, 1, 3, 18).WithArguments("Func")
+                new DiagnosticResult(CompilerDiagnostics.TypeUsedAsValue.Id).WithSpan(3, 1, 3, 18).WithArguments("int -> string")
             ]);
 
         verifier.Verify();

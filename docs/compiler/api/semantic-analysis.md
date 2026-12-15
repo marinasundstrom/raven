@@ -25,6 +25,14 @@ Repeated imports of the same definition count once. Distinct terminal
 definitions that survive source and metadata identity selection remain
 ambiguity candidates, even when a single scope supplied them.
 
+## Imported generic names
+
+Import binding and early semantic lookup use the terminal identifier and
+its written arity. Lookup preserves identifier values in qualified names,
+including spaces inside backticks. A fully omitted argument list selects
+an open definition. A partially supplied list remains incomplete. Closed
+generic aliases still bind their arguments before construction.
+
 ## Generic argument resolution
 
 The binder collects type arguments in source order. A successful argument

@@ -1,0 +1,88 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal static class TypeNameSyntaxFacts {
+    internal static func Arity(generic: GenericNameSyntax) -> int {
+        let arguments = generic.TypeArgumentList.Arguments
+        return Math.Max(arguments.Count, arguments.SeparatorCount + 1)
+    }
+
+    internal static func HasOmittedTypeArguments(list: TypeArgumentListSyntax) -> bool {
+        let arguments = list.Arguments
+        for i in 0..arguments.Count {
+            let type = arguments[i].Type
+            if type is not IdentifierNameSyntax { Identifier: { IsMissing: true } } && !type.IsMissing {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    internal static func Terminal(name: NameSyntax) -> SimpleNameSyntax? => name match {
+        QualifiedNameSyntax qualified => qualified.Right as SimpleNameSyntax
+        _ => name as SimpleNameSyntax
+    }
+
+    internal static func IsIncompleteImportName(name: NameSyntax) -> bool {
+        // Empty argument slots in an open generic are intentional, not incomplete identifiers.
+        var current = name
+        if Terminal(name) is GenericNameSyntax generic && HasOmittedTypeArguments(generic.TypeArgumentList) {
+            if generic.Identifier.IsMissing {
+                return true
+            }
+            let qualified: QualifiedNameSyntax = name else {
+                return false
+            }
+            current = qualified.Left
+        }
+
+        return current.DescendantNodesAndSelf().OfType<SimpleNameSyntax>().Any(part => part.Identifier.IsMissing)
+    }
+
+    internal static func ImportMetadataName(name: NameSyntax, requestedArity: int = 0) -> string {
+        if let generic: GenericNameSyntax = Terminal(name) {
+            let simple = "${generic.Identifier.ValueText}`${Arity(generic)}"
+            return if let qualified: QualifiedNameSyntax = name {
+                qualified.Left.ToValueString() + "." + simple
+            } else {
+                simple
+            }
+        }
+
+        let text = name.ToValueString()
+        return if requestedArity > 0 then "${text}`${requestedArity}" else text
+    }
+
+    // Qualified names are left-associated. Fill the result backwards without recursion.
+    internal static func Flatten(name: NameSyntax) -> string[] {
+        var count = 0
+        var current = name
+        while let qualified: QualifiedNameSyntax = current {
+            if qualified.Right is SimpleNameSyntax {
+                count += 1
+            }
+            current = qualified.Left
+        }
+
+        let length = if current is SimpleNameSyntax then count + 1 else count
+        let parts = string[](length)
+        var index = parts.Length
+        current = name
+        while let parent: QualifiedNameSyntax = current {
+            if let right: SimpleNameSyntax = parent.Right {
+                index -= 1
+                parts[index] = right.Identifier.ValueText
+            }
+            current = parent.Left
+        }
+
+        if let first: SimpleNameSyntax = current {
+            parts[0] = first.Identifier.ValueText
+        }
+        return parts
+    }
+}

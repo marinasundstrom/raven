@@ -58,6 +58,20 @@ import System.Collections.*
 // Members here
 ```
 
+An import can select an open generic type by its number of type parameters.
+Use `<>` for one parameter, `<,>` for two, and one additional comma for
+each further parameter. Supply the actual types at the use site.
+
+```raven
+import System.Collections.Generic.Dictionary<,>
+
+let resolved = typeof(Dictionary<int, string>)
+```
+
+The empty slots select a definition. A missing type still produces an
+invalid import diagnostic. Lookup uses each identifier's value, so backticks
+around a namespace segment do not become part of the metadata name.
+
 For a simple type receiver such as `Task.Run`, a nongeneric type is preferred over
 same-name generic types in the same declaring scope. Metadata declaration order
 does not change that choice. Explicit type arguments such as `Task<int>` still

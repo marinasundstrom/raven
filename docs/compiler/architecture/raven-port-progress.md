@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Generic type names and import syntax (2026-12-15)
+
+Ported arity, argument omission, terminal name selection, metadata naming
+and qualified name flattening to TypeNameSyntaxFacts. Flattening now fills
+one array iteratively. The C# binder, attribute binder and semantic lookup
+share these rules. Import resolution and alias construction still run in
+the bootstrap compiler.
+
+On .NET 11, 5,704 C# parity cases, 339 focused compiler tests and three
+additional object creation and emission tests passed. The isolated Raven
+component passed IL verification and all nine shared syntax cases against
+the library at `7b30a2f1f`. The focused run includes neoCLR profile and
+capability checks on .NET. Native neoCLR execution remains unverified.
+
 ## Binder type resolution contracts and generic arguments (2026-12-15)
 
 Started the Raven Binder partial with the type resolution options, results,

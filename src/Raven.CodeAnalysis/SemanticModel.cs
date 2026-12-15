@@ -6091,11 +6091,11 @@ public partial class SemanticModel : MacroLoweringServices
                 continue;
             }
 
-            var importedTypeName = GetImportedMetadataTypeName(importDirective.Name, arity);
-            var simpleImportedName = GetImportedSimpleTypeName(importDirective.Name);
+            var simpleImportedName = TypeNameSyntaxFacts.Terminal(importDirective.Name)?.Identifier.ValueText;
             if (!string.Equals(simpleImportedName, name, StringComparison.Ordinal))
                 continue;
 
+            var importedTypeName = TypeNameSyntaxFacts.ImportMetadataName(importDirective.Name, arity);
             type = Compilation.SymbolLookup.GetTypeByMetadataNameMetadataOnly(importedTypeName);
             if (type is not null)
                 return true;
@@ -6103,36 +6103,6 @@ public partial class SemanticModel : MacroLoweringServices
 
         type = null;
         return false;
-
-        static string GetImportedSimpleTypeName(NameSyntax importNameSyntax)
-            => importNameSyntax switch
-            {
-                IdentifierNameSyntax identifier => identifier.Identifier.ValueText,
-                GenericNameSyntax generic => generic.Identifier.ValueText,
-                QualifiedNameSyntax qualified => GetImportedSimpleTypeName(qualified.Right),
-                _ => importNameSyntax.ToString()
-            };
-
-        static string GetImportedMetadataTypeName(NameSyntax importNameSyntax, int requestedArity)
-        {
-            var text = importNameSyntax.ToString().Replace(" ", string.Empty, StringComparison.Ordinal);
-            return importNameSyntax switch
-            {
-                GenericNameSyntax generic => GetMetadataTypeName(generic.Identifier.ValueText, GetImportGenericArity(generic, requestedArity)),
-                QualifiedNameSyntax { Right: GenericNameSyntax generic } qualified =>
-                    qualified.Left + "." + GetMetadataTypeName(generic.Identifier.ValueText, GetImportGenericArity(generic, requestedArity)),
-                _ => requestedArity > 0 ? text + "`" + requestedArity : text
-            };
-        }
-
-        static int GetImportGenericArity(GenericNameSyntax generic, int requestedArity)
-        {
-            var argumentCount = generic.TypeArgumentList.Arguments.Count;
-            if (argumentCount > 0)
-                return argumentCount;
-
-            return Math.Max(requestedArity, generic.TypeArgumentList.Arguments.SeparatorCount + 1);
-        }
     }
 
     private ImmutableArray<TypeSymbol> ResolveAvailableTypeArguments(TypeArgumentListSyntax typeArgumentList)

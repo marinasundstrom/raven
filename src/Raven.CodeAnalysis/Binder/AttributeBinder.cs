@@ -482,7 +482,7 @@ internal sealed class AttributeBinder : BlockBinder
             case GenericNameSyntax generic:
                 {
                     var candidateName = AppendAttributeSuffixIfNeeded(generic.Identifier.ValueText, appendAttributeSuffix);
-                    return FindAccessibleNamedType(candidateName, ComputeGenericArity(generic));
+                    return FindAccessibleNamedType(candidateName, TypeNameSyntaxFacts.Arity(generic));
                 }
 
             case QualifiedNameSyntax qualified when qualified.Right is IdentifierNameSyntax rightIdentifier:
@@ -502,7 +502,7 @@ internal sealed class AttributeBinder : BlockBinder
                         return null;
 
                     var candidateName = AppendAttributeSuffixIfNeeded(rightGeneric.Identifier.ValueText, appendAttributeSuffix);
-                    return TryLookupNestedNamedType(container, candidateName, ComputeGenericArity(rightGeneric));
+                    return TryLookupNestedNamedType(container, candidateName, TypeNameSyntaxFacts.Arity(rightGeneric));
                 }
 
             case AliasQualifiedNameSyntax aliasQualified:
@@ -521,7 +521,7 @@ internal sealed class AttributeBinder : BlockBinder
                         case GenericNameSyntax genericName:
                             {
                                 var candidateName = AppendAttributeSuffixIfNeeded(genericName.Identifier.ValueText, appendAttributeSuffix);
-                                return TryLookupNestedNamedType(container, candidateName, ComputeGenericArity(genericName));
+                                return TryLookupNestedNamedType(container, candidateName, TypeNameSyntaxFacts.Arity(genericName));
                             }
                     }
 
@@ -590,17 +590,6 @@ internal sealed class AttributeBinder : BlockBinder
         return TypeLookupUtilities.SelectBestNamedTypeByArity(
             container.GetTypeMembers(name, arity).Select(NormalizeDefinition),
             arity);
-    }
-
-    private static int ComputeGenericArity(GenericNameSyntax generic)
-    {
-        var argumentCount = generic.TypeArgumentList.Arguments.Count;
-        var separators = generic.TypeArgumentList.Arguments.SeparatorCount + 1;
-
-        if (argumentCount == 0)
-            return Math.Max(1, separators);
-
-        return Math.Max(argumentCount, separators);
     }
 
     private static string AppendAttributeSuffix(string name)

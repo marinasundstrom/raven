@@ -898,17 +898,6 @@ internal abstract partial class Binder : ExtensionBinder, NameLookup, BinderLook
             : new BoundBlockStatement([new BoundExpressionStatement(expression)]);
     }
 
-    private static int ComputeGenericArity(GenericNameSyntax generic)
-    {
-        var argumentCount = generic.TypeArgumentList.Arguments.Count;
-        var separators = generic.TypeArgumentList.Arguments.SeparatorCount + 1;
-
-        if (argumentCount == 0)
-            return Math.Max(1, separators);
-
-        return Math.Max(argumentCount, separators);
-    }
-
     protected NamedTypeSymbol? FindAccessibleNamedType(string name, int arity)
     {
         return TypeLookupUtilities.SelectBestNamedTypeByArity(LookupNamedTypeCandidates(name), arity);
