@@ -7,6 +7,12 @@ Semantic analysis is orchestrated by the `Compilation` and its per-tree
 `SemanticModel`. Together they resolve symbols, infer types, track diagnostics,
 and expose higher-level views such as operations.
 
+When a type annotation fails to resolve, the binder reports the first
+underlying failure at the nested type that caused it. For example, given
+`Box<A, B>`, the annotation `Container<Box>` reports RAV0305 on `Box` and
+specifies that two type arguments are required. The enclosing type argument
+does not add a second diagnostic for the same failure.
+
 Incremental binding looks for a current result before consulting a reused
 tree or a matched executable owner. Detached syntax nodes have no tree
 identity and cannot read or publish these descriptors. Callers continue to

@@ -83,8 +83,10 @@ internal abstract partial class Binder
             TypeResolutionFailureKind Kind,
             ImmutableArray<NamedTypeSymbol> Candidates)
         {
-            public static ResolutionIssue Failure(TypeSyntax syntax, TypeResolutionFailureKind kind) =>
-                new(syntax, kind, ImmutableArray<NamedTypeSymbol>.Empty);
+            public int? ExpectedArity { get; init; }
+
+            public static ResolutionIssue Failure(TypeSyntax syntax, TypeResolutionFailureKind kind, int? expectedArity = null) =>
+                new(syntax, kind, ImmutableArray<NamedTypeSymbol>.Empty) { ExpectedArity = expectedArity };
 
             public static ResolutionIssue Ambiguous(TypeSyntax syntax, ImmutableArray<NamedTypeSymbol> candidates) =>
                 new(syntax, TypeResolutionFailureKind.Ambiguous, candidates);
@@ -131,7 +133,7 @@ internal abstract partial class Binder
         ResolvedNamedDefinition = definition,
         Failed = true,
         FailureKinds = ImmutableArray.Create(kind),
-        Issues = ImmutableArray.Create(ResolveTypeResult.ResolutionIssue.Failure(syntax, kind))
+        Issues = ImmutableArray.Create(ResolveTypeResult.ResolutionIssue.Failure(syntax, kind, definition?.Arity))
     };
 
     private struct ResolutionFailures

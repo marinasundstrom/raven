@@ -481,12 +481,10 @@ internal abstract partial class Binder : ExtensionBinder, NameLookup, TypeResolu
         if (result.Success)
             return ApplyBoundTypeContract(result.ResolvedType, typeSyntax.GetLocation(), refKindHint);
 
-        foreach (var diagnostic in MapResolveResultToDiagnostics(result, typeSyntax))
-        {
-            _diagnostics.Report(diagnostic);
-            if (additionalDiagnostics is not null && !ReferenceEquals(additionalDiagnostics, _diagnostics))
-                additionalDiagnostics.Report(diagnostic);
-        }
+        var diagnostic = CreateTypeResolutionFailureDiagnostic(result, typeSyntax);
+        _diagnostics.Report(diagnostic);
+        if (additionalDiagnostics is not null && !ReferenceEquals(additionalDiagnostics, _diagnostics))
+            additionalDiagnostics.Report(diagnostic);
 
         return ApplyRefKindHint(Compilation.ErrorTypeSymbol, refKindHint);
     }
@@ -500,104 +498,7 @@ internal abstract partial class Binder : ExtensionBinder, NameLookup, TypeResolu
     }
 
     internal void ReportResolveTypeResultDiagnostics(ResolveTypeResult result, TypeSyntax? rootSyntax = null)
-    {
-        foreach (var diagnostic in MapResolveResultToDiagnostics(result, rootSyntax))
-            _diagnostics.Report(diagnostic);
-    }
-
-    internal IEnumerable<Diagnostic> MapResolveResultToDiagnostics(ResolveTypeResult result, TypeSyntax? rootSyntax = null)
-    {
-        var fallbackSyntax = rootSyntax ?? (result.Issues.IsDefaultOrEmpty ? null : result.Issues[0].Syntax);
-        var fallbackLocation = fallbackSyntax?.GetLocation() ?? Location.None;
-        var fallbackName = fallbackSyntax?.ToString() ?? "type";
-
-        if (result.IsAmbiguous)
-        {
-            var candidates = result.AmbiguousCandidates;
-            var left = candidates.Length > 0 ? candidates[0].ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat) : fallbackName;
-            var right = candidates.Length > 1 ? candidates[1].ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat) : left;
-            yield return Diagnostic.Create(CompilerDiagnostics.CallIsAmbiguous, fallbackLocation, left, right);
-            yield break;
-        }
-
-        var issues = result.Issues;
-
-        if (issues.IsDefaultOrEmpty)
-        {
-            yield return Diagnostic.Create(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext, fallbackLocation, fallbackName);
-            yield break;
-        }
-
-        var primaryIssue = SelectPrimaryResolutionIssue(issues);
-        if (primaryIssue is null)
-        {
-            yield return Diagnostic.Create(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext, fallbackLocation, fallbackName);
-            yield break;
-        }
-
-        var issueSyntax = primaryIssue.Syntax ?? fallbackSyntax;
-        var location = issueSyntax?.GetLocation() ?? fallbackLocation;
-        switch (primaryIssue.Kind)
-        {
-            case TypeResolutionFailureKind.IntersectionTypeNotSupported:
-                yield return Diagnostic.Create(CompilerDiagnostics.IntersectionTypeNotSupported, location);
-                break;
-            case TypeResolutionFailureKind.ArityMismatch:
-                {
-                    var typeName = issueSyntax?.ToString() ?? fallbackName;
-                    var expectedArity = result.ResolvedNamedDefinition?.TypeParameters.Length;
-                    if (expectedArity is int arity)
-                        yield return Diagnostic.Create(CompilerDiagnostics.TypeRequiresTypeArguments, location, typeName, arity);
-                    else
-                        yield return Diagnostic.Create(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext, location, typeName);
-                    break;
-                }
-            case TypeResolutionFailureKind.Ambiguous:
-                {
-                    var amb = primaryIssue.Candidates;
-                    var first = amb.Length > 0 ? amb[0].ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat) : issueSyntax?.ToString() ?? fallbackName;
-                    var second = amb.Length > 1 ? amb[1].ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat) : first;
-                    yield return Diagnostic.Create(CompilerDiagnostics.CallIsAmbiguous, location, first, second);
-                    break;
-                }
-            case TypeResolutionFailureKind.NullableValueTypesNotAllowed:
-                yield return Diagnostic.Create(CompilerDiagnostics.NullableValueTypesNotAllowed, location);
-                break;
-            case TypeResolutionFailureKind.PointerTypeRequiresUnsafe:
-                yield return Diagnostic.Create(CompilerDiagnostics.PointerTypeRequiresUnsafe, location);
-                break;
-            default:
-                yield return Diagnostic.Create(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext, location, issueSyntax?.ToString() ?? fallbackName);
-                break;
-        }
-    }
-
-    private static ResolveTypeResult.ResolutionIssue? SelectPrimaryResolutionIssue(
-        ImmutableArray<ResolveTypeResult.ResolutionIssue> issues)
-    {
-        if (issues.IsDefaultOrEmpty)
-            return null;
-
-        foreach (var issue in issues)
-        {
-            if (!IsWrapperResolutionIssue(issue.Kind))
-                return issue;
-        }
-
-        return issues[0];
-    }
-
-    private static bool IsWrapperResolutionIssue(TypeResolutionFailureKind kind)
-    {
-        return kind is TypeResolutionFailureKind.TypeArgumentFailed
-            or TypeResolutionFailureKind.TupleElementFailed
-            or TypeResolutionFailureKind.FunctionParameterFailed
-            or TypeResolutionFailureKind.FunctionReturnFailed
-            or TypeResolutionFailureKind.ArrayElementFailed
-            or TypeResolutionFailureKind.ByRefElementFailed
-            or TypeResolutionFailureKind.NullableUnderlyingFailed;
-    }
-
+        => _diagnostics.Report(CreateTypeResolutionFailureDiagnostic(result, rootSyntax));
 
     private static TypeSymbol ApplyRefKindHint(TypeSymbol type, RefKind? refKindHint)
     {

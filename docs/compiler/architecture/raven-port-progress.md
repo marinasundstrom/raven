@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Type resolution diagnostics (2026-12-15)
+
+Both implementations now create one diagnostic directly from a failed
+lookup, avoiding an iterator allocation. Nested issues preserve the required
+generic argument count and the failing name. The live C# binder reports
+the resulting diagnostic to its existing sinks.
+
+On .NET 11, 5,804 C# parity cases and 480 focused compiler tests passed.
+The isolated Raven binder passed IL verification and 151 shared C# tests,
+including six new diagnostic cases. Five live C# regressions reproduced
+RAV0103 before the fix and now report RAV0305. A separate .NET coalescing
+fix uncovered by this translation passed 91 code generation and adjacent
+tests. Full Raven compiler integration and native neoCLR execution remain
+unverified for this slice.
+
 ## Recursive type binding context (2026-12-15)
 
 The C# compiler now uses the same query entry and value-type context

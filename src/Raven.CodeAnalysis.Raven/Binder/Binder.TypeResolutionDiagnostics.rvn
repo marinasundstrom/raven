@@ -1,0 +1,66 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class Binder {
+    internal static func CreateTypeResolutionFailureDiagnostic(result: ResolveTypeResult, rootSyntax: TypeSyntax? = null) -> Diagnostic {
+        let issue = SelectPrimaryResolutionIssue(result.Issues)
+        let syntax = issue?.Syntax ?? rootSyntax
+        let location = syntax?.GetLocation() ?? Location.None
+
+        if result.IsAmbiguous || issue?.Kind == TypeResolutionFailureKind.Ambiguous {
+            let candidates = if result.IsAmbiguous {
+                result.AmbiguousCandidates
+            } else {
+                issue?.Candidates ?? ImmutableArray<NamedTypeSymbol>.Empty
+            }
+            let first = if candidates.IsDefaultOrEmpty {
+                syntax?.ToString() ?? "type"
+            } else {
+                candidates[0].ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)
+            }
+            let second = if !candidates.IsDefaultOrEmpty && candidates.Length > 1 {
+                candidates[1].ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)
+            } else {
+                first
+            }
+            return Diagnostic.Create(CompilerDiagnostics.CallIsAmbiguous, location, first, second)
+        }
+
+        let kind = issue?.Kind ?? TypeResolutionFailureKind.None
+        return kind match {
+            TypeResolutionFailureKind.IntersectionTypeNotSupported =>
+                Diagnostic.Create(CompilerDiagnostics.IntersectionTypeNotSupported, location)
+            TypeResolutionFailureKind.ArityMismatch when (issue?.ExpectedArity ?? result.ResolvedNamedDefinition?.Arity) is int arity =>
+                Diagnostic.Create(CompilerDiagnostics.TypeRequiresTypeArguments, location, syntax?.ToString() ?? "type", arity)
+            TypeResolutionFailureKind.NullableValueTypesNotAllowed =>
+                Diagnostic.Create(CompilerDiagnostics.NullableValueTypesNotAllowed, location)
+            TypeResolutionFailureKind.PointerTypeRequiresUnsafe =>
+                Diagnostic.Create(CompilerDiagnostics.PointerTypeRequiresUnsafe, location)
+            _ => Diagnostic.Create(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext, location, syntax?.ToString() ?? "type")
+        }
+    }
+
+    private static func SelectPrimaryResolutionIssue(issues: ImmutableArray<ResolveTypeResult.ResolutionIssue>) -> ResolveTypeResult.ResolutionIssue? {
+        if issues.IsDefaultOrEmpty {
+            return null
+        }
+
+        for issue in issues {
+            if issue.Kind is not (TypeResolutionFailureKind.TypeArgumentFailed
+                or TypeResolutionFailureKind.TupleElementFailed
+                or TypeResolutionFailureKind.FunctionParameterFailed
+                or TypeResolutionFailureKind.FunctionReturnFailed
+                or TypeResolutionFailureKind.UnionElementFailed
+                or TypeResolutionFailureKind.ArrayElementFailed
+                or TypeResolutionFailureKind.ByRefElementFailed
+                or TypeResolutionFailureKind.PointerElementFailed
+                or TypeResolutionFailureKind.NullableUnderlyingFailed) {
+                return issue
+            }
+        }
+
+        return issues[0]
+    }
+}

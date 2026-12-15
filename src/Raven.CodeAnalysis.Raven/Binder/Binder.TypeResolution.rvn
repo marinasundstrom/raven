@@ -69,8 +69,10 @@ internal abstract partial class Binder {
         val FailureKinds: ImmutableArray<TypeResolutionFailureKind> { get; init; } = ImmutableArray<TypeResolutionFailureKind>.Empty
 
         record class ResolutionIssue(Syntax: TypeSyntax, Kind: TypeResolutionFailureKind, Candidates: ImmutableArray<NamedTypeSymbol>) {
-            static func Failure(syntax: TypeSyntax, kind: TypeResolutionFailureKind) -> ResolutionIssue =>
-                ResolutionIssue(syntax, kind, ImmutableArray<NamedTypeSymbol>.Empty)
+            val ExpectedArity: int? { get; init; }
+
+            static func Failure(syntax: TypeSyntax, kind: TypeResolutionFailureKind, expectedArity: int? = null) -> ResolutionIssue =>
+                ResolutionIssue(syntax, kind, ImmutableArray<NamedTypeSymbol>.Empty) { ExpectedArity = expectedArity }
 
             static func Ambiguous(syntax: TypeSyntax, candidates: ImmutableArray<NamedTypeSymbol>) -> ResolutionIssue =>
                 ResolutionIssue(syntax, TypeResolutionFailureKind.Ambiguous, candidates)
@@ -116,7 +118,7 @@ internal abstract partial class Binder {
             ResolvedNamedDefinition = definition,
             Failed = true,
             FailureKinds = ImmutableArray.Create(kind),
-            Issues = ImmutableArray.Create(ResolveTypeResult.ResolutionIssue.Failure(syntax, kind))
+            Issues = ImmutableArray.Create(ResolveTypeResult.ResolutionIssue.Failure(syntax, kind, definition?.Arity))
         }
 
     private struct ResolutionFailures {

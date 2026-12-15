@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Nested type resolution diagnostics (2026-12-15)
+
+Five compiler cases reported an unknown name for a known generic type used
+without arguments. A nested failure lost the definition that supplied its
+arity, and a union wrapper could hide the precise failure. Both binders now
+carry the expected count on the issue and skip structural wrappers, including
+pointer and union elements, when selecting the first underlying failure.
+The diagnostic uses its own source span. A root definition still supplies
+the count for issues created without one.
+
 ## Nullable coalescing in type diagnostics (2026-12-15)
 
 The Raven binder chooses between two optional arities. The .NET emitter

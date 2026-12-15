@@ -563,8 +563,29 @@ let value: List = null
             d => d.Severity == DiagnosticSeverity.Error);
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("Container<Box>")]
+    [InlineData("(Box, int)")]
+    [InlineData("Box -> int")]
+    [InlineData("int | Box")]
+    [InlineData("int | Container<Box>")]
+    public void NestedArityFailureReportsTheInnerNameAndRequiredCount(string type)
+    {
+        var (compilation, tree) = CreateCompilation(
+            $"class Container<T> {{}}\nclass Box<A, B> {{}}\nlet value: {type} = null",
+            options: new CompilationOptions(OutputKind.ConsoleApplication));
+        var syntax = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single().TypeAnnotation!.Type;
+        var box = syntax.DescendantNodes().OfType<IdentifierNameSyntax>().Single(n => n.Identifier.ValueText == "Box");
+        var binder = compilation.GetSemanticModel(tree).GetBinder(syntax);
+        var result = binder.BindTypeSyntax(syntax);
+        var diagnostic = Binder.CreateTypeResolutionFailureDiagnostic(result, syntax);
+        Assert.Equal(CompilerDiagnostics.TypeRequiresTypeArguments, diagnostic.Descriptor);
+        Assert.Equal(box.Span, diagnostic.Location.SourceSpan);
+        Assert.Equal(new object?[] { "Box", 2 }, diagnostic.GetMessageArgs());
+    }
+
     [Fact]
-    public void MapResolveResultToDiagnostics_GenericArgumentFailure_ReportsSinglePrimaryDiagnostic()
+    public void CreateTypeResolutionFailureDiagnostic_GenericArgumentFailure_ReportsSinglePrimaryDiagnostic()
     {
         const string source = """
 import System.Collections.Generic.*
@@ -580,15 +601,14 @@ let value: List<MissingType> = null
         var typeSyntax = declarator.TypeAnnotation!.Type;
         var binder = Assert.IsAssignableFrom<BlockBinder>(model.GetBinder(typeSyntax));
         var resolveResult = binder.BindType(typeSyntax);
-        var projectedDiagnostics = binder.MapResolveResultToDiagnostics(resolveResult, typeSyntax).ToList();
+        var diagnostic = Binder.CreateTypeResolutionFailureDiagnostic(resolveResult, typeSyntax);
 
         Assert.Equal(TypeKind.Error, resolveResult.ResolvedType.TypeKind);
-        Assert.Single(projectedDiagnostics);
-        Assert.Equal(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext, projectedDiagnostics[0].Descriptor);
+        Assert.Equal(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext, diagnostic.Descriptor);
     }
 
     [Fact]
-    public void MapResolveResultToDiagnostics_ArrayElementFailure_ReportsSinglePrimaryDiagnostic()
+    public void CreateTypeResolutionFailureDiagnostic_ArrayElementFailure_ReportsSinglePrimaryDiagnostic()
     {
         const string source = "let values: MissingType[] = []";
 
@@ -601,30 +621,23 @@ let value: List<MissingType> = null
         var typeSyntax = declarator.TypeAnnotation!.Type;
         var binder = Assert.IsAssignableFrom<BlockBinder>(model.GetBinder(typeSyntax));
         var resolveResult = binder.BindType(typeSyntax);
-        var projectedDiagnostics = binder.MapResolveResultToDiagnostics(resolveResult, typeSyntax).ToList();
+        var diagnostic = Binder.CreateTypeResolutionFailureDiagnostic(resolveResult, typeSyntax);
 
         Assert.Equal(TypeKind.Error, resolveResult.ResolvedType.TypeKind);
-        Assert.Single(projectedDiagnostics);
-        Assert.Equal(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext, projectedDiagnostics[0].Descriptor);
+        Assert.Equal(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext, diagnostic.Descriptor);
     }
 
     [Fact]
-    public void MapResolveResultToDiagnostics_FailedResultWithoutIssues_UsesLocationlessFallback()
+    public void CreateTypeResolutionFailureDiagnostic_FailedResultWithoutIssues_UsesLocationlessFallback()
     {
-        const string source = "let value: int = 0";
-        var (compilation, tree) = CreateCompilation(
-            source,
-            options: new CompilationOptions(OutputKind.ConsoleApplication));
-        var model = compilation.GetSemanticModel(tree);
-        var declarator = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().Single();
-        var binder = Assert.IsAssignableFrom<BlockBinder>(model.GetBinder(declarator));
+        var (compilation, _) = CreateCompilation("let value: int = 0", options: new CompilationOptions(OutputKind.ConsoleApplication));
         var resolveResult = new Binder.ResolveTypeResult
         {
             ResolvedType = compilation.ErrorTypeSymbol,
             Failed = true
         };
 
-        var diagnostic = Assert.Single(binder.MapResolveResultToDiagnostics(resolveResult));
+        var diagnostic = Binder.CreateTypeResolutionFailureDiagnostic(resolveResult);
 
         Assert.Equal(CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext, diagnostic.Descriptor);
         Assert.Equal(Location.None, diagnostic.Location);
