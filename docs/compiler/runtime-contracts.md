@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## Operation kinds and classification (2026-12-15)
+
+The factory handles grouping and transparent bound wrappers iteratively.
+Concrete operations supply their own kind. The shared classification
+helper maps member references and binary operators. Lifting and overflow
+checking remain independent flags. See the [operations API](api/operations.md)
+for the fallback when an array allocation lacks invocation syntax.
+These are shared semantic model rules. No target metadata changes.
+
 ## Generic backing fields (2026-12-15)
 
 A substituted backing field resolves `AssociatedSymbol` through its

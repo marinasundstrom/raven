@@ -1,0 +1,62 @@
+namespace Raven.CodeAnalysis.Operations
+
+import Raven.CodeAnalysis.Syntax.*
+
+alias BoundOperator = Raven.CodeAnalysis.BinaryOperatorKind
+
+internal static class OperationClassification {
+    internal static func Unwrap(node: BoundNode, syntax: SyntaxNode) -> BoundNode {
+        var current = node
+        loop {
+            match current {
+                BoundRequiredResultExpression required => {
+                    current = required.Operand
+                }
+                BoundNullableValueExpression nullable => {
+                    current = nullable.Operand
+                }
+                BoundSpreadElement { Expression: BoundCollectionComprehensionExpression comprehension } when syntax is CollectionComprehensionElementSyntax => {
+                    return comprehension
+                }
+                _ => {
+                    return current
+                }
+            }
+        }
+    }
+
+    internal static func Member(member: Symbol) -> OperationKind => member match {
+        FieldSymbol => OperationKind.FieldReference
+        PropertySymbol => OperationKind.PropertyReference
+        MethodSymbol => OperationKind.MethodReference
+        _ => OperationKind.None
+    }
+
+    internal static func Binary(kind: BoundOperator) -> BinaryOperatorKind {
+        let operation = kind & ~(BoundOperator.Lifted | BoundOperator.Checked)
+        return operation match {
+            BoundOperator.None => BinaryOperatorKind.None
+            BoundOperator.Addition => BinaryOperatorKind.Add
+            BoundOperator.Subtraction => BinaryOperatorKind.Subtract
+            BoundOperator.Multiplication => BinaryOperatorKind.Multiply
+            BoundOperator.Division => BinaryOperatorKind.Divide
+            BoundOperator.Equality => BinaryOperatorKind.Equals
+            BoundOperator.Inequality => BinaryOperatorKind.NotEquals
+            BoundOperator.GreaterThan => BinaryOperatorKind.GreaterThan
+            BoundOperator.LessThan => BinaryOperatorKind.LessThan
+            BoundOperator.GreaterThanOrEqual => BinaryOperatorKind.GreaterThanOrEqual
+            BoundOperator.LessThanOrEqual => BinaryOperatorKind.LessThanOrEqual
+            BoundOperator.Modulo => BinaryOperatorKind.Remainder
+            BoundOperator.BitwiseAnd => BinaryOperatorKind.And
+            BoundOperator.BitwiseOr => BinaryOperatorKind.Or
+            BoundOperator.BitwiseXor => BinaryOperatorKind.ExclusiveOr
+            BoundOperator.LogicalAnd => BinaryOperatorKind.ConditionalAnd
+            BoundOperator.LogicalOr => BinaryOperatorKind.ConditionalOr
+            BoundOperator.StringConcatenation => BinaryOperatorKind.Concatenate
+            BoundOperator.ShiftLeft => BinaryOperatorKind.LeftShift
+            BoundOperator.ShiftRight => BinaryOperatorKind.RightShift
+            BoundOperator.UnsignedShiftRight => BinaryOperatorKind.UnsignedRightShift
+            _ => BinaryOperatorKind.None
+        }
+    }
+}

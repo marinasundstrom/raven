@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Operation classification (2026-12-15)
+
+Ported `OperationKind`, the public `BinaryOperatorKind` and the shared
+classification helper. The operation interfaces, visitors and concrete
+factory still need porting with their semantic model dependencies.
+
+On .NET 11, 231 focused tests and 5,483 C# parity cases passed. The
+isolated Raven port passed all 25 shared classification tests and IL
+verification. Reflection confirmed identical public enum names and
+values for 100 operation kinds and 21 binary operators. The combined
+build at `1557519a0` predates this slice. No native neoCLR execution
+was performed.
+
 ## Constructed backing field associations (2026-12-15)
 
 Resolved the `MapEntry<K, V>` initialization warnings in the symbol

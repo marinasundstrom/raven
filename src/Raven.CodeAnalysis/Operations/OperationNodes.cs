@@ -759,35 +759,15 @@ internal sealed class MethodReferenceOperationImplementation : SymbolReferenceOp
     public MethodSymbol Method => Symbol;
 }
 
-internal sealed class MemberReferenceOperationImplementation : SymbolReferenceOperationBase<Symbol>, MemberReferenceOperation
+internal sealed class MemberReferenceOperationImplementation(
+    SemanticModel semanticModel, OperationKind kind, SyntaxNode syntax, Symbol member,
+    TypeSymbol? type, BoundExpression? receiver, bool isImplicit)
+    : SymbolReferenceOperationBase<Symbol>(semanticModel, kind, syntax, member, type, isImplicit), MemberReferenceOperation
 {
-    private readonly BoundExpression? _receiver;
     private Operation? _instance;
 
-    internal MemberReferenceOperationImplementation(
-        SemanticModel semanticModel,
-        BoundMemberAccessExpression bound,
-        OperationKind kind,
-        SyntaxNode syntax,
-        bool isImplicit)
-        : base(semanticModel, kind, syntax, bound.Member, bound.Type, isImplicit)
-    {
-        _receiver = bound.Receiver;
-    }
-
-    internal MemberReferenceOperationImplementation(
-        SemanticModel semanticModel,
-        BoundPointerMemberAccessExpression bound,
-        OperationKind kind,
-        SyntaxNode syntax,
-        bool isImplicit)
-        : base(semanticModel, kind, syntax, bound.Member, bound.Type, isImplicit)
-    {
-        _receiver = bound.PointerReceiver;
-    }
-
-    public Operation? Instance => Symbol.IsStatic || _receiver is null ? null :
-        _instance ??= OperationFactory.Create(SemanticModel, SemanticModel.GetSyntax(_receiver) ?? Syntax, _receiver);
+    public Operation? Instance => Symbol.IsStatic || receiver is null ? null :
+        _instance ??= OperationFactory.Create(SemanticModel, SemanticModel.GetSyntax(receiver) ?? Syntax, receiver);
 
     protected override ImmutableArray<Operation> GetChildrenCore() => Instance is { } instance
         ? ImmutableArray.Create(instance)
@@ -841,32 +821,7 @@ internal sealed class BinaryOperationImplementation : OperationBase, BinaryOpera
 
     internal BoundBinaryOperator Operator => _bound.Operator;
 
-    public BinaryOperatorKind OperatorKind => (_bound.Operator.OperatorKind &
-        ~(global::Raven.CodeAnalysis.BinaryOperatorKind.Lifted | global::Raven.CodeAnalysis.BinaryOperatorKind.Checked)) switch
-    {
-        global::Raven.CodeAnalysis.BinaryOperatorKind.None => BinaryOperatorKind.None,
-        global::Raven.CodeAnalysis.BinaryOperatorKind.Addition => BinaryOperatorKind.Add,
-        global::Raven.CodeAnalysis.BinaryOperatorKind.Subtraction => BinaryOperatorKind.Subtract,
-        global::Raven.CodeAnalysis.BinaryOperatorKind.Multiplication => BinaryOperatorKind.Multiply,
-        global::Raven.CodeAnalysis.BinaryOperatorKind.Division => BinaryOperatorKind.Divide,
-        global::Raven.CodeAnalysis.BinaryOperatorKind.Equality => BinaryOperatorKind.Equals,
-        global::Raven.CodeAnalysis.BinaryOperatorKind.Inequality => BinaryOperatorKind.NotEquals,
-        global::Raven.CodeAnalysis.BinaryOperatorKind.GreaterThan => BinaryOperatorKind.GreaterThan,
-        global::Raven.CodeAnalysis.BinaryOperatorKind.LessThan => BinaryOperatorKind.LessThan,
-        global::Raven.CodeAnalysis.BinaryOperatorKind.GreaterThanOrEqual => BinaryOperatorKind.GreaterThanOrEqual,
-        global::Raven.CodeAnalysis.BinaryOperatorKind.LessThanOrEqual => BinaryOperatorKind.LessThanOrEqual,
-        global::Raven.CodeAnalysis.BinaryOperatorKind.Modulo => BinaryOperatorKind.Remainder,
-        global::Raven.CodeAnalysis.BinaryOperatorKind.BitwiseAnd => BinaryOperatorKind.And,
-        global::Raven.CodeAnalysis.BinaryOperatorKind.BitwiseOr => BinaryOperatorKind.Or,
-        global::Raven.CodeAnalysis.BinaryOperatorKind.BitwiseXor => BinaryOperatorKind.ExclusiveOr,
-        global::Raven.CodeAnalysis.BinaryOperatorKind.LogicalAnd => BinaryOperatorKind.ConditionalAnd,
-        global::Raven.CodeAnalysis.BinaryOperatorKind.LogicalOr => BinaryOperatorKind.ConditionalOr,
-        global::Raven.CodeAnalysis.BinaryOperatorKind.StringConcatenation => BinaryOperatorKind.Concatenate,
-        global::Raven.CodeAnalysis.BinaryOperatorKind.ShiftLeft => BinaryOperatorKind.LeftShift,
-        global::Raven.CodeAnalysis.BinaryOperatorKind.ShiftRight => BinaryOperatorKind.RightShift,
-        global::Raven.CodeAnalysis.BinaryOperatorKind.UnsignedShiftRight => BinaryOperatorKind.UnsignedRightShift,
-        _ => BinaryOperatorKind.None
-    };
+    public BinaryOperatorKind OperatorKind => OperationClassification.Binary(_bound.Operator.OperatorKind);
 
     public bool IsLifted => (_bound.Operator.OperatorKind & global::Raven.CodeAnalysis.BinaryOperatorKind.Lifted) != 0;
 

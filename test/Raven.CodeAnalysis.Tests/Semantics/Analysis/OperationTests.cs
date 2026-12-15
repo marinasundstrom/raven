@@ -15,6 +15,23 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 public class OperationTests : CompilationTestBase
 {
     [Fact]
+    public void ArrayCreationWithoutInvocationSyntaxPreservesKindAndType()
+    {
+        var (compilation, tree) = CreateCompilation("let length = 2");
+        var model = compilation.GetSemanticModel(tree);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<LiteralExpressionSyntax>().Single();
+        var element = compilation.GetSpecialType(SpecialType.System_Int32);
+        var array = Assert.IsAssignableFrom<ArrayTypeSymbol>(compilation.CreateArrayTypeSymbol(element));
+        var creation = new BoundArrayCreationExpression(array, new BoundDefaultValueExpression(element));
+
+        var operation = OperationFactory.Create(model, syntax, creation);
+        Assert.NotNull(operation);
+        Assert.Equal(OperationKind.ArrayCreation, operation.Kind);
+        Assert.Same(array, operation.Type);
+        Assert.Same(syntax, operation.Syntax);
+    }
+
+    [Fact]
     public void GetOperation_VariableDeclaration_ReturnsDeclarators()
     {
         const string source = """

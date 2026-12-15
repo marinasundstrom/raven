@@ -7,26 +7,9 @@ internal static class OperationFactory
 {
     public static OperationBase? Create(SemanticModel semanticModel, SyntaxNode syntax, BoundNode bound)
     {
-        if (syntax is ParenthesizedPatternSyntax groupedPattern)
-            return Create(semanticModel, groupedPattern.Pattern, bound);
-        if (bound is BoundRequiredResultExpression requiredResult)
-            return Create(semanticModel, syntax, requiredResult.Operand);
-        if (bound is BoundNullableValueExpression nullableValue)
-            return Create(semanticModel, syntax, nullableValue.Operand);
-        if (bound is BoundSpreadElement { Expression: BoundCollectionComprehensionExpression collectionComprehension } &&
-            syntax is CollectionComprehensionElementSyntax)
-        {
-            return Create(semanticModel, syntax, collectionComprehension);
-        }
-
-        var kind = GetOperationKind(bound);
-        var type = bound switch
-        {
-            BoundExpression expr => expr.Type,
-            BoundVariableDeclarator declarator => declarator.Type,
-            _ => null
-        };
-
+        while (syntax is ParenthesizedPatternSyntax groupedPattern)
+            syntax = groupedPattern.Pattern;
+        bound = OperationClassification.Unwrap(bound, syntax);
         var isImplicit = bound is BoundExpression implicitExpr && implicitExpr.Reason != BoundExpressionReason.None;
 
         if (syntax is InterpolatedStringExpressionSyntax interpolatedString && bound is BoundExpression boundExpression)
@@ -43,8 +26,8 @@ internal static class OperationFactory
 
         return bound switch
         {
-            BoundBlockStatement block => new BlockOperationImplementation(semanticModel, block, kind, syntax, block.LocalsToDispose, type, isImplicit),
-            BoundBlockExpression blockExpression => new BlockOperationImplementation(semanticModel, blockExpression, kind, syntax, blockExpression.LocalsToDispose, type, isImplicit),
+            BoundBlockStatement block => new BlockOperationImplementation(semanticModel, block, OperationKind.Block, syntax, block.LocalsToDispose, null, isImplicit),
+            BoundBlockExpression blockExpression => new BlockOperationImplementation(semanticModel, blockExpression, OperationKind.BlockExpression, syntax, blockExpression.LocalsToDispose, blockExpression.Type, isImplicit),
             BoundExpressionStatement statement when syntax is AssignmentStatementSyntax assignmentStatement =>
                 new AssignmentOperationImplementation(semanticModel, statement.Expression, assignmentStatement, statement.Expression.Type, isImplicit),
             BoundExpressionStatement statement => new ExpressionStatementOperationImplementation(semanticModel, statement, syntax, isImplicit),
@@ -141,133 +124,19 @@ internal static class OperationFactory
             BoundTryStatement tryStatement => new TryOperationImplementation(semanticModel, tryStatement, syntax, isImplicit),
             BoundCatchClause catchClause => new CatchClauseOperationImplementation(semanticModel, catchClause, syntax, isImplicit),
             BoundUnitExpression unit => new UnitOperationImplementation(semanticModel, unit, syntax, isImplicit),
-            BoundMemberAccessExpression memberAccess => kind == OperationKind.None
-                ? new SimpleOperationImplementation(semanticModel, kind, syntax, type, isImplicit)
-                : new MemberReferenceOperationImplementation(semanticModel, memberAccess, kind, syntax, isImplicit),
-            BoundPointerMemberAccessExpression pointerMemberAccess => kind == OperationKind.None
-                ? new SimpleOperationImplementation(semanticModel, kind, syntax, type, isImplicit)
-                : new MemberReferenceOperationImplementation(semanticModel, pointerMemberAccess, kind, syntax, isImplicit),
+            BoundMemberAccessExpression member => MemberReference(member.Member, member.Receiver, member.Type),
+            BoundPointerMemberAccessExpression pointer => MemberReference(pointer.Member, pointer.PointerReceiver, pointer.Type),
             BoundErrorExpression error => new InvalidOperationImplementation(semanticModel, error, syntax, isImplicit),
-            _ => new SimpleOperationImplementation(semanticModel, kind, syntax, type, isImplicit)
+            BoundArrayCreationExpression array => new SimpleOperationImplementation(semanticModel, OperationKind.ArrayCreation, syntax, array.Type, isImplicit),
+            _ => new SimpleOperationImplementation(semanticModel, OperationKind.None, syntax, (bound as BoundExpression)?.Type, isImplicit)
         };
-    }
 
-    private static OperationKind GetOperationKind(BoundNode bound)
-    {
-        return bound switch
+        OperationBase MemberReference(Symbol member, BoundExpression? receiver, TypeSymbol? type)
         {
-            BoundBlockStatement => OperationKind.Block,
-            BoundBlockExpression => OperationKind.BlockExpression,
-            BoundExpressionStatement => OperationKind.ExpressionStatement,
-            BoundLocalDeclarationStatement => OperationKind.LocalDeclaration,
-            BoundFunctionStatement => OperationKind.Function,
-            BoundVariableDeclarator => OperationKind.VariableDeclarator,
-            BoundReturnStatement => OperationKind.Return,
-            BoundReturnExpression => OperationKind.ReturnExpression,
-            BoundBreakExpression => OperationKind.BreakExpression,
-            BoundContinueExpression => OperationKind.ContinueExpression,
-            BoundYieldExpression => OperationKind.YieldExpression,
-            BoundYieldStatement => OperationKind.Yield,
-            BoundThrowStatement => OperationKind.Throw,
-            BoundThrowExpression => OperationKind.ThrowExpression,
-            BoundBreakStatement => OperationKind.Break,
-            BoundContinueStatement => OperationKind.Continue,
-            BoundGotoStatement => OperationKind.Goto,
-            BoundConditionalGotoStatement => OperationKind.ConditionalGoto,
-            BoundLabeledStatement => OperationKind.Labeled,
-            BoundLiteralExpression => OperationKind.Literal,
-            BoundDefaultValueExpression => OperationKind.DefaultValue,
-            BoundLocalAccess => OperationKind.LocalReference,
-            BoundVariableExpression => OperationKind.VariableReference,
-            BoundParameterAccess => OperationKind.ParameterReference,
-            BoundFieldAccess => OperationKind.FieldReference,
-            BoundPropertyAccess => OperationKind.PropertyReference,
-            BoundMethodGroupExpression => OperationKind.MethodReference,
-            BoundMemberAccessExpression member => member.Member switch
-            {
-                FieldSymbol => OperationKind.FieldReference,
-                PropertySymbol => OperationKind.PropertyReference,
-                MethodSymbol => OperationKind.MethodReference,
-                _ => OperationKind.None
-            },
-            BoundPointerMemberAccessExpression pointerMember => pointerMember.Member switch
-            {
-                FieldSymbol => OperationKind.FieldReference,
-                PropertySymbol => OperationKind.PropertyReference,
-                MethodSymbol => OperationKind.MethodReference,
-                _ => OperationKind.None
-            },
-            BoundUnaryExpression => OperationKind.Unary,
-            BoundBinaryExpression => OperationKind.Binary,
-            BoundNullCoalesceExpression => OperationKind.Coalesce,
-            BoundNameOfExpression => OperationKind.NameOf,
-            BoundParenthesizedExpression => OperationKind.Parenthesized,
-            BoundConversionExpression => OperationKind.Conversion,
-            BoundAsExpression => OperationKind.Conversion,
-            BoundPropagateExpression => OperationKind.Propagate,
-            BoundDereferenceExpression => OperationKind.Dereference,
-            BoundConditionalReceiverExpression => OperationKind.ConditionalAccessInstance,
-            BoundConditionalAccessExpression => OperationKind.ConditionalAccess,
-            BoundCarrierConditionalAccessExpression => OperationKind.ConditionalAccess,
-            BoundTryExpression => OperationKind.TryExpression,
-            BoundAwaitExpression => OperationKind.Await,
-            BoundIfStatement => OperationKind.Conditional,
-            BoundIfExpression => OperationKind.Conditional,
-            BoundWhileStatement => OperationKind.WhileLoop,
-            BoundLoopStatement => OperationKind.Loop,
-            BoundLockStatement => OperationKind.Lock,
-            BoundForStatement => OperationKind.ForLoop,
-            BoundInvocationExpression => OperationKind.Invocation,
-            BoundObjectCreationExpression => OperationKind.ObjectCreation,
-            BoundObjectInitializer => OperationKind.ObjectInitializer,
-            BoundObjectInitializerAssignmentEntry => OperationKind.ObjectInitializerAssignment,
-            BoundObjectInitializerExpressionEntry => OperationKind.ObjectInitializerExpressionEntry,
-            BoundWithExpression => OperationKind.With,
-            BoundAssignmentExpression => OperationKind.Assignment,
-            BoundAssignmentStatement => OperationKind.Assignment,
-            BoundDelegateCreationExpression => OperationKind.DelegateCreation,
-            BoundTupleExpression => OperationKind.Tuple,
-            BoundAddressOfExpression => OperationKind.AddressOf,
-            BoundStackAllocExpression => OperationKind.StackAlloc,
-            BoundArrayAccessExpression => OperationKind.ArrayElement,
-            BoundIndexerAccessExpression => OperationKind.IndexerElement,
-            BoundIndexExpression => OperationKind.Index,
-            BoundRangeExpression => OperationKind.Range,
-            BoundTypeOfExpression => OperationKind.TypeOf,
-            BoundFunctionExpression => OperationKind.Lambda,
-            BoundUnionCaseExpression => OperationKind.UnionCase,
-            BoundMatchExpression => OperationKind.Switch,
-            BoundMatchStatement => OperationKind.Switch,
-            BoundIsPatternExpression => OperationKind.IsPattern,
-            BoundCasePattern => OperationKind.CasePattern,
-            BoundDeclarationPattern => OperationKind.DeclarationPattern,
-            BoundConstantPattern => OperationKind.ConstantPattern,
-            BoundComparisonPattern => OperationKind.ComparisonPattern,
-            BoundPositionalPattern => OperationKind.PositionalPattern,
-            BoundDeconstructPattern => OperationKind.RecursivePattern,
-            BoundRangePattern => OperationKind.RangePattern,
-            BoundPropertyPattern => OperationKind.PropertyPattern,
-            BoundDictionaryPattern => OperationKind.DictionaryPattern,
-            BoundDiscardPattern => OperationKind.DiscardPattern,
-            BoundNotPattern => OperationKind.NotPattern,
-            BoundAndPattern => OperationKind.AndPattern,
-            BoundOrPattern => OperationKind.OrPattern,
-            BoundSingleVariableDesignator => OperationKind.SingleVariableDesignator,
-            BoundDiscardDesignator => OperationKind.DiscardDesignator,
-            BoundArrayCreationExpression => OperationKind.ArrayCreation,
-            BoundCollectionExpression => OperationKind.Collection,
-            BoundDictionaryExpression => OperationKind.Dictionary,
-            BoundCollectionComprehensionExpression => OperationKind.CollectionComprehension,
-            BoundEmptyCollectionExpression => OperationKind.EmptyCollection,
-            BoundSpreadElement => OperationKind.SpreadElement,
-            BoundTypeExpression => OperationKind.TypeExpression,
-            BoundNamespaceExpression => OperationKind.NamespaceExpression,
-            BoundSelfExpression => OperationKind.SelfReference,
-            BoundTryStatement => OperationKind.Try,
-            BoundCatchClause => OperationKind.CatchClause,
-            BoundUnitExpression => OperationKind.Unit,
-            BoundErrorExpression => OperationKind.Invalid,
-            _ => OperationKind.None
-        };
+            var kind = OperationClassification.Member(member);
+            return kind == OperationKind.None
+                ? new SimpleOperationImplementation(semanticModel, kind, syntax, type, isImplicit)
+                : new MemberReferenceOperationImplementation(semanticModel, kind, syntax, member, type, receiver, isImplicit);
+        }
     }
 }

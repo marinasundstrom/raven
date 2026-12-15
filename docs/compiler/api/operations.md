@@ -35,6 +35,18 @@ Each operation caches the typed symbol information from the corresponding bound
 node (such as referenced locals, methods, or properties) and reuses
 `SemanticModel.GetOperation` to populate children on demand.
 
+### Operation classification
+
+The factory unwraps internal required-result and nullable-value nodes
+before choosing an operation. At collection comprehension syntax, a
+spread wrapping the comprehension exposes the comprehension itself.
+Ordinary spread elements retain their own operation.
+
+Field, property and method references use the same classification for
+ordinary and pointer access. Array allocation retains
+`OperationKind.ArrayCreation` and the array type even when the syntax
+cannot supply the invocation required by `ArrayCreationOperation`.
+
 ### Await, try, and propagation
 
 Standalone postfix `?` wraps the complete `await` or `try` expression in the

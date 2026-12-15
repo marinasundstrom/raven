@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Operation factory dispatch (2026-12-15)
+
+The factory ran a 99-case kind switch before dispatching on the same
+bound node again. Only blocks, member references and the array creation
+fallback needed the earlier result. They now choose their kind directly.
+The shared helper unwraps transparent nodes without recursive factory
+calls. Tests cover 1,024 nested wrappers, comprehension syntax, member
+classification, unknown operators and all combinations of lifted and
+checked flags.
+
 ## Generic storage and constructor initialization (2026-12-15)
 
 The RAV9006 warnings in `MapEntry<K, V>` reduced to `self.item = item`
