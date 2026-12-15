@@ -40,7 +40,8 @@ internal static class RefSafetyDiagnosticReporter
 
     public static void ReportLocalsAcrossAwait(BoundNode body, DiagnosticBag diagnostics)
     {
-        foreach (var local in AsyncLowerer.GetLocalsCapturedAcrossAwait(body))
+        AwaitCaptureWalker.Analyze(body, out var captures);
+        foreach (var local in captures)
         {
             if (local.ScopedKind != ScopedKind.None)
             {

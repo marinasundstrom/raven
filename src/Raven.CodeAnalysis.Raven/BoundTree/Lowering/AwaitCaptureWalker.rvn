@@ -1,0 +1,204 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal class AwaitCaptureWalker : BoundTreeWalker {
+    private val _scopes = Stack<Scope>()
+
+    private val _hoisted = ImmutableDictionary.CreateBuilder<LocalSymbol, bool>(ReferenceEqualityComparer.Instance)
+
+    private val _declarationOrder = List<LocalSymbol>()
+
+    private val _declaredLocals = HashSet<LocalSymbol>(ReferenceEqualityComparer.Instance)
+
+    private init() { }
+
+    internal static func Analyze(body: BoundNode) -> ImmutableDictionary<LocalSymbol, bool>
+        => Analyze(body, out _)
+
+    internal static func Analyze(body: BoundNode, out declarationOrder: ImmutableArray<LocalSymbol>) -> ImmutableDictionary<LocalSymbol, bool> {
+        ArgumentNullException.ThrowIfNull(body, nameof(body))
+        let walker = AwaitCaptureWalker()
+        walker.Visit(body)
+        let order = ImmutableArray.CreateBuilder<LocalSymbol>(walker._hoisted.Count)
+        for local in walker._declarationOrder {
+            if walker._hoisted.ContainsKey(local) {
+                order.Add(local)
+            }
+        }
+
+        declarationOrder = order.MoveToImmutable()
+        return walker._hoisted.ToImmutable()
+    }
+
+    override func VisitBlockStatement(node: BoundBlockStatement) {
+        _scopes.Push(Scope(node.LocalsToDispose))
+        base.VisitBlockStatement(node)
+        _scopes.Pop()
+    }
+
+    override func VisitBlockExpression(node: BoundBlockExpression) {
+        _scopes.Push(Scope(node.LocalsToDispose))
+        base.VisitBlockExpression(node)
+        _scopes.Pop()
+    }
+
+    override func VisitLocalDeclarationStatement(node: BoundLocalDeclarationStatement) {
+        for declarator in node.Declarators {
+            VisitVariableDeclarator(declarator)
+            DeclareLocal(declarator.Local, node.IsUsing)
+        }
+    }
+
+    override func VisitIfStatement(node: BoundIfStatement) {
+        VisitExpression(node.Condition)
+        if let test: BoundIsPatternExpression = node.Condition {
+            _scopes.Push(Scope(ImmutableArray<LocalSymbol>.Empty))
+            DeclarePatternLocals(test.Pattern)
+            VisitStatement(node.ThenNode)
+            _scopes.Pop()
+        } else {
+            VisitStatement(node.ThenNode)
+        }
+
+        if let alternative: BoundStatement = node.ElseNode {
+            VisitStatement(alternative)
+        }
+    }
+
+    override func VisitWhileStatement(node: BoundWhileStatement) {
+        VisitExpression(node.Condition)
+        _scopes.Push(Scope(ImmutableArray<LocalSymbol>.Empty))
+        if let test: BoundIsPatternExpression = node.Condition {
+            DeclarePatternLocals(test.Pattern)
+        }
+        VisitStatement(node.Body)
+        _scopes.Pop()
+    }
+
+    override func VisitConditionalGotoStatement(node: BoundConditionalGotoStatement) {
+        VisitExpression(node.Condition)
+        if let test: BoundIsPatternExpression = node.Condition {
+            DeclarePatternLocals(test.Pattern)
+        }
+    }
+
+    override func VisitForStatement(node: BoundForStatement) {
+        VisitExpression(node.Collection)
+        if node.Iteration.Kind == ForIterationKind.Async {
+            CaptureCurrentLocals()
+        }
+
+        _scopes.Push(Scope(ImmutableArray<LocalSymbol>.Empty))
+        if let local: LocalSymbol = node.Local {
+            DeclareLocal(local)
+        }
+        VisitStatement(node.Body)
+        _scopes.Pop()
+    }
+
+    override func VisitCatchClause(node: BoundCatchClause) {
+        _scopes.Push(Scope(node.Block.LocalsToDispose))
+        if let local: LocalSymbol = node.Local {
+            DeclareLocal(local)
+        }
+        if let pattern: BoundPattern = node.Pattern {
+            DeclarePatternLocals(pattern)
+        }
+        if let guard: BoundExpression = node.Guard {
+            VisitExpression(guard)
+        }
+        base.VisitBlockStatement(node.Block)
+        _scopes.Pop()
+    }
+
+    override func VisitAwaitExpression(node: BoundAwaitExpression) {
+        VisitExpression(node.Expression)
+        CaptureCurrentLocals()
+    }
+
+    override func VisitYieldStatement(node: BoundYieldStatement) {
+        base.VisitYieldStatement(node)
+        if node.Iteration?.Kind == ForIterationKind.Async {
+            CaptureCurrentLocals()
+        }
+    }
+
+    override func VisitYieldExpression(node: BoundYieldExpression) {
+        base.VisitYieldExpression(node)
+        if node.Iteration?.Kind == ForIterationKind.Async {
+            CaptureCurrentLocals()
+        }
+    }
+
+    override func VisitFunctionExpression(node: BoundFunctionExpression) { }
+
+    override func VisitFunctionStatement(node: BoundFunctionStatement) { }
+
+    private func DeclareLocal(local: LocalSymbol, isUsing: bool = false) {
+        if _declaredLocals.Add(local) {
+            _declarationOrder.Add(local)
+        }
+
+        if _scopes.Count == 0 {
+            _scopes.Push(Scope(ImmutableArray<LocalSymbol>.Empty))
+        }
+
+        _scopes.Peek().Declare(local, isUsing)
+    }
+
+    private func DeclarePatternLocals(pattern: BoundPattern) {
+        for designator in pattern.GetDesignators() {
+            let single: BoundSingleVariableDesignator = designator else {
+                continue
+            }
+
+            let local = single.Local
+            DeclareLocal(local)
+            // A let-else binding outlives the synthetic block that tests it.
+            for reference in local.DeclaringSyntaxReferences {
+                let statement = reference.GetSyntax().AncestorsAndSelf().OfType<StatementSyntax>().FirstOrDefault()
+                if statement is PatternDeclarationAssignmentStatementSyntax { ElseClause: not null } {
+                    Merge(local, false)
+                    break
+                }
+            }
+        }
+    }
+
+    private func CaptureCurrentLocals() {
+        for scope in _scopes {
+            for pair in scope.Pending {
+                Merge(pair.Key, pair.Value)
+            }
+
+            // Hoisting is permanent. Only later declarations need another visit.
+            scope.Pending.Clear()
+        }
+    }
+
+    private func Merge(local: LocalSymbol, requiresDispose: bool) {
+        if requiresDispose || !_hoisted.ContainsKey(local) {
+            _hoisted[local] = requiresDispose
+        }
+    }
+
+    private class Scope(localsToDispose: ImmutableArray<LocalSymbol>) {
+        private val _disposables: HashSet<LocalSymbol>? = if localsToDispose.IsDefaultOrEmpty {
+            null
+        } else {
+            HashSet<LocalSymbol>(localsToDispose, ReferenceEqualityComparer.Instance)
+        }
+
+        internal val Pending = Dictionary<LocalSymbol, bool>(ReferenceEqualityComparer.Instance)
+
+        internal func Declare(local: LocalSymbol, isUsing: bool) {
+            Pending[local] = isUsing || _disposables?.Contains(local) == true
+        }
+    }
+}

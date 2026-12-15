@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Await capture and ref safety (2026-12-15)
+
+Ported AwaitCaptureWalker, shared by async rewriting and ref-safety reporting.
+Both implementations retain declaration order and disposal requirements, avoid
+allocating empty disposal sets, and clear pending declarations after suspension.
+The source regression reproduced a missing RAV2709 before the fix. Implicit
+async iteration now captures outer locals before the item is bound. Shared tests
+cover async delegation, pattern scope, catch bindings, initializers, nested
+lambdas and repeated suspension.
+
+On .NET 11, 98 async and 27 diagnostic baseline cases passed. After the fix,
+138 focused tests and 6,929 C# parity cases passed. The isolated Raven assembly
+passed IL verification and 98 shared cases. The native metadata probe passed
+and its three interpreter checks returned 42. They do not execute async code.
+
 ## Async lambda receiver discovery (2026-12-15)
 
 The old fallback visitors never descended through the outer block. Two shared

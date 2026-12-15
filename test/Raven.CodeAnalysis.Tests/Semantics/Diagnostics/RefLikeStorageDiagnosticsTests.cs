@@ -131,6 +131,28 @@ public sealed class RefLikeStorageDiagnosticsTests : DiagnosticTestBase
     }
 
     [Fact]
+    public void RefLikeLocal_CannotRemainInScopeAcrossAsyncIteration()
+    {
+        const string code = """
+        import System.Collections.Generic.*
+        import System.Threading.Tasks.*
+
+        unsafe async func Run(items: IAsyncEnumerable<int>) -> Task {
+            let values: System.Span<int> = stackalloc int[1]
+            await for item in items {
+                _ = item
+            }
+        }
+        """;
+
+        CreateVerifier(code, [
+            new DiagnosticResult(CompilerDiagnostics.RefLikeVariableCannotCrossAwait.Id)
+                .WithAnySpan()
+                .WithArguments("values", "Span<int>"),
+        ]).Verify();
+    }
+
+    [Fact]
     public void RefLikeLocal_InCompletedNestedScope_IsAllowedBeforeAwait()
     {
         const string code = """

@@ -735,6 +735,14 @@ requires visiting its collection and body. Nested functions and lambdas
 own their own suspension points. This shared query does not select a
 runtime representation or enable async enumeration on a target.
 
+AwaitCaptureWalker records locals in declaration order for both ref-safety
+diagnostics and state machine fields. An implicit async advance suspends
+before the loop item is bound, so a live stack-only local outside the loop
+triggers RAV2709 even without an explicit await in the body. The same rule
+applies to asynchronous delegation with `yield from`. A catch pattern owns
+its bindings for the handler. Scope exit removes pending declarations while
+captured locals retain their disposal requirements across later awaits.
+
 Before state-machine analysis, AwaitLoopLowering acquires one cursor,
 awaits each advance, reads Current for a bound item and awaits optional
 disposal on exit. Source labels belong to the loop inside the protected
