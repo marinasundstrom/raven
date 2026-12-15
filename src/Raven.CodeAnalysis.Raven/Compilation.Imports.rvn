@@ -1,0 +1,52 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Compilation {
+    private field _globalImportScope: GlobalImportScope?
+
+    internal val GlobalImportDirectives: ImmutableArray<ImportDirectiveSyntax> => GetGlobalImportScope().Directives
+
+    internal val GlobalImportKeys: ImmutableHashSet<string> => GetGlobalImportScope().Keys
+
+    private func GetGlobalImportScope() -> GlobalImportScope {
+        if let existing: GlobalImportScope = Volatile.Read(ref _globalImportScope) {
+            return existing
+        }
+
+        // Building the declaration index can itself require binders. Read only syntax here.
+        var directives: ImmutableArray<ImportDirectiveSyntax>.Builder? = null
+        var keys: ImmutableHashSet<string>.Builder? = null
+        for tree in SyntaxTrees {
+            for member in tree.GetRoot().Members {
+                let block: GlobalImportBlockSyntax = member else {
+                    continue
+                }
+
+                let ordered = directives ?? ImmutableArray.CreateBuilder<ImportDirectiveSyntax>()
+                let names = keys ?? ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal)
+                directives = ordered
+                keys = names
+                for directive in block.Imports {
+                    ordered.Add(directive)
+                    names.Add(directive.Name.ToValueString())
+                }
+            }
+        }
+
+        let scope = if directives is { } ordered && keys is { } names {
+            GlobalImportScope(ordered.ToImmutable(), names.ToImmutable())
+        } else {
+            GlobalImportScope.Empty
+        }
+        return Interlocked.CompareExchange(ref _globalImportScope, scope, null) ?? scope
+    }
+
+    private class GlobalImportScope(val Directives: ImmutableArray<ImportDirectiveSyntax>, val Keys: ImmutableHashSet<string>) {
+        static readonly field Empty: GlobalImportScope = GlobalImportScope(
+            ImmutableArray<ImportDirectiveSyntax>.Empty, ImmutableHashSet<string>.Empty.WithComparer(StringComparer.Ordinal))
+    }
+}

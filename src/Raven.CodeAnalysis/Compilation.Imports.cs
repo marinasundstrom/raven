@@ -20,18 +20,17 @@ public partial class Compilation
 
         // Syntax-only facts belong to this immutable compilation snapshot. Do not
         // use the declaration index here: building it can itself require binders.
-        var directives = ImmutableArray.CreateBuilder<ImportDirectiveSyntax>();
-        var keys = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
+        ImmutableArray<ImportDirectiveSyntax>.Builder? directives = null;
+        ImmutableHashSet<string>.Builder? keys = null;
         foreach (var tree in _syntaxTrees)
         {
-            if (tree.GetRoot() is not CompilationUnitSyntax root)
-                continue;
-
-            foreach (var member in root.Members)
+            foreach (var member in tree.GetRoot().Members)
             {
                 if (member is not GlobalImportBlockSyntax block)
                     continue;
 
+                directives ??= ImmutableArray.CreateBuilder<ImportDirectiveSyntax>();
+                keys ??= ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
                 foreach (var import in block.Imports)
                 {
                     directives.Add(import);
@@ -40,13 +39,17 @@ public partial class Compilation
             }
         }
 
-        var scope = new GlobalImportScope(directives.ToImmutable(), keys.ToImmutable());
+        var scope = directives is null || keys is null
+            ? GlobalImportScope.Empty
+            : new GlobalImportScope(directives.ToImmutable(), keys.ToImmutable());
         return Interlocked.CompareExchange(ref _globalImportScope, scope, null) ?? scope;
     }
 
     private sealed class GlobalImportScope(
         ImmutableArray<ImportDirectiveSyntax> directives, ImmutableHashSet<string> keys)
     {
+        public static readonly GlobalImportScope Empty = new([], ImmutableHashSet<string>.Empty.WithComparer(StringComparer.Ordinal));
+
         public ImmutableArray<ImportDirectiveSyntax> Directives { get; } = directives;
 
         public ImmutableHashSet<string> Keys { get; } = keys;

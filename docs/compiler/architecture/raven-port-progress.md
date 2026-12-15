@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Global import snapshots (2026-12-15)
+
+Ported syntax-only global import discovery and publication. Both versions
+defer the builders until a global block appears and reuse an empty scope
+when none exists. Raven uses stable non-null bindings because checking
+mutable nullable storage does not narrow its type. Directive order and
+duplicates are retained while the ordinal name set deduplicates lookup keys.
+
+On .NET 11, 81 focused tests and 6,846 C# parity tests passed. The two
+shared snapshot tests also passed against the IL-verified Raven partial
+using the integration snapshot for syntax trees and compilation inputs.
+The diagnostic case stays with the C# host until semantic binding is ported.
+
 ## Compilation conversion dispatch (2026-12-15)
 
 Both implementations publish one conversion service per compilation on first
