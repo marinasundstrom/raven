@@ -224,6 +224,40 @@ public sealed class DeconstructPatternBindingTests
         Assert.Equal(0, result.Arity);
     }
 
+    [Theory]
+    [InlineData("class Item(val A: int, unused: bool, private var hidden: byte, var B: string)", "int,string")]
+    [InlineData("class Item(unused: int, private var hidden: string)", "")]
+    [InlineData("record class Item(A: int, B: string)", "int,string")]
+    [InlineData("record struct Item(A: int, B: string)", "int,string")]
+    [InlineData("record class Item(ref A: int, B: string)", "string")]
+    [InlineData("class Item { }", "")]
+    [InlineData("partial class Item { }\npartial class Item(val A: int)", "int")]
+    public void PrimaryConstructorFallbackResolvesOnlyDeconstructableParameters(string source, string names)
+    {
+        var tree = SyntaxTree.ParseText(source);
+        var declarations = tree.GetRoot().DescendantNodes().OfType<TypeDeclarationSyntax>()
+            .Select(d => d.GetReference()).ToImmutableArray();
+        Assert.NotEmpty(declarations);
+        var input = Named("A", "Example.Item");
+        Set(input, "get_IsNullable", false);
+        Set(input, "get_DeclaringSyntaxReferences", declarations);
+        var resolver = new ParameterResolver();
+        var types = PrimaryConstructorDeconstruction.GetElementTypes(resolver, input);
+        Assert.Equal(names, string.Join(",", types.Select(t => t.Name)));
+        Assert.Equal(types.Length, resolver.Calls);
+    }
+
+    private sealed class ParameterResolver : PrimaryConstructorTypeResolver
+    {
+        public int Calls { get; private set; }
+
+        public TypeSymbol ResolveParameterType(TypeSyntax? syntax)
+        {
+            Calls++;
+            return Named("A", "Example." + syntax!.ToString().Trim());
+        }
+    }
+
     private static PositionalPatternSyntax Parse(string elements)
         => SyntaxTree.ParseText($"let ({elements}) = input").GetRoot().DescendantNodes()
             .OfType<PositionalPatternSyntax>().Single();

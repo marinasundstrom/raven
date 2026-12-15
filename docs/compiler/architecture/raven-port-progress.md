@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Primary constructor deconstruction fallback (2026-12-15)
+
+C# and Raven now collect element types directly from the first declaration
+with a primary constructor. The old intermediate array contained names
+that no caller used. The resolver binds only eligible parameter types.
+Both positional binding and parameter coverage use this fallback.
+
+On .NET 11, 310 focused tests and all 6,265 C# parity cases passed.
+The 35 shared deconstruction cases also passed on the isolated Raven
+components, including partial declarations, ordinary classes, records,
+struct records and excluded parameters. IL verification passed. This
+slice does not exercise a native neoCLR host or full bootstrap.
+
 ## Deconstruct overload lookup (2026-12-15)
 
 C# and Raven now select a matching instance or extension method in one

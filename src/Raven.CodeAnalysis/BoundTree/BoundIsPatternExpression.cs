@@ -1321,55 +1321,6 @@ internal partial class BlockBinder
         TypeSymbol expectedType)
         => PositionalPatternBinding.BindVariables(this, _diagnostics, parenthesized, expectedType, isMutable, assignment: false);
 
-    private readonly record struct PrimaryConstructorDeconstructionElement(string Name, TypeSymbol Type);
-
-    private ImmutableArray<TypeSymbol> GetPrimaryConstructorDeconstructionElementTypes(TypeSymbol inputType)
-        => GetPrimaryConstructorDeconstructionElements(inputType)
-            .Select(static element => element.Type)
-            .ToImmutableArray();
-
-    private ImmutableArray<PrimaryConstructorDeconstructionElement> GetPrimaryConstructorDeconstructionElements(TypeSymbol inputType)
-    {
-        var plainType = inputType.GetNonNullableType();
-        foreach (var reference in plainType.DeclaringSyntaxReferences)
-        {
-            if (reference.GetSyntax() is not TypeDeclarationSyntax { ParameterList: { } parameterList } typeDeclaration)
-                continue;
-
-            var isRecord = typeDeclaration is RecordDeclarationSyntax ||
-                           typeDeclaration.Modifiers.Any(static modifier => modifier.Kind == SyntaxKind.RecordKeyword);
-            var builder = ImmutableArray.CreateBuilder<PrimaryConstructorDeconstructionElement>();
-
-            foreach (var parameter in parameterList.Parameters)
-            {
-                if (ParameterSyntaxUtilities.GetRefKind(parameter) != RefKind.None)
-                    continue;
-
-                var bindingKeywordKind = parameter.BindingKeyword.Kind;
-                if (!isRecord &&
-                    bindingKeywordKind is not SyntaxKind.ValKeyword and not SyntaxKind.VarKeyword)
-                {
-                    continue;
-                }
-
-                if (!isRecord &&
-                    parameter.AccessibilityKeyword.Kind == SyntaxKind.PrivateKeyword)
-                {
-                    continue;
-                }
-
-                var parameterType = parameter.TypeAnnotation?.Type is { } typeSyntax
-                    ? ResolveTypeSyntaxOrError(typeSyntax)
-                    : Compilation.ErrorTypeSymbol;
-                builder.Add(new PrimaryConstructorDeconstructionElement(parameter.Identifier.ValueText, parameterType));
-            }
-
-            return builder.ToImmutable();
-        }
-
-        return ImmutableArray<PrimaryConstructorDeconstructionElement>.Empty;
-    }
-
     private BoundPattern BindPositionalPatternElementDesignation(PositionalPatternElementSyntax elementSyntax, BoundPattern pattern)
     {
         if (elementSyntax.NameColon is null)

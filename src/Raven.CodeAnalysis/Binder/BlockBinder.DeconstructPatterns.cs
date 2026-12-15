@@ -6,7 +6,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : PositionalPatternServices, DeconstructLookupServices
+partial class BlockBinder : PositionalPatternServices, DeconstructLookupServices, PrimaryConstructorTypeResolver
 {
     TypeSymbol DeconstructPatternServices.ErrorType => Compilation.ErrorTypeSymbol;
 
@@ -34,6 +34,12 @@ partial class BlockBinder : PositionalPatternServices, DeconstructLookupServices
         var types = GetTupleElementTypes(input);
         return types.IsDefaultOrEmpty ? GetPrimaryConstructorDeconstructionElementTypes(input) : types;
     }
+
+    private ImmutableArray<TypeSymbol> GetPrimaryConstructorDeconstructionElementTypes(TypeSymbol input)
+        => PrimaryConstructorDeconstruction.GetElementTypes(this, input);
+
+    TypeSymbol PrimaryConstructorTypeResolver.ResolveParameterType(TypeSyntax? syntax)
+        => syntax is null ? Compilation.ErrorTypeSymbol : ResolveTypeSyntaxOrError(syntax);
 
     TypeSymbol PositionalPatternServices.CreateTuple((string? name, TypeSymbol type)[] elements)
         => Compilation.CreateTupleTypeSymbol(elements);
