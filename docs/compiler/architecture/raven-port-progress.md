@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Dictionary pattern nodes (2026-12-15)
+
+Added BoundDictionaryPattern and the readonly BoundDictionarySubpattern
+record struct to the Raven port. The bound generator now includes the
+pattern in the closed family and both visitor variants. The walker visits
+the outer designator, then each key and its pattern in source order.
+
+The C# parity run included the new capture, equality and traversal test.
+All 74 .NET 11 tests in the separate Raven bound-tree build passed,
+including the reflection check on closed families. This build compiled
+the current bound nodes and regenerated visitors together against the
+earlier component reference, with the matching runtime-fault helper from
+ac83268f3. It does not validate current neoCLR runtime behavior. The
+repository build also passed with RavenDoc generation disabled.
+
 ## Match statement and expression binding (2026-12-15)
 
 Both BlockDeclarationBinder implementations now bind statements and prefix

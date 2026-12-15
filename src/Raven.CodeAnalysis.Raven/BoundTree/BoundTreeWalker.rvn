@@ -72,6 +72,16 @@ internal open partial class BoundTreeWalker : BoundTreeVisitor {
         }
     }
 
+    override func VisitDictionaryPattern(node: BoundDictionaryPattern) {
+        if let designator: BoundDesignator = node.Designator {
+            VisitDesignator(designator)
+        }
+        for entry in node.Entries {
+            VisitExpression(entry.Key)
+            VisitPattern(entry.Pattern)
+        }
+    }
+
     override func VisitUnionMemberPattern(node: BoundUnionMemberPattern) => VisitPattern(node.Pattern)
 
     override func VisitGuardedPattern(node: BoundGuardedPattern) {

@@ -8,6 +8,43 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 public sealed class BoundCompositePatternContractTests
 {
     [Fact]
+    public void DictionaryPatternPreservesKeysAndYieldsOuterThenEntryCaptures()
+    {
+        var input = Make<TypeSymbol>(SymbolKind.Type, "Input");
+        var receiver = Make<TypeSymbol>(SymbolKind.Type, "Map");
+        var keyType = Make<TypeSymbol>(SymbolKind.Type, "Key");
+        var valueType = Make<TypeSymbol>(SymbolKind.Type, "Value");
+        var outer = Capture(receiver, "outer");
+        var first = Capture(valueType, "first");
+        var second = Capture(valueType, "second");
+        var key = new BoundLiteralExpression(BoundLiteralExpressionKind.StringLiteral, "a", keyType);
+        var child = new BoundDeclarationPattern(valueType, first);
+        ImmutableArray<BoundDictionarySubpattern> entries = [
+            new(key, child),
+            new(new BoundLiteralExpression(BoundLiteralExpressionKind.StringLiteral, "b", keyType),
+                new BoundDeclarationPattern(valueType, second))
+        ];
+        var pattern = new BoundDictionaryPattern(input, receiver, keyType, valueType, outer, entries);
+        Assert.Same(input, pattern.Type);
+        Assert.Same(input, pattern.InputType);
+        Assert.Same(receiver, pattern.ReceiverType);
+        Assert.Same(keyType, pattern.KeyType);
+        Assert.Same(valueType, pattern.ValueType);
+        Assert.Same(outer, pattern.Designator);
+        Assert.Equal(entries, pattern.Entries);
+        Assert.Equal(new BoundDictionarySubpattern(key, child), pattern.Entries[0]);
+        Assert.NotEqual(pattern.Entries[0], pattern.Entries[1]);
+        Assert.Equal(new BoundDesignator[] { outer, first, second }, pattern.GetDesignators());
+        var discarded = new BoundDictionaryPattern(input, receiver, keyType, valueType, new BoundDiscardDesignator(input), entries);
+        Assert.Equal(new BoundDesignator[] { first, second }, discarded.GetDesignators());
+        Assert.Empty(new BoundDictionaryPattern(input, receiver, keyType, valueType, null, []).GetDesignators());
+        var walker = new DictionaryWalker();
+        walker.VisitPattern(pattern);
+        Assert.Equal(new BoundNode[] { outer, key, first, entries[1].Key, second }, walker.Visited);
+        AssertDefaultDispatch(pattern);
+    }
+
+    [Fact]
     public void CasePatternPreservesSymbolsAndYieldsOuterThenNestedCaptures()
     {
         var type = Make<UnionCaseTypeSymbol>(SymbolKind.Type, "Case");
@@ -169,6 +206,14 @@ public sealed class BoundCompositePatternContractTests
         pattern.Accept(visitor);
         Assert.Same(pattern, visitor.Node);
         Assert.Same(pattern, pattern.Accept(new ResultVisitor()));
+    }
+
+    private sealed class DictionaryWalker : BoundTreeWalker
+    {
+        public List<BoundNode> Visited { get; } = [];
+
+        public override void VisitDesignator(BoundDesignator node) => Visited.Add(node);
+        public override void VisitExpression(BoundExpression node) => Visited.Add(node);
     }
 
     private sealed class Visitor : BoundTreeVisitor
