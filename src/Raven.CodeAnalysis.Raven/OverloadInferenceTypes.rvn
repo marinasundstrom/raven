@@ -30,7 +30,7 @@ internal static class OverloadInferenceTypes {
         }
         if type is NamedTypeSymbol named && (named.ConstructedFrom ?? named).SpecialType is >= SpecialType.System_ValueTuple_T1 and <= SpecialType.System_ValueTuple_TRest {
             elementTypes = TypeSubstitution.GetShallowTypeArguments(named)
-            return!elementTypes.IsDefaultOrEmpty
+            return !elementTypes.IsDefaultOrEmpty
         }
         elementTypes = default
         return false
@@ -62,124 +62,83 @@ internal static class OverloadInferenceTypes {
         return typeParameter
     }
 
-    internal static func SubstituteConstraintType(type: TypeSymbol, substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> TypeSymbol {
-        match type {
-            TypeParameterSymbol typeParameter => {
-                if substitutions.TryGetValue(typeParameter, out let substitutedType) {
-                    return substitutedType!
-                }
-                return type
-            }
-            NullableTypeSymbol nullable => {
-                let underlyingType = SubstituteType(nullable.UnderlyingType, substitutions)
-                return if SymbolEqualityComparer.Default.Equals(underlyingType, nullable.UnderlyingType) {
-                    type
-                } else {
-                    underlyingType.ApplySubstitutedNullability(nullable)
-                }
-            }
-            ArrayTypeSymbol array => {
-                let elementType = SubstituteType(array.ElementType, substitutions)
-                return if SymbolEqualityComparer.Default.Equals(elementType, array.ElementType) {
-                    type
-                } else {
-                    ArrayTypeSymbolImplementation(array.BaseType, elementType, array.ContainingSymbol, array.ContainingType, array.ContainingNamespace, [], array.Rank, array.FixedLength)
-                }
-            }
-            FunctionReturnTypeSymbolImplementation projection => {
-                return projection.Substitute(func(t) => SubstituteType(t, substitutions))
-            }
-            StructuralFunctionSubstitution function => {
-                return function.Substitute(func(t) => SubstituteType(t, substitutions))
-            }
-            TupleTypeSymbol tuple => {
-                return TypeSubstitution.SubstituteTupleElements(tuple, func(element) => SubstituteType(element, substitutions))
-            }
-            NamedTypeSymbol named => {
-                let typeArguments = TypeSubstitution.GetShallowTypeArguments(named)
-                if typeArguments.IsDefaultOrEmpty {
-                    return type
-                }
-                let rewritten = TypeSymbol[](typeArguments.Length)
-                var changed = false
-                for i in 0..typeArguments.Length {
-                    let substitutedArg = SubstituteConstraintType(typeArguments[i], substitutions)
-                    rewritten[i] = substitutedArg
-                    changed |= !ReferenceEquals(substitutedArg, typeArguments[i])
-                }
-                if !changed {
-                    return type
-                }
-                try {
-                    let definition = TypeSubstitution.GetDefinitionForSubstitution(named)
-                    if definition.Arity == rewritten.Length {
-                        return definition.Construct(rewritten)
+    internal static func SubstituteConstraintType(type: TypeSymbol, substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> TypeSymbol =>
+        Substitution(substitutions, constraint: true).Rewrite(type)
+
+    internal static func SubstituteType(type: TypeSymbol, substitutions: IReadOnlyDictionary<TypeParameterSymbol, TypeSymbol>) -> TypeSymbol =>
+        Substitution(substitutions, constraint: false).Rewrite(type)
+
+    private readonly struct Substitution(substitutions: IReadOnlyDictionary<TypeParameterSymbol, TypeSymbol>, constraint: bool) {
+        internal func Rewrite(type: TypeSymbol) -> TypeSymbol {
+            match type {
+                TypeParameterSymbol parameter => {
+                    if substitutions.TryGetValue(parameter, out var replacement) ||
+                        (!constraint && TypeSubstitution.TryGetEquivalentTypeParameterSubstitution(parameter, substitutions, out replacement)) {
+                        return replacement!
                     }
-                } catch {
-                    // Keep the original constraint if reconstruction fails.
+                    return type
                 }
-                return type
-            }
-            _ => {
+                NullableTypeSymbol nullable => {
+                    let underlying = Rewrite(nullable.UnderlyingType)
+                    return if SymbolEqualityComparer.Default.Equals(underlying, nullable.UnderlyingType) {
+                        type
+                    } else {
+                        underlying.ApplySubstitutedNullability(nullable)
+                    }
+                }
+                ArrayTypeSymbol array => {
+                    let element = Rewrite(array.ElementType)
+                    return if SymbolEqualityComparer.Default.Equals(element, array.ElementType) {
+                        type
+                    } else {
+                        ArrayTypeSymbolImplementation(array.BaseType, element, array.ContainingSymbol,
+                            array.ContainingType, array.ContainingNamespace, [], array.Rank, array.FixedLength)
+                    }
+                }
+                FunctionReturnTypeSymbolImplementation projection => return projection.Substitute(Rewrite)
+                StructuralFunctionSubstitution function => return function.Substitute(Rewrite)
+                StructuralUnionTypeSymbol @union => return TypeSubstitution.SubstituteStructuralUnion(@union, Rewrite)
+                IntersectionTypeSymbol intersection => return TypeSubstitution.SubstituteIntersection(intersection, Rewrite)
+                TupleTypeSymbol tuple => return TypeSubstitution.SubstituteTupleElements(tuple, Rewrite)
+                NamedTypeSymbol named => return RewriteNamedType(named)
+                _ => return type
             }
         }
-        return type
-    }
 
-    internal static func SubstituteType(type: TypeSymbol, substitutions: IReadOnlyDictionary<TypeParameterSymbol, TypeSymbol>) -> TypeSymbol {
-        match type {
-            TypeParameterSymbol typeParameter => {
-                if substitutions.TryGetValue(typeParameter, out var substitutedType) || TypeSubstitution.TryGetEquivalentTypeParameterSubstitution(typeParameter, substitutions, out substitutedType) {
-                    return substitutedType!
-                }
-                return type
+        private func RewriteNamedType(named: NamedTypeSymbol) -> TypeSymbol {
+            let arguments = TypeSubstitution.GetShallowTypeArguments(named)
+            if arguments.IsDefaultOrEmpty {
+                return named
             }
-            NullableTypeSymbol nullable => {
-                let underlyingType = SubstituteType(nullable.UnderlyingType, substitutions)
-                return if SymbolEqualityComparer.Default.Equals(underlyingType, nullable.UnderlyingType) {
-                    type
+
+            var rewritten: TypeSymbol[]? = null
+            for i in 0..arguments.Length {
+                let original = arguments[i]
+                let replacement = Rewrite(original)
+                let unchanged = if constraint {
+                    ReferenceEquals(original, replacement)
                 } else {
-                    underlyingType.ApplySubstitutedNullability(nullable)
+                    SymbolEqualityComparer.Default.Equals(original, replacement)
                 }
+                if unchanged {
+                    continue
+                }
+
+                let buffer = rewritten ?? arguments.ToArray()
+                buffer[i] = replacement
+                rewritten = buffer
             }
-            ArrayTypeSymbol array => {
-                let elementType = SubstituteType(array.ElementType, substitutions)
-                return if SymbolEqualityComparer.Default.Equals(elementType, array.ElementType) {
-                    type
-                } else {
-                    ArrayTypeSymbolImplementation(array.BaseType, elementType, array.ContainingSymbol, array.ContainingType, array.ContainingNamespace, [], array.Rank, array.FixedLength)
-                }
+
+            let updated: TypeSymbol[] = rewritten else {
+                return named
             }
-            FunctionReturnTypeSymbolImplementation projection => {
-                return projection.Substitute(func(t) => SubstituteType(t, substitutions))
-            }
-            StructuralFunctionSubstitution function => {
-                return function.Substitute(func(t) => SubstituteType(t, substitutions))
-            }
-            NamedTypeSymbol named => {
-                let typeArguments = TypeSubstitution.GetShallowTypeArguments(named)
-                if typeArguments.IsDefaultOrEmpty {
-                    return type
-                }
-                let rewritten = TypeSymbol[](typeArguments.Length)
-                var changed = false
-                for i in 0..typeArguments.Length {
-                    let substitutedArgument = SubstituteType(typeArguments[i], substitutions)
-                    rewritten[i] = substitutedArgument
-                    changed |= !SymbolEqualityComparer.Default.Equals(substitutedArgument, typeArguments[i])
-                }
-                if !changed {
-                    return type
-                }
+
+            try {
                 let definition = TypeSubstitution.GetDefinitionForSubstitution(named)
-                return if definition.Arity == rewritten.Length {
-                    definition.Construct(rewritten)
-                } else {
-                    type
-                }
-            }
-            _ => {
-                return type
+                return if definition.Arity == updated.Length then definition.Construct(updated) else named
+            } catch (Exception ex) when constraint && ex is not OperationCanceledException {
+                // Constraint checking can continue with the original bound.
+                return named
             }
         }
     }

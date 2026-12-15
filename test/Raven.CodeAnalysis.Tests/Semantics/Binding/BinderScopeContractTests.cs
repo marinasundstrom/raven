@@ -8,6 +8,23 @@ namespace Raven.CodeAnalysis.Semantics.Binding;
 public sealed class BinderScopeContractTests
 {
     [Fact]
+    public void ExtensionConstraintSubstitutionRewritesNestedArrayElements()
+    {
+        var compilation = Compilation.Create("Constraints", [], TestMetadataReferences.Default,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        ExtensionConstraintServices services = new RootBinder(compilation);
+        var parameter = MetadataSymbolFixture.Parameter("T", 0);
+        var argument = compilation.GetSpecialType(SpecialType.System_Int32);
+        var array = Assert.IsAssignableFrom<ArrayTypeSymbol>(compilation.CreateArrayTypeSymbol(parameter));
+        var constraint = compilation.GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1")!.Construct(array);
+        var result = Assert.IsAssignableFrom<NamedTypeSymbol>(services.SubstituteConstraint(constraint,
+            new Dictionary<TypeParameterSymbol, TypeSymbol> { [parameter] = argument }));
+
+        Assert.Same(argument, Assert.IsAssignableFrom<ArrayTypeSymbol>(Assert.Single(result.TypeArguments)).ElementType);
+        Assert.Same(parameter, array.ElementType);
+    }
+
+    [Fact]
     public void ImportLookupOrdersScopeThenTypeThenParentAndDropsRepeatedMembers()
     {
         var tree = SyntaxTree.ParseText("""

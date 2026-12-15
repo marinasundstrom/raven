@@ -75,6 +75,40 @@ public sealed class ExtensionTypeSubstitutionContractTests
         Assert.Same(value, Extensions.SubstituteTypeParameters(union, Map(parameter, value)));
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void InferenceSubstitutesUnionsInsideArrayTypes(bool constraint)
+    {
+        var parameter = GenericParameter();
+        var value = Type("Value");
+        var union = StructuralUnionTypeSymbolImplementation.Create([parameter, value]);
+        var array = new ArrayTypeSymbolImplementation(null, union, null, null, null, [], 1, 4);
+        var map = Map(parameter, value);
+        var result = Assert.IsAssignableFrom<ArrayTypeSymbol>(constraint
+            ? OverloadInferenceTypes.SubstituteConstraintType(array, map)
+            : OverloadInferenceTypes.SubstituteType(array, map));
+        Assert.Same(value, result.ElementType);
+        Assert.Equal(4, result.FixedLength);
+        Assert.Same(union, array.ElementType);
+    }
+
+    [Theory, Trait("Target", "NeoCLR")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NeoClrInferenceSubstitutesAndNormalizesIntersectionBounds(bool constraint)
+    {
+        var parameter = GenericParameter();
+        var value = Type("Value");
+        var generic = Generic(parameter, value);
+        Set(generic, "get_Arity", 1);
+        var intersection = IntersectionTypeSymbolImplementation.Create([generic, value]);
+        var map = Map(parameter, value);
+        Assert.Same(value, constraint
+            ? OverloadInferenceTypes.SubstituteConstraintType(intersection, map)
+            : OverloadInferenceTypes.SubstituteType(intersection, map));
+    }
+
     [Fact, Trait("Target", "NeoCLR")]
     public void IntersectionBoundsAreSubstitutedAndNormalized()
     {

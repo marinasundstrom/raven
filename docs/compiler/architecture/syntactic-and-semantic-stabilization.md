@@ -1,5 +1,20 @@
 # Syntactic and semantic stabilization
 
+## Recursive constraint substitution (2026-12-15)
+
+The extension binder kept `T` inside `IEnumerable<T[]>` after inferring
+`int`. Independently, both inference implementations left structural union
+and intersection constituents unchanged. Five focused regressions reproduced
+those failures. The binder now uses the same recursive substitution as
+overload resolution. It preserves array shape and tuple names and delegates
+composition normalization to the existing symbol factories.
+
+Constraint substitution uses the supplied parameter map and can keep the
+original bound when reconstruction fails. Ordinary inference can also match
+equivalent parameter owners and propagates reconstruction failures. Both
+paths propagate cancellation. A named type reads its arguments once and
+copies them only on the first change.
+
 ## Nested type resolution diagnostics (2026-12-15)
 
 Five compiler cases reported an unknown name for a known generic type used

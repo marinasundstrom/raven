@@ -98,6 +98,42 @@ public sealed class OverloadInferenceTypesContractTests
     }
 
     [Fact]
+    public void ConstraintReconstructionPropagatesCancellation()
+    {
+        var parameter = Parameter("T", 0);
+        var generic = Generic(parameter);
+        Set(generic, "Construct", new Func<object?[]?, object?>(_ => throw new OperationCanceledException()));
+        var map = new Dictionary<TypeParameterSymbol, TypeSymbol> { [parameter] = Type("Value") };
+
+        Assert.Throws<OperationCanceledException>(() => OverloadInferenceTypes.SubstituteConstraintType(generic, map));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SubstitutionReadsArgumentsOnceAndPreservesUnchangedSlots(bool constraint)
+    {
+        var parameter = Parameter("T", 0);
+        var value = Type("Value");
+        var other = Type("Other");
+        var generic = Generic(parameter);
+        Set(generic, "get_TypeArguments", ImmutableArray.Create<TypeSymbol>(other, parameter, other, parameter));
+        Set(generic, "get_Arity", 4);
+        ((IdentityProxy)generic).ReadOnce.Add("get_TypeArguments");
+        Set(generic, "Construct", new Func<object?[]?, object?>(args =>
+        {
+            var arguments = Assert.IsType<TypeSymbol[]>(Assert.Single(args!));
+            Assert.Equal(new TypeSymbol[] { other, value, other, value }, arguments);
+            return value;
+        }));
+        var map = new Dictionary<TypeParameterSymbol, TypeSymbol> { [parameter] = value };
+
+        Assert.Same(value, constraint
+            ? OverloadInferenceTypes.SubstituteConstraintType(generic, map)
+            : OverloadInferenceTypes.SubstituteType(generic, map));
+    }
+
+    [Fact]
     public void CanonicalMethodParametersUseOrdinalWithoutChangingTypeOwnedParameters()
     {
         var canonical = Parameter("T", 0);

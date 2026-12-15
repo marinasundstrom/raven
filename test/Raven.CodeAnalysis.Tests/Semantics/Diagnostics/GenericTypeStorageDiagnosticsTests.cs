@@ -6,6 +6,24 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class GenericTypeStorageDiagnosticsTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "Shared")]
+    [InlineData("int", true)]
+    [InlineData("string", false)]
+    public void StorageAnnotation_SubstitutesArrayElementInDependentConstraint(string element, bool valid)
+    {
+        var (compilation, _) = CreateCompilation($$"""
+            interface Bound<T> {}
+            class Item: Bound<int[]> {}
+            class Box<T, U: Bound<T[]>> {}
+            func Use(value: Box<{{element}}, Item>) {}
+            """);
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        if (valid)
+            Assert.Empty(errors);
+        else
+            Assert.Contains(errors, d => d.Descriptor == CompilerDiagnostics.TypeArgumentDoesNotSatisfyConstraint);
+    }
+
     [Theory]
     [InlineData("Box<Partial>")]
     [InlineData("Box<Partial>[]")]

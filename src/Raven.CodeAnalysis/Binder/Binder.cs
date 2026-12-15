@@ -449,7 +449,7 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
         => EnsureTypeParameterConstraintTypesResolved(parameters);
 
     TypeSymbol ExtensionConstraintServices.SubstituteConstraint(TypeSymbol constraint, Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
-        => SubstituteConstraintType(constraint, substitutions);
+        => OverloadInferenceTypes.SubstituteConstraintType(constraint, substitutions);
 
     public virtual BoundExpression BindExpression(ExpressionSyntax expression)
     {
@@ -875,7 +875,7 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
 
                 foreach (var constraintType in constraintTypes)
                 {
-                    var substitutedConstraint = SubstituteConstraintType(constraintType, substitutions);
+                    var substitutedConstraint = OverloadInferenceTypes.SubstituteConstraintType(constraintType, substitutions);
 
                     if (substitutedConstraint is TypeParameterSymbol unsubstituted &&
                         !substitutions.ContainsKey(unsubstituted))
@@ -1072,7 +1072,7 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
             {
                 foreach (var constraintType in typeParameter.ConstraintTypes)
                 {
-                    var substitutedConstraint = SubstituteConstraintType(constraintType, substitutions);
+                    var substitutedConstraint = OverloadInferenceTypes.SubstituteConstraintType(constraintType, substitutions);
                     if (substitutedConstraint is ErrorTypeSymbol)
                         continue;
 
@@ -1098,69 +1098,6 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
         }
 
         return allSatisfied;
-    }
-
-    private static TypeSymbol SubstituteConstraintType(
-        TypeSymbol type,
-        Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
-    {
-        switch (type)
-        {
-            case FunctionReturnTypeSymbolImplementation projection:
-                return projection.Substitute(t => SubstituteConstraintType(t, substitutions));
-
-            case StructuralFunctionTypeSymbol function:
-                return function.Substitute(t => SubstituteConstraintType(t, substitutions));
-
-            case StructuralUnionTypeSymbol union:
-                return TypeSubstitution.SubstituteStructuralUnion(union, t => SubstituteConstraintType(t, substitutions));
-            case IntersectionTypeSymbol intersection:
-                return TypeSubstitution.SubstituteIntersection(intersection, t => SubstituteConstraintType(t, substitutions));
-            case TypeParameterSymbol typeParameter:
-                return substitutions.TryGetValue(typeParameter, out var substitutedType)
-                    ? substitutedType
-                    : type;
-
-            case NamedTypeSymbol named when !named.TypeArguments.IsDefaultOrEmpty:
-                {
-                    var typeArguments = named.TypeArguments;
-                    var rewritten = new TypeSymbol[typeArguments.Length];
-                    var changed = false;
-
-                    for (int i = 0; i < typeArguments.Length; i++)
-                    {
-                        var substitutedArg = SubstituteConstraintType(typeArguments[i], substitutions);
-                        rewritten[i] = substitutedArg;
-                        changed |= !ReferenceEquals(substitutedArg, typeArguments[i]);
-                    }
-
-                    if (!changed)
-                        return type;
-
-                    var definition = named.ConstructedFrom as NamedTypeSymbol ?? named;
-                    if (definition.Arity == rewritten.Length)
-                        return definition.Construct(rewritten);
-
-                    return type;
-                }
-
-            case NullableTypeSymbol nullable:
-                {
-                    var substitutedUnderlying = SubstituteConstraintType(nullable.UnderlyingType, substitutions);
-                    if (ReferenceEquals(substitutedUnderlying, nullable.UnderlyingType))
-                        return type;
-
-                    return new NullableTypeSymbol(
-                        substitutedUnderlying,
-                        nullable.ContainingSymbol,
-                        nullable.ContainingType,
-                        nullable.ContainingNamespace,
-                        nullable.Locations.ToArray(),
-                        nullable.AbiProjection);
-                }
-        }
-
-        return type;
     }
 
     protected bool IsValidAsyncReturnType(TypeSymbol? type)

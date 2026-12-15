@@ -36,11 +36,13 @@ internal static class TypeSubstitution {
         if let constructed: IConstructedTypeSubstitutionInfo = type {
             return constructed.ExplicitTypeArgumentsForSubstitution
         }
-        if (type.TypeArguments.IsDefaultOrEmpty || type.TypeArguments.Length == 0) &&
-            !type.TypeParameters.IsDefaultOrEmpty && type.TypeParameters.Length > 0 {
-            return type.TypeParameters.Cast<TypeSymbol>().ToImmutableArray()
+        let arguments = type.TypeArguments
+        if !arguments.IsDefaultOrEmpty {
+            return arguments
         }
-        return type.TypeArguments
+
+        let parameters = type.TypeParameters
+        return if parameters.IsDefaultOrEmpty then arguments else parameters.Cast<TypeSymbol>().ToImmutableArray()
     }
 
     internal static func SubstituteTupleElements(tuple: TupleTypeSymbol, substitute: Func<TypeSymbol, TypeSymbol>) -> TypeSymbol {

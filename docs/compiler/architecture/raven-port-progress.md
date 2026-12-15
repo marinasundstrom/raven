@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Constraint substitution for extension binding (2026-12-15)
+
+Replaced the duplicate C# binder traversal with the inference helper and
+aligned the Raven implementation before porting the extension service
+adapter. Both implementations now visit the same nested constraint shapes.
+
+On .NET 11, 5,835 C# parity cases and 238 focused compiler tests passed.
+The isolated Raven assembly passed IL verification and 204 shared tests.
+The intersection tests exercise neoCLR symbol semantics on the .NET host.
+The live extension binder integration test ran against C# only.
+
 ## Instance binder and type queries (2026-12-15)
 
 The Raven binder now owns its parent and diagnostic bag, implements the

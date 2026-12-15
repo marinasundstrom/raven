@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Generic constraint checks now substitute nested array and tuple elements consistently with inference. Inference also substitutes structural unions and neoCLR intersection types. Cancellation during constraint reconstruction propagates to the caller.
+
 - 2026-12-15: Instance binders now use a shared compilation contract for type lookup, unsafe context and accessibility. Generic candidate lookup avoids an intermediate filtered sequence when scanning namespace members.
 
 - 2026-12-15: Type resolution now points to the inner generic name and reports the required argument count (RAV0305) when a nested type such as `Container<Box>` omits arguments for `Box<A, B>`.

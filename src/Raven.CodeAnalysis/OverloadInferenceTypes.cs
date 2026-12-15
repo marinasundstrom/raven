@@ -90,145 +90,83 @@ internal static class OverloadInferenceTypes
     }
 
     internal static TypeSymbol SubstituteConstraintType(
-        TypeSymbol type,
-        Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
-    {
-        switch (type)
-        {
-            case TypeParameterSymbol typeParameter:
-                if (substitutions.TryGetValue(typeParameter, out var substitutedType))
-                    return substitutedType;
-
-                return type;
-
-            case NullableTypeSymbol nullable:
-                {
-                    var underlyingType = SubstituteType(nullable.UnderlyingType, substitutions);
-                    return SymbolEqualityComparer.Default.Equals(underlyingType, nullable.UnderlyingType)
-                        ? type
-                        : underlyingType.ApplySubstitutedNullability(nullable);
-                }
-
-            case ArrayTypeSymbol array:
-                {
-                    var elementType = SubstituteType(array.ElementType, substitutions);
-                    return SymbolEqualityComparer.Default.Equals(elementType, array.ElementType)
-                        ? type
-                        : new ArrayTypeSymbolImplementation(array.BaseType, elementType, array.ContainingSymbol, array.ContainingType, array.ContainingNamespace, [], array.Rank, array.FixedLength);
-                }
-
-            case FunctionReturnTypeSymbolImplementation projection:
-                return projection.Substitute(t => SubstituteType(t, substitutions));
-
-            case StructuralFunctionSubstitution function:
-                return function.Substitute(t => SubstituteType(t, substitutions));
-
-            case TupleTypeSymbol tuple:
-                return TypeSubstitution.SubstituteTupleElements(
-                    tuple,
-                    element => SubstituteType(element, substitutions));
-
-            case NamedTypeSymbol named:
-                {
-                    var typeArguments = TypeSubstitution.GetShallowTypeArguments(named);
-                    if (typeArguments.IsDefaultOrEmpty)
-                        return type;
-
-                    var rewritten = new TypeSymbol[typeArguments.Length];
-                    var changed = false;
-
-                    for (int i = 0; i < typeArguments.Length; i++)
-                    {
-                        var substitutedArg = SubstituteConstraintType(typeArguments[i], substitutions);
-                        rewritten[i] = substitutedArg;
-                        changed |= !ReferenceEquals(substitutedArg, typeArguments[i]);
-                    }
-
-                    if (!changed)
-                        return type;
-
-                    try
-                    {
-                        var definition = TypeSubstitution.GetDefinitionForSubstitution(named);
-                        if (definition.Arity == rewritten.Length)
-                            return definition.Construct(rewritten);
-                    }
-                    catch
-                    {
-                        // Keep the original constraint type if reconstruction fails.
-                    }
-
-                    return type;
-                }
-        }
-
-        return type;
-    }
+        TypeSymbol type, Dictionary<TypeParameterSymbol, TypeSymbol> substitutions)
+        => new Substitution(substitutions, constraint: true).Rewrite(type);
 
     internal static TypeSymbol SubstituteType(
-        TypeSymbol type,
-        IReadOnlyDictionary<TypeParameterSymbol, TypeSymbol> substitutions)
+        TypeSymbol type, IReadOnlyDictionary<TypeParameterSymbol, TypeSymbol> substitutions)
+        => new Substitution(substitutions, constraint: false).Rewrite(type);
+
+    private readonly struct Substitution(IReadOnlyDictionary<TypeParameterSymbol, TypeSymbol> substitutions, bool constraint)
     {
-        switch (type)
+        internal TypeSymbol Rewrite(TypeSymbol type)
         {
-            case TypeParameterSymbol typeParameter:
-                if (substitutions.TryGetValue(typeParameter, out var substitutedType) ||
-                    TypeSubstitution.TryGetEquivalentTypeParameterSubstitution(typeParameter, substitutions, out substitutedType))
-                {
-                    return substitutedType;
-                }
-
-                return type;
-
-            case NullableTypeSymbol nullable:
-                {
-                    var underlyingType = SubstituteType(nullable.UnderlyingType, substitutions);
-                    return SymbolEqualityComparer.Default.Equals(underlyingType, nullable.UnderlyingType)
+            switch (type)
+            {
+                case TypeParameterSymbol parameter:
+                    if (substitutions.TryGetValue(parameter, out var replacement) ||
+                        (!constraint && TypeSubstitution.TryGetEquivalentTypeParameterSubstitution(parameter, substitutions, out replacement)))
+                        return replacement;
+                    return type;
+                case NullableTypeSymbol nullable:
+                    var underlying = Rewrite(nullable.UnderlyingType);
+                    return SymbolEqualityComparer.Default.Equals(underlying, nullable.UnderlyingType)
                         ? type
-                        : underlyingType.ApplySubstitutedNullability(nullable);
-                }
-
-            case ArrayTypeSymbol array:
-                {
-                    var elementType = SubstituteType(array.ElementType, substitutions);
-                    return SymbolEqualityComparer.Default.Equals(elementType, array.ElementType)
+                        : underlying.ApplySubstitutedNullability(nullable);
+                case ArrayTypeSymbol array:
+                    var element = Rewrite(array.ElementType);
+                    return SymbolEqualityComparer.Default.Equals(element, array.ElementType)
                         ? type
-                        : new ArrayTypeSymbolImplementation(array.BaseType, elementType, array.ContainingSymbol, array.ContainingType, array.ContainingNamespace, [], array.Rank, array.FixedLength);
-                }
+                        : new ArrayTypeSymbolImplementation(array.BaseType, element, array.ContainingSymbol,
+                            array.ContainingType, array.ContainingNamespace, [], array.Rank, array.FixedLength);
+                case FunctionReturnTypeSymbolImplementation projection:
+                    return projection.Substitute(Rewrite);
+                case StructuralFunctionSubstitution function:
+                    return function.Substitute(Rewrite);
+                case StructuralUnionTypeSymbol union:
+                    return TypeSubstitution.SubstituteStructuralUnion(union, Rewrite);
+                case IntersectionTypeSymbol intersection:
+                    return TypeSubstitution.SubstituteIntersection(intersection, Rewrite);
+                case TupleTypeSymbol tuple:
+                    return TypeSubstitution.SubstituteTupleElements(tuple, Rewrite);
+                case NamedTypeSymbol named:
+                    return RewriteNamedType(named);
+                default:
+                    return type;
+            }
+        }
 
-            case FunctionReturnTypeSymbolImplementation projection:
-                return projection.Substitute(t => SubstituteType(t, substitutions));
+        private TypeSymbol RewriteNamedType(NamedTypeSymbol named)
+        {
+            var arguments = TypeSubstitution.GetShallowTypeArguments(named);
+            if (arguments.IsDefaultOrEmpty)
+                return named;
 
-            case StructuralFunctionSubstitution function:
-                return function.Substitute(t => SubstituteType(t, substitutions));
+            TypeSymbol[]? rewritten = null;
+            for (var i = 0; i < arguments.Length; i++)
+            {
+                var original = arguments[i];
+                var replacement = Rewrite(original);
+                if (constraint ? ReferenceEquals(original, replacement) : SymbolEqualityComparer.Default.Equals(original, replacement))
+                    continue;
 
-            case NamedTypeSymbol named:
-                {
-                    var typeArguments = TypeSubstitution.GetShallowTypeArguments(named);
-                    if (typeArguments.IsDefaultOrEmpty)
-                        return type;
+                rewritten ??= arguments.ToArray();
+                rewritten[i] = replacement;
+            }
 
-                    var rewritten = new TypeSymbol[typeArguments.Length];
-                    var changed = false;
+            if (rewritten is null)
+                return named;
 
-                    for (var i = 0; i < typeArguments.Length; i++)
-                    {
-                        var substitutedArgument = SubstituteType(typeArguments[i], substitutions);
-                        rewritten[i] = substitutedArgument;
-                        changed |= !SymbolEqualityComparer.Default.Equals(substitutedArgument, typeArguments[i]);
-                    }
-
-                    if (!changed)
-                        return type;
-
-                    var definition = TypeSubstitution.GetDefinitionForSubstitution(named);
-                    return definition.Arity == rewritten.Length
-                        ? definition.Construct(rewritten)
-                        : type;
-                }
-
-            default:
-                return type;
+            try
+            {
+                var definition = TypeSubstitution.GetDefinitionForSubstitution(named);
+                return definition.Arity == rewritten.Length ? definition.Construct(rewritten) : named;
+            }
+            catch (Exception ex) when (constraint && ex is not OperationCanceledException)
+            {
+                // Constraint checking can continue with the original bound.
+                return named;
+            }
         }
     }
 

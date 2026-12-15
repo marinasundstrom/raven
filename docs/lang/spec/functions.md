@@ -312,6 +312,11 @@ Supported constraints include:
 Multiple constraints are conjunctive: the type argument must satisfy all of
 them.
 
+When a constraint refers to another type parameter, substitution applies
+through the entire constraint type. For example, in
+`class Box<T, U: Bound<T[]>> {}`, choosing `int` for `T` requires `U` to
+satisfy `Bound<int[]>`. This rule also applies during extension lookup.
+
 At most one `class` or `struct` constraint and one base-class constraint may be
 specified. Any number of interface constraints may be used, and `new()` may
 appear at most once. Duplicate constraints are not permitted.

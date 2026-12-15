@@ -45,14 +45,12 @@ internal static class TypeSubstitution
         if (type is IConstructedTypeSubstitutionInfo constructed)
             return constructed.ExplicitTypeArgumentsForSubstitution;
 
-        if ((type.TypeArguments.IsDefaultOrEmpty || type.TypeArguments.Length == 0) &&
-            !type.TypeParameters.IsDefaultOrEmpty &&
-            type.TypeParameters.Length > 0)
-        {
-            return type.TypeParameters.Cast<TypeSymbol>().ToImmutableArray();
-        }
+        var arguments = type.TypeArguments;
+        if (!arguments.IsDefaultOrEmpty)
+            return arguments;
 
-        return type.TypeArguments;
+        var parameters = type.TypeParameters;
+        return parameters.IsDefaultOrEmpty ? arguments : parameters.Cast<TypeSymbol>().ToImmutableArray();
     }
 
     internal static TypeSymbol SubstituteTupleElements(
