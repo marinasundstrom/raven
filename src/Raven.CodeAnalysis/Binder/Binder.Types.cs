@@ -56,10 +56,10 @@ internal abstract partial class Binder
             PredefinedTypeSyntax p => BindPredefined(p),
             UnitTypeSyntax => BindUnit(),
             ParenthesizedTypeSyntax p => BindTypeCore(p.Type, typeParams, importedScopes, allowBinderLookup),
-            TupleTypeSyntax t => BindTuple(t, typeParams, importedScopes, allowBinderLookup),
+            TupleTypeSyntax t => BindTuple(t, new SignatureBindingContext(this, typeParams, importedScopes, allowBinderLookup)),
             UnionTypeSyntax u => BindUnion(u, typeParams, importedScopes, allowBinderLookup),
             IntersectionTypeSyntax i => BindIntersectionConstraint(i, typeParams, importedScopes, allowBinderLookup),
-            FunctionTypeSyntax f => BindFunction(f, typeParams, importedScopes, allowBinderLookup),
+            FunctionTypeSyntax f => BindFunction(f, new SignatureBindingContext(this, typeParams, importedScopes, allowBinderLookup)),
             ArrayTypeSyntax a => BindArray(Compilation, a, BindElement(a.ElementType)),
             ByRefTypeSyntax br => BindByRef(br, BindElement(br.ElementType)),
             PointerTypeSyntax p when !IsUnsafeEnabled => Fail(p, TypeResolutionFailureKind.PointerTypeRequiresUnsafe),
@@ -498,128 +498,21 @@ internal abstract partial class Binder
         };
     }
 
-    private ResolveTypeResult BindTuple(
-        TupleTypeSyntax tuple,
+    private readonly struct SignatureBindingContext(Binder binder,
         IReadOnlyDictionary<string, TypeSymbol> typeParams,
         IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
-        bool allowBinderLookup)
+        bool allowBinderLookup) : SignatureTypeServices
     {
-        var failures = ImmutableArray.CreateBuilder<TypeResolutionFailureKind>();
-        var issues = ImmutableArray.CreateBuilder<ResolveTypeResult.ResolutionIssue>();
-        var elements = new (string? Name, TypeSymbol Type)[tuple.Elements.Count];
+        public ResolveTypeResult Resolve(TypeSyntax syntax)
+            => binder.BindTypeCore(syntax, typeParams, importedScopes, allowBinderLookup);
 
-        for (int i = 0; i < tuple.Elements.Count; i++)
-        {
-            var elementSyntax = tuple.Elements[i];
-            var resolved = BindTypeCore(elementSyntax.Type, typeParams, importedScopes, allowBinderLookup);
-            if (!resolved.Success)
-            {
-                failures.Add(TypeResolutionFailureKind.TupleElementFailed);
-                if (!resolved.FailureKinds.IsDefaultOrEmpty)
-                    failures.AddRange(resolved.FailureKinds);
+        public TypeSymbol ErrorTypeSymbol => binder.Compilation.ErrorTypeSymbol;
 
-                issues.Add(ResolveTypeResult.ResolutionIssue.Failure(elementSyntax.Type, TypeResolutionFailureKind.TupleElementFailed));
-                if (!resolved.Issues.IsDefaultOrEmpty)
-                    issues.AddRange(resolved.Issues);
-                continue;
-            }
+        public TypeSymbol CreateTuple((string? name, TypeSymbol type)[] elements)
+            => binder.Compilation.CreateTupleTypeSymbol(elements);
 
-            elements[i] = (elementSyntax.NameColon?.Name.ToValueString(), resolved.ResolvedType);
-        }
-
-        if (failures.Count > 0)
-        {
-            return new ResolveTypeResult
-            {
-                ResolvedType = Compilation.ErrorTypeSymbol,
-                Failed = true,
-                FailureKinds = failures.ToImmutable(),
-                Issues = issues.ToImmutable()
-            };
-        }
-
-        return new ResolveTypeResult
-        {
-            ResolvedType = Compilation.CreateTupleTypeSymbol(elements)
-        };
-    }
-
-    private ResolveTypeResult BindFunction(
-        FunctionTypeSyntax function,
-        IReadOnlyDictionary<string, TypeSymbol> typeParams,
-        IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
-        bool allowBinderLookup)
-    {
-        var failures = ImmutableArray.CreateBuilder<TypeResolutionFailureKind>();
-        var issues = ImmutableArray.CreateBuilder<ResolveTypeResult.ResolutionIssue>();
-        var parameterTypes = new List<TypeSymbol>();
-
-        if (function.ParameterList is not null)
-        {
-            foreach (var parameterSyntax in function.ParameterList.Parameters)
-            {
-                var resolved = BindTypeCore(parameterSyntax, typeParams, importedScopes, allowBinderLookup);
-                if (!resolved.Success)
-                {
-                    failures.Add(TypeResolutionFailureKind.FunctionParameterFailed);
-                    if (!resolved.FailureKinds.IsDefaultOrEmpty)
-                        failures.AddRange(resolved.FailureKinds);
-
-                    issues.Add(ResolveTypeResult.ResolutionIssue.Failure(parameterSyntax, TypeResolutionFailureKind.FunctionParameterFailed));
-                    if (!resolved.Issues.IsDefaultOrEmpty)
-                        issues.AddRange(resolved.Issues);
-                    continue;
-                }
-
-                parameterTypes.Add(resolved.ResolvedType);
-            }
-        }
-        else if (function.Parameter is not null)
-        {
-            var parameterResult = BindTypeCore(function.Parameter, typeParams, importedScopes, allowBinderLookup);
-            if (!parameterResult.Success)
-            {
-                failures.Add(TypeResolutionFailureKind.FunctionParameterFailed);
-                if (!parameterResult.FailureKinds.IsDefaultOrEmpty)
-                    failures.AddRange(parameterResult.FailureKinds);
-
-                issues.Add(ResolveTypeResult.ResolutionIssue.Failure(function.Parameter, TypeResolutionFailureKind.FunctionParameterFailed));
-                if (!parameterResult.Issues.IsDefaultOrEmpty)
-                    issues.AddRange(parameterResult.Issues);
-            }
-            else
-            {
-                parameterTypes.Add(parameterResult.ResolvedType);
-            }
-        }
-
-        var returnResult = BindTypeCore(function.ReturnType, typeParams, importedScopes, allowBinderLookup);
-        if (!returnResult.Success)
-        {
-            failures.Add(TypeResolutionFailureKind.FunctionReturnFailed);
-            if (!returnResult.FailureKinds.IsDefaultOrEmpty)
-                failures.AddRange(returnResult.FailureKinds);
-
-            issues.Add(ResolveTypeResult.ResolutionIssue.Failure(function.ReturnType, TypeResolutionFailureKind.FunctionReturnFailed));
-            if (!returnResult.Issues.IsDefaultOrEmpty)
-                issues.AddRange(returnResult.Issues);
-        }
-
-        if (failures.Count > 0)
-        {
-            return new ResolveTypeResult
-            {
-                ResolvedType = Compilation.ErrorTypeSymbol,
-                Failed = true,
-                FailureKinds = failures.ToImmutable(),
-                Issues = issues.ToImmutable()
-            };
-        }
-
-        return new ResolveTypeResult
-        {
-            ResolvedType = Compilation.CreateFunctionTypeSymbol(parameterTypes.ToArray(), returnResult.ResolvedType)
-        };
+        public TypeSymbol CreateFunction(TypeSymbol[] parameters, TypeSymbol returnType)
+            => binder.Compilation.CreateFunctionTypeSymbol(parameters, returnType);
     }
 
     private ResolveTypeResult BindIntersectionConstraint(

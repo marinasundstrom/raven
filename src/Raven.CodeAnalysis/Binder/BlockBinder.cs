@@ -7439,18 +7439,18 @@ partial class BlockBinder : Binder
 
         if (syntax is TupleTypeSyntax tupleTypeSyntax)
         {
-            var boundElements = new List<(string? name, TypeSymbol type)>();
-
-            foreach (var element in tupleTypeSyntax.Elements)
+            var elements = tupleTypeSyntax.Elements;
+            var boundElements = new (string? name, TypeSymbol type)[elements.Count];
+            for (var i = 0; i < elements.Count; i++)
             {
+                var element = elements[i];
                 if (BindTypeSyntaxAsExpression(element.Type) is not BoundTypeExpression bt)
                     return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
 
-                boundElements.Add((element.NameColon?.Name.ToValueString(), bt.Type));
+                boundElements[i] = (element.NameColon?.Name.Identifier.ValueText, bt.TypeSymbol);
             }
 
             var tupleType = Compilation.CreateTupleTypeSymbol(boundElements);
-
             return new BoundTypeExpression(tupleType);
         }
 

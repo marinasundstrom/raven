@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Tuple and function signature binding (2026-12-15)
+
+Ported recursive component binding through a signature context that
+retains the current binder's type parameters, imports and lookup policy.
+The C# adapter passes a value type to the generic binding methods.
+The compilation still chooses the tuple, delegate or structural
+representation. Both implementations size the parameter array once
+and share lazy diagnostic storage with generic argument binding.
+
+On .NET 11, 5,727 C# parity cases and 260 focused tests passed. A live
+semantic-model test verified one tuple-valued delegate parameter with
+its escaped and ordinary labels intact. The isolated Raven binder
+passed IL verification and all 13 shared signature and argument tests.
+The Raven compiler reported two RAV0403 warnings for diagnostic builders
+accessed after the failure check. The recursive dispatcher remains in
+C#. Native neoCLR execution remains unverified.
+
 ## Array, by-reference, pointer and nullable binding (2026-12-15)
 
 Ported the element binding operations and shared failure handling.

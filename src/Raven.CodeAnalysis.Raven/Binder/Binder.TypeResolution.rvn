@@ -85,9 +85,7 @@ internal abstract partial class Binder {
     internal struct TypeArgumentBuilder(count: int) {
         private readonly field _arguments: ImmutableArray<TypeSymbol>.Builder = ImmutableArray.CreateBuilder<TypeSymbol>(count)
 
-        private field _failures: ImmutableArray<TypeResolutionFailureKind>.Builder?
-
-        private field _issues: ImmutableArray<ResolveTypeResult.ResolutionIssue>.Builder?
+        private field _failures: ResolutionFailures
 
         internal func Add(syntax: TypeSyntax, result: ResolveTypeResult) -> () {
             if result.Success {
@@ -95,38 +93,55 @@ internal abstract partial class Binder {
                 return
             }
 
-            let failures = _failures ?? ImmutableArray.CreateBuilder<TypeResolutionFailureKind>()
+            let kind = if result.IsAmbiguous {
+                TypeResolutionFailureKind.TypeArgumentAmbiguous
+            } else {
+                TypeResolutionFailureKind.TypeArgumentFailed
+            }
+            _failures.Add(syntax, kind, result)
+        }
+
+        internal func Finish(services: TypeConstructionServices) -> TypeArgumentResolution =>
+            if _failures.Any {
+                TypeArgumentResolution(ImmutableArray<TypeSymbol>.Empty, _failures.Finish(services.ErrorTypeSymbol))
+            } else {
+                TypeArgumentResolution(_arguments.DrainToImmutable(), null)
+            }
+    }
+
+    private struct ResolutionFailures {
+        private field _kinds: ImmutableArray<TypeResolutionFailureKind>.Builder?
+
+        private field _issues: ImmutableArray<ResolveTypeResult.ResolutionIssue>.Builder?
+
+        internal val Any: bool => _kinds is not null
+
+        internal func Add(syntax: TypeSyntax, kind: TypeResolutionFailureKind, result: ResolveTypeResult) -> () {
+            let kinds = _kinds ?? ImmutableArray.CreateBuilder<TypeResolutionFailureKind>()
             let issues = _issues ?? ImmutableArray.CreateBuilder<ResolveTypeResult.ResolutionIssue>()
-            _failures = failures
+            _kinds = kinds
             _issues = issues
-            if result.IsAmbiguous {
-                failures.Add(TypeResolutionFailureKind.TypeArgumentAmbiguous)
+            kinds.Add(kind)
+            if kind == TypeResolutionFailureKind.TypeArgumentAmbiguous {
                 issues.Add(ResolveTypeResult.ResolutionIssue.Ambiguous(syntax, result.AmbiguousCandidates))
                 return
             }
 
-            failures.Add(TypeResolutionFailureKind.TypeArgumentFailed)
-            issues.Add(ResolveTypeResult.ResolutionIssue.Failure(syntax, TypeResolutionFailureKind.TypeArgumentFailed))
+            if !result.FailureKinds.IsDefaultOrEmpty {
+                kinds.AddRange(result.FailureKinds)
+            }
+            issues.Add(ResolveTypeResult.ResolutionIssue.Failure(syntax, kind))
             if !result.Issues.IsDefaultOrEmpty {
                 issues.AddRange(result.Issues)
             }
-            if !result.FailureKinds.IsDefaultOrEmpty {
-                failures.AddRange(result.FailureKinds)
-            }
         }
 
-        internal func Finish(services: TypeConstructionServices) -> TypeArgumentResolution {
-            if _failures is ImmutableArray<TypeResolutionFailureKind>.Builder failures &&
-                _issues is ImmutableArray<ResolveTypeResult.ResolutionIssue>.Builder issues {
-                return TypeArgumentResolution(ImmutableArray<TypeSymbol>.Empty, ResolveTypeResult() {
-                    ResolvedType = services.ErrorTypeSymbol,
-                    Failed = true,
-                    FailureKinds = failures.DrainToImmutable(),
-                    Issues = issues.DrainToImmutable()
-                })
+        internal func Finish(error: TypeSymbol) -> ResolveTypeResult =>
+            ResolveTypeResult() {
+                ResolvedType = error,
+                Failed = true,
+                FailureKinds = _kinds!.DrainToImmutable(),
+                Issues = _issues!.DrainToImmutable()
             }
-
-            return TypeArgumentResolution(_arguments.DrainToImmutable(), null)
-        }
     }
 }

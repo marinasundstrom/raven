@@ -14,6 +14,18 @@ use the ordinary semantic model queries for attached nodes.
 
 ---
 
+## Tuple and function signatures
+
+Tuple elements and function parameters resolve in source order using the
+enclosing type parameter and import scopes. Function binding also resolves
+the return type after a parameter fails. Each failed component contributes
+its own issue followed by its nested diagnostics. Only complete signatures
+reach the compilation's target-specific type factories.
+
+A tuple-valued parameter such as `((x: int, y: string)) -> bool` occupies
+one parameter slot. Its labels belong to the tuple. The function itself
+has no parameter names.
+
 ## Element types
 
 Array, by-reference, pointer and nullable type binding retain an

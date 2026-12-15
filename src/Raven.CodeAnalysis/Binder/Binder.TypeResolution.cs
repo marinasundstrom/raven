@@ -100,8 +100,7 @@ internal abstract partial class Binder
     internal struct TypeArgumentBuilder(int count)
     {
         private readonly ImmutableArray<TypeSymbol>.Builder _arguments = ImmutableArray.CreateBuilder<TypeSymbol>(count);
-        private ImmutableArray<TypeResolutionFailureKind>.Builder? _failures;
-        private ImmutableArray<ResolveTypeResult.ResolutionIssue>.Builder? _issues;
+        private ResolutionFailures _failures;
 
         internal void Add(TypeSyntax syntax, ResolveTypeResult result)
         {
@@ -111,37 +110,49 @@ internal abstract partial class Binder
                 return;
             }
 
-            var failures = _failures ??= ImmutableArray.CreateBuilder<TypeResolutionFailureKind>();
+            var kind = result.IsAmbiguous
+                ? TypeResolutionFailureKind.TypeArgumentAmbiguous
+                : TypeResolutionFailureKind.TypeArgumentFailed;
+            _failures.Add(syntax, kind, result);
+        }
+
+        internal TypeArgumentResolution Finish(TypeConstructionServices services)
+            => _failures.Any
+                ? new([], _failures.Finish(services.ErrorTypeSymbol))
+                : new(_arguments.DrainToImmutable(), null);
+    }
+
+    private struct ResolutionFailures
+    {
+        private ImmutableArray<TypeResolutionFailureKind>.Builder? _kinds;
+        private ImmutableArray<ResolveTypeResult.ResolutionIssue>.Builder? _issues;
+
+        internal bool Any => _kinds is not null;
+
+        internal void Add(TypeSyntax syntax, TypeResolutionFailureKind kind, ResolveTypeResult result)
+        {
+            var kinds = _kinds ??= ImmutableArray.CreateBuilder<TypeResolutionFailureKind>();
             var issues = _issues ??= ImmutableArray.CreateBuilder<ResolveTypeResult.ResolutionIssue>();
-            if (result.IsAmbiguous)
+            kinds.Add(kind);
+            if (kind == TypeResolutionFailureKind.TypeArgumentAmbiguous)
             {
-                failures.Add(TypeResolutionFailureKind.TypeArgumentAmbiguous);
                 issues.Add(ResolveTypeResult.ResolutionIssue.Ambiguous(syntax, result.AmbiguousCandidates));
                 return;
             }
 
-            failures.Add(TypeResolutionFailureKind.TypeArgumentFailed);
-            issues.Add(ResolveTypeResult.ResolutionIssue.Failure(syntax, TypeResolutionFailureKind.TypeArgumentFailed));
+            if (!result.FailureKinds.IsDefaultOrEmpty)
+                kinds.AddRange(result.FailureKinds);
+            issues.Add(ResolveTypeResult.ResolutionIssue.Failure(syntax, kind));
             if (!result.Issues.IsDefaultOrEmpty)
                 issues.AddRange(result.Issues);
-            if (!result.FailureKinds.IsDefaultOrEmpty)
-                failures.AddRange(result.FailureKinds);
         }
 
-        internal TypeArgumentResolution Finish(TypeConstructionServices services)
+        internal ResolveTypeResult Finish(TypeSymbol error) => new()
         {
-            if (_failures is { } failures && _issues is { } issues)
-            {
-                return new([], new ResolveTypeResult
-                {
-                    ResolvedType = services.ErrorTypeSymbol,
-                    Failed = true,
-                    FailureKinds = failures.DrainToImmutable(),
-                    Issues = issues.DrainToImmutable()
-                });
-            }
-
-            return new(_arguments.DrainToImmutable(), null);
-        }
+            ResolvedType = error,
+            Failed = true,
+            FailureKinds = _kinds!.DrainToImmutable(),
+            Issues = _issues!.DrainToImmutable()
+        };
     }
 }

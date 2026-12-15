@@ -1,0 +1,69 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface SignatureTypeServices {
+    func Resolve(syntax: TypeSyntax) -> Binder.ResolveTypeResult
+
+    val ErrorTypeSymbol: TypeSymbol { get; }
+
+    func CreateTuple(elements: (name: string?, type: TypeSymbol)[]) -> TypeSymbol
+
+    func CreateFunction(parameters: TypeSymbol[], returnType: TypeSymbol) -> TypeSymbol
+}
+
+internal abstract partial class Binder {
+    internal static func BindTuple<T>(tuple: TupleTypeSyntax, context: T) -> ResolveTypeResult where T: SignatureTypeServices {
+        let syntax = tuple.Elements
+        let elements = (string?, TypeSymbol)[](syntax.Count)
+        var failures = ResolutionFailures()
+        for i in 0..elements.Length {
+            let element = syntax[i]
+            let type = element.Type
+            let result = context.Resolve(type)
+            if result.Success {
+                elements[i] = (element.NameColon?.Name.Identifier.ValueText, result.ResolvedType)
+            } else {
+                failures.Add(type, TypeResolutionFailureKind.TupleElementFailed, result)
+            }
+        }
+
+        return if failures.Any {
+            failures.Finish(context.ErrorTypeSymbol)
+        } else {
+            ResolveTypeResult() { ResolvedType = context.CreateTuple(elements) }
+        }
+    }
+
+    internal static func BindFunction<T>(function: FunctionTypeSyntax, context: T) -> ResolveTypeResult where T: SignatureTypeServices {
+        let list = function.ParameterList
+        let parameters: SeparatedSyntaxList<TypeSyntax> = list?.Parameters ?? default
+        let single = if list is null then function.Parameter else null
+        let count = if single is null then parameters.Count else 1
+        let types: TypeSymbol[] = if count == 0 then [] else TypeSymbol[](count)
+        var failures = ResolutionFailures()
+        for i in 0..count {
+            let parameter = single ?? parameters[i]
+            let result = context.Resolve(parameter)
+            if result.Success {
+                types[i] = result.ResolvedType
+            } else {
+                failures.Add(parameter, TypeResolutionFailureKind.FunctionParameterFailed, result)
+            }
+        }
+
+        let returnSyntax = function.ReturnType
+        let returnResult = context.Resolve(returnSyntax)
+        if !returnResult.Success {
+            failures.Add(returnSyntax, TypeResolutionFailureKind.FunctionReturnFailed, returnResult)
+        }
+
+        return if failures.Any {
+            failures.Finish(context.ErrorTypeSymbol)
+        } else {
+            ResolveTypeResult() { ResolvedType = context.CreateFunction(types, returnResult.ResolvedType) }
+        }
+    }
+}

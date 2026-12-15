@@ -204,6 +204,26 @@ let pair: (left: int, right: string) = (1, "x")
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNetFunctionWithOneNamedTupleParameterPreservesElementNames()
+    {
+        const string source = """
+            class Consumer {
+                static func Read(callback: ((`first name`: int, second: string)) -> bool) {}
+            }
+            """;
+        var (compilation, tree) = CreateCompilation(source,
+            options: new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var syntax = Assert.Single(tree.GetRoot().DescendantNodes().OfType<FunctionTypeSyntax>());
+        var model = compilation.GetSemanticModel(tree);
+        var type = Assert.IsAssignableFrom<NamedTypeSymbol>(model.GetTypeInfo(syntax).Type);
+        var invoke = Assert.IsAssignableFrom<MethodSymbol>(type.GetDelegateInvokeMethod());
+        var tuple = Assert.IsAssignableFrom<TupleTypeSymbol>(Assert.Single(invoke.Parameters).Type);
+        Assert.Equal(new[] { "first name", "second" }, tuple.TupleElements.Select(element => element.Name));
+        Assert.Equal(SpecialType.System_Boolean, invoke.ReturnType.SpecialType);
+    }
+
+    [Fact]
     public void BindTypeSyntax_BindsFunctionType()
     {
         const string source = "let callback: (int, string) -> bool = null";
