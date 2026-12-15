@@ -691,7 +691,7 @@ partial class BlockBinder : BlockDeclarationBinder
             if (statement is PatternDeclarationAssignmentStatementSyntax { ElseClause: not null } &&
                 cached is BoundIfStatement { Condition: BoundIsPatternExpression patternCondition })
             {
-                RegisterPatternLocalsForCurrentLookup(patternCondition.Pattern);
+                RegisterConditionLocals(patternCondition.Pattern);
             }
             return cached;
         }
@@ -744,15 +744,9 @@ partial class BlockBinder : BlockDeclarationBinder
                 break;
 
             case BoundAssignmentStatement { Expression: BoundPatternAssignmentExpression patternAssignment }:
-                RegisterPatternLocalsForCurrentLookup(patternAssignment.Pattern);
+                RegisterConditionLocals(patternAssignment.Pattern);
                 break;
         }
-    }
-
-    private void RegisterPatternLocalsForCurrentLookup(BoundPattern pattern)
-    {
-        foreach (var local in CollectPatternDesignatorLocals(pattern))
-            RegisterLocalForCurrentLookup(local.Name, local);
     }
 
     private BoundStatement BindTypeDeclarationStatement(TypeDeclarationStatementSyntax typeDeclarationStatement)
@@ -5174,7 +5168,21 @@ partial class BlockBinder : BlockDeclarationBinder
 
 
 
-    private BoundExpression BindIfExpression(IfExpressionSyntax ifExpression, bool discardValue = false)
+    protected override BlockDeclarationBinder GetBranchBinder(SyntaxNode syntax)
+        => FindEnclosingBlockBinder(SemanticModel.GetBinder(syntax, this)) ?? this;
+
+    private static BlockBinder? FindEnclosingBlockBinder(Binder? binder)
+    {
+        for (var current = binder; current is not null; current = current.ParentBinder)
+        {
+            if (current is BlockBinder blockBinder)
+                return blockBinder;
+        }
+
+        return null;
+    }
+
+    private BoundExpression BindIfExpression(IfExpressionSyntax ifExpression)
     {
         Dictionary<string, (LocalSymbol Symbol, int Depth)?>? patternLocalShadows = null;
         if (ifExpression.Condition is IsPatternExpressionSyntax isPatternExpression)
@@ -5190,11 +5198,10 @@ partial class BlockBinder : BlockDeclarationBinder
             condition,
             ifExpression.Expression,
             ifExpression.ElseClause,
-            patternLocalShadows,
-            discardValue);
+            patternLocalShadows);
     }
 
-    private BoundExpression BindIfPatternExpression(IfPatternExpressionSyntax ifExpression, bool discardValue = false)
+    private BoundExpression BindIfPatternExpression(IfPatternExpressionSyntax ifExpression)
     {
         var patternLocalShadows = new Dictionary<string, (LocalSymbol Symbol, int Depth)?>(StringComparer.Ordinal);
         CapturePatternLocalShadows(ifExpression.Pattern, patternLocalShadows);
@@ -5204,8 +5211,7 @@ partial class BlockBinder : BlockDeclarationBinder
             condition,
             ifExpression.Expression,
             ifExpression.ElseClause,
-            patternLocalShadows,
-            discardValue);
+            patternLocalShadows);
     }
 
     private BoundExpression BindIfExpressionCore(
@@ -5213,32 +5219,8 @@ partial class BlockBinder : BlockDeclarationBinder
         BoundExpression condition,
         ExpressionSyntax thenExpression,
         ElseExpressionClauseSyntax? elseClause,
-        Dictionary<string, (LocalSymbol Symbol, int Depth)?>? patternLocalShadows,
-        bool discardValue = false)
+        Dictionary<string, (LocalSymbol Symbol, int Depth)?>? patternLocalShadows)
     {
-        if (discardValue)
-        {
-            BoundExpression thenBranch;
-            try
-            {
-                if (condition is BoundIsPatternExpression patternCondition)
-                    RegisterPatternLocalsForCurrentLookup(patternCondition.Pattern);
-                var thenBinder = FindEnclosingBlockBinder(SemanticModel.GetBinder(ifExpression, this)) ?? this;
-                thenBranch = thenBinder.BindDiscardedBranchExpression(thenExpression);
-            }
-            finally
-            {
-                RestorePatternLocals(patternLocalShadows);
-            }
-            BoundExpression? elseBranch = null;
-            if (elseClause is not null)
-            {
-                var elseBinder = FindEnclosingBlockBinder(SemanticModel.GetBinder(elseClause, this)) ?? this;
-                elseBranch = elseBinder.BindDiscardedBranchExpression(elseClause.Expression);
-            }
-            return new BoundIfExpression(condition, thenBranch, elseBranch);
-        }
-
         var targetType = GetTargetType(ifExpression);
 
         var thenNeedsCollectionTarget = NeedsEmptyCollectionTarget(thenExpression);
@@ -5274,7 +5256,7 @@ partial class BlockBinder : BlockDeclarationBinder
             // Natural argument inference may have restored that scope before this
             // contextual pass binds nested calls in the successful branch.
             if (condition is BoundIsPatternExpression patternCondition)
-                RegisterPatternLocalsForCurrentLookup(patternCondition.Pattern);
+                RegisterConditionLocals(patternCondition.Pattern);
 
             thenExpr = BindBranchExpression(SemanticModel.GetBinder(ifExpression, this), thenExpression,
                 targetType ?? (thenNeedsCollectionTarget ? earlierElse?.Type : null));
@@ -5405,17 +5387,6 @@ partial class BlockBinder : BlockDeclarationBinder
                     => NeedsEmptyCollectionTarget(last.Expression),
                 _ => false
             };
-
-        static BlockBinder? FindEnclosingBlockBinder(Binder? binder)
-        {
-            for (var current = binder; current is not null; current = current.ParentBinder)
-            {
-                if (current is BlockBinder blockBinder)
-                    return blockBinder;
-            }
-
-            return null;
-        }
 
         BoundExpression ConvertIfNeeded(TypeSymbol target, BoundExpression expression, ExpressionSyntax syntax)
         {
@@ -10815,7 +10786,7 @@ partial class BlockBinder : BlockDeclarationBinder
                 CompilerDiagnostics.RefutableDeclarationPatternRequiresElse, syntax.GetLocation()));
             return new BoundDiscardPattern(Compilation.ErrorTypeSymbol, BoundExpressionReason.UnsupportedOperation);
         }
-        RegisterPatternLocalsForCurrentLookup(pattern);
+        RegisterConditionLocals(pattern);
         return pattern;
     }
 

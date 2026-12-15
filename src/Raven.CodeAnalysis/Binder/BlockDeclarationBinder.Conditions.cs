@@ -109,7 +109,7 @@ internal abstract partial class BlockDeclarationBinder
         }
     }
 
-    private void RegisterConditionLocals(BoundPattern pattern)
+    protected void RegisterConditionLocals(BoundPattern pattern)
     {
         foreach (var designator in pattern.GetDesignators())
         {

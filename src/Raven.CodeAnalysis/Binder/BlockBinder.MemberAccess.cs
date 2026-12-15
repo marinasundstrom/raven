@@ -3894,7 +3894,7 @@ partial class BlockBinder
                     syntax.ElseClause.GetLocation()));
         }
 
-        RegisterPatternLocalsForCurrentLookup(condition.Pattern);
+        RegisterConditionLocals(condition.Pattern);
 
         return new BoundIfStatement(
             condition,

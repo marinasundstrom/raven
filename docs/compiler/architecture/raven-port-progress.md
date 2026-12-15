@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Discarded conditional branches (2026-12-15)
+
+Ported effect-only conditional binding, including pattern scope cleanup when
+binding is cancelled. Both implementations cache the original expression,
+preserve abrupt exits and reuse the unit type when discarding a value.
+Registering existing pattern captures now walks designators directly instead
+of materializing an intermediate array. Value-producing conditionals and
+semantic-model branch binder lookup still use the concrete C# binder.
+
+On .NET 11, 385 focused tests, 6,081 C# parity tests and 531 isolated Raven
+tests passed. The isolated binder assembly passed ILVerify. Shared tests
+cover cancellation, shadowing across both branches and abrupt operands.
+
 ## Expression statements and implicit returns (2026-12-15)
 
 Moved expression statement binding, implicit return detection and conversion

@@ -99,7 +99,7 @@ internal abstract partial class BlockDeclarationBinder {
         }
     }
 
-    private func RegisterConditionLocals(pattern: BoundPattern) {
+    protected func RegisterConditionLocals(pattern: BoundPattern) {
         for designator in pattern.GetDesignators() {
             if let single: BoundSingleVariableDesignator = designator {
                 RegisterLocalForCurrentLookup(single.Local.Name, single.Local)

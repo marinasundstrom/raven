@@ -6,7 +6,6 @@ namespace Raven.CodeAnalysis;
 internal abstract partial class BlockDeclarationBinder
 {
     protected abstract BoundStatement BindMacroStatement(FreestandingMacroExpressionSyntax syntax);
-    protected abstract BoundExpression BindDiscardedBranchExpression(ExpressionSyntax syntax);
 
     protected static bool IsImplicitReturnTarget(ExpressionStatementSyntax statement)
     {

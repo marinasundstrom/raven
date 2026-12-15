@@ -1151,16 +1151,52 @@ public sealed class StatementDeclarationBindingTests
         Assert.Equal(CompilerDiagnostics.TypeUsedAsValue.Id, Assert.Single(scope.Diagnostics.AsEnumerable()).Id);
     }
 
-    [Fact]
-    public void DiscardedConditionalKeepsBothBranchesAsStatements()
+    [Theory]
+    [InlineData("if true", false)]
+    [InlineData("if let item: int = input", true)]
+    public void DiscardedConditionalKeepsBothBranchesAsStatements(string header, bool pattern)
     {
         var scope = new Scope();
-        var block = Parse("let result = { if true { First() } else { Last() } }").DescendantNodes().OfType<BlockSyntax>().First();
+        var outer = scope.BindLocal(Variable(Parse("let item = Read()"), "item")).Local;
+        scope.ConfigureDiscard();
+        var block = Parse("let result = { " + header + " { First() } else { Last() } }").DescendantNodes().OfType<BlockSyntax>().First();
         var bound = scope.BindBlock(block, isExpressionContext: false);
         var conditional = Assert.IsType<BoundIfStatement>(Assert.Single(bound.Statements));
-        Assert.IsType<BoundExpressionStatement>(conditional.ThenNode);
-        Assert.IsType<BoundExpressionStatement>(conditional.ElseNode);
-        Assert.Empty(scope.StatementTargets);
+        Assert.IsType<BoundBlockStatement>(conditional.ThenNode);
+        Assert.IsType<BoundBlockStatement>(conditional.ElseNode);
+        Assert.Equal(2, scope.BranchLocals.Count);
+        if (pattern)
+            Assert.NotSame(outer, scope.BranchLocals[0]);
+        else
+            Assert.Same(outer, scope.BranchLocals[0]);
+        Assert.Same(outer, scope.BranchLocals[1]);
+        Assert.Same(outer, scope.Current);
+        Assert.Equal(0, scope.Depth);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DiscardedPatternRestoresLookupOnCancellation(bool duringPattern)
+    {
+        var scope = new Scope { CancelPattern = duringPattern, CancelOnExpression = !duringPattern };
+        scope.ConfigureDiscard();
+        var syntax = Parse("let result = if let item: int = input { Work() } else { Other() }")
+            .DescendantNodes().OfType<IfPatternExpressionSyntax>().Single();
+        Assert.Throws<OperationCanceledException>(() => scope.Discard(syntax));
+        Assert.Equal(0, scope.VisibleLocals);
+        Assert.Equal(0, scope.Depth);
+        Assert.Equal(SyntaxKind.None, scope.PatternKeyword);
+    }
+
+    [Fact]
+    public void DiscardingAnAbruptOperandPreservesTheExit()
+    {
+        var scope = new Scope();
+        var syntax = Parse("let value = Read()").DescendantNodes().OfType<InvocationExpressionSyntax>().Single();
+        scope.Condition = new BoundReturnExpression(null, scope.Item);
+        Assert.Same(scope.Condition, scope.Discard(syntax));
+        Assert.Empty(scope.SpecialTypes);
     }
 
     private static CompilationUnitSyntax Parse(string source)
@@ -1323,6 +1359,8 @@ public sealed class StatementDeclarationBindingTests
         {
             if (syntax.Parent is ExpressionStatementSyntax)
                 return BindStatementOperand(targetType);
+            if (targetType is null && allowReturn)
+                return BindExpression(syntax);
             if (!allowReturn)
             {
                 ReturnContext = targetType;
@@ -1512,8 +1550,17 @@ public sealed class StatementDeclarationBindingTests
         protected override BoundStatement BindMacroStatement(FreestandingMacroExpressionSyntax syntax)
             => throw new InvalidOperationException();
 
-        protected override BoundExpression BindDiscardedBranchExpression(ExpressionSyntax syntax)
-            => new BoundIfExpression(Literal(), Literal(), Literal());
+        protected override DeclarationBinder GetBranchBinder(SyntaxNode syntax) => this;
+
+        public BoundExpression Discard(ExpressionSyntax syntax) => BindDiscardedBranchExpression(syntax);
+
+        public void ConfigureDiscard()
+        {
+            Condition = Literal();
+            var unit = MakeUnit();
+            Set(BindingRuntime, "GetSpecialType", (Func<object?[]?, object?>)(args =>
+                (SpecialType)args![0]! == SpecialType.System_Unit ? unit : Item));
+        }
 
         private BoundExpression Literal() => new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 1, Item);
 
