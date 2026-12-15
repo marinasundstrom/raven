@@ -1,0 +1,149 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.Tasks.*
+
+internal interface AwaitlessAsyncServices : AsyncReturnTypeServices, TypeInferenceServices { }
+
+internal class AwaitlessAsyncRewriter(
+    services: AwaitlessAsyncServices,
+    returnType: TypeSymbol,
+    resultType: TypeSymbol,
+    taskType: NamedTypeSymbol,
+    generic: bool,
+    completedTask: BoundExpression?
+) : BoundTreeRewriter {
+    private var _fromResult: MethodSymbol? = null
+
+    internal static func RewriteBlock(services: AwaitlessAsyncServices, returnType: TypeSymbol, body: BoundBlockStatement) -> BoundBlockStatement {
+        let rewriter: AwaitlessAsyncRewriter = Create(services, returnType) else {
+            return body
+        }
+        return rewriter.RewriteBlock(body)
+    }
+
+    internal static func RewriteLambdaBody(services: AwaitlessAsyncServices, returnType: TypeSymbol, body: BoundExpression) -> BoundExpression {
+        let rewriter: AwaitlessAsyncRewriter = Create(services, returnType) else {
+            return body
+        }
+
+        let rewritten = rewriter.VisitExpression(body) ?? body
+        // Block returns are already wrapped. Wrapping the block adds a spurious fallback path.
+        return if rewritten is BoundBlockExpression { rewritten } else { rewriter.RewriteReturn(rewritten) }
+    }
+
+    private static func Create(services: AwaitlessAsyncServices, returnType: TypeSymbol) -> AwaitlessAsyncRewriter? {
+        let task = services.GetSpecialType(SpecialType.System_Threading_Tasks_Task)
+        if task.TypeKind == TypeKind.Error {
+            return null
+        }
+        let result: TypeSymbol = AsyncReturnTypeUtilities.ExtractAsyncResultType(services, returnType) else {
+            return null
+        }
+
+        if SymbolEqualityComparer.Default.Equals(returnType, task) {
+            return AwaitlessAsyncRewriter(services, returnType, result, task, false, FindCompletedTask(task))
+        }
+        if AsyncReturnTypeUtilities.IsNonGenericValueTask(returnType) {
+            return AwaitlessAsyncRewriter(services, returnType, result, task, false, BoundDefaultValueExpression(returnType))
+        }
+        if returnType is NamedTypeSymbol named &&
+            SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, services.GetSpecialType(SpecialType.System_Threading_Tasks_Task_T)) {
+            return AwaitlessAsyncRewriter(services, returnType, result, task, true, null)
+        }
+
+        return null
+    }
+
+    // Nested functions have their own return type and async policy.
+    override func VisitFunctionExpression(node: BoundFunctionExpression) -> BoundNode? => node
+
+    override func VisitFunctionStatement(node: BoundFunctionStatement) -> BoundNode? => node
+
+    override func VisitReturnStatement(node: BoundReturnStatement) -> BoundNode?
+        => node.Update(RewriteReturn(VisitExpression(node.Expression)), node.ExpressionSyntax)
+
+    override func VisitBlockStatement(node: BoundBlockStatement) -> BoundNode? => RewriteBlock(node)
+
+    private func RewriteBlock(node: BoundBlockStatement) -> BoundBlockStatement
+        => node.Update(RewriteStatements(node.Statements), node.LocalsToDispose, node.IntroduceILScope)
+
+    override func VisitBlockExpression(node: BoundBlockExpression) -> BoundNode?
+        => node.Update(RewriteStatements(node.Statements), node.UnitType, node.LocalsToDispose, node.IntroduceILScope)
+
+    private func RewriteStatements(original: IEnumerable<BoundStatement>) -> IEnumerable<BoundStatement> {
+        let statements = original.ToImmutableArray()
+        var changes: ImmutableArray<BoundStatement>.Builder? = null
+        for i in 0..statements.Length {
+            let rewritten = VisitStatement(statements[i])
+            if !object.ReferenceEquals(statements[i], rewritten) {
+                let builder = changes ?? statements.ToBuilder()
+                builder[i] = rewritten
+                changes = builder
+            }
+        }
+        let result: ImmutableArray<BoundStatement>.Builder = changes else {
+            return original
+        }
+        return result.MoveToImmutable()
+    }
+
+    private func RewriteReturn(expression: BoundExpression?) -> BoundExpression {
+        if let source: BoundExpression = expression {
+            let conversion = services.ClassifyConversion(source.Type ?? services.ErrorTypeSymbol, returnType, includeUserDefined: true)
+            if conversion.Exists && conversion.IsImplicit {
+                return if conversion.IsIdentity { source } else { BoundConversionExpression(source, returnType, conversion) }
+            }
+        }
+
+        if !generic && completedTask is { } completed {
+            let effect: BoundExpression = expression else {
+                return completed
+            }
+            if AsyncCompletionLowering.IsEmpty(effect, acceptsResult: false) {
+                return completed
+            }
+
+            return BoundBlockExpression([BoundExpressionStatement(effect), BoundExpressionStatement(completed)],
+                services.GetSpecialType(SpecialType.System_Unit))
+        }
+
+        if generic && (expression ?? AsyncCompletionLowering.DefaultValue(resultType)) is { } value {
+            _fromResult ??= FindFromResult()
+            if let factory: MethodSymbol = _fromResult {
+                let target = factory.Parameters[0].Type
+                let conversion = services.ClassifyConversion(value.Type ?? services.ErrorTypeSymbol, target, includeUserDefined: true)
+                let argument: BoundExpression = if conversion.Exists && !conversion.IsIdentity {
+                    BoundConversionExpression(value, target, conversion)
+                } else {
+                    value
+                }
+                return BoundInvocationExpression(factory, [argument])
+            }
+        }
+
+        return expression ?? BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, returnType)
+    }
+
+    private func FindFromResult() -> MethodSymbol? {
+        for member in taskType.GetMembers(nameof(Task.FromResult)) {
+            if member is MethodSymbol { IsStatic: true, TypeParameters.Length: 1, Parameters.Length: 1 } method {
+                return method.Construct(resultType)
+            }
+        }
+        return null
+    }
+
+    private static func FindCompletedTask(task: NamedTypeSymbol) -> BoundExpression? {
+        for member in task.GetMembers(nameof(Task.CompletedTask)) {
+            if member is PropertySymbol or FieldSymbol && member.IsStatic &&
+                SymbolEqualityComparer.Default.Equals(member.UnwrapType(), task) {
+                return BoundMemberAccessExpression(null, member)
+            }
+        }
+        return null
+    }
+}

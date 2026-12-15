@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Completion of async bodies without awaits (2026-12-15)
+
+Moved direct task completion out of AsyncLowerer and ported it using the
+async type and conversion services. The rewriter preserves block scope and
+return syntax, copies statements only on change and reuses a constructed
+FromResult method within a body. The previous implementation also rewrote
+nested synchronous lambda returns. A .NET runtime regression reproduced a
+wrong integer result before the fix and returned 42 afterward. Both versions
+now keep nested functions independent.
+
+On .NET 11, 147 baseline and 152 final focused tests passed. All 6,963 C#
+parity cases passed. The isolated Raven component passed IL verification and
+159 shared tests. The native metadata probe and three interpreter checks
+passed with the expected return values. Native async execution was not tested.
+
 ## Reuse source method parameter storage (2026-12-15)
 
 SourceMethodSymbol.Parameters uses ImmutableArray.CastUp in both compilers.

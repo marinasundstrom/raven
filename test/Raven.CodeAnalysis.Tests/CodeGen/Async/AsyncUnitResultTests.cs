@@ -9,6 +9,31 @@ namespace Raven.CodeAnalysis.Tests;
 
 public sealed class AsyncUnitResultTests
 {
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public async Task AwaitlessMethodLeavesSynchronousLambdaReturnsAlone()
+    {
+        const string source = """
+            import System.*
+            import System.Threading.Tasks.*
+
+            class Program {
+                static async func Run() -> Task<int> {
+                    let compute: Func<int> = () => {
+                        return 42
+                    }
+                    return compute()
+                }
+            }
+            """;
+        var references = References();
+        using var stream = Emit(source, references);
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var task = Assert.IsAssignableFrom<Task<int>>(loaded.Assembly.GetType("Program")!
+            .GetMethod("Run")!.Invoke(null, null));
+        Assert.Equal(42, await task.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
     [Theory]
     [InlineData("Task", "=> ()")]
     [InlineData("ValueTask", "=> ()")]

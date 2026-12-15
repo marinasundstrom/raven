@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Fix incorrect return values from synchronous lambdas nested in async methods without suspension. The outer method now wraps only its own returns.
+
 - 2026-12-15: Reject escaping stack-backed and scoped values returned through `match` arms. Ref-safety analysis follows the arm result even when binding wraps it as a required value.
 
 - 2026-12-15: Apply ref-safety checks to implicit suspension in `await for` and asynchronous `yield from`. Preserve catch-pattern locals across awaits in their handler.

@@ -165,6 +165,80 @@ public sealed class AsyncReturnTypeContractTests
         Assert.Same(value, ReturnTypeCollector.Infer(Expression(value)));
     }
 
+    [Fact]
+    public void AwaitlessRewritePreservesNestedFunctionsAndBlockScope()
+    {
+        var services = new Services();
+        var completed = Make<PropertySymbol>(SymbolKind.Property, "CompletedTask");
+        Set(completed, "get_Type", services.Task);
+        Set(completed, "get_IsStatic", true);
+        Set(services.Task, "GetMembers", ImmutableArray.Create<Symbol>(completed));
+        var value = Type("Value");
+        var nestedBody = new BoundBlockExpression([new BoundReturnStatement(Expression(value))], services.Unit);
+        var lambda = new BoundFunctionExpression([], value, nestedBody, Make<Symbol>(SymbolKind.Method, "Lambda"),
+            Type("Delegate"), [], []);
+        var local = Make<LocalSymbol>(SymbolKind.Local, "resource");
+        var body = new BoundBlockStatement([new BoundExpressionStatement(lambda), new BoundReturnStatement(null)],
+            [local], introduceILScope: false);
+        var result = AwaitlessAsyncRewriter.RewriteBlock(services, services.Task, body);
+        Assert.False(result.IntroduceILScope);
+        Assert.Same(local, Assert.Single(result.LocalsToDispose));
+        Assert.Same(lambda, Assert.IsType<BoundExpressionStatement>(result.Statements.First()).Expression);
+        var returned = Assert.IsType<BoundReturnStatement>(result.Statements.Last());
+        Assert.Same(completed, Assert.IsType<BoundMemberAccessExpression>(returned.Expression).Member);
+    }
+
+    [Fact]
+    public void AwaitlessGenericReturnsShareOneConstructedFactory()
+    {
+        var services = new Services();
+        var value = Type("Value");
+        var task = Constructed(services.TaskGeneric, value);
+        var factory = Make<MethodSymbol>(SymbolKind.Method, "FromResult");
+        var parameter = Make<ParameterSymbol>(SymbolKind.Parameter, "result");
+        Set(parameter, "get_Type", value);
+        Set(factory, "get_Parameters", ImmutableArray.Create(parameter));
+        Set(factory, "get_TypeParameters", ImmutableArray.Create(Parameter("T", 0)));
+        Set(factory, "get_IsStatic", true);
+        Set(factory, "get_ReturnType", task);
+        Set(factory, "GetReturnTypeAttributes", ImmutableArray<AttributeData>.Empty);
+        var constructions = 0;
+        Set(factory, "Construct", new Func<object?[]?, object?>(_ =>
+        {
+            constructions++;
+            return factory;
+        }));
+        Set(services.Task, "GetMembers", ImmutableArray.Create<Symbol>(factory));
+        var block = new BoundBlockExpression([new BoundReturnStatement(Expression(value)),
+            new BoundReturnStatement(Expression(value))], services.Unit, introduceILScope: false);
+        var result = Assert.IsType<BoundBlockExpression>(AwaitlessAsyncRewriter.RewriteLambdaBody(services, task, block));
+        Assert.False(result.IntroduceILScope);
+        Assert.Equal(1, constructions);
+        Assert.All(result.Statements.Cast<BoundReturnStatement>(), statement =>
+            Assert.Same(factory, Assert.IsType<BoundInvocationExpression>(statement.Expression).Method));
+    }
+
+    [Fact]
+    public void AwaitlessValueTaskCompletesAfterTheExpressionAndPreservesExistingTaskValues()
+    {
+        var services = new Services();
+        var task = Type("ValueTask");
+        Set(task, "get_ContainingNamespace", Namespace("System.Threading.Tasks"));
+        var effect = Expression(services.Unit);
+        var result = Assert.IsType<BoundBlockExpression>(AwaitlessAsyncRewriter.RewriteLambdaBody(services, task, effect));
+        Assert.Same(effect, Assert.IsType<BoundExpressionStatement>(result.Statements.First()).Expression);
+        Assert.Same(task, Assert.IsType<BoundExpressionStatement>(result.Statements.Last()).Expression.Type);
+        var existing = Expression(task);
+        Assert.Same(existing, AwaitlessAsyncRewriter.RewriteLambdaBody(services, task, existing));
+    }
+
+    [Fact]
+    public void UnsupportedAsyncReturnLeavesTheOriginalBlockAlone()
+    {
+        var body = new BoundBlockStatement([new BoundReturnStatement(null)]);
+        Assert.Same(body, AwaitlessAsyncRewriter.RewriteBlock(new Services(), Type("Other"), body));
+    }
+
     private static BoundExpression Expression(TypeSymbol type) => new BoundDefaultValueExpression(type);
 
     private static NamedTypeSymbol Constructed(NamedTypeSymbol definition, TypeSymbol value)
@@ -211,7 +285,7 @@ public sealed class AsyncReturnTypeContractTests
         return type;
     }
 
-    private sealed class Services : AsyncReturnTypeServices
+    private sealed class Services : AwaitlessAsyncServices
     {
         public RuntimeIterationContract? RuntimeIterationContract { get; set; }
         public TypeSymbol ErrorTypeSymbol { get; } = Make<TypeSymbol>(SymbolKind.Type, "Error", TypeKind.Error);
@@ -240,6 +314,9 @@ public sealed class AsyncReturnTypeContractTests
             SpecialType.System_Unit => Unit,
             _ => throw new InvalidOperationException("Unexpected special type.")
         };
+        public Conversion ClassifyConversion(TypeSymbol source, TypeSymbol destination, bool includeUserDefined) =>
+            ReferenceEquals(source, destination) ? new Conversion(isImplicit: true, isIdentity: true) : default;
+
         public NamedTypeSymbol? GetTypeByMetadataName(string metadataName) => Metadata.GetValueOrDefault(metadataName);
     }
 }

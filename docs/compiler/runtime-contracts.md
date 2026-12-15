@@ -723,6 +723,20 @@ can retain a receiver and arguments passed to unscoped parameters. An
 ordinary value copied through a scoped reference does not carry its lifetime.
 This analysis is conservative and does not prove a branch unreachable.
 
+## Completion without suspension (2026-12-15)
+
+AwaitlessAsyncRewriter handles the existing direct completion path for Task,
+`Task<T>` and non-generic ValueTask. An implicit conversion to the declared task
+type takes precedence. Otherwise a generic task uses the constructed FromResult
+factory, shared across return sites in that body. A non-generic task preserves
+side effects before completion. Block lambdas rewrite individual returns once.
+
+Nested functions retain their own return types. Wrapping a synchronous lambda's
+return in the enclosing task changes the value the delegate returns. Both
+compilers keep nested functions intact and preserve block scope, disposal locals
+and return syntax when rewriting the outer body. Runtime async and heap state
+machine selection remain caller-owned. This path does not add a native task API.
+
 ## Async lambda receivers (2026-12-15)
 
 When creating an async lambda state machine, prefer the explicit receiver,

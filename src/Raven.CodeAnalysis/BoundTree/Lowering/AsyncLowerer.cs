@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
-using System.Threading.Tasks;
 
 using Microsoft.CodeAnalysis;
 
@@ -31,11 +30,7 @@ internal static class AsyncLowerer
         if (compilation.Options.UseHeapAsyncStateMachines)
             return body;
 
-        if (!TryGetAsyncReturnInfo(compilation, lambda.ReturnType, out var returnInfo))
-            return body;
-
-        var rewriter = new AwaitlessAsyncRewriter(compilation, returnInfo);
-        return rewriter.RewriteLambdaBody(body);
+        return AwaitlessAsyncRewriter.RewriteLambdaBody(compilation, lambda.ReturnType, body);
     }
 
     public static BoundBlockStatement Rewrite(SourceMethodSymbol method, BoundBlockStatement body)
@@ -89,7 +84,7 @@ internal static class AsyncLowerer
         }
 
         if (!analysis.ContainsAwait && !compilation.IsRuntimeAsyncEnabled && !compilation.Options.UseHeapAsyncStateMachines)
-            body = RewriteAwaitlessAsyncBody(compilation, lambda.ReturnType, body);
+            body = AwaitlessAsyncRewriter.RewriteBlock(compilation, lambda.ReturnType, body);
 
         if (!analysis.RequiresStateMachine)
             return new AsyncRewriteResult(body, stateMachine, analysis);
@@ -409,7 +404,7 @@ internal static class AsyncLowerer
     {
 
         if (!analysis.ContainsAwait && !compilation.IsRuntimeAsyncEnabled && !compilation.Options.UseHeapAsyncStateMachines)
-            body = RewriteAwaitlessAsyncBody(compilation, method.ReturnType, body);
+            body = AwaitlessAsyncRewriter.RewriteBlock(compilation, method.ReturnType, body);
 
         if (!analysis.RequiresStateMachine)
             return new AsyncRewriteResult(body, method.AsyncStateMachine, analysis);
@@ -3595,274 +3590,6 @@ internal static class AsyncLowerer
 
             index = -1;
             return false;
-        }
-    }
-
-    private static BoundBlockStatement RewriteAwaitlessAsyncBody(
-        Compilation compilation,
-        TypeSymbol asyncReturnType,
-        BoundBlockStatement body)
-    {
-        if (!TryGetAsyncReturnInfo(compilation, asyncReturnType, out var returnInfo))
-            return body;
-
-        var rewriter = new AwaitlessAsyncRewriter(compilation, returnInfo);
-        return rewriter.RewriteBlock(body);
-    }
-
-    private static bool TryGetAsyncReturnInfo(
-        Compilation compilation,
-        TypeSymbol asyncReturnType,
-        out AwaitlessAsyncReturnInfo returnInfo)
-    {
-        returnInfo = default;
-
-        if (asyncReturnType is null)
-            return false;
-
-        if (compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task) is not NamedTypeSymbol taskType ||
-            taskType.TypeKind == TypeKind.Error)
-        {
-            return false;
-        }
-
-        var resultType = AsyncReturnTypeUtilities.ExtractAsyncResultType(compilation, asyncReturnType);
-        if (resultType is null)
-            return false;
-
-        var taskOfT = compilation.GetSpecialType(SpecialType.System_Threading_Tasks_Task_T) as NamedTypeSymbol;
-
-        returnInfo = new AwaitlessAsyncReturnInfo(asyncReturnType, resultType, taskType, taskOfT);
-        return returnInfo.IsSupported;
-    }
-
-    private readonly struct AwaitlessAsyncReturnInfo
-    {
-        public AwaitlessAsyncReturnInfo(
-            TypeSymbol asyncReturnType,
-            TypeSymbol resultType,
-            NamedTypeSymbol taskType,
-            NamedTypeSymbol? taskOfT)
-        {
-            AsyncReturnType = asyncReturnType;
-            ResultType = resultType;
-            TaskType = taskType;
-            TaskOfT = taskOfT;
-        }
-
-        public TypeSymbol AsyncReturnType { get; }
-
-        public TypeSymbol ResultType { get; }
-
-        public NamedTypeSymbol TaskType { get; }
-
-        public NamedTypeSymbol? TaskOfT { get; }
-
-        public bool IsTask => SymbolEqualityComparer.Default.Equals(AsyncReturnType, TaskType);
-
-        public bool IsTaskOfT =>
-            AsyncReturnType is NamedTypeSymbol named &&
-            TaskOfT is not null &&
-            SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, TaskOfT);
-
-        public bool IsValueTask => AsyncReturnTypeUtilities.IsNonGenericValueTask(AsyncReturnType);
-
-        public bool IsSupported => IsTask || IsTaskOfT || IsValueTask;
-    }
-
-    private sealed class AwaitlessAsyncRewriter : BoundTreeRewriter
-    {
-        private readonly Compilation _compilation;
-        private readonly AwaitlessAsyncReturnInfo _returnInfo;
-        private readonly TypeSymbol _unitType;
-        private readonly BoundExpression? _completedTask;
-
-        public AwaitlessAsyncRewriter(Compilation compilation, AwaitlessAsyncReturnInfo returnInfo)
-        {
-            _compilation = compilation;
-            _returnInfo = returnInfo;
-            _unitType = compilation.GetSpecialType(SpecialType.System_Unit);
-            _completedTask = CreateCompletedTaskAccess();
-        }
-
-        public BoundBlockStatement RewriteBlock(BoundBlockStatement body)
-        {
-            return (BoundBlockStatement)VisitBlockStatement(body)!;
-        }
-
-        public BoundExpression RewriteExpression(BoundExpression body)
-        {
-            var rewritten = (BoundExpression)VisitExpression(body)!;
-            return RewriteReturnExpression(rewritten);
-        }
-
-        public BoundExpression RewriteLambdaBody(BoundExpression body)
-        {
-            var rewritten = (BoundExpression)VisitExpression(body)!;
-
-            // Block-bodied lambdas already have rewritten return statements.
-            // Re-wrapping the entire block as a return value introduces an
-            // invalid fallback return path for Task<T> lambdas.
-            if (rewritten is BoundBlockExpression)
-                return rewritten;
-
-            return RewriteReturnExpression(rewritten);
-        }
-
-        public override BoundNode? VisitReturnStatement(BoundReturnStatement node)
-        {
-            var expression = VisitExpression(node.Expression);
-            var rewritten = RewriteReturnExpression(expression);
-            return new BoundReturnStatement(rewritten);
-        }
-
-        public override BoundNode? VisitBlockStatement(BoundBlockStatement node)
-        {
-            if (node is null)
-                return null;
-
-            var statements = new List<BoundStatement>();
-            var changed = false;
-
-            foreach (var statement in node.Statements)
-            {
-                var rewritten = (BoundStatement)VisitStatement(statement);
-                changed |= !ReferenceEquals(rewritten, statement);
-                statements.Add(rewritten);
-            }
-
-            if (!changed)
-                return node;
-
-            return new BoundBlockStatement(statements, node.LocalsToDispose);
-        }
-
-        public override BoundNode? VisitBlockExpression(BoundBlockExpression node)
-        {
-            if (node is null)
-                return null;
-
-            var statements = new List<BoundStatement>();
-            var changed = false;
-
-            foreach (var statement in node.Statements)
-            {
-                var rewritten = (BoundStatement)VisitStatement(statement);
-                changed |= !ReferenceEquals(rewritten, statement);
-                statements.Add(rewritten);
-            }
-
-            if (!changed)
-                return node;
-
-            return new BoundBlockExpression(statements, node.UnitType, node.LocalsToDispose);
-        }
-
-        private BoundExpression RewriteReturnExpression(BoundExpression? expression)
-        {
-            if (expression is not null)
-            {
-                var converted = TryImplicitlyConvert(expression, _returnInfo.AsyncReturnType);
-                if (converted is not null)
-                    return converted;
-            }
-
-            if (_returnInfo.IsTask || _returnInfo.IsValueTask)
-            {
-                var completedTask = _completedTask ?? (expression ?? CreateNullLiteral(_returnInfo.AsyncReturnType));
-
-                if (AsyncCompletionLowering.IsEmpty(expression, acceptsResult: false))
-                    return completedTask;
-
-                return CreateSequencedExpression(expression, completedTask);
-            }
-
-            var value = expression ?? AsyncCompletionLowering.DefaultValue(_returnInfo.ResultType);
-            if (value is null)
-                return expression ?? CreateNullLiteral(_returnInfo.AsyncReturnType);
-
-            var fromResult = CreateFromResultInvocation(value);
-            return fromResult ?? expression ?? CreateNullLiteral(_returnInfo.AsyncReturnType);
-        }
-
-        private BoundExpression? TryImplicitlyConvert(BoundExpression expression, TypeSymbol targetType)
-        {
-            var sourceType = expression.Type ?? _compilation.ErrorTypeSymbol;
-            var conversion = _compilation.ClassifyConversion(sourceType, targetType);
-
-            if (!conversion.Exists || !conversion.IsImplicit)
-                return null;
-
-            if (conversion.IsIdentity)
-                return expression;
-
-            return new BoundConversionExpression(expression, targetType, conversion);
-        }
-
-        private BoundExpression CreateSequencedExpression(BoundExpression expression, BoundExpression result)
-        {
-            var statements = new List<BoundStatement>
-            {
-                new BoundExpressionStatement(expression),
-                new BoundExpressionStatement(result)
-            };
-
-            return new BoundBlockExpression(statements, _unitType);
-        }
-
-        private BoundExpression? CreateFromResultInvocation(BoundExpression value)
-        {
-            if (!_returnInfo.IsTaskOfT)
-                return null;
-
-            var fromResult = _returnInfo.TaskType
-                .GetMembers(nameof(Task.FromResult))
-                .OfType<MethodSymbol>()
-                .FirstOrDefault(m => m.IsStatic && m.TypeParameters.Length == 1 && m.Parameters.Length == 1);
-
-            if (fromResult is null)
-                return null;
-
-            var constructed = fromResult.Construct(_returnInfo.ResultType);
-            var parameterType = constructed.Parameters[0].Type;
-            var argument = ApplyConversionIfNeeded(value, parameterType);
-            return new BoundInvocationExpression(constructed, new[] { argument });
-        }
-
-        private BoundExpression ApplyConversionIfNeeded(BoundExpression expression, TypeSymbol targetType)
-        {
-            var sourceType = expression.Type ?? _compilation.ErrorTypeSymbol;
-            var conversion = _compilation.ClassifyConversion(sourceType, targetType);
-            if (!conversion.Exists || conversion.IsIdentity)
-                return expression;
-
-            return new BoundConversionExpression(expression, targetType, conversion);
-        }
-
-        private BoundExpression? CreateCompletedTaskAccess()
-        {
-            if (_returnInfo.IsValueTask)
-                return new BoundDefaultValueExpression(_returnInfo.AsyncReturnType);
-
-            if (!_returnInfo.IsTask)
-                return null;
-
-            foreach (var member in _returnInfo.TaskType.GetMembers(nameof(Task.CompletedTask)))
-            {
-                if (member is PropertySymbol { IsStatic: true, Type: var type } property &&
-                    SymbolEqualityComparer.Default.Equals(type, _returnInfo.TaskType))
-                {
-                    return new BoundMemberAccessExpression(null, property);
-                }
-
-                if (member is FieldSymbol { IsStatic: true, Type: var fieldType } field &&
-                    SymbolEqualityComparer.Default.Equals(fieldType, _returnInfo.TaskType))
-                {
-                    return new BoundMemberAccessExpression(null, field);
-                }
-            }
-
-            return null;
         }
     }
 
