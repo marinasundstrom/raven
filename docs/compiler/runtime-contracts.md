@@ -1,5 +1,13 @@
 # Runtime Contracts
 
+## Method groups in overload resolution (2026-12-15)
+
+The shared argument evaluator checks method groups against delegate signatures
+or uses their natural function type for ordinary conversions, including
+non-named targets such as arrays. The runtime regression exercises .NET 11.
+This changes candidate applicability before emission and requires no new
+metadata or neoCLR bridge representation.
+
 ## Semantic access leases (2026-12-15)
 
 The model acquires declaration access before document access. Nested calls in the same execution context reuse a lease with no release obligations. The owning scope still releases its gates once. Async acquisition leaves ambient ownership to the caller. This is compiler host behavior and does not change program semantics or target metadata.

@@ -178,13 +178,16 @@ public sealed class ArgumentEvaluationContractTests
         Assert.Equal(0, score);
     }
 
-    [Fact]
-    public void MethodGroupWithoutNaturalTypeDoesNotConvertToObject()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MethodGroupWithoutNaturalTypeDoesNotConvertToObjectOrArray(bool array)
     {
         var group = new BoundMethodGroupExpression(null, [Method(Type("Result"))], Type("Placeholder"));
         var services = new Services { ExpressionConversion = new Conversion(isImplicit: true), TypeConversion = new Conversion(isImplicit: true) };
         var score = 0;
-        Assert.False(Evaluate(P(Type("Object")), group, services, ref score));
+        TypeSymbol target = array ? Make<ArrayTypeSymbol>(SymbolKind.Type, "Array", TypeKind.Array) : Type("Object");
+        Assert.False(Evaluate(P(target), group, services, ref score));
         Assert.Equal(0, services.ExpressionCalls);
     }
 

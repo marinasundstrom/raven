@@ -1,5 +1,17 @@
 # Syntactic and semantic stabilization
 
+## Method groups and array overloads (2026-12-15)
+
+The bound syntax property cache exposed RAV0121 for a method group passed
+to `ConcurrentDictionary<TKey, TValue>.GetOrAdd` when `TValue` was an array.
+Array parameters skipped the named-type branch and accepted the method
+group’s error placeholder as a value. Both implementations now use the
+natural function type for ordinary conversions, rejecting a missing or
+erroneous type. Delegate signature checks still run first.
+
+The shared argument tests cover an absent natural type. A .NET execution
+test calls the factory and checks that it returns the key in an array.
+
 ## Reentrant operation lookup (2026-12-15)
 
 The semantic access gate serializes ordinary queries but permits nesting.

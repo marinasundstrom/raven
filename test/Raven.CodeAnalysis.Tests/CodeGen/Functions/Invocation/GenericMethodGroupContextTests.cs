@@ -10,6 +10,32 @@ public class GenericMethodGroupContextTests
 {
     [Fact]
     [Trait("Target", "DotNet")]
+    public void GetOrAddSelectsMethodGroupFactoryForArrayValues()
+    {
+        const string source = """
+            import System.Collections.Concurrent.*
+            class Operations {
+                static func GetValues(key: int) -> int[] => [key]
+
+                static func Run() -> int[] {
+                    let cache = ConcurrentDictionary<int, int[]>()
+                    return cache.GetOrAdd(42, GetValues)
+                }
+            }
+            """;
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("array_factory", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(source)).AddReferences(references);
+        using var stream = new MemoryStream();
+        var emitted = compilation.Emit(stream);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var run = loaded.Assembly.GetType("Operations", true)!.GetMethod("Run")!;
+        Assert.Equal(new[] { 42 }, Assert.IsType<int[]>(run.Invoke(null, null)));
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
     public void SelectFileNameInfersStringInsteadOfReadOnlySpan()
     {
         const string source = """

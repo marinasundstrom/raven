@@ -119,26 +119,29 @@ internal static class ArgumentEvaluation
         // Without this, a method group can appear applicable for unrelated delegate types
         // (e.g. RequestDelegate) which breaks overload resolution for APIs that have both
         // RequestDelegate and System.Delegate overloads (like ASP.NET Minimal APIs).
-        if (argument is BoundMethodGroupExpression methodGroup && parameterTargetType is NamedTypeSymbol target)
+        if (argument is BoundMethodGroupExpression methodGroup)
         {
-            if (target.TypeKind == TypeKind.Delegate)
+            if (parameterTargetType is NamedTypeSymbol target)
             {
-                if (!MethodGroupCompatibility.IsCompatible(methodGroup, target, services))
+                if (target.TypeKind == TypeKind.Delegate)
                 {
-                    services.ReportComparison(parameter, target, OverloadArgumentComparisonResult.ConversionFailed, "method group is incompatible with delegate");
-                    return false;
+                    if (!MethodGroupCompatibility.IsCompatible(methodGroup, target, services))
+                    {
+                        services.ReportComparison(parameter, target, OverloadArgumentComparisonResult.ConversionFailed, "method group is incompatible with delegate");
+                        return false;
+                    }
+
+                    // Compatible method group => treat as a successful match without further conversion scoring.
+                    services.ReportComparison(parameter, target, OverloadArgumentComparisonResult.Success, "method group compatible with delegate");
+                    return true;
                 }
 
-                // Compatible method group => treat as a successful match without further conversion scoring.
-                services.ReportComparison(parameter, target, OverloadArgumentComparisonResult.Success, "method group compatible with delegate");
-                return true;
-            }
-
-            // Allow method groups to match System.Delegate / System.MulticastDelegate parameters.
-            if (OverloadSpecificity.IsSystemDelegateLike(target))
-            {
-                services.ReportComparison(parameter, target, OverloadArgumentComparisonResult.Success, "method group accepted for System.Delegate-like parameter");
-                return true;
+                // Allow method groups to match System.Delegate / System.MulticastDelegate parameters.
+                if (OverloadSpecificity.IsSystemDelegateLike(target))
+                {
+                    services.ReportComparison(parameter, target, OverloadArgumentComparisonResult.Success, "method group accepted for System.Delegate-like parameter");
+                    return true;
+                }
             }
 
             // The bound method-group placeholder is an error type, not a value
@@ -147,7 +150,7 @@ internal static class ArgumentEvaluation
             argType = methodGroup.DelegateType;
             if (argType is null || argType.ContainsErrorType())
             {
-                services.ReportComparison(parameter, target, OverloadArgumentComparisonResult.ConversionFailed, "method group has no natural function type for this target");
+                services.ReportComparison(parameter, parameterTargetType, OverloadArgumentComparisonResult.ConversionFailed, "method group has no natural function type for this target");
                 return false;
             }
         }

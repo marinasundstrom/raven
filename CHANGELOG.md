@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Fixed false ambiguity between array values and method group factories in calls such as `ConcurrentDictionary.GetOrAdd`.
+
 - 2026-12-15: Reused the empty semantic access lease for nested queries in the C# and Raven implementations.
 
 - 2026-12-15: Preserved the first cached operation when GetOperation reenters binding for the same node. Unsuccessful queries remain retryable.
