@@ -446,6 +446,25 @@ func GetLength(value: string?) -> int? {
             diagnostic => diagnostic.Descriptor == CompilerDiagnostics.NullableValueMemberAccess);
     }
 
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNet_NestedNullableDoesNotIntroduceLiftedConversions()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            namespace System
+
+            class Container {
+                class Nullable<T> {}
+            }
+            """, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var nested = tree.GetRoot().DescendantNodes().OfType<ClassDeclarationSyntax>().Last();
+        var definition = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(nested));
+        var number = compilation.GetSpecialType(SpecialType.System_Int32);
+        var constructed = definition.Construct(number);
+        Assert.False(compilation.ClassifyConversion(number, constructed).Exists);
+        Assert.False(compilation.ClassifyConversion(constructed, number).Exists);
+    }
+
     [Fact]
     public void ExplicitNullableGenericSyntax_BindsToSystemNullable()
     {

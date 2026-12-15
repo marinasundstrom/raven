@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Nullable endpoint normalization (2026-12-15)
+
+C# and Raven recognize the runtime nullable special type and its top-level
+System namespace fallback. The classifier, expression binder adapter and
+.NET emitter now share the explicit wrapper helper. Only classification
+strips an annotation-backed value substitution. The helper reads type
+arguments once and no longer formats a namespace for matching.
+
+Before the fix, the .NET classifier implicitly converted int to the unrelated
+nested class System.Container.Nullable<int>. The regression now rejects both
+directions. On .NET 11, 96 focused tests and 6,821 C# parity cases passed.
+The isolated Raven component passed ILVerify and 699 shared tests. The
+neoCLR source special-type mapping already excludes nested types. No native
+runtime execution was performed for this slice.
+
 ## Conversion cache (2026-12-15)
 
 The C# and Raven caches now key results by endpoint reference identity and

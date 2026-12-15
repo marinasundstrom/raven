@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Nested types such as `System.Container.Nullable<T>` no longer acquire the wrapper conversions of `System.Nullable<T>` merely from their name and namespace.
+
 - 2026-12-15: `Compilation.ClassifyConversion` preserves `IsAlias` across repeated queries involving aliases and their underlying types, including aliases inside managed addresses.
 
 - 2026-12-15: Covariant conversions from arrays, `Span<T>` and `ReadOnlySpan<T>` to `ReadOnlySpan<U>` now reject unconstrained element parameters. Span recognition uses the same top-level `System` type check as generic inference.

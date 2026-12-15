@@ -232,8 +232,8 @@ internal abstract class Generator
     {
         // Imported signatures can retain System.Nullable<T> rather than Raven's
         // nullable wrapper. Use the same shape as conversion classification.
-        from = Compilation.NormalizeExplicitNullableGeneric(from);
-        to = Compilation.NormalizeExplicitNullableGeneric(to);
+        from = NullableConversion.NormalizeExplicitGeneric(from);
+        to = NullableConversion.NormalizeExplicitGeneric(to);
 
         if (conversion.IsIdentity && !RequiresNullableProjectionConversion(from, to))
             return;

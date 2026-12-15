@@ -1,5 +1,16 @@
 # Runtime Contracts
 
+## Nullable conversion endpoints (2026-12-15)
+
+The binder, conversion classifier and .NET emitter share the recognition of
+explicit nullable wrappers. The target's special type identity takes precedence.
+The metadata fallback matches only the top-level, single-argument
+`System.Nullable<T>`. Nested names do not opt into nullable conversions.
+
+Classification also treats an annotation-only substitution of a value type
+for unconstrained `T?` as the underlying value. The emitter retains the
+projection information it needs for storage conversions. No target ABI changed.
+
 ## Conversion query identity (2026-12-15)
 
 `Compilation.ClassifyConversion` reports whether a conversion involves an

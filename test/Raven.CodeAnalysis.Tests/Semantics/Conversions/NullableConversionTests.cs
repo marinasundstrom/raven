@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 using Raven.CodeAnalysis.Symbols;
 
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
@@ -7,6 +9,62 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "Shared")]
 public sealed class NullableConversionTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ExplicitGenericRecognizesSpecialTypeOrTopLevelSystemName(bool special)
+    {
+        var item = Type("Value");
+        var wrapper = Generic(item);
+        if (special)
+        {
+            Set(wrapper, "get_SpecialType", SpecialType.System_Nullable_T);
+            Set(wrapper, "get_Name", "TargetNullable");
+        }
+        ((IdentityProxy)wrapper).ReadOnce.Add("get_TypeArguments");
+        var result = Assert.IsType<NullableTypeSymbol>(NullableConversion.NormalizeExplicitGeneric(wrapper));
+        Assert.Same(item, result.UnderlyingType);
+        Assert.Equal(NullableAbiProjection.NullableValueType, result.AbiProjection);
+    }
+
+    [Fact]
+    public void NestedOrUnconstructedNamedTypesRemainOrdinary()
+    {
+        var wrapper = Generic(Type("Value"));
+        Set(wrapper, "get_ContainingType", Type("Container"));
+        Assert.Same(wrapper, NullableConversion.NormalizeExplicitGeneric(wrapper));
+        Set(wrapper, "get_ContainingType", null);
+        Set(wrapper, "get_TypeArguments", ImmutableArray<TypeSymbol>.Empty);
+        Assert.Same(wrapper, NullableConversion.NormalizeExplicitGeneric(wrapper));
+    }
+
+    [Fact]
+    public void OnlyAnnotationBackedValueSubstitutionIsUnwrappedForClassification()
+    {
+        var item = Type("Value");
+        var annotated = new NullableTypeSymbol(item, null, null, null, [], NullableAbiProjection.AnnotatedUnderlyingType);
+        var wrapper = Generic(annotated);
+        Assert.Same(annotated, NullableConversion.NormalizeExplicitGeneric(wrapper));
+        Assert.Same(item, NullableConversion.NormalizeForClassification(wrapper));
+        var stored = Wrap(item);
+        var reference = Wrap(Type("Text", TypeKind.Class));
+        Assert.Same(stored, NullableConversion.NormalizeForClassification(stored));
+        Assert.Same(reference, NullableConversion.NormalizeForClassification(reference));
+    }
+
+    private static NamedTypeSymbol Generic(TypeSymbol argument)
+    {
+        var global = Make<NamespaceSymbol>(SymbolKind.Namespace, "");
+        Set(global, "get_IsGlobalNamespace", true);
+        var system = Make<NamespaceSymbol>(SymbolKind.Namespace, "System");
+        Set(system, "get_ContainingNamespace", global);
+        var wrapper = Named("Lib", "System.Nullable");
+        Set(wrapper, "get_ContainingNamespace", system);
+        Set(wrapper, "get_Arity", 1);
+        Set(wrapper, "get_TypeArguments", ImmutableArray.Create(argument));
+        return wrapper;
+    }
+
     [Theory]
     [InlineData(true, false, false)]
     [InlineData(true, true, true)]

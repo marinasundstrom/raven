@@ -295,6 +295,8 @@ Unconstrained type parameters are not diagnosed as known value types.
 
 Explicit `System.Nullable<T>` remains available when interop code needs the CLR
 wrapper and its members. It is not the canonical Raven spelling of `T?`.
+The wrapper is the top-level type in `System`. A nested declaration such as
+`System.Container.Nullable<T>` has ordinary user-defined type semantics.
 
 ### Handling a nullable value
 

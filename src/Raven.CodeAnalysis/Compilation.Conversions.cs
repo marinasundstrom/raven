@@ -28,25 +28,6 @@ public partial class Compilation : UserDefinedConversionServices, NullableConver
     internal Conversion ClassifyCheckedConversion(TypeSymbol source, TypeSymbol destination)
         => ClassifyConversionCore(source, destination, isChecked: true);
 
-    private static bool IsSystemNullableDefinition(NamedTypeSymbol named)
-        => named.SpecialType == SpecialType.System_Nullable_T
-           || (named.Arity == 1
-               && named.Name == "Nullable"
-               && named.ContainingNamespace?.ToDisplayString() == "System");
-
-    internal static TypeSymbol NormalizeExplicitNullableGeneric(TypeSymbol type)
-    {
-        if (type is NamedTypeSymbol named &&
-            IsSystemNullableDefinition(named) &&
-            named.TypeArguments.Length == 1)
-        {
-            var underlying = named.TypeArguments[0];
-            return underlying.IsNullable ? underlying : underlying.GetNullableType();
-        }
-
-        return type;
-    }
-
     private Conversion ClassifyConversionCore(TypeSymbol source, TypeSymbol destination, bool includeUserDefined = true, bool isChecked = false)
     {
         if (source is null || destination is null)
@@ -65,21 +46,8 @@ public partial class Compilation : UserDefinedConversionServices, NullableConver
                 return Conversion.None;
         }
 
-        source = NormalizeExplicitNullableGeneric(source);
-        destination = NormalizeExplicitNullableGeneric(destination);
-
-        // Unconstrained T? retains its annotation after substitution, but T = a
-        // value type does not introduce Nullable<T>. Classify that representation
-        // as the underlying value in both directions.
-        if (source is NullableTypeSymbol { UnderlyingType.IsValueType: true } annotatedSource &&
-            annotatedSource.GetNullableAbiProjection() == NullableAbiProjection.AnnotatedUnderlyingType)
-            source = annotatedSource.UnderlyingType;
-        if (destination is NullableTypeSymbol { UnderlyingType.IsValueType: true } annotatedDestination &&
-            annotatedDestination.GetNullableAbiProjection() == NullableAbiProjection.AnnotatedUnderlyingType)
-            destination = annotatedDestination.UnderlyingType;
-
-        if (destination is null)
-            return Conversion.None;
+        source = NullableConversion.NormalizeForClassification(source);
+        destination = NullableConversion.NormalizeForClassification(destination);
 
         static bool TryGetExpressionTreeDelegateType(TypeSymbol type, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out NamedTypeSymbol? delegateType)
         => ExpressionTreeTypes.TryGetDelegateType(type, out delegateType);

@@ -9,6 +9,34 @@ internal interface NullableConversionServices
 
 internal static class NullableConversion
 {
+    internal static TypeSymbol NormalizeExplicitGeneric(TypeSymbol type)
+    {
+        if (type is not NamedTypeSymbol named)
+            return type;
+
+        if (named.SpecialType != SpecialType.System_Nullable_T &&
+            named is not
+            {
+                Name: "Nullable", Arity: 1, ContainingType: null,
+                ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true }
+            })
+            return type;
+
+        var arguments = named.TypeArguments;
+        return arguments.Length == 1 ? arguments[0].GetNullableType() : type;
+    }
+
+    internal static TypeSymbol NormalizeForClassification(TypeSymbol type)
+    {
+        // Substituting a value type into unconstrained T? preserves its storage.
+        var normalized = NormalizeExplicitGeneric(type);
+        return normalized is NullableTypeSymbol
+        {
+            AbiProjection: NullableAbiProjection.AnnotatedUnderlyingType,
+            UnderlyingType.IsValueType: true
+        } annotation ? annotation.UnderlyingType : normalized;
+    }
+
     internal static Conversion Classify(NullableConversionServices host, TypeSymbol source,
         TypeSymbol destination, bool includeUserDefined)
     {

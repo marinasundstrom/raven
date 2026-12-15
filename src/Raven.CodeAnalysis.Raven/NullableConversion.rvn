@@ -7,6 +7,32 @@ internal interface NullableConversionServices {
 }
 
 internal static class NullableConversion {
+    internal static func NormalizeExplicitGeneric(type: TypeSymbol) -> TypeSymbol {
+        let named: NamedTypeSymbol = type else {
+            return type
+        }
+        if named.SpecialType != SpecialType.System_Nullable_T &&
+            named is not { Name: "Nullable", Arity: 1, ContainingType: null,
+                ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } {
+            return type
+        }
+
+        let arguments = named.TypeArguments
+        return if arguments.Length == 1 then arguments[0].GetNullableType() else type
+    }
+
+    internal static func NormalizeForClassification(type: TypeSymbol) -> TypeSymbol {
+        // Substituting a value type into unconstrained T? preserves its storage.
+        let normalized = NormalizeExplicitGeneric(type)
+        if normalized is NullableTypeSymbol {
+            AbiProjection: NullableAbiProjection.AnnotatedUnderlyingType,
+            UnderlyingType.IsValueType: true
+        } annotation {
+            return annotation.UnderlyingType
+        }
+        return normalized
+    }
+
     internal static func Classify(host: NullableConversionServices, source: TypeSymbol,
         destination: TypeSymbol, includeUserDefined: bool) -> Conversion {
         if let nullableSource: NullableTypeSymbol = source {
