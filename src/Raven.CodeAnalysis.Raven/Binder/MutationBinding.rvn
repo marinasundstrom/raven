@@ -1,0 +1,162 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface MutationBindingServices {
+    val NullType: TypeSymbol { get; }
+
+    val BooleanType: TypeSymbol { get; }
+
+    func CreateLocation(type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol
+}
+
+internal class MutationBinding(services: MutationBindingServices, syntax: SyntaxNode) : BoundTreeRewriter {
+    private readonly field _statements = List<BoundStatement>()
+
+    private readonly field _replacements = Dictionary<BoundNode, BoundExpression>(ReferenceEqualityComparer.Instance)
+
+    internal static func Stabilize(host: MutationBindingServices, result: BoundExpression,
+        target: BoundExpression?, location: SyntaxNode) -> BoundExpression {
+        // Locals, parameters and static members need no captures or rewrite state.
+        let storage: BoundExpression = target else {
+            return result
+        }
+        if result is BoundErrorExpression || storage is not (BoundArrayAccessExpression or BoundIndexerAccessExpression
+            or BoundFieldAccess { Receiver: not null } or BoundMemberAccessExpression { Receiver: not null }) {
+            return result
+        }
+
+        let binding = MutationBinding(host, location)
+        binding.Storage(storage)
+        if binding._statements.Count == 0 {
+            return result
+        }
+
+        let rewritten = (BoundExpression)binding.Visit(result)!
+        binding._statements.Add(BoundExpressionStatement(rewritten))
+        return BoundBlockExpression(binding._statements, result.Type!)
+    }
+
+    internal static func ReplaceValue(assignment: BoundAssignmentExpression, value: BoundExpression) -> BoundAssignmentExpression =>
+        (BoundAssignmentExpression)ValueRewriter(assignment.Right, value).Visit(assignment)!
+
+    private class ValueRewriter(original: BoundExpression, value: BoundExpression) : BoundTreeRewriter {
+        override func Visit(node: BoundNode?) -> BoundNode? {
+            return if object.ReferenceEquals(node, original) {
+                value
+            } else {
+                base.Visit(node)
+            }
+        }
+    }
+
+    override func Visit(node: BoundNode?) -> BoundNode? {
+        if let key: BoundNode = node {
+            if _replacements.TryGetValue(key, out let replacement) {
+                return replacement
+            }
+        }
+        return base.Visit(node)
+    }
+
+    private func Capture(value: BoundExpression) -> unit {
+        if _replacements.ContainsKey(value) {
+            return
+        }
+
+        let local = services.CreateLocation(value.Type!, syntax)
+        _statements.Add(BoundLocalDeclarationStatement([BoundVariableDeclarator(local, value)]))
+        let captured = BoundLocalAccess(local)
+        let replacement: BoundExpression = if BoundReceiverFacts.IsBaseReceiver(value) {
+            BoundBaseExpression(value.Type!, value.Reason, captured)
+        } else {
+            captured
+        }
+        _replacements.Add(value, replacement)
+    }
+
+    // Capture reference receivers, but recurse through value storage instead of copying it.
+    private func Receiver(receiver: BoundExpression?) -> unit {
+        let value: BoundExpression = receiver else {
+            return
+        }
+        if value is BoundTypeExpression {
+            return
+        }
+        if value.Type!.IsReferenceType {
+            Capture(value)
+        } else {
+            Storage(value)
+        }
+    }
+
+    private func Storage(storage: BoundExpression) -> unit {
+        match storage {
+            BoundArrayAccessExpression array => {
+                Capture(array.Receiver)
+                for index in array.Indices {
+                    Capture(index)
+                }
+            }
+            BoundIndexerAccessExpression indexer when indexer.Captures.Any() => {
+                _statements.AddRange(indexer.Captures)
+                _replacements[indexer] = BoundIndexerAccessExpression(indexer.Receiver, indexer.Arguments, indexer.Indexer)
+            }
+            BoundIndexerAccessExpression indexer => {
+                Receiver(indexer.Receiver)
+                for argument in indexer.Arguments {
+                    Capture(argument)
+                }
+            }
+            BoundFieldAccess fieldAccess => Receiver(fieldAccess.Receiver)
+            BoundMemberAccessExpression member => Receiver(member.Receiver)
+            _ => ()
+        }
+    }
+
+    internal static func GuardNullCoalescingAssignment(host: MutationBindingServices,
+        expression: BoundExpression, location: SyntaxNode) -> BoundExpression {
+        // Only walk assignment scaffolding, never receiver initializers or user RHS expressions.
+        if let block: BoundBlockExpression = expression {
+            let statements = block.Statements.Select(statement => GuardStatement(host, statement, location))
+            return BoundBlockExpression(statements, block.UnitType, block.LocalsToDispose, block.IntroduceILScope)
+        }
+        let assignment: BoundAssignmentExpression = expression else {
+            return expression
+        }
+        if assignment.Right is BoundErrorExpression {
+            return assignment.Right
+        }
+
+        let target: BoundExpression = match assignment {
+            BoundFieldAssignmentExpression fieldAccess => BoundFieldAccess(fieldAccess.Receiver, fieldAccess.Field)
+            BoundPropertyAssignmentExpression property => BoundMemberAccessExpression(property.Receiver, property.Property)
+            // A parameter access already reads through a ref/out slot.
+            BoundByRefAssignmentExpression { Reference: BoundParameterAccess parameter } when RefKindFacts.IsByRef(parameter.Parameter.RefKind) => parameter
+            BoundByRefAssignmentExpression byRef => BoundDereferenceExpression(byRef.Reference, byRef.ElementType)
+            _ => assignment.Left!
+        }
+        let nullValue = BoundLiteralExpression(BoundLiteralExpressionKind.NullLiteral, null, host.NullType)
+        let condition = BoundIsPatternExpression(target, BoundConstantPattern(nullValue), host.BooleanType)
+        let guarded = BoundBlockExpression([BoundIfStatement(condition, BoundExpressionStatement(assignment))], assignment.UnitType)
+        return Stabilize(host, guarded, target, location)
+    }
+
+    private static func GuardStatement(host: MutationBindingServices, statement: BoundStatement,
+        location: SyntaxNode) -> BoundStatement {
+        return match statement {
+            BoundExpressionStatement value => BoundExpressionStatement(GuardNullCoalescingAssignment(host, value.Expression, location))
+            BoundIfStatement conditional => {
+                let alternative = if let other: BoundStatement = conditional.ElseNode {
+                    GuardStatement(host, other, location)
+                } else {
+                    null
+                }
+                BoundIfStatement(conditional.Condition, GuardStatement(host, conditional.ThenNode, location), alternative)
+            }
+            _ => statement
+        }
+    }
+}

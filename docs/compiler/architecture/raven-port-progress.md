@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Mutation locations and coalescing assignment (2026-12-15)
+
+Extracted MutationBinding in both languages. The C# block binder supplies
+temporary locals and null and Boolean types. The component captures
+reference receivers and indices once in evaluation order, preserves
+value-type storage, reuses indexer captures and guards coalescing writes
+with a null pattern. It skips allocating rewrite state for simple locals,
+parameters and receiverless static members. Deconstruction replaces a
+single converted value without a one-entry dictionary. The Raven host
+still needs to connect these services when the block binder is ported.
+
+On .NET 11, 171 focused semantic and runtime cases passed, including
+the two checks for mutable storage after coalescing assignment. All
+6,202 C# parity cases passed, including the final nine mutation tests.
+The same nine tests passed against an isolated Raven build referencing
+the integrated library with internal access and its closed hierarchy
+intact. The assembly passed IL verification. These checks do not cover
+a full Raven bootstrap or native neoCLR execution.
+
 ## Match exhaustiveness diagnostics (2026-12-15)
 
 The C# block binder delegates missing cases, partial hierarchy coverage

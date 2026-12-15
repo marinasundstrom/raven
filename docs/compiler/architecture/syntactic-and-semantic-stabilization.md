@@ -9,11 +9,16 @@ for two when the method has one output. Both evaluators check the count
 after excluding the extension receiver and before indexing any argument.
 The one-output, one-argument case still proves full coverage.
 
-A separate null-flow issue surfaced while porting the diagnostic reporter.
-After a nullable local is initialized with ??= inside a loop, direct Add
-received RAV0402 but the asserted receiver received RAV0403 in the same
-position. The reporter binds the non-null set locally. Reduce this case
-and reconcile the binding and warning passes before simplifying it.
+### Mutable storage after coalescing assignment
+
+The apparent conflict between RAV0402 and RAV0403 in the diagnostic
+reporter was a misinterpretation. Coalescing assignment writes the
+location conditionally and yields unit. A mutable local retains its
+declared nullable type. Direct access still produces RAV0402, while
+postfix suppression permits access and reports RAV0403 on the suppressed
+expression. The warning records an assertion, not a redundant assertion.
+The reporter binds a non-null local instead. See the
+[nullable storage rules](../../lang/spec/type-system.md#handling-a-nullable-value).
 
 ## Struct union state at loop exits (2026-12-15)
 

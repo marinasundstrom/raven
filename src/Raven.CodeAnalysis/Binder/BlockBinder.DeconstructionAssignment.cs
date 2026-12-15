@@ -45,11 +45,7 @@ partial class BlockBinder
         // Finish every conversion before the first observable target write.
         var converted = CreateTempLocal("deconstructionConverted", assignment.Right.Type!, syntax);
         context.Conversions.Add(new BoundLocalDeclarationStatement([new BoundVariableDeclarator(converted, assignment.Right)]));
-        var replacements = new Dictionary<BoundNode, BoundExpression>(ReferenceEqualityComparer.Instance)
-        {
-            [assignment.Right] = new BoundLocalAccess(converted)
-        };
-        var store = (BoundAssignmentExpression)new MutationLocationRewriter(replacements).Visit(assignment)!;
+        var store = MutationBinding.ReplaceValue(assignment, new BoundLocalAccess(converted));
         context.Stores.Add(new BoundAssignmentStatement(store));
         return new BoundDeclarationPattern(valueType, new BoundSingleVariableDesignator(value));
     }

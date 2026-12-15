@@ -131,6 +131,25 @@ public sealed class NullCoalescingAssignmentTests
         Assert.Contains(compilation.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
     }
 
+    [Theory]
+    [InlineData("value.Length", "RAV0402", DiagnosticSeverity.Error)]
+    [InlineData("value!.Length", "RAV0403", DiagnosticSeverity.Warning)]
+    public void CoalescingAssignmentKeepsMutableStorageNullable(string access, string id, DiagnosticSeverity severity)
+    {
+        var compilation = Compilation.Create("CoalescingNullability", [SyntaxTree.ParseText($$"""
+            public class Runner {
+                static func Run() -> int {
+                    var value: string? = null
+                    value ??= "text"
+                    return {{access}}
+                }
+            }
+            """)], TestMetadataReferences.Default, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var diagnostic = Assert.Single(compilation.GetDiagnostics(), d => d.Id is "RAV0402" or "RAV0403");
+        Assert.Equal(id, diagnostic.Id);
+        Assert.Equal(severity, diagnostic.Severity);
+    }
+
     private static object? Run(string source)
     {
         var compilation = Compilation.Create("CoalescingAssignment", [SyntaxTree.ParseText(source)], TestMetadataReferences.Default,
