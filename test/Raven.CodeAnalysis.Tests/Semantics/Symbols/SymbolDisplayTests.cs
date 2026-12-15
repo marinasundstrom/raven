@@ -423,12 +423,13 @@ union Result<T> {
     case Error(message: string)
 }
 
-class C {
-    func Wrap(value: Box<Result<int, string>.Ok>) -> unit { }
+class C<T> {
+    func Wrap(value: Box<Result<T>.Ok<T>>) -> unit { }
 }
 """;
 
-        var (compilation, tree) = CreateCompilation(source);
+        var (compilation, tree) = CreateCompilation(source, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
         var model = compilation.GetSemanticModel(tree);
         var method = tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single();
         var symbol = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(method));
