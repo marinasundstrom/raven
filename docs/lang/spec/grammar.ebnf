@@ -409,7 +409,8 @@ LetElseStatement         ::= BindingKeyword Pattern '=' Expression 'else' Diverg
 DivergingStatement       ::= EmbeddedStatement ;
 UseDeclarationStatement  ::= 'use' LocalVariableDeclarators ['in' Block] ;
 LocalVariableDeclarators ::= LocalVariableDeclarator {',' LocalVariableDeclarator} ;
-LocalVariableDeclarator  ::= Identifier (':' Type)? '=' Expression ;
+LocalVariableDeclarator  ::= (Identifier | '_') (':' Type)? '=' Expression ;
+(* In let and val, each unescaped '_' is a discard. A use resource must be named. *)
 
 ReturnStatement          ::= 'return' Expression? ;
 ThrowStatement           ::= 'throw' Expression? ;

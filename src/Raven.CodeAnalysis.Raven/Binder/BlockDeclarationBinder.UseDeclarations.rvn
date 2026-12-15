@@ -79,7 +79,21 @@ internal abstract partial class BlockDeclarationBinder {
         return false
     }
 
-    protected func RegisterCachedLocals(statement: BoundLocalDeclarationStatement) {
+    protected func RegisterCachedLocals(statement: BoundStatement) {
+        match statement {
+            BoundLocalDeclarationStatement locals => RegisterCachedGroup(locals)
+            BoundBlockStatement { IntroduceILScope: false } mixed => {
+                for child in mixed.Statements {
+                    if let group: BoundLocalDeclarationStatement = child {
+                        RegisterCachedGroup(group)
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    private func RegisterCachedGroup(statement: BoundLocalDeclarationStatement) {
         let preferAsync = statement.IsUsing && FindUseOwner()?.IsAsync == true
         for declarator in statement.Declarators {
             let local = declarator.Local

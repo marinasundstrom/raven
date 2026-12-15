@@ -4,7 +4,7 @@ import System.Collections.Generic.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal readonly record struct LocalInitializerBinding(Type: TypeSymbol, Initializer: BoundExpression?,
+internal readonly record struct LocalInitializerBinding(Type: TypeSymbol, Initializer: BoundExpression,
     ConstantValue: object?, FunctionTarget: MethodSymbol?, FixedAddress: BoundAddressOfExpression?,
     PinnedLocal: LocalSymbol?, ShouldDispose: bool)
 

@@ -18,7 +18,8 @@ internal abstract partial class BlockDeclarationBinder {
 
     protected abstract func TryEvaluateInitializer(value: BoundExpression, syntax: ExpressionSyntax, out constant: object?) -> bool
 
-    private func BindLocalInitializer(syntax: VariableDeclaratorSyntax, declaration: VariableDeclarationSyntax) -> LocalInitializerBinding {
+    private func BindLocalInitializer(syntax: VariableDeclaratorSyntax, declaration: VariableDeclarationSyntax,
+        discard: bool = false) -> LocalInitializerBinding {
         let annotation = syntax.TypeAnnotation?.Type
         let location = annotation?.GetLocation() ?? declaration.BindingKeyword.GetLocation()
         let target: TypeSymbol? = if let written: TypeSyntax = annotation {
@@ -97,6 +98,10 @@ internal abstract partial class BlockDeclarationBinder {
                 }
             }
             CacheBoundNode(source, value)
+        }
+
+        if discard {
+            return LocalInitializerBinding(type, value, constant, null, null, null, false)
         }
 
         let isFixed = initializer is PrefixOperatorExpressionSyntax { Kind: SyntaxKind.FixedExpression }

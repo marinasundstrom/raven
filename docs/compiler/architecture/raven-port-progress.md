@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Discard declarations (2026-12-15)
+
+The Raven binder now handles discard declarations directly. Both versions
+preserve order in mixed groups and share target typing and constant conversion
+with named declarations. Single declarations bypass the group builder.
+See [discard stabilization](syntactic-and-semantic-stabilization.md#discards-in-local-declarations-2026-12-15)
+for the four failures reproduced before the change.
+
+On .NET 11, 449 focused compiler and runtime tests, 6,015 C# parity cases
+and 465 isolated Raven cases passed. The isolated assembly passed IL
+verification. The C# tests exercised emitted code and semantic queries before
+and after diagnostics. The isolated tests used the same declaration fixtures
+with supplied expression and conversion services.
+
 ## Use declarations and cached resources (2026-12-15)
 
 The paired declaration binders now validate resource types through

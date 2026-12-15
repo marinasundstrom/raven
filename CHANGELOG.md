@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Bind every `let` and `val` initializer in source order when discards and named locals are mixed. Typed discards now use the same target typing and constant conversions as named locals.
+
 - 2026-12-15: Preserve a local constant’s evaluated value when its declaration is queried before diagnostics.
 
 - 2026-12-15: Reuse local declarations when a symbol references the whole declarator and the semantic query uses its identifier.

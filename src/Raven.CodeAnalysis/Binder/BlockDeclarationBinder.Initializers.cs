@@ -12,7 +12,7 @@ internal abstract partial class BlockDeclarationBinder
     protected abstract void ReportInvalidInitializer(BoundExpression value, TypeSymbol type, Location location);
     protected abstract bool TryEvaluateInitializer(BoundExpression value, ExpressionSyntax syntax, out object? constant);
 
-    private LocalInitializerBinding BindLocalInitializer(VariableDeclaratorSyntax syntax, VariableDeclarationSyntax declaration)
+    private LocalInitializerBinding BindLocalInitializer(VariableDeclaratorSyntax syntax, VariableDeclarationSyntax declaration, bool discard = false)
     {
         var annotation = syntax.TypeAnnotation?.Type;
         var location = annotation?.GetLocation() ?? declaration.BindingKeyword.GetLocation();
@@ -91,6 +91,9 @@ internal abstract partial class BlockDeclarationBinder
             }
             CacheBoundNode(initializer, value);
         }
+
+        if (discard)
+            return new LocalInitializerBinding(type, value, constant, null, null, null, false);
 
         var isFixed = initializer is PrefixOperatorExpressionSyntax { Kind: SyntaxKind.FixedExpression };
         var address = isFixed ? GetFixedAddress(value) : null;

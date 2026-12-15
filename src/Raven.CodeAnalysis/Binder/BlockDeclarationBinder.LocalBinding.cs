@@ -5,7 +5,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal readonly record struct LocalInitializerBinding(TypeSymbol Type, BoundExpression? Initializer,
+internal readonly record struct LocalInitializerBinding(TypeSymbol Type, BoundExpression Initializer,
     object? ConstantValue, MethodSymbol? FunctionTarget, BoundAddressOfExpression? FixedAddress,
     LocalSymbol? PinnedLocal, bool ShouldDispose);
 

@@ -113,6 +113,40 @@ class Foo {
         Assert.Null(returnValue);
     }
 
+    [Theory]
+    [InlineData("let _ = Step(1), item = Step(2), _ = Step(3)", 1232)]
+    [InlineData("val item = Step(1), _ = Step(2), _ = Step(3)", 1231)]
+    [Trait("Target", "DotNet")]
+    public void MixedDiscardDeclarationsEvaluateEveryInitializerInOrder(string declaration, int expected)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            class Probe {
+                var log: int = 0
+
+                func Step(value: int) -> int {
+                    log = log * 10 + value
+                    return value
+                }
+
+                func Run() -> int {
+                    {{declaration}}
+                    return log * 10 + item
+                }
+            }
+            """);
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("DiscardOrder", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(tree)
+            .AddReferences(references);
+        using var stream = new MemoryStream();
+        var result = compilation.Emit(stream);
+        Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var type = loaded.Assembly.GetType("Probe", throwOnError: true)!;
+        Assert.Equal(expected, type.GetMethod("Run")!.Invoke(Activator.CreateInstance(type), null));
+    }
+
     [Fact]
     public void DiscardLetBinding_DoesNotDeclareSymbol()
     {

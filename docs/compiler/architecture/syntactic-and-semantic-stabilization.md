@@ -1,5 +1,21 @@
 # Syntactic and semantic stabilization
 
+## Discards in local declarations (2026-12-15)
+
+The first declarator used to decide the entire group's behavior. A leading
+discard skipped later initializers and caused RAV0103 on references to their
+names. Repeated trailing discards could declare duplicate locals (RAV0167).
+Both binders now seed only named locals and bind mixed groups in source order
+without introducing another lexical scope. Restoring a cached group restores
+only its named locals.
+
+Annotated discards previously bound the expression without a target and
+checked only its resulting type. This rejected an empty array literal with
+RAV2024 and an in-range byte constant with RAV1504. Both binders now reuse
+named-local initializer conversion for annotated discards. Untyped discards
+still evaluate the expression without requiring a storage type. No discard
+registers a local or a resource for disposal.
+
 ## Constant local queries before diagnostics (2026-12-15)
 
 Shallow binding could publish a typed constant before evaluating its

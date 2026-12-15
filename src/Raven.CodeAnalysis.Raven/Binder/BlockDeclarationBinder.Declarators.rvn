@@ -4,9 +4,6 @@ import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal abstract partial class BlockDeclarationBinder {
-    protected abstract func BindDiscardDeclarator(variableDeclarator: VariableDeclaratorSyntax,
-        isUseDeclaration: bool) -> BoundStatement
-
     protected func BindDeclaredLocalSymbol(variableDeclarator: VariableDeclaratorSyntax) -> LocalSymbol {
         EnsurePrecedingStatementDeclarations(variableDeclarator)
         return BindLocalDeclaration(variableDeclarator, declarationOnly: true).Local
@@ -31,10 +28,17 @@ internal abstract partial class BlockDeclarationBinder {
 
     private func BindVariables(declaration: VariableDeclarationSyntax, isUse: bool) -> BoundStatement {
         let nodes = declaration.Declarators
-        let kind = declaration.BindingKeyword.Kind
-        if (isUse || kind == SyntaxKind.LetKeyword || kind == SyntaxKind.ValKeyword) &&
-            nodes.Count > 0 && IsDiscardDeclarator(nodes[0]) {
-            return BindDiscardDeclarator(nodes[0], isUse)
+        let allowsDiscard = AllowsDiscard(declaration)
+        if nodes.Count == 1 {
+            return BindSingleDeclarator(nodes[0], declaration, isUse, allowsDiscard)
+        }
+
+        if allowsDiscard {
+            for node in nodes {
+                if IsDiscardDeclarator(node) {
+                    return BindMixedDeclaration(declaration, isUse)
+                }
+            }
         }
 
         let bound = ImmutableArray.CreateBuilder<BoundVariableDeclarator>(nodes.Count)
@@ -43,5 +47,42 @@ internal abstract partial class BlockDeclarationBinder {
         }
 
         return BoundLocalDeclarationStatement(bound.MoveToImmutable(), isUse)
+    }
+
+    private func BindMixedDeclaration(declaration: VariableDeclarationSyntax, isUse: bool) -> BoundStatement {
+        let nodes = declaration.Declarators
+        let statements = ImmutableArray.CreateBuilder<BoundStatement>(nodes.Count)
+        for node in nodes {
+            statements.Add(BindSingleDeclarator(node, declaration, isUse, allowsDiscard: true))
+        }
+
+        return BoundBlockStatement(statements.MoveToImmutable(), introduceILScope: false)
+    }
+
+    private func BindSingleDeclarator(syntax: VariableDeclaratorSyntax, declaration: VariableDeclarationSyntax,
+        isUse: bool, allowsDiscard: bool) -> BoundStatement {
+        if !allowsDiscard || !IsDiscardDeclarator(syntax) {
+            let local = ImmutableArray.Create<BoundVariableDeclarator>(BindLocalDeclaration(syntax))
+            return BoundLocalDeclarationStatement(local, isUse)
+        }
+
+        let initializer: ExpressionSyntax = syntax.Initializer?.Value else {
+            DiagnosticBagExtensions.ReportLocalVariableMustBeInitialized(_diagnostics, "_", syntax.Identifier.GetLocation())
+            let unit = BindingRuntime.GetSpecialType(SpecialType.System_Unit)
+            return BoundExpressionStatement(BoundUnitExpression(unit))
+        }
+
+        let value = if syntax.TypeAnnotation is null {
+            let bound = BindLocalValue(initializer, null)
+            CacheBoundNode(initializer, bound)
+            bound
+        } else {
+            BindLocalInitializer(syntax, declaration, discard: true).Initializer
+        }
+
+        if isUse {
+            DiagnosticBagExtensions.ReportDiscardExpressionNotAllowed(_diagnostics, syntax.Identifier.GetLocation())
+        }
+        return BoundExpressionStatement(value)
     }
 }

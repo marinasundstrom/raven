@@ -93,8 +93,9 @@ internal abstract partial class BlockDeclarationBinder(containingSymbol: Symbol,
     }
 
     private func RequiresInference(declaration: VariableDeclarationSyntax) -> bool {
+        let allowsDiscard = AllowsDiscard(declaration)
         for declarator in declaration.Declarators {
-            if declarator.TypeAnnotation is not null {
+            if declarator.TypeAnnotation is not null || (allowsDiscard && IsDiscardDeclarator(declarator)) {
                 continue
             }
             if !TryGetDeclaredLocal(declarator, out let local) {
@@ -128,16 +129,17 @@ internal abstract partial class BlockDeclarationBinder(containingSymbol: Symbol,
     }
 
     private func DeclareVariables(declaration: VariableDeclarationSyntax, precedingReady: bool) {
-        let declarators = declaration.Declarators
-        if declaration.BindingKeyword.Kind is (SyntaxKind.LetKeyword or SyntaxKind.ValKeyword) &&
-            declarators.Count > 0 && IsDiscardDeclarator(declarators[0]) {
-            return
-        }
-
-        for declarator in declarators {
-            DeclareVariable(declarator, precedingReady)
+        let allowsDiscard = AllowsDiscard(declaration)
+        for declarator in declaration.Declarators {
+            if !allowsDiscard || !IsDiscardDeclarator(declarator) {
+                DeclareVariable(declarator, precedingReady)
+            }
         }
     }
+
+    protected static func AllowsDiscard(declaration: VariableDeclarationSyntax) -> bool =>
+        declaration.BindingKeyword.Kind is (SyntaxKind.LetKeyword or SyntaxKind.ValKeyword) ||
+            declaration.Parent is UseDeclarationStatementSyntax
 
     protected static func IsDiscardDeclarator(declarator: VariableDeclaratorSyntax) -> bool =>
         !declarator.Identifier.IsMissing && declarator.Identifier.Text == "_"

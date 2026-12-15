@@ -73,7 +73,21 @@ internal abstract partial class BlockDeclarationBinder
         return false;
     }
 
-    protected void RegisterCachedLocals(BoundLocalDeclarationStatement statement)
+    protected void RegisterCachedLocals(BoundStatement statement)
+    {
+        if (statement is BoundLocalDeclarationStatement locals)
+            RegisterCachedGroup(locals);
+        else if (statement is BoundBlockStatement { IntroduceILScope: false } mixed)
+        {
+            foreach (var child in mixed.Statements)
+            {
+                if (child is BoundLocalDeclarationStatement group)
+                    RegisterCachedGroup(group);
+            }
+        }
+    }
+
+    private void RegisterCachedGroup(BoundLocalDeclarationStatement statement)
     {
         var preferAsync = statement.IsUsing && FindUseOwner()?.IsAsync == true;
         foreach (var declarator in statement.Declarators)

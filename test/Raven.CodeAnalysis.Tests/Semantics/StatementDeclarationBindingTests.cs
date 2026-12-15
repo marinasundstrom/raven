@@ -250,15 +250,70 @@ public sealed class StatementDeclarationBindingTests
     }
 
     [Theory]
-    [InlineData("let _ = Read()", "discard")]
-    [InlineData("val _ = Read()", "discard")]
-    [InlineData("use _ = Open()", "dispose discard")]
-    [InlineData("var _ = Read()", "value,validate")]
-    public void DiscardDispatchDependsOnDeclarationKind(string source, string expected)
+    [InlineData("let _ = Read()", null)]
+    [InlineData("val _ = Read()", null)]
+    [InlineData("use _ = Open()", "RAV0134")]
+    [InlineData("let _: int", "RAV0166")]
+    public void DiscardBindsWithoutPublishingALocal(string source, string? expected)
     {
         var scope = new Scope();
-        scope.BindGroup(Parse(source));
-        Assert.Equal(expected, string.Join(",", scope.Events));
+        var statement = Assert.IsType<BoundExpressionStatement>(scope.BindGroup(Parse(source)));
+        if (expected == "RAV0166")
+            Assert.IsType<BoundUnitExpression>(statement.Expression);
+        else
+            Assert.Equal("value", Assert.Single(scope.Events));
+        Assert.Equal(expected is null ? [] : new[] { expected }, scope.Diagnostics.AsEnumerable().Select(d => d.Id));
+        Assert.Empty(scope.Disposals);
+        Assert.Equal(0, scope.Version);
+    }
+
+    [Fact]
+    public void MutableUnderscoreStillBindsAsALocal()
+    {
+        var scope = new Scope();
+        var statement = Assert.IsType<BoundLocalDeclarationStatement>(scope.BindGroup(Parse("var _ = Read()")));
+        Assert.Equal("_", Assert.Single(statement.Declarators).Local.Name);
+        Assert.Equal(1, scope.Version);
+    }
+
+    [Theory]
+    [InlineData("let _: int = 42", true)]
+    [InlineData("val _: int = Read()", false)]
+    public void AnnotatedDiscardUsesTargetTypingAndConstantFallback(string source, bool succeeds)
+    {
+        var scope = new Scope { Assignable = false };
+        var statement = Assert.IsType<BoundExpressionStatement>(scope.BindGroup(Parse(source)));
+        Assert.Same(scope.Item, scope.LastTarget);
+        Assert.Equal(1, scope.Assignments);
+        Assert.Equal(1, scope.Evaluations);
+        Assert.Equal(!succeeds, statement.Expression is BoundErrorExpression);
+        Assert.Equal(0, scope.Version);
+    }
+
+    [Fact]
+    public void MixedGroupSeedsAndRestoresOnlyNamedLocals()
+    {
+        var group = Parse("let _ = First(), item = Read(), _ = Last()");
+        var scope = new Scope();
+        var bound = scope.BindGroup(group);
+        var item = scope.Current;
+        Assert.Equal(["value", "value", "validate", "value"], scope.Events);
+        Assert.Equal(1, scope.Version);
+        scope.Restore(bound);
+        Assert.Same(item, scope.Current);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+
+        var root = Parse("""
+            func Read() {
+                let _ = First(), item = Read(), _ = Last()
+                let _ = Skip()
+                let stop = item
+            }
+            """);
+        var query = new Scope();
+        query.Record(Variable(root, "item"), query.Item);
+        query.EnsurePrecedingStatementContextForSemanticQuery(Variable(root, "stop"));
+        Assert.Equal("seed item", Assert.Single(query.Events));
     }
 
     [Fact]
@@ -612,7 +667,7 @@ public sealed class StatementDeclarationBindingTests
             Set(DisposalServices, "get_DisposalContract", new RuntimeDisposalContract("Core", "System.IDisposable", false, retained));
         }
 
-        public void Restore(BoundLocalDeclarationStatement statement, int depth = 0)
+        public void Restore(BoundStatement statement, int depth = 0)
         {
             _locals.Clear();
             _scopeDepth = depth;
@@ -621,6 +676,7 @@ public sealed class StatementDeclarationBindingTests
 
         public int Evaluations { get; private set; }
         public int Assignments { get; private set; }
+        public TypeSymbol? LastTarget { get; private set; }
 
         protected override TypeSymbol BindLocalAnnotation(TypeSyntax syntax, Location location)
         {
@@ -630,6 +686,7 @@ public sealed class StatementDeclarationBindingTests
 
         protected override BoundExpression BindLocalValue(ExpressionSyntax syntax, TypeSymbol? target)
         {
+            LastTarget = target;
             Events.Add("value");
             if (Method is { } method && syntax is FunctionExpressionSyntax)
                 return new BoundFunctionExpression([], Item, new BoundTypeExpression(Item), method, Item, [], []);
@@ -653,12 +710,6 @@ public sealed class StatementDeclarationBindingTests
         {
             Evaluations++;
             return ConstantValueEvaluator.TryEvaluate(syntax, out constant);
-        }
-
-        protected override BoundStatement BindDiscardDeclarator(VariableDeclaratorSyntax variableDeclarator, bool isUseDeclaration)
-        {
-            Events.Add(isUseDeclaration ? "dispose discard" : "discard");
-            return new BoundExpressionStatement(new BoundTypeExpression(Item));
         }
 
         protected override void DeclareVariable(VariableDeclaratorSyntax declarator, bool precedingReady)

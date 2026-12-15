@@ -25,6 +25,19 @@ let a: int = 2, b: string = ""
 
 Raven also accepts `val` as an alternative spelling for an immutable local.
 
+In a `let` or `val` declaration, each unescaped `_` discards one value.
+Initializers run once from left to right. A discard introduces no name,
+so it can appear more than once. An annotation on a discard supplies
+the same target type and conversion rules as on a named binding.
+
+```raven
+let _ = ReadHeader(), item = ReadItem(), _ = ReadTrailer()
+val _: int[] = []
+let _: byte = 42
+```
+
+A `use` declaration requires a named resource. It rejects `_` with RAV0134.
+
 ### Variable binding (`var`)
 
 A `var` binding is **mutable** (reassignable). A single declaration may

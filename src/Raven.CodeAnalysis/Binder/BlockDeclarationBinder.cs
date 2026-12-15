@@ -75,9 +75,10 @@ internal abstract partial class BlockDeclarationBinder(Symbol containingSymbol, 
 
     private bool RequiresInference(VariableDeclarationSyntax declaration)
     {
+        var allowsDiscard = AllowsDiscard(declaration);
         foreach (var declarator in declaration.Declarators)
         {
-            if (declarator.TypeAnnotation is null &&
+            if (declarator.TypeAnnotation is null && !(allowsDiscard && IsDiscardDeclarator(declarator)) &&
                 (!TryGetDeclaredLocal(declarator, out var local) || !IsCompleteLocalDeclarationType(local.Type)))
                 return true;
         }
@@ -115,14 +116,17 @@ internal abstract partial class BlockDeclarationBinder(Symbol containingSymbol, 
 
     private void DeclareVariables(VariableDeclarationSyntax declaration, bool precedingReady)
     {
-        var declarators = declaration.Declarators;
-        if (declaration.BindingKeyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword &&
-            declarators.Count > 0 && IsDiscardDeclarator(declarators[0]))
-            return;
-
-        foreach (var declarator in declarators)
-            DeclareVariable(declarator, precedingReady);
+        var allowsDiscard = AllowsDiscard(declaration);
+        foreach (var declarator in declaration.Declarators)
+        {
+            if (!allowsDiscard || !IsDiscardDeclarator(declarator))
+                DeclareVariable(declarator, precedingReady);
+        }
     }
+
+    protected static bool AllowsDiscard(VariableDeclarationSyntax declaration)
+        => declaration.BindingKeyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword ||
+            declaration.Parent is UseDeclarationStatementSyntax;
 
     protected static bool IsDiscardDeclarator(VariableDeclaratorSyntax declarator)
         => !declarator.Identifier.IsMissing && declarator.Identifier.Text == "_";

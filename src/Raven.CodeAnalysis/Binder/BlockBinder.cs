@@ -131,8 +131,8 @@ partial class BlockBinder : BlockDeclarationBinder
             {
                 Identifier.Text: "_",
                 Identifier.IsMissing: false,
-                Parent: VariableDeclarationSyntax { BindingKeyword.Kind: SyntaxKind.LetKeyword or SyntaxKind.ValKeyword }
-            } => null,
+                Parent: VariableDeclarationSyntax declaration
+            } when AllowsDiscard(declaration) => null,
             VariableDeclaratorSyntax v => BindDeclaredLocalSymbol(v),
             CompilationUnitSyntax unit => BindCompilationUnit(unit).Symbol,
             SingleVariableDesignationSyntax singleVariableDesignation => BindDeclaredPatternLocal(singleVariableDesignation),
@@ -696,7 +696,7 @@ partial class BlockBinder : BlockDeclarationBinder
 
         if (TryGetCachedBoundNode(statement) is BoundStatement cached)
         {
-            RegisterCachedStatementDeclarations(cached);
+            RegisterCachedStatementDeclarations(statement, cached);
             if (statement is PatternDeclarationAssignmentStatementSyntax { ElseClause: not null } &&
                 cached is BoundIfStatement { Condition: BoundIsPatternExpression patternCondition })
             {
@@ -743,12 +743,13 @@ partial class BlockBinder : BlockDeclarationBinder
         return boundNode;
     }
 
-    private void RegisterCachedStatementDeclarations(BoundStatement statement)
+    private void RegisterCachedStatementDeclarations(StatementSyntax syntax, BoundStatement statement)
     {
         switch (statement)
         {
-            case BoundLocalDeclarationStatement localDeclaration:
-                RegisterCachedLocals(localDeclaration);
+            case BoundLocalDeclarationStatement:
+            case BoundBlockStatement when syntax is LocalDeclarationStatementSyntax or UseDeclarationStatementSyntax { InBlockClause: null }:
+                RegisterCachedLocals(statement);
                 break;
 
             case BoundAssignmentStatement { Expression: BoundPatternAssignmentExpression patternAssignment }:
@@ -864,54 +865,6 @@ partial class BlockBinder : BlockDeclarationBinder
             RestoreFunctionScope(functionScope);
             _scopeDepth--;
         }
-    }
-
-    protected override BoundStatement BindDiscardDeclarator(
-        VariableDeclaratorSyntax variableDeclarator,
-        bool isUseDeclaration)
-    {
-        var initializer = variableDeclarator.Initializer;
-
-        if (initializer is null)
-        {
-            _diagnostics.ReportLocalVariableMustBeInitialized("_", variableDeclarator.Identifier.GetLocation());
-            return new BoundExpressionStatement(BoundFactory.UnitExpression());
-        }
-
-        var boundInitializer = BindExpression(
-            initializer.Value,
-            allowReturn: false,
-            allowReturnInBlockExpressionsOnly: true);
-        boundInitializer = BindImplicitParameterlessConstructionIfNeeded(boundInitializer, initializer.Value);
-
-        if (variableDeclarator.TypeAnnotation is not null)
-        {
-            var annotatedType = ResolveTypeSyntaxOrError(variableDeclarator.TypeAnnotation.Type);
-            annotatedType = EnsureTypeAccessible(annotatedType, variableDeclarator.TypeAnnotation.Type.GetLocation());
-            annotatedType = EnsureTypeValidForStorageLocation(annotatedType, variableDeclarator.TypeAnnotation.Type.GetLocation());
-
-            if (annotatedType.TypeKind != TypeKind.Error && ShouldAttemptConversion(boundInitializer))
-            {
-                if (!IsAssignable(annotatedType, boundInitializer.Type!, out var conversion))
-                {
-                    ReportCannotAssignExpressionToType(boundInitializer, annotatedType, initializer.Value.GetLocation());
-                    boundInitializer = new BoundErrorExpression(annotatedType, null, BoundExpressionReason.TypeMismatch);
-                }
-                else
-                {
-                    boundInitializer = ApplyConversion(boundInitializer, annotatedType, conversion, initializer.Value);
-                }
-            }
-        }
-
-        CacheBoundNode(initializer.Value, boundInitializer);
-
-        if (isUseDeclaration)
-        {
-            _diagnostics.ReportDiscardExpressionNotAllowed(variableDeclarator.Identifier.GetLocation());
-        }
-
-        return new BoundExpressionStatement(boundInitializer);
     }
 
     private BoundExpression BindImplicitParameterlessConstructionIfNeeded(BoundExpression expression, ExpressionSyntax syntax, TypeSymbol? targetType = null)
