@@ -20,9 +20,6 @@ partial class BlockBinder : VariablePatternServices
     void VariablePatternServices.CacheDesignation(VariableDesignationSyntax syntax, BoundDesignator designator)
         => CacheBoundNode(syntax, designator);
 
-    private void ReportTypedPatternBindingsMissingKeyword(TypedVariableDesignationSyntax typed, bool hasAmbientBindingKeyword)
-        => VariablePatternBinding.CheckKeywords(_diagnostics, typed, hasAmbientBindingKeyword);
-
     private BoundPattern BindVariableDesignation(VariableDesignationSyntax syntax, bool isMutable, TypeSymbol? expectedType)
         => VariablePatternBinding.BindVariable(this, _diagnostics, syntax, isMutable, expectedType);
 

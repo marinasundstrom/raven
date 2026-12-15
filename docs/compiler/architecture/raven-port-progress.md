@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Assignment patterns and typed designations (2026-12-15)
+
+C# and Raven now distinguish declarations from writes through the same
+assignment dispatcher. An explicit binding keyword takes priority over
+the ambient one. A typed declaration with an incompatible source retains
+a name with the error type for recovery. A failed typed write skips the
+store. Refutable nominal declarations cannot register locals without an
+else clause. The host still owns the assignment context, existing-local
+lookup, storage validation and completion of the assignment expression.
+
+The .NET 11 baseline passed 587 focused tests. After adding eight shared
+cases, 595 focused tests and 6,386 C# parity cases passed. The isolated
+Raven pattern components passed 183 shared tests and IL verification.
+As in the previous slice, the probe used a temporary friend assembly
+reference with the closed marker removed from BoundPattern to allow the
+dictionary node in a separate assembly. Production metadata was unchanged.
+This run did not exercise a full bootstrap or native neoCLR execution.
+
 ## Pattern dispatch and is expressions (2026-12-15)
 
 C# and Raven now use a single entry point for matching patterns. The

@@ -77,8 +77,95 @@ public sealed class DeconstructPatternBindingTests
         Assert.Equal([(services.Input, (TypeSymbol)services.Narrowed), (services.Narrowed, services.Input)], services.Conversions);
     }
 
-    private sealed class DispatchServices : Services, PatternBindingServices
+    [Theory]
+    [InlineData("item", SyntaxKind.None, false, false)]
+    [InlineData("item", SyntaxKind.ValKeyword, true, false)]
+    [InlineData("let item", SyntaxKind.VarKeyword, true, false)]
+    [InlineData("var item", SyntaxKind.LetKeyword, true, true)]
+    public void AssignmentDistinguishesCapturesFromWrites(string source, SyntaxKind keyword, bool declaring, bool mutable)
     {
+        var services = new DispatchServices();
+        var syntax = SyntaxFactory.ParsePattern(source);
+        var bound = PatternAssignmentBinding.Bind(services, services.Diagnostics, syntax, services.Input, syntax, keyword);
+        Assert.True(services.Diagnostics.IsEmpty);
+        Assert.Equal((syntax, bound), Assert.Single(services.Patterns));
+        if (declaring)
+        {
+            Assert.Equal(("item", mutable, services.Input), Assert.Single(services.Captures));
+            Assert.Empty(services.Writes);
+        }
+        else
+        {
+            Assert.Empty(services.Captures);
+            Assert.Equal(("item", services.Input), Assert.Single(services.Writes));
+        }
+    }
+
+    [Theory]
+    [InlineData(SyntaxKind.None)]
+    [InlineData(SyntaxKind.VarKeyword)]
+    public void TypedAssignmentMismatchRecoversOnlyDeclaredNames(SyntaxKind keyword)
+    {
+        var services = new DispatchServices { Compatible = false };
+        var syntax = Typed(Single("item"));
+        var result = PatternAssignmentBinding.BindDesignation(services, services.Diagnostics, syntax, services.Input, keyword);
+        Assert.Equal((services.Input, (TypeSymbol)services.Narrowed), Assert.Single(services.Mismatches));
+        Assert.Empty(services.Writes);
+        if (keyword == SyntaxKind.None)
+        {
+            Assert.Empty(services.Captures);
+            Assert.Equal(BoundExpressionReason.TypeMismatch, Assert.IsType<BoundDiscardPattern>(result).Reason);
+            Assert.False(services.Diagnostics.IsEmpty);
+        }
+        else
+        {
+            Assert.True(services.Diagnostics.IsEmpty);
+            Assert.Equal(("item", true, services.ErrorType), Assert.Single(services.Captures));
+            Assert.Same(services.ErrorType, Assert.IsType<BoundDeclarationPattern>(result).DeclaredType);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OnlyIrrefutableNominalDeclarationsRegisterLocals(bool refutable)
+    {
+        var services = new DispatchServices { Refutable = refutable };
+        var syntax = ParseNominal();
+        var result = PatternAssignmentBinding.Bind(services, services.Diagnostics, syntax, services.Input, syntax, SyntaxKind.LetKeyword);
+        Assert.Equal(!refutable, services.Diagnostics.IsEmpty);
+        if (refutable)
+        {
+            Assert.Null(services.Registered);
+            Assert.Equal(BoundExpressionReason.UnsupportedOperation, result.Reason);
+        }
+        else
+        {
+            Assert.Same(result, services.Registered);
+        }
+    }
+
+    private sealed class DispatchServices : Services, PatternAssignmentServices
+    {
+        public List<(string Name, TypeSymbol Type)> Writes { get; } = [];
+        public bool Refutable { get; init; }
+        public BoundPattern? Registered { get; private set; }
+
+        public BoundPattern BindStructural(PatternSyntax syntax, TypeSymbol input, SyntaxKind keyword) => new BoundDiscardPattern(input);
+        public bool IsRefutable(TypeSymbol input, BoundPattern pattern) => Refutable;
+        public void Register(BoundPattern pattern) => Registered = pattern;
+        public BoundPattern? BindTarget(ExpressionSyntax syntax, TypeSymbol input) => null;
+
+        public BoundPattern BindExisting(SyntaxToken identifier, TypeSymbol input)
+        {
+            Writes.Add((identifier.ValueText, input));
+            return new BoundDiscardPattern(input);
+        }
+
+        public TypeSymbol ResolveStorage(TypeSyntax syntax, Location location) => Narrowed;
+        public bool CanAssign(TypeSymbol target, TypeSymbol source) => Compatible;
+        public void ReportAssignmentMismatch(TypeSymbol source, TypeSymbol target, Location location) => Mismatches.Add((source, target));
+
         public DiagnosticBag Diagnostics { get; } = new();
         public TypeSymbol BooleanType { get; } = Named("A", "System.Boolean");
         public List<(PatternSyntax Syntax, BoundPattern Pattern)> Patterns { get; } = [];
