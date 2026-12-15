@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Nullable coalescing in type diagnostics (2026-12-15)
+
+The Raven binder chooses between two optional arities. The .NET emitter
+unwrapped the first value even when the inferred result was still `int?`.
+The two paths then disagreed at the stack merge. Keep the original nullable
+local on the present path when its type matches the result. The ordinary
+non-nullable result still uses the underlying value. The regression executes
+both paths and checks fallback calls. ILVerify also accepts the binder slice.
+This concerns .NET nullable value types and leaves native optional semantics open.
+
 ## Missing arguments on qualified types (2026-12-15)
 
 The live binder accepted `System.Collections.Generic.List` as a type

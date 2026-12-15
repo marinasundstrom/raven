@@ -9258,6 +9258,7 @@ internal partial class ExpressionGenerator : Generator
         // Semantics: evaluate Left; if it's non-null (or HasValue for Nullable<T>), yield it; otherwise evaluate Right.
         var leftType = node.Left.Type ?? node.Type;
         var leftClrType = ResolveClrType(leftType);
+        var resultClrType = ResolveClrType(node.Type);
 
         // Nullable<T> value-type path
         if (leftClrType.IsValueType && leftClrType.IsGenericType && leftClrType.GetGenericTypeDefinition() == typeof(Nullable<>))
@@ -9276,15 +9277,17 @@ internal partial class ExpressionGenerator : Generator
             ILGenerator.Emit(OpCodes.Call, hasValueGetter);
             ILGenerator.Emit(OpCodes.Brfalse, loadRight);
 
-            // left.Value
-            ILGenerator.Emit(OpCodes.Ldloca, leftLocal);
-            var valueGetter = GetNullableValueGetter(leftClrType);
-            ILGenerator.Emit(OpCodes.Call, valueGetter);
-
-            // If the selected value is a value type but the result is a reference type (e.g. object/union), box it.
-            if (leftClrType.GenericTypeArguments[0].IsValueType && !ResolveClrType(node.Type).IsValueType)
+            if (leftClrType == resultClrType)
             {
-                ILGenerator.Emit(OpCodes.Box, leftClrType.GenericTypeArguments[0]);
+                // Both branches must leave a Nullable<T> on the stack.
+                ILGenerator.Emit(OpCodes.Ldloc, leftLocal);
+            }
+            else
+            {
+                ILGenerator.Emit(OpCodes.Ldloca, leftLocal);
+                ILGenerator.Emit(OpCodes.Call, GetNullableValueGetter(leftClrType));
+                if (!resultClrType.IsValueType)
+                    ILGenerator.Emit(OpCodes.Box, leftClrType.GenericTypeArguments[0]);
             }
 
             ILGenerator.Emit(OpCodes.Br, end);
@@ -9299,7 +9302,6 @@ internal partial class ExpressionGenerator : Generator
 
         // An interface result needs a typed join: distinct operand interfaces may
         // share several bases, so the verifier's stack merge can choose another one.
-        var resultClrType = ResolveClrType(node.Type);
         if (resultClrType.IsInterface)
         {
             var result = ILGenerator.DeclareLocal(resultClrType);
