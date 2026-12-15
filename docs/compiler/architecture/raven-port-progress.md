@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Top-level Result inference (2026-12-15)
+
+C# and Raven now collect top-level Result payloads in a per-query struct.
+Explicit returns and expression statements share case recognition, and
+nested functions contribute no payloads. Speculative binding suppresses
+diagnostics only during collection. Both implementations normalize payloads,
+apply unit and object defaults and prefer a visible binary Result definition
+before metadata lookup. Failure case discovery scans declared cases once,
+retaining legacy Error only when Failure is absent.
+
+On .NET 11, 162 focused compiler cases passed, followed by 27 cases after
+expanding the union checks. All 5,934 C# parity cases passed. The isolated
+Raven assembly passed IL verification and 387 cases against the integration
+snapshot. Tests supply payload binding and symbol lookup in Raven. C# still
+owns the live block binder and async entry point updates.
+
 ## Top-level statement binding (2026-12-15)
 
 Both implementations infer return types and declare functions before binding

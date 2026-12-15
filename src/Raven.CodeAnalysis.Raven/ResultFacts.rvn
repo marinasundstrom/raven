@@ -1,0 +1,32 @@
+namespace Raven.CodeAnalysis
+
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class ResultFacts {
+    const OkCaseName: string = "Ok"
+
+    const FailureCaseName: string = "Failure"
+
+    const LegacyErrorCaseName: string = "Error"
+
+    static func IsCaseName(name: string) -> bool =>
+        name == OkCaseName || name == FailureCaseName || name == LegacyErrorCaseName
+
+    static func FindFailureCase(unionSymbol: UnionSymbol) -> UnionCaseTypeSymbol? {
+        var legacy: UnionCaseTypeSymbol? = null
+        for variant in unionSymbol.DeclaredCaseTypes {
+            if variant.Name == FailureCaseName {
+                return variant
+            }
+            if legacy is null && variant.Name == LegacyErrorCaseName {
+                legacy = variant
+            }
+        }
+        return legacy
+    }
+
+    static func TryFindFailureCaseType(type: NamedTypeSymbol, [NotNullWhen(true)] out caseType: NamedTypeSymbol?) -> bool =>
+        type.TryFindUnionCaseType(FailureCaseName, out caseType) ||
+        type.TryFindUnionCaseType(LegacyErrorCaseName, out caseType)
+}

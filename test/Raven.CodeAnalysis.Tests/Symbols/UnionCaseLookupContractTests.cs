@@ -4,11 +4,29 @@ using Raven.CodeAnalysis.Symbols;
 
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
+using Facts = Raven.CodeAnalysis.ResultFacts;
+
 namespace Raven.CodeAnalysis.Tests.Symbols;
 
 [Trait("Target", "Shared")]
 public sealed class UnionCaseLookupContractTests
 {
+    [Theory]
+    [InlineData("Error,Failure", "Failure")]
+    [InlineData("Failure,Error", "Failure")]
+    [InlineData("Error", "Error")]
+    [InlineData("Ok", null)]
+    public void FailureLookupPrefersCanonicalNameAndFallsBackToLegacyError(string names, string? expected)
+    {
+        var union = Union();
+        var cases = names.Split(',').Select(name => Case(union, name)).ToImmutableArray();
+        Set(union, "get_DeclaredCaseTypes", cases);
+        var selected = cases.SingleOrDefault(item => item.Name == expected);
+        Assert.Same(selected, Facts.FindFailureCase(union));
+        Assert.Equal(selected is not null, Facts.TryFindFailureCaseType(union, out var projected));
+        Assert.Same(selected, projected);
+    }
+
     [Fact]
     public void DeclaredCasesTakePrecedenceOverVariantFallbackWithoutPeIdentity()
     {

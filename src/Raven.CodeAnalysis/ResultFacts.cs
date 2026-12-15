@@ -1,4 +1,4 @@
-using System.Linq;
+using System.Diagnostics.CodeAnalysis;
 
 using Raven.CodeAnalysis.Symbols;
 
@@ -16,10 +16,20 @@ internal static class ResultFacts
         => name is OkCaseName or FailureCaseName or LegacyErrorCaseName;
 
     public static UnionCaseTypeSymbol? FindFailureCase(UnionSymbol union)
-        => union.DeclaredCaseTypes.FirstOrDefault(@case => @case.Name == FailureCaseName)
-            ?? union.DeclaredCaseTypes.FirstOrDefault(@case => @case.Name == LegacyErrorCaseName);
+    {
+        UnionCaseTypeSymbol? legacy = null;
+        foreach (var variant in union.DeclaredCaseTypes)
+        {
+            if (variant.Name == FailureCaseName)
+                return variant;
+            if (legacy is null && variant.Name == LegacyErrorCaseName)
+                legacy = variant;
+        }
 
-    public static bool TryFindFailureCaseType(NamedTypeSymbol type, out NamedTypeSymbol caseType)
+        return legacy;
+    }
+
+    public static bool TryFindFailureCaseType(NamedTypeSymbol type, [NotNullWhen(true)] out NamedTypeSymbol? caseType)
         => type.TryFindUnionCaseType(FailureCaseName, out caseType)
             || type.TryFindUnionCaseType(LegacyErrorCaseName, out caseType);
 }

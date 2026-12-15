@@ -1,0 +1,130 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface TopLevelResultServices {
+    val Diagnostics: DiagnosticBag { get; }
+
+    func GetSpecialType(type: SpecialType) -> TypeSymbol
+
+    func LookupType(name: string) -> TypeSymbol?
+
+    func GetTypeByMetadataName(name: string) -> NamedTypeSymbol?
+
+    func BindPayload(expression: ExpressionSyntax) -> TypeSymbol?
+}
+
+internal struct TopLevelResultInference {
+    private field _ok: TypeSymbol?
+
+    private field _error: TypeSymbol?
+
+    private field _found: bool
+
+    internal static func Infer(services: TopLevelResultServices,
+        statements: IReadOnlyList<GlobalStatementSyntax>) -> TypeSymbol? {
+        var inference = TopLevelResultInference()
+        inference.CollectStatements(services, statements)
+        if !inference._found {
+            return null
+        }
+
+        let ok = inference._ok ?? services.GetSpecialType(SpecialType.System_Unit)
+        let error = inference._error ?? services.GetSpecialType(SpecialType.System_Object)
+        if ok.TypeKind == TypeKind.Error || error.TypeKind == TypeKind.Error {
+            return null
+        }
+
+        let candidate = services.LookupType("Result") as NamedTypeSymbol
+        let resolved = if candidate?.Arity == 2 {
+            candidate
+        } else {
+            services.GetTypeByMetadataName("System.Result`2")
+        }
+        let definition: NamedTypeSymbol = resolved else {
+            return null
+        }
+        if definition.Arity != 2 {
+            return null
+        }
+
+        let result = definition.Construct(ok, error)
+        return if result.TypeKind == TypeKind.Error {
+            null
+        } else {
+            result
+        }
+    }
+
+    private func CollectStatements(services: TopLevelResultServices, statements: IReadOnlyList<GlobalStatementSyntax>) {
+        use scope = services.Diagnostics.CreateNonReportingScope()
+        for i in 0..statements.Count {
+            Collect(services, statements[i].Statement)
+        }
+    }
+
+    private func Collect(services: TopLevelResultServices, node: SyntaxNode) {
+        match node {
+            FunctionStatementSyntax or FunctionExpressionSyntax => {
+                return
+            }
+            ReturnStatementSyntax returned => {
+                CollectPayload(services, returned.Expression)
+                return
+            }
+            ExpressionStatementSyntax statement => {
+                CollectPayload(services, statement.Expression)
+            }
+            _ => {}
+        }
+
+        for child in node.ChildNodes() {
+            Collect(services, child)
+        }
+    }
+
+    private func CollectPayload(services: TopLevelResultServices, expression: ExpressionSyntax?) {
+        let invocation = expression as InvocationExpressionSyntax
+        let member: MemberBindingExpressionSyntax = invocation?.Expression ?? expression else {
+            return
+        }
+
+        let name = member.Name.Identifier.ValueText
+        if !ResultFacts.IsCaseName(name) {
+            return
+        }
+
+        _found = true
+        let payload = if invocation is InvocationExpressionSyntax call && call.ArgumentList.Arguments.Count > 0 {
+            services.BindPayload(call.ArgumentList.Arguments[0].Expression)?.GetNonNullableType()
+        } else {
+            services.GetSpecialType(SpecialType.System_Unit)
+        }
+        let value: TypeSymbol = payload else {
+            return
+        }
+        if value.TypeKind == TypeKind.Error {
+            return
+        }
+
+        if name == ResultFacts.OkCaseName {
+            _ok = Merge(_ok, value)
+        } else {
+            _error = Merge(_error, value)
+        }
+    }
+
+    private static func Merge(current: TypeSymbol?, incoming: TypeSymbol) -> TypeSymbol {
+        let normalized = TypeSymbolNormalization.NormalizeForInference(incoming)
+        let previous: TypeSymbol = current else {
+            return normalized
+        }
+
+        return if SymbolEqualityComparer.Default.Equals(previous, normalized) {
+            previous
+        } else {
+            TypeSymbolNormalization.GetBestCommonType([previous, normalized])
+        }
+    }
+}
