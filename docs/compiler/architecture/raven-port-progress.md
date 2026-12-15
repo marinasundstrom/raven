@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async state machine selection (2026-12-15)
+
+Ported method and lambda suspension analysis to an immutable result in both
+compilers. Rewriting now reuses the compilation it already resolved. The host
+supplies runtime async availability and heap policy through StateMachineServices.
+Methods retain previously bound await evidence and check declaring syntax when
+necessary. Lambdas use the current body. Raven uses a typed binding for the
+nullable body because a null check alone does not narrow by default.
+
+On .NET 11, 62 baseline cases, 90 focused tests and 6,913 C# parity cases passed.
+The isolated Raven component passed IL verification and 82 shared tests, including
+15 new cases. The neoCLR metadata probe passed and all three interpreter checks
+returned 42. Neither probe executes native async code.
+
 ## Iterator suspension analysis (2026-12-15)
 
 Both iterator lowerers now inspect the rewritten MoveNext body directly with

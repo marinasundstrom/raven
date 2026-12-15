@@ -4,6 +4,8 @@ namespace Raven.CodeAnalysis
 internal interface StateMachineServices : AttributeValidationServices {
     val UseHeapAsyncStateMachines: bool { get; }
 
+    val IsRuntimeAsyncEnabled: bool { get; }
+
     val CaptureAsyncExceptions: bool { get; }
 
     val ErrorTypeSymbol: TypeSymbol { get; }

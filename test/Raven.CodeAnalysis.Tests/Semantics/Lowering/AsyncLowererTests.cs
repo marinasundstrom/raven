@@ -49,7 +49,7 @@ class C {
         var methodSymbol = Assert.IsType<SourceMethodSymbol>(model.GetDeclaredSymbol(methodSyntax));
         var boundBody = Assert.IsType<BoundBlockStatement>(model.GetBoundNode(methodSyntax.Body!));
 
-        var analysis = AsyncLowerer.Analyze(methodSymbol, boundBody);
+        var analysis = AsyncMethodAnalysis.Analyze(compilation, methodSymbol, boundBody);
 
         Assert.True(analysis.ContainsAwait);
         Assert.True(analysis.RequiresStateMachine);
@@ -83,7 +83,7 @@ class C {
         var methodSymbol = Assert.IsType<SourceMethodSymbol>(model.GetDeclaredSymbol(methodSyntax));
         var boundBody = Assert.IsType<BoundBlockStatement>(model.GetBoundNode(methodSyntax.Body!));
 
-        var analysis = AsyncLowerer.Analyze(methodSymbol, boundBody);
+        var analysis = AsyncMethodAnalysis.Analyze(compilation, methodSymbol, boundBody);
 
         Assert.False(analysis.ContainsAwait);
         Assert.False(analysis.RequiresStateMachine);
@@ -200,7 +200,7 @@ let result = await Test(42)
         var methodSymbol = Assert.IsType<SourceMethodSymbol>(model.GetDeclaredSymbol(functionSyntax));
         var boundBody = Assert.IsType<BoundBlockStatement>(model.GetBoundNode(functionSyntax.Body!));
 
-        var analysis = AsyncLowerer.Analyze(methodSymbol, boundBody);
+        var analysis = AsyncMethodAnalysis.Analyze(compilation, methodSymbol, boundBody);
 
         Assert.True(analysis.ContainsAwait);
         Assert.True(analysis.RequiresStateMachine);
@@ -270,7 +270,7 @@ class C {
         var methodSymbol = Assert.IsType<SourceMethodSymbol>(model.GetDeclaredSymbol(methodSyntax));
         var boundBody = Assert.IsType<BoundBlockStatement>(model.GetBoundNode(methodSyntax.Body!));
 
-        var analysis = AsyncLowerer.Analyze(methodSymbol, boundBody);
+        var analysis = AsyncMethodAnalysis.Analyze(compilation, methodSymbol, boundBody);
 
         Assert.True(analysis.ContainsAwait);
         Assert.True(methodSymbol.ContainsAwait);
@@ -307,7 +307,7 @@ async func Fetch(url: string) -> Task<string> {
         var methodSymbol = Assert.IsType<SourceMethodSymbol>(model.GetDeclaredSymbol(functionSyntax));
         var boundBody = Assert.IsType<BoundBlockStatement>(model.GetBoundNode(functionSyntax.Body!));
 
-        var analysis = AsyncLowerer.Analyze(methodSymbol, boundBody);
+        var analysis = AsyncMethodAnalysis.Analyze(compilation, methodSymbol, boundBody);
 
         Assert.True(analysis.ContainsAwait);
         Assert.True(methodSymbol.ContainsAwait);
@@ -460,7 +460,7 @@ union Result<T> {
         Assert.DoesNotContain(diagnostics, d => d.Id == CompilerDiagnostics.AsyncLacksAwait.Id);
 
         var boundBody = Assert.IsType<BoundBlockStatement>(model.GetBoundNode(functionSyntax.Body!));
-        var analysis = AsyncLowerer.Analyze(methodSymbol, boundBody);
+        var analysis = AsyncMethodAnalysis.Analyze(compilation, methodSymbol, boundBody);
 
         Assert.True(analysis.ContainsAwait);
     }

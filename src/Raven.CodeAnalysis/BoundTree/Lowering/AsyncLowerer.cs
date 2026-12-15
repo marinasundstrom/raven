@@ -13,76 +13,6 @@ namespace Raven.CodeAnalysis;
 
 internal static class AsyncLowerer
 {
-    public static AsyncMethodAnalysis Analyze(SourceLambdaSymbol lambda, BoundBlockStatement body)
-    {
-        if (lambda is null)
-            throw new ArgumentNullException(nameof(lambda));
-        if (body is null)
-            throw new ArgumentNullException(nameof(body));
-
-        if (!lambda.IsAsync)
-            return new AsyncMethodAnalysis(requiresStateMachine: false, containsAwait: false);
-
-        var containsAwait = ContainsAwait(body);
-
-        lambda.SetContainsAwait(containsAwait);
-
-        var compilation = GetCompilation(lambda);
-        var requiresStateMachine = (containsAwait || compilation.Options.UseHeapAsyncStateMachines) && !compilation.IsRuntimeAsyncEnabled;
-        return new AsyncMethodAnalysis(requiresStateMachine, containsAwait);
-    }
-
-    public static AsyncMethodAnalysis Analyze(SourceMethodSymbol method, BoundBlockStatement body)
-    {
-        if (method is null)
-            throw new ArgumentNullException(nameof(method));
-        if (body is null)
-            throw new ArgumentNullException(nameof(body));
-
-        if (!method.IsAsync)
-            return new AsyncMethodAnalysis(requiresStateMachine: false, containsAwait: false);
-
-        var containsAwait = method.ContainsAwait || ContainsAwait(body) || HasAwaitInDeclaringSyntax(method);
-
-        method.SetContainsAwait(containsAwait);
-
-        var compilation = GetCompilation(method);
-        var requiresStateMachine = (containsAwait || compilation.Options.UseHeapAsyncStateMachines) && !compilation.IsRuntimeAsyncEnabled;
-        return new AsyncMethodAnalysis(requiresStateMachine, containsAwait);
-    }
-
-    private static bool HasAwaitInDeclaringSyntax(SourceMethodSymbol method)
-    {
-        foreach (var reference in method.DeclaringSyntaxReferences)
-        {
-            var syntax = reference.GetSyntax();
-            if (syntax is null)
-                continue;
-
-            switch (syntax)
-            {
-                case MethodDeclarationSyntax { Body: not null } methodDeclaration:
-                    if (Compilation.ContainsAwaitExpressionOutsideNestedFunctions(methodDeclaration.Body))
-                        return true;
-                    break;
-                case MethodDeclarationSyntax { ExpressionBody: not null } methodDeclaration:
-                    if (Compilation.ContainsAwaitExpressionOutsideNestedFunctions(methodDeclaration.ExpressionBody.Expression))
-                        return true;
-                    break;
-                case FunctionStatementSyntax { Body: not null } functionStatement:
-                    if (Compilation.ContainsAwaitExpressionOutsideNestedFunctions(functionStatement.Body))
-                        return true;
-                    break;
-                case FunctionStatementSyntax { ExpressionBody: not null } functionStatement:
-                    if (Compilation.ContainsAwaitExpressionOutsideNestedFunctions(functionStatement.ExpressionBody.Expression))
-                        return true;
-                    break;
-            }
-        }
-
-        return false;
-    }
-
     public static bool ContainsAwait(BoundNode node) => BoundAwaitAnalysis.ContainsAwait(node);
 
     internal static ImmutableArray<LocalSymbol> GetLocalsCapturedAcrossAwait(BoundNode body)
@@ -133,7 +63,7 @@ internal static class AsyncLowerer
         var compilation = GetCompilation(method);
         body = AwaitForLowerer.Rewrite(compilation, method, body);
 
-        var analysis = Analyze(method, body);
+        var analysis = AsyncMethodAnalysis.Analyze(compilation, method, body);
         if (analysis.ContainsAwait)
         {
             body = LowerBeforeAsyncRewrite(compilation, method, body);
@@ -159,7 +89,7 @@ internal static class AsyncLowerer
         var compilation = GetCompilation(lambda);
         body = AwaitForLowerer.Rewrite(compilation, lambda, body);
 
-        var analysis = Analyze(lambda, body);
+        var analysis = AsyncMethodAnalysis.Analyze(compilation, lambda, body);
         if (analysis.ContainsAwait)
         {
             body = LowerBeforeAsyncRewrite(compilation, lambda, body);
@@ -4245,19 +4175,6 @@ internal static class AsyncLowerer
 
             return null;
         }
-    }
-
-    internal readonly struct AsyncMethodAnalysis
-    {
-        public AsyncMethodAnalysis(bool requiresStateMachine, bool containsAwait)
-        {
-            RequiresStateMachine = requiresStateMachine;
-            ContainsAwait = containsAwait;
-        }
-
-        public bool RequiresStateMachine { get; }
-
-        public bool ContainsAwait { get; }
     }
 
     internal readonly struct AsyncRewriteResult
