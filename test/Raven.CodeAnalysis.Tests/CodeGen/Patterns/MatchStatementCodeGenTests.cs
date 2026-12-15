@@ -19,6 +19,52 @@ public sealed class MatchStatementCodeGenTests
 {
     [Fact]
     [Trait("Target", "DotNet")]
+    public void DotNet_MatchStatementRunsOnlyTheSelectedAssignmentBeforeContinuing()
+    {
+        const string code = """
+            func evaluate(flag: bool) -> int {
+                var result = 0
+                match flag {
+                    true => result = 1
+                    _ => result = 2
+                }
+                return result
+            }
+
+            System.Console.WriteLine(evaluate(true))
+            System.Console.WriteLine(evaluate(false))
+            """;
+
+        Assert.Equal("1\n2", EmitAndRun(code, "match_statement_final_discard"));
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_MatchExpressionEvaluatesInputOnceAndReturnsTheSelectedValue()
+    {
+        const string code = """
+            func next(value: int) -> int {
+                System.Console.WriteLine("input")
+                return value
+            }
+
+            func evaluate(value: int) -> int {
+                let result = match next(value) {
+                    1 => 10
+                    _ => 0
+                }
+                return result
+            }
+
+            System.Console.WriteLine(evaluate(1))
+            System.Console.WriteLine(evaluate(2))
+            """;
+
+        Assert.Equal("input\n10\ninput\n0", EmitAndRun(code, "match_expression_final_discard"));
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
     public void DotNet_FailedGuardCannotReplaceTheMatchedValue()
     {
         const string code = """

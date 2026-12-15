@@ -69,6 +69,12 @@ A skipped test is not covered by the baseline. Keep skipped tests visible and ei
 
 Enabled runtime tests must execute their output assertions. Runtime helpers must propagate execution failures, including missing runtime members, rather than returning a sentinel that lets the test pass without checking behavior. `MatchExpressionCodeGenTests` follows this rule, including list middle-rest captures with empty and non-empty slices and inputs too short to match.
 
+`MatchStatementCodeGenTests` covers the final discard arm in both statement
+and expression forms on .NET. Run it in the runtime tier with
+`scripts/test-feature-suite.sh patterns --runtime`. These cases check
+input evaluation and which arm runs. The fast `MatchLoweringTests` check
+that the lowered view has eliminated match nodes.
+
 ## Project Boundaries
 
 Keep compiler and editor-adjacent coverage in the project that owns the behavior:
