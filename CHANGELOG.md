@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Nonnegative `int` constants convert implicitly to `nuint`. Comparisons between equal native integer types now use predefined operators, avoiding invalid calls to static abstract interface members.
+
 - 2026-12-15: neoCLR conversion classification now requires a known core assembly owner for `System.Runtime.Value`. Missing assembly information on both symbols no longer enables erased-value unboxing.
 
 - 2026-12-15: Nested types such as `System.Container.Nullable<T>` no longer acquire the wrapper conversions of `System.Nullable<T>` merely from their name and namespace.

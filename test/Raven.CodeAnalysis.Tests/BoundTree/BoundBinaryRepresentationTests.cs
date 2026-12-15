@@ -26,6 +26,22 @@ public sealed class BoundBinaryRepresentationTests
         Assert.Same(operand, op.ResultType);
     }
 
+    [Theory]
+    [InlineData(SpecialType.System_IntPtr, SyntaxKind.EqualsEqualsToken)]
+    [InlineData(SpecialType.System_IntPtr, SyntaxKind.NotEqualsToken)]
+    [InlineData(SpecialType.System_UIntPtr, SyntaxKind.EqualsEqualsToken)]
+    [InlineData(SpecialType.System_UIntPtr, SyntaxKind.NotEqualsToken)]
+    public void NativeIntegerComparisonsUsePredefinedOperators(SpecialType type, SyntaxKind syntax)
+    {
+        var services = new Services();
+        var operand = services.GetSpecialType(type);
+        Assert.True(BoundBinaryOperator.TryLookup(services, syntax, operand, operand, out var op));
+        Assert.Null(op.MethodSymbol);
+        Assert.Same(operand, op.LeftType);
+        Assert.Same(operand, op.RightType);
+        Assert.Equal(SpecialType.System_Boolean, op.ResultType.SpecialType);
+    }
+
     [Fact]
     public void LiteralOperandsUseTheirUnderlyingType()
     {

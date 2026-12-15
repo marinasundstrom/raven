@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Native integer comparisons (2026-12-15)
+
+C# and Raven classify same-type native integer comparisons as predefined
+operators and accept nonnegative int constants for nuint. The C# binder
+applies that rule before overload resolution on either operand. The original
+explicit cast case emitted an invalid static abstract interface call.
+
+On .NET 11, 135 focused tests passed, including execution at zero, one and
+nuint.MaxValue and diagnostics for negative constants and signed variables.
+The isolated Raven assembly passed IL verification and 747 tests, including
+the binary operator suite compiled against the ported implementation.
+
 ## Conversion classification (2026-12-15)
 
 Ported ordered conversion classification behind shared services. Compilation

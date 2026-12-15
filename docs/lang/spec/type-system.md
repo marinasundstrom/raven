@@ -76,6 +76,10 @@ exclusive.
 | `object` | `System.Object` | Base type of .NET reference types |
 | `unit` | `System.Unit` | The single no-result value `()` |
 
+A nonnegative constant expression of type `int` converts implicitly to
+`nuint`. This includes either operand in a comparison such as `count == 0`.
+A negative constant or an ordinary `int` variable requires an explicit conversion.
+
 Other library types can be referenced by qualified name, imported name, or alias.
 The neoCLR profile uses `System.Character` for grapheme character values and rejects
 the `char` keyword. Its text representation is not the .NET UTF-16 contract.

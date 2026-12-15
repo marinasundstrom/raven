@@ -784,6 +784,13 @@ internal partial class BoundBinaryOperator {
         }
         left = UnwrapLiteralType(left)
         right = UnwrapLiteralType(right)
+        if left.SpecialType == right.SpecialType &&
+            left.SpecialType is SpecialType.System_IntPtr or SpecialType.System_UIntPtr {
+            promotedLeft = left
+            promotedRight = right
+            return true
+        }
+
         if !IsSupportedPredefinedNumericType(left.SpecialType) || !IsSupportedPredefinedNumericType(right.SpecialType) {
             return false
         }

@@ -5051,17 +5051,22 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
     private BoundExpression PromoteUnsignedConstantOperand(BoundExpression operand, TypeSymbol otherType, ExpressionSyntax? syntax)
     {
         var source = operand.Type.UnwrapLiteralType().SpecialType;
-        var target = otherType.UnwrapLiteralType().SpecialType;
-        if (!(target == SpecialType.System_UInt32 && source == SpecialType.System_Int32 ||
+        var destination = otherType.UnwrapLiteralType();
+        var target = destination.SpecialType;
+        if (!(target is SpecialType.System_UInt32 or SpecialType.System_UIntPtr && source == SpecialType.System_Int32 ||
               target == SpecialType.System_UInt64 && source is SpecialType.System_Int32 or SpecialType.System_Int64))
             return operand;
 
         object? constant;
-        if (!(syntax is null ? TryGetExpressionConstantValue(operand, out constant) : TryEvaluateConstant(operand, syntax, out constant)) ||
-            !ConstantValueEvaluator.TryConvert(otherType.UnwrapLiteralType(), constant, out _))
+        if (!(syntax is null ? TryGetExpressionConstantValue(operand, out constant) : TryEvaluateConstant(operand, syntax, out constant)))
             return operand;
 
-        return new BoundConversionExpression(operand, otherType.UnwrapLiteralType(), new Conversion(isImplicit: true, isNumeric: true));
+        var fits = source == SpecialType.System_Int32
+            ? NumericConversion.FitsInt32Constant(constant, target)
+            : ConstantValueEvaluator.TryConvert(destination, constant, out _);
+        return fits
+            ? new BoundConversionExpression(operand, destination, new Conversion(isImplicit: true, isNumeric: true))
+            : operand;
     }
 
     private BoundExpression BindBinaryExpression(

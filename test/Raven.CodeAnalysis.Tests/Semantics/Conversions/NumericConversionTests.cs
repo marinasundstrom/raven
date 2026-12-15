@@ -53,6 +53,7 @@ public sealed class NumericConversionTests
     [InlineData(SpecialType.System_Char, 0, 65535)]
     [InlineData(SpecialType.System_UInt32, 0, int.MaxValue)]
     [InlineData(SpecialType.System_UInt64, 0, int.MaxValue)]
+    [InlineData(SpecialType.System_UIntPtr, 0, int.MaxValue)]
     public void ConstantConversionRequiresRepresentableValue(SpecialType target, int min, int max)
     {
         Assert.True(NumericConversion.FitsInt32Constant(min, target));
