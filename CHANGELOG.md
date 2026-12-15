@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Struct-union flow checks now use the values reaching loop exits when checking calls, returns and defensive match arms. This fixes missing and spurious `RAV0405`, `RAV0406` and `RAV2103` diagnostics after `loop`.
+
 - 2026-12-15: Match arms now report `RAV2102` on dictionary value patterns that cannot match the dictionary’s value type, including `null` for a non-nullable value.
 
 - 2026-12-15: A match-arm capture that shadows a local no longer hides the outer local in later arms or after the match. This fixes spurious `RAV0103` errors for match statements and both expression forms.

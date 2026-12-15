@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Struct union default-state flow (2026-12-15)
+
+Ported StructUnionDefaultStateFlow, a dependency of catch-all diagnostics
+and argument and return checks. Both implementations track only locals
+that may be inactive. This replaces three-state dictionaries and separate
+key sets at joins. Loop exits account for early breaks, labeled transfers,
+iteration through continue and cleanup in finally. The two public queries
+of the internal component retain their .NET signatures.
+
+On .NET 11, 121 focused struct-union and exhaustiveness tests passed,
+including five source cases for loop diagnostics. All 6,188 C# parity
+cases and the same ten flow tests against an isolated Raven build passed.
+The isolated assembly passed IL verification and used an unmodified
+bound hierarchy from the earlier integrated reference. The full Raven
+compiler and native neoCLR execution remain unverified.
+
 ## Recursive match pattern validation (2026-12-15)
 
 Both declaration binders now validate individual patterns, including

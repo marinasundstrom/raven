@@ -1,5 +1,22 @@
 # Syntactic and semantic stabilization
 
+## Struct union state at loop exits (2026-12-15)
+
+The original flow pass skipped BoundLoopStatement. Three tests on 29cfaf216
+showed that a default assignment before a break could escape both call and
+return checks, and that assigning an active variant could still leave
+spurious diagnostics. A conditional break must retain the state at that
+exit even if a later statement overwrites the local.
+
+Both implementations now track the set of locals that might contain an
+inactive carrier. A join takes the union of reachable sets. Breaks contribute
+to loop exits, while continues and normal completion feed the next iteration
+until its entry set stops growing. Only while and for include a path that
+skips the body. A transfer through a finally block uses the state after
+cleanup. The same analysis informs defensive catch-all diagnostics.
+This is a local check. It does not model arbitrary side effects, aliases
+or precise exception throw sites.
+
 ## Nested dictionary value patterns (2026-12-15)
 
 The binder supplied the dictionary value type when binding each entry,

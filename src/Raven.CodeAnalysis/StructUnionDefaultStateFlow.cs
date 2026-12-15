@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Linq;
 
 using Raven.CodeAnalysis.Symbols;
@@ -8,356 +7,247 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
+// Local carrier state for match, argument and return checks. Only possibly
+// inactive locals need storage. An empty set is reachable, null is unreachable.
 internal static class StructUnionDefaultStateFlow
 {
-    // Narrow internal value-state analysis for struct-union match exhaustiveness.
-    // This is intentionally not public AnalyzeDataFlow and not nullable-flow
-    // analysis: it only tracks local struct-union carrier default state through
-    // straight-line statements, if joins, loops, try/catch/finally, and nested
-    // statement context.
-    private enum DefaultState
-    {
-        Active,
-        Default,
-        MaybeDefault
-    }
+    public static bool ContentsMayBeDefault(BoundExpression expression, SyntaxNode matchSyntax,
+        Func<SyntaxNode, BoundNode?> getBoundNode) => ExpressionMayBeDefault(expression, matchSyntax, getBoundNode);
 
-    public static bool ContentsMayBeDefault(
-        BoundExpression expression,
-        SyntaxNode matchSyntax,
-        Func<SyntaxNode, BoundNode?> getBoundNode)
-        => ExpressionMayBeDefault(expression, matchSyntax, getBoundNode);
-
-    public static bool ExpressionMayBeDefault(
-        BoundExpression expression,
-        SyntaxNode expressionSyntax,
-        Func<SyntaxNode, BoundNode?> getBoundNode)
-        => GetExpressionState(expression, GetLocalStatesBefore(expressionSyntax, getBoundNode)) is DefaultState.Default or DefaultState.MaybeDefault;
-
-    private static DefaultState GetExpressionState(
-        BoundExpression expression,
-        Dictionary<LocalSymbol, DefaultState> localStates)
-    {
-        switch (expression)
-        {
-            case BoundDefaultValueExpression:
-                return DefaultState.Default;
-            case BoundParenthesizedExpression parenthesized:
-                return GetExpressionState(parenthesized.Expression, localStates);
-            case BoundConversionExpression conversion:
-                return GetExpressionState(conversion.Expression, localStates);
-            case BoundRequiredResultExpression required:
-                return GetExpressionState(required.Operand, localStates);
-            case BoundReturnExpression returnExpression:
-                return returnExpression.Expression is not null
-                    ? GetExpressionState(returnExpression.Expression, localStates)
-                    : DefaultState.Active;
-            case BoundBlockExpression blockExpression:
-                return GetBlockExpressionState(blockExpression, localStates);
-            case BoundUnionCaseExpression:
-                return DefaultState.Active;
-            case BoundMatchExpression matchExpression:
-                return GetMatchExpressionState(matchExpression, localStates);
-            case BoundLocalAccess localAccess:
-                return localStates.TryGetValue(localAccess.Local, out var state) ? state : GetUnknownExpressionState(localAccess);
-            case BoundParameterAccess:
-            case BoundSelfExpression:
-                return DefaultState.Active;
-            case BoundFieldAccess:
-            case BoundPropertyAccess:
-                return GetMaybeDefaultExpressionState(expression);
-            case BoundMemberAccessExpression { Member: FieldSymbol or PropertySymbol }:
-                return GetMaybeDefaultExpressionState(expression);
-            case BoundIfExpression ifExpression:
-                {
-                    var thenState = GetExpressionState(ifExpression.ThenBranch, localStates);
-                    var elseState = ifExpression.ElseBranch is not null
-                        ? GetExpressionState(ifExpression.ElseBranch, localStates)
-                        : DefaultState.Active;
-
-                    return Join(thenState, elseState);
-                }
-            default:
-                return GetUnknownExpressionState(expression);
-        }
-    }
-
-    private static DefaultState GetBlockExpressionState(
-        BoundBlockExpression blockExpression,
-        Dictionary<LocalSymbol, DefaultState> localStates)
-    {
-        var blockStates = Clone(localStates);
-        var statements = blockExpression.Statements.ToImmutableArray();
-
-        for (var i = 0; i < statements.Length; i++)
-        {
-            var statement = statements[i];
-
-            if (i == statements.Length - 1 && statement is BoundExpressionStatement expressionStatement)
-                return GetExpressionState(expressionStatement.Expression, blockStates);
-
-            ApplyStatement(statement, blockStates);
-        }
-
-        return GetUnknownExpressionState(blockExpression);
-    }
-
-    private static DefaultState GetMatchExpressionState(
-        BoundMatchExpression matchExpression,
-        Dictionary<LocalSymbol, DefaultState> localStates)
-    {
-        if (matchExpression.Arms.IsDefaultOrEmpty)
-            return GetUnknownExpressionState(matchExpression);
-
-        DefaultState? result = null;
-
-        foreach (var arm in matchExpression.Arms)
-        {
-            var armState = GetExpressionState(arm.Expression, localStates);
-            result = result is { } current ? Join(current, armState) : armState;
-        }
-
-        return result ?? GetUnknownExpressionState(matchExpression);
-    }
-
-    private static Dictionary<LocalSymbol, DefaultState> GetLocalStatesBefore(
-        SyntaxNode matchSyntax,
+    public static bool ExpressionMayBeDefault(BoundExpression expression, SyntaxNode expressionSyntax,
         Func<SyntaxNode, BoundNode?> getBoundNode)
     {
-        var states = new Dictionary<LocalSymbol, DefaultState>(SymbolEqualityComparer.Default);
+        if (expression is BoundDefaultValueExpression)
+            return true;
 
-        foreach (var statement in GetStatementPath(matchSyntax))
+        if (expression is BoundParameterAccess or BoundSelfExpression or BoundUnionCaseExpression)
+            return false;
+
+        var states = new HashSet<LocalSymbol>(SymbolEqualityComparer.Default);
+        foreach (var statement in expressionSyntax.AncestorsAndSelf().OfType<StatementSyntax>().Reverse())
         {
-            foreach (var priorStatement in GetPriorStatements(statement))
+            foreach (var prior in GetPriorStatements(statement))
             {
-                if (getBoundNode(priorStatement) is BoundStatement boundStatement)
-                    ApplyStatement(boundStatement, states);
+                if (getBoundNode(prior) is not BoundStatement bound)
+                    continue;
+                if (Apply(bound, states, null) is not { } next)
+                    return false;
+                states = next;
             }
         }
-
-        return states;
+        return MayBeDefault(expression, states);
     }
 
-    private static ImmutableArray<StatementSyntax> GetStatementPath(SyntaxNode matchSyntax)
+    private static IEnumerable<StatementSyntax> GetPriorStatements(StatementSyntax statement)
     {
-        var statements = matchSyntax.AncestorsAndSelf().OfType<StatementSyntax>().Reverse();
-        return statements.ToImmutableArray();
-    }
-
-    private static ImmutableArray<StatementSyntax> GetPriorStatements(StatementSyntax statement)
-    {
-        var builder = ImmutableArray.CreateBuilder<StatementSyntax>();
-
         switch (statement.Parent)
         {
-            case GlobalStatementSyntax globalStatement when globalStatement.Parent is CompilationUnitSyntax compilationUnit:
-                foreach (var member in compilationUnit.Members)
+            case GlobalStatementSyntax global when global.Parent is CompilationUnitSyntax unit:
+                foreach (var member in unit.Members)
                 {
-                    if (ReferenceEquals(member, globalStatement))
-                        break;
-
-                    if (member is GlobalStatementSyntax priorGlobal)
-                        builder.Add(priorGlobal.Statement);
+                    if (ReferenceEquals(member, global))
+                        yield break;
+                    if (member is GlobalStatementSyntax prior)
+                        yield return prior.Statement;
                 }
                 break;
-            case BlockStatementSyntax block:
-                foreach (var prior in block.Statements)
+            case BlockStatementSyntax body:
+                foreach (var prior in body.Statements)
                 {
                     if (ReferenceEquals(prior, statement))
-                        break;
-
-                    builder.Add(prior);
+                        yield break;
+                    yield return prior;
                 }
                 break;
             case BlockSyntax block:
                 foreach (var prior in block.Statements)
                 {
                     if (ReferenceEquals(prior, statement))
-                        break;
-
-                    builder.Add(prior);
+                        yield break;
+                    yield return prior;
                 }
                 break;
         }
-
-        return builder.ToImmutable();
     }
 
-    private static void ApplyStatement(
-        BoundStatement statement,
-        Dictionary<LocalSymbol, DefaultState> states)
+    private static bool MayBeDefault(BoundExpression expression, HashSet<LocalSymbol> states) => expression switch
+    {
+        BoundDefaultValueExpression => true,
+        BoundParenthesizedExpression grouped => MayBeDefault(grouped.Expression, states),
+        BoundConversionExpression conversion => MayBeDefault(conversion.Expression, states),
+        BoundRequiredResultExpression required => MayBeDefault(required.Operand, states),
+        BoundReturnExpression { Expression: { } value } => MayBeDefault(value, states),
+        BoundBlockExpression block => BlockMayBeDefault(block, states),
+        BoundMatchExpression match => MatchMayBeDefault(match, states),
+        BoundLocalAccess access => states.Contains(access.Local),
+        BoundFieldAccess or BoundPropertyAccess or BoundMemberAccessExpression { Member: FieldSymbol or PropertySymbol }
+            => IsCarrier(expression.Type),
+        BoundIfExpression branch => MayBeDefault(branch.ThenBranch, states) ||
+            branch.ElseBranch is { } alternative && MayBeDefault(alternative, states),
+        _ => false
+    };
+
+    private static bool BlockMayBeDefault(BoundBlockExpression block, HashSet<LocalSymbol> states)
+    {
+        var current = Clone(states);
+        BoundStatement? previous = null;
+        foreach (var statement in block.Statements)
+        {
+            if (previous is not null)
+            {
+                if (Apply(previous, current, null) is not { } next)
+                    return false;
+                current = next;
+            }
+            previous = statement;
+        }
+        return previous is BoundExpressionStatement last && MayBeDefault(last.Expression, current);
+    }
+
+    private static bool MatchMayBeDefault(BoundMatchExpression expression, HashSet<LocalSymbol> states)
+    {
+        if (!expression.Arms.IsDefaultOrEmpty)
+        {
+            foreach (var arm in expression.Arms)
+                if (MayBeDefault(arm.Expression, states))
+                    return true;
+        }
+        return false;
+    }
+
+    // Each path owns its set. Clone only when two paths need the same input.
+    private static HashSet<LocalSymbol>? Apply(BoundStatement statement, HashSet<LocalSymbol> states,
+        Transfers? transfers, LabelSymbol? label = null)
     {
         switch (statement)
         {
             case BoundLocalDeclarationStatement declaration:
-                foreach (var declarator in declaration.Declarators)
-                {
-                    if (CanRepresentInactiveStructUnionState(declarator.Local.Type))
-                    {
-                        states[declarator.Local] = declarator.Initializer is not null
-                            ? GetExpressionState(declarator.Initializer, states)
-                            : DefaultState.Default;
-                    }
-                }
+                foreach (var item in declaration.Declarators)
+                    if (IsCarrier(item.Local.Type))
+                        Set(states, item.Local, item.Initializer is null || MayBeDefault(item.Initializer, states));
                 break;
-            case BoundAssignmentStatement { Expression: BoundLocalAssignmentExpression localAssignment }:
-                ApplyLocalAssignment(localAssignment, states);
+            case BoundAssignmentStatement assignment:
+                ApplyAssignment(assignment.Expression, states);
                 break;
-            case BoundExpressionStatement { Expression: BoundLocalAssignmentExpression localAssignment }:
-                ApplyLocalAssignment(localAssignment, states);
-                break;
-            case BoundAssignmentStatement { Expression: BoundPatternAssignmentExpression patternAssignment }:
-                ApplyPatternAssignment(patternAssignment, states);
-                break;
-            case BoundExpressionStatement { Expression: BoundPatternAssignmentExpression patternAssignment }:
-                ApplyPatternAssignment(patternAssignment, states);
+            case BoundExpressionStatement expression:
+                ApplyAssignment(expression.Expression, states);
                 break;
             case BoundBlockStatement block:
                 foreach (var child in block.Statements)
-                    ApplyStatement(child, states);
+                {
+                    if (Apply(child, states, transfers) is not { } next)
+                        return null;
+                    states = next;
+                }
                 break;
-            case BoundIfStatement ifStatement:
-                ApplyIfStatement(ifStatement, states);
-                break;
-            case BoundWhileStatement whileStatement:
-                ApplyMayExecuteStatement(whileStatement.Body, states);
-                break;
-            case BoundForStatement forStatement:
-                ApplyMayExecuteStatement(forStatement.Body, states);
-                break;
-            case BoundLockStatement lockStatement:
-                ApplyStatement(lockStatement.Body, states);
-                break;
-            case BoundTryStatement tryStatement:
-                ApplyTryStatement(tryStatement, states);
-                break;
+            case BoundIfStatement branch:
+                var thenStates = Apply(branch.ThenNode, Clone(states), transfers);
+                var elseStates = branch.ElseNode is null ? states : Apply(branch.ElseNode, states, transfers);
+                return Join(thenStates, elseStates);
+            case BoundLabeledStatement labeled:
+                return Apply(labeled.Statement, states, transfers, labeled.Label);
+            case BoundLoopStatement loop:
+                return ApplyLoop(loop.Body, states, transfers, label, false);
+            case BoundWhileStatement conditional:
+                return ApplyLoop(conditional.Body, states, transfers, label, true);
+            case BoundForStatement iteration:
+                return ApplyLoop(iteration.Body, states, transfers, label, true);
+            case BoundReturnStatement:
+            case BoundThrowStatement:
+                return null;
+            case BoundBreakStatement stop:
+                transfers?.Record(states, stop.TargetLabel, false);
+                return null;
+            case BoundContinueStatement jump:
+                transfers?.Record(states, jump.TargetLabel, true);
+                return null;
+            case BoundLockStatement locked:
+                return Apply(locked.Body, states, transfers);
+            case BoundTryStatement attempt:
+                return ApplyTry(attempt, states, transfers);
+        }
+        return states;
+    }
+
+    private static void ApplyAssignment(BoundExpression expression, HashSet<LocalSymbol> states)
+    {
+        if (expression is BoundLocalAssignmentExpression local && IsCarrier(local.Local.Type))
+            Set(states, local.Local, MayBeDefault(local.Right, states));
+        else if (expression is BoundPatternAssignmentExpression assignment)
+        {
+            var inactive = MayBeDefault(assignment.Right, states);
+            foreach (var designator in assignment.Pattern.GetDesignators())
+                if (designator is BoundSingleVariableDesignator variable && IsCarrier(variable.Local.Type))
+                    Set(states, variable.Local, inactive);
         }
     }
 
-    private static void ApplyLocalAssignment(
-        BoundLocalAssignmentExpression assignment,
-        Dictionary<LocalSymbol, DefaultState> states)
+    private static HashSet<LocalSymbol>? ApplyLoop(BoundStatement body, HashSet<LocalSymbol> header,
+        Transfers? parent, LabelSymbol? label, bool canSkip)
     {
-        if (!CanRepresentInactiveStructUnionState(assignment.Local.Type))
-            return;
-
-        states[assignment.Local] = GetExpressionState(assignment.Right, states);
+        var exits = new Transfers(parent, label, null);
+        // Back edges can only add possibly inactive locals to the loop entry.
+        while (true)
+        {
+            exits.Continues = null;
+            var end = Apply(body, Clone(header), exits);
+            var back = Join(end, exits.Continues);
+            if (back is null || back.IsSubsetOf(header))
+                break;
+            header.UnionWith(back);
+        }
+        return canSkip ? Join(header, exits.Breaks) : exits.Breaks;
     }
 
-    private static void ApplyPatternAssignment(
-        BoundPatternAssignmentExpression assignment,
-        Dictionary<LocalSymbol, DefaultState> states)
+    private static HashSet<LocalSymbol>? ApplyTry(BoundTryStatement attempt, HashSet<LocalSymbol> states, Transfers? transfers)
     {
-        var state = GetExpressionState(assignment.Right, states);
+        var cleanup = attempt.FinallyBlock;
+        var inner = cleanup is null || transfers is null ? transfers : new Transfers(transfers, null, cleanup);
+        var joined = Apply(attempt.TryBlock, attempt.CatchClauses.IsEmpty ? states : Clone(states), inner);
+        foreach (var handler in attempt.CatchClauses)
+            joined = Join(joined, Apply(handler.Block, Clone(states), inner));
+        return joined is not null && cleanup is not null ? Apply(cleanup, joined, transfers) : joined;
+    }
 
-        foreach (var designator in assignment.Pattern.GetDesignators())
+    private sealed class Transfers(Transfers? parent, LabelSymbol? label, BoundBlockStatement? cleanup)
+    {
+        public HashSet<LocalSymbol>? Breaks { get; private set; }
+        public HashSet<LocalSymbol>? Continues { get; set; }
+
+        public void Record(HashSet<LocalSymbol> states, LabelSymbol? target, bool again)
         {
-            if (designator is BoundSingleVariableDesignator { Local: { } local } &&
-                CanRepresentInactiveStructUnionState(local.Type))
+            if (cleanup is not null)
             {
-                states[local] = state;
+                if (Apply(cleanup, states, parent) is { } after)
+                    parent?.Record(after, target, again);
             }
+            else if (target is not null && !SymbolEqualityComparer.Default.Equals(label, target))
+                parent?.Record(states, target, again);
+            else if (again)
+                Continues = Join(Continues, states);
+            else
+                Breaks = Join(Breaks, states);
         }
     }
 
-    private static void ApplyIfStatement(
-        BoundIfStatement ifStatement,
-        Dictionary<LocalSymbol, DefaultState> states)
+    private static HashSet<LocalSymbol>? Join(HashSet<LocalSymbol>? left, HashSet<LocalSymbol>? right)
     {
-        var before = Clone(states);
-
-        var thenStates = Clone(before);
-        ApplyStatement(ifStatement.ThenNode, thenStates);
-
-        var elseStates = Clone(before);
-        if (ifStatement.ElseNode is not null)
-            ApplyStatement(ifStatement.ElseNode, elseStates);
-
-        states.Clear();
-
-        var locals = new HashSet<LocalSymbol>(thenStates.Keys, SymbolEqualityComparer.Default);
-        locals.UnionWith(elseStates.Keys);
-
-        foreach (var local in locals)
-        {
-            var thenState = thenStates.TryGetValue(local, out var thenValue) ? thenValue : DefaultState.Active;
-            var elseState = elseStates.TryGetValue(local, out var elseValue) ? elseValue : DefaultState.Active;
-            states[local] = Join(thenState, elseState);
-        }
+        if (left is null)
+            return right;
+        if (right is not null)
+            left.UnionWith(right);
+        return left;
     }
 
-    private static void ApplyMayExecuteStatement(
-        BoundStatement statement,
-        Dictionary<LocalSymbol, DefaultState> states)
+    private static void Set(HashSet<LocalSymbol> states, LocalSymbol local, bool inactive)
     {
-        var before = Clone(states);
-        var after = Clone(before);
-        ApplyStatement(statement, after);
-        JoinInto(states, before, after);
+        if (inactive)
+            states.Add(local);
+        else
+            states.Remove(local);
     }
 
-    private static void ApplyTryStatement(
-        BoundTryStatement tryStatement,
-        Dictionary<LocalSymbol, DefaultState> states)
-    {
-        var before = Clone(states);
+    private static HashSet<LocalSymbol> Clone(HashSet<LocalSymbol> states) => new(states, SymbolEqualityComparer.Default);
 
-        var tryStates = Clone(before);
-        ApplyStatement(tryStatement.TryBlock, tryStates);
-
-        var joined = Clone(tryStates);
-
-        foreach (var catchClause in tryStatement.CatchClauses)
-        {
-            var catchStates = Clone(before);
-            ApplyStatement(catchClause.Block, catchStates);
-            var currentJoined = Clone(joined);
-            JoinInto(joined, currentJoined, catchStates);
-        }
-
-        states.Clear();
-        foreach (var (local, state) in joined)
-            states[local] = state;
-
-        if (tryStatement.FinallyBlock is not null)
-            ApplyStatement(tryStatement.FinallyBlock, states);
-    }
-
-    private static void JoinInto(
-        Dictionary<LocalSymbol, DefaultState> target,
-        Dictionary<LocalSymbol, DefaultState> left,
-        Dictionary<LocalSymbol, DefaultState> right)
-    {
-        target.Clear();
-
-        var locals = new HashSet<LocalSymbol>(left.Keys, SymbolEqualityComparer.Default);
-        locals.UnionWith(right.Keys);
-
-        foreach (var local in locals)
-        {
-            var leftState = left.TryGetValue(local, out var leftValue) ? leftValue : DefaultState.Active;
-            var rightState = right.TryGetValue(local, out var rightValue) ? rightValue : DefaultState.Active;
-            target[local] = Join(leftState, rightState);
-        }
-    }
-
-    private static Dictionary<LocalSymbol, DefaultState> Clone(Dictionary<LocalSymbol, DefaultState> states)
-        => new(states, SymbolEqualityComparer.Default);
-
-    private static DefaultState Join(DefaultState left, DefaultState right)
-    {
-        if (left == right)
-            return left;
-
-        return DefaultState.MaybeDefault;
-    }
-
-    private static DefaultState GetUnknownExpressionState(BoundExpression expression)
-        => DefaultState.Active;
-
-    private static DefaultState GetMaybeDefaultExpressionState(BoundExpression expression)
-        => CanRepresentInactiveStructUnionState(expression.Type) ? DefaultState.MaybeDefault : DefaultState.Active;
-
-    private static bool CanRepresentInactiveStructUnionState(TypeSymbol type)
-        => type.TryGetUnion() is { TypeKind: TypeKind.Struct };
+    private static bool IsCarrier(TypeSymbol? type) => type.TryGetUnion() is { TypeKind: TypeKind.Struct };
 }

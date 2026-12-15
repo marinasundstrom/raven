@@ -3168,6 +3168,76 @@ union struct Result<T> {
         Assert.Contains("Result<int>", diagnostic.GetMessage(), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(".Ok(1)", "result = default", true)]
+    [InlineData("default", "result = .Ok(2)", false)]
+    [InlineData(".Ok(1)", "if flag { result = default\n break }\n result = .Ok(2)", true)]
+    public void StructUnionFlow_TracksAssignmentsAtLoopExits(string initial, string body, bool mayBeDefault)
+    {
+        var source = $$"""
+func consume(result: Result<int>) {}
+
+func run(flag: bool) -> Result<int> {
+    var result: Result<int> = {{initial}}
+    loop {
+        {{body}}
+        break
+    }
+    consume(result)
+    return result
+}
+
+union struct Result<T> {
+    case Ok(value: T)
+    case Error(message: string)
+}
+""";
+
+        var (compilation, _) = CreateCompilation(source, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        compilation.EnsureSetup();
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+        if (!mayBeDefault)
+        {
+            Assert.Empty(errors);
+            return;
+        }
+
+        Assert.Equal(new[] { "RAV0405", "RAV0406" }, errors.Select(d => d.Id).Order());
+    }
+
+    [Theory]
+    [InlineData(".On", "default", false)]
+    [InlineData("default", ".Off", true)]
+    public void StructUnionFlow_CatchAllReflectsTheValueAtLoopExit(string initial, string assigned, bool redundant)
+    {
+        var source = $$"""
+union struct State {
+    case On
+    case Off
+}
+
+func read() -> int {
+    var state: State = {{initial}}
+    loop {
+        state = {{assigned}}
+        break
+    }
+    return match state {
+        .On => 1
+        .Off => 0
+        _ => -1
+    }
+}
+""";
+
+        var (compilation, _) = CreateCompilation(source, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        compilation.EnsureSetup();
+        var diagnostics = compilation.GetDiagnostics();
+        Assert.DoesNotContain(diagnostics, d => d.Severity == DiagnosticSeverity.Error &&
+            d.Descriptor != CompilerDiagnostics.MatchExpressionCatchAllRedundant);
+        Assert.Equal(redundant, diagnostics.Any(d => d.Descriptor == CompilerDiagnostics.MatchExpressionCatchAllRedundant));
+    }
+
     [Fact]
     public void StructUnionReturn_DefaultLiteralReportsInactiveDefaultState()
     {

@@ -1,0 +1,266 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+// Local carrier state for match, argument and return checks. Only possibly
+// inactive locals need storage. An empty set is reachable, null is unreachable.
+internal static class StructUnionDefaultStateFlow {
+    static func ContentsMayBeDefault(expression: BoundExpression, matchSyntax: SyntaxNode,
+        getBoundNode: (SyntaxNode) -> BoundNode?) -> bool =>
+        ExpressionMayBeDefault(expression, matchSyntax, getBoundNode)
+
+    static func ExpressionMayBeDefault(expression: BoundExpression, expressionSyntax: SyntaxNode,
+        getBoundNode: (SyntaxNode) -> BoundNode?) -> bool {
+        if expression is BoundDefaultValueExpression {
+            return true
+        }
+
+        if expression is BoundParameterAccess or BoundSelfExpression or BoundUnionCaseExpression {
+            return false
+        }
+
+        var states = HashSet<LocalSymbol>(SymbolEqualityComparer.Default)
+        for statement in expressionSyntax.AncestorsAndSelf().OfType<StatementSyntax>().Reverse() {
+            for prior in GetPriorStatements(statement) {
+                let bound: BoundStatement = getBoundNode(prior) else {
+                    continue
+                }
+                let next: HashSet<LocalSymbol> = Apply(bound, states, null) else {
+                    return false
+                }
+                states = next
+            }
+        }
+        return MayBeDefault(expression, states)
+    }
+
+    private static func GetPriorStatements(statement: StatementSyntax) -> IEnumerable<StatementSyntax> {
+        match statement.Parent {
+            GlobalStatementSyntax wrapper when wrapper.Parent is CompilationUnitSyntax unit => {
+                for member in unit.Members {
+                    if object.ReferenceEquals(member, wrapper) {
+                        break
+                    }
+                    if let prior: GlobalStatementSyntax = member {
+                        yield prior.Statement
+                    }
+                }
+            }
+            BlockStatementSyntax body => {
+                for prior in body.Statements {
+                    if object.ReferenceEquals(prior, statement) {
+                        break
+                    }
+                    yield prior
+                }
+            }
+            BlockSyntax block => {
+                for prior in block.Statements {
+                    if object.ReferenceEquals(prior, statement) {
+                        break
+                    }
+                    yield prior
+                }
+            }
+            _ => {}
+        }
+    }
+
+    private static func MayBeDefault(expression: BoundExpression, states: HashSet<LocalSymbol>) -> bool =>
+        match expression {
+            BoundDefaultValueExpression => true
+            BoundParenthesizedExpression grouped => MayBeDefault(grouped.Expression, states)
+            BoundConversionExpression conversion => MayBeDefault(conversion.Expression, states)
+            BoundRequiredResultExpression required => MayBeDefault(required.Operand, states)
+            BoundReturnExpression { Expression: BoundExpression value } => MayBeDefault(value, states)
+            BoundBlockExpression block => BlockMayBeDefault(block, states)
+            BoundMatchExpression matched => MatchMayBeDefault(matched, states)
+            BoundLocalAccess access => states.Contains(access.Local)
+            BoundFieldAccess or BoundPropertyAccess or BoundMemberAccessExpression { Member: FieldSymbol or PropertySymbol } =>
+                IsCarrier(expression.Type)
+            BoundIfExpression branch => MayBeDefault(branch.ThenBranch, states) ||
+                (branch.ElseBranch is BoundExpression alternative && MayBeDefault(alternative, states))
+            _ => false
+        }
+
+    private static func BlockMayBeDefault(block: BoundBlockExpression, states: HashSet<LocalSymbol>) -> bool {
+        var current = Clone(states)
+        var previous: BoundStatement? = null
+        for statement in block.Statements {
+            if let prior: BoundStatement = previous {
+                let next: HashSet<LocalSymbol> = Apply(prior, current, null) else {
+                    return false
+                }
+                current = next
+            }
+            previous = statement
+        }
+        return previous is BoundExpressionStatement last && MayBeDefault(last.Expression, current)
+    }
+
+    private static func MatchMayBeDefault(expression: BoundMatchExpression, states: HashSet<LocalSymbol>) -> bool {
+        if !expression.Arms.IsDefaultOrEmpty {
+            for arm in expression.Arms {
+                if MayBeDefault(arm.Expression, states) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    // Each path owns its set. Clone only when two paths need the same input.
+    private static func Apply(statement: BoundStatement, states: HashSet<LocalSymbol>,
+        transfers: Transfers?, label: LabelSymbol? = null) -> HashSet<LocalSymbol>? {
+        match statement {
+            BoundLocalDeclarationStatement declaration => {
+                for item in declaration.Declarators {
+                    if IsCarrier(item.Local.Type) {
+                        let inactive = if let value: BoundExpression = item.Initializer then MayBeDefault(value, states) else true
+                        Set(states, item.Local, inactive)
+                    }
+                }
+            }
+            BoundAssignmentStatement assignment => ApplyAssignment(assignment.Expression, states)
+            BoundExpressionStatement expression => ApplyAssignment(expression.Expression, states)
+            BoundBlockStatement block => {
+                var current = states
+                for child in block.Statements {
+                    let next: HashSet<LocalSymbol> = Apply(child, current, transfers) else {
+                        return null
+                    }
+                    current = next
+                }
+                return current
+            }
+            BoundIfStatement branch => {
+                let thenStates = Apply(branch.ThenNode, Clone(states), transfers)
+                let elseStates = if let other: BoundStatement = branch.ElseNode then Apply(other, states, transfers) else states
+                return Join(thenStates, elseStates)
+            }
+            BoundLabeledStatement labeled => {
+                return Apply(labeled.Statement, states, transfers, labeled.Label)
+            }
+            BoundLoopStatement repeated => {
+                return ApplyLoop(repeated.Body, states, transfers, label, false)
+            }
+            BoundWhileStatement conditional => {
+                return ApplyLoop(conditional.Body, states, transfers, label, true)
+            }
+            BoundForStatement iteration => {
+                return ApplyLoop(iteration.Body, states, transfers, label, true)
+            }
+            BoundReturnStatement or BoundThrowStatement => {
+                return null
+            }
+            BoundBreakStatement stop => {
+                transfers?.Record(states, stop.TargetLabel, false)
+                return null
+            }
+            BoundContinueStatement jump => {
+                transfers?.Record(states, jump.TargetLabel, true)
+                return null
+            }
+            BoundLockStatement locked => {
+                return Apply(locked.Body, states, transfers)
+            }
+            BoundTryStatement attempt => {
+                return ApplyTry(attempt, states, transfers)
+            }
+            _ => {}
+        }
+        return states
+    }
+
+    private static func ApplyAssignment(expression: BoundExpression, states: HashSet<LocalSymbol>) {
+        if expression is BoundLocalAssignmentExpression local && IsCarrier(local.Local.Type) {
+            Set(states, local.Local, MayBeDefault(local.Right, states))
+        } else if let assignment: BoundPatternAssignmentExpression = expression {
+            let inactive = MayBeDefault(assignment.Right, states)
+            for designator in assignment.Pattern.GetDesignators() {
+                if designator is BoundSingleVariableDesignator variable && IsCarrier(variable.Local.Type) {
+                    Set(states, variable.Local, inactive)
+                }
+            }
+        }
+    }
+
+    private static func ApplyLoop(body: BoundStatement, header: HashSet<LocalSymbol>,
+        parent: Transfers?, label: LabelSymbol?, canSkip: bool) -> HashSet<LocalSymbol>? {
+        let exits = Transfers(parent, label, null)
+        // Back edges can only add possibly inactive locals to the loop entry.
+        loop {
+            exits.Continues = null
+            let end = Apply(body, Clone(header), exits)
+            let back: HashSet<LocalSymbol> = Join(end, exits.Continues) else {
+                break
+            }
+            if back.IsSubsetOf(header) {
+                break
+            }
+            header.UnionWith(back)
+        }
+        return if canSkip then Join(header, exits.Breaks) else exits.Breaks
+    }
+
+    private static func ApplyTry(attempt: BoundTryStatement, states: HashSet<LocalSymbol>,
+        transfers: Transfers?) -> HashSet<LocalSymbol>? {
+        let cleanup = attempt.FinallyBlock
+        let inner = if cleanup is null || transfers is null then transfers else Transfers(transfers, null, cleanup)
+        var joined = Apply(attempt.TryBlock, if attempt.CatchClauses.IsEmpty then states else Clone(states), inner)
+        for handler in attempt.CatchClauses {
+            joined = Join(joined, Apply(handler.Block, Clone(states), inner))
+        }
+        if joined is HashSet<LocalSymbol> current && cleanup is BoundBlockStatement finalBlock {
+            return Apply(finalBlock, current, transfers)
+        }
+        return joined
+    }
+
+    private class Transfers(parent: Transfers?, label: LabelSymbol?, cleanup: BoundBlockStatement?) {
+        val Breaks: HashSet<LocalSymbol>? { get; private set; }
+
+        field Continues: HashSet<LocalSymbol>?
+
+        func Record(states: HashSet<LocalSymbol>, target: LabelSymbol?, again: bool) {
+            if let finalBlock: BoundBlockStatement = cleanup {
+                if let after: HashSet<LocalSymbol> = StructUnionDefaultStateFlow.Apply(finalBlock, states, parent) {
+                    parent?.Record(after, target, again)
+                }
+            } else if target is not null && !SymbolEqualityComparer.Default.Equals(label, target) {
+                parent?.Record(states, target, again)
+            } else if again {
+                Continues = StructUnionDefaultStateFlow.Join(Continues, states)
+            } else {
+                Breaks = StructUnionDefaultStateFlow.Join(Breaks, states)
+            }
+        }
+    }
+
+    private static func Join(left: HashSet<LocalSymbol>?, right: HashSet<LocalSymbol>?) -> HashSet<LocalSymbol>? {
+        let result: HashSet<LocalSymbol> = left else {
+            return right
+        }
+        if let other: HashSet<LocalSymbol> = right {
+            result.UnionWith(other)
+        }
+        return result
+    }
+
+    private static func Set(states: HashSet<LocalSymbol>, local: LocalSymbol, inactive: bool) {
+        if inactive {
+            states.Add(local)
+        } else {
+            states.Remove(local)
+        }
+    }
+
+    private static func Clone(states: HashSet<LocalSymbol>) -> HashSet<LocalSymbol> =>
+        HashSet<LocalSymbol>(states, SymbolEqualityComparer.Default)
+
+    private static func IsCarrier(type: TypeSymbol?) -> bool => type.TryGetUnion() is { TypeKind: TypeKind.Struct }
+}

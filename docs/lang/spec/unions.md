@@ -342,6 +342,10 @@ Union invariants:
 * Local values initialized from a union variant or assigned an active union value
   are known active. Matching such a local requires only the declared variant set;
   a catch-all arm after all cases is redundant.
+* After a `loop`, a local is known active when it is active at every
+  reachable `break` that exits the loop. A `continue` carries the current
+  state into the next iteration. A `while` or `for` loop may also execute
+  zero times, so its incoming state matters after the loop.
 * Passing a `union struct` value to a `union struct` parameter requires the
   argument to be known active at the call site. A value that flow analysis knows
   may still be the inactive/default carrier is rejected before entering the
