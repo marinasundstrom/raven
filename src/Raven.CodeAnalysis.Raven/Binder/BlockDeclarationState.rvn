@@ -1,0 +1,227 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Diagnostics.CodeAnalysis.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal readonly record struct SyntaxReferenceKey(SyntaxTree: SyntaxTree, Span: TextSpan) {
+    internal static func TryCreate(symbol: Symbol, out key: SyntaxReferenceKey) -> bool {
+        let references = symbol.DeclaringSyntaxReferences
+        if references.IsDefaultOrEmpty {
+            key = default
+            return false
+        }
+
+        let reference = references[0]
+        key = SyntaxReferenceKey(reference.SyntaxTree, reference.Span)
+        return true
+    }
+
+    internal static func TryCreate(node: SyntaxNode, out key: SyntaxReferenceKey) -> bool {
+        let tree: SyntaxTree = node.SyntaxTree else {
+            key = default
+            return false
+        }
+
+        let span = if let variable: VariableDeclaratorSyntax = node {
+            variable.Identifier.Span
+        } else {
+            node.Span
+        }
+        key = SyntaxReferenceKey(tree, span)
+        return true
+    }
+}
+
+internal readonly record struct LexicalScopeKey(Kind: SyntaxKind, Reference: SyntaxReferenceKey) {
+    internal static func Create(declaration: SyntaxNode) -> LexicalScopeKey {
+        let owner = BlockDeclarationSyntax.GetLexicalScope(declaration)
+        if SyntaxReferenceKey.TryCreate(owner, out let key) {
+            return LexicalScopeKey(owner.Kind, key)
+        }
+        return default
+    }
+
+    internal func ToDisplayString() -> string => "${Kind}@${Reference.Span.Start}:${Reference.Span.Length}"
+}
+
+internal class BlockDeclarationState {
+    private readonly record struct Entry(Local: LocalSymbol, Scope: LexicalScopeKey)
+
+    // Rebinding changes the symbol in a slot, never the identity of its source tree.
+    private readonly field _entries: List<Entry> = List<Entry>()
+
+    private readonly field _bySyntax: Dictionary<SyntaxReferenceKey, int> = Dictionary<SyntaxReferenceKey, int>()
+
+    private readonly field _byName: Dictionary<string, List<int>> = Dictionary<string, List<int>>(StringComparer.Ordinal)
+
+    val Version: int { get; private set; }
+
+    val DeclaredLocals: ImmutableArray<LocalSymbol> {
+        get {
+            let locals = ImmutableArray.CreateBuilder<LocalSymbol>(_entries.Count)
+            for entry in _entries {
+                locals.Add(entry.Local)
+            }
+            return locals.MoveToImmutable()
+        }
+    }
+
+    func AddDeclaredLocal(local: LocalSymbol, declaringSyntax: SyntaxNode) {
+        let hasKey = SyntaxReferenceKey.TryCreate(local, out let key)
+        if hasKey && _bySyntax.TryGetValue(key, out let index) {
+            if !ReferenceEquals(_entries[index].Local, local) {
+                ReplaceEntry(index, local, declaringSyntax)
+            }
+            return
+        }
+
+        let slot = _entries.Count
+        _entries.Add(Entry(local, LexicalScopeKey.Create(declaringSyntax)))
+        if hasKey {
+            _bySyntax[key] = slot
+        }
+        AddName(local.Name, slot)
+        Version++
+    }
+
+    private func AddName(name: string, slot: int) {
+        if _byName.TryGetValue(name, out let slots) {
+            slots.Add(slot)
+        } else {
+            let created = List<int>()
+            created.Add(slot)
+            _byName[name] = created
+        }
+    }
+
+    private func ReplaceEntry(index: int, local: LocalSymbol, declaringSyntax: SyntaxNode) {
+        let oldName = _entries[index].Local.Name
+        let name = local.Name
+        let slots = _byName[oldName]
+        _entries[index] = Entry(local, LexicalScopeKey.Create(declaringSyntax))
+        if oldName == name {
+            if slots[slots.Count - 1] != index {
+                slots.Remove(index)
+                slots.Add(index)
+            }
+            return
+        }
+
+        slots.Remove(index)
+        if slots.Count == 0 {
+            _byName.Remove(oldName)
+        }
+        AddName(name, index)
+    }
+
+    private func FindByReference(local: LocalSymbol) -> int {
+        for i in 0.._entries.Count {
+            if ReferenceEquals(_entries[i].Local, local) {
+                return i
+            }
+        }
+        return -1
+    }
+
+    func ReplaceDeclaredLocal(oldLocal: LocalSymbol, newLocal: LocalSymbol, declaringSyntax: SyntaxNode) {
+        let hasKey = SyntaxReferenceKey.TryCreate(declaringSyntax, out let key)
+        let index = if hasKey && _bySyntax.TryGetValue(key, out let slot) {
+            slot
+        } else {
+            FindByReference(oldLocal)
+        }
+        if index < 0 {
+            AddDeclaredLocal(newLocal, declaringSyntax)
+            return
+        }
+
+        ReplaceEntry(index, newLocal, declaringSyntax)
+        if hasKey {
+            _bySyntax[key] = index
+        }
+        Version++
+    }
+
+    func GetLocal(name: string) -> LocalSymbol? {
+        if _byName.TryGetValue(name, out let slots) {
+            return _entries[slots[slots.Count - 1]].Local
+        }
+        return null
+    }
+
+    func TryGetScope(local: LocalSymbol, out scope: LexicalScopeKey) -> bool {
+        let index = if SyntaxReferenceKey.TryCreate(local, out let key) && _bySyntax.TryGetValue(key, out let slot) {
+            slot
+        } else {
+            FindByReference(local)
+        }
+        scope = if index >= 0 {
+            _entries[index].Scope
+        } else {
+            default(LexicalScopeKey)
+        }
+        return index >= 0
+    }
+
+    func TryGetDeclaredLocalInSameScope(name: string, declaringSyntax: SyntaxNode,
+        [NotNullWhen(true)] out local: LocalSymbol?) -> bool {
+        if _byName.TryGetValue(name, out let slots) {
+            let scope = LexicalScopeKey.Create(declaringSyntax)
+            var i = slots.Count
+            while i > 0 {
+                i--
+                let entry = _entries[slots[i]]
+                if entry.Scope == scope {
+                    local = entry.Local
+                    return true
+                }
+            }
+        }
+
+        local = null
+        return false
+    }
+
+    func TryGetDeclaredLocal(declaringSyntax: SyntaxNode, [NotNullWhen(true)] out local: LocalSymbol?) -> bool {
+        if SyntaxReferenceKey.TryCreate(declaringSyntax, out let key) && _bySyntax.TryGetValue(key, out let index) {
+            local = _entries[index].Local
+            return true
+        }
+
+        local = null
+        return false
+    }
+}
+
+internal class StatementDeclarationProgress {
+    private readonly field _seededThrough: Dictionary<SyntaxReferenceKey, int> = Dictionary<SyntaxReferenceKey, int>()
+
+    val Count: int => _seededThrough.Count
+
+    func GetSeededThrough(statementParent: SyntaxNode) -> int {
+        if SyntaxReferenceKey.TryCreate(statementParent, out let key) && _seededThrough.TryGetValue(key, out let start) {
+            return start
+        }
+        return -1
+    }
+
+    func MarkSeededThrough(statementParent: SyntaxNode, statementStart: int) {
+        if SyntaxReferenceKey.TryCreate(statementParent, out let key) &&
+            (!_seededThrough.TryGetValue(key, out let existing) || statementStart > existing) {
+            _seededThrough[key] = statementStart
+        }
+    }
+
+    func CreateSnapshot() -> Dictionary<SyntaxReferenceKey, int> => Dictionary<SyntaxReferenceKey, int>(_seededThrough)
+
+    func Restore(snapshot: Dictionary<SyntaxReferenceKey, int>) {
+        _seededThrough.Clear()
+        for entry in snapshot {
+            _seededThrough[entry.Key] = entry.Value
+        }
+    }
+}

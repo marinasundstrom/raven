@@ -1,5 +1,22 @@
 # Syntactic and semantic stabilization
 
+## Block-local declaration identity (2026-12-15)
+
+A block can see two syntax trees with identical paths and declaration
+spans. The former replacement code also used semantic symbol equality,
+which can equate those declarations. Against the original C# state,
+upgrading the second local replaced the first, and replaying the second
+declaration removed the first. Both failures reproduced with the same
+shared tests.
+
+The two implementations now index a declaration by tree identity and
+identifier span. Name lookup tracks the latest binding and can still
+select the binding in a particular lexical scope. An upgrade retains the
+declaration slot and advances the state version. Replaying a declaration
+refreshes its symbol without advancing the version. Locals without a
+syntax reference can be located by object identity. These rules are
+local to binder state and leave general symbol equality unchanged.
+
 ## Top-level sequence assignment (2026-12-15)
 
 Both compilation-unit parsers consumed the left side of `[a, b] = pair`

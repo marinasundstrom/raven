@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Block declaration state and statement progress (2026-12-15)
+
+C# and Raven now store the local symbol and lexical scope in one entry.
+Tree and span keys locate declaration slots. The name index tracks integer
+slots in binding order. Rebinding no longer enumerates unrelated symbol
+references or allocates a temporary array of dictionary keys. Statement
+progress tracks each parent independently and supports snapshot restoration
+for semantic queries. The C# block binder uses both components directly.
+
+Two same-path replacement cases failed against the extracted original
+C# implementation. On .NET 11, 154 focused compiler and workspace tests
+and 5,959 C# parity cases passed after the fix. The isolated Raven binder
+assembly passed IL verification and 409 cases including all seven new
+shared state tests. Its remaining dependencies use the integration snapshot.
+
 ## Block declaration syntax (2026-12-15)
 
 The block binder now delegates pattern binding ownership, lexical scope
