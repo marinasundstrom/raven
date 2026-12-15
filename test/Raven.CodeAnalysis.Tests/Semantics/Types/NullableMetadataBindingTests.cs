@@ -175,6 +175,35 @@ NullableFlowFixture.{{propertyName}} = null
                 diagnostic => diagnostic.Descriptor == CompilerDiagnostics.CannotAssignNullToType));
     }
 
+    [Theory]
+    [InlineData("Required", false, false)]
+    [InlineData("Required", true, false)]
+    [InlineData("Optional", false, true)]
+    [InlineData("Optional", true, true)]
+    [InlineData("RequiredField", false, false)]
+    [InlineData("RequiredField", true, false)]
+    [InlineData("OptionalField", false, true)]
+    [InlineData("OptionalField", true, true)]
+    public void MemberAssignmentUsesInputContract(string member, bool conditional, bool rejectsNull)
+    {
+        var references = TestMetadataReferences.Default.Append(
+            MetadataReference.CreateFromFile(typeof(AssignmentInputFixture).Assembly.Location)).ToArray();
+        var nullable = conditional ? "?" : "";
+        var source = $$"""
+            import Raven.CodeAnalysis.Semantics.Tests.*
+            func Set(target: AssignmentInputFixture{{nullable}}) {
+                target{{nullable}}.{{member}} = null
+            }
+            """;
+        var compilation = Compilation.Create("AssignmentInputs", [SyntaxTree.ParseText(source)], references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        if (rejectsNull)
+            Assert.Equal("RAV1509", Assert.Single(errors).Id);
+        else
+            Assert.Empty(errors);
+    }
+
     [Fact]
     public void MaybeNullReturn_HasStaticNullableType()
     {
@@ -261,4 +290,19 @@ func Inspect(values: IEnumerable<string>) -> unit {
         Assert.Equal(nullable, model.GetTypeInfo(invocation).Type?.IsNullable);
         Assert.DoesNotContain(model.GetDiagnostics(), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
     }
+}
+
+public sealed class AssignmentInputFixture
+{
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public string Required { get; set; } = "";
+
+    [System.Diagnostics.CodeAnalysis.DisallowNull]
+    public string? Optional { get; set; }
+
+    [System.Diagnostics.CodeAnalysis.AllowNull]
+    public string RequiredField = "";
+
+    [System.Diagnostics.CodeAnalysis.DisallowNull]
+    public string? OptionalField;
 }

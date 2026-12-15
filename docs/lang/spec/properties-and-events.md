@@ -105,6 +105,16 @@ Assignments, compound updates and increment/decrement invoke an accessible init
 setter in these construction contexts, including computed setters with side
 effects. The same construction rule applies to imported .NET init properties.
 
+## Input nullability on assignment
+
+Direct and conditional assignment use the same input type. For example,
+when assigning `target?.Name = null`, the receiver may skip the write at
+runtime. The compiler still checks whether `Name` accepts null.
+
+For imported .NET fields and properties, `AllowNull` permits null as an
+input and `DisallowNull` rejects it. These attributes do not change the
+type of a read.
+
 ## `field` and indexers
 
 Inside storage-property accessors, `field` references the synthesized backing

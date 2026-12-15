@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Simple field and property writes (2026-12-15)
+
+The C# and Raven binders share the same member-write rules for direct and
+conditional access. Both honor the input contract without changing the
+storage type, preserve explicit field receivers and avoid binding an
+invalid property write's right side. The host still supplies the lexical
+access checks, projected backing fields and conversions.
+
+All 573 baseline and 616 expanded tests passed on .NET 11 after fixing
+field import and using input metadata for conditional writes. The eight
+imported-member cases exercise both access forms with AllowNull and
+DisallowNull. The 6,620 C# parity cases and 463 isolated Raven cases
+include all nine new member assignment tests. The Raven probe passed
+ILVerify with the temporary field-import reference adjustments described
+below. No full Raven build or native neoCLR execution was performed.
+
 ## Reflection field attribute import (2026-12-15)
 
 Field symbols now use the reflection attribute factory in both sources.

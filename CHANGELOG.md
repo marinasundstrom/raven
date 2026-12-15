@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Conditional field and property assignments now use the same input nullability as direct writes, including imported `AllowNull` and `DisallowNull` metadata.
+
 - 2026-12-15: The .NET reflection importer now exposes field custom attributes through `FieldSymbol.GetAttributes()`, including `AllowNull` and `DisallowNull` on assignment targets.
 
 - 2026-12-15: Compound assignment through a writable reference indexer now evaluates the getter once and updates the returned storage. This includes .NET `Span<T>` and imported `ref` indexers. A `ref readonly` result still rejects assignment.

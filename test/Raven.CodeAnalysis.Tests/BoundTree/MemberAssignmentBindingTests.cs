@@ -1,0 +1,163 @@
+using System.Collections.Immutable;
+
+using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
+
+using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
+
+namespace Raven.CodeAnalysis.Tests.BoundTree;
+
+[Trait("Target", "Shared")]
+public sealed class MemberAssignmentBindingTests
+{
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void InputNullabilityDoesNotChangeStorageType(bool field)
+    {
+        var host = new Services();
+        if (field)
+        {
+            Set(host.Storage, "GetAttributes", AllowNull());
+        }
+        else
+        {
+            var parameter = Make<ParameterSymbol>(SymbolKind.Parameter, "value");
+            Set(parameter, "GetAttributes", AllowNull());
+            var setter = Make<MethodSymbol>(SymbolKind.Method, "set_Value");
+            Set(setter, "get_Parameters", ImmutableArray.Create(parameter));
+            Set(host.Property, "get_SetMethod", setter);
+        }
+        var result = host.Bind(field);
+        Assert.True(host.Target?.IsNullable);
+        Assert.Same(host.Target, host.Input);
+        Assert.Same(host.Type, host.Destination);
+        if (field)
+            Assert.Same(host.Owner, Assert.IsType<BoundFieldAssignmentExpression>(result).Receiver);
+        else
+            Assert.Same(host.Owner, Assert.IsType<BoundPropertyAssignmentExpression>(result).Receiver);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EmptyCollectionUsesDeclaredTypeWithoutRebinding(bool field)
+    {
+        var host = new Services();
+        var result = Assert.IsAssignableFrom<BoundAssignmentExpression>(host.Bind(field, new BoundEmptyCollectionExpression()));
+        Assert.Same(host.Type, Assert.IsType<BoundEmptyCollectionExpression>(result.Right).Type);
+        Assert.Null(host.Target);
+        Assert.Null(host.Destination);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FieldOnlyAndConstructorWritesUseProjectedStorage(bool fieldOnly)
+    {
+        var host = new Services { UseField = fieldOnly, Constructor = !fieldOnly, Setter = false };
+        var write = Assert.IsType<BoundFieldAssignmentExpression>(host.Bind(false));
+        Assert.Same(host.Storage, write.Field);
+        Assert.Same(host.Owner, write.Receiver);
+        Assert.True(host.CheckedField);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void InvalidPropertyWriteStopsBeforeBindingRight(bool init)
+    {
+        var host = new Services { InvalidInitialization = init, Setter = init };
+        var error = Assert.IsType<BoundErrorExpression>(host.Bind(false));
+        Assert.Equal(init ? BoundExpressionReason.UnsupportedOperation : BoundExpressionReason.NotFound, error.Reason);
+        Assert.Equal("RAV0200", Assert.Single(host.Diagnostics.AsEnumerable()).Id);
+        Assert.Null(host.Target);
+    }
+
+    [Fact]
+    public void ConstantFieldRejectsAssignmentBeforeBindingRight()
+    {
+        var host = new Services();
+        Set(host.Storage, "get_IsConst", true);
+        Assert.IsType<BoundErrorExpression>(host.Bind(true));
+        Assert.Equal("RAV0027", Assert.Single(host.Diagnostics.AsEnumerable()).Id);
+        Assert.Null(host.Target);
+    }
+
+    private static ImmutableArray<AttributeData> AllowNull()
+    {
+        var scope = Make<NamespaceSymbol>(SymbolKind.Namespace, "CodeAnalysis");
+        Set(scope, "ToMetadataName", "System.Diagnostics.CodeAnalysis");
+        var type = Make<NamedTypeSymbol>(SymbolKind.Type, "AllowNullAttribute", TypeKind.Class);
+        Set(type, "get_ContainingNamespace", scope);
+        return [new AttributeData(type, Make<MethodSymbol>(SymbolKind.Method, ".ctor"), [], [], null)];
+    }
+
+    private sealed class Services : MemberAssignmentServices, BoundNodeTypeProvider
+    {
+        public Services()
+        {
+            Factory = new BoundNodeFactory(this);
+            Set(Type, "get_IsNullable", false);
+            Set(Type, "get_IsReferenceType", true);
+            Set(Type, "get_IsValueType", false);
+            Set(Type, "get_BaseType", null);
+            Set(Storage, "get_Type", Type);
+            Set(Storage, "get_IsConst", false);
+            Set(Storage, "GetAttributes", ImmutableArray<AttributeData>.Empty);
+            Set(Property, "get_Type", Type);
+            Set(Property, "get_SetMethod", null);
+            Set(Property, "GetAttributes", ImmutableArray<AttributeData>.Empty);
+        }
+
+        public BoundNodeFactory Factory { get; }
+        public NamedTypeSymbol UnitTypeSymbol { get; } = Named("A", "Unit");
+        public TypeSymbol NullTypeSymbol => throw new InvalidOperationException();
+        public TypeSymbol ErrorTypeSymbol { get; } = Named("A", "Error");
+        public TypeSymbol Type { get; } = Named("A", "Value");
+        public BoundExpression Owner { get; } = new BoundTypeExpression(Named("A", "Box"));
+        public FieldSymbol Storage { get; } = Make<FieldSymbol>(SymbolKind.Field, "field");
+        public PropertySymbol Property { get; } = Make<PropertySymbol>(SymbolKind.Property, "Value");
+        public DiagnosticBag Diagnostics { get; } = new();
+        public TypeSymbol? Target { get; private set; }
+        public TypeSymbol? Input { get; private set; }
+        public TypeSymbol? Destination { get; private set; }
+        public bool CheckedField { get; private set; }
+        public bool UseField { get; init; }
+        public bool Constructor { get; init; }
+        public bool Setter { get; init; } = true;
+        public bool InvalidInitialization { get; init; }
+
+        public BoundExpression Bind(bool field, BoundExpression? supplied = null)
+        {
+            BoundExpression left = field ? new BoundFieldAccess(Owner, Storage) : new BoundMemberAccessExpression(Owner, Property);
+            var syntax = SyntaxTree.ParseText("box.Value = item").GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>().Last();
+            return MemberAssignmentBinding.Bind(this, Diagnostics, left, syntax, syntax, supplied);
+        }
+
+        public BoundExpression Right(ExpressionSyntax syntax, TypeSymbol target)
+        {
+            Target = target;
+            return new BoundTypeExpression(target);
+        }
+
+        public BoundExpression ConvertInput(BoundExpression value, TypeSymbol input, TypeSymbol storage, ExpressionSyntax syntax)
+        {
+            Input = input;
+            Destination = storage;
+            return value;
+        }
+
+        public bool CanWrite(FieldSymbol member, BoundExpression? receiver, SyntaxNode syntax)
+        {
+            Assert.Same(Owner, receiver);
+            CheckedField = true;
+            return true;
+        }
+
+        public bool InvalidInit(PropertySymbol property, BoundExpression? receiver) => InvalidInitialization;
+        public bool HasSetter(PropertySymbol property, BoundExpression? receiver) => Setter;
+        public FieldSymbol? FieldOnly(PropertySymbol property) => UseField ? Storage : null;
+        public FieldSymbol? WritableBacking(PropertySymbol property, BoundExpression left) => Constructor ? Storage : null;
+    }
+}

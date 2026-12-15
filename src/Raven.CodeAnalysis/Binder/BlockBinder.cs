@@ -3921,106 +3921,8 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         if (left is BoundIndexerAccessExpression indexerAccess)
             return ElementAssignmentBinding.IndexerStore(this, _diagnostics, indexerAccess, rightSyntax, node, SyntaxKind.None, null);
 
-        if (left.Symbol is FieldSymbol fieldSymbol)
-        {
-            if (fieldSymbol.IsConst)
-            {
-                _diagnostics.ReportThisValueIsNotMutable(leftSyntax.GetLocation());
-                return new BoundErrorExpression(fieldSymbol.Type, null, BoundExpressionReason.NotFound);
-            }
-
-            var receiver = GetReceiver(left);
-            var right = BindExpressionWithTargetType(rightSyntax, fieldSymbol.Type);
-
-            if (IsErrorExpression(right))
-                return AsErrorExpression(right);
-
-            if (!CanAssignToField(fieldSymbol, receiver, leftSyntax))
-                return new BoundErrorExpression(fieldSymbol.Type, fieldSymbol, BoundExpressionReason.NotFound);
-
-            if (right is BoundEmptyCollectionExpression)
-                return CreateFieldAssignmentExpression(receiver, fieldSymbol, BoundFactory.CreateEmptyCollectionExpression(fieldSymbol.Type));
-
-            if (fieldSymbol.Type.TypeKind != TypeKind.Error &&
-                ShouldAttemptConversion(right))
-            {
-                right = BindLambdaToDelegateIfNeeded(right, fieldSymbol.Type);
-                if (!IsAssignable(fieldSymbol.Type, right, out var conversion))
-                {
-                    ReportCannotAssignFromTypeToType(right.Type!, fieldSymbol.Type, rightSyntax.GetLocation());
-                    return new BoundErrorExpression(fieldSymbol.Type, null, BoundExpressionReason.TypeMismatch);
-                }
-
-                right = ApplyConversion(right, fieldSymbol.Type, conversion, rightSyntax);
-            }
-
-            return CreateFieldAssignmentExpression(receiver, fieldSymbol, right);
-        }
-
-        if (left.Symbol is PropertySymbol propertySymbol)
-        {
-            FieldSymbol? backingField = null;
-            var useFieldOnlyLowering = TryGetFieldOnlyPropertyBackingField(propertySymbol, out backingField);
-            var receiver = GetReceiver(left);
-
-            if (IsInitOnly(propertySymbol) && !IsInInitOnlyAssignmentContext(propertySymbol, receiver))
-            {
-                _diagnostics.ReportPropertyOrIndexerCannotBeAssignedIsReadOnly(propertySymbol.Name, leftSyntax.GetLocation());
-                return new BoundErrorExpression(propertySymbol.Type ?? Compilation.ErrorTypeSymbol, propertySymbol, BoundExpressionReason.UnsupportedOperation);
-            }
-
-            if (!useFieldOnlyLowering && !HasAccessibleAssignmentSetter(propertySymbol, receiver))
-            {
-                if (!TryGetWritableAutoPropertyBackingField(propertySymbol, left, out backingField))
-                {
-                    _diagnostics.ReportPropertyOrIndexerCannotBeAssignedIsReadOnly(propertySymbol.Name, leftSyntax.GetLocation());
-                    return ErrorExpression(reason: BoundExpressionReason.NotFound);
-                }
-            }
-
-            var right = BindExpressionWithTargetType(rightSyntax, propertySymbol.Type);
-
-            if (IsErrorExpression(right))
-                return AsErrorExpression(right);
-
-            if (right is BoundEmptyCollectionExpression)
-            {
-                var empty = new BoundEmptyCollectionExpression(propertySymbol.Type);
-
-                if (backingField is not null)
-                {
-                    if (!CanAssignToField(backingField, receiver, leftSyntax))
-                        return new BoundErrorExpression(backingField.Type, backingField, BoundExpressionReason.NotFound);
-
-                    return CreateFieldAssignmentExpression(receiver, backingField, empty);
-                }
-
-                return BoundFactory.CreatePropertyAssignmentExpression(receiver, propertySymbol, empty);
-            }
-
-            if (propertySymbol.Type.TypeKind != TypeKind.Error &&
-                ShouldAttemptConversion(right))
-            {
-                right = BindLambdaToDelegateIfNeeded(right, propertySymbol.Type);
-                if (!IsAssignable(propertySymbol.Type, right, out var conversion))
-                {
-                    ReportCannotAssignFromTypeToType(right.Type!, propertySymbol.Type, rightSyntax.GetLocation());
-                    return new BoundErrorExpression(propertySymbol.Type, null, BoundExpressionReason.TypeMismatch);
-                }
-
-                right = ApplyConversion(right, propertySymbol.Type, conversion, rightSyntax);
-            }
-
-            if (backingField is not null)
-            {
-                if (!CanAssignToField(backingField, receiver, leftSyntax))
-                    return new BoundErrorExpression(backingField.Type, backingField, BoundExpressionReason.NotFound);
-
-                return CreateFieldAssignmentExpression(receiver, backingField, right);
-            }
-
-            return BoundFactory.CreatePropertyAssignmentExpression(receiver, propertySymbol, right);
-        }
+        if (left.Symbol is FieldSymbol or PropertySymbol)
+            return MemberAssignmentBinding.Bind(this, _diagnostics, left, leftSyntax, rightSyntax, null);
 
         _diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(node.GetLocation());
         return ErrorExpression(reason: BoundExpressionReason.NotFound);
@@ -8281,18 +8183,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         return false;
     }
 
-    private BoundExpression? GetReceiver(BoundExpression left)
-    {
-        // Unwrap receive from member access
-
-        if (left is BoundMemberAccessExpression pa)
-            return pa.Receiver;
-
-        if (left is BoundPropertyAccess or BoundFieldAccess)
-            return null;
-
-        return left;
-    }
+    private static BoundExpression? GetReceiver(BoundExpression left) => MemberAssignmentBinding.Receiver(left);
 
     private BoundExpression BindExpressionAllowingEvent(ExpressionSyntax syntax)
     {

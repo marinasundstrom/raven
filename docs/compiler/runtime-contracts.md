@@ -93,6 +93,15 @@ the corresponding tree in a later snapshot. A diagnostic without a
 matching source or with a span outside the destination is left unchanged.
 This does not reconstruct source coordinates inside generated macro code.
 
+## Simple field and property assignment (2026-12-15)
+
+`MemberAssignmentBinding` handles both direct and conditional writes.
+The input type from `NullableMetadataFacts` guides binding and checking
+the right operand. The declared type remains the storage type. Field-only
+properties and writable constructor backing fields keep their projected
+symbols. An explicit field access retains its receiver. Setter visibility
+and constructor context are supplied by the enclosing binder.
+
 ## Imported field attributes (.NET only, 2026-12-15)
 
 The reflection field provider also resolves attribute types. Imported fields
