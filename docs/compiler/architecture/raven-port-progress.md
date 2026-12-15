@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Available symbols in declaration scopes (2026-12-15)
+
+Both binders enumerate explicit types and wildcard scopes from the nearest
+imports outward, then the current non-global namespace and global members.
+Global lookup goes through the binding runtime. Direct filtering of namespace
+and type members avoids a LINQ iterator per scope. The shared tests check
+ordering, identity, filtering, local alias lookup and stopping at the first
+explicit import without opening the wildcard scope.
+
+On .NET 11, 151 focused tests, 15 adjacent completion tests and 5,872 C#
+parity cases passed. The isolated Raven binder assembly built with the
+updated C# compiler passed IL verification and 305 shared tests using the
+integration snapshot for dependencies.
+
 ## Declaration and reference binding (2026-12-15)
 
 The Raven binder now checks declarations before references, resolves a

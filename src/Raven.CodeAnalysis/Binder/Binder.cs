@@ -659,25 +659,24 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
 
             foreach (var scope in imports.GetImportedNamespacesOrTypeScopes())
             {
-                foreach (var member in scope.GetMembers().OfType<NamespaceOrTypeSymbol>())
-                    yield return member;
+                foreach (var member in scope.GetMembers())
+                    if (member is NamespaceOrTypeSymbol)
+                        yield return member;
             }
         }
 
         if (CurrentNamespace is { IsGlobalNamespace: false } currentNamespace)
         {
-            foreach (var member in currentNamespace.GetMembers().OfType<NamespaceOrTypeSymbol>())
-                yield return member;
+            foreach (var member in currentNamespace.GetMembers())
+                if (member is NamespaceOrTypeSymbol)
+                    yield return member;
         }
 
-        foreach (var member in Compilation.SymbolLookup.GetGlobalMembers())
+        foreach (var member in BindingRuntime.SymbolLookup.GetGlobalMembers())
             yield return member;
     }
 
-    public Symbol? LookupLocalSymbol(string name)
-    {
-        return LookupSymbol(name);
-    }
+    public Symbol? LookupLocalSymbol(string name) => LookupSymbol(name);
 
     public virtual BoundFunctionStatement BindFunction(FunctionStatementSyntax function)
     {

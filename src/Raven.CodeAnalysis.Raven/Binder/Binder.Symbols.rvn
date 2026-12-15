@@ -56,4 +56,40 @@ internal abstract partial class Binder {
     internal virtual func BindMemberBindingReference(node: MemberBindingExpressionSyntax) -> SymbolInfo => SymbolInfo.None
 
     internal virtual func BindInvocationReference(node: InvocationExpressionSyntax) -> SymbolInfo => SymbolInfo.None
+
+    // Declaration contexts see imports even when there is no enclosing block.
+    virtual func LookupAvailableSymbols() -> System.Collections.Generic.IEnumerable<Symbol> {
+        var cursor: Binder? = self
+        while let current: Binder = cursor {
+            if let imports: ImportBinder = current {
+                for type in imports.GetImportedTypes() {
+                    yield type
+                }
+
+                for scope in imports.GetImportedNamespacesOrTypeScopes() {
+                    for member in scope.GetMembers() {
+                        if member is NamespaceOrTypeSymbol {
+                            yield member
+                        }
+                    }
+                }
+            }
+
+            cursor = current.ParentBinder
+        }
+
+        if CurrentNamespace is NamespaceSymbol { IsGlobalNamespace: false } currentNamespace {
+            for member in currentNamespace.GetMembers() {
+                if member is NamespaceOrTypeSymbol {
+                    yield member
+                }
+            }
+        }
+
+        for member in BindingRuntime.SymbolLookup.GetGlobalMembers() {
+            yield member
+        }
+    }
+
+    func LookupLocalSymbol(name: string) -> Symbol? => LookupSymbol(name)
 }

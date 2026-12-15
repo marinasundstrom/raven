@@ -64,6 +64,7 @@ public sealed class ImportBinderTests
 
         Assert.Same(aliases, binder.GetAliases());
         Assert.Same(alias, binder.LookupSymbol("Local"));
+        Assert.Same(alias, binder.LookupLocalSymbol("Local"));
         Assert.Same(typeAlias ? alias : null, binder.LookupType("Local"));
         Assert.Same(typeAlias ? null : alias, binder.LookupNamespace("Local"));
     }
@@ -83,5 +84,47 @@ public sealed class ImportBinderTests
         var pair = Cases.FindAmbiguity(child, null, "Ok", null);
         Assert.Same(wildcard, pair?.First);
         Assert.Same(direct, pair?.Second);
+    }
+
+    [Fact]
+    public void DeclarationListsNearestImportsBeforeEnclosingNamespaceAndGlobalMembers()
+    {
+        var root = new GlobalScope(Compilation.Create("Imports"), GlobalBinderTests.CreateRuntime(false));
+        var global = Make<Symbol>(SymbolKind.Field, "Global");
+        Set(global, "get_UnderlyingSymbol", global);
+        Assert.IsType<SourceNamespaceSymbol>(root.DeclaredNamespace).AddMember(global);
+        var outer = Named("Lib", "Outer");
+        var inner = Named("Lib", "Inner");
+        var nested = Make<NamespaceSymbol>(SymbolKind.Namespace, "Nested");
+        var local = Named("Source", "Local");
+        var hidden = Make<Symbol>(SymbolKind.Field, "Hidden");
+        var imported = Make<NamespaceSymbol>(SymbolKind.Namespace, "Tools");
+        var current = Make<NamespaceSymbol>(SymbolKind.Namespace, "Current");
+        Set(imported, "GetMembers", ImmutableArray.Create<Symbol>(hidden, nested));
+        Set(current, "get_IsGlobalNamespace", false);
+        Set(current, "GetMembers", ImmutableArray.Create<Symbol>(local, hidden));
+        var aliases = new Dictionary<string, IReadOnlyList<AliasSymbol>>();
+        var parent = new ImportScope(root, [], [outer], aliases);
+        var child = new ImportScope(parent, [imported], [inner], aliases);
+        var binder = new NamespaceScope(child, current);
+
+        Assert.Collection(binder.LookupAvailableSymbols(),
+            symbol => Assert.Same(inner, symbol),
+            symbol => Assert.Same(nested, symbol),
+            symbol => Assert.Same(outer, symbol),
+            symbol => Assert.Same(local, symbol),
+            symbol => Assert.Same(global, symbol));
+        Assert.Same(global, Assert.Single(root.LookupAvailableSymbols()));
+    }
+
+    [Fact]
+    public void FirstExplicitImportDoesNotEnumerateWildcardScopes()
+    {
+        var root = new GlobalScope(Compilation.Create("Imports"), GlobalBinderTests.CreateRuntime(false));
+        var first = Named("Lib", "First");
+        var unopened = Make<NamespaceSymbol>(SymbolKind.Namespace, "Tools");
+        var binder = new ImportScope(root, [unopened], [first], new Dictionary<string, IReadOnlyList<AliasSymbol>>());
+
+        Assert.Same(first, binder.LookupAvailableSymbols().First());
     }
 }
