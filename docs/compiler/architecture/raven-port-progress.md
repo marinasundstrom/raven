@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Full Raven library integration at `6bb7ca076` (2026-12-15)
+
+The frozen .NET 11 bootstrap driver built the archived Raven library in
+51m38s with 3,377 warnings and zero errors. All 5,627 Raven parity cases
+and 5,563 C# cases passed without skips. The isolated test project used
+`ProduceReferenceAssembly=false` to consume the preserved seed DLL. The
+SHA-256 hashes of the driver, seed and emitted library match the manifest
+in `artifacts/compiler-port/integration-6bb7ca076`, including both copies
+of the libraries loaded by the parity harness.
+
+This checkpoint covers incremental state transfer. It predates the
+constrained receiver fix, local macro lifecycle, emission dispatch and
+setup changes. The compiler still depends on the C# bootstrap host.
+
 ## Core assembly initialization (2026-12-15)
 
 Both target implementations now request setup before exposing .NET core identities. Native neoCLR metadata still rejects reflection core access without setup. The three fresh-compilation regressions failed before the fix. On .NET 11, 90 focused tests and 5,619 C# parity cases passed. All 16 target contract cases passed against the isolated Raven build, which passed IL verification. These cases include neoCLR policy on a .NET host.
