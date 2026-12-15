@@ -1,5 +1,24 @@
 # Syntactic and semantic stabilization
 
+## Virtual base dispatch after suspension (2026-12-15)
+
+The compilation unit binder enumerates `base.LookupSymbols(name)` in an
+iterator. Emitting a direct virtual base call in `MoveNext` used the captured
+receiver instead of the current method’s receiver. Execution could succeed
+while ILVerify reported `ThisMismatch`.
+
+The .NET emitter now places a private nonvirtual forwarding method on the
+derived class and reuses it for calls to the same base method. This keeps
+the direct call on the original receiver and applies to property accessors
+as well. Generic forwarding methods declare their own constrained parameters.
+Using a type parameter from the nested iterator in the helper signature
+instead produced a stack type mismatch.
+
+The shared lowering preserves the base receiver. The native neoCLR path
+encodes direct dispatch through `DirectInstanceCall`. This change is specific
+to .NET verification and leaves that path unchanged. Recheck receiver rules
+when native state machine support expands.
+
 ## Source constraint diagnostics after speculative binding (2026-12-15)
 
 A source constraint reference without type syntax used to leave a hole

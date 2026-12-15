@@ -7204,6 +7204,31 @@ internal partial class ExpressionGenerator : Generator
         return null;
     }
 
+    private MethodInfo ResolveBaseCall(MethodSymbol method, MethodInfo target)
+    {
+        if (!method.IsVirtual && !method.IsOverride && !method.IsAbstract)
+            return target;
+
+        var generator = MethodGenerator.TypeGenerator;
+        var owner = generator.TypeSymbol switch
+        {
+            SynthesizedIteratorTypeSymbol iterator => iterator.IteratorMethod.ContainingType,
+            SynthesizedAsyncStateMachineTypeSymbol machine => machine.AsyncMethod.ContainingType,
+            _ => null
+        };
+        if (owner is null)
+            return target;
+
+        var generic = target.IsGenericMethod && !target.IsGenericMethodDefinition;
+        MethodInfo bridge = generator.CodeGen.GetOrCreateTypeGenerator(owner).GetOrCreateBaseCallBridge(
+            generic ? method.ConstructedFrom ?? method : method,
+            generic ? target.GetGenericMethodDefinition() : target);
+        var receiverType = InstantiateType(ResolveClrType(owner));
+        if (receiverType.IsConstructedGenericType)
+            bridge = TypeBuilder.GetMethod(receiverType, bridge);
+        return generic ? bridge.MakeGenericMethod(target.GetGenericArguments()) : bridge;
+    }
+
     private void EmitAccessorCall(PropertySymbol property, MethodSymbol accessor, BoundExpression? receiver, Type? constraint)
     {
         var method = GetMethodInfo(accessor);
@@ -7214,8 +7239,10 @@ internal partial class ExpressionGenerator : Generator
         if (constraint is not null)
             ILGenerator.Emit(OpCodes.Constrained, constraint);
 
-        var direct = property.IsExtensionProperty || property.IsStatic || property.ContainingType!.IsValueType ||
-            BoundReceiverFacts.IsBaseReceiver(receiver);
+        var baseCall = BoundReceiverFacts.IsBaseReceiver(receiver);
+        if (baseCall)
+            method = ResolveBaseCall(accessor, method);
+        var direct = property.IsExtensionProperty || property.IsStatic || property.ContainingType!.IsValueType || baseCall;
         ILGenerator.Emit(direct ? OpCodes.Call : OpCodes.Callvirt, method);
     }
 
@@ -7934,10 +7961,10 @@ internal partial class ExpressionGenerator : Generator
             }
             else
             {
-                var callOpCode = target.ContainingType!.IsValueType
-                    ? OpCodes.Call
-                    : BoundReceiverFacts.IsBaseReceiver(receiver) ? OpCodes.Call
-                    : OpCodes.Callvirt;
+                var baseCall = BoundReceiverFacts.IsBaseReceiver(receiver);
+                if (baseCall)
+                    targetMethodInfo = ResolveBaseCall(target, targetMethodInfo);
+                var callOpCode = target.ContainingType!.IsValueType || baseCall ? OpCodes.Call : OpCodes.Callvirt;
 
                 ILGenerator.Emit(callOpCode, targetMethodInfo);
             }

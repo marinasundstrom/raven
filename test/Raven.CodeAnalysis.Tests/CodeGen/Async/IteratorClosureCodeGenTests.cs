@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 
 using Raven.CodeAnalysis.Syntax;
 
@@ -10,6 +12,88 @@ namespace Raven.CodeAnalysis.Tests.CodeGen.Async;
 [Trait("Target", "DotNet")]
 public class IteratorClosureCodeGenTests
 {
+    [Fact]
+    public void DotNetIteratorCallsVirtualBaseMembersOnTheOriginalReceiver()
+    {
+        var tree = SyntaxTree.ParseText("""
+            import System.Collections.Generic.*
+
+            open class Parent {
+                private var saved: int = 0
+
+                virtual var Value: int {
+                    get => saved
+                    set { saved = value }
+                }
+
+                virtual func Values(offset: int) -> IEnumerable<int> {
+                    yield offset + 1
+                }
+            }
+
+            class Child : Parent {
+                override var Value: int {
+                    get => 99
+                    set { }
+                }
+
+                override func Values(offset: int) -> IEnumerable<int> {
+                    base.Value = offset
+                    yield base.Value
+                    for value in base.Values(offset) {
+                        yield value
+                    }
+                }
+            }
+            """);
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("IteratorBase", [tree], references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
+        var child = loaded.Assembly.GetType("Child")!;
+        var values = (IEnumerable<int>)child.GetMethod("Values")!.Invoke(Activator.CreateInstance(child), [40])!;
+        Assert.Equal(new[] { 40, 41 }, values.Take(3));
+
+        // Direct virtual base dispatch is verifiable only on the derived receiver.
+        var helpers = child.GetMethods(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+        Assert.Contains(helpers, method => method.IsPrivate && !method.IsVirtual &&
+            method.IsDefined(typeof(CompilerGeneratedAttribute)) && method.ReturnType == typeof(IEnumerable<int>) &&
+            method.GetParameters() is [{ ParameterType: var parameter }] && parameter == typeof(int));
+    }
+
+    [Fact]
+    public void DotNetIteratorForwardsGenericBaseMethodWithItsOwnTypeParameter()
+    {
+        var tree = SyntaxTree.ParseText("""
+            import System.Collections.Generic.*
+
+            open class Parent {
+                virtual func Read<T>(item: T) -> T => item
+            }
+
+            class Child : Parent {
+                func Items<T>(item: T) -> IEnumerable<T> {
+                    yield base.Read<T>(item)
+                }
+            }
+            """);
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("GenericIteratorBase", [tree], references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
+        var child = loaded.Assembly.GetType("Child")!;
+        var instance = Activator.CreateInstance(child);
+        var items = child.GetMethod("Items")!;
+        Assert.Equal(42, Assert.Single((IEnumerable<int>)items.MakeGenericMethod(typeof(int)).Invoke(instance, [42])!));
+        Assert.Equal("word", Assert.Single((IEnumerable<string>)items.MakeGenericMethod(typeof(string)).Invoke(instance, ["word"])!));
+    }
+
     [Theory]
     [InlineData("", "offset", "")]
     [InlineData("var local = offset", "local", "local += 1")]

@@ -20,6 +20,7 @@ internal class TypeGenerator
     readonly Dictionary<LambdaSymbol, LambdaClosure> _lambdaClosures = new Dictionary<LambdaSymbol, LambdaClosure>(SymbolEqualityComparer.Default);
     readonly Dictionary<MethodSymbol, LambdaClosure> _methodClosures = new Dictionary<MethodSymbol, LambdaClosure>(SymbolEqualityComparer.Default);
 
+    private Dictionary<MethodSymbol, MethodBuilder>? _baseCallBridges;
     private int _lambdaClosureOrdinal;
 
     private Compilation _compilation;
@@ -2949,6 +2950,51 @@ internal class TypeGenerator
 
         methodInfo = null!;
         return false;
+    }
+
+    // A state machine holds the derived receiver in a field. The CLI requires
+    // a direct call to a virtual base member to use the calling method's own this.
+    internal MethodBuilder GetOrCreateBaseCallBridge(MethodSymbol method, MethodInfo target)
+    {
+        _baseCallBridges ??= new(SymbolEqualityComparer.Default);
+        if (_baseCallBridges.TryGetValue(method, out var existing))
+            return existing;
+
+        var bridge = TypeBuilder!.DefineMethod(
+            $"<>__baseCall{_baseCallBridges.Count}",
+            MethodAttributes.Private | MethodAttributes.HideBySig,
+            CallingConventions.Standard);
+        var typeParameters = method.TypeParameters;
+        if (!typeParameters.IsDefaultOrEmpty)
+        {
+            // The outer helper cannot reference the nested state machine's type parameters.
+            var builders = bridge.DefineGenericParameters(typeParameters.Select(p => p.Name).ToArray());
+            target = target.MakeGenericMethod(builders);
+            CodeGen.RegisterGenericParameters(typeParameters, builders);
+        }
+
+        try
+        {
+            bridge.SetReturnType(GetMethodReturnClrType(method.ReturnType));
+            bridge.SetParameters(method.Parameters.Select(GetParameterClrType).ToArray());
+        }
+        finally
+        {
+            if (!typeParameters.IsDefaultOrEmpty)
+                CodeGen.UnregisterGenericParameters(typeParameters);
+        }
+
+        if (CodeGen.CreateCompilerGeneratedAttributeBuilder() is { } generated)
+            bridge.SetCustomAttribute(generated);
+
+        var il = bridge.GetILGenerator();
+        il.Emit(OpCodes.Ldarg_0);
+        for (var i = 0; i < method.Parameters.Length; i++)
+            il.Emit(OpCodes.Ldarg, i + 1);
+        il.Emit(OpCodes.Call, target);
+        il.Emit(OpCodes.Ret);
+        _baseCallBridges.Add(method, bridge);
+        return bridge;
     }
 
     private Type GetParameterClrType(ParameterSymbol parameter)
