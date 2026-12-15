@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Pointer and managed address conversions (2026-12-15)
+
+C# and Raven now classify pointer reinterpretation, erasure to void,
+explicit integer conversions and managed location conversions in
+`PointerConversion`. Identity still precedes this step. Matching address
+elements preserve aliases in the conversion result without mutating state
+in the caller. Target policy continues to select the representation of unit.
+
+On .NET 11, 248 focused tests and 6,804 C# parity cases passed. The isolated
+Raven component passed ILVerify and 682 shared cases. Target-specific unit
+pointer binding tests ran on the .NET host. Native execution was not tested.
+
 ## Union construction and case compatibility (2026-12-15)
 
 C# and Raven now classify carrier widening, project case arguments, reject

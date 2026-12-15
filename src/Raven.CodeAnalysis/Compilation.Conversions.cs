@@ -197,53 +197,9 @@ public partial class Compilation : UserDefinedConversionServices, NullableConver
         if (DiscriminatedUnionConversion.Classify(this, source, destination) is { } unionResult)
             return Finalize(unionResult);
 
-        bool ElementTypesAreCompatible(TypeSymbol sourceElement, TypeSymbol destinationElement)
-        {
-            if (!StandardConversion.Unalias(sourceElement).MetadataIdentityEquals(StandardConversion.Unalias(destinationElement)))
-                return false;
-
-            aliasInvolved |= sourceElement.IsAlias || destinationElement.IsAlias;
-            return true;
-        }
-
-        static bool IsPointerInteger(TypeSymbol type)
-            => type.SpecialType is SpecialType.System_SByte or SpecialType.System_Byte or
-                SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Int32 or
-                SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64 or
-                SpecialType.System_IntPtr or SpecialType.System_UIntPtr;
-
-        if (source is PointerTypeSymbol && IsPointerInteger(destination) ||
-            destination is PointerTypeSymbol && IsPointerInteger(source))
-            return Finalize(new Conversion(isImplicit: false, isPointer: true));
-
-        // A native address may be reinterpreted explicitly without changing its bits.
-        // Erasing the pointee to void is the one implicit non-identity pointer conversion.
-        if (source is PointerTypeSymbol && destination is PointerTypeSymbol pointerTarget)
-            return Finalize(new Conversion(
-                isImplicit: pointerTarget.PointedAtType.SpecialType == SpecialType.System_Void,
-                isPointer: true));
-
-        if (source is AddressTypeSymbol addressSource)
-        {
-            if (destination is RefTypeSymbol refTypeDestination &&
-                ElementTypesAreCompatible(addressSource.ReferencedType, refTypeDestination.ElementType))
-            {
-                return Finalize(new Conversion(isImplicit: true));
-            }
-
-            if (destination is PointerTypeSymbol addressPointerDestination &&
-                ElementTypesAreCompatible(addressSource.ReferencedType, addressPointerDestination.PointedAtType))
-            {
-                return Finalize(new Conversion(isImplicit: true, isPointer: true));
-            }
-        }
-
-        if (source is RefTypeSymbol refTypeSource &&
-            destination is PointerTypeSymbol pointerDestination &&
-            ElementTypesAreCompatible(refTypeSource.ElementType, pointerDestination.PointedAtType))
-        {
-            return Finalize(new Conversion(isImplicit: true, isPointer: true));
-        }
+        var pointer = PointerConversion.Classify(source, destination);
+        if (pointer.Exists)
+            return Finalize(pointer);
 
         if (source is ArrayTypeSymbol sourceArray && destination is ArrayTypeSymbol destinationArray)
             return Finalize(ArrayConversion.Classify(this, sourceArray, destinationArray, Options.AllowArrayCovariance));
