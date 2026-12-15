@@ -10,6 +10,92 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 public sealed class DeconstructPatternBindingTests
 {
     [Theory]
+    [InlineData("Narrowed", null)]
+    [InlineData("Narrowed<int>", 1)]
+    public void NominalHeadChecksCaseScopeBeforeOrdinaryBinding(string head, int? arity)
+    {
+        var services = new Services();
+        services.Instances = [services.Method(false, 2)];
+        var diagnostics = new DiagnosticBag();
+        var result = Assert.IsType<BoundDeconstructPattern>(NominalPatternDispatch.Bind(
+            services, diagnostics, ParseNominal(head), services.Input));
+        Assert.True(diagnostics.IsEmpty);
+        Assert.Same(services.Narrowed, result.NarrowedType);
+        Assert.Equal(("Narrowed", arity), Assert.Single(services.CaseLookups));
+        Assert.Equal(1, services.TypeBindings);
+    }
+
+    [Theory]
+    [InlineData("Library.Narrowed")]
+    [InlineData("Library.Narrowed<int>")]
+    public void NamespaceQualifierIsOnlyBoundOnceAndDoesNotSelectASealedCase(string head)
+    {
+        var services = SealedServices();
+        services.Instances = [services.Method(false, 2)];
+        var diagnostics = new DiagnosticBag();
+        var result = Assert.IsType<BoundDeconstructPattern>(NominalPatternDispatch.Bind(
+            services, diagnostics, ParseNominal(head), services.Input));
+        Assert.True(diagnostics.IsEmpty);
+        Assert.Same(services.Narrowed, result.NarrowedType);
+        Assert.Empty(services.CaseLookups);
+        Assert.Equal(1, services.QualifierBindings);
+        Assert.Equal(1, services.TypeBindings);
+    }
+
+    [Fact]
+    public void NamespaceQualifierIsNotReboundWhenProbingDeclaredUnionCases()
+    {
+        var services = new Services();
+        services.Instances = [services.Method(false, 2)];
+        var union = Make<UnionSymbol>(SymbolKind.Type, "Choice", TypeKind.Struct);
+        Set(union, "get_IsNullable", false);
+        Set(union, "get_IsUnion", true);
+        Set(union, "get_DeclaredCaseTypes", ImmutableArray.Create(Make<UnionCaseTypeSymbol>(SymbolKind.Type, "Narrowed")));
+        Set(union, "get_MemberTypes", ImmutableArray<TypeSymbol>.Empty);
+        var diagnostics = new DiagnosticBag();
+        var result = Assert.IsType<BoundDeconstructPattern>(NominalPatternDispatch.Bind(
+            services, diagnostics, ParseNominal("Library.Narrowed"), union));
+        Assert.True(diagnostics.IsEmpty);
+        Assert.Same(services.Narrowed, result.NarrowedType);
+        Assert.Equal(1, services.QualifierBindings);
+        Assert.Equal(1, services.TypeBindings);
+    }
+
+    [Fact]
+    public void QualifiedSealedCaseSkipsOrdinaryTypeBinding()
+    {
+        var services = SealedServices();
+        services.Qualifier = services.Input;
+        services.Selected = services.Method(false, 2);
+        var diagnostics = new DiagnosticBag();
+        var result = Assert.IsType<BoundDeconstructPattern>(NominalPatternDispatch.Bind(
+            services, diagnostics, ParseNominal("Library.Narrowed"), services.Input));
+        Assert.True(diagnostics.IsEmpty);
+        Assert.Same(services.Selected, result.DeconstructMethod);
+        Assert.Empty(services.CaseLookups);
+        Assert.Equal(1, services.QualifierBindings);
+        Assert.Equal(0, services.TypeBindings);
+    }
+
+    [Fact]
+    public void UnimportedDeclaredCaseCannotFallThroughToNominalBinding()
+    {
+        var services = new Services();
+        var union = Make<UnionSymbol>(SymbolKind.Type, "Choice", TypeKind.Struct);
+        Set(union, "get_IsNullable", false);
+        Set(union, "get_IsUnion", true);
+        Set(union, "get_DeclaredCaseTypes", ImmutableArray.Create(Make<UnionCaseTypeSymbol>(SymbolKind.Type, "Narrowed")));
+        var diagnostics = new DiagnosticBag();
+        var syntax = ParseNominal();
+        var result = Assert.IsType<BoundDiscardPattern>(NominalPatternDispatch.Bind(services, diagnostics, syntax, union));
+        Assert.Equal(BoundExpressionReason.NotFound, result.Reason);
+        var diagnostic = Assert.Single(diagnostics.AsEnumerable());
+        Assert.Equal("RAV0103", diagnostic.Id);
+        Assert.Equal(syntax.Type.Span, diagnostic.Location.SourceSpan);
+        Assert.Equal(0, services.TypeBindings);
+    }
+
+    [Theory]
     [InlineData(".Narrowed", false)]
     [InlineData(".Narrowed(_, _)", true)]
     public void LeadingDotUsesUniqueMemberWithoutTypeImport(string source, bool deconstruct)
@@ -453,20 +539,23 @@ public sealed class DeconstructPatternBindingTests
         return services;
     }
 
-    private static NominalDeconstructionPatternSyntax ParseNominal()
-        => SyntaxTree.ParseText("let result = input is Narrowed(B: _, A: _)").GetRoot().DescendantNodes()
+    private static NominalDeconstructionPatternSyntax ParseNominal(string head = "Narrowed")
+        => SyntaxTree.ParseText($"let result = input is {head}(B: _, A: _)").GetRoot().DescendantNodes()
             .OfType<NominalDeconstructionPatternSyntax>().Single();
 
     private static PositionalPatternSyntax Parse(string elements)
         => SyntaxTree.ParseText($"let ({elements}) = input").GetRoot().DescendantNodes()
             .OfType<PositionalPatternSyntax>().Single();
 
-    private sealed class Services : PositionalPatternServices, NominalPatternServices
+    private sealed class Services : NominalPatternDispatchServices, UnionCasePatternServices
     {
         public Services()
         {
             foreach (var type in new[] { Input, Narrowed })
             {
+                Set(type, "get_IsNullable", false);
+                Set(type, "get_IsSealedHierarchy", false);
+                Set(type, "get_PermittedDirectSubtypes", ImmutableArray<NamedTypeSymbol>.Empty);
                 Set(type, "get_Arity", 0);
                 Set(type, "get_IsUnion", false);
                 Set(type, "get_IsUnionCase", false);
@@ -474,6 +563,38 @@ public sealed class DeconstructPatternBindingTests
                 Set(type, "get_TypeParameters", ImmutableArray<TypeParameterSymbol>.Empty);
             }
         }
+
+        public UnionCasePatternServices UnionCases => this;
+        public Symbol? ContainingSymbol => null;
+        public TypeSymbol ObjectType => Input;
+        public TypeSymbol UnitType => throw new InvalidOperationException();
+        public TypeSymbol? Qualifier { get; set; }
+        public int QualifierBindings { get; private set; }
+        public int TypeBindings { get; private set; }
+        public List<(string, int?)> CaseLookups { get; } = [];
+
+        public bool HasCase(string name, int? arity)
+        {
+            CaseLookups.Add((name, arity));
+            return false;
+        }
+
+        public BoundExpression BindType(TypeSyntax syntax)
+        {
+            if (syntax is IdentifierNameSyntax { Identifier.ValueText: "Library" })
+            {
+                QualifierBindings++;
+                return Qualifier is null
+                    ? new BoundNamespaceExpression(Make<NamespaceSymbol>(SymbolKind.Namespace, "Library"))
+                    : new BoundTypeExpression(Qualifier);
+            }
+
+            TypeBindings++;
+            return new BoundTypeExpression(Narrowed);
+        }
+
+        public IEnumerable<NamedTypeSymbol> Candidates(string name) => [Narrowed];
+        public TypeSymbol ResolveMemberType(TypeSyntax syntax) => Narrowed;
 
         public Symbol ErrorSymbol => ErrorType;
         public bool CanMatch(TypeSymbol input, TypeSymbol target) => Compatible;

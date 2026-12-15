@@ -18,7 +18,8 @@ internal static class UnionCasePatternBinding
 {
     internal static BoundPattern? TryBind(UnionCasePatternServices services, DiagnosticBag diagnostics,
         string name, TypeSymbol? qualifier, TypeSymbol? input, ImmutableArray<PatternSyntax> arguments,
-        VariableDesignationSyntax? designation, Location nameLocation, Location argumentsLocation, bool bareIdentifier)
+        VariableDesignationSyntax? designation, Location nameLocation, Location argumentsLocation, bool bareIdentifier,
+        NominalDeconstructionPatternSyntax? nominal = null)
     {
         var lookup = (qualifier ?? input)?.GetNonNullableType();
         if (lookup is null)
@@ -42,7 +43,7 @@ internal static class UnionCasePatternBinding
             if (accessor is null)
                 return bareIdentifier ? null : new BoundDiscardPattern(services.ErrorType, BoundExpressionReason.NotFound);
 
-            var bound = BindArguments(services, diagnostics, variant, arguments, argumentsLocation);
+            var bound = BindArguments(services, diagnostics, variant, arguments, argumentsLocation, nominal);
             var designator = bareIdentifier ? null : services.BindDesignation(designation, variant);
             return new BoundCasePattern(variant, accessor, bound, designator);
         }
@@ -57,10 +58,13 @@ internal static class UnionCasePatternBinding
     }
 
     private static ImmutableArray<BoundPattern> BindArguments(UnionCasePatternServices services, DiagnosticBag diagnostics,
-        UnionCaseTypeSymbol variant, ImmutableArray<PatternSyntax> arguments, Location location)
+        UnionCaseTypeSymbol variant, ImmutableArray<PatternSyntax> arguments, Location location,
+        NominalDeconstructionPatternSyntax? nominal)
     {
         var parameters = variant.ConstructorParameters;
-        if (arguments.IsEmpty)
+        var elements = nominal?.ArgumentList.Arguments ?? default;
+        var count = nominal is null ? arguments.Length : elements.Count;
+        if (count == 0)
         {
             if (parameters.IsEmpty)
                 return ImmutableArray<BoundPattern>.Empty;
@@ -74,13 +78,16 @@ internal static class UnionCasePatternBinding
             }
         }
 
-        if (arguments.Length != parameters.Length)
-            diagnostics.ReportCasePatternArgumentCountMismatch(variant.Name, parameters.Length, arguments.Length, location);
+        if (count != parameters.Length)
+            diagnostics.ReportCasePatternArgumentCountMismatch(variant.Name, parameters.Length, count, location);
 
-        var bound = ImmutableArray.CreateBuilder<BoundPattern>(Math.Max(parameters.Length, arguments.Length));
-        for (var i = 0; i < arguments.Length; i++)
-            bound.Add(services.BindArgument(arguments[i], i < parameters.Length ? parameters[i].Type : null));
-        for (var i = arguments.Length; i < parameters.Length; i++)
+        var bound = ImmutableArray.CreateBuilder<BoundPattern>(Math.Max(parameters.Length, count));
+        for (var i = 0; i < count; i++)
+        {
+            var argument = nominal is null ? arguments[i] : elements[i].Pattern;
+            bound.Add(services.BindArgument(argument, i < parameters.Length ? parameters[i].Type : null));
+        }
+        for (var i = count; i < parameters.Length; i++)
             bound.Add(new BoundDiscardPattern(parameters[i].Type, BoundExpressionReason.TypeMismatch));
         return bound.MoveToImmutable();
     }

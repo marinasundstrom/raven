@@ -11,6 +11,25 @@ namespace Raven.CodeAnalysis.Tests.Semantics;
 public sealed class UnionPatternAccessorTests
 {
     [Fact]
+    public void NominalCaseReadsPayloadsDirectlyInSourceOrder()
+    {
+        var services = new PatternServices();
+        var first = Type("First");
+        var second = Type("Second");
+        var carrier = WithCase(first, second);
+        var syntax = SyntaxTree.ParseText("let result = value is Item(let left, let right)").GetRoot()
+            .DescendantNodes().OfType<NominalDeconstructionPatternSyntax>().Single();
+        var diagnostics = new DiagnosticBag();
+        var result = Assert.IsType<BoundCasePattern>(UnionCasePatternBinding.TryBind(services, diagnostics,
+            "Item", null, carrier, [], null, syntax.Type.GetLocation(), syntax.ArgumentList.GetLocation(), false, syntax));
+        Assert.True(diagnostics.IsEmpty);
+        Assert.Equal(2, result.Arguments.Length);
+        Assert.Same(first, result.Arguments[0].Type);
+        Assert.Same(second, result.Arguments[1].Type);
+        Assert.Equal(syntax.ArgumentList.Arguments.Select(e => e.Pattern.Span), services.BoundSpans);
+    }
+
+    [Fact]
     public void InferenceUsesUniqueClosedMemberEvenWhenDefinitionIsVisibleTwice()
     {
         var definition = Type("Box");
@@ -206,12 +225,14 @@ public sealed class UnionPatternAccessorTests
         public TypeSymbol ErrorType { get; } = Type("Error");
         public TypeSymbol UnitType { get; } = Type("Unit");
         public List<TypeSymbol?> Expected { get; } = [];
+        public List<Raven.CodeAnalysis.Text.TextSpan> BoundSpans { get; } = [];
 
         public PatternServices() => Set(UnitType, "get_SpecialType", SpecialType.System_Unit);
 
         public BoundPattern BindArgument(PatternSyntax syntax, TypeSymbol? expected)
         {
             Expected.Add(expected);
+            BoundSpans.Add(syntax.Span);
             return new BoundDiscardPattern(expected ?? ErrorType);
         }
 

@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Nominal pattern dispatch (2026-12-15)
+
+C# and Raven now share the ordering of declared union cases, sealed
+hierarchy cases, structural union members and ordinary deconstruction.
+Simple and generic names use the same identifier lookup. A qualified
+head resolves its prefix once and keeps namespace qualification distinct
+from case selection. Union payload binding reads the original nominal
+arguments in source order without copying them into another array.
+An absent capture on a parameterless member declaration uses a discard.
+
+On .NET 11, 528 focused tests passed. A final qualifier lookup regression
+was included in the 6,303 passing C# parity cases and in the 84 shared
+cases run against the isolated Raven components. IL verification passed.
+The focused suite included imported member execution and neoCLR semantic
+checks with host references. Native execution and full bootstrap remain
+unverified.
+
 ## Structural union member patterns (2026-12-15)
 
 C# and Raven share the lookup rules for nominal and property patterns

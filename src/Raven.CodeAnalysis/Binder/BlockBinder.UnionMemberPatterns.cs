@@ -4,8 +4,20 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : UnionMemberLookupServices
+partial class BlockBinder : NominalPatternDispatchServices
 {
+    UnionCasePatternServices NominalPatternDispatchServices.UnionCases => this;
+
+    Symbol? NominalPatternDispatchServices.ContainingSymbol => _containingSymbol;
+
+    TypeSymbol NominalPatternDispatchServices.ObjectType => Compilation.GetSpecialType(SpecialType.System_Object);
+
+    BoundExpression NominalPatternDispatchServices.BindType(TypeSyntax syntax)
+        => BindTypeSyntaxAsExpression(syntax);
+
+    bool NominalPatternDispatchServices.HasCase(string name, int? arity)
+        => HasUnionCase(name, arity);
+
     IEnumerable<NamedTypeSymbol> UnionMemberLookupServices.Candidates(string name)
         => LookupNamedTypeCandidates(name);
 
