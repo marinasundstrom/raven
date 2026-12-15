@@ -7,8 +7,7 @@ partial class BlockBinder : DictionaryPatternServices
     TypeSymbol DictionaryPatternServices.ErrorType => Compilation.ErrorTypeSymbol;
 
     NamedTypeSymbol? DictionaryPatternServices.ResolveReceiver(TypeSymbol type)
-        => type is NamedTypeSymbol named && TryGetDictionaryInterfaceInfo(named, out var receiver, out _, out _)
-            ? receiver : null;
+        => type is NamedTypeSymbol named ? DictionaryExpressionBinding.Receiver(named) : null;
 
     BoundExpression DictionaryPatternServices.BindKey(ExpressionSyntax syntax, TypeSymbol keyType)
     {

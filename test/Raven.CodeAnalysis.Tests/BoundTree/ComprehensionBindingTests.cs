@@ -10,6 +10,84 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 public sealed class ComprehensionBindingTests
 {
     [Fact]
+    public void TypedDictionaryBindsEachPairBeforeConvertingBothParts()
+    {
+        var services = new Services();
+        var provider = services.CreateDictionary();
+        var result = BindDictionaryLiteral(services, "a: b, ...c: d", provider);
+        var dictionary = Assert.IsType<BoundDictionaryExpression>(result);
+        Assert.Same(provider, dictionary.Type);
+        Assert.Same(services.AddMethod, dictionary.CollectionSymbol);
+        Assert.Equal(["bind a", "bind b", "convert a", "convert b", "bind c", "bind d", "convert c", "convert d"], services.Events);
+        Assert.Equal(2, dictionary.Elements.Count());
+        Assert.All(dictionary.Elements, element =>
+        {
+            var entry = Assert.IsType<DictionaryEntryBinding>(element);
+            Assert.Same(services.Key, entry.Key.Type);
+            Assert.Same(services.Value, entry.Value.Type);
+        });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DictionaryProviderAndExposedInterfaceRemainDistinct(bool inferred)
+    {
+        var services = new Services();
+        var provider = services.CreateDictionary();
+        var contract = services.Exposed;
+        services.Inputs.Enqueue(services.Key);
+        services.Inputs.Enqueue(services.Value);
+        var result = BindDictionaryLiteral(services, "a: b", inferred ? null : contract);
+        Assert.Same(provider, Assert.IsType<BoundDictionaryExpression>(result).Type);
+        Assert.Same(contract, services.ConversionTarget);
+        Assert.Equal(inferred, services.Inferred);
+        Assert.Equal(inferred ? 0 : 2, services.Inputs.Count);
+    }
+
+    [Fact]
+    public void DictionaryReceiverUsesInheritedReadonlyContract()
+    {
+        var services = new Services();
+        var provider = services.CreateDictionary();
+        Set(provider, "get_AllInterfaces", ImmutableArray.Create(services.Exposed));
+        Assert.Same(services.Exposed, DictionaryExpressionBinding.Receiver(provider));
+        Assert.True(DictionaryExpressionBinding.IsCandidate(provider));
+    }
+
+    [Theory]
+    [InlineData("a: b, c", false, "collection element")]
+    [InlineData("a: b", true, "array element")]
+    public void DictionaryRejectsMixedAndArrayShapesBeforeBinding(string source, bool array, string destination)
+    {
+        var services = new Services();
+        Assert.IsType<BoundErrorExpression>(BindDictionaryLiteral(services, source, null, array));
+        Assert.Equal([destination], services.Events);
+    }
+
+    [Fact]
+    public void TypedDictionarySpreadChecksKeyThenValueWithoutTargetTypingTheSource()
+    {
+        var services = new Services();
+        var provider = services.CreateDictionary();
+        var pair = Named("A", "System.Collections.Generic.KeyValuePair`2");
+        Set(pair, "get_TypeArguments", ImmutableArray.Create(services.Item, services.Value));
+        var array = Make<ArrayTypeSymbol>(SymbolKind.Type, "Pairs", TypeKind.Array);
+        Set(array, "get_ElementType", pair);
+        services.Inputs.Enqueue(array);
+        var result = BindDictionaryLiteral(services, "a: b, ...pairs", provider);
+        var spread = Assert.IsType<DictionarySpreadBinding>(Assert.IsType<BoundDictionaryExpression>(result).Elements.Last());
+        Assert.Same(array, spread.Expression.Type);
+        Assert.Equal([(services.Item, services.Key), (services.Value, services.Value)], services.CheckedSpread);
+    }
+
+    private static BoundExpression BindDictionaryLiteral(Services services, string source, TypeSymbol? target, bool array = false)
+    {
+        var syntax = SyntaxTree.ParseText($"let result = [{source}]").GetRoot().DescendantNodes().OfType<CollectionExpressionSyntax>().Single();
+        return DictionaryExpressionBinding.Bind(services, new DiagnosticBag(), syntax, syntax.Elements, target, array);
+    }
+
+    [Fact]
     public void DictionaryInferenceBindsPairsInOrderAndMergesColumnsSeparately()
     {
         var services = new Services();
@@ -330,8 +408,74 @@ public sealed class ComprehensionBindingTests
         return result;
     }
 
-    private sealed class Services : DictionaryElementServices, CollectionLengthServices
+    private sealed class Services : DictionaryExpressionServices, CollectionLengthServices
     {
+        public NamedTypeSymbol Exposed { get; } = Named("A", "System.Collections.Generic.IReadOnlyDictionary`2");
+        public NamedTypeSymbol Provider { get; } = Named("A", "Example.Provider");
+        public MethodSymbol AddMethod { get; } = Make<MethodSymbol>(SymbolKind.Method, "Add");
+        public NamedTypeSymbol? ConversionTarget { get; private set; }
+        public bool Inferred { get; private set; }
+        public List<(TypeSymbol Source, TypeSymbol Target)> CheckedSpread { get; } = [];
+
+        public NamedTypeSymbol CreateDictionary()
+        {
+            Set(Exposed, "get_TypeKind", TypeKind.Interface);
+            Set(Exposed, "get_TypeArguments", ImmutableArray.Create(Key, Value));
+            var key = Make<ParameterSymbol>(SymbolKind.Parameter, "key");
+            var value = Make<ParameterSymbol>(SymbolKind.Parameter, "value");
+            Set(key, "get_Type", Key);
+            Set(value, "get_Type", Value);
+            Set(AddMethod, "get_IsStatic", false);
+            Set(AddMethod, "get_Parameters", ImmutableArray.Create(key, value));
+            var ignored = Make<MethodSymbol>(SymbolKind.Method, "Add");
+            Set(ignored, "get_IsStatic", true);
+            Set(Provider, "GetMembers", ImmutableArray.Create<Symbol>(ignored, AddMethod));
+            return Provider;
+        }
+
+        public DictionaryTarget? DefaultTarget(DictionaryElementTypes types, SyntaxNode syntax)
+        {
+            Assert.Same(Key, types.Key);
+            Assert.Same(Value, types.Value);
+            return new DictionaryTarget(Provider, Exposed);
+        }
+
+        public NamedTypeSymbol? InterfaceProvider(TypeSymbol key, TypeSymbol value)
+        {
+            Assert.Same(Key, key);
+            Assert.Same(Value, value);
+            return Provider;
+        }
+
+        public BoundExpression ConvertDictionary(BoundExpression expression, NamedTypeSymbol target, SyntaxNode syntax, bool inferred)
+        {
+            ConversionTarget = target;
+            Inferred = inferred;
+            return expression;
+        }
+
+        public BoundExpression InvalidDictionary(SyntaxNode syntax, string? destination)
+        {
+            Events.Add(destination ?? "error");
+            return new BoundErrorExpression(ErrorType);
+        }
+
+        public BoundExpression BindPart(ExpressionSyntax syntax, TypeSymbol? target)
+        {
+            Events.Add("bind " + syntax.ToString().Trim());
+            return new BoundTypeExpression(target ?? Assert.IsAssignableFrom<TypeSymbol>(Inputs.Dequeue()));
+        }
+
+        public BoundExpression ConvertPart(ExpressionSyntax syntax, BoundExpression expression, TypeSymbol target)
+        {
+            Events.Add("convert " + syntax.ToString().Trim());
+            Assert.Same(target, expression.Type);
+            return expression;
+        }
+
+        public void CheckSpread(ExpressionSyntax syntax, TypeSymbol source, TypeSymbol target)
+            => CheckedSpread.Add((source, target));
+
         public TypeSymbol ErrorType { get; } = Named("A", "Example.Error");
         public bool HasDictionaryEntryType { get; init; } = true;
         public bool InvalidSource { get; init; }

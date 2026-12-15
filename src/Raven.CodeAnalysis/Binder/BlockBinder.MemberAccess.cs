@@ -1608,8 +1608,7 @@ partial class BlockBinder
                 return plainType;
 
             if (plainType is NamedTypeSymbol namedType &&
-                (TryGetDictionaryInterfaceElementTypes(namedType, out _, out _) ||
-                 TryGetDictionaryAddSignature(namedType, out _, out _, out _) ||
+                (DictionaryExpressionBinding.IsCandidate(namedType) ||
                  TryGetCollectionBuilderInfo(namedType, out _, out _)))
             {
                 return type;

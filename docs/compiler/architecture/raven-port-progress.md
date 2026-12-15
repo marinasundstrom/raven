@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Dictionary expression binding (2026-12-15)
+
+C# and Raven now validate dictionary shape, bind entries, spreads and
+comprehensions, select the two-parameter instance Add method and preserve
+the distinction between the exposed type and its construction provider.
+A builder sized to the syntax list transfers its storage without a final
+copy. Receiver lookup checks the type and its interfaces directly and
+also serves dictionary patterns, union candidates and member access.
+
+The host still supplies expression binding, conversions, diagnostics and
+target defaults. Explicit IDictionary and IReadOnlyDictionary targets
+retain their existing .NET Dictionary provider. Native map construction
+remains a separate target concern.
+
+On .NET 11, 364 focused tests and 6,461 C# parity cases passed, including
+the contextual guard fix and host-side neoCLR collection checks. The
+isolated Raven binder passed 288 shared tests and IL verification with
+temporary friend access and relaxed BoundPattern closure in a reference
+copy. Full bootstrapping and native neoCLR execution remain unverified.
+
 ## Contextual names in typed guards (2026-12-15)
 
 Porting dictionary binding exposed a parser discrepancy in

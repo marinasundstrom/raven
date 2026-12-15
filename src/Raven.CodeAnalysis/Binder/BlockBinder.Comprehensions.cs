@@ -2,8 +2,62 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : DictionaryElementServices, CollectionLengthServices
+partial class BlockBinder : DictionaryExpressionServices, CollectionLengthServices
 {
+    DictionaryTarget? DictionaryExpressionServices.DefaultTarget(DictionaryElementTypes types, SyntaxNode syntax)
+        => TryResolveDefaultCollectionTypes(Compilation.DefaultKeyedCollectionTypes, [types.Key, types.Value], syntax,
+            out var exposed, out var implementation) ? new DictionaryTarget(implementation, exposed) : null;
+
+    NamedTypeSymbol? DictionaryExpressionServices.InterfaceProvider(TypeSymbol key, TypeSymbol value)
+        => Compilation.GetTypeByMetadataName("System.Collections.Generic.Dictionary`2") is NamedTypeSymbol definition
+            ? (NamedTypeSymbol)definition.Construct(key, value) : null;
+
+    BoundExpression DictionaryExpressionServices.ConvertDictionary(BoundExpression expression, NamedTypeSymbol target,
+        SyntaxNode syntax, bool inferred)
+    {
+        if (inferred)
+            return ConvertDefaultCollection(expression, target, syntax);
+
+        var conversion = Compilation.ClassifyConversion(expression.Type!, target);
+        return conversion.Exists && conversion.IsImplicit
+            ? ApplyConversion(expression, target, conversion, syntax) : expression;
+    }
+
+    BoundExpression DictionaryExpressionServices.InvalidDictionary(SyntaxNode syntax, string? destination)
+    {
+        if (destination is not null)
+            ReportCannotConvertFromTypeToType("dictionary entry", destination, syntax.GetLocation());
+        return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
+    }
+
+    BoundExpression DictionaryExpressionServices.BindPart(ExpressionSyntax syntax, TypeSymbol? target)
+        => target is null or { TypeKind: TypeKind.Error } ? BindExpression(syntax) : BindExpressionWithTargetType(syntax, target);
+
+    BoundExpression DictionaryExpressionServices.ConvertPart(ExpressionSyntax syntax, BoundExpression expression, TypeSymbol target)
+    {
+        if (target.TypeKind == TypeKind.Error || expression.Type is not { TypeKind: not TypeKind.Error } source ||
+            !ShouldAttemptConversion(expression))
+            return expression;
+
+        if (IsAssignable(target, source, out var conversion))
+            return ApplyConversion(expression, target, conversion, syntax);
+
+        ReportDictionaryConversion(syntax, source, target);
+        return expression;
+    }
+
+    void DictionaryExpressionServices.CheckSpread(ExpressionSyntax syntax, TypeSymbol source, TypeSymbol target)
+    {
+        if (!IsAssignable(target, source, out _))
+            ReportDictionaryConversion(syntax, source, target);
+    }
+
+    private void ReportDictionaryConversion(ExpressionSyntax syntax, TypeSymbol source, TypeSymbol target)
+        => ReportCannotConvertFromTypeToType(
+            source.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            syntax.GetLocation());
+
     TypeSymbol? DictionaryElementServices.BindElementType(ExpressionSyntax syntax) => BindExpression(syntax).Type;
 
     void DictionaryElementServices.ReportConflict(TypeSymbol left, TypeSymbol right, SyntaxNode syntax)

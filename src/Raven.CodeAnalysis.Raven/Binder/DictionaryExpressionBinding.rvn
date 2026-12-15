@@ -1,0 +1,148 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly record struct DictionaryTarget(Implementation: NamedTypeSymbol, Exposed: NamedTypeSymbol)
+
+internal interface DictionaryExpressionServices : DictionaryElementServices {
+    func DefaultTarget(types: DictionaryElementTypes, syntax: SyntaxNode) -> DictionaryTarget?
+
+    func InterfaceProvider(key: TypeSymbol, value: TypeSymbol) -> NamedTypeSymbol?
+
+    func ConvertDictionary(expression: BoundExpression, target: NamedTypeSymbol, syntax: SyntaxNode, inferred: bool) -> BoundExpression
+
+    func InvalidDictionary(syntax: SyntaxNode, destination: string?) -> BoundExpression
+
+    func BindPart(syntax: ExpressionSyntax, target: TypeSymbol?) -> BoundExpression
+
+    func ConvertPart(syntax: ExpressionSyntax, expression: BoundExpression, target: TypeSymbol) -> BoundExpression
+
+    func CheckSpread(syntax: ExpressionSyntax, source: TypeSymbol, target: TypeSymbol) -> unit
+}
+
+internal static class DictionaryExpressionBinding {
+    internal static func Bind(services: DictionaryExpressionServices, diagnostics: DiagnosticBag,
+        syntax: SyntaxNode, elements: SeparatedSyntaxList<CollectionElementSyntax>, target: TypeSymbol?, array: bool) -> BoundExpression {
+        if array {
+            return services.InvalidDictionary(syntax, "array element")
+        }
+
+        for i in 0..elements.Count {
+            if elements[i] is not (DictionaryElementSyntax or DictionarySpreadElementSyntax or
+                SpreadElementSyntax or DictionaryComprehensionElementSyntax) {
+                return services.InvalidDictionary(syntax, "collection element")
+            }
+        }
+
+        if let named: NamedTypeSymbol = target {
+            if named.TypeKind == TypeKind.Interface {
+                if let contract: NamedTypeSymbol = Receiver(named) {
+                    let arguments = contract.TypeArguments
+                    if let provider: NamedTypeSymbol = services.InterfaceProvider(arguments[0], arguments[1]) {
+                        let concrete = BindTarget(services, diagnostics, syntax, elements, provider)
+                        return services.ConvertDictionary(concrete, named, syntax, inferred: false)
+                    }
+                }
+            }
+            return BindTarget(services, diagnostics, syntax, elements, named)
+        }
+
+        let types: DictionaryElementTypes = DictionaryElementInference.Infer(services, diagnostics, elements) else {
+            return services.InvalidDictionary(syntax, null)
+        }
+        let resolved: DictionaryTarget = services.DefaultTarget(types, syntax) else {
+            return services.InvalidDictionary(syntax, null)
+        }
+
+        let dictionary = BindTarget(services, diagnostics, syntax, elements, resolved.Implementation)
+        if dictionary.Type?.TypeKind == TypeKind.Error {
+            return dictionary
+        }
+        return services.ConvertDictionary(dictionary, resolved.Exposed, syntax, inferred: true)
+    }
+
+    private static func BindTarget(services: DictionaryExpressionServices, diagnostics: DiagnosticBag,
+        syntax: SyntaxNode, elements: SeparatedSyntaxList<CollectionElementSyntax>, target: NamedTypeSymbol) -> BoundExpression {
+        let add: MethodSymbol = FindAdd(target) else {
+            return services.InvalidDictionary(syntax, target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat))
+        }
+
+        let parameters = add.Parameters
+        let key = parameters[0].Type
+        let value = parameters[1].Type
+        let bound = ImmutableArray.CreateBuilder<DictionaryElementBinding>(elements.Count)
+        for i in 0..elements.Count {
+            match elements[i] {
+                DictionaryElementSyntax entry => {
+                    bound.Add(Entry(services, entry.Key, entry.Value, key, value))
+                }
+                DictionarySpreadElementSyntax single => {
+                    bound.Add(Entry(services, single.Key, single.Value, key, value))
+                }
+                SpreadElementSyntax spread => {
+                    let expression = services.BindPart(spread.Expression, null)
+                    if let pair: DictionaryElementTypes = DictionaryElementInference.Spread(expression.Type) {
+                        services.CheckSpread(spread.Expression, pair.Key, key)
+                        services.CheckSpread(spread.Expression, pair.Value, value)
+                    } else {
+                        DiagnosticBagExtensions.ReportSpreadSourceMustBeEnumerable(diagnostics,
+                            expression.Type?.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat) ?? "error",
+                            spread.Expression.GetLocation())
+                    }
+                    bound.Add(DictionarySpreadBinding(expression))
+                }
+                DictionaryComprehensionElementSyntax comprehension => {
+                    bound.Add(ComprehensionSourceBinding.BindDictionary(services, diagnostics, comprehension, key, value))
+                }
+                _ => {
+                    return services.InvalidDictionary(syntax, "collection element")
+                }
+            }
+        }
+        return BoundDictionaryExpression(target, bound.MoveToImmutable(), add)
+    }
+
+    private static func Entry(services: DictionaryExpressionServices, keySyntax: ExpressionSyntax,
+        valueSyntax: ExpressionSyntax, keyType: TypeSymbol, valueType: TypeSymbol) -> DictionaryEntryBinding {
+        let key = services.BindPart(keySyntax, keyType)
+        let value = services.BindPart(valueSyntax, valueType)
+        return DictionaryEntryBinding(services.ConvertPart(keySyntax, key, keyType),
+            services.ConvertPart(valueSyntax, value, valueType))
+    }
+
+    internal static func IsCandidate(type: NamedTypeSymbol) -> bool =>
+        Receiver(type) is not null || FindAdd(type) is not null
+
+    private static func FindAdd(type: NamedTypeSymbol) -> MethodSymbol? {
+        for member in type.GetMembers("Add") {
+            if let MethodSymbol { IsStatic: false, Parameters.Length: 2 } method = member {
+                return method
+            }
+        }
+        return null
+    }
+
+    internal static func Receiver(type: NamedTypeSymbol) -> NamedTypeSymbol? {
+        if IsDictionary(type) {
+            return type
+        }
+        for contract in type.AllInterfaces {
+            if IsDictionary(contract) {
+                return contract
+            }
+        }
+        return null
+    }
+
+    private static func IsDictionary(type: NamedTypeSymbol) -> bool {
+        if type.TypeArguments.Length != 2 {
+            return false
+        }
+        let definition: NamedTypeSymbol = type.OriginalDefinition else {
+            return false
+        }
+        let name = definition.ToFullyQualifiedMetadataName()
+        return name == "System.Collections.Generic.IDictionary`2" || name == "System.Collections.Generic.IReadOnlyDictionary`2"
+    }
+}
