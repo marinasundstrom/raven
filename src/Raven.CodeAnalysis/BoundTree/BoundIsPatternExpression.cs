@@ -550,23 +550,16 @@ internal partial class BlockBinder
 
         var bound = syntax switch
         {
-            ParenthesizedPatternSyntax parenthesized => BindPattern(parenthesized.Pattern, inputType),
-            GuardedPatternSyntax guarded => BindGuardedPattern(guarded, inputType),
-            DiscardPatternSyntax discard => BindDiscardPattern(discard),
             ConstantPatternSyntax constant => BindConstantPattern(constant, inputType),
             VariablePatternSyntax variable => BindVariablePattern(variable, inputType),
             DeclarationPatternSyntax d => BindDeclarationPattern(d, inputType),
             PositionalPatternSyntax t => BindPositionalPattern(t, inputType),
             SequencePatternSyntax s => BindSequencePattern(s, inputType),
             DictionaryPatternSyntax d => BindDictionaryPattern(d, inputType),
-            UnaryPatternSyntax u => BindUnaryPattern(u, inputType),
-            BinaryPatternSyntax b => BindBinaryPattern(b, inputType),
             MemberPatternSyntax c => BindCasePattern(c, inputType),
             NominalDeconstructionPatternSyntax r => BindNominalDeconstructionPattern(r, inputType),
             PropertyPatternSyntax p => BindPropertyPattern(p, inputType),
-            ComparisonPatternSyntax r => BindComparisonPattern(r, inputType),
-            RangePatternSyntax rp => BindRangePattern(rp, inputType?.GetNonNullableType()),
-            _ => BindUnsupportedPattern(syntax)
+            _ => PatternOperatorBinding.Bind(this, _diagnostics, syntax, inputType)
         };
 
         CacheBoundNode(syntax, bound);
@@ -576,196 +569,6 @@ internal partial class BlockBinder
             => declaration.Designation is null
                || declaration.Designation is SingleVariableDesignationSyntax { Identifier.IsMissing: true }
                || declaration.Designation is SingleVariableDesignationSyntax { Identifier.Kind: SyntaxKind.None };
-    }
-
-    private BoundPattern BindGuardedPattern(GuardedPatternSyntax syntax, TypeSymbol? inputType)
-    {
-        var pattern = BindPattern(syntax.Pattern, inputType);
-
-        BoundPattern? guardPattern = null;
-        BoundExpression? guardExpression = null;
-
-        switch (syntax.WhenClause.Guard)
-        {
-            case PatternSyntax patternSyntax:
-                guardPattern = BindPattern(patternSyntax, inputType);
-                break;
-
-            case ExpressionSyntax expressionSyntax:
-                guardExpression = BindBooleanComprehensionCondition(expressionSyntax);
-                break;
-        }
-
-        return new BoundGuardedPattern(pattern, guardPattern, guardExpression, pattern.Reason);
-    }
-
-    private BoundPattern BindComparisonPattern(ComparisonPatternSyntax syntax, TypeSymbol? inputType)
-    {
-        inputType ??= Compilation.GetSpecialType(SpecialType.System_Object);
-        inputType = inputType.GetNonNullableType();
-
-        BoundComparisonPatternOperator @operator;
-        switch (syntax.Kind)
-        {
-            case SyntaxKind.EqualsPattern:
-                @operator = BoundComparisonPatternOperator.Equals;
-                break;
-            case SyntaxKind.NotEqualsPattern:
-                @operator = BoundComparisonPatternOperator.NotEquals;
-                break;
-            case SyntaxKind.GreaterThanPattern:
-                @operator = BoundComparisonPatternOperator.GreaterThan;
-                break;
-            case SyntaxKind.GreaterThanOrEqualPattern:
-                @operator = BoundComparisonPatternOperator.GreaterThanOrEqual;
-                break;
-            case SyntaxKind.LessThanPattern:
-                @operator = BoundComparisonPatternOperator.LessThan;
-                break;
-            case SyntaxKind.LessThanOrEqualPattern:
-                @operator = BoundComparisonPatternOperator.LessThanOrEqual;
-                break;
-            default:
-                return BindUnsupportedPattern(syntax);
-        }
-
-        // RHS is an EXPRESSION (already parsed that way)
-        var value = BindExpression(syntax.Expression);
-
-        if (inputType.TypeKind == TypeKind.Error || value.Type?.TypeKind == TypeKind.Error)
-            return new BoundComparisonPattern(inputType, @operator, value, BoundExpressionReason.TypeMismatch);
-
-        // The pattern compares: (inputType <op> valueConvertedToInputType)
-        // so we want RHS to be convertible to inputType.
-        if (value.Type is null)
-        {
-            // Defensive: should not happen often
-            return new BoundComparisonPattern(inputType, @operator, value, BoundExpressionReason.MissingType);
-        }
-
-        var valueType = value.Type.GetNonNullableType();
-        if (!SymbolEqualityComparer.Default.Equals(valueType, inputType))
-        {
-            _diagnostics.Report(Diagnostic.Create(
-                CompilerDiagnostics.ComparisonPatternCannotConvert,
-                syntax.Expression.GetLocation(),
-                value.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                inputType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)));
-
-            return new BoundComparisonPattern(inputType, @operator, value, BoundExpressionReason.TypeMismatch);
-        }
-
-        if (IsEqualityOperator(@operator))
-            return new BoundComparisonPattern(inputType, @operator, value);
-
-        if (!IsOrderableType(inputType))
-        {
-            _diagnostics.ReportComparisonPatternNotSupported(
-                syntax.OperatorToken,
-                inputType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                syntax.GetLocation());
-
-            return new BoundComparisonPattern(inputType, @operator, value, BoundExpressionReason.TypeMismatch);
-        }
-
-        return new BoundComparisonPattern(inputType, @operator, value);
-    }
-
-    private BoundPattern BindRangePattern(RangePatternSyntax syntax, TypeSymbol? inputType)
-    {
-        inputType ??= Compilation.GetSpecialType(SpecialType.System_Object);
-        inputType = inputType.GetNonNullableType();
-
-        if (inputType.TypeKind == TypeKind.Error)
-            return new BoundRangePattern(inputType, null, null, reason: BoundExpressionReason.TypeMismatch);
-
-        if (!IsOrderableType(inputType))
-        {
-            // Relational-pattern diagnostic reused for range patterns.
-            var dotDotToken = syntax.DotDotToken;
-            _diagnostics.ReportComparisonPatternNotSupported(
-                dotDotToken,
-                inputType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                syntax.GetLocation());
-
-            return new BoundRangePattern(inputType, null, null, reason: BoundExpressionReason.TypeMismatch);
-        }
-
-        BoundExpression? lowerBound = null;
-        BoundExpression? upperBound = null;
-
-        if (syntax.LowerBound is not null)
-        {
-            lowerBound = BindExpression(syntax.LowerBound);
-            if (lowerBound.Type is not null && lowerBound.Type.TypeKind != TypeKind.Error)
-            {
-                var lowerType = lowerBound.Type.GetNonNullableType();
-                if (!SymbolEqualityComparer.Default.Equals(lowerType, inputType))
-                {
-                    _diagnostics.Report(Diagnostic.Create(
-                        CompilerDiagnostics.ComparisonPatternCannotConvert,
-                        syntax.LowerBound.GetLocation(),
-                        lowerBound.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                        inputType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)));
-                    return new BoundRangePattern(inputType, lowerBound, null, reason: BoundExpressionReason.TypeMismatch);
-                }
-            }
-        }
-
-        if (syntax.UpperBound is not null)
-        {
-            upperBound = BindExpression(syntax.UpperBound);
-            if (upperBound.Type is not null && upperBound.Type.TypeKind != TypeKind.Error)
-            {
-                var upperType = upperBound.Type.GetNonNullableType();
-                if (!SymbolEqualityComparer.Default.Equals(upperType, inputType))
-                {
-                    _diagnostics.Report(Diagnostic.Create(
-                        CompilerDiagnostics.ComparisonPatternCannotConvert,
-                        syntax.UpperBound.GetLocation(),
-                        upperBound.Type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                        inputType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)));
-                    return new BoundRangePattern(inputType, lowerBound, upperBound, reason: BoundExpressionReason.TypeMismatch);
-                }
-            }
-        }
-
-        return new BoundRangePattern(
-            inputType,
-            lowerBound,
-            upperBound,
-            isUpperExclusive: syntax.EqualsToken.Kind != SyntaxKind.EqualsToken);
-    }
-
-    private static bool IsOrderableType(TypeSymbol type)
-    {
-        // Keep it conservative to start. You can later expand to:
-        // - string (ordinal compare?) if you want
-        // - IComparable / IComparable<T> if you want
-        // - custom operators if Raven supports them
-        if (type is null)
-            return false;
-
-        if (type.TypeKind == TypeKind.Enum)
-            return true;
-
-        return type.SpecialType is
-            SpecialType.System_SByte or
-            SpecialType.System_Byte or
-            SpecialType.System_Int16 or
-            SpecialType.System_UInt16 or
-            SpecialType.System_Int32 or
-            SpecialType.System_UInt32 or
-            SpecialType.System_Int64 or
-            SpecialType.System_UInt64 or
-            SpecialType.System_Single or
-            SpecialType.System_Double or
-            SpecialType.System_Char;
-    }
-
-    private static bool IsEqualityOperator(BoundComparisonPatternOperator @operator)
-    {
-        return @operator is BoundComparisonPatternOperator.Equals or BoundComparisonPatternOperator.NotEquals;
     }
 
     private BoundPattern BindConstantPattern(ConstantPatternSyntax syntax, TypeSymbol? inputType)
@@ -936,41 +739,6 @@ internal partial class BlockBinder
         expectedType ??= Compilation.GetSpecialType(SpecialType.System_Object);
 
         return BindPattern(syntax, expectedType);
-    }
-
-    private BoundPattern BindDiscardPattern(DiscardPatternSyntax syntax)
-    {
-        var objectType = Compilation.GetSpecialType(SpecialType.System_Object);
-        return new BoundDiscardPattern(objectType);
-    }
-
-    private BoundPattern BindUnaryPattern(UnaryPatternSyntax syntax, TypeSymbol? inputType)
-    {
-        var operand = BindPattern(syntax.Pattern, inputType);
-        return syntax.Kind switch
-        {
-            SyntaxKind.NotPattern => new BoundNotPattern(operand),
-            _ => BindUnsupportedPattern(syntax)
-        };
-    }
-
-    private BoundPattern BindBinaryPattern(BinaryPatternSyntax syntax, TypeSymbol? inputType)
-    {
-        var left = BindPattern(syntax.Left, inputType);
-        var right = BindPattern(syntax.Right, inputType);
-
-        return syntax.Kind switch
-        {
-            SyntaxKind.AndPattern => new BoundAndPattern(left, right),
-            SyntaxKind.OrPattern => new BoundOrPattern(left, right),
-            _ => BindUnsupportedPattern(syntax)
-        };
-    }
-
-    private BoundPattern BindUnsupportedPattern(PatternSyntax syntax)
-    {
-        _diagnostics.ReportInvalidExpressionTerm(syntax.Kind, syntax.GetLocation());
-        return new BoundDiscardPattern(Compilation.ErrorTypeSymbol, BoundExpressionReason.UnsupportedOperation);
     }
 
     private BoundPattern BindCasePattern(MemberPatternSyntax syntax, TypeSymbol? inputType)

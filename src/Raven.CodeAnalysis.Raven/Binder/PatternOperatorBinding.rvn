@@ -1,0 +1,153 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface PatternOperatorServices {
+    val ObjectType: TypeSymbol { get; }
+
+    val ErrorType: TypeSymbol { get; }
+
+    func BindArgument(syntax: PatternSyntax, expected: TypeSymbol?) -> BoundPattern
+
+    func BindCondition(syntax: ExpressionSyntax) -> BoundExpression
+
+    func BindOperand(syntax: ExpressionSyntax) -> BoundExpression
+}
+
+internal static class PatternOperatorBinding {
+    internal static func Bind(services: PatternOperatorServices, diagnostics: DiagnosticBag,
+        syntax: PatternSyntax, input: TypeSymbol?) -> BoundPattern {
+        match syntax {
+            ParenthesizedPatternSyntax group => {
+                return services.BindArgument(group.Pattern, input)
+            }
+            DiscardPatternSyntax => {
+                return BoundDiscardPattern(services.ObjectType)
+            }
+            GuardedPatternSyntax guarded => {
+                let pattern = services.BindArgument(guarded.Pattern, input)
+                let guard = guarded.WhenClause.Guard
+                let test: BoundPattern? = if let nested: PatternSyntax = guard {
+                    services.BindArgument(nested, input)
+                } else {
+                    null
+                }
+                let condition: BoundExpression? = if let expression: ExpressionSyntax = guard {
+                    services.BindCondition(expression)
+                } else {
+                    null
+                }
+                return BoundGuardedPattern(pattern, test, condition, pattern.Reason)
+            }
+            UnaryPatternSyntax unary when unary.Kind == SyntaxKind.NotPattern => {
+                return BoundNotPattern(services.BindArgument(unary.Pattern, input))
+            }
+            BinaryPatternSyntax binary => {
+                let left = services.BindArgument(binary.Left, input)
+                let right = services.BindArgument(binary.Right, input)
+                return binary.Kind match {
+                    SyntaxKind.AndPattern => BoundAndPattern(left, right)
+                    SyntaxKind.OrPattern => BoundOrPattern(left, right)
+                    _ => Unsupported(services, diagnostics, syntax)
+                }
+            }
+            ComparisonPatternSyntax comparison => {
+                return Compare(services, diagnostics, comparison, (input ?? services.ObjectType).GetNonNullableType())
+            }
+            RangePatternSyntax range => {
+                return BindRange(services, diagnostics, range, (input ?? services.ObjectType).GetNonNullableType())
+            }
+            _ => {
+                return Unsupported(services, diagnostics, syntax)
+            }
+        }
+    }
+
+    private static func Unsupported(services: PatternOperatorServices, diagnostics: DiagnosticBag, syntax: PatternSyntax) -> BoundPattern {
+        DiagnosticBagExtensions.ReportInvalidExpressionTerm(diagnostics, syntax.Kind, syntax.GetLocation())
+        return BoundDiscardPattern(services.ErrorType, BoundExpressionReason.UnsupportedOperation)
+    }
+
+    private static func Compare(services: PatternOperatorServices, diagnostics: DiagnosticBag,
+        syntax: ComparisonPatternSyntax, input: TypeSymbol) -> BoundPattern {
+        let operation: BoundComparisonPatternOperator? = syntax.Kind match {
+            SyntaxKind.EqualsPattern => BoundComparisonPatternOperator.Equals
+            SyntaxKind.NotEqualsPattern => BoundComparisonPatternOperator.NotEquals
+            SyntaxKind.GreaterThanPattern => BoundComparisonPatternOperator.GreaterThan
+            SyntaxKind.GreaterThanOrEqualPattern => BoundComparisonPatternOperator.GreaterThanOrEqual
+            SyntaxKind.LessThanPattern => BoundComparisonPatternOperator.LessThan
+            SyntaxKind.LessThanOrEqualPattern => BoundComparisonPatternOperator.LessThanOrEqual
+            _ => null
+        }
+        let op: BoundComparisonPatternOperator = operation else {
+            return Unsupported(services, diagnostics, syntax)
+        }
+
+        let expression = syntax.Expression
+        let value = services.BindOperand(expression)
+        var reason = CheckOperand(diagnostics, input, expression, value)
+        if reason == BoundExpressionReason.None &&
+            op is not (BoundComparisonPatternOperator.Equals or BoundComparisonPatternOperator.NotEquals) &&
+            !IsOrderable(input) {
+            DiagnosticBagExtensions.ReportComparisonPatternNotSupported(diagnostics, syntax.OperatorToken, Display(input), syntax.GetLocation())
+            reason = BoundExpressionReason.TypeMismatch
+        }
+        return BoundComparisonPattern(input, op, value, reason)
+    }
+
+    private static func BindRange(services: PatternOperatorServices, diagnostics: DiagnosticBag,
+        syntax: RangePatternSyntax, input: TypeSymbol) -> BoundRangePattern {
+        let exclusive = syntax.EqualsToken.Kind != SyntaxKind.EqualsToken
+        if !IsOrderable(input) {
+            if input.TypeKind != TypeKind.Error {
+                DiagnosticBagExtensions.ReportComparisonPatternNotSupported(diagnostics, syntax.DotDotToken, Display(input), syntax.GetLocation())
+            }
+            return BoundRangePattern(input, null, null, exclusive, BoundExpressionReason.TypeMismatch)
+        }
+
+        // Each endpoint has its own diagnostic location, even when both are invalid.
+        var lower: BoundExpression? = null
+        var upper: BoundExpression? = null
+        var reason = BoundExpressionReason.None
+        if let start: ExpressionSyntax = syntax.LowerBound {
+            let value = services.BindOperand(start)
+            lower = value
+            reason = CheckOperand(diagnostics, input, start, value)
+        }
+        if let end: ExpressionSyntax = syntax.UpperBound {
+            let value = services.BindOperand(end)
+            upper = value
+            let upperReason = CheckOperand(diagnostics, input, end, value)
+            if reason == BoundExpressionReason.None {
+                reason = upperReason
+            }
+        }
+        return BoundRangePattern(input, lower, upper, exclusive, reason)
+    }
+
+    private static func CheckOperand(diagnostics: DiagnosticBag, input: TypeSymbol,
+        syntax: ExpressionSyntax, value: BoundExpression) -> BoundExpressionReason {
+        let type = value.Type
+        if input.TypeKind == TypeKind.Error || type?.TypeKind == TypeKind.Error {
+            return BoundExpressionReason.TypeMismatch
+        }
+        let actual: TypeSymbol = type else {
+            return BoundExpressionReason.MissingType
+        }
+        if SymbolEqualityComparer.Default.Equals(actual.GetNonNullableType(), input) {
+            return BoundExpressionReason.None
+        }
+
+        DiagnosticBagExtensions.ReportComparisonPatternCannotConvert(diagnostics, Display(actual), Display(input), syntax.GetLocation())
+        return BoundExpressionReason.TypeMismatch
+    }
+
+    private static func IsOrderable(type: TypeSymbol) -> bool =>
+        type.TypeKind == TypeKind.Enum || type.SpecialType is
+            SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16 or SpecialType.System_UInt16 or
+            SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64 or
+            SpecialType.System_Single or SpecialType.System_Double or SpecialType.System_Char
+
+    private static func Display(type: TypeSymbol) -> string =>
+        type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+}

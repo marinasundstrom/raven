@@ -4447,6 +4447,25 @@ let result = match pair {
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
+    public void MatchExpression_WithTwoIncompatibleRangeEndpoints_ReportsEachOperand()
+    {
+        var tree = SyntaxTree.ParseText("""
+            func Test(value: int) -> int {
+                return match value {
+                    0.5..=2.5 => 1
+                    _ => 0
+                }
+            }
+            """);
+        var compilation = Compilation.Create("RangeEndpoints", [tree], TestMetadataReferences.Default,
+            CompilationOptions.DotNet.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        var diagnostics = compilation.GetDiagnostics().Where(d => d.Id == "RAV1606")
+            .OrderBy(d => d.Location.SourceSpan.Start);
+        Assert.Equal(["0.5", "2.5"], diagnostics.Select(d => tree.GetText().ToString(d.Location.SourceSpan)));
+    }
+
+    [Fact]
     public void MatchExpression_WithRangePatternOfDifferentType_ReportsDiagnostic()
     {
         const string code = """

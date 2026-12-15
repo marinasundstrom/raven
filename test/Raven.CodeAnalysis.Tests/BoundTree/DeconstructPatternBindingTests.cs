@@ -9,6 +9,120 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 [Trait("Target", "Shared")]
 public sealed class DeconstructPatternBindingTests
 {
+    [Theory]
+    [InlineData("== 1", "Equals")]
+    [InlineData("!= 1", "NotEquals")]
+    [InlineData("< 1", "LessThan")]
+    [InlineData("<= 1", "LessThanOrEqual")]
+    [InlineData("> 1", "GreaterThan")]
+    [InlineData(">= 1", "GreaterThanOrEqual")]
+    public void ComparisonOperatorsUseNonNullableTypes(string source, string operation)
+    {
+        var services = new Services();
+        Set(services.Input, "get_SpecialType", SpecialType.System_Int32);
+        var nullable = Make<TypeSymbol>(SymbolKind.Type, "Maybe", TypeKind.Nullable);
+        Set(nullable, "get_IsNullable", true);
+        Set(nullable, "get_UnderlyingSymbol", services.Input);
+        services.OperandType = nullable;
+        var diagnostics = new DiagnosticBag();
+        var result = Assert.IsType<BoundComparisonPattern>(PatternOperatorBinding.Bind(
+            services, diagnostics, SyntaxFactory.ParsePattern(source), nullable));
+        Assert.True(diagnostics.IsEmpty);
+        Assert.Same(services.Input, result.InputType);
+        Assert.Equal(operation, result.Operator.ToString());
+        Assert.Equal(BoundExpressionReason.None, result.Reason);
+        Assert.Single(services.Operands);
+    }
+
+    [Theory]
+    [InlineData("== 1", false)]
+    [InlineData("!= 1", false)]
+    [InlineData("> 1", true)]
+    [InlineData("1..=2", true)]
+    public void NonOrderableTypesOnlyAllowEqualityComparisons(string source, bool invalid)
+    {
+        var services = new Services();
+        var diagnostics = new DiagnosticBag();
+        var result = PatternOperatorBinding.Bind(services, diagnostics, SyntaxFactory.ParsePattern(source), null);
+        if (invalid)
+        {
+            Assert.Equal("RAV1605", Assert.Single(diagnostics.AsEnumerable()).Id);
+            Assert.Equal(BoundExpressionReason.TypeMismatch, result.Reason);
+        }
+        else
+            Assert.True(diagnostics.IsEmpty);
+        if (result is BoundRangePattern range)
+        {
+            Assert.False(range.IsUpperExclusive);
+            Assert.Empty(services.Operands);
+        }
+    }
+
+    [Theory]
+    [InlineData("1..", true, false, true)]
+    [InlineData("..2", false, true, true)]
+    [InlineData("..=2", false, true, false)]
+    [InlineData("1..=2", true, true, false)]
+    public void RangeBindsPresentEndpointsOnceInSourceOrder(string source, bool lower, bool upper, bool exclusive)
+    {
+        var services = new Services();
+        Set(services.Input, "get_SpecialType", SpecialType.System_Int32);
+        var diagnostics = new DiagnosticBag();
+        var syntax = Assert.IsType<RangePatternSyntax>(SyntaxFactory.ParsePattern(source));
+        var result = Assert.IsType<BoundRangePattern>(PatternOperatorBinding.Bind(services, diagnostics, syntax, services.Input));
+        Assert.True(diagnostics.IsEmpty);
+        Assert.Equal(exclusive, result.IsUpperExclusive);
+        Assert.Equal(lower, result.LowerBound is not null);
+        Assert.Equal(upper, result.UpperBound is not null);
+        Assert.Equal(new[] { syntax.LowerBound, syntax.UpperBound }.OfType<ExpressionSyntax>(), services.Operands);
+    }
+
+    [Fact]
+    public void InvalidInclusiveRangeKeepsBothEndpointsAndTheirDiagnostics()
+    {
+        var services = new Services();
+        Set(services.Input, "get_SpecialType", SpecialType.System_Int32);
+        services.OperandType = services.Narrowed;
+        var syntax = SyntaxTree.ParseText("let result = value is 1..=2").GetRoot().DescendantNodes().OfType<RangePatternSyntax>().Single();
+        var diagnostics = new DiagnosticBag();
+        var result = Assert.IsType<BoundRangePattern>(PatternOperatorBinding.Bind(services, diagnostics, syntax, services.Input));
+        Assert.Equal(BoundExpressionReason.TypeMismatch, result.Reason);
+        Assert.False(result.IsUpperExclusive);
+        Assert.NotNull(result.LowerBound);
+        Assert.NotNull(result.UpperBound);
+        var errors = diagnostics.AsEnumerable().OrderBy(d => d.Location.SourceSpan.Start).ToArray();
+        Assert.All(errors, d => Assert.Equal("RAV1606", d.Id));
+        Assert.Equal([syntax.LowerBound!.Span, syntax.UpperBound!.Span], errors.Select(d => d.Location.SourceSpan));
+    }
+
+    [Theory]
+    [InlineData("let x when == 1", true)]
+    [InlineData("let x when x > 1", false)]
+    public void GuardBindsOnlyTheSelectedForm(string source, bool pattern)
+    {
+        var services = new Services();
+        var diagnostics = new DiagnosticBag();
+        var result = Assert.IsType<BoundGuardedPattern>(PatternOperatorBinding.Bind(
+            services, diagnostics, SyntaxFactory.ParsePattern(source), services.Input));
+        Assert.True(diagnostics.IsEmpty);
+        Assert.Equal(pattern, result.GuardPattern is not null);
+        Assert.Equal(!pattern, result.GuardExpression is not null);
+        Assert.Equal(pattern ? 2 : 1, services.Arguments.Count);
+    }
+
+    [Theory]
+    [InlineData("not > 1", typeof(BoundNotPattern), 1)]
+    [InlineData("< 1 or > 5", typeof(BoundOrPattern), 2)]
+    [InlineData("> 1 and < 5", typeof(BoundAndPattern), 2)]
+    public void LogicalPatternsPassInputToEachOperand(string source, Type expected, int count)
+    {
+        var services = new Services();
+        var result = PatternOperatorBinding.Bind(services, new DiagnosticBag(), SyntaxFactory.ParsePattern(source), services.Input);
+        Assert.IsType(expected, result);
+        Assert.Equal(count, services.Arguments.Count);
+        Assert.All(services.Arguments, input => Assert.Same(services.Input, input));
+    }
+
     private static SingleVariableDesignationSyntax Single(string name, SyntaxKind keyword = SyntaxKind.None)
         => SyntaxFactory.SingleVariableDesignation(SyntaxFactory.Token(keyword), SyntaxFactory.Identifier(name));
 
@@ -828,7 +942,7 @@ public sealed class DeconstructPatternBindingTests
         => SyntaxTree.ParseText($"let ({elements}) = input").GetRoot().DescendantNodes()
             .OfType<PositionalPatternSyntax>().Single();
 
-    private sealed class Services : NominalPatternDispatchServices, UnionCasePatternServices, PropertyPatternServices, VariablePatternServices
+    private sealed class Services : NominalPatternDispatchServices, UnionCasePatternServices, PropertyPatternServices, VariablePatternServices, PatternOperatorServices
     {
         public Services()
         {
@@ -843,6 +957,17 @@ public sealed class DeconstructPatternBindingTests
                 Set(type, "get_IsTupleType", false);
                 Set(type, "get_TypeParameters", ImmutableArray<TypeParameterSymbol>.Empty);
             }
+        }
+
+        public TypeSymbol? OperandType { get; set; }
+        public List<ExpressionSyntax> Operands { get; } = [];
+
+        public BoundExpression BindCondition(ExpressionSyntax syntax) => new BoundTypeExpression(Input);
+
+        public BoundExpression BindOperand(ExpressionSyntax syntax)
+        {
+            Operands.Add(syntax);
+            return new BoundTypeExpression(OperandType ?? Input);
         }
 
         public SyntaxKind AmbientKeyword { get; set; }

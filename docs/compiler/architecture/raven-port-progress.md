@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Pattern operators and guards (2026-12-15)
+
+C# and Raven now bind comparison, range, logical and guarded patterns
+through the same contract. The binder unwraps the input once and applies
+the same operand type check to comparisons and range endpoints. A bad
+lower bound previously suppressed diagnostics on the upper bound.
+Both bounds now bind once in source order and recovery preserves the
+inclusive or exclusive upper limit. Nested guards distinguish a pattern
+from a Boolean expression.
+
+On .NET 11, 663 focused tests passed, including enum comparisons, signed
+range execution and neoCLR capability checks on the host. All 6,352 C#
+parity cases and 133 isolated Raven tests passed. IL verification passed.
+Full bootstrap and native neoCLR execution remain unverified.
+
 ## Variable pattern binding (2026-12-15)
 
 C# and Raven share the binding rules for variable patterns, typed and

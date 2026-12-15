@@ -169,7 +169,9 @@ numeric types, `char`, or other types that support relational comparison).
 
 Like comparison patterns, range bounds must match the scrutinee type after
 nullable/plain-type unwrapping; normal implicit numeric conversions are not
-applied to range bounds.
+applied to range bounds. The compiler checks each bound independently.
+For an `int` scrutinee, `0.5..=2.5` reports `RAV1606` at both `0.5` and
+`2.5`.
 
 Both bounds are optional with `..`; `..=` requires an upper bound:
 

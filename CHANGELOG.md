@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Range patterns now report `RAV1606` at each incompatible endpoint and retain both bounds and upper-bound inclusivity during error recovery.
+
 - 2026-12-15: Declaration patterns preserve explicit type parameters such as `Box<T>` when matching a `Box<int>` input. A bare `Box` still infers `Box<int>`.
 
 - 2026-12-15: Dotted property patterns now match through non-null nullable structs and reject inaccessible members and getters at each step.
