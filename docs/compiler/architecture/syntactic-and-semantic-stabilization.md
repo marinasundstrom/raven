@@ -1,5 +1,12 @@
 # Syntactic and semantic stabilization
 
+## First source container query (2026-12-15)
+
+Tests on fresh compilations observed null for `Assembly` and `Module`
+and a null reference exception from `ReferencedAssemblySymbols`. The
+public getters now use the same initialized module. Shared tests verify
+module, assembly and namespace identity across repeated reads.
+
 ## Reference lookup before and during setup (2026-12-15)
 
 A .NET regression test queried a core reference first and reproduced a

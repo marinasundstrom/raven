@@ -183,9 +183,9 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
 
     public IOverloadResolutionLogger? OverloadResolutionLogger => Options.OverloadResolutionLogger;
 
-    public AssemblySymbol Assembly { get; private set; }
+    public AssemblySymbol Assembly => GetSourceModule(BootstrapCompilationServices.Instance).ContainingAssembly;
 
-    public ModuleSymbol Module { get; private set; }
+    public ModuleSymbol Module => GetSourceModule(BootstrapCompilationServices.Instance);
 
     public IEnumerable<MetadataReference> References => _references;
     public IEnumerable<MacroReference> MacroReferences

@@ -1,5 +1,6 @@
 namespace Raven.CodeAnalysis
 
+import System.*
 import System.Collections.Concurrent.*
 import System.Collections.Immutable.*
 import System.Linq.*
@@ -36,9 +37,7 @@ public open partial class Compilation {
 
     private field _macroRegistry: MacroRegistry?
 
-    val Assembly: AssemblySymbol { get; private set; }
-
-    val Module: ModuleSymbol { get; private set; }
+    private field _sourceModule: SourceModuleSymbol?
 
     internal val SourceGlobalNamespace: SourceNamespaceSymbol { get; private set; }
 
@@ -74,15 +73,20 @@ public open partial class Compilation {
         let containers = services.InitializeBinders(self)
         let declarations = SyntaxTrees.Select(static func(tree) => tree.GetRoot().GetReference()).ToArray()
         let assembly = SourceAssemblySymbol(containers, AssemblyName, declarations)
-        Assembly = assembly
-        Module = SourceModuleSymbol(AssemblyName, assembly, _metadataReferenceSymbols.Values, [], declarations)
-        SourceGlobalNamespace = (SourceNamespaceSymbol)Module.GlobalNamespace
+        let sourceModule = SourceModuleSymbol(AssemblyName, assembly, _metadataReferenceSymbols.Values, [], declarations)
+        _sourceModule = sourceModule
+        SourceGlobalNamespace = (SourceNamespaceSymbol)sourceModule.GlobalNamespace
         _globalNamespace = null
 
         _activeMacroReferences = GetActiveMacroReferences(InitializeLocalMacros(services))
         let registry = MacroRegistry.Create(_activeMacroReferences)
         _macroRegistry = registry
         services.InitializePrograms(self, registry)
+    }
+
+    internal func GetSourceModule(services: CompilationSetupServices) -> SourceModuleSymbol {
+        EnsureSetup(services)
+        return _sourceModule ?? throw InvalidOperationException("The source module is unavailable during reference import.")
     }
 
     internal func GetAssemblyOrModuleSymbol(services: CompilationSetupServices, reference: MetadataReference) -> AssemblySymbol? {
@@ -96,9 +100,9 @@ public open partial class Compilation {
         }
 
         let symbol = if let source: CompilationReference = reference {
-            source.Compilation.EnsureSetup(services)
+            let sourceModule = source.Compilation.GetSourceModule(services)
             services.EnsureSourceTypesInitialized(source.Compilation)
-            source.Compilation.Assembly
+            sourceModule.ContainingAssembly
         } else {
             _semanticDataLoader.LoadReference(reference)
         }

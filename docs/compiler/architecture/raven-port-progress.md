@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Source module queries (2026-12-15)
+
+The C# public properties and both implementations of source-reference loading now obtain the assembly from the initialized source module. Raven uses the service-taking method until its live bootstrap adapter is connected. The provisional uninitialized properties were removed from the partial Raven library.
+
+The three first-query regressions failed before the fix. On .NET 11, 132 focused compiler tests, 118 adjacent tests, and 5,615 C# parity cases passed. The isolated Raven build passed 70 cases and IL verification.
+
 ## Compilation setup and reference publication (2026-12-15)
 
 Ported setup ordering, symbol and namespace publication, source and metadata reference loading, and macro registry initialization. The bootstrap host supplies target initialization, binder creation, source type completion and program registration. Both implementations share the setup lock protocol.

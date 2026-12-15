@@ -1,5 +1,9 @@
 # Runtime Contracts
 
+## First source container query (2026-12-15)
+
+The source module owns the assembly link and imported symbol list. Both compiler sources use `GetSourceModule` to complete setup before accessing this container. The .NET bootstrap compiler exposes the public property getters. Reentrant reference import cannot request an unfinished source module.
+
 ## Compilation setup and reference publication (2026-12-15)
 
 Reference lookup and global namespace access share the compilation setup monitor. The initializing thread can reenter for semantic queries. Other readers wait for completion. Publication uses a volatile completion flag after source symbols, macros and programs are initialized. Failed setup releases the monitor and permits another attempt.

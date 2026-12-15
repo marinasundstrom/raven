@@ -13,6 +13,19 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class CompilationSetupTests
 {
     [Fact]
+    public void FirstSourceModuleQueryPublishesOneAssemblyAndNamespace()
+    {
+        var compilation = Compilation.Create("Test");
+        var services = new Services();
+        var module = compilation.GetSourceModule(services);
+        Assert.Same(module, compilation.GetSourceModule(services));
+        Assert.Same(module, Assert.Single(module.ContainingAssembly.Modules));
+        Assert.Same(compilation.SourceGlobalNamespace, module.GlobalNamespace);
+        Assert.Equal(1, services.Starts);
+        Assert.True(compilation.IsSetupComplete);
+    }
+
+    [Fact]
     public void ConcurrentReadersShareOneCompletedSetupAndNamespace()
     {
         var tree = SyntaxTree.ParseText("class C {}");
@@ -28,8 +41,9 @@ public sealed class CompilationSetupTests
         Assert.All(roots, root => Assert.Same(roots[0], root));
         Assert.Equal(1, services.Starts);
         Assert.Equal(1, services.Programs);
-        Assert.Same(compilation.Module, Assert.Single(compilation.Assembly.Modules));
-        Assert.Same(tree, Assert.Single(compilation.Assembly.DeclaringSyntaxReferences).SyntaxTree);
+        var module = compilation.GetSourceModule(services);
+        Assert.Same(module, Assert.Single(module.ContainingAssembly.Modules));
+        Assert.Same(tree, Assert.Single(module.ContainingAssembly.DeclaringSyntaxReferences).SyntaxTree);
         Assert.Same(compilation.SourceGlobalNamespace, Assert.Single(Assert.IsType<MergedNamespaceSymbol>(roots[0]).GetMergedNamespaces()));
     }
 
@@ -60,13 +74,15 @@ public sealed class CompilationSetupTests
         var assembly = compilation.GetAssemblyOrModuleSymbol(services, metadata);
         Assert.Same(services.Metadata, assembly);
         Assert.Same(assembly, compilation.GetAssemblyOrModuleSymbol(services, metadata));
-        Assert.Same(source.Assembly, compilation.GetAssemblyOrModuleSymbol(services, reference));
+        var sourceAssembly = source.GetSourceModule(services).ContainingAssembly;
+        Assert.Same(sourceAssembly, compilation.GetAssemblyOrModuleSymbol(services, reference));
         Assert.True(source.IsSetupComplete);
         Assert.Equal(1, services.Loads);
         Assert.Equal(1, services.SourceInitializations);
-        Assert.Equal(2, compilation.Module.ReferencedAssemblySymbols.Length);
-        Assert.Contains(source.Assembly, compilation.Module.ReferencedAssemblySymbols);
-        Assert.Contains(assembly, compilation.Module.ReferencedAssemblySymbols);
+        var references = compilation.GetSourceModule(services).ReferencedAssemblySymbols;
+        Assert.Equal(2, references.Length);
+        Assert.Contains(sourceAssembly, references);
+        Assert.Contains(assembly, references);
     }
 
     private sealed class Services : CompilationSetupServices, ISemanticDataLoader

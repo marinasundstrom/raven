@@ -8,6 +8,30 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "DotNet")]
 public sealed class CompilationSetupRaceTests
 {
+    [Theory]
+    [InlineData(nameof(Compilation.Assembly))]
+    [InlineData(nameof(Compilation.Module))]
+    [InlineData(nameof(Compilation.ReferencedAssemblySymbols))]
+    public void DotNetContainerPropertiesInitializeFreshCompilation(string first)
+    {
+        var compilation = Compilation.Create("Test").AddReferences(TestMetadataReferences.Default);
+        switch (first)
+        {
+            case nameof(Compilation.Assembly):
+                Assert.NotNull(compilation.Assembly);
+                break;
+            case nameof(Compilation.Module):
+                Assert.NotNull(compilation.Module);
+                break;
+            case nameof(Compilation.ReferencedAssemblySymbols):
+                Assert.NotEmpty(compilation.ReferencedAssemblySymbols);
+                break;
+        }
+
+        Assert.Same(compilation.Module, Assert.Single(compilation.Assembly.Modules));
+        Assert.Same(compilation.Assembly, compilation.Module.ContainingAssembly);
+    }
+
     [Fact]
     public void DotNetReferenceLookupCanBeTheFirstCompilationQuery()
     {

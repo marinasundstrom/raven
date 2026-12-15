@@ -32,6 +32,7 @@ compilation manages a binder factory, declaration table, and synthesized symbols
 for features such as delegates and the entry point.【F:src/Raven.CodeAnalysis/Compilation.cs†L1-L130】
 
 `GetAssemblyOrModuleSymbol(reference)` can be the first semantic query.
+The same applies to `Assembly`, `Module` and `ReferencedAssemblySymbols`.
 The compilation initializes its target and imports references before the
 lookup returns. Concurrent readers of `GlobalNamespace` wait for setup and
 share the same merged namespace, including the source and imported roots.

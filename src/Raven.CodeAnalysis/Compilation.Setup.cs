@@ -18,6 +18,7 @@ internal interface CompilationSetupServices : LocalMacroCompilationServices
 public partial class Compilation
 {
     private readonly object _setupLock = new();
+    private SourceModuleSymbol? _sourceModule;
     private bool _settingUp;
     private bool _setupComplete;
 
@@ -56,14 +57,19 @@ public partial class Compilation
         var containers = services.InitializeBinders(this);
         var declarations = SyntaxTrees.Select(static tree => tree.GetRoot().GetReference()).ToArray();
         var assembly = new SourceAssemblySymbol(containers, AssemblyName, declarations);
-        Assembly = assembly;
-        Module = new SourceModuleSymbol(AssemblyName, assembly, _metadataReferenceSymbols.Values, [], declarations);
-        SourceGlobalNamespace = (SourceNamespaceSymbol)Module.GlobalNamespace;
+        _sourceModule = new SourceModuleSymbol(AssemblyName, assembly, _metadataReferenceSymbols.Values, [], declarations);
+        SourceGlobalNamespace = (SourceNamespaceSymbol)_sourceModule.GlobalNamespace;
         _globalNamespace = null;
 
         _activeMacroReferences = GetActiveMacroReferences(InitializeLocalMacros(services));
         _macroRegistry = MacroRegistry.Create(_activeMacroReferences);
         services.InitializePrograms(this, _macroRegistry);
+    }
+
+    internal SourceModuleSymbol GetSourceModule(CompilationSetupServices services)
+    {
+        EnsureSetup(services);
+        return _sourceModule ?? throw new InvalidOperationException("The source module is unavailable during reference import.");
     }
 
     internal AssemblySymbol? GetAssemblyOrModuleSymbol(CompilationSetupServices services, MetadataReference reference)
@@ -79,9 +85,9 @@ public partial class Compilation
 
         if (reference is CompilationReference source)
         {
-            source.Compilation.EnsureSetup(services);
+            var module = source.Compilation.GetSourceModule(services);
             services.EnsureSourceTypesInitialized(source.Compilation);
-            symbol = source.Compilation.Assembly;
+            symbol = module.ContainingAssembly;
         }
         else
         {
