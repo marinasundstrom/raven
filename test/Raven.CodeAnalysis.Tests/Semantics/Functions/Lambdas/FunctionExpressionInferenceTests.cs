@@ -2114,6 +2114,34 @@ func parse(input: string) -> int {
     }
 
     [Fact]
+    public void GenericFallbackLambda_LocalFunctionReturnDoesNotDisplaceOuterDiagnostic()
+    {
+        const string code = """
+            import System.*
+
+            func parse(input: string) -> int {
+                let value = int.Parse(input).UnwrapOrElse(() => {
+                    func nested() -> int {
+                        return 42
+                    }
+                    return "wrong"
+                })
+                return value
+            }
+            """;
+
+        var compilation = Compilation.Create(
+            "nested_lambda_return",
+            [SyntaxTree.ParseText(code)],
+            TestMetadataReferences.DefaultWithRavenCore,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var diagnostic = Assert.Single(compilation.GetDiagnostics(),
+            d => d.Descriptor == CompilerDiagnostics.CannotConvertFromTypeToType);
+        var span = diagnostic.Location.SourceSpan;
+        Assert.Equal("\"wrong\"", code.Substring(span.Start, span.Length));
+    }
+
+    [Fact]
     public void GenericFallbackLambda_WithEmptyBlock_ReportsVisibleBodyDiagnostic()
     {
         const string code = """

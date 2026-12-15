@@ -2102,7 +2102,7 @@ partial class BlockBinder
 
         var expr = BindReturnValue(returnStatement.Expression, returnStatement);
 
-        return new BoundReturnStatement(expr);
+        return new BoundReturnStatement(expr, returnStatement.Expression);
     }
 
     private BoundExpression? BindReturnValue(ExpressionSyntax? expressionSyntax, SyntaxNode returnSyntax)

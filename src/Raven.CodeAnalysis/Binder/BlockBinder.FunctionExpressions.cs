@@ -8,28 +8,8 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder
+partial class BlockBinder : LambdaReturnServices
 {
-    private sealed class LambdaReturnExpressionCollector : BoundTreeWalker
-    {
-        private readonly List<BoundExpression> _expressions = [];
-
-        public IReadOnlyList<BoundExpression> Expressions => _expressions;
-
-        public override void VisitReturnStatement(BoundReturnStatement node)
-        {
-            if (node.Expression is not null)
-                _expressions.Add(node.Expression);
-
-            base.VisitReturnStatement(node);
-        }
-
-        public override void VisitFunctionExpression(BoundFunctionExpression node)
-        {
-            // Returns in nested lambdas belong to the nested function.
-        }
-    }
-
     private BoundExpression BindLambdaExpression(FunctionExpressionSyntax syntax)
     {
         var parameterSyntaxes = syntax switch
@@ -966,59 +946,14 @@ partial class BlockBinder
             _diagnostics.Report(diagnostic);
     }
 
-    private void ReportSelectedLambdaReturnDiagnostics(BoundFunctionExpression lambda, TypeSymbol targetType)
-    {
-        if (targetType is NullableTypeSymbol nullableTargetType)
-            targetType = nullableTargetType.UnderlyingType;
+    private void ReportSelectedLambdaReturnDiagnostics(BoundFunctionExpression lambda, TypeSymbol targetType) =>
+        LambdaReturnAnalysis.ReportDiagnostics(Compilation, this, _diagnostics, lambda, targetType);
 
-        if (targetType is not NamedTypeSymbol { TypeKind: TypeKind.Delegate } delegateType ||
-            delegateType.GetDelegateInvokeMethod() is not { } invoke ||
-            GetLambdaSyntax(lambda) is not { } lambdaSyntax)
-        {
-            return;
-        }
+    bool LambdaReturnServices.RequiresDiagnostic(BoundExpression expression, TypeSymbol targetType) =>
+        ShouldAttemptConversion(expression) && !IsAssignable(targetType, expression, out _);
 
-        var expectedReturnType = invoke.ReturnType;
-        if (lambda.Symbol is MethodSymbol { IsAsync: true })
-        {
-            expectedReturnType = AsyncReturnTypeUtilities.ExtractAsyncResultType(Compilation, expectedReturnType)
-                ?? expectedReturnType;
-        }
-
-        if (expectedReturnType.TypeKind == TypeKind.Error || expectedReturnType is TypeParameterSymbol)
-            return;
-
-        var boundReturns = new LambdaReturnExpressionCollector();
-        boundReturns.Visit(lambda.Body);
-
-        var syntaxReturns = lambdaSyntax.DescendantNodes()
-            .OfType<ReturnStatementSyntax>()
-            .Where(returnStatement => returnStatement.Expression is not null &&
-                ReferenceEquals(
-                    returnStatement.Ancestors().OfType<FunctionExpressionSyntax>().FirstOrDefault(),
-                    lambdaSyntax))
-            .ToArray();
-
-        var count = Math.Min(boundReturns.Expressions.Count, syntaxReturns.Length);
-        for (var index = 0; index < count; index++)
-        {
-            var expression = boundReturns.Expressions[index];
-            var expressionSyntax = syntaxReturns[index].Expression!;
-            if (!ShouldAttemptConversion(expression) ||
-                IsAssignable(expectedReturnType, expression, out _))
-            {
-                continue;
-            }
-
-            var location = expressionSyntax.GetLocation();
-            var alreadyReported = _diagnostics.AsEnumerable().Any(diagnostic =>
-                diagnostic.Descriptor == CompilerDiagnostics.CannotConvertFromTypeToType &&
-                diagnostic.Location.SourceTree == location.SourceTree &&
-                diagnostic.Location.SourceSpan == location.SourceSpan);
-            if (!alreadyReported)
-                ReportCannotConvertExpressionToType(expression, expectedReturnType, location);
-        }
-    }
+    void LambdaReturnServices.ReportConversion(BoundExpression expression, TypeSymbol targetType, Location location) =>
+        ReportCannotConvertExpressionToType(expression, targetType, location);
 
     private ImmutableArray<NamedTypeSymbol> GetLambdaDelegateTargets(FunctionExpressionSyntax syntax)
     {

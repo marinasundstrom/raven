@@ -186,7 +186,7 @@ internal sealed class ScopeExitCleanupRewriter(ScopeExitServices owner) : BoundT
     {
         var expression = (BoundExpression?)VisitExpression(node.Expression);
         if (_indexing || _active.Count == 0)
-            return node.Update(expression);
+            return node.Update(expression, node.ExpressionSyntax);
         var statements = new List<BoundStatement>();
         if (expression is not null)
         {
@@ -203,7 +203,7 @@ internal sealed class ScopeExitCleanupRewriter(ScopeExitServices owner) : BoundT
             }
         }
         AppendCleanup(statements, 0);
-        statements.Add(new BoundReturnStatement(expression));
+        statements.Add(node.Update(expression, node.ExpressionSyntax));
         return new BoundBlockStatement(statements);
     }
 

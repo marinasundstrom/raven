@@ -1,0 +1,75 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface LambdaReturnServices {
+    func RequiresDiagnostic(expression: BoundExpression, targetType: TypeSymbol) -> bool
+
+    func ReportConversion(expression: BoundExpression, targetType: TypeSymbol, location: Location)
+}
+
+internal class LambdaReturnAnalysis(services: LambdaReturnServices, diagnostics: DiagnosticBag, expected: TypeSymbol) : BoundTreeWalker {
+    internal static func ReportDiagnostics(compilation: AsyncReturnTypeServices, services: LambdaReturnServices,
+        diagnostics: DiagnosticBag, lambda: BoundFunctionExpression, targetType: TypeSymbol) {
+        let target = if let nullable: NullableTypeSymbol = targetType {
+            nullable.UnderlyingType
+        } else {
+            targetType
+        }
+        let delegateType: NamedTypeSymbol = target else {
+            return
+        }
+        if delegateType.TypeKind != TypeKind.Delegate {
+            return
+        }
+        let invoke: MethodSymbol = delegateType.GetDelegateInvokeMethod() else {
+            return
+        }
+
+        let returnType = invoke.ReturnType
+        let expected = if lambda.Symbol is MethodSymbol { IsAsync: true } {
+            AsyncReturnTypeUtilities.ExtractAsyncResultType(compilation, returnType) ?? returnType
+        } else {
+            returnType
+        }
+        if expected.TypeKind == TypeKind.Error || expected is TypeParameterSymbol {
+            return
+        }
+
+        LambdaReturnAnalysis(services, diagnostics, expected).VisitExpression(lambda.Body)
+    }
+
+    override func VisitReturnStatement(node: BoundReturnStatement) {
+        let expression: BoundExpression = node.Expression else {
+            return
+        }
+
+        if let syntax: ExpressionSyntax = node.ExpressionSyntax {
+            if services.RequiresDiagnostic(expression, expected) {
+                let location = syntax.GetLocation()
+                if !AlreadyReported(location) {
+                    services.ReportConversion(expression, expected, location)
+                }
+            }
+        }
+
+        VisitExpression(expression)
+    }
+
+    private func AlreadyReported(location: Location) -> bool {
+        for diagnostic in diagnostics.AsEnumerable() {
+            if diagnostic.Descriptor == CompilerDiagnostics.CannotConvertFromTypeToType &&
+                diagnostic.Location.SourceTree == location.SourceTree &&
+                diagnostic.Location.SourceSpan == location.SourceSpan {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    override func VisitFunctionExpression(node: BoundFunctionExpression) { }
+
+    override func VisitFunctionStatement(node: BoundFunctionStatement) { }
+}

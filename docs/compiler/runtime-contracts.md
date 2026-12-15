@@ -1,5 +1,18 @@
 # Runtime Contracts
 
+## Selected lambda return diagnostics (2026-12-15)
+
+An explicit bound return statement retains its source expression through
+rewrites, including temporary storage for scope cleanup. Synthesized
+returns and bare returns have no expression syntax. The selected
+delegate supplies the expected result type, unwrapped for an async
+lambda. The analysis skips nested functions and compares the source
+tree and span when suppressing a duplicate conversion error.
+
+The binder supplies conversion checks and diagnostic formatting through
+`LambdaReturnServices`. This change affects source diagnostics only.
+It does not alter runtime signatures or exception handling.
+
 ## Iterator lambda inference (2026-12-15)
 
 The lambda binder asks `IteratorAnalysis` for the inferred sequence

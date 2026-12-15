@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Selected lambda return diagnostics (2026-12-15)
+
+Ported delegate result selection, nested function boundaries, explicit
+return checks and diagnostic deduplication to `LambdaReturnAnalysis`.
+The C# binder supplies assignment compatibility and conversion reporting.
+The C# and Raven return nodes carry optional source syntax, which both
+generators forward through updates. Both cleanup rewriters preserve it.
+
+The generator and compiler build passed with RavenDoc generation disabled.
+On .NET 11, 158 focused tests and 5,456 C# parity cases passed. The
+local function regression failed before the fix and passed afterward.
+The isolated Raven analysis and cleanup rewriter passed IL verification
+and 20 shared cases against the updated C# bound nodes. The generated
+Raven update and visitor were inspected. The combined build at
+`1557519a0` predates the new return node and cannot verify it. No
+native neoCLR run was performed.
+
+Follow up on RAV9006 for the `map` and `key` properties in
+`Raven.Core/MapEntry.rvn`. The core-only build reports both despite
+explicit constructor assignments. Earlier builds show the same warnings.
+
 ## Iterator lambda return inference (2026-12-15)
 
 Moved the yield collector and sequence construction out of the C#

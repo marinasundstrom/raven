@@ -1,9 +1,9 @@
 namespace Raven.CodeAnalysis
 
-internal partial class BoundReturnStatement : BoundStatement {
-    init(expression: BoundExpression?) {
-        Expression = expression
-    }
+import Raven.CodeAnalysis.Syntax.*
 
-    val Expression: BoundExpression? { get; }
+internal partial class BoundReturnStatement(expression: BoundExpression?, expressionSyntax: ExpressionSyntax? = null) : BoundStatement {
+    val Expression: BoundExpression? { get; } = expression
+
+    val ExpressionSyntax: ExpressionSyntax? { get; } = expressionSyntax
 }

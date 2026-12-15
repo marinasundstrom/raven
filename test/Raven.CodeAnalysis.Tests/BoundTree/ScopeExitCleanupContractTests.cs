@@ -1,5 +1,7 @@
 using System.Collections.Immutable;
 
+using Raven.CodeAnalysis.Syntax;
+
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
 namespace Raven.CodeAnalysis.Tests.BoundTree;
@@ -80,6 +82,26 @@ public sealed class ScopeExitCleanupContractTests
         Assert.Same(other, Assert.Single(result.LocalsToDispose));
         // The transfer and the ordinary fallthrough each have their own cleanup.
         Assert.Equal(new[] { "useReturn", "b", "a", "b", "a" }, services.Events);
+    }
+
+    [Fact]
+    public void CleanupPreservesSourceExpressionOfExplicitReturn()
+    {
+        var syntax = SyntaxTree.ParseText("func f() -> int { return 1 }").GetRoot().DescendantNodes()
+            .OfType<ReturnStatementSyntax>().Single().Expression!;
+        var exit = new BoundReturnStatement(new BoundUnitExpression(ValueType), syntax);
+        var body = new BoundBlockStatement([Use(Local("a")), exit]);
+        var rewritten = ScopeExitCleanupRewriter.Rewrite(new Services(), body);
+        var finder = new ReturnFinder();
+        finder.Visit(rewritten);
+        Assert.Same(syntax, Assert.Single(finder.Returns).ExpressionSyntax);
+    }
+
+    private sealed class ReturnFinder : BoundTreeWalker
+    {
+        internal List<BoundReturnStatement> Returns { get; } = [];
+
+        public override void VisitReturnStatement(BoundReturnStatement node) => Returns.Add(node);
     }
 
     [Fact]

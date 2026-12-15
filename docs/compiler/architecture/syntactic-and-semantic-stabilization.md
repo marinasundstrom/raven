@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Return diagnostics inside lambdas (2026-12-15)
+
+A generic fallback lambda containing a local function and one invalid
+explicit return produced multiple conversion errors. The syntax walk
+included local function returns while the bound walk skipped them.
+Matching by index could therefore report the outer error on an inner
+expression. The bound statement now records the authored expression
+directly. A single walk checks explicit returns and ignores nested
+callables. This removes the parallel list, syntax array and ancestor
+searches. The regression requires exactly one error at the bad literal.
+
 ## Iterator lambda inference (2026-12-15)
 
 The binder collected and normalized every yield type during delegate

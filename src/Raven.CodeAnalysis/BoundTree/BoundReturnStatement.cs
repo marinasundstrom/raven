@@ -1,13 +1,10 @@
-using Raven.CodeAnalysis.Symbols;
-
 namespace Raven.CodeAnalysis;
 
-internal sealed partial class BoundReturnStatement : BoundStatement
+internal sealed partial class BoundReturnStatement(
+    BoundExpression? expression,
+    Raven.CodeAnalysis.Syntax.ExpressionSyntax? expressionSyntax = null) : BoundStatement
 {
-    public BoundReturnStatement(BoundExpression? expression)
-    {
-        Expression = expression;
-    }
+    public BoundExpression? Expression { get; } = expression;
 
-    public BoundExpression? Expression { get; }
+    public Syntax.ExpressionSyntax? ExpressionSyntax { get; } = expressionSyntax;
 }

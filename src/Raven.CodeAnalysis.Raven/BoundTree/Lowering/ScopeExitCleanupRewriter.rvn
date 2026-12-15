@@ -196,7 +196,7 @@ internal class ScopeExitCleanupRewriter(owner: ScopeExitServices) : BoundTreeRew
     override func VisitReturnStatement(node: BoundReturnStatement) -> BoundNode? {
         var expression = VisitExpression(node.Expression)
         if _indexing || _active.Count == 0 {
-            return node.Update(expression)
+            return node.Update(expression, node.ExpressionSyntax)
         }
         let statements = List<BoundStatement>()
         if let value: BoundExpression = expression {
@@ -210,7 +210,7 @@ internal class ScopeExitCleanupRewriter(owner: ScopeExitServices) : BoundTreeRew
             }
         }
         AppendCleanup(statements, 0)
-        statements.Add(BoundReturnStatement(expression))
+        statements.Add(node.Update(expression, node.ExpressionSyntax))
         return BoundBlockStatement(statements)
     }
 
