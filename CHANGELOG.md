@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Skip script result capture when the final bound expression has no type, avoiding a null dereference during binding.
+
 - 2026-12-15: Script continuations now distinguish overloads whose parameter types differ by generic arguments, array shape or namespace when resolving an earlier submission’s emitted methods.
 
 - 2026-12-15: .NET iterator and async state machines now emit verifiable calls to virtual base members through private compiler-generated methods on the derived class.

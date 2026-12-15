@@ -1,5 +1,13 @@
 # Syntactic and semantic stabilization
 
+## Typeless script expressions (2026-12-15)
+
+Submission result capture assumed that every bound expression had a type.
+A namespace expression has none. A shared binder test reproduced a
+`NullReferenceException` with that expression in the final statement.
+Both binders now leave a typeless statement intact for diagnostics and
+only synthesize a result local for a typed value other than unit or void.
+
 ## Script overloads across emitted references (2026-12-15)
 
 A script declaring `pick(List<int>)` and `pick(List<string>)` projected

@@ -341,6 +341,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/CompilationUnitBinderTests.cs" Link="CompilationUnitBinderTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/GlobalBinderTests.cs" Link="GlobalBinderTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/BindingQueryTests.cs" Link="BindingQueryTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/TopLevelStatementBindingTests.cs" Link="TopLevelStatementBindingTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/BinderInstanceTests.cs" Link="BinderInstanceTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/BinderNameResolutionTests.cs" Link="BinderNameResolutionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/TypeResolutionDiagnosticTests.cs" Link="TypeResolutionDiagnosticTests.cs" />

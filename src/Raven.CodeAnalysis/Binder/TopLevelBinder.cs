@@ -2,7 +2,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Linq;
 
 using Raven.CodeAnalysis.Symbols;
@@ -10,7 +9,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-class TopLevelBinder : BlockBinder
+class TopLevelBinder : BlockBinder, TopLevelStatementServices
 {
     private readonly CompilationUnitSyntax _compilationUnit;
     private readonly SourceMethodSymbol _scriptMethod;
@@ -66,75 +65,24 @@ class TopLevelBinder : BlockBinder
             _globalFunctionsDeclared = true;
     }
 
-    public void BindGlobalStatements(IEnumerable<GlobalStatementSyntax> statements)
+    bool TopLevelStatementServices.IsSubmission => Compilation.IsSubmission;
+
+    TypeSymbol TopLevelStatementServices.UnitType => Compilation.UnitTypeSymbol;
+
+    LocalSymbol? TopLevelStatementServices.GetDeclaredLocal(VariableDeclaratorSyntax declarator)
+        => SemanticModel.GetDeclaredSymbol(declarator) as LocalSymbol;
+
+    public void BindGlobalStatements(IReadOnlyList<GlobalStatementSyntax> statements)
     {
         if (_globalStatementsBound)
             return;
 
-        var globalStatements = new List<GlobalStatementSyntax>();
-        foreach (var stmt in statements)
-            globalStatements.Add(stmt);
-
-        ApplyInferredTopLevelReturnTypes(globalStatements);
-
-        // Declare all functions first so they are available to subsequent statements.
-        DeclareGlobalFunctions(globalStatements);
-
-        // Bind each statement
-        var boundStatements = new List<BoundStatement>(globalStatements.Count);
-
-        foreach (var stmt in globalStatements)
-        {
-            if (stmt.Statement is FunctionStatementSyntax function)
-                boundStatements.Add(BindStatement(function));
-            else
-                boundStatements.Add(BindStatement(stmt.Statement));
-        }
-
-        CaptureSubmissionResult(globalStatements, boundStatements);
-
-        var localsToDispose = ImmutableArray.CreateBuilder<LocalSymbol>();
-        foreach (var stmt in globalStatements)
-        {
-            if (stmt.Statement is UseDeclarationStatementSyntax { InBlockClause: null } useDeclaration)
-            {
-                foreach (var declarator in useDeclaration.Declaration.Declarators)
-                {
-                    if (SemanticModel.GetDeclaredSymbol(declarator) is LocalSymbol local)
-                        localsToDispose.Add(local);
-                }
-            }
-        }
-
-        var block = new BoundBlockStatement(boundStatements, localsToDispose.ToImmutable());
+        var block = TopLevelStatementBinding.Bind(this, statements);
         CacheBoundNode(_compilationUnit, block);
         _globalStatementsBound = true;
     }
 
-    private void CaptureSubmissionResult(
-        IReadOnlyList<GlobalStatementSyntax> syntaxStatements,
-        IList<BoundStatement> boundStatements)
-    {
-        if (!Compilation.IsSubmission ||
-            syntaxStatements.Count == 0 ||
-            syntaxStatements[^1].Statement is not ExpressionStatementSyntax ||
-            boundStatements[^1] is not BoundExpressionStatement expressionStatement ||
-            expressionStatement.Expression.Type.SpecialType is SpecialType.System_Unit or SpecialType.System_Void)
-        {
-            return;
-        }
-
-        var result = new SubmissionResultSymbol(expressionStatement.Expression.Type, _scriptMethod);
-        var resultAccess = new BoundLocalAccess(result);
-        var assignment = new BoundLocalAssignmentExpression(
-            result,
-            resultAccess,
-            expressionStatement.Expression,
-            Compilation.UnitTypeSymbol);
-        boundStatements[^1] = new BoundExpressionStatement(assignment);
-    }
-
-    internal void ApplyInferredTopLevelReturnTypes(IReadOnlyList<GlobalStatementSyntax> globalStatements)
+    public void ApplyInferredTopLevelReturnTypes(IReadOnlyList<GlobalStatementSyntax> globalStatements)
     {
         if (!TryInferTopLevelResultType(globalStatements, out var inferredResultType))
             return;

@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Top-level statement binding (2026-12-15)
+
+Both implementations infer return types and declare functions before binding
+statements in source order. They capture only a typed final submission value
+and resolve unscoped `use` locals after binding. The binder reuses the input
+list, transfers the exact-size statement buffer to the block and allocates
+disposal storage only for resolved resources.
+
+The C# top-level binder supplies the services. The isolated Raven tests
+supply them directly while block binding and return inference await porting.
+On .NET 11, 129 focused tests and 5,912 C# parity cases passed. The Raven
+assembly built against the integration snapshot passed IL verification and
+360 isolated tests, including the eight new shared cases.
+
 ## File scope and script declaration queries (2026-12-15)
 
 File scope now retains file and namespace functions in source order while
