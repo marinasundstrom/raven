@@ -650,6 +650,48 @@ class C {
         boundFor.Iteration.ElementType.SpecialType.ShouldBe(SpecialType.System_Int32);
     }
 
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false, "private ", "", "")]
+    [InlineData(true, "private ", "", "")]
+    [InlineData(false, "", "private ", "")]
+    [InlineData(true, "", "private ", "")]
+    [InlineData(false, "", "", "<T>")]
+    [InlineData(true, "", "", "<T>")]
+    public void EnumerationPatternRequiresCallableMembers(bool asynchronous, string moveAccess, string currentAccess, string generic)
+    {
+        var factory = asynchronous ? "GetAsyncEnumerator" : "GetEnumerator";
+        var move = asynchronous ? "MoveNextAsync" : "MoveNext";
+        var result = asynchronous ? "Task<bool>" : "bool";
+        var value = asynchronous ? "Task.FromResult(false)" : "false";
+        var prefix = asynchronous ? "await " : "";
+        var source = $$"""
+            import System.Threading.Tasks.*
+
+            class Items {
+                func {{factory}}() -> Cursor => Cursor()
+            }
+
+            class Cursor {
+                {{currentAccess}}val Current: int => 1
+
+                {{moveAccess}}func {{move}}{{generic}}() -> {{result}} => {{value}}
+            }
+
+            async func Read() -> Task {
+                {{prefix}}for item in Items() {}
+            }
+            """;
+
+        var (compilation, tree) = CreateCompilation(source);
+        compilation.EnsureSetup();
+        var loop = tree.GetRoot().DescendantNodes().OfType<ForStatementSyntax>().Single();
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        var diagnostic = Assert.Single(errors);
+        Assert.Equal("RAV1503", diagnostic.Id);
+        Assert.Equal(loop.Expression.Span, diagnostic.Location.SourceSpan);
+    }
+
     [Fact]
     public void For_PrefersInstanceGetEnumeratorPattern()
     {

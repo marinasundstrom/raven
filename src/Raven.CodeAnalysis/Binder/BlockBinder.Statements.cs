@@ -172,13 +172,14 @@ partial class BlockBinder
                      .OfType<MethodSymbol>()
                      .Where(static method => !method.IsStatic))
         {
-            if (!IsSymbolAccessible(getAsyncEnumerator))
+            if (getAsyncEnumerator.IsGenericMethod || !IsSymbolAccessible(getAsyncEnumerator))
                 continue;
 
             if (!CanInvokeAsyncEnumeratorFactoryWithoutArguments(getAsyncEnumerator))
                 continue;
 
-            if (!TryResolveAsyncEnumeratorMembers(getAsyncEnumerator.ReturnType, out var moveNextAsyncMethod, out var currentGetter, out var disposeAsyncMethod))
+            var (moveNextAsyncMethod, currentGetter, disposeAsyncMethod) = ResolveEnumeratorMembers(getAsyncEnumerator.ReturnType, asynchronous: true);
+            if (moveNextAsyncMethod is null || currentGetter is null)
                 continue;
 
             iteration = ForIterationInfo.ForAsync(
@@ -208,10 +209,12 @@ partial class BlockBinder
                      .OfType<MethodSymbol>()
                      .Where(static method => !method.IsStatic))
         {
-            if (!CanInvokeAsyncEnumeratorFactoryWithoutArguments(getAsyncEnumeratorMethod))
+            if (getAsyncEnumeratorMethod.IsGenericMethod || !IsSymbolAccessible(getAsyncEnumeratorMethod) ||
+                !CanInvokeAsyncEnumeratorFactoryWithoutArguments(getAsyncEnumeratorMethod))
                 continue;
 
-            if (!TryResolveAsyncEnumeratorMembers(getAsyncEnumeratorMethod.ReturnType, out var moveNextAsyncMethod, out var currentGetter, out var disposeAsyncMethod))
+            var (moveNextAsyncMethod, currentGetter, disposeAsyncMethod) = ResolveEnumeratorMembers(getAsyncEnumeratorMethod.ReturnType, asynchronous: true);
+            if (moveNextAsyncMethod is null || currentGetter is null)
                 continue;
 
             var elementType = asyncEnumerableInterface.TypeArguments.Length == 1
@@ -230,65 +233,6 @@ partial class BlockBinder
 
         iteration = ForIterationInfo.ForNonGeneric(Compilation.ErrorTypeSymbol);
         return false;
-    }
-
-    private bool TryResolveAsyncEnumeratorMembers(
-        TypeSymbol enumeratorType,
-        out MethodSymbol moveNextAsyncMethod,
-        out MethodSymbol currentGetter,
-        out MethodSymbol? disposeAsyncMethod)
-    {
-        moveNextAsyncMethod = null!;
-        currentGetter = null!;
-        disposeAsyncMethod = null;
-
-        if (enumeratorType is not NamedTypeSymbol namedEnumerator)
-            return false;
-
-        foreach (var method in namedEnumerator.GetMembers("MoveNextAsync").OfType<MethodSymbol>())
-        {
-            if (method.IsStatic || method.Parameters.Length != 0)
-                continue;
-
-            if (!IsAsyncMoveNextReturnType(method.ReturnType))
-                continue;
-
-            if (TryResolveEnumeratorCurrentGetter(namedEnumerator, out currentGetter))
-            {
-                moveNextAsyncMethod = method;
-                disposeAsyncMethod = TryResolveAsyncDisposeMethod(namedEnumerator);
-                return true;
-            }
-        }
-
-        foreach (var interfaceType in namedEnumerator.AllInterfaces.OfType<NamedTypeSymbol>())
-        {
-            foreach (var method in interfaceType.GetMembers("MoveNextAsync").OfType<MethodSymbol>())
-            {
-                if (method.IsStatic || method.Parameters.Length != 0)
-                    continue;
-
-                if (!IsAsyncMoveNextReturnType(method.ReturnType))
-                    continue;
-
-                if (TryResolveEnumeratorCurrentGetter(interfaceType, out currentGetter))
-                {
-                    moveNextAsyncMethod = method;
-                    disposeAsyncMethod = TryResolveAsyncDisposeMethod(interfaceType) ?? TryResolveAsyncDisposeMethod(namedEnumerator);
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private bool IsAsyncMoveNextReturnType(TypeSymbol returnType)
-    {
-        if (!AwaitablePattern.TryFind(returnType, IsSymbolAccessible, out var awaitable, out _, out _))
-            return false;
-
-        return awaitable.GetResultMethod.ReturnType.SpecialType == SpecialType.System_Boolean;
     }
 
     private ImmutableArray<BoundExpression> BindAsyncFactoryArguments(MethodSymbol method)
@@ -313,23 +257,6 @@ partial class BlockBinder
             return true;
 
         return method.Parameters.All(static p => p.IsOptional);
-    }
-
-    private MethodSymbol? TryResolveAsyncDisposeMethod(NamedTypeSymbol enumeratorType)
-    {
-        foreach (var method in new[] { enumeratorType }.Concat(enumeratorType.AllInterfaces).SelectMany(type => type.GetMembers("DisposeAsync")).OfType<MethodSymbol>())
-        {
-            if (method.IsStatic || method.Parameters.Length != 0)
-                continue;
-
-            if (!IsSymbolAccessible(method))
-                continue;
-
-            if (AwaitablePattern.TryFind(method.ReturnType, IsSymbolAccessible, out _, out _, out _))
-                return method;
-        }
-
-        return null;
     }
 
     private bool TryClassifyForEnumerator(TypeSymbol collectionType, out ForIterationInfo iteration)
@@ -391,12 +318,13 @@ partial class BlockBinder
                 if (!getEnumerator.IsExtensionMethod || getEnumerator.Parameters.Length != 1)
                     continue;
             }
-            else if (getEnumerator.Parameters.Length != 0)
+            else if (getEnumerator.IsGenericMethod || getEnumerator.Parameters.Length != 0)
             {
                 continue;
             }
 
-            if (!TryResolveEnumeratorMembers(getEnumerator.ReturnType, out var moveNextMethod, out var currentGetter))
+            var (moveNextMethod, currentGetter, _) = ResolveEnumeratorMembers(getEnumerator.ReturnType, asynchronous: false);
+            if (moveNextMethod is null || currentGetter is null)
                 continue;
 
             var candidateIteration = CreatePatternIteration(getEnumerator, moveNextMethod, currentGetter);
@@ -451,7 +379,11 @@ partial class BlockBinder
                      .OfType<MethodSymbol>()
                      .Where(static method => !method.IsStatic && method.Parameters.Length == 0))
         {
-            if (!TryResolveEnumeratorMembers(getEnumeratorMethod.ReturnType, out var moveNextMethod, out var currentGetter))
+            if (getEnumeratorMethod.IsGenericMethod || !IsSymbolAccessible(getEnumeratorMethod))
+                continue;
+
+            var (moveNextMethod, currentGetter, _) = ResolveEnumeratorMembers(getEnumeratorMethod.ReturnType, asynchronous: false);
+            if (moveNextMethod is null || currentGetter is null)
                 continue;
 
             ForIterationInfo candidateIteration;
@@ -515,95 +447,6 @@ partial class BlockBinder
             GetEnumeratorMethod: getEnumeratorMethod,
             MoveNextMethod: moveNextMethod,
             CurrentGetter: currentGetter);
-    }
-
-    private bool TryResolveEnumeratorMembers(
-        TypeSymbol enumeratorType,
-        out MethodSymbol moveNextMethod,
-        out MethodSymbol currentGetter)
-    {
-        if (enumeratorType is not NamedTypeSymbol namedEnumerator)
-        {
-            moveNextMethod = null!;
-            currentGetter = null!;
-            return false;
-        }
-
-        foreach (var method in namedEnumerator.GetMembers("MoveNext").OfType<MethodSymbol>())
-        {
-            if (method.IsStatic || method.Parameters.Length != 0)
-                continue;
-
-            if (method.ReturnType.SpecialType != SpecialType.System_Boolean)
-                continue;
-
-            if (TryResolveEnumeratorCurrentGetter(namedEnumerator, out currentGetter))
-            {
-                moveNextMethod = method;
-                return true;
-            }
-        }
-
-        foreach (var interfaceType in namedEnumerator.AllInterfaces.OfType<NamedTypeSymbol>())
-        {
-            foreach (var method in interfaceType.GetMembers("MoveNext").OfType<MethodSymbol>())
-            {
-                if (method.IsStatic || method.Parameters.Length != 0)
-                    continue;
-
-                if (method.ReturnType.SpecialType != SpecialType.System_Boolean)
-                    continue;
-
-                // Prefer Current from the original enumerator type (e.g. IEnumerator<T> returns T)
-                // over the interface that declared MoveNext (e.g. IEnumerator returns object).
-                if (TryResolveEnumeratorCurrentGetter(namedEnumerator, out currentGetter) ||
-                    TryResolveEnumeratorCurrentGetter(interfaceType, out currentGetter))
-                {
-                    moveNextMethod = method;
-                    return true;
-                }
-            }
-        }
-
-        moveNextMethod = null!;
-        currentGetter = null!;
-        return false;
-    }
-
-    private static bool TryResolveEnumeratorCurrentGetter(
-        NamedTypeSymbol enumeratorType,
-        out MethodSymbol currentGetter)
-    {
-        MethodSymbol? objectGetter = null;
-
-        foreach (var property in enumeratorType.GetMembers("Current").OfType<PropertySymbol>())
-        {
-            if (property.IsStatic)
-                continue;
-
-            if (property.GetMethod is not MethodSymbol getter)
-                continue;
-
-            if (getter.IsStatic || getter.Parameters.Length != 0)
-                continue;
-
-            if (getter.ReturnType.SpecialType != SpecialType.System_Object)
-            {
-                currentGetter = getter;
-                return true;
-            }
-
-            objectGetter ??= getter;
-        }
-
-        if (objectGetter is not null)
-        {
-            currentGetter = objectGetter;
-            return true;
-        }
-
-        currentGetter = null!;
-        return false;
     }
 
     private bool TryGetGenericEnumerableInterface(NamedTypeSymbol type, out NamedTypeSymbol enumerableInterface)

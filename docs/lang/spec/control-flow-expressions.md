@@ -176,6 +176,12 @@ for item: int in values {
 
 The collection's element type must be implicitly assignable to the annotation.
 
+In the .NET enumerator pattern, the compiler must be able to call the
+enumerator factory and read the `Current` getter from the loop's scope.
+`MoveNext()` must be an accessible, non-generic instance method with no
+parameters that returns `bool`. An inaccessible member cannot establish
+the pattern. A collection can still supply an accessible enumeration interface.
+
 ### Pattern targets
 
 A pattern target runs the body only for matching elements. Non-matching
@@ -239,6 +245,10 @@ async func process(values: IAsyncEnumerable<int>) -> Task {
     }
 }
 ```
+
+The .NET async pattern applies the same accessibility checks to the
+factory, the `Current` getter and `MoveNextAsync()`. The advance method
+takes no parameters or type arguments and its result must await to `bool`.
 
 When the selected `GetAsyncEnumerator` has optional parameters, the
 implicit call uses their declared defaults just like an explicit call.

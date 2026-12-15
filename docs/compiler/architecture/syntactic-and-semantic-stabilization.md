@@ -1,5 +1,19 @@
 # Syntactic and semantic stabilization
 
+## Enumerator member accessibility (2026-12-15)
+
+Six reduced .NET cases bound loops whose advance method was private or
+generic, or whose Current was private. Both binder implementations now
+require an accessible instance getter and a callable, non-generic,
+parameterless advance method. Async advancement must await to Boolean.
+When the advance method is inherited, the concrete cursor's typed getter
+remains preferred. Lookup walks members directly and checks disposal on
+the cursor and its interfaces without building a concatenated sequence.
+
+The selected runtime contract already checks callable members and retains
+its own acquisition, advancement and disposal rules. No metadata format or
+native iteration protocol changed.
+
 ## Decimal range steps in .NET emission (2026-12-15)
 
 The intermittent missing decimal output was reproducible in a combined

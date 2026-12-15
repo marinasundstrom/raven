@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Enumerator member lookup (2026-12-15)
+
+Ported sync and async cursor member lookup into the paired declaration
+binders. The lookup shares callable-member checks, retains the more
+specific Current getter across interface fallback and validates awaitable
+advance and disposal. Factory selection and configured runtime protocol
+resolution remain in the concrete binder.
+
+On .NET 11, 458 focused tests, 6,120 C# parity tests and 570 isolated Raven
+tests passed. The focused run included runtime iteration contracts, async
+delegation, cancellation, disposal and the decimal range regression.
+ILVerify passed on the isolated Raven assembly. Configured protocol tests
+do not establish native neoCLR execution.
+
 ## Decimal range emission follow-up (2026-12-15)
 
 ILVerify isolated the intermittent decimal loop failure recorded below to an

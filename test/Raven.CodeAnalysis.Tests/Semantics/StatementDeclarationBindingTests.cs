@@ -1386,6 +1386,103 @@ public sealed class StatementDeclarationBindingTests
         }
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void EnumeratorPreservesTypedCurrentWhenAdvanceIsInherited(bool asynchronous, bool inherited)
+    {
+        var scope = new Scope();
+        var boolean = CompleteType();
+        Set(boolean, "get_SpecialType", SpecialType.System_Boolean);
+        var boxed = CompleteType();
+        Set(boxed, "get_SpecialType", SpecialType.System_Object);
+        var advance = CursorMethod(asynchronous ? "MoveNextAsync" : "MoveNext", asynchronous ? Awaitable(boolean) : boolean);
+        var getter = CursorMethod("get_Current", scope.Item);
+        var fallback = CursorProperty("Current", CursorMethod("get_Current", boxed));
+        var dispose = CursorMethod("DisposeAsync", Awaitable(boxed));
+        var cursor = CompleteType();
+        var contract = CompleteType();
+        Members(cursor, fallback, CursorProperty("Current", getter));
+        if (inherited)
+            Members(contract, advance, fallback, dispose);
+        else
+            Members(cursor, fallback, CursorProperty("Current", getter), advance, dispose);
+        Set(cursor, "get_AllInterfaces", inherited ? ImmutableArray.Create(contract) : ImmutableArray<NamedTypeSymbol>.Empty);
+        var actual = scope.ResolveCursor(cursor, asynchronous);
+        Assert.Same(advance, actual.Advance);
+        Assert.Same(getter, actual.Current);
+        Assert.Same(asynchronous ? dispose : null, actual.Dispose);
+    }
+
+    [Theory]
+    [InlineData("property")]
+    [InlineData("getter")]
+    [InlineData("advance")]
+    [InlineData("generic")]
+    [InlineData("static")]
+    public void EnumeratorRejectsUncallableMembers(string reason)
+    {
+        var scope = new Scope();
+        var boolean = CompleteType();
+        Set(boolean, "get_SpecialType", SpecialType.System_Boolean);
+        var cursor = CompleteType();
+        var advance = CursorMethod("MoveNext", boolean);
+        var getter = CursorMethod("get_Current", scope.Item);
+        var property = CursorProperty("Current", getter);
+        switch (reason)
+        {
+            case "property": Set(property, "get_DeclaredAccessibility", Accessibility.Private); break;
+            case "getter": Set(getter, "get_DeclaredAccessibility", Accessibility.Private); break;
+            case "advance": Set(advance, "get_DeclaredAccessibility", Accessibility.Private); break;
+            case "generic": Set(advance, "get_IsGenericMethod", true); break;
+            case "static": Set(getter, "get_IsStatic", true); break;
+        }
+        Members(cursor, property, advance);
+        Set(cursor, "get_AllInterfaces", ImmutableArray<NamedTypeSymbol>.Empty);
+        var actual = scope.ResolveCursor(cursor, false);
+        Assert.Null(actual.Advance);
+        Assert.Null(actual.Current);
+        Assert.Null(actual.Dispose);
+    }
+
+    private static MethodSymbol CursorMethod(string name, TypeSymbol result)
+    {
+        var method = Make<MethodSymbol>(SymbolKind.Method, name);
+        Set(method, "get_DeclaredAccessibility", Accessibility.Public);
+        Set(method, "get_IsStatic", false);
+        Set(method, "get_IsGenericMethod", false);
+        Set(method, "get_ReturnType", result);
+        Set(method, "get_Parameters", ImmutableArray<ParameterSymbol>.Empty);
+        return method;
+    }
+
+    private static PropertySymbol CursorProperty(string name, MethodSymbol getter)
+    {
+        var property = Make<PropertySymbol>(SymbolKind.Property, name);
+        Set(property, "get_DeclaredAccessibility", Accessibility.Public);
+        Set(property, "get_IsStatic", false);
+        Set(property, "get_GetMethod", getter);
+        Set(property, "get_Type", getter.ReturnType);
+        return property;
+    }
+
+    private static void Members(NamedTypeSymbol type, params Symbol[] members)
+        => Set(type, "GetMembers", (Func<object?[]?, object?>)(args =>
+            members.Where(member => member.Name == (string)args![0]!).ToImmutableArray()));
+
+    private static NamedTypeSymbol Awaitable(TypeSymbol result)
+    {
+        var boolean = CompleteType();
+        Set(boolean, "get_SpecialType", SpecialType.System_Boolean);
+        var awaiter = CompleteType();
+        Members(awaiter, CursorProperty("IsCompleted", CursorMethod("get_IsCompleted", boolean)), CursorMethod("GetResult", result));
+        var input = CompleteType();
+        Members(input, CursorMethod("GetAwaiter", awaiter));
+        return input;
+    }
+
     private static CompilationUnitSyntax Parse(string source)
     {
         var tree = SyntaxTree.ParseText(source);
@@ -1503,6 +1600,14 @@ public sealed class StatementDeclarationBindingTests
 
         public BoundYieldExpression YieldValue(YieldExpressionSyntax syntax)
             => Assert.IsType<BoundYieldExpression>(BindYieldExpression(syntax));
+
+        public (MethodSymbol? Advance, MethodSymbol? Current, MethodSymbol? Dispose) ResolveCursor(TypeSymbol cursor, bool asynchronous)
+        {
+            Set(ContainingSymbol, "get_IsExtensionMethod", false);
+            Set(BindingRuntime, "IsAccessible", (Func<object?[]?, object?>)(args =>
+                ((Symbol)args![0]!).DeclaredAccessibility == Accessibility.Public));
+            return ResolveEnumeratorMembers(cursor, asynchronous);
+        }
 
         public int CollectionBinds { get; private set; }
 

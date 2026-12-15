@@ -1,0 +1,101 @@
+namespace Raven.CodeAnalysis
+
+internal abstract partial class BlockDeclarationBinder {
+    protected func ResolveEnumeratorMembers(cursorType: TypeSymbol, asynchronous: bool) ->
+        (Advance: MethodSymbol?, Current: MethodSymbol?, Dispose: MethodSymbol?) {
+        let cursor: NamedTypeSymbol = cursorType else {
+            return default
+        }
+
+        let advance = FindAdvance(cursor, asynchronous)
+        let current = FindCurrent(cursor)
+        if advance is not null && current is not null {
+            return (advance, current, if asynchronous then FindAsyncDispose(cursor) else null)
+        }
+
+        for contract in cursor.AllInterfaces {
+            let inherited: MethodSymbol = FindAdvance(contract, asynchronous) else {
+                continue
+            }
+
+            // IEnumerator<T> supplies a typed Current while IEnumerator supplies MoveNext.
+            let getter = current ?? FindCurrent(contract)
+            if getter is not null {
+                return (inherited, getter, if asynchronous then FindAsyncDispose(cursor) else null)
+            }
+        }
+        return default
+    }
+
+    private func IsCallableEnumeratorMember(method: MethodSymbol) -> bool =>
+        !method.IsStatic && !method.IsGenericMethod && method.Parameters.IsEmpty && IsSymbolAccessible(method)
+
+    private func FindAdvance(cursor: NamedTypeSymbol, asynchronous: bool) -> MethodSymbol? {
+        let name = if asynchronous then "MoveNextAsync" else "MoveNext"
+        for member in cursor.GetMembers(name) {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            if !IsCallableEnumeratorMember(method) {
+                continue
+            }
+            let valid = if asynchronous {
+                IsAsyncMoveNextReturnType(method.ReturnType)
+            } else {
+                method.ReturnType.SpecialType == SpecialType.System_Boolean
+            }
+            if valid {
+                return method
+            }
+        }
+        return null
+    }
+
+    protected func IsAsyncMoveNextReturnType(returnType: TypeSymbol) -> bool =>
+        AwaitablePattern.TryFind(returnType, IsSymbolAccessible, out let awaitable, out _, out _) &&
+            awaitable.GetResultMethod.ReturnType.SpecialType == SpecialType.System_Boolean
+
+    private func FindCurrent(cursor: NamedTypeSymbol) -> MethodSymbol? {
+        var fallback: MethodSymbol? = null
+        for member in cursor.GetMembers("Current") {
+            let property: PropertySymbol = member else {
+                continue
+            }
+            let getter: MethodSymbol = property.GetMethod else {
+                continue
+            }
+            if property.IsStatic || !IsCallableEnumeratorMember(getter) || !IsSymbolAccessible(property) {
+                continue
+            }
+            if getter.ReturnType.SpecialType != SpecialType.System_Object {
+                return getter
+            }
+            if fallback is null {
+                fallback = getter
+            }
+        }
+        return fallback
+    }
+
+    private func FindAsyncDispose(cursor: NamedTypeSymbol) -> MethodSymbol? {
+        if let own: MethodSymbol = FindDeclaredAsyncDispose(cursor) {
+            return own
+        }
+        for contract in cursor.AllInterfaces {
+            if let inherited: MethodSymbol = FindDeclaredAsyncDispose(contract) {
+                return inherited
+            }
+        }
+        return null
+    }
+
+    private func FindDeclaredAsyncDispose(cursor: NamedTypeSymbol) -> MethodSymbol? {
+        for member in cursor.GetMembers("DisposeAsync") {
+            if member is MethodSymbol method && IsCallableEnumeratorMember(method) &&
+                AwaitablePattern.TryFind(method.ReturnType, IsSymbolAccessible, out _, out _, out _) {
+                return method
+            }
+        }
+        return null
+    }
+}

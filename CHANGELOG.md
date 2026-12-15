@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Fixed .NET enumeration pattern lookup accepting inaccessible members and generic advance methods that cannot be called by `for` or `await for`.
+
 - 2026-12-15: Fixed invalid .NET code for decimal range steps that could make a loop skip all its elements.
 
 - 2026-12-15: Range loops now report `RAV2604` for zero-valued constant expressions and named constants in `by` clauses.
