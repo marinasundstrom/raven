@@ -159,13 +159,14 @@ internal class SubmissionCompilationState(services: SubmissionServices) {
     }
 
     private static func HaveEquivalentSignature(source: MethodSymbol, metadata: MethodSymbol) -> bool {
-        if source.Arity != metadata.Arity || source.Parameters.Length != metadata.Parameters.Length {
+        let left = source.Parameters
+        let right = metadata.Parameters
+        if source.Arity != metadata.Arity || left.Length != right.Length {
             return false
         }
 
-        for i in 0..source.Parameters.Length {
-            if source.Parameters[i].RefKind != metadata.Parameters[i].RefKind ||
-                !HaveEquivalentType(source.Parameters[i].Type, metadata.Parameters[i].Type) {
+        for i in 0..left.Length {
+            if left[i].RefKind != right[i].RefKind || !HaveEquivalentType(left[i].Type, right[i].Type) {
                 return false
             }
         }
@@ -173,16 +174,60 @@ internal class SubmissionCompilationState(services: SubmissionServices) {
     }
 
     private static func HaveEquivalentType(source: TypeSymbol, metadata: TypeSymbol) -> bool {
-        if source.SpecialType != SpecialType.None || metadata.SpecialType != SpecialType.None {
-            return source.SpecialType == metadata.SpecialType
+        if object.ReferenceEquals(source, metadata) {
+            return true
+        }
+        if source is ArrayTypeSymbol || metadata is ArrayTypeSymbol {
+            return source is ArrayTypeSymbol a && metadata is ArrayTypeSymbol b &&
+                a.Rank == b.Rank && HaveEquivalentType(a.ElementType, b.ElementType)
         }
 
-        if !string.Equals(source.MetadataName, metadata.MetadataName, StringComparison.Ordinal) {
+        let special = source.SpecialType
+        if special != metadata.SpecialType {
+            return false
+        }
+        if special != SpecialType.None && source is not NamedTypeSymbol { IsGenericType: true } {
+            return true
+        }
+
+        if source is TypeParameterSymbol || metadata is TypeParameterSymbol {
+            return source is TypeParameterSymbol x && metadata is TypeParameterSymbol y &&
+                x.OwnerKind == y.OwnerKind && x.Ordinal == y.Ordinal
+        }
+
+        if source.MetadataName != metadata.MetadataName {
+            return false
+        }
+        let left: NamedTypeSymbol = source else {
+            return metadata is not NamedTypeSymbol
+        }
+        let right: NamedTypeSymbol = metadata else {
             return false
         }
 
-        return source is not NamedTypeSymbol sourceNamed ||
-            metadata is not NamedTypeSymbol metadataNamed ||
-            sourceNamed.TypeArguments.Length == metadataNamed.TypeArguments.Length
+        // A submission and its emitted image have distinct symbol instances.
+        if let owner: NamedTypeSymbol = left.ContainingType {
+            let other: NamedTypeSymbol = right.ContainingType else {
+                return false
+            }
+            if !HaveEquivalentType(owner, other) {
+                return false
+            }
+        } else if right.ContainingType is not null ||
+            left.ContainingNamespace?.ToMetadataName() != right.ContainingNamespace?.ToMetadataName() {
+            return false
+        }
+
+        let arguments = left.TypeArguments
+        let candidates = right.TypeArguments
+        if arguments.Length != candidates.Length {
+            return false
+        }
+        for i in 0..arguments.Length {
+            if !HaveEquivalentType(arguments[i], candidates[i]) {
+                return false
+            }
+        }
+        return true
     }
 }

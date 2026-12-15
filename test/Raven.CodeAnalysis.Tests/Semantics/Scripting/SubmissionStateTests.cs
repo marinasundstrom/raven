@@ -65,20 +65,24 @@ public sealed class SubmissionStateTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void EmittedReferenceFromAnEarlierSubmissionResolvesMatchingOverload(bool resolved)
+    [InlineData(true, "List")]
+    [InlineData(false, "List")]
+    [InlineData(true, "IEnumerable")]
+    [InlineData(true, "Array")]
+    [InlineData(true, "Namespace")]
+    public void EmittedReferenceFromAnEarlierSubmissionResolvesMatchingOverload(bool resolved, string shape)
     {
-        var original = Method(RefKind.None);
+        var original = Method(RefKind.None, shape, "String");
         var assembly = Make<AssemblySymbol>(SymbolKind.Assembly, "First");
         Set(original, "get_ContainingAssembly", assembly);
         Set(original, "get_ContainingType", Named("First", "Program"));
         var first = new State(new Host(original) { Assembly = assembly });
         var reference = MetadataReference.CreateFromFile("first.dll");
         var second = new State(new Host { Previous = first, PreviousReference = reference });
-        var target = Method(RefKind.None);
+        var target = Method(RefKind.None, shape, "String");
         var imported = Named("Imported", "Program");
-        Set(imported, "GetMembers", ImmutableArray.Create<Symbol>(Method(RefKind.Ref), target));
+        Set(imported, "GetMembers", ImmutableArray.Create<Symbol>(
+            Method(RefKind.Ref, shape, "String"), Method(RefKind.None, shape, "Int32"), target));
         var metadata = Make<AssemblySymbol>(SymbolKind.Assembly, "Imported");
         Set(metadata, "GetTypeByMetadataName", imported);
         var host = new Host { Previous = second, Reference = reference, Imported = resolved ? metadata : null };
@@ -99,11 +103,29 @@ public sealed class SubmissionStateTests
         return new SourceLocalSymbol(name, type, true, Make<Symbol>(SymbolKind.Method, owner), null, null, [], []);
     }
 
-    private static MethodSymbol Method(RefKind kind)
+    private static TypeSymbol ParameterType(string shape, string argument)
+    {
+        var item = Named("Core", shape == "Namespace" ? "Item" : argument);
+        Set(item.ContainingNamespace!, "ToMetadataName", shape == "Namespace" ? argument : "Core");
+        if (shape == "Namespace")
+            return item;
+        if (shape == "Array")
+            return new ArrayTypeSymbolImplementation(null, item, null, null, null, [], 1);
+
+        var collection = Named("Lib", shape);
+        Set(collection.ContainingNamespace!, "ToMetadataName", "Collections");
+        Set(collection, "get_IsGenericType", true);
+        Set(collection, "get_TypeArguments", ImmutableArray.Create<TypeSymbol>(item));
+        if (shape == "IEnumerable")
+            Set(collection, "get_SpecialType", SpecialType.System_Collections_Generic_IEnumerable_T);
+        return collection;
+    }
+
+    private static MethodSymbol Method(RefKind kind, string shape, string argument)
     {
         var method = Make<MethodSymbol>(SymbolKind.Method, "Read");
         var parameter = Make<ParameterSymbol>(SymbolKind.Parameter, "value");
-        Set(parameter, "get_Type", Named("Lib", "Value"));
+        Set(parameter, "get_Type", ParameterType(shape, argument));
         Set(parameter, "get_RefKind", kind);
         Set(method, "get_Arity", 0);
         Set(method, "get_Parameters", ImmutableArray.Create(parameter));

@@ -16,6 +16,16 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Script overload identity (2026-12-15)
+
+The submission port exposed a shared overload matching defect across
+emitted references. Both implementations now distinguish constructed
+parameter types. See the [stabilization log](syntactic-and-semantic-stabilization.md#script-overloads-across-emitted-references-2026-12-15).
+
+On .NET 11, 75 focused cases including execution of an emitted continuation
+and 5,897 C# parity cases passed. The isolated Raven binder and submission
+state passed IL verification and 345 tests with snapshot dependencies.
+
 ## Script submission state and binder (2026-12-15)
 
 The submission binder receives the visible declarations from earlier

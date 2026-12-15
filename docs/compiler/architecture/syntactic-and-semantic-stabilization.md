@@ -1,5 +1,19 @@
 # Syntactic and semantic stabilization
 
+## Script overloads across emitted references (2026-12-15)
+
+A script declaring `pick(List<int>)` and `pick(List<string>)` projected
+both declarations to the first method in the emitted assembly. The matcher
+only checked the generic argument count. Both implementations now compare
+the arguments recursively, including those of generic special types.
+Arrays compare rank and element type before the special-type shortcut.
+Named types include their containing types and namespaces. Method type
+parameters compare by owner kind and ordinal.
+
+A .NET execution regression checks the imported signatures and runs a
+continuation that calls the string overload. Shared cases exercise the
+same selection against both implementations.
+
 ## Virtual base dispatch after suspension (2026-12-15)
 
 The compilation unit binder enumerates `base.LookupSymbols(name)` in an

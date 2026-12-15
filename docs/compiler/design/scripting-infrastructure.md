@@ -102,11 +102,17 @@ top-level programs continue to use normal locals exclusively.
 
 This cell representation proves continuation semantics without rerunning prior
 side effects. Functions and user-defined types cross the submission boundary
-through real emitted metadata references. `SubmissionCompilationState` owns the
-lazy declaration projection, emitted-reference chain, accessibility domain, and
-variable slots; `SubmissionCodeGenerator` owns the runtime cell bridge. This
-keeps `Compilation`, the general binders, and the normal emitters as thin
-coordinators and avoids runtime reflection dispatch.
+through real emitted metadata references. The compilation supplies earlier
+state, reference resolution and current declarations through `SubmissionServices`.
+`SubmissionCompilationState` publishes visible declarations and the slot count
+together. Shadowing allocates a new slot and preserves earlier storage.
+`SubmissionCodeGenerator` owns the runtime cell bridge.
+
+When resolving a function in a previous submission’s emitted assembly,
+the compiler compares arity, parameter passing modes and parameter types.
+The comparison follows generic arguments, array ranks and element types,
+and the containing namespace or type. For example, two overloads taking
+`List<int>` and `List<string>` remain distinct in later submissions.
 
 The declaration projection is sourced from
 `SemanticModel.GetSubmissionDeclarations()`, which establishes authoritative

@@ -154,31 +154,61 @@ internal sealed class SubmissionCompilationState(SubmissionServices services)
 
     private static bool HaveEquivalentSignature(MethodSymbol source, MethodSymbol metadata)
     {
-        if (source.Arity != metadata.Arity || source.Parameters.Length != metadata.Parameters.Length)
+        var left = source.Parameters;
+        var right = metadata.Parameters;
+        if (source.Arity != metadata.Arity || left.Length != right.Length)
             return false;
 
-        for (var i = 0; i < source.Parameters.Length; i++)
-        {
-            if (source.Parameters[i].RefKind != metadata.Parameters[i].RefKind ||
-                !HaveEquivalentType(source.Parameters[i].Type, metadata.Parameters[i].Type))
-            {
+        for (var i = 0; i < left.Length; i++)
+            if (left[i].RefKind != right[i].RefKind || !HaveEquivalentType(left[i].Type, right[i].Type))
                 return false;
-            }
-        }
 
         return true;
     }
 
     private static bool HaveEquivalentType(TypeSymbol source, TypeSymbol metadata)
     {
-        if (source.SpecialType != SpecialType.None || metadata.SpecialType != SpecialType.None)
-            return source.SpecialType == metadata.SpecialType;
+        if (ReferenceEquals(source, metadata))
+            return true;
+        if (source is ArrayTypeSymbol || metadata is ArrayTypeSymbol)
+            return source is ArrayTypeSymbol a && metadata is ArrayTypeSymbol b &&
+                a.Rank == b.Rank && HaveEquivalentType(a.ElementType, b.ElementType);
 
-        if (!string.Equals(source.MetadataName, metadata.MetadataName, StringComparison.Ordinal))
+        var special = source.SpecialType;
+        if (special != metadata.SpecialType)
             return false;
+        if (special != SpecialType.None && source is not NamedTypeSymbol { IsGenericType: true })
+            return true;
 
-        return source is not NamedTypeSymbol sourceNamed ||
-            metadata is not NamedTypeSymbol metadataNamed ||
-            sourceNamed.TypeArguments.Length == metadataNamed.TypeArguments.Length;
+        if (source is TypeParameterSymbol || metadata is TypeParameterSymbol)
+            return source is TypeParameterSymbol x && metadata is TypeParameterSymbol y &&
+                x.OwnerKind == y.OwnerKind && x.Ordinal == y.Ordinal;
+
+        if (source.MetadataName != metadata.MetadataName)
+            return false;
+        if (source is not NamedTypeSymbol left || metadata is not NamedTypeSymbol right)
+            return source is not NamedTypeSymbol && metadata is not NamedTypeSymbol;
+
+        // A submission and its emitted image have distinct symbol instances.
+        if (left.ContainingType is { } owner)
+        {
+            if (right.ContainingType is not { } other || !HaveEquivalentType(owner, other))
+                return false;
+        }
+        else if (right.ContainingType is not null ||
+            left.ContainingNamespace?.ToMetadataName() != right.ContainingNamespace?.ToMetadataName())
+        {
+            return false;
+        }
+
+        var arguments = left.TypeArguments;
+        var candidates = right.TypeArguments;
+        if (arguments.Length != candidates.Length)
+            return false;
+        for (var i = 0; i < arguments.Length; i++)
+            if (!HaveEquivalentType(arguments[i], candidates[i]))
+                return false;
+
+        return true;
     }
 }
