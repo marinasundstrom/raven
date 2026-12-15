@@ -3719,7 +3719,9 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
                 return BoundFactory.CreateArrayAssignmentExpression(arrayAccess, arrayRight);
             }
 
-            var indexer = ResolveIndexerWithImplicitIndex(receiver, args, elementAccess.ArgumentList.Arguments, requireSetter: true, out var convertedArguments, requireGetter: true);
+            var resolution = ImplicitIndexBinding.Resolve(this, receiver.Type!, args, elementAccess.ArgumentList.Arguments,
+                setter: true, getter: true);
+            var indexer = resolution.Indexer;
 
             if (indexer is null || !HasAccessibleOrdinarySetter(indexer))
             {
@@ -3732,7 +3734,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             if (IsErrorExpression(indexerRightExpression))
                 return AsErrorExpression(indexerRightExpression);
 
-            var indexerAccess = CreateIndexerAccess(receiver, convertedArguments, indexer, elementAccess);
+            var indexerAccess = CreateIndexerAccess(receiver, resolution, indexer, elementAccess);
             return BindIndexerCompoundAssignment(indexerAccess, indexerRightExpression, binaryOperator.Value, rightSyntax);
         }
 

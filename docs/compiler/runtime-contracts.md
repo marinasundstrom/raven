@@ -765,6 +765,14 @@ projection. For a nested field it visits the receiver once, follows each
 Structural tuples without a storage path keep ordinary member access.
 The pass makes no target selection.
 
+For implicit indexing, `ImplicitIndexBinding` first asks for an ordinary
+overload. Only a failed lookup with a single index can trigger the integer
+fallback. The binder retains the authored argument and carries the selected
+length getter and offset method into capture construction. If an extension
+conversion changes the receiver type, it looks up the getter on that type.
+The receiver, index and computed offset are captured in that order. Mutable
+struct locations retain their address.
+
 An indexer with captures evaluates them before the read or assignment.
 The final access carries no captures, so visiting the new block cannot
 repeat their side effects. An uncaptured indexer follows the ordinary

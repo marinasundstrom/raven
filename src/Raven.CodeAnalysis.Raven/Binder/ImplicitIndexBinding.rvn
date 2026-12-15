@@ -1,0 +1,144 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface ImplicitIndexServices {
+    func OrdinaryIndexer(type: TypeSymbol, arguments: BoundExpression[], syntax: SeparatedSyntaxList<ArgumentSyntax>,
+        setter: bool, getter: bool, out converted: BoundExpression[]) -> PropertySymbol?
+
+    func IsIndex(type: TypeSymbol) -> bool
+
+    val IntegerType: TypeSymbol { get; }
+
+    func Accessible(symbol: Symbol) -> bool
+
+    func IndexTemp(type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol
+}
+
+internal readonly record struct IndexerResolution(Indexer: PropertySymbol?, Arguments: BoundExpression[],
+    LengthGetter: MethodSymbol?, GetOffset: MethodSymbol?)
+
+internal static class ImplicitIndexBinding {
+    internal static func Resolve(services: ImplicitIndexServices, type: TypeSymbol, arguments: BoundExpression[],
+        syntax: SeparatedSyntaxList<ArgumentSyntax>, setter: bool, getter: bool) -> IndexerResolution {
+        let ordinary = services.OrdinaryIndexer(type, arguments, syntax, setter, getter, out let converted)
+        let result = IndexerResolution(ordinary, converted, null, null)
+        if ordinary != null || arguments.Length != 1 {
+            return result
+        }
+        let index: NamedTypeSymbol = arguments[0].Type else {
+            return result
+        }
+        if index.TypeKind == TypeKind.Error || !services.IsIndex(index) {
+            return result
+        }
+        let length: MethodSymbol = FindLength(services, type) else {
+            return result
+        }
+        let offset: MethodSymbol = FindOffset(index) else {
+            return result
+        }
+
+        // Probe with an integer but retain the authored index until the location is captured.
+        let zero = BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 0, services.IntegerType)
+        let candidate: PropertySymbol = services.OrdinaryIndexer(type, [zero], syntax, setter, getter, out _) else {
+            return result
+        }
+        let parameters = candidate.Parameters
+        if parameters.Length != 1 || parameters[0].Type.SpecialType != SpecialType.System_Int32 {
+            return result
+        }
+        return IndexerResolution(candidate, arguments, length, offset)
+    }
+
+    private static func FindOffset(type: NamedTypeSymbol) -> MethodSymbol? {
+        for member in type.GetMembers("GetOffset") {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            if method.IsStatic || method.DeclaredAccessibility != Accessibility.Public ||
+                method.ReturnType.SpecialType != SpecialType.System_Int32 {
+                continue
+            }
+            let parameters = method.Parameters
+            if parameters.Length == 1 && parameters[0].Type.SpecialType == SpecialType.System_Int32 {
+                return method
+            }
+        }
+        return null
+    }
+
+    private static func FindLength(services: ImplicitIndexServices, type: TypeSymbol) -> MethodSymbol? =>
+        FindGetter(services, type, "Length") ?? FindGetter(services, type, "Count")
+
+    private static func FindGetter(services: ImplicitIndexServices, type: TypeSymbol, name: string) -> MethodSymbol? {
+        let direct = DeclaredGetter(services, type, name)
+        if direct != null || type.TypeKind != TypeKind.Interface {
+            return direct
+        }
+
+        // Prefer the deepest inherited interface, preserving declaration order for ties.
+        var best: MethodSymbol? = null
+        var depth = -1
+        for contract in type.AllInterfaces {
+            let current = contract.AllInterfaces.Length
+            if current > depth {
+                if let getter: MethodSymbol = DeclaredGetter(services, contract, name) {
+                    best = getter
+                    depth = current
+                }
+            }
+        }
+        return best
+    }
+
+    private static func DeclaredGetter(services: ImplicitIndexServices, type: TypeSymbol, name: string) -> MethodSymbol? {
+        for member in type.GetMembers(name) {
+            let property: PropertySymbol = member else {
+                continue
+            }
+            if property.IsStatic || property.Parameters.Length != 0 || property.Type.SpecialType != SpecialType.System_Int32 {
+                continue
+            }
+            if let getter: MethodSymbol = property.GetMethod {
+                if services.Accessible(property) && services.Accessible(getter) {
+                    return getter
+                }
+            }
+        }
+        return null
+    }
+
+    internal static func Access(services: ImplicitIndexServices, receiver: BoundExpression, originalType: TypeSymbol,
+        resolution: IndexerResolution, indexer: PropertySymbol, syntax: SyntaxNode) -> BoundIndexerAccessExpression {
+        let arguments = resolution.Arguments
+        let offset: MethodSymbol = resolution.GetOffset else {
+            return BoundIndexerAccessExpression(receiver, arguments, indexer)
+        }
+        let type = receiver.Type ?? originalType
+        let resolved = if object.ReferenceEquals(type, originalType) then resolution.LengthGetter else FindLength(services, type)
+        let length: MethodSymbol = resolved else {
+            return BoundIndexerAccessExpression(receiver, arguments, indexer)
+        }
+
+        // Preserve the address of mutable struct storage. Capture other receivers by value.
+        let address = type.IsValueType && (receiver is BoundLocalAccess || receiver is BoundParameterAccess ||
+            receiver is BoundFieldAccess || receiver is BoundArrayAccessExpression ||
+            receiver is BoundDereferenceExpression || receiver is BoundSelfExpression)
+        let value: BoundExpression = if address then BoundAddressOfExpression(receiver) else receiver
+        let input = BoundLocalAccess(services.IndexTemp(value.Type!, syntax))
+        let target: BoundExpression = if address then BoundDereferenceExpression(input, type) else input
+        let index = BoundLocalAccess(services.IndexTemp(arguments[0].Type!, syntax))
+        let size = BoundInvocationExpression(length, [], target, requiresReceiverAddress: type.IsValueType)
+        let compute = BoundInvocationExpression(offset, [size], index, requiresReceiverAddress: true)
+        let position = BoundLocalAccess(services.IndexTemp(compute.Type!, syntax))
+        let captures = ImmutableArray.Create<BoundStatement>(Declare(input, value), Declare(index, arguments[0]),
+            Declare(position, compute))
+        return BoundIndexerAccessExpression(target, [position], indexer, captures)
+    }
+
+    private static func Declare(access: BoundLocalAccess, value: BoundExpression) -> BoundLocalDeclarationStatement =>
+        BoundLocalDeclarationStatement([BoundVariableDeclarator(access.Local, value)])
+}

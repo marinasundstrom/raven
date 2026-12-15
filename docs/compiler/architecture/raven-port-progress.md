@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Implicit indexer resolution and capture (2026-12-15)
+
+C# and Raven now use the same fallback after ordinary overload resolution
+fails for a single index. Both retain the authored index until capture and
+reuse the selected length getter and offset method. Changing receiver type
+during extension conversion triggers a fresh getter lookup. Inherited
+interface lookup preserves the previous order of preference without sorting
+or allocating a candidate array. The C# host still supplies ordinary overload
+resolution, accessibility, target types and temporary locals.
+
+The 53-case baseline passed. The focused run passed 60 cases and a further
+13 adjacent cases passed on .NET 11. All nine shared tests, including two
+added after the focused run for mutable storage and receiver conversion,
+passed in both the 6,577-case C# parity run and the 402-case isolated
+Raven run. ILVerify passed. The probe reused the temporary internal access
+and BoundPattern adjustments documented for array access. This did not
+exercise a complete Raven build or native neoCLR execution.
+
 ## Stored indices in multidimensional arrays (2026-12-15)
 
 The binder rejected inline `^1` but accepted stored `System.Index` values

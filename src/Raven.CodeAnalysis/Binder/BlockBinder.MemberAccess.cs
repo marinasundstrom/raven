@@ -2504,9 +2504,9 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices
     BoundIndexerAccessExpression? ElementAccessServices.ReadIndexer(BoundExpression receiver, BoundExpression[] arguments,
         SeparatedSyntaxList<ArgumentSyntax> syntax, SyntaxNode node)
     {
-        var indexer = ResolveIndexerWithImplicitIndex(receiver, arguments, syntax, requireSetter: false, out var converted);
-        if (indexer is not null)
-            return CreateIndexerAccess(receiver, converted, indexer, node);
+        var resolution = ImplicitIndexBinding.Resolve(this, receiver.Type!, arguments, syntax, setter: false, getter: false);
+        if (resolution.Indexer is { } indexer)
+            return CreateIndexerAccess(receiver, resolution, indexer, node);
         ReportIndexerResolutionFailure(receiver.Type!, arguments, node.GetLocation(), requireSetter: false);
         return null;
     }
@@ -2801,18 +2801,13 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices
                     arrayRightExpression);
             }
 
-            var indexer = ResolveIndexerWithImplicitIndex(receiver, args, elementAccess.ArgumentList.Arguments, requireSetter: true, out var convertedArguments);
+            var resolution = ImplicitIndexBinding.Resolve(this, receiver.Type!, args, elementAccess.ArgumentList.Arguments,
+                setter: true, getter: false);
+            if (resolution.Indexer is null)
+                resolution = ImplicitIndexBinding.Resolve(this, receiver.Type!, args, elementAccess.ArgumentList.Arguments,
+                    setter: false, getter: false);
 
-            if (indexer is null)
-            {
-                indexer = ResolveIndexerWithImplicitIndex(
-                    receiver,
-                    args,
-                    elementAccess.ArgumentList.Arguments,
-                    requireSetter: false,
-                    out convertedArguments);
-            }
-
+            var indexer = resolution.Indexer;
             var byRefElementType = indexer is null ? null : ElementAccessBinding.ByRefElement(indexer);
             var isWritableByRef = byRefElementType is not null && !ElementAccessBinding.IsReadOnlyReference(indexer!);
             if (indexer is null || !HasAccessibleOrdinarySetter(indexer) && !isWritableByRef)
@@ -2827,7 +2822,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices
             if (IsErrorExpression(indexerRightExpression))
                 return AsErrorExpression(indexerRightExpression);
 
-            var access = CreateIndexerAccess(receiver, convertedArguments, indexer, elementAccess);
+            var access = CreateIndexerAccess(receiver, resolution, indexer, elementAccess);
             if (assignmentTargetType.TypeKind != TypeKind.Error &&
                 ShouldAttemptConversion(indexerRightExpression))
             {
