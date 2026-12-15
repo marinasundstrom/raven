@@ -28,11 +28,21 @@ internal sealed class CompilationTarget
     internal ReflectionTypeLoader ReflectionTypeLoader => _dotNet.ReflectionTypeLoader;
     internal CliRuntimeContract RuntimeContract { get; }
     internal DotNetHostRuntime HostRuntime => _dotNet.HostRuntime;
+
+    private DotNetCompilationServices InitializedDotNet
+    {
+        get
+        {
+            _services.EnsureSetup();
+            return _dotNet;
+        }
+    }
+
     internal Assembly CoreAssembly => _usesNativeMetadata
         ? throw new InvalidOperationException("Native metadata mode has no reflection core assembly; use semantic assembly symbols.")
-        : _dotNet.CoreAssembly;
-    internal Assembly RuntimeCoreAssembly => _dotNet.RuntimeCoreAssembly;
-    internal Assembly EmitCoreAssembly => _dotNet.EmitCoreAssembly;
+        : InitializedDotNet.CoreAssembly;
+    internal Assembly RuntimeCoreAssembly => InitializedDotNet.RuntimeCoreAssembly;
+    internal Assembly EmitCoreAssembly => InitializedDotNet.EmitCoreAssembly;
 
     internal void AdoptMetadataReuseFrom(CompilationTarget previous)
     {

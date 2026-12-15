@@ -15,6 +15,43 @@ public sealed class CompilationTargetContractTests
         new MetadataImportOptions(NeoClrCliProfile.CoreAssemblyName).WithNativeMetadata());
 
     [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(nameof(CompilationTarget.CoreAssembly))]
+    [InlineData(nameof(CompilationTarget.RuntimeCoreAssembly))]
+    [InlineData(nameof(CompilationTarget.EmitCoreAssembly))]
+    public void DotNetReflectionCoreQueriesRequestSetupBeforeReading(string query)
+    {
+        var services = new Services(new CompilationOptions(), [CoreReference]);
+        var target = new CompilationTarget(services);
+        var initialized = false;
+        services.OnSetup = () =>
+        {
+            target.BeginSetup();
+            target.InitializeSemanticData();
+            initialized = true;
+        };
+
+        var assembly = query switch
+        {
+            nameof(CompilationTarget.CoreAssembly) => target.CoreAssembly,
+            nameof(CompilationTarget.RuntimeCoreAssembly) => target.RuntimeCoreAssembly,
+            _ => target.EmitCoreAssembly
+        };
+
+        Assert.True(initialized);
+        Assert.NotNull(assembly);
+    }
+
+    [Fact]
+    [Trait("Target", "NeoCLR")]
+    public void NeoClrNativeReflectionCoreIsRejectedBeforeSetup()
+    {
+        var services = new Services(NativeOptions, []) { OnSetup = () => throw new Exception("Unexpected setup") };
+        var target = new CompilationTarget(services);
+        Assert.Throws<InvalidOperationException>(() => target.CoreAssembly);
+    }
+
+    [Theory]
     [Trait("Target", "Shared")]
     [InlineData(false)]
     [InlineData(true)]
@@ -166,6 +203,8 @@ public sealed class CompilationTargetContractTests
         public IEnumerable<MetadataReference> References => references;
         public ReflectionTypeServices ReflectionServices { get; } = Make<ReflectionTypeServices>(SymbolKind.Assembly, "Reflection");
         public RuntimeContractServices RuntimeServices { get; } = Make<RuntimeContractServices>(SymbolKind.Assembly, "Runtime");
+        internal Action? OnSetup { get; set; }
+        public void EnsureSetup() => OnSetup?.Invoke();
         public int EmissionCreations { get; private set; }
 
         public DotNetEmissionServices CreateEmissionServices()

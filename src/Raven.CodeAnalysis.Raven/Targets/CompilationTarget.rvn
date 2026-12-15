@@ -33,15 +33,22 @@ internal class CompilationTarget {
 
     internal val HostRuntime: DotNetHostRuntime => _dotNet.HostRuntime
 
+    private val InitializedDotNet: DotNetCompilationServices {
+        get {
+            _services.EnsureSetup()
+            return _dotNet
+        }
+    }
+
     internal val CoreAssembly: Assembly => if _usesNativeMetadata {
         throw InvalidOperationException("Native metadata mode has no reflection core assembly; use semantic assembly symbols.")
     } else {
-        _dotNet.CoreAssembly
+        InitializedDotNet.CoreAssembly
     }
 
-    internal val RuntimeCoreAssembly: Assembly => _dotNet.RuntimeCoreAssembly
+    internal val RuntimeCoreAssembly: Assembly => InitializedDotNet.RuntimeCoreAssembly
 
-    internal val EmitCoreAssembly: Assembly => _dotNet.EmitCoreAssembly
+    internal val EmitCoreAssembly: Assembly => InitializedDotNet.EmitCoreAssembly
 
     internal func AdoptMetadataReuseFrom(previous: CompilationTarget) {
         // Native semantic import has no .NET metadata session to reuse.

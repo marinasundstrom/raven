@@ -8,6 +8,7 @@ namespace Raven.CodeAnalysis.Targets;
 // target policy consumes explicit services rather than concrete compiler internals.
 internal interface CompilationTargetServices
 {
+    void EnsureSetup();
     Compilation Owner { get; }
     CompilationOptions Options { get; }
     IEnumerable<MetadataReference> References { get; }

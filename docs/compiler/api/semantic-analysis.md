@@ -37,6 +37,11 @@ The compilation initializes its target and imports references before the
 lookup returns. Concurrent readers of `GlobalNamespace` wait for setup and
 share the same merged namespace, including the source and imported roots.
 
+For .NET, `CoreAssembly` initializes and returns the selected reflection
+metadata core. `RuntimeCoreAssembly` identifies the runtime core. Native
+neoCLR metadata has no reflection core. Use `GetAssemblyOrModuleSymbol`
+with the native semantic reference instead.
+
 ## Accessing semantic models
 
 `GetSemanticModel` materializes a `SemanticModel` for a specific tree. The

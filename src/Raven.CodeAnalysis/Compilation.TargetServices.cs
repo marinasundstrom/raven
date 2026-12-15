@@ -5,6 +5,8 @@ namespace Raven.CodeAnalysis;
 
 public partial class Compilation : CompilationTargetServices
 {
+    void CompilationTargetServices.EnsureSetup() => EnsureSetup();
+
     Compilation CompilationTargetServices.Owner => this;
 
     ReflectionTypeServices CompilationTargetServices.ReflectionServices => this;

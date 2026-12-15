@@ -16,6 +16,10 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Core assembly initialization (2026-12-15)
+
+Both target implementations now request setup before exposing .NET core identities. Native neoCLR metadata still rejects reflection core access without setup. The three fresh-compilation regressions failed before the fix. On .NET 11, 90 focused tests and 5,619 C# parity cases passed. All 16 target contract cases passed against the isolated Raven build, which passed IL verification. These cases include neoCLR policy on a .NET host.
+
 ## Source module queries (2026-12-15)
 
 The C# public properties and both implementations of source-reference loading now obtain the assembly from the initialized source module. Raven uses the service-taking method until its live bootstrap adapter is connected. The provisional uninitialized properties were removed from the partial Raven library.

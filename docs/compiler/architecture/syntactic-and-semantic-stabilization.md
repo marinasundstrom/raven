@@ -1,5 +1,13 @@
 # Syntactic and semantic stabilization
 
+## Core assembly access before setup (2026-12-15)
+
+Fresh .NET compilations returned null for the metadata, runtime and
+emission cores until another query started setup. The target now asks
+the compilation to initialize before reading those values. Shared
+target contract tests also verify that neoCLR native metadata rejects
+the reflection core query before loading any references.
+
 ## First source container query (2026-12-15)
 
 Tests on fresh compilations observed null for `Assembly` and `Module`

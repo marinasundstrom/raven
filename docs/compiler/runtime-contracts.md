@@ -1,5 +1,9 @@
 # Runtime Contracts
 
+## Reflection core initialization (2026-12-15)
+
+The target requests setup from its owner before reading the selected .NET metadata, runtime or emission core. Native metadata mode rejects a reflection `CoreAssembly` request before requesting any setup. Use semantic assembly symbols for native references. The change leaves the selected identities and the metadata image format unchanged.
+
 ## First source container query (2026-12-15)
 
 The source module owns the assembly link and imported symbol list. Both compiler sources use `GetSourceModule` to complete setup before accessing this container. The .NET bootstrap compiler exposes the public property getters. Reentrant reference import cannot request an unfinished source module.
