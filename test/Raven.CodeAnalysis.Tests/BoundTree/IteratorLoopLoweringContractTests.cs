@@ -37,7 +37,7 @@ public sealed class IteratorLoopLoweringContractTests
         protected override BoundStatement LowerMatchStatement(BoundMatchStatement statement) => statement;
     }
 
-    private sealed class BodyServices(bool awaits) : IteratorBodyServices
+    internal class BodyServices(bool awaits) : IteratorBodyServices
     {
         private readonly PortableLoopLoweringContractTests.Services _operators = new();
         private readonly UseDisposalContractTests.Services _disposal = new();
@@ -125,7 +125,7 @@ public sealed class IteratorLoopLoweringContractTests
             Assert.Same(machine.AsyncMoveNextMethod, services.AsyncMethods.First());
     }
 
-    private static StateMachineServices IteratorServices()
+    internal static StateMachineServices IteratorServices()
     {
         var services = StateMachinePortContractTests.Services(false);
         var generic = services.GetSpecialType(SpecialType.System_Collections_Generic_IEnumerator_T);

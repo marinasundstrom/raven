@@ -4,6 +4,12 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
+internal interface IteratorLoweringServices : IteratorBodyServices
+{
+    AsyncReturnTypeServices ReturnTypes { get; }
+    SynthesizedIteratorTypeSymbol CreateIterator(MethodSymbol method, IteratorSignature signature, TypeSymbol? selfType);
+}
+
 internal static class IteratorLowerer
 {
     public static bool ShouldRewrite(SourceMethodSymbol method, BoundBlockStatement block)
@@ -33,26 +39,24 @@ internal static class IteratorLowerer
         if (block is null)
             throw new ArgumentNullException(nameof(block));
 
-        var compilation = GetCompilation(method);
+        return Rewrite(GetServices(method), method, block);
+    }
 
-        var signature = IteratorAnalysis.Classify(compilation, method.ReturnType);
+    internal static BoundBlockStatement Rewrite(IteratorLoweringServices services, SourceMethodSymbol method, BoundBlockStatement block)
+    {
+        var signature = IteratorAnalysis.Classify(services.ReturnTypes, method.ReturnType);
         if (signature.Kind == IteratorMethodKind.None)
             return block;
 
         method.MarkIterator(signature.Kind, signature.ElementType);
-
-        if (method.IteratorStateMachine is null)
+        var machine = method.IteratorStateMachine;
+        if (machine is null)
         {
-            var stateMachine = compilation.CreateIteratorStateMachine(method, signature.Kind, signature.ElementType);
-            method.SetIteratorStateMachine(stateMachine);
+            machine = services.CreateIterator(method, signature, null);
+            method.SetIteratorStateMachine(machine);
         }
 
-        var iteratorType = method.IteratorStateMachine;
-        if (iteratorType is null)
-            throw new InvalidOperationException("Iterator state machine not created.");
-
-        IteratorBodyLowering.Ensure(compilation, iteratorType, block);
-        return IteratorConstructionLowering.Rewrite(compilation, method, iteratorType);
+        return RewriteBody(services, method, machine, block);
     }
 
     public static BoundBlockStatement Rewrite(SourceLambdaSymbol lambda, BoundBlockStatement block, TypeSymbol? selfType = null)
@@ -62,35 +66,39 @@ internal static class IteratorLowerer
         if (block is null)
             throw new ArgumentNullException(nameof(block));
 
-        var compilation = GetCompilation(lambda);
+        return Rewrite(GetServices(lambda), lambda, block, selfType);
+    }
 
-        var signature = IteratorAnalysis.Classify(compilation, lambda.ReturnType);
+    internal static BoundBlockStatement Rewrite(IteratorLoweringServices services, SourceLambdaSymbol lambda,
+        BoundBlockStatement block, TypeSymbol? selfType = null)
+    {
+        var signature = IteratorAnalysis.Classify(services.ReturnTypes, lambda.ReturnType);
         if (signature.Kind == IteratorMethodKind.None)
             return block;
 
         lambda.MarkIterator(signature.Kind, signature.ElementType);
-
-        if (lambda.IteratorStateMachine is null ||
-            (selfType is not null &&
-             lambda.IteratorStateMachine.ThisField is { } thisField &&
-             !SymbolEqualityComparer.Default.Equals(thisField.Type, selfType)))
+        var machine = lambda.IteratorStateMachine;
+        if (machine is null || (selfType is not null && machine.ThisField is { } receiver &&
+            !SymbolEqualityComparer.Default.Equals(receiver.Type, selfType)))
         {
-            var stateMachine = compilation.CreateIteratorStateMachine(lambda, signature.Kind, signature.ElementType, selfType);
-            lambda.SetIteratorStateMachine(stateMachine);
+            machine = services.CreateIterator(lambda, signature, selfType);
+            lambda.SetIteratorStateMachine(machine);
         }
 
-        var iteratorType = lambda.IteratorStateMachine;
-        if (iteratorType is null)
-            throw new InvalidOperationException("Iterator state machine not created.");
-
-        IteratorBodyLowering.Ensure(compilation, iteratorType, block);
-        return IteratorConstructionLowering.Rewrite(compilation, lambda, iteratorType);
+        return RewriteBody(services, lambda, machine, block);
     }
 
-    private static Compilation GetCompilation(MethodSymbol method)
+    private static BoundBlockStatement RewriteBody(IteratorBodyServices services, MethodSymbol method,
+        SynthesizedIteratorTypeSymbol machine, BoundBlockStatement block)
     {
-        if (method.ContainingAssembly is SourceAssemblySymbol sourceAssembly)
-            return sourceAssembly.Compilation;
+        IteratorBodyLowering.Ensure(services, machine, block);
+        return IteratorConstructionLowering.Rewrite(services, method, machine);
+    }
+
+    private static IteratorLoweringServices GetServices(MethodSymbol method)
+    {
+        if (method.ContainingAssembly is SourceAssemblySymbol { Services: IteratorLoweringServices services })
+            return services;
 
         throw new InvalidOperationException("Iterator lowering requires a source assembly method.");
     }

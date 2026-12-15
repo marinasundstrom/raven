@@ -16,6 +16,31 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Iterator entry points and lambda captures (2026-12-15)
+
+Both sources now implement `IteratorLowerer` for methods and lambdas.
+`IteratorLoweringServices` supplies classification dependencies, state
+machine creation and the existing body services. A source assembly
+provides these services on the C# host. Raven still needs the concrete
+compilation adapter for async, await-for and match lowering. The shared
+tests inject the services and verify classification, reuse when emission
+selects a closure, and unchanged non-iterator bodies.
+
+On .NET 11, 5,434 C# parity cases, 300 focused tests and 10 adjacent
+runtime tests passed. Two overlapping isolated Raven runs passed IL
+verification. The 63 storage cases used the updated synthesized symbol,
+closure construction and visitor. The 65 entry cases used the prior
+Raven symbol assembly required by the source method and lambda setters,
+the earlier factory and an isolated copy of the storage walker reading
+`HoistedLocals.Length` for compatibility. Neither run establishes full
+integration. Rebuild the library together to verify both changes in one
+assembly. Native neoCLR execution remains untested.
+
+Follow up on declaration reuse. The compilation cache may reuse a machine
+for a rebound method sharing the declaration, while construction currently
+requires the original method by reference. Reproduce this through the
+entry point before changing how parameter fields are mapped.
+
 ## Iterator body coordination (2026-12-15)
 
 `IteratorBodyLowering` now prepares MoveNext and supplies missing helpers

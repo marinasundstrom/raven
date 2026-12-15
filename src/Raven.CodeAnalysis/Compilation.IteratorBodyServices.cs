@@ -2,8 +2,13 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : IteratorBodyServices
+public partial class Compilation : IteratorLoweringServices
 {
+    AsyncReturnTypeServices IteratorLoweringServices.ReturnTypes => this;
+
+    SynthesizedIteratorTypeSymbol IteratorLoweringServices.CreateIterator(MethodSymbol method, IteratorSignature signature, TypeSymbol? selfType) =>
+        CreateIteratorStateMachine(method, signature.Kind, signature.ElementType, selfType);
+
     BinaryOperatorServices IteratorBodyServices.Operators => this;
     UseLoweringServices IteratorBodyServices.Disposal => this;
     NamedTypeSymbol? IteratorBodyServices.ResetExceptionType => GetTypeByMetadataName("System.NotSupportedException") as NamedTypeSymbol;
