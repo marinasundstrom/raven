@@ -10,22 +10,25 @@ public partial class Compilation
 
     private bool TryEnsureSetup(out Diagnostic? diagnostic)
     {
-        diagnostic = GetTargetOptionsDiagnostic();
-        if (diagnostic is not null)
-            return false;
+        diagnostic = GetSetupDiagnostic(BootstrapCompilationServices.Instance);
+        return diagnostic is null;
+    }
+
+    private Diagnostic? GetSetupDiagnostic(CompilationEmissionServices services)
+    {
+        if (services.GetTargetOptionsDiagnostic(this) is { } diagnostic)
+            return diagnostic;
 
         try
         {
-            EnsureSetup();
-            diagnostic = null;
-            return true;
+            services.EnsureSetup(this);
+            return null;
         }
         catch (TargetInitializationException exception)
         {
             // Failed setup is not marked complete or shared with another snapshot.
             // Do not suppress/downgrade this fatal error and continue with partial state.
-            diagnostic = Diagnostic.Create(s_targetInitializationFailed, Location.None, exception.Message);
-            return false;
+            return Diagnostic.Create(s_targetInitializationFailed, Location.None, exception.Message);
         }
     }
 }

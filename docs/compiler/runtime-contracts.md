@@ -1,5 +1,11 @@
 # Runtime Contracts
 
+## Emission dispatch and setup failures (2026-12-15)
+
+The .NET bootstrap host supplies setup, source declaration completion, semantic model access, diagnostics and the default emitter through `CompilationEmissionServices`. The shared orchestration checks target options before setup and the resolved contract of the prepared compilation before dispatch. Explicit backend selection preserves the original options and caller-owned streams.
+
+An expected target initialization failure reports RAVT004. A missing synthesized runtime member becomes a diagnostic even when the CLI generator wraps the failure with method context. Other exceptions propagate. These catches run in the .NET compiler host and do not require exception handling in emitted neoCLR code. A native neoCLR host will need an explicit failure channel for these operations.
+
 ## Preparing compilations for emission (2026-12-15)
 
 After setup, `PrepareForEmission` merges any supplied diagnostics with diagnostics from the actual source compilation. Errors stop preparation. For a compiler plugin, both implementations keep consumer trees first, append lowered macro trees in source order and validate the resulting library before backend selection. The original compilation and target options remain intact.

@@ -203,6 +203,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Utilities/Framework/DotNetMetadataSessionContractTests.cs" Link="DotNetMetadataSessionContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Metadata/InterfaceMetadataContractTests.cs" Link="InterfaceMetadataContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Diagnostics/SuppressionMapContractTests.cs" Link="SuppressionMapContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Utilities/Framework/EmissionDispatchTests.cs" Link="EmissionDispatchTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Utilities/Framework/EmissionPreparationTests.cs" Link="EmissionPreparationTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Utilities/Framework/EmitResultContractTests.cs" Link="EmitResultContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Diagnostics/BoundDiagnosticTests.cs" Link="BoundDiagnosticTests.cs" />

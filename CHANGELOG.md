@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Ported target initialization diagnostics and backend dispatch to Raven, including wrapped missing-member diagnostics.
+
 - 2026-12-15: Ported source validation and compiler plugin preparation to Raven. Plugin emission reuses the signature compilation and builds one combined tree array.
 
 - 2026-12-15: Ported local macro symbol lookup to Raven and removed the match list and per-tree semantic model adapter from C#.

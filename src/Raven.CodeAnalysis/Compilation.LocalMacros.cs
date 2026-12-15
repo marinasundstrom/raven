@@ -18,19 +18,6 @@ internal interface LocalMacroCompilationServices
 
 public partial class Compilation
 {
-    private sealed class BootstrapMacroServices : LocalMacroCompilationServices
-    {
-        internal static readonly BootstrapMacroServices Instance = new();
-
-        public ImmutableArray<Diagnostic> GetDiagnostics(Compilation compilation, SyntaxTree? tree) =>
-            tree is null ? compilation.GetDiagnostics() : compilation.GetDiagnostics(tree);
-
-        public MacroLoweringServices GetModel(Compilation compilation, SyntaxTree tree) =>
-            compilation.GetSemanticModel(tree);
-
-        public EmitResult Emit(Compilation compilation, Stream image) => compilation.Emit(image);
-    }
-
     internal ImmutableArray<Diagnostic> MacroPartitionDiagnostics => _macroPartitionDiagnostics;
 
     private Compilation? _macroSignatureCompilation;
@@ -138,7 +125,7 @@ public partial class Compilation
         EnsureSetup();
 
         symbol = ResolveLocalMacroDeclarationSymbol(
-            BootstrapMacroServices.Instance, context, macroName, arity, out isAmbiguous)!;
+            BootstrapCompilationServices.Instance, context, macroName, arity, out isAmbiguous)!;
         return symbol is not null;
     }
 

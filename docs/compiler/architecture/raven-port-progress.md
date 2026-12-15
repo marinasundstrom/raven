@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Emission dispatch and target setup (2026-12-15)
+
+Ported option checks, setup diagnostics, declaration completion ordering, resolved target validation, backend selection and expected failure handling. Both sources capture non-null options and their backend together. Raven intentionally retains the nullable receiver type after a conditional access. The C# bootstrap adapter supplies live setup and target services. Connecting the Raven implementation to the full live compiler remains open.
+
+On .NET 11, 59 focused compiler cases and 5,611 C# parity cases passed. The isolated Raven assembly passed IL verification and 66 shared tests, including nine new dispatch cases with controlled services. These tests exercise .NET host exception handling. They do not establish native neoCLR execution or catch support.
+
 ## Preparing compilations for emission (2026-12-15)
 
 Ported source diagnostic merging and compiler plugin preparation. Both implementations reuse the existing signature compilation when available and allocate the final tree array directly. Added seven shared cases for supplied diagnostics, errors, plugin markers on either partition, tree order and failure after lowering.

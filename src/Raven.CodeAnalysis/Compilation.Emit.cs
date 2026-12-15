@@ -4,8 +4,18 @@ using System.Linq;
 
 using Raven.CodeAnalysis.Macros;
 using Raven.CodeAnalysis.Syntax;
+using Raven.CodeAnalysis.Targets;
 
 namespace Raven.CodeAnalysis;
+
+internal interface CompilationEmissionServices : LocalMacroCompilationServices
+{
+    Diagnostic? GetTargetOptionsDiagnostic(Compilation compilation);
+    void EnsureSetup(Compilation compilation);
+    void EnsureSourceDeclarationsComplete(Compilation compilation);
+    Diagnostic? GetResolvedTargetDiagnostic(Compilation compilation);
+    ICompilationEmitter GetEmitter(Compilation compilation);
+}
 
 public partial class Compilation
 {
@@ -26,20 +36,24 @@ public partial class Compilation
         Stream? pdbStream,
         ImmutableArray<Diagnostic>? diagnostics,
         EmitOptions? emitOptions)
+        => EmitWithServices(BootstrapCompilationServices.Instance, peStream, pdbStream, diagnostics, emitOptions);
+
+    internal EmitResult EmitWithServices(CompilationEmissionServices services, Stream peStream,
+        Stream? pdbStream, ImmutableArray<Diagnostic>? diagnostics, EmitOptions? emitOptions)
     {
-        if (!TryEnsureSetup(out var setupDiagnostic))
+        if (GetSetupDiagnostic(services) is { } setupDiagnostic)
         {
             var failedDiagnostics = diagnostics ?? ImmutableArray<Diagnostic>.Empty;
-            if (!failedDiagnostics.Contains(setupDiagnostic!))
-                failedDiagnostics = failedDiagnostics.Add(setupDiagnostic!);
+            if (!failedDiagnostics.Contains(setupDiagnostic))
+                failedDiagnostics = failedDiagnostics.Add(setupDiagnostic);
             return new EmitResult(false, failedDiagnostics);
         }
-        EnsureSourceDeclarationsComplete();
+        services.EnsureSourceDeclarationsComplete(this);
 
-        var prepared = PrepareForEmission(BootstrapMacroServices.Instance, diagnostics, out var effectiveDiagnostics);
+        var prepared = PrepareForEmission(services, diagnostics, out var effectiveDiagnostics);
         return prepared is null
             ? new EmitResult(false, effectiveDiagnostics)
-            : prepared.EmitThroughTarget(peStream, pdbStream, effectiveDiagnostics, emitOptions);
+            : prepared.EmitThroughTarget(services, peStream, pdbStream, effectiveDiagnostics, emitOptions);
     }
 
     internal Compilation? PrepareForEmission(LocalMacroCompilationServices services,
@@ -69,6 +83,7 @@ public partial class Compilation
     }
 
     private EmitResult EmitThroughTarget(
+        CompilationEmissionServices services,
         Stream output,
         Stream? debugOutput,
         ImmutableArray<Diagnostic> diagnostics,
@@ -77,20 +92,19 @@ public partial class Compilation
         // Supplied semantic diagnostics do not establish target compatibility.
         // Validate the emitting compilation's resolved contract before entering
         // any backend, including when emitting a lowered macro-plugin compilation.
-        if (GetTargetCoreConfigurationDiagnostic() is { } diagnostic)
+        if (services.GetResolvedTargetDiagnostic(this) is { } diagnostic)
             return new EmitResult(false, diagnostics.Add(diagnostic));
 
         try
         {
-            var result = options?.Backend is { } backend
-                ? backend.Emit(this, output, debugOutput, options)
-                : _target.Emitter.Emit(output, debugOutput, options);
+            var result = options is { Backend: { } backend } selected
+                ? backend.Emit(this, output, debugOutput, selected)
+                : services.GetEmitter(this).Emit(output, debugOutput, options);
             return new EmitResult(result.Success, diagnostics.AddRange(result.Diagnostics));
         }
-        catch (InvalidOperationException error) when (error.GetBaseException() is MissingSynthesizedRuntimeMemberException)
+        catch (InvalidOperationException error) when (error.GetBaseException() is MissingSynthesizedRuntimeMemberException missing)
         {
             // The CLI code generator adds method context around body-construction errors.
-            var missing = (MissingSynthesizedRuntimeMemberException)error.GetBaseException();
             return new EmitResult(false, diagnostics.Add(missing.Diagnostic));
         }
     }

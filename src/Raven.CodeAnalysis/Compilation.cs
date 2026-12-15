@@ -583,7 +583,7 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
         Module = new SourceModuleSymbol(AssemblyName, (SourceAssemblySymbol)Assembly, _metadataReferenceSymbols.Values, [], assemblyDeclaringSyntaxReferences);
 
         SourceGlobalNamespace = (SourceNamespaceSymbol)Module.GlobalNamespace;
-        var localMacroReference = InitializeLocalMacros(BootstrapMacroServices.Instance);
+        var localMacroReference = InitializeLocalMacros(BootstrapCompilationServices.Instance);
         _activeMacroReferences = GetActiveMacroReferences(localMacroReference);
         _macroRegistry = MacroRegistry.Create(_activeMacroReferences);
         foreach (var macroNamespace in _macroRegistry.Namespaces)

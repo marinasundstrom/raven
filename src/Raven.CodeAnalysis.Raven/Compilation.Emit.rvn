@@ -2,11 +2,42 @@ namespace Raven.CodeAnalysis
 
 import System.*
 import System.Collections.Immutable.*
+import System.IO.*
 import System.Linq.*
 import Raven.CodeAnalysis.Macros.*
 import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Targets.*
+
+internal interface CompilationEmissionServices : LocalMacroCompilationServices {
+    func GetTargetOptionsDiagnostic(compilation: Compilation) -> Diagnostic?
+
+    func EnsureSetup(compilation: Compilation)
+
+    func EnsureSourceDeclarationsComplete(compilation: Compilation)
+
+    func GetResolvedTargetDiagnostic(compilation: Compilation) -> Diagnostic?
+
+    func GetEmitter(compilation: Compilation) -> ICompilationEmitter
+}
 
 public open partial class Compilation {
+    internal func EmitWithServices(services: CompilationEmissionServices, peStream: Stream,
+        pdbStream: Stream?, diagnostics: ImmutableArray<Diagnostic>?, emitOptions: EmitOptions?) -> EmitResult {
+        if let setupDiagnostic: Diagnostic = GetSetupDiagnostic(services) {
+            var failed = diagnostics ?? ImmutableArray<Diagnostic>.Empty
+            if !failed.Contains(setupDiagnostic) {
+                failed = failed.Add(setupDiagnostic)
+            }
+            return EmitResult(false, failed)
+        }
+        services.EnsureSourceDeclarationsComplete(self)
+
+        let prepared: Compilation = PrepareForEmission(services, diagnostics, out let effectiveDiagnostics) else {
+            return EmitResult(false, effectiveDiagnostics)
+        }
+        return prepared.EmitThroughTarget(services, peStream, pdbStream, effectiveDiagnostics, emitOptions)
+    }
+
     internal func PrepareForEmission(services: LocalMacroCompilationServices,
         diagnostics: ImmutableArray<Diagnostic>?, out effectiveDiagnostics: ImmutableArray<Diagnostic>) -> Compilation? {
         // Workspace diagnostics can come from a separate analysis compilation.
@@ -35,6 +66,26 @@ public open partial class Compilation {
             null
         } else {
             plugin
+        }
+    }
+
+    private func EmitThroughTarget(services: CompilationEmissionServices, output: Stream, debugOutput: Stream?,
+        diagnostics: ImmutableArray<Diagnostic>, options: EmitOptions?) -> EmitResult {
+        // Check the resolved contract of the compilation that will actually be emitted.
+        if let diagnostic: Diagnostic = services.GetResolvedTargetDiagnostic(self) {
+            return EmitResult(false, diagnostics.Add(diagnostic))
+        }
+
+        try {
+            let result = if let EmitOptions { Backend: { } backend } selected = options {
+                backend.Emit(self, output, debugOutput, selected)
+            } else {
+                services.GetEmitter(self).Emit(output, debugOutput, options)
+            }
+            return EmitResult(result.Success, diagnostics.AddRange(result.Diagnostics))
+        } catch (InvalidOperationException error) when error.GetBaseException() is MissingSynthesizedRuntimeMemberException missing {
+            // The CLI code generator adds method context around body-construction errors.
+            return EmitResult(false, diagnostics.Add(missing.Diagnostic))
         }
     }
 
