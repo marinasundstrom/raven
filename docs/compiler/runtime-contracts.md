@@ -713,6 +713,16 @@ state machine and native neoCLR generator preparation run this pass
 before async enumeration lowering. Each backend retains ownership of
 suspension and disposal. No new runtime or metadata format is required.
 
+## Ref-like result lifetimes (2026-12-15)
+
+The shared escape analysis tracks stack storage, references to method locals,
+and scoped origins together. For a `match`, combine the origins of the arm
+results, including through required-result wrappers. Evaluating a scrutinee
+or guard does not by itself return its storage. Ref-like invocation results
+can retain a receiver and arguments passed to unscoped parameters. An
+ordinary value copied through a scoped reference does not carry its lifetime.
+This analysis is conservative and does not prove a branch unreachable.
+
 ## Async lambda receivers (2026-12-15)
 
 When creating an async lambda state machine, prefer the explicit receiver,

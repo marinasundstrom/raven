@@ -24,6 +24,24 @@ public sealed class StackAllocEscapeDiagnosticsTests : DiagnosticTestBase
 
     [Fact]
     [Trait("Target", "DotNet")]
+    public void StackAllocAlias_CannotEscapeThroughLaterMatchArm()
+    {
+        const string source = """
+        func Create(useInput: bool, input: System.Span<int>) -> System.Span<int> {
+            let buffer: System.Span<int> = stackalloc int[4]
+            return useInput match {
+                true => input
+                false => buffer
+            }
+        }
+        """;
+        CreateVerifier(source, [
+            new DiagnosticResult(CompilerDiagnostics.StackAllocValueCannotEscape.Id).WithAnySpan(),
+        ]).Verify();
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
     public void SpanParameterSlice_CanBeReturned()
     {
         const string code = """

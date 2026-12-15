@@ -86,6 +86,20 @@ local variable or one of its ref-like fields contains `stackalloc`-backed
 storage. References and spans supplied by ordinary parameters may be stored and
 returned when their storage is owned by the caller.
 
+Every possible result of an `if` or `match` expression must be safe to return.
+For example, the second arm below returns storage that expires when the
+function returns, even though the first arm returns caller-owned storage.
+
+```raven
+func Choose(useInput: bool, input: System.Span<int>) -> System.Span<int> {
+    let buffer: System.Span<int> = stackalloc int[4]
+    return useInput match {
+        true => input
+        false => buffer // RAV1923
+    }
+}
+```
+
 An override or explicit interface implementation may add a scoped restriction,
 but it cannot remove one required by the overridden or implemented contract.
 This applies to ordinary methods and indexer accessors. Definition and

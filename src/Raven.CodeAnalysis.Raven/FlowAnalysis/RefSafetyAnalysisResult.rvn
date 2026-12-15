@@ -1,0 +1,17 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+
+internal enum RefSafetyViolationKind {
+    StackAllocationEscape
+    LocalReferenceEscape
+    ScopedValueEscape
+}
+
+internal readonly record struct RefSafetyViolation(
+    val Kind: RefSafetyViolationKind,
+    val Expression: BoundExpression,
+    val Origin: Symbol? = null
+)
+
+internal class RefSafetyAnalysisResult(val Violations: ImmutableArray<RefSafetyViolation>)

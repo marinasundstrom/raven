@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Ref-safety escape analysis and match results (2026-12-15)
+
+Ported RefSafetyAnalysis, violation results and escape diagnostics. Both
+implementations collect stack, method-local reference and scoped origins in
+one expression traversal. Calls inspect receivers and unscoped arguments
+without Zip or a separate iterator for each origin kind. Ordinary value
+copies through references remain valid. Two regressions demonstrated that
+the bootstrap compiler missed escapes through match arms. Both analyzers now
+follow required-result wrappers and combine arm results independently of
+the scrutinee. This remains a conservative analysis without path pruning.
+
+On .NET 11, 99 baseline and 112 final focused tests passed, including the two
+source regressions. All 6,950 C# parity cases passed. The isolated Raven
+component passed IL verification and 119 shared tests, including 11 new
+escape tests. The neoCLR metadata probe passed and the three interpreter
+checks returned 42. The probes did not run native ref-safety scenarios.
+
 ## Ref-safety storage diagnostics (2026-12-15)
 
 Ported capture, await and iterator storage diagnostics and SymbolExtensions.UnwrapType.

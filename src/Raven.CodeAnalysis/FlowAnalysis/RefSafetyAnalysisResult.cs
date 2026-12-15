@@ -14,12 +14,7 @@ internal readonly record struct RefSafetyViolation(
     BoundExpression Expression,
     Symbol? Origin = null);
 
-internal sealed class RefSafetyAnalysisResult
+internal sealed class RefSafetyAnalysisResult(ImmutableArray<RefSafetyViolation> violations)
 {
-    public RefSafetyAnalysisResult(ImmutableArray<RefSafetyViolation> violations)
-    {
-        Violations = violations;
-    }
-
-    public ImmutableArray<RefSafetyViolation> Violations { get; }
+    public ImmutableArray<RefSafetyViolation> Violations { get; } = violations;
 }

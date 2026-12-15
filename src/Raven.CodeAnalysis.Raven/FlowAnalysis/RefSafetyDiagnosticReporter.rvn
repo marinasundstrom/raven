@@ -1,0 +1,34 @@
+namespace Raven.CodeAnalysis
+
+import System.Linq.*
+
+internal static partial class RefSafetyDiagnosticReporter {
+    static func Report(body: BoundNode, fallbackLocation: Location, expressionResultEscapes: bool, diagnostics: DiagnosticBag) {
+        let result = RefSafetyAnalysis.Analyze(body, expressionResultEscapes)
+        for violation in result.Violations {
+            let location: Location? = violation.Expression match {
+                BoundLocalAccess access => access.Local.Locations.FirstOrDefault()
+                BoundVariableExpression variable => variable.Variable.Locations.FirstOrDefault()
+                _ => violation.Origin?.Locations.FirstOrDefault()
+            }
+            let source = location ?? fallbackLocation
+            match violation.Kind {
+                RefSafetyViolationKind.StackAllocationEscape => {
+                    DiagnosticBagExtensions.ReportStackAllocValueCannotEscape(diagnostics, source)
+                }
+                RefSafetyViolationKind.LocalReferenceEscape => {
+                    DiagnosticBagExtensions.ReportStackBoundRefLikeValueCannotEscape(diagnostics, source)
+                }
+                RefSafetyViolationKind.ScopedValueEscape => {
+                    if let origin: Symbol = violation.Origin {
+                        if origin is ParameterSymbol {
+                            DiagnosticBagExtensions.ReportScopedValueCannotEscape(diagnostics, origin.Name, source)
+                        } else {
+                            DiagnosticBagExtensions.ReportScopedLocalCannotEscape(diagnostics, origin.Name, source)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
