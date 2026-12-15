@@ -2,12 +2,11 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal interface IteratorBodyServices : TypeInferenceMatchingServices
+internal interface IteratorBodyServices : AwaitForServices
 {
     BinaryOperatorServices Operators { get; }
     UseLoweringServices Disposal { get; }
     NamedTypeSymbol? ResetExceptionType { get; }
-    BoundBlockStatement RewriteAwaitFor(MethodSymbol method, BoundBlockStatement body);
     IteratorMoveNextRewriter CreateMoveNextRewriter(SynthesizedIteratorTypeSymbol machine, SourceMethodSymbol owner);
     bool ContainsAwait(BoundBlockStatement body);
     BoundBlockStatement RewriteAsync(SourceMethodSymbol method, BoundBlockStatement body);
@@ -30,7 +29,7 @@ internal static class IteratorBodyLowering
     {
         stateMachine.SetOriginalBody(body);
         body = YieldFromLowerer.Rewrite(stateMachine.IteratorMethod, services, body);
-        body = services.RewriteAwaitFor(stateMachine.IteratorMethod, body);
+        body = AwaitForLowerer.Rewrite(services, stateMachine.IteratorMethod, body);
         var targetMethod = stateMachine.AsyncMoveNextMethod ?? stateMachine.MoveNextMethod;
         var builder = services.CreateMoveNextRewriter(stateMachine, targetMethod);
         var moveNext = builder.Rewrite(body);

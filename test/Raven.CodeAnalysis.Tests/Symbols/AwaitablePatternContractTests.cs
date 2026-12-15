@@ -134,7 +134,7 @@ public sealed class AwaitablePatternContractTests
         Assert.Equal(missing, exception.ParamName);
     }
 
-    private sealed class Fixture
+    internal sealed class Fixture
     {
         internal TypeSymbol Input { get; } = Make<TypeSymbol>(SymbolKind.Type, "Input", TypeKind.Class);
         internal TypeSymbol Awaiter { get; } = Make<TypeSymbol>(SymbolKind.Type, "Awaiter", TypeKind.Struct);

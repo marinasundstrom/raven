@@ -151,10 +151,10 @@ internal static class AsyncLowerer
         if (body is null)
             throw new ArgumentNullException(nameof(body));
 
-        body = AwaitForLowerer.Rewrite(method, body);
+        var compilation = GetCompilation(method);
+        body = AwaitForLowerer.Rewrite(compilation, method, body);
 
         var analysis = Analyze(method, body);
-        var compilation = GetCompilation(method);
         if (analysis.ContainsAwait)
         {
             body = LowerBeforeAsyncRewrite(compilation, method, body);
@@ -177,10 +177,10 @@ internal static class AsyncLowerer
         if (body is null)
             throw new ArgumentNullException(nameof(body));
 
-        body = AwaitForLowerer.Rewrite(lambda, body);
+        var compilation = GetCompilation(lambda);
+        body = AwaitForLowerer.Rewrite(compilation, lambda, body);
 
         var analysis = Analyze(lambda, body);
-        var compilation = GetCompilation(lambda);
         if (analysis.ContainsAwait)
         {
             body = LowerBeforeAsyncRewrite(compilation, lambda, body);

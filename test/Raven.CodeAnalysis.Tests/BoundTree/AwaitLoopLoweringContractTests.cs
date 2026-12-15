@@ -1,5 +1,7 @@
 using System.Collections.Immutable;
 
+using Raven.CodeAnalysis.Tests.Symbols;
+
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
 namespace Raven.CodeAnalysis.Tests.BoundTree;
@@ -7,10 +9,10 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 [Trait("Target", "Shared")]
 public sealed class AwaitLoopLoweringContractTests
 {
-    private sealed class Host : AwaitLoopLoweringServices
+    private sealed class Host : AwaitLoopLowering
     {
-        public TypeSymbol UnitType { get; } = Value("Unit");
-        public TypeSymbol BooleanType { get; } = Value("Bool");
+        public override TypeSymbol UnitType { get; } = Value("Unit");
+        public override TypeSymbol BooleanType { get; } = Value("Bool");
         public List<BoundExpression> Awaits { get; } = [];
         public List<TypeSymbol> Targets { get; } = [];
 
@@ -21,26 +23,146 @@ public sealed class AwaitLoopLoweringContractTests
             return type;
         }
 
-        public LocalSymbol Enumerator(TypeSymbol type)
+        public override LocalSymbol Enumerator(TypeSymbol type)
         {
             var local = Make<LocalSymbol>(SymbolKind.Local, "iterator");
             Set(local, "get_Type", type);
             return local;
         }
 
-        public bool IsCancellationToken(ParameterSymbol parameter) => parameter.Name == "token";
+        public override bool IsCancellationToken(ParameterSymbol parameter) => parameter.Name == "token";
 
-        public BoundExpression Await(BoundExpression operand)
+        public override BoundExpression Await(BoundExpression operand)
         {
             Awaits.Add(operand);
             return operand;
         }
 
-        public BoundExpression Convert(BoundExpression value, TypeSymbol type)
+        public override BoundExpression Convert(BoundExpression value, TypeSymbol type)
         {
             Targets.Add(type);
             return value;
         }
+    }
+
+    private sealed class Services(NamedTypeSymbol? token) : AwaitForServices
+    {
+        private readonly PortableLoopLoweringContractTests.Services _types = new();
+        internal int TokenLookups { get; private set; }
+        internal int Conversions { get; private set; }
+
+        public NamedTypeSymbol? CancellationTokenType
+        {
+            get
+            {
+                TokenLookups++;
+                return token;
+            }
+        }
+
+        public NamedTypeSymbol GetSpecialType(SpecialType specialType) => _types.GetSpecialType(specialType);
+
+        public Conversion ClassifyConversion(TypeSymbol source, TypeSymbol destination, bool includeUserDefined)
+        {
+            Assert.True(includeUserDefined);
+            Conversions++;
+            return new Conversion(isImplicit: true, isReference: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AdapterPreservesAwaiterAndMapsVoidToUnit(bool returnsVoid)
+    {
+        var services = new Services(null);
+        var visitor = new AwaitForLowerer(Make<Symbol>(SymbolKind.Method, "Run"), services);
+        var fixture = new AwaitablePatternContractTests.Fixture();
+        var result = services.GetSpecialType(returnsVoid ? SpecialType.System_Void : SpecialType.System_Boolean);
+        Set(fixture.GetResult, "get_ReturnType", result);
+        var input = new BoundUnitExpression(fixture.Input);
+
+        var awaited = Assert.IsType<BoundAwaitExpression>(visitor.Await(input));
+        Assert.Same(input, awaited.Expression);
+        Assert.Same(fixture.GetAwaiter, awaited.GetAwaiterMethod);
+        Assert.Same(fixture.GetResult, awaited.GetResultMethod);
+        Assert.Same(fixture.IsCompleted, awaited.IsCompletedProperty);
+        Assert.Same(fixture.Awaiter, awaited.AwaiterType);
+        Assert.Same(returnsVoid ? visitor.UnitType : visitor.BooleanType, awaited.ResultType);
+        Assert.Same(awaited, visitor.Convert(awaited, awaited.ResultType));
+        Assert.Equal(0, services.Conversions);
+        var target = services.GetSpecialType(SpecialType.System_Object);
+        var converted = Assert.IsType<BoundConversionExpression>(visitor.Convert(awaited, target));
+        Assert.Same(target, converted.Type);
+        Assert.Equal(1, services.Conversions);
+        Assert.Equal(0, services.TokenLookups);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AdapterCachesTokenResolutionWithinOneRewrite(bool available)
+    {
+        var token = Named("Core", "CancellationToken");
+        var services = new Services(available ? token : null);
+        var owner = Make<Symbol>(SymbolKind.Method, "Run");
+        var parameter = Make<ParameterSymbol>(SymbolKind.Parameter, "ct");
+        Set(parameter, "get_Type", token);
+        var visitor = new AwaitForLowerer(owner, services);
+        Assert.Equal(available, visitor.IsCancellationToken(parameter));
+        Assert.Equal(available, visitor.IsCancellationToken(parameter));
+        Assert.Equal(1, services.TokenLookups);
+        Assert.Equal(available, new AwaitForLowerer(owner, services).IsCancellationToken(parameter));
+        Assert.Equal(2, services.TokenLookups);
+    }
+
+    [Fact]
+    public void RewriteAwaitsMoveNextAndDisposesInFinallyWithoutCatch()
+    {
+        var services = new Services(null);
+        var owner = Make<Symbol>(SymbolKind.Method, "Run");
+        Set(owner, "get_ContainingNamespace", null);
+        var cursor = Named("Core", "Cursor");
+        Set(cursor, "get_IsValueType", true);
+        var next = new AwaitablePatternContractTests.Fixture();
+        var cleanup = new AwaitablePatternContractTests.Fixture();
+        Set(next.Input, "get_IsValueType", true);
+        Set(cleanup.Input, "get_IsValueType", true);
+        Set(next.GetResult, "get_ReturnType", services.GetSpecialType(SpecialType.System_Boolean));
+        Set(cleanup.GetResult, "get_ReturnType", services.GetSpecialType(SpecialType.System_Void));
+        var iteration = ForIterationInfo.ForAsync(cursor, Method("GetAsyncEnumerator", cursor, cursor),
+            Method("MoveNextAsync", cursor, next.Input), Method("Current", cursor, cursor),
+            Method("DisposeAsync", cursor, cleanup.Input));
+        var loop = new BoundForStatement(null, iteration, new BoundUnitExpression(cursor), new BoundBreakStatement());
+
+        var body = AwaitForLowerer.Rewrite(services, owner, new BoundBlockStatement([loop]));
+        var expanded = Assert.IsType<BoundBlockStatement>(Assert.Single(body.Statements));
+        var lifetime = Assert.IsType<BoundTryStatement>(expanded.Statements.Last());
+        Assert.Empty(lifetime.CatchClauses);
+        var repeated = Assert.IsType<BoundWhileStatement>(Assert.Single(lifetime.TryBlock.Statements));
+        Assert.Same(next.GetResult, Assert.IsType<BoundAwaitExpression>(repeated.Condition).GetResultMethod);
+        var dispose = Assert.IsType<BoundExpressionStatement>(Assert.Single(lifetime.FinallyBlock!.Statements));
+        var awaited = Assert.IsType<BoundAwaitExpression>(dispose.Expression);
+        Assert.Same(cleanup.GetResult, awaited.GetResultMethod);
+        Assert.Same(services.GetSpecialType(SpecialType.System_Unit), awaited.ResultType);
+    }
+
+    [Fact]
+    public void AdapterCreatesDistinctLocalsOwnedByTheEnclosingMethod()
+    {
+        var services = new Services(null);
+        var owner = Make<Symbol>(SymbolKind.Method, "Run");
+        Set(owner, "get_ContainingNamespace", null);
+        var cursor = Named("Core", "Cursor");
+        var visitor = new AwaitForLowerer(owner, services);
+        var first = visitor.Enumerator(cursor);
+        var second = visitor.Enumerator(cursor);
+        Assert.NotEqual(first.Name, second.Name);
+        Assert.Same(owner, first.ContainingSymbol);
+        Assert.Same(cursor, first.Type);
+        Assert.True(first.IsMutable);
+        var error = new BoundUnitExpression(Make<TypeSymbol>(SymbolKind.Type, "Error", TypeKind.Error));
+        Assert.Same(error, visitor.Await(error));
     }
 
     [Theory]
@@ -76,7 +198,7 @@ public sealed class AwaitLoopLoweringContractTests
         var transfer = new BoundContinueStatement(outer);
         var node = new BoundLabeledStatement(outer, new BoundLabeledStatement(inner,
             new BoundForStatement(item, iteration, collection, transfer)));
-        var result = Assert.IsType<BoundBlockStatement>(new AwaitLoopLowering(host).VisitStatement(node));
+        var result = Assert.IsType<BoundBlockStatement>(host.VisitStatement(node));
         var statements = result.Statements.ToArray();
         var iterator = Assert.Single(Assert.IsType<BoundLocalDeclarationStatement>(statements[1]).Declarators);
         var acquire = Assert.IsType<BoundInvocationExpression>(iterator.Initializer);
@@ -140,7 +262,7 @@ public sealed class AwaitLoopLoweringContractTests
             Method("Current", type, type), factoryArguments: [option, fallback]) with
         { CancellationToken = token };
         var loop = new BoundForStatement(null, iteration, new BoundUnitExpression(type), new BoundBreakStatement());
-        var result = Assert.IsType<BoundBlockStatement>(new AwaitLoopLowering(host).VisitStatement(loop));
+        var result = Assert.IsType<BoundBlockStatement>(host.VisitStatement(loop));
         var iterator = Assert.Single(Assert.IsType<BoundLocalDeclarationStatement>(result.Statements.First()).Declarators);
         var arguments = Assert.IsType<BoundInvocationExpression>(iterator.Initializer).Arguments.ToArray();
         Assert.Same(option, arguments[0]);
@@ -157,7 +279,7 @@ public sealed class AwaitLoopLoweringContractTests
         var iteration = ForIterationInfo.ForAsync(type, Method("GetAsyncEnumerator", type, type),
             Method("MoveNextAsync", type, host.BooleanType), Method("Current", type, type));
         var node = new BoundForStatement(null, iteration, new BoundUnitExpression(type), new BoundBreakStatement());
-        var result = Assert.IsType<BoundBlockStatement>(new AwaitLoopLowering(host).VisitStatement(node));
+        var result = Assert.IsType<BoundBlockStatement>(host.VisitStatement(node));
         var iterator = Assert.Single(Assert.IsType<BoundLocalDeclarationStatement>(result.Statements.First()).Declarators);
         Assert.Empty(Assert.IsType<BoundInvocationExpression>(iterator.Initializer).Arguments);
         Assert.Same(host.BooleanType, Assert.Single(host.Targets));
@@ -174,7 +296,7 @@ public sealed class AwaitLoopLoweringContractTests
         var iteration = new ForIterationInfo(asyncLoop ? ForIterationKind.Async : ForIterationKind.NonGeneric, type);
         var loop = new BoundForStatement(null, iteration, new BoundUnitExpression(type), new BoundBreakStatement());
         var labeled = new BoundLabeledStatement(Make<LabelSymbol>(SymbolKind.Label, "loop"), loop);
-        Assert.Same(labeled, new AwaitLoopLowering(host).VisitStatement(labeled));
+        Assert.Same(labeled, host.VisitStatement(labeled));
         Assert.Empty(host.Awaits);
     }
 

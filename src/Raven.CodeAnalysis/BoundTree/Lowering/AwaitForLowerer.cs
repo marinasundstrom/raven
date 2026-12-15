@@ -4,36 +4,48 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal sealed class AwaitForLowerer(Symbol owner, Compilation compilation) : AwaitLoopLoweringServices
+internal interface AwaitForServices : TypeInferenceMatchingServices
+{
+    NamedTypeSymbol? CancellationTokenType { get; }
+}
+
+internal sealed class AwaitForLowerer(Symbol owner, AwaitForServices services) : AwaitLoopLowering
 {
     private int _ordinal;
+    private NamedTypeSymbol? _tokenType;
+    private bool _tokenResolved;
+    private TypeSymbol? _unitType;
+    private TypeSymbol? _booleanType;
 
-    public static BoundBlockStatement Rewrite(Symbol symbol, BoundBlockStatement body)
+    internal static BoundBlockStatement Rewrite(AwaitForServices services, Symbol owner, BoundBlockStatement body)
     {
-        if (symbol is null)
-            throw new ArgumentNullException(nameof(symbol));
-        if (body is null)
-            throw new ArgumentNullException(nameof(body));
-        if (symbol.ContainingAssembly is not SourceAssemblySymbol source)
-            throw new InvalidOperationException("Await-for lowering requires a source assembly containing symbol.");
-
-        var services = new AwaitForLowerer(symbol, source.Compilation);
-        return (BoundBlockStatement)new AwaitLoopLowering(services).VisitStatement(body)!;
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(body);
+        return (BoundBlockStatement)new AwaitForLowerer(owner, services).VisitStatement(body)!;
     }
 
-    public TypeSymbol UnitType { get; } = compilation.GetSpecialType(SpecialType.System_Unit);
-    public TypeSymbol BooleanType => compilation.GetSpecialType(SpecialType.System_Boolean);
+    public override TypeSymbol UnitType => _unitType ??= services.GetSpecialType(SpecialType.System_Unit);
+    public override TypeSymbol BooleanType => _booleanType ??= services.GetSpecialType(SpecialType.System_Boolean);
 
-    public LocalSymbol Enumerator(TypeSymbol type) => new SourceLocalSymbol(
+    public override LocalSymbol Enumerator(TypeSymbol type) => new SourceLocalSymbol(
         $"<asyncEnumerator>__awaitfor_{_ordinal++}", type, true, owner, owner.ContainingType,
         owner.ContainingNamespace, [Location.None], []);
 
-    public bool IsCancellationToken(ParameterSymbol parameter) =>
-        AsyncIteratorCancellationUtilities.IsCancellationTokenParameter(compilation, parameter);
-
-    public BoundExpression Await(BoundExpression operand)
+    public override bool IsCancellationToken(ParameterSymbol parameter)
     {
-        if (!AwaitablePattern.TryFind(operand.Type ?? compilation.ErrorTypeSymbol, null, out var awaitable, out _, out _))
+        if (!_tokenResolved)
+        {
+            _tokenType = services.CancellationTokenType;
+            _tokenResolved = true;
+        }
+
+        return _tokenType is not null && SymbolEqualityComparer.Default.Equals(parameter.Type, _tokenType);
+    }
+
+    public override BoundExpression Await(BoundExpression operand)
+    {
+        if (!AwaitablePattern.TryFind(operand.Type, null, out var awaitable, out _, out _))
             return operand;
 
         var result = awaitable.GetResultMethod.ReturnType;
@@ -41,11 +53,12 @@ internal sealed class AwaitForLowerer(Symbol owner, Compilation compilation) : A
             awaitable.AwaiterType, awaitable.GetAwaiterMethod, awaitable.GetResultMethod, awaitable.IsCompletedProperty);
     }
 
-    public BoundExpression Convert(BoundExpression value, TypeSymbol type)
+    public override BoundExpression Convert(BoundExpression value, TypeSymbol type)
     {
-        if (SymbolEqualityComparer.Default.Equals(value.Type, type))
+        var source = value.Type;
+        if (source is null || SymbolEqualityComparer.Default.Equals(source, type))
             return value;
-        var conversion = compilation.ClassifyConversion(value.Type, type);
+        var conversion = services.ClassifyConversion(source, type, includeUserDefined: true);
         return conversion.Exists ? new BoundConversionExpression(value, type, conversion) : value;
     }
 }

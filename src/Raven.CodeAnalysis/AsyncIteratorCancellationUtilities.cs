@@ -65,9 +65,12 @@ internal static class AsyncIteratorCancellationUtilities
                NamespaceEquals(definition.ContainingNamespace, CollectionsGenericNamespace);
     }
 
+    internal static NamedTypeSymbol? GetCancellationTokenType(AttributeValidationServices compilation) =>
+        compilation.GetTypeByMetadataName($"{CancellationTokenNamespace}.{CancellationTokenMetadataName}");
+
     public static bool IsCancellationTokenParameter(AttributeValidationServices compilation, ParameterSymbol parameter)
     {
-        var cancellationTokenType = compilation.GetTypeByMetadataName($"{CancellationTokenNamespace}.{CancellationTokenMetadataName}");
+        var cancellationTokenType = GetCancellationTokenType(compilation);
         return cancellationTokenType is not null &&
                SymbolEqualityComparer.Default.Equals(parameter.Type, cancellationTokenType);
     }

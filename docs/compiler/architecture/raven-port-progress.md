@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Await-for lowering adapter (2026-12-15)
+
+`AwaitForLowerer` now implements the loop visitor directly in C# and
+Raven. Iterator body preparation invokes the ported adapter. The
+remaining compilation callbacks include async and match rewriting.
+
+On .NET 11, 194 focused tests passed. A final integrated loop case ran
+in the 5,444 passing C# parity cases and the 33 passing isolated Raven
+cases. The isolated assembly passed IL verification. Its bound nodes
+came from the current C# seed because the previous Raven checkpoint
+predates `ForIterationInfo.FactoryArguments`. The combined build at
+`1557519a0` predates this slice. Native neoCLR execution is unverified.
+
 ## State machine declaration reuse (2026-12-15)
 
 The iterator entry test reproduced the declaration reuse issue, and

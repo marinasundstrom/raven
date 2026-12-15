@@ -2,18 +2,15 @@ using System.Collections.Generic;
 
 namespace Raven.CodeAnalysis;
 
-internal interface AwaitLoopLoweringServices
+internal abstract class AwaitLoopLowering : BoundTreeRewriter
 {
-    TypeSymbol UnitType { get; }
-    TypeSymbol BooleanType { get; }
-    LocalSymbol Enumerator(TypeSymbol type);
-    bool IsCancellationToken(ParameterSymbol parameter);
-    BoundExpression Await(BoundExpression operand);
-    BoundExpression Convert(BoundExpression value, TypeSymbol type);
-}
+    public abstract TypeSymbol UnitType { get; }
+    public abstract TypeSymbol BooleanType { get; }
+    public abstract LocalSymbol Enumerator(TypeSymbol type);
+    public abstract bool IsCancellationToken(ParameterSymbol parameter);
+    public abstract BoundExpression Await(BoundExpression operand);
+    public abstract BoundExpression Convert(BoundExpression value, TypeSymbol type);
 
-internal sealed class AwaitLoopLowering(AwaitLoopLoweringServices services) : BoundTreeRewriter
-{
     public override BoundNode? VisitFunctionExpression(BoundFunctionExpression node) => node;
 
     public override BoundNode? VisitLabeledStatement(BoundLabeledStatement node)
@@ -44,11 +41,11 @@ internal sealed class AwaitLoopLowering(AwaitLoopLoweringServices services) : Bo
         var collection = VisitExpression(node.Collection)!;
         var acquisition = Acquire(get, collection, iteration);
         var body = VisitStatement(node.Body)!;
-        var iterator = services.Enumerator(get.ReturnType);
+        var iterator = Enumerator(get.ReturnType);
         var receiver = new BoundLocalAccess(iterator);
         var address = iterator.Type.IsValueType;
         var advance = new BoundInvocationExpression(iteration.MoveNextAsyncMethod!, [], receiver, requiresReceiverAddress: address);
-        var condition = services.Convert(services.Await(advance), services.BooleanType);
+        var condition = Convert(Await(advance), BooleanType);
         var statements = new List<BoundStatement>(3);
         BoundBlockStatement loopBody;
         if (node.Local is { } item)
@@ -56,7 +53,7 @@ internal sealed class AwaitLoopLowering(AwaitLoopLoweringServices services) : Bo
             statements.Add(new BoundLocalDeclarationStatement([new BoundVariableDeclarator(item, null)]));
             var current = new BoundInvocationExpression(iteration.CurrentGetter!, [], receiver, requiresReceiverAddress: address);
             var assignment = new BoundLocalAssignmentExpression(item, new BoundLocalAccess(item),
-                services.Convert(current, item.Type), services.UnitType);
+                Convert(current, item.Type), UnitType);
             loopBody = new BoundBlockStatement([new BoundAssignmentStatement(assignment), body]);
         }
         else
@@ -70,7 +67,7 @@ internal sealed class AwaitLoopLowering(AwaitLoopLoweringServices services) : Bo
         if (iteration.DisposeAsyncMethod is { } dispose)
         {
             var call = new BoundInvocationExpression(dispose, [], receiver, requiresReceiverAddress: address);
-            var cleanup = new BoundBlockStatement([new BoundExpressionStatement(services.Await(call))]);
+            var cleanup = new BoundBlockStatement([new BoundExpressionStatement(Await(call))]);
             statements.Add(new BoundTryStatement(loop, [], cleanup));
         }
         else
@@ -111,7 +108,7 @@ internal sealed class AwaitLoopLowering(AwaitLoopLoweringServices services) : Bo
         for (var i = extension ? 1 : 0; i < parameters.Length; i++)
         {
             var parameter = parameters[i];
-            arguments[i] = token is not null && services.IsCancellationToken(parameter)
+            arguments[i] = token is not null && IsCancellationToken(parameter)
                 ? VisitExpression(token)!
                 : bound ? defaults[i] : new BoundDefaultValueExpression(parameter.Type);
         }

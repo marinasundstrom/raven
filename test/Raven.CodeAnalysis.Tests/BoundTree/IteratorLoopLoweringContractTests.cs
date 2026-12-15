@@ -53,14 +53,11 @@ public sealed class IteratorLoopLoweringContractTests
         public Conversion ClassifyConversion(TypeSymbol source, TypeSymbol destination, bool includeUserDefined) =>
             new(isIdentity: ReferenceEquals(source, destination));
 
-        public BoundBlockStatement RewriteAwaitFor(MethodSymbol method, BoundBlockStatement body)
-        {
-            Preparations++;
-            return body;
-        }
+        public NamedTypeSymbol? CancellationTokenType => null;
 
         public IteratorMoveNextRewriter CreateMoveNextRewriter(SynthesizedIteratorTypeSymbol machine, SourceMethodSymbol owner)
         {
+            Preparations++;
             Assert.Same(machine.AsyncMoveNextMethod ?? machine.MoveNextMethod, owner);
             return new MoveNext(_operators, _disposal, machine, owner);
         }

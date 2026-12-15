@@ -60,8 +60,11 @@ internal static class AsyncIteratorCancellationUtilities {
             NamespaceEquals(definition.ContainingNamespace, CollectionsGenericNamespace)
     }
 
+    internal static func GetCancellationTokenType(compilation: AttributeValidationServices) -> NamedTypeSymbol? =>
+        compilation.GetTypeByMetadataName("${CancellationTokenNamespace}.${CancellationTokenMetadataName}")
+
     static func IsCancellationTokenParameter(compilation: AttributeValidationServices, parameter: ParameterSymbol) -> bool {
-        let cancellationTokenType = compilation.GetTypeByMetadataName("${CancellationTokenNamespace}.${CancellationTokenMetadataName}")
+        let cancellationTokenType = GetCancellationTokenType(compilation)
         return cancellationTokenType is not null && SymbolEqualityComparer.Default.Equals(parameter.Type, cancellationTokenType)
     }
 

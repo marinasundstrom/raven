@@ -1,5 +1,18 @@
 # Runtime Contracts
 
+## Await-for lowering services (2026-12-15)
+
+Async methods, lambdas and iterator bodies pass their existing compiler
+services to `AwaitForLowerer`. The visitor discovers awaiters and maps a
+void GetResult to unit. Identity conversions preserve the original
+expression. The host supplies special types, conversions and the optional
+cancellation token type. The visitor resolves each type only on demand
+and remembers a missing token type for the duration of one rewrite.
+
+A disposable cursor still uses a try/finally region with awaited cleanup
+and no catch clauses. This leaves target capability checks and metadata
+encoding unchanged.
+
 ## Rebound state machine methods (2026-12-15)
 
 Cache lookup and construction use the same identity check. The original

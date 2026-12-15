@@ -4,21 +4,19 @@ import System.*
 import System.Collections.Generic.*
 import System.Collections.Immutable.*
 
-internal interface AwaitLoopLoweringServices {
-    val UnitType: TypeSymbol { get; }
+internal abstract class AwaitLoopLowering : BoundTreeRewriter {
+    abstract val UnitType: TypeSymbol { get; }
 
-    val BooleanType: TypeSymbol { get; }
+    abstract val BooleanType: TypeSymbol { get; }
 
-    func Enumerator(type: TypeSymbol) -> LocalSymbol
+    abstract func Enumerator(type: TypeSymbol) -> LocalSymbol
 
-    func IsCancellationToken(parameter: ParameterSymbol) -> bool
+    abstract func IsCancellationToken(parameter: ParameterSymbol) -> bool
 
-    func Await(operand: BoundExpression) -> BoundExpression
+    abstract func Await(operand: BoundExpression) -> BoundExpression
 
-    func Convert(value: BoundExpression, type: TypeSymbol) -> BoundExpression
-}
+    abstract func Convert(value: BoundExpression, type: TypeSymbol) -> BoundExpression
 
-internal class AwaitLoopLowering(services: AwaitLoopLoweringServices) : BoundTreeRewriter {
     override func VisitFunctionExpression(node: BoundFunctionExpression) -> BoundNode? => node
 
     override func VisitLabeledStatement(node: BoundLabeledStatement) -> BoundNode? {
@@ -50,17 +48,17 @@ internal class AwaitLoopLowering(services: AwaitLoopLoweringServices) : BoundTre
         let collection = VisitExpression(node.Collection)!
         let acquisition = Acquire(factory, collection, iteration)
         let body = VisitStatement(node.Body)!
-        let iterator = services.Enumerator(factory.ReturnType)
+        let iterator = Enumerator(factory.ReturnType)
         let receiver = BoundLocalAccess(iterator)
         let address = iterator.Type.IsValueType
         let advance = BoundInvocationExpression(iteration.MoveNextAsyncMethod!, [], receiver, requiresReceiverAddress: address)
-        let condition = services.Convert(services.Await(advance), services.BooleanType)
+        let condition = Convert(Await(advance), BooleanType)
         let statements = List<BoundStatement>(3)
         let loopBody = if let item: LocalSymbol = node.Local {
             statements.Add(BoundLocalDeclarationStatement([BoundVariableDeclarator(item, null)]))
             let current = BoundInvocationExpression(iteration.CurrentGetter!, [], receiver, requiresReceiverAddress: address)
             let assignment = BoundLocalAssignmentExpression(item, BoundLocalAccess(item),
-                services.Convert(current, item.Type), services.UnitType)
+                Convert(current, item.Type), UnitType)
             BoundBlockStatement([BoundAssignmentStatement(assignment), body])
         } else {
             BoundBlockStatement([body])
@@ -71,7 +69,7 @@ internal class AwaitLoopLowering(services: AwaitLoopLoweringServices) : BoundTre
         let expanded = BoundBlockStatement([WithLabels(labels, BoundWhileStatement(condition, loopBody))])
         if let dispose: MethodSymbol = iteration.DisposeAsyncMethod {
             let call = BoundInvocationExpression(dispose, [], receiver, requiresReceiverAddress: address)
-            let cleanup = BoundBlockStatement([BoundExpressionStatement(services.Await(call))])
+            let cleanup = BoundBlockStatement([BoundExpressionStatement(Await(call))])
             statements.Add(BoundTryStatement(expanded, ImmutableArray<BoundCatchClause>.Empty, cleanup))
         } else {
             statements.Add(expanded)
@@ -113,7 +111,7 @@ internal class AwaitLoopLowering(services: AwaitLoopLoweringServices) : BoundTre
         var i = if extension { 1 } else { 0 }
         while i < parameters.Length {
             let parameter = parameters[i]
-            arguments[i] = if token is not null && services.IsCancellationToken(parameter) {
+            arguments[i] = if token is not null && IsCancellationToken(parameter) {
                 VisitExpression(token!)!
             } else if bound {
                 defaults[i]

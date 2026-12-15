@@ -3,14 +3,12 @@ namespace Raven.CodeAnalysis
 import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Symbols.*
 
-internal interface IteratorBodyServices : TypeInferenceMatchingServices {
+internal interface IteratorBodyServices : AwaitForServices {
     val Operators: BinaryOperatorServices { get; }
 
     val Disposal: UseLoweringServices { get; }
 
     val ResetExceptionType: NamedTypeSymbol? { get; }
-
-    func RewriteAwaitFor(method: MethodSymbol, body: BoundBlockStatement) -> BoundBlockStatement
 
     func CreateMoveNextRewriter(machine: SynthesizedIteratorTypeSymbol, owner: SourceMethodSymbol) -> IteratorMoveNextRewriter
 
@@ -32,7 +30,7 @@ internal static class IteratorBodyLowering {
         body: BoundBlockStatement) -> BoundBlockStatement {
         machine.SetOriginalBody(body)
         let expanded = YieldFromLowerer.Rewrite(machine.IteratorMethod, services, body)
-        let prepared = services.RewriteAwaitFor(machine.IteratorMethod, expanded)
+        let prepared = AwaitForLowerer.Rewrite(services, machine.IteratorMethod, expanded)
         let owner = machine.AsyncMoveNextMethod ?? machine.MoveNextMethod
         let builder = services.CreateMoveNextRewriter(machine, owner)
         let moveNext = builder.Rewrite(prepared)

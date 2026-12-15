@@ -1,0 +1,80 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface AwaitForServices : TypeInferenceMatchingServices {
+    val CancellationTokenType: NamedTypeSymbol? { get; }
+}
+
+internal class AwaitForLowerer(owner: Symbol, services: AwaitForServices) : AwaitLoopLowering {
+    private var _ordinal: int = 0
+
+    private var _tokenType: NamedTypeSymbol? = null
+
+    private var _tokenResolved: bool = false
+
+    private var _unitType: TypeSymbol? = null
+
+    private var _booleanType: TypeSymbol? = null
+
+    internal static func Rewrite(services: AwaitForServices, owner: Symbol, body: BoundBlockStatement) -> BoundBlockStatement {
+        ArgumentNullException.ThrowIfNull(services)
+        ArgumentNullException.ThrowIfNull(owner)
+        ArgumentNullException.ThrowIfNull(body)
+        return (BoundBlockStatement)AwaitForLowerer(owner, services).VisitStatement(body)!
+    }
+
+    override val UnitType: TypeSymbol {
+        get {
+            _unitType ??= services.GetSpecialType(SpecialType.System_Unit)
+            return _unitType!
+        }
+    }
+
+    override val BooleanType: TypeSymbol {
+        get {
+            _booleanType ??= services.GetSpecialType(SpecialType.System_Boolean)
+            return _booleanType!
+        }
+    }
+
+    override func Enumerator(type: TypeSymbol) -> LocalSymbol {
+        let name = "<asyncEnumerator>__awaitfor_${_ordinal}"
+        _ordinal += 1
+        return SourceLocalSymbol(name, type, true, owner, owner.ContainingType, owner.ContainingNamespace,
+            [Location.None], [])
+    }
+
+    override func IsCancellationToken(parameter: ParameterSymbol) -> bool {
+        if !_tokenResolved {
+            _tokenType = services.CancellationTokenType
+            _tokenResolved = true
+        }
+
+        return _tokenType is not null && SymbolEqualityComparer.Default.Equals(parameter.Type, _tokenType)
+    }
+
+    override func Await(operand: BoundExpression) -> BoundExpression {
+        if !AwaitablePattern.TryFind(operand.Type, null, out let awaitable, out _, out _) {
+            return operand
+        }
+
+        let result = awaitable.GetResultMethod.ReturnType
+        let type = if result.SpecialType == SpecialType.System_Void { UnitType } else { result }
+        return BoundAwaitExpression(operand, type, awaitable.AwaiterType, awaitable.GetAwaiterMethod,
+            awaitable.GetResultMethod, awaitable.IsCompletedProperty)
+    }
+
+    override func Convert(value: BoundExpression, type: TypeSymbol) -> BoundExpression {
+        let source: TypeSymbol = value.Type else {
+            return value
+        }
+        if SymbolEqualityComparer.Default.Equals(source, type) {
+            return value
+        }
+
+        let conversion = services.ClassifyConversion(source, type, includeUserDefined: true)
+        return if conversion.Exists { BoundConversionExpression(value, type, conversion) } else { value }
+    }
+}

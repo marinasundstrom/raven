@@ -13,8 +13,7 @@ public partial class Compilation : IteratorLoweringServices
     UseLoweringServices IteratorBodyServices.Disposal => this;
     NamedTypeSymbol? IteratorBodyServices.ResetExceptionType => GetTypeByMetadataName("System.NotSupportedException") as NamedTypeSymbol;
 
-    BoundBlockStatement IteratorBodyServices.RewriteAwaitFor(MethodSymbol method, BoundBlockStatement body) =>
-        AwaitForLowerer.Rewrite(method, body);
+    NamedTypeSymbol? AwaitForServices.CancellationTokenType => AsyncIteratorCancellationUtilities.GetCancellationTokenType(this);
 
     IteratorMoveNextRewriter IteratorBodyServices.CreateMoveNextRewriter(SynthesizedIteratorTypeSymbol machine, SourceMethodSymbol owner) =>
         new MoveNextBuilder(this, machine, owner);
