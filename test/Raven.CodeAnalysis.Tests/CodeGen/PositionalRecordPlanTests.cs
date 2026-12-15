@@ -18,6 +18,21 @@ public sealed class PositionalRecordPlanTests : CompilationTestBase
         allowsConstructedInterfaceImplementations: true, allowsExternalInterfaceDeclarations: true,
         allowsInterfaceSignatures: true, allowsGenericInterfaceDeclarations: true, allowsCasePatterns: true);
 
+    [Fact, Trait("Target", "NeoCLR")]
+    public void NeoClrSynthesizedRecordStructDefaultConstructorLowersFromItsDeclaration()
+    {
+        var (compilation, tree) = CreateCompilation("record struct Key(Value: int)",
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary).WithTargetPlatform(TargetPlatform.NeoCLR));
+        Assert.DoesNotContain(compilation.GetSemanticModel(tree).GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var syntax = tree.GetRoot().DescendantNodes().OfType<RecordDeclarationSyntax>().Single();
+        var type = Assert.IsType<SourceNamedTypeSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(syntax));
+        var constructor = Assert.Single(type.Constructors, method => !method.IsStatic && method.Parameters.IsEmpty);
+        var capabilities = Capabilities(true);
+        Assert.True(LinearMethodBody.TryLower(constructor, compilation.GetSemanticModel(tree), syntax,
+            _ => false, out var body, out var failure, capabilities), failure?.Detail);
+        Assert.NotNull(body);
+    }
+
     [Fact]
     public void PositionalStorageDoesNotBypassUnsupportedInterfaceConstraints()
     {

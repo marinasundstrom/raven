@@ -16,6 +16,16 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Synthesized record struct default constructors (2026-12-15)
+
+The native source-core check reproduced a portable lowering exception for
+a positional record struct with a synthesized parameterless constructor.
+The declaration now anchors zero initialization without a binder body query.
+The shared portable body driver is still in C#. The 34 focused .NET 11
+tests include a neoCLR semantic-model fixture and the .NET 10 native metadata
+probe emitted SourceCore.dll. Its separate derived record consumer exposed
+additional native adapter gaps.
+
 ## Native async lowering integration (2026-12-15)
 
 The native runtime async adapter still called the two-argument await-loop

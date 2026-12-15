@@ -124,7 +124,13 @@ internal sealed class LinearMethodBody(ImmutableArray<LinearInstruction> instruc
         // and Unit expression statements instead of synthesizing backend returns. Extension
         // accessor blocks also need lowering with their callable owner (including
         // method-level generic parameters), rather than the container binding scope.
-        var body = preparedBody ?? (functionBody is not null ? FunctionBlock(functionBody) : source.MethodKind == MethodKind.Constructor && (bodySyntax is ClassDeclarationSyntax or StructDeclarationSyntax || bodySyntax is RecordDeclarationSyntax && !source.DeclaringSyntaxReferences.IsEmpty)
+        // A synthesized default value constructor has no syntax reference. Its
+        // declaration anchors field initialization, not an executable block.
+        var declarationConstructor = source.MethodKind == MethodKind.Constructor &&
+            (bodySyntax is ClassDeclarationSyntax or StructDeclarationSyntax ||
+             bodySyntax is RecordDeclarationSyntax &&
+                (!source.DeclaringSyntaxReferences.IsEmpty || source is SynthesizedDefaultValueTypeConstructorSymbol));
+        var body = preparedBody ?? (functionBody is not null ? FunctionBlock(functionBody) : declarationConstructor
             ? new BoundBlockStatement([]) : model.Compilation.TryGetSynthesizedMethodBody(source, BoundTreeView.Lowered, out var synthesized) && synthesized is not null
             ? synthesized : bodySyntax is ArrowExpressionClauseSyntax
             ? model.GetBoundNode(bodySyntax, BoundTreeView.Original) is BoundBlockStatement arrowBody
