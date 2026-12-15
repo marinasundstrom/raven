@@ -8,8 +8,11 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation
+public partial class Compilation : StandardConversionServices
 {
+    Conversion StandardConversionServices.ClassifyStandard(TypeSymbol source, TypeSymbol destination) =>
+        ClassifyConversion(source, destination, includeUserDefined: false);
+
     private ImmutableArray<MethodSymbol> _extensionConversionOperators;
     private bool _extensionConversionOperatorsInitialized;
     private readonly ConcurrentDictionary<ConversionCacheKey, Conversion> _conversionCache = new(new ConversionCacheKeyComparer());
@@ -59,30 +62,9 @@ public partial class Compilation
         if (source is null || destination is null)
             return Conversion.None;
 
-        static TypeSymbol Unalias(TypeSymbol type, ref bool wasAlias)
-        {
-            while (true)
-            {
-                if (!type.IsAlias)
-                    return type;
-
-                wasAlias = true;
-
-                if (type.UnderlyingSymbol is TypeSymbol aliasTarget)
-                {
-                    type = aliasTarget;
-                    continue;
-                }
-
-                return type;
-            }
-        }
-
-        bool sourceUsedAlias = false;
-        source = Unalias(source, ref sourceUsedAlias);
-
-        bool destinationUsedAlias = false;
-        destination = Unalias(destination, ref destinationUsedAlias);
+        var aliasInvolved = source.IsAlias || destination.IsAlias;
+        source = StandardConversion.Unalias(source);
+        destination = StandardConversion.Unalias(destination);
 
         static bool IsNumericType(SpecialType type) => type is SpecialType.System_SByte or SpecialType.System_Byte
             or SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Int32 or SpecialType.System_UInt32
@@ -116,8 +98,6 @@ public partial class Compilation
 
         static bool TryGetExpressionTreeDelegateType(TypeSymbol type, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out NamedTypeSymbol? delegateType)
         => ExpressionTreeTypes.TryGetDelegateType(type, out delegateType);
-
-        var aliasInvolved = sourceUsedAlias || destinationUsedAlias;
 
         if (source.SpecialType is SpecialType.System_Unit &&
             destination.SpecialType is SpecialType.System_Void ||
@@ -309,18 +289,10 @@ public partial class Compilation
 
         bool ElementTypesAreCompatible(TypeSymbol sourceElement, TypeSymbol destinationElement)
         {
-            bool sourceElementUsedAlias = false;
-            var unaliasedSource = Unalias(sourceElement, ref sourceElementUsedAlias);
-
-            bool destinationElementUsedAlias = false;
-            var unaliasedDestination = Unalias(destinationElement, ref destinationElementUsedAlias);
-
-            if (!unaliasedSource.MetadataIdentityEquals(unaliasedDestination))
+            if (!StandardConversion.Unalias(sourceElement).MetadataIdentityEquals(StandardConversion.Unalias(destinationElement)))
                 return false;
 
-            if (sourceElementUsedAlias || destinationElementUsedAlias)
-                aliasInvolved = true;
-
+            aliasInvolved |= sourceElement.IsAlias || destinationElement.IsAlias;
             return true;
         }
 
@@ -364,49 +336,7 @@ public partial class Compilation
         }
 
         if (source is ArrayTypeSymbol sourceArray && destination is ArrayTypeSymbol destinationArray)
-        {
-            if (sourceArray.Rank != destinationArray.Rank)
-            {
-                return Conversion.None;
-            }
-
-            var elementConversionIsIdentity = false;
-            if (sourceArray.ElementType.IsValueType || destinationArray.ElementType.IsValueType)
-            {
-                if (!ElementTypesAreCompatible(sourceArray.ElementType, destinationArray.ElementType))
-                    return Conversion.None;
-
-                elementConversionIsIdentity = true;
-            }
-            else
-            {
-                var elementConversion = ClassifyConversion(
-                    sourceArray.ElementType,
-                    destinationArray.ElementType,
-                    includeUserDefined: false);
-                if (!elementConversion.IsImplicit ||
-                    !(elementConversion.IsIdentity || elementConversion.IsReference))
-                {
-                    return Conversion.None;
-                }
-
-                elementConversionIsIdentity = elementConversion.IsIdentity;
-            }
-
-            if (!Options.AllowArrayCovariance && !elementConversionIsIdentity)
-                return Conversion.None;
-
-            if (sourceArray.FixedLength == destinationArray.FixedLength)
-                return Finalize(new Conversion(
-                    isImplicit: true,
-                    isIdentity: elementConversionIsIdentity,
-                    isReference: !elementConversionIsIdentity));
-
-            if (sourceArray.FixedLength is not null && destinationArray.FixedLength is null)
-                return Finalize(new Conversion(isImplicit: true, isReference: true));
-
-            return Conversion.None;
-        }
+            return Finalize(ArrayConversion.Classify(this, sourceArray, destinationArray, Options.AllowArrayCovariance));
 
         if (source.MetadataIdentityEquals(destination) &&
             !Conversion.IsNullable(source) &&

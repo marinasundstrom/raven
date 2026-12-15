@@ -1,0 +1,54 @@
+namespace Raven.CodeAnalysis
+
+internal interface StandardConversionServices {
+    func ClassifyStandard(source: TypeSymbol, destination: TypeSymbol) -> Conversion
+}
+
+internal static class StandardConversion {
+    internal static func Unalias(input: TypeSymbol) -> TypeSymbol {
+        var type = input
+        while type.IsAlias {
+            let underlying: TypeSymbol = type.UnderlyingSymbol else {
+                break
+            }
+            type = underlying
+        }
+        return type
+    }
+}
+
+internal static class ArrayConversion {
+    internal static func Classify(host: StandardConversionServices, source: ArrayTypeSymbol,
+        destination: ArrayTypeSymbol, allowCovariance: bool) -> Conversion {
+        if source.Rank != destination.Rank {
+            return Conversion.None
+        }
+
+        let length = destination.FixedLength
+        let sameLength = source.FixedLength == length
+        if !sameLength && length is not null {
+            return Conversion.None
+        }
+
+        let from = source.ElementType
+        let to = destination.ElementType
+        if from.IsValueType || to.IsValueType {
+            if !StandardConversion.Unalias(from).MetadataIdentityEquals(StandardConversion.Unalias(to)) {
+                return Conversion.None
+            }
+
+            return Conversion(isImplicit: true, isIdentity: sameLength, isReference: !sameLength,
+                isAlias: from.IsAlias || to.IsAlias)
+        }
+
+        // Narrowing tests the actual array type. It never converts individual elements.
+        let element = host.ClassifyStandard(from, to)
+        if !element.IsIdentity && !(allowCovariance && element.IsReference) {
+            return Conversion.None
+        }
+
+        let identity = sameLength && element.IsIdentity
+        return Conversion(isImplicit: element.IsImplicit, isIdentity: identity, isReference: !identity,
+            isAlias: element.IsAlias)
+    }
+}

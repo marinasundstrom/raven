@@ -130,6 +130,14 @@ A fixed-length `T[N]` implicitly converts to `T[]`. The reverse conversion is
 not implicit. `T[N]` converts to another fixed-length `T[M]` only when `N` and
 `M` are equal.
 
+With array covariance enabled (the .NET default), a `string[]` can widen
+implicitly to `object[]`. Going back requires a runtime check. For example,
+`values as string[]` returns the original array if it is a `string[]` and
+null if it is an `object[]`, even when every element is a string.
+`(string[])values` throws on an incompatible array. Both forms require
+the same rank and preserve the fixed-length rules above. Targets with
+invariant arrays reject both directions between different element types.
+
 Fixed-length inference is conservative. Raven infers or validates a length only
 when a collection expression makes its element count directly available, or
 when `T[](count)` supplies a compile-time constant count.

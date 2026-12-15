@@ -16,6 +16,13 @@ nullability annotations retain their existing rules. There is no new grammar or
 special language-server diagnostic implementation: editor and compiler diagnostics
 come from the same project compilation options and semantic model.
 
+With covariance enabled, the classifier preserves the direction of the
+standard reference conversion between elements. Widening is implicit.
+Narrowing requires an explicit cast or `as` and tests the actual runtime
+array type. Neither form converts individual elements. Rank or fixed-length
+mismatches are rejected before element classification. Value-type elements
+still require identity after resolving aliases.
+
 The policy is independent of the iteration interface names and whether a target
 projects array iteration interfaces. It does not implement generic interface or
 delegate variance, readonly arrays, or a new runtime representation. Casts from a

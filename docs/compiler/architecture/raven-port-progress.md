@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Array conversions and aliases (2026-12-15)
+
+Both compilers check rank and fixed length before requesting a standard
+element conversion. Value-type elements require identity after resolving
+aliases. The configured covariance policy now permits explicit narrowing
+between compatible reference arrays while keeping implicit narrowing
+invalid. A runtime test confirmed that casts preserve array identity,
+`as` returns null for an incompatible allocation and a direct cast throws.
+
+The .NET 11 baseline passed 137 cases. The new runtime and classifier
+tests reproduced the rejected downcast. After the fix, 194 focused and
+6,714 C# parity cases passed. The isolated Raven build passed ILVerify
+and 592 tests including eight new shared cases. Both covariance settings
+were tested. Native neoCLR execution remains unverified.
+
 ## Truth operators and short-circuit binding (2026-12-15)
 
 C# and Raven now share the same Boolean condition and conditional logical
