@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Require Boolean conditions in `catch when` guards and an actual exception type in typed handlers. Restore handler-local bindings even when binding is cancelled. Resolve thrown values against the target's exception type.
+
 - 2026-12-15: Limit `if let` and `while let` statement captures to the successful body. Restore shadowed locals before `else` and after the statement, including when binding is cancelled.
 
 - 2026-12-15: Keep `goto`, labeled `break` and `continue` within their function-like body. Semantic queries now return the exact jump target. Check `use … in` jump restrictions only during the explicit resource lifetime.

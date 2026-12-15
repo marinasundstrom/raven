@@ -20,8 +20,8 @@ exception-capturing `try` expressions.
 ## Throwing an exception
 
 `throw expression` stops the current path and propagates an exception outward.
-The operand must derive from `System.Exception`; an incompatible operand reports
-`RAV1020`.
+On .NET, the operand must be implicitly convertible to `System.Exception`.
+An incompatible operand reports `RAV1020`.
 
 ```raven
 func requireName(name: string?) -> string {
@@ -64,9 +64,11 @@ exception. The expression form always requires an operand.
 
 ## Handling exceptions with `try`
 
-A `try` statement protects a block and handles exceptions with one or more
-`catch` clauses. An optional `finally` clause runs whenever control leaves the
-statement.
+A `try` statement protects a block. A `finally` clause runs when control
+leaves the statement, even when there are no `catch` clauses.
+
+**.NET only.** Use `catch` clauses to handle exceptions. Native neoCLR
+plans to support `try` with `finally` for cleanup, without catch handlers.
 
 ```raven
 try {
@@ -83,8 +85,8 @@ A catch clause may use an exception type pattern and an optional `when` guard:
 ```raven
 try {
     operation()
-} catch (Exception ex) when ex.StatusCode == 2 {
-    Console.WriteLine($"Retriable failure: {ex.Message}")
+} catch (Exception ex) when ex.Message != "" {
+    Console.WriteLine(ex.Message)
 }
 ```
 
@@ -100,7 +102,11 @@ continues with the next catch clause.
 * A `try` statement must contain at least one `catch` or a `finally`; omitting
   both reports `RAV1015`.
 * A catch type must be `System.Exception` or a derived type. An incompatible
-  type reports `RAV1016`.
+  type reports `RAV1016`. A conversion operator cannot make a type eligible
+  for a catch clause.
+* A `when` guard must satisfy the same Boolean condition rules as `if`.
+  An incompatible guard reports `RAV1503`. The exception binding is visible
+  in that guard and its handler body only.
 * Parentheses may group the catch pattern.
 * The supported runtime pattern is currently an exception type pattern such as
   `catch FormatException ex`. Richer non-type primary patterns are diagnosed

@@ -1,5 +1,24 @@
 # Syntactic and semantic stabilization
 
+## Handler guards and exception types (2026-12-15)
+
+The C# compiler accepted an integer as the guard in both `catch when count`
+and `catch (System.Exception ex) when count`. Passing a Boolean target to
+expression binding did not check the resulting type. Both implementations
+now bind the guard as a Boolean condition, including its conversion, and
+report RAV1503 at an incompatible guard.
+
+A typed catch matches by type identity or inheritance. An implicit
+conversion available at a `throw` site does not change the runtime type
+that a handler can catch. The handler scope now covers the pattern, filter
+and body, with cleanup on cancellation. Rethrow lookup stops at a nested
+function, accessor or finally boundary.
+
+The exception type comes from the target's special-type contract.
+A cleanup-only statement does not request exception or filter types.
+This keeps the shared binder usable for planned neoCLR cleanup without
+enabling native handlers or changing the CLI bridge.
+
 ## Conditional pattern scopes (2026-12-15)
 
 Three compiler regressions showed that an `if let` capture could resolve in

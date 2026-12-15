@@ -845,7 +845,7 @@ partial class BlockBinder : BlockDeclarationBinder
         return new TargetTypeScope(this, depthBeforePush);
     }
 
-    private BoundExpression BindExpressionWithTargetType(
+    protected override BoundExpression BindExpressionWithTargetType(
         ExpressionSyntax syntax,
         TypeSymbol? targetType,
         bool allowReturn = true,
@@ -3489,22 +3489,6 @@ partial class BlockBinder : BlockDeclarationBinder
         return new BoundReturnExpression(returnValue, targetType);
     }
 
-    private BoundExpression BindThrowExpression(ThrowExpressionSyntax throwExpression)
-    {
-        var exceptionBase = Compilation.GetTypeByMetadataName("System.Exception")
-            ?? Compilation.ErrorTypeSymbol;
-
-        var expression = BindExpression(throwExpression.Expression);
-        expression = BindThrowValueExpression(expression, throwExpression.Expression, exceptionBase);
-
-        var targetType = GetTargetType(throwExpression);
-        var resultType = targetType is not null && targetType.TypeKind != TypeKind.Error
-            ? targetType
-            : Compilation.UnitTypeSymbol;
-
-        return new BoundThrowExpression(expression, resultType);
-    }
-
     private BoundExpression BindYieldExpression(YieldExpressionSyntax yieldExpression)
     {
         if (yieldExpression.Expression is BreakExpressionSyntax)
@@ -5641,7 +5625,7 @@ partial class BlockBinder : BlockDeclarationBinder
                type.TypeKind is not TypeKind.Error and not TypeKind.TypeParameter;
     }
 
-    private TypeSymbol? GetTargetType(SyntaxNode node)
+    protected override TypeSymbol? GetTargetType(SyntaxNode node)
     {
         // If the node is the callee of an invocation (e.g. `.Some` in `.Some(value)`),
         // recover contextual target typing from the invocation's parent context.
@@ -12197,7 +12181,7 @@ partial class BlockBinder : BlockDeclarationBinder
     private TypeSymbol GetRangeType() =>
         Compilation.GetTypeByMetadataName("System.Range") ?? Compilation.ErrorTypeSymbol;
 
-    private BoundExpression ApplyConversion(BoundExpression expression, TypeSymbol targetType, Conversion conversion, SyntaxNode? syntax = null)
+    protected override BoundExpression ApplyConversion(BoundExpression expression, TypeSymbol targetType, Conversion conversion, SyntaxNode? syntax = null)
     {
         if (!conversion.Exists || expression is BoundErrorExpression)
             return expression;

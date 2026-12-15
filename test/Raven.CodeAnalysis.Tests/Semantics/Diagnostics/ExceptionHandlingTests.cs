@@ -98,6 +98,43 @@ catch FormatException {
         verifier.Verify();
     }
 
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData("catch when count { }")]
+    [InlineData("catch (System.Exception ex) when count { }")]
+    public void DotNet_CatchFilter_RequiresBooleanCondition(string handler)
+    {
+        var code = "let count = 1\ntry { } " + handler;
+        var compilation = CreateVerifier(code).GetResult().Compilation;
+        var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal("RAV1503", error.Id);
+        Assert.Equal(code.LastIndexOf("count", System.StringComparison.Ordinal), error.Location.SourceSpan.Start);
+        Assert.Equal("count".Length, error.Location.SourceSpan.Length);
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_CatchTypeRequiresInheritanceEvenWhenThrowCanUseAnImplicitConversion()
+    {
+        const string code = """
+            import System.*
+
+            class Wrapper {
+                static func implicit(value: Wrapper) -> Exception => Exception()
+            }
+
+            func Main() {
+                try { throw Wrapper() }
+                catch (Wrapper item) { }
+            }
+            """;
+
+        var compilation = CreateVerifier(code).GetResult().Compilation;
+        var error = Assert.Single(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Equal("RAV1016", error.Id);
+        Assert.Equal(code.LastIndexOf("Wrapper", System.StringComparison.Ordinal), error.Location.SourceSpan.Start);
+    }
+
     [Fact]
     public void CatchClause_WithGuardedPattern_Binds()
     {

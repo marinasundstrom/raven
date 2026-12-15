@@ -862,6 +862,113 @@ public sealed class StatementDeclarationBindingTests
             Assert.Empty(scope.Diagnostics.AsEnumerable());
     }
 
+    [Fact]
+    public void FinallyOnlyDoesNotResolveExceptionOrFilterTypes()
+    {
+        var scope = new Scope();
+        var syntax = Parse("try { } finally { Cleanup() }").DescendantNodes().OfType<TryStatementSyntax>().Single();
+        var statement = Assert.IsType<BoundTryStatement>(scope.BindStatement(syntax));
+        Assert.Empty(statement.CatchClauses);
+        Assert.NotNull(statement.FinallyBlock);
+        Assert.Empty(scope.SpecialTypes);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+    }
+
+    [Fact]
+    public void CatchLocalIsVisibleInFilterAndHandlerOnly()
+    {
+        var scope = new Scope();
+        var outer = scope.BindLocal(Variable(Parse("let item = Read()"), "item")).Local;
+        scope.Condition = new BoundTypeExpression(scope.Item);
+        scope.SpecialTypes.Clear();
+        var syntax = Parse("""
+            try { }
+            catch (Exception item) when enabled { Handle() }
+            catch { Other() }
+            finally { Cleanup() }
+            """).DescendantNodes().OfType<TryStatementSyntax>().Single();
+        var result = Assert.IsType<BoundTryStatement>(scope.BindStatement(syntax));
+        Assert.Equal(2, result.CatchClauses.Length);
+        var first = result.CatchClauses[0];
+        Assert.NotNull(first.Local);
+        Assert.Same(first.Local, scope.FilterLocal);
+        Assert.Same(scope.Condition, first.Guard);
+        Assert.Equal(1, scope.BooleanChecks);
+        Assert.Same(first.Local, scope.BranchLocals[0]);
+        Assert.Same(outer, scope.BranchLocals[1]);
+        Assert.Same(outer, scope.BranchLocals[2]);
+        Assert.Same(outer, scope.Current);
+        Assert.Equal([SpecialType.System_Exception, SpecialType.System_Boolean], scope.SpecialTypes);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void CatchScopeRestoresAfterCancellation(bool filter)
+    {
+        var scope = new Scope { CancelFilter = filter, CancelOnExpression = !filter };
+        scope.Condition = new BoundTypeExpression(scope.Item);
+        var syntax = Parse("try { } catch (Exception item) when enabled { Work() }")
+            .DescendantNodes().OfType<TryStatementSyntax>().Single();
+        Assert.Throws<OperationCanceledException>(() => scope.BindStatement(syntax));
+        Assert.Equal(0, scope.Depth);
+        Assert.Equal(0, scope.VisibleLocals);
+        scope.CancelFilter = scope.CancelOnExpression = false;
+        scope.BindStatement(syntax);
+        Assert.Equal(0, scope.VisibleLocals);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+    }
+
+    [Theory]
+    [InlineData("try { } catch { throw }", true)]
+    [InlineData("try { } catch { try { throw } finally { } }", true)]
+    [InlineData("try { } catch { try { } finally { throw } }", false)]
+    [InlineData("try { } catch { func Inner() { throw } }", false)]
+    [InlineData("throw", false)]
+    public void RethrowRequiresAnActiveHandler(string source, bool allowed)
+    {
+        var scope = new Scope();
+        var syntax = Parse(source).DescendantNodes().OfType<ThrowStatementSyntax>().Single();
+        Assert.Null(Assert.IsType<BoundThrowStatement>(scope.BindStatement(syntax)).Expression);
+        if (allowed)
+            Assert.Empty(scope.Diagnostics.AsEnumerable());
+        else
+            Assert.Equal("RAV1029", Assert.Single(scope.Diagnostics.AsEnumerable()).Id);
+    }
+
+    [Fact]
+    public void ThrowStatementAndExpressionConvertTheirOperandsOnce()
+    {
+        var scope = new Scope();
+        scope.Condition = new BoundTypeExpression(scope.Item);
+        var statement = Parse("throw failure").DescendantNodes().OfType<ThrowStatementSyntax>().Single();
+        var expression = Parse("let x = value ?? throw failure").DescendantNodes().OfType<ThrowExpressionSyntax>().Single();
+        Assert.Same(scope.Condition, Assert.IsType<BoundThrowStatement>(scope.BindStatement(statement)).Expression);
+        var abrupt = Assert.IsType<BoundThrowExpression>(scope.ThrowValue(expression));
+        Assert.Same(scope.Condition, abrupt.Expression);
+        Assert.Same(scope.Item, abrupt.Type);
+        Assert.Equal(2, scope.ThrowConversions);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LockRequiresAvailableRuntimeMethods(bool available)
+    {
+        var scope = new Scope { LockAvailable = available };
+        Set(scope.Item, "get_IsReferenceType", true);
+        scope.Condition = new BoundTypeExpression(scope.Item);
+        var syntax = Parse("lock gate { Work() }").DescendantNodes().OfType<LockStatementSyntax>().Single();
+        var bound = Assert.IsType<BoundLockStatement>(scope.BindStatement(syntax));
+        Assert.Same(scope.Condition, bound.Expression);
+        Assert.IsType<BoundBlockStatement>(bound.Body);
+        if (available)
+            Assert.Empty(scope.Diagnostics.AsEnumerable());
+        else
+            Assert.Equal("RAVT008", Assert.Single(scope.Diagnostics.AsEnumerable()).Id);
+    }
+
     private static CompilationUnitSyntax Parse(string source)
     {
         var tree = SyntaxTree.ParseText(source);
@@ -902,7 +1009,12 @@ public sealed class StatementDeclarationBindingTests
             BindingRuntime = Make<ScopeRuntime>(SymbolKind.Assembly, "Compilation");
             Set(BindingRuntime, "get_ErrorTypeSymbol", Error);
             Set(BindingRuntime, "get_AllowNullableValueTypes", true);
-            Set(BindingRuntime, "GetSpecialType", Item);
+            Set(BindingRuntime, "GetSpecialType", (Func<object?[]?, object?>)(args =>
+            {
+                SpecialTypes.Add((SpecialType)args![0]!);
+                return Item;
+            }));
+            Set(BindingRuntime, "ClassifyConversion", new Conversion(isImplicit: true, isIdentity: true));
             Set(BindingRuntime, "NormalizeResolvedTypeForTarget", (Func<object?[]?, object?>)(args =>
                 ((TypeSymbol)args![0]!, (NamedTypeSymbol?)args[1])));
         }
@@ -940,11 +1052,44 @@ public sealed class StatementDeclarationBindingTests
         protected override bool EnableIsNotNullNarrowing => true;
         protected override bool HasBranchErrors(BoundExpression expression) => expression is BoundErrorExpression;
         protected override TypeSymbol GetReturnTargetType(MethodSymbol method) => Item;
-        protected override BoundExpression BindBooleanCondition(BoundExpression condition, SyntaxNode syntax) => condition;
+        public List<SpecialType> SpecialTypes { get; } = [];
+        public int BooleanChecks { get; private set; }
+        public bool LockAvailable { get; init; }
+        public bool CancelFilter { get; set; }
+        public LocalSymbol? FilterLocal { get; private set; }
+        public int ThrowConversions { get; private set; }
+        public BoundExpression ThrowValue(ThrowExpressionSyntax syntax) => BindThrowExpression(syntax);
+        protected override bool HasLockMethods => LockAvailable;
+        protected override TypeSymbol GetTargetType(SyntaxNode node) => Item;
+
+        protected override BoundExpression BindBooleanCondition(BoundExpression condition, SyntaxNode syntax)
+        {
+            BooleanChecks++;
+            return condition;
+        }
+
+        protected override BoundExpression BindExpressionWithTargetType(ExpressionSyntax syntax, TypeSymbol? targetType,
+            bool allowReturn = true, bool allowReturnInBlockExpressionsOnly = false)
+        {
+            Assert.Same(Item, targetType);
+            FilterLocal = Current;
+            if (CancelFilter)
+                throw new OperationCanceledException();
+            return BindExpression(syntax);
+        }
+
+        protected override BoundExpression ApplyConversion(BoundExpression expression, TypeSymbol targetType,
+            Conversion conversion, SyntaxNode? syntax = null)
+        {
+            Assert.True(conversion.IsIdentity);
+            Assert.Same(Item, targetType);
+            ThrowConversions++;
+            return expression;
+        }
 
         public override BoundPattern BindPattern(PatternSyntax syntax, TypeSymbol? inputType = null)
         {
-            Assert.Equal(SyntaxKind.LetKeyword, PatternKeyword);
+            Assert.Equal(syntax.Parent is CatchClauseSyntax ? SyntaxKind.None : SyntaxKind.LetKeyword, PatternKeyword);
             Assert.Same(Item, inputType);
             var capture = GetOrCreatePatternLocal(syntax, "item", false, Item);
             if (CancelPattern)
@@ -1126,6 +1271,9 @@ public sealed class StatementDeclarationBindingTests
 
         public override BoundStatement BindStatement(StatementSyntax statement) => statement switch
         {
+            TryStatementSyntax attempt => BindTryStatement(attempt),
+            ThrowStatementSyntax raise => BindThrowStatement(raise),
+            LockStatementSyntax gate => BindLockStatement(gate),
             BlockStatementSyntax block => BindBlockStatement(block),
             IfStatementSyntax conditional => BindIfStatement(conditional),
             IfPatternStatementSyntax pattern => BindIfPatternStatement(pattern),

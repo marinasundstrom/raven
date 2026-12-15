@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Exception and lock binding (2026-12-15)
+
+Ported `try`, `catch`, `finally`, `lock`, statement and expression `throw`
+and bare rethrow. Handler construction allocates an exact-size builder
+only when catch clauses exist. Exception lookup runs once per group of
+handlers and Boolean lookup runs only for filters. The existing target
+runtime contract still resolves lock methods. The host supplies contextual
+expression binding and conversion application.
+
+On .NET 11, 370 focused tests and 6,059 C# parity tests passed.
+The three .NET filter and inheritance regressions also passed under the
+target filter. The isolated Raven binder assembly passed ILVerify and 509
+C# tests, including 12 new shared cases. Verified assembly hashes against
+the test outputs. The shared tests cover catch-free cleanup binding,
+handler scope and retry, rethrow boundaries, throw conversions and lock
+capability checks. No full Raven rebuild or native neoCLR execution.
+
 ## Conditional and loop statements (2026-12-15)
 
 Ported `if`, `if let`, `while`, `while let` and `loop` statement binding,

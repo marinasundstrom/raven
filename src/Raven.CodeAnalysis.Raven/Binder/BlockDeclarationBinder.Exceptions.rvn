@@ -1,0 +1,170 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Targets.*
+import Raven.CodeAnalysis.Text.*
+
+internal abstract partial class BlockDeclarationBinder {
+    protected abstract val HasLockMethods: bool { get; }
+
+    protected abstract func GetTargetType(node: SyntaxNode) -> TypeSymbol?
+
+    protected abstract func BindExpressionWithTargetType(syntax: ExpressionSyntax, targetType: TypeSymbol?,
+        allowReturn: bool = true, allowReturnInBlockExpressionsOnly: bool = false) -> BoundExpression
+
+    protected abstract func ApplyConversion(expression: BoundExpression, targetType: TypeSymbol,
+        conversion: Conversion, syntax: SyntaxNode? = null) -> BoundExpression
+
+    protected func BindLockStatement(syntax: LockStatementSyntax) -> BoundStatement {
+        let expression = BindExpression(syntax.Expression)
+        let body = BindStatement(syntax.Statement)
+        if expression.Type is TypeSymbol type && type.TypeKind != TypeKind.Error {
+            if !type.IsReferenceType {
+                DiagnosticBagExtensions.ReportLockExpressionMustBeReferenceType(_diagnostics,
+                    type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.Expression.GetLocation())
+            } else if !HasLockMethods {
+                _diagnostics.Report(TargetDiagnostics.UnsupportedLock(syntax.LockKeyword.GetLocation()))
+            }
+        }
+        return BoundLockStatement(expression, body)
+    }
+
+    protected func BindTryStatement(syntax: TryStatementSyntax) -> BoundStatement {
+        let body = BindBlockStatement(syntax.Block)
+        let clauses = syntax.CatchClauses
+        var handlers = ImmutableArray<BoundCatchClause>.Empty
+        if clauses.Count > 0 {
+            let exceptionBase = BindingRuntime.GetSpecialType(SpecialType.System_Exception)
+            let builder = ImmutableArray.CreateBuilder<BoundCatchClause>(clauses.Count)
+            for clause in clauses {
+                builder.Add(BindCatchClause(clause, exceptionBase))
+            }
+            handlers = builder.MoveToImmutable()
+        }
+
+        let cleanup: BoundBlockStatement? = if let clause: FinallyClauseSyntax = syntax.FinallyClause {
+            BindBlockStatement(clause.Block)
+        } else {
+            null
+        }
+        if _containingSymbol is MethodSymbol method &&
+            GetReturnTargetType(method).SpecialType is not (SpecialType.System_Void or SpecialType.System_Unit) &&
+            ProducesIgnoredValue(body) && AllHandlersProduceValues(handlers) {
+            DiagnosticBagExtensions.ReportTryStatementValueIgnored(_diagnostics, syntax.TryKeyword.GetLocation())
+        }
+        if handlers.IsEmpty && cleanup is null {
+            return body
+        }
+        return BoundTryStatement(body, handlers, cleanup)
+    }
+
+    private func AllHandlersProduceValues(handlers: ImmutableArray<BoundCatchClause>) -> bool {
+        for handler in handlers {
+            if !ProducesIgnoredValue(handler.Block) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func BindCatchClause(clause: CatchClauseSyntax, exceptionBase: TypeSymbol) -> BoundCatchClause {
+        let scope: BlockScope? = if clause.Pattern is null && clause.WhenClause is null { null } else { EnterBlockScope() }
+        try {
+            var exceptionType = exceptionBase
+            var local: LocalSymbol? = null
+            var pattern: BoundPattern? = null
+            if let syntax: PatternSyntax = clause.Pattern {
+                let bound = BindHeaderPattern(SyntaxKind.None, syntax, exceptionBase)
+                pattern = bound
+                RegisterConditionLocals(bound)
+                if syntax is DeclarationPatternSyntax declaration && bound is BoundDeclarationPattern typed {
+                    exceptionType = typed.DeclaredType
+                    if exceptionBase.TypeKind != TypeKind.Error && exceptionType.TypeKind != TypeKind.Error &&
+                        !SymbolEqualityComparer.Default.Equals(exceptionBase, exceptionType) &&
+                        !SemanticFacts.IsDerivedFrom(exceptionType, exceptionBase) {
+                        DiagnosticBagExtensions.ReportCatchTypeMustDeriveFromSystemException(_diagnostics,
+                            exceptionType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                            declaration.Type.GetLocation())
+                    }
+                    if let single: BoundSingleVariableDesignator = typed.Designator {
+                        local = single.Local
+                    }
+                } else if bound is not BoundDiscardPattern {
+                    DiagnosticBagExtensions.ReportCatchPatternMustBeTypePattern(_diagnostics, syntax.Kind.ToString(), clause.GetLocation())
+                }
+            }
+
+            var guard: BoundExpression? = null
+            if let filter: ExpressionSyntax = clause.WhenClause?.Guard {
+                let boolean = BindingRuntime.GetSpecialType(SpecialType.System_Boolean)
+                guard = BindBooleanCondition(BindExpressionWithTargetType(filter, boolean), filter)
+            }
+            return BoundCatchClause(exceptionType, local, pattern, guard, BindBlockStatement(clause.Block))
+        } finally {
+            if let active: BlockScope = scope {
+                ExitBlockScope(active)
+            }
+        }
+    }
+
+    protected func BindThrowStatement(syntax: ThrowStatementSyntax) -> BoundStatement {
+        let location = syntax.ThrowKeyword.GetLocation()
+        if _expressionContextDepth > 0 {
+            DiagnosticBagExtensions.ReportThrowStatementInExpression(_diagnostics, location)
+        }
+        if let operand: ExpressionSyntax = syntax.Expression {
+            return BoundThrowStatement(BindThrowValue(operand))
+        }
+        if !IsInCatchBody(syntax) {
+            DiagnosticBagExtensions.ReportRethrowOutsideCatch(_diagnostics, location)
+        }
+        return BoundThrowStatement(null)
+    }
+
+    private static func IsInCatchBody(syntax: ThrowStatementSyntax) -> bool {
+        var current = syntax.Parent
+        while let ancestor: SyntaxNode = current {
+            if let clause: CatchClauseSyntax = ancestor {
+                return clause.Block.Span.Contains(syntax.Span)
+            }
+            if ancestor is FunctionStatementSyntax or FunctionExpressionSyntax or BaseMethodDeclarationSyntax or
+                AccessorDeclarationSyntax or FinallyClauseSyntax {
+                return false
+            }
+            current = ancestor.Parent
+        }
+        return false
+    }
+
+    protected func BindThrowExpression(syntax: ThrowExpressionSyntax) -> BoundExpression {
+        let operand = BindThrowValue(syntax.Expression)
+        let target = GetTargetType(syntax)
+        let result: TypeSymbol = if target is TypeSymbol type && type.TypeKind != TypeKind.Error {
+            type
+        } else {
+            BindingRuntime.GetSpecialType(SpecialType.System_Unit)
+        }
+        return BoundThrowExpression(operand, result)
+    }
+
+    private func BindThrowValue(syntax: ExpressionSyntax) -> BoundExpression {
+        let expression = BindExpression(syntax)
+        if !ShouldAttemptConversion(expression) || expression.Type is not TypeSymbol type || type.TypeKind == TypeKind.Error {
+            return expression
+        }
+        let exceptionBase = BindingRuntime.GetSpecialType(SpecialType.System_Exception)
+        if exceptionBase.TypeKind == TypeKind.Error {
+            return expression
+        }
+
+        let conversion = BindingRuntime.ClassifyConversion(type, exceptionBase, true)
+        if conversion.Exists && conversion.IsImplicit {
+            return ApplyConversion(expression, exceptionBase, conversion, syntax)
+        }
+        DiagnosticBagExtensions.ReportThrowExpressionMustBeException(_diagnostics,
+            type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation())
+        return expression
+    }
+}
