@@ -1,0 +1,164 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface ElementAssignmentServices : ElementAccessServices, ImplicitIndexServices {
+    val Factory: BoundNodeFactory { get; }
+
+    val ErrorType: TypeSymbol { get; }
+
+    func InstanceAssignment(access: BoundArrayAccessExpression, right: ExpressionSyntax,
+        syntax: ElementAccessExpressionSyntax, op: SyntaxKind) -> BoundExpression?
+
+    func Right(syntax: ExpressionSyntax, target: TypeSymbol, binary: SyntaxKind) -> BoundExpression
+
+    func Value(left: BoundExpression, right: BoundExpression, target: TypeSymbol,
+        binary: SyntaxKind, syntax: ExpressionSyntax) -> BoundExpression
+
+    func Access(receiver: BoundExpression, resolution: IndexerResolution, indexer: PropertySymbol,
+        syntax: SyntaxNode) -> BoundIndexerAccessExpression
+}
+
+internal static class ElementAssignmentBinding {
+    internal static func Bind(host: ElementAssignmentServices, diagnostics: DiagnosticBag,
+        receiver: BoundExpression, syntax: ElementAccessExpressionSyntax, right: ExpressionSyntax, node: SyntaxNode,
+        op: SyntaxKind, binary: SyntaxKind, supplied: BoundExpression?) -> BoundExpression {
+        let arguments = syntax.ArgumentList.Arguments
+        let bound = ElementAccessBinding.Arguments(host, receiver, arguments)
+        if let error: BoundErrorExpression = bound.Error {
+            return error
+        }
+        let type: TypeSymbol = receiver.Type else {
+            return Invalid(host, diagnostics, node)
+        }
+        let values = bound.Values
+        let compound = binary != SyntaxKind.None
+        if let array: ArrayTypeSymbol = type {
+            if let invalid: BoundErrorExpression = ElementAccessBinding.Validate(diagnostics, array, values, syntax, true) {
+                return invalid
+            }
+            let access = BoundArrayAccessExpression(receiver, values, array.ElementType)
+            if compound {
+                if let result: BoundExpression = host.InstanceAssignment(access, right, syntax, op) {
+                    return result
+                }
+            }
+            return ArrayStore(host, access, right, binary, supplied)
+        }
+
+        var resolution = ImplicitIndexBinding.Resolve(host, type, values, arguments, true, compound)
+        if resolution.Indexer == null && !resolution.Ambiguous && !compound {
+            resolution = ImplicitIndexBinding.Resolve(host, type, values, arguments, false, false)
+        }
+        if resolution.Ambiguous {
+            return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.Ambiguous)
+        }
+        let indexer: PropertySymbol = resolution.Indexer else {
+            return Invalid(host, diagnostics, node)
+        }
+        let access = host.Access(receiver, resolution, indexer, syntax)
+        return IndexerStore(host, diagnostics, access, right, node, binary, supplied)
+    }
+
+    private static func Invalid(host: ElementAssignmentServices, diagnostics: DiagnosticBag, node: SyntaxNode) -> BoundErrorExpression {
+        DiagnosticBagExtensions.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(diagnostics, node.GetLocation())
+        return BoundErrorExpression(host.ErrorType, null, BoundExpressionReason.NotFound)
+    }
+
+    internal static func ArrayStore(host: ElementAssignmentServices, access: BoundArrayAccessExpression,
+        syntax: ExpressionSyntax, binary: SyntaxKind, supplied: BoundExpression?) -> BoundExpression {
+        let type = access.ElementType
+        let right = supplied ?? host.Right(syntax, type, binary)
+        if right is BoundErrorExpression {
+            return right
+        }
+        let value = host.Value(access, right, type, binary, syntax)
+        if value is BoundErrorExpression {
+            return value
+        }
+        return host.Factory.CreateArrayAssignmentExpression(access, value)
+    }
+
+    internal static func IndexerStore(host: ElementAssignmentServices, diagnostics: DiagnosticBag,
+        access: BoundIndexerAccessExpression, syntax: ExpressionSyntax, node: SyntaxNode,
+        binary: SyntaxKind, supplied: BoundExpression?) -> BoundExpression {
+        let property = access.Indexer
+        let element = ElementAccessBinding.ByRefElement(property)
+        if let type: TypeSymbol = element {
+            if ElementAccessBinding.IsReadOnlyReference(property) {
+                return Invalid(host, diagnostics, node)
+            }
+            let right = supplied ?? host.Right(syntax, type, binary)
+            if right is BoundErrorExpression {
+                return right
+            }
+            return ReferenceStore(host, access, type, right, binary, syntax)
+        }
+        if !IndexerCandidateLookup.Writable(host, property) {
+            return Invalid(host, diagnostics, node)
+        }
+        let right = supplied ?? host.Right(syntax, property.Type, binary)
+        if right is BoundErrorExpression {
+            return right
+        }
+        if binary != SyntaxKind.None && property.IsExtensionProperty && !access.Captures.Any() {
+            return ExtensionStore(host, access, right, binary, syntax)
+        }
+        let value = host.Value(access, right, property.Type, binary, syntax)
+        if value is BoundErrorExpression {
+            return value
+        }
+        return host.Factory.CreateIndexerAssignmentExpression(access, value)
+    }
+
+    private static func ReferenceStore(host: ElementAssignmentServices, access: BoundIndexerAccessExpression,
+        type: TypeSymbol, right: BoundExpression, binary: SyntaxKind, syntax: ExpressionSyntax) -> BoundExpression {
+        if binary == SyntaxKind.None {
+            let value = host.Value(access, right, type, binary, syntax)
+            if value is BoundErrorExpression {
+                return value
+            }
+            return host.Factory.CreateByRefAssignmentExpression(access, type, value)
+        }
+        // Capture the returned reference itself. Repeating the getter can select different storage.
+        let local = host.IndexTemp(access.Indexer.Type, syntax)
+        let reference = BoundLocalAccess(local)
+        let value = host.Value(BoundDereferenceExpression(reference, type), right, type, binary, syntax)
+        if value is BoundErrorExpression {
+            return value
+        }
+        let store = host.Factory.CreateByRefAssignmentExpression(reference, type, value)
+        let statements = ImmutableArray.Create<BoundStatement>(
+            BoundLocalDeclarationStatement([BoundVariableDeclarator(local, access)]), BoundExpressionStatement(store))
+        return BoundBlockExpression(statements, store.UnitType)
+    }
+
+    private static func ExtensionStore(host: ElementAssignmentServices, access: BoundIndexerAccessExpression,
+        right: BoundExpression, binary: SyntaxKind, syntax: ExpressionSyntax) -> BoundExpression {
+        let statements = List<BoundStatement>()
+        let receiver = Capture(host, statements, access.Receiver, syntax)
+        let arguments = List<BoundExpression>()
+        for argument in access.Arguments {
+            arguments.Add(Capture(host, statements, argument, syntax))
+        }
+        let target = BoundIndexerAccessExpression(receiver, arguments, access.Indexer)
+        let value = host.Value(target, right, access.Indexer.Type, binary, syntax)
+        if value is BoundErrorExpression {
+            return value
+        }
+        let store = host.Factory.CreateIndexerAssignmentExpression(target, value)
+        statements.Add(BoundExpressionStatement(store))
+        return BoundBlockExpression(statements, store.UnitType)
+    }
+
+    private static func Capture(host: ElementAssignmentServices, statements: List<BoundStatement>,
+        value: BoundExpression, syntax: ExpressionSyntax) -> BoundLocalAccess {
+        let local = host.IndexTemp(value.Type ?? host.ErrorType, syntax)
+        statements.Add(BoundLocalDeclarationStatement([BoundVariableDeclarator(local, value)]))
+        return BoundLocalAccess(local)
+    }
+}

@@ -189,6 +189,22 @@ unrelated interfaces are ambiguous. This also applies when the receiver is a
 type parameter constrained by both interfaces, directly or through a derived
 interface. Select a specific interface explicitly to disambiguate the access.
 
+### Assigning through a returned reference
+
+An indexer that returns a writable reference allows assignment through
+that reference even without a setter. A compound assignment evaluates
+the getter once and writes to the same location. For `??=`, the right
+side runs only when the current value is null. A read-only reference
+rejects both simple and compound assignment with RAV0131.
+
+For example, on .NET a `Span<int>` provides writable references even when
+the binding itself cannot be reassigned.
+
+```raven
+let values: System.Span<int> = [40, 2]
+values[0] += 2
+```
+
 ### Expression-bodied indexer emission
 
 A getter-only indexer can put its expression directly on the declaration:

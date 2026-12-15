@@ -796,6 +796,15 @@ conversion changes the receiver type, it looks up the getter on that type.
 The receiver, index and computed offset are captured in that order. Mutable
 struct locations retain their address.
 
+`ElementAssignmentBinding` handles array and indexer writes, including
+targets already bound inside conditional access. It checks the getter
+return metadata for read-only references independently of receiver
+mutability. A compound write through a writable reference captures the
+reference before reading the element or evaluating the right operand.
+The existing null-coalescing guard operates on that captured location.
+Extension indexers without implicit index captures evaluate their
+receiver and arguments once in source order.
+
 An indexer with captures evaluates them before the read or assignment.
 The final access carries no captures, so visiting the new block cannot
 repeat their side effects. An uncaptured indexer follows the ordinary

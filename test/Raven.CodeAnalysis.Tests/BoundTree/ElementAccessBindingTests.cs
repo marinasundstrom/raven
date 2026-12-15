@@ -114,7 +114,7 @@ public sealed class ElementAccessBindingTests
         return type;
     }
 
-    private sealed class Services : ElementAccessServices
+    internal class Services : ElementAccessServices
     {
         public Services()
         {

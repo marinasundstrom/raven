@@ -2654,85 +2654,8 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
         }
 
         if (leftSyntax is ElementAccessExpressionSyntax elementAccess)
-        {
-            var receiver = BindExpression(elementAccess.Expression);
-            var (args, indexError) = ElementAccessBinding.Arguments(this, receiver, elementAccess.ArgumentList.Arguments);
-            if (indexError is not null)
-                return indexError;
-
-            if (receiver.Type is ArrayTypeSymbol arrayType)
-            {
-                if (ElementAccessBinding.Validate(_diagnostics, arrayType, args, elementAccess, write: true) is { } invalid)
-                    return invalid;
-
-                var arrayRightExpression = BindAssignmentValue(arrayType.ElementType);
-
-                if (IsErrorExpression(arrayRightExpression))
-                    return AsErrorExpression(arrayRightExpression);
-
-                if (arrayType.ElementType.TypeKind != TypeKind.Error &&
-                    ShouldAttemptConversion(arrayRightExpression))
-                {
-                    var right = BindLambdaToDelegateIfNeeded(arrayRightExpression, arrayType.ElementType);
-                    if (!IsAssignable(arrayType.ElementType, right, out var conversion))
-                    {
-                        ReportCannotAssignFromTypeToType(right.Type, arrayType.ElementType, rightSyntax.GetLocation());
-                        return new BoundErrorExpression(arrayType.ElementType, null, BoundExpressionReason.TypeMismatch);
-                    }
-
-                    right = ApplyConversion(right, arrayType.ElementType, conversion, rightSyntax);
-                    arrayRightExpression = right;
-                }
-
-                return BoundFactory.CreateArrayAssignmentExpression(
-                    new BoundArrayAccessExpression(receiver, args, arrayType.ElementType),
-                    arrayRightExpression);
-            }
-
-            var resolution = ImplicitIndexBinding.Resolve(this, receiver.Type!, args, elementAccess.ArgumentList.Arguments,
-                setter: true, getter: false);
-            if (resolution.Indexer is null && !resolution.Ambiguous)
-                resolution = ImplicitIndexBinding.Resolve(this, receiver.Type!, args, elementAccess.ArgumentList.Arguments,
-                    setter: false, getter: false);
-
-            if (resolution.Ambiguous)
-                return new BoundErrorExpression(Compilation.ErrorTypeSymbol, null, BoundExpressionReason.Ambiguous);
-
-            var indexer = resolution.Indexer;
-            var byRefElementType = indexer is null ? null : ElementAccessBinding.ByRefElement(indexer);
-            var isWritableByRef = byRefElementType is not null && !ElementAccessBinding.IsReadOnlyReference(indexer!);
-            if (indexer is null || !HasAccessibleOrdinarySetter(indexer) && !isWritableByRef)
-            {
-                _diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(node.GetLocation());
-                return new BoundErrorExpression(receiver.Type!, null, BoundExpressionReason.NotFound);
-            }
-
-            var assignmentTargetType = byRefElementType ?? indexer.Type;
-            var indexerRightExpression = BindAssignmentValue(assignmentTargetType);
-
-            if (IsErrorExpression(indexerRightExpression))
-                return AsErrorExpression(indexerRightExpression);
-
-            var access = CreateIndexerAccess(receiver, resolution, indexer, elementAccess);
-            if (assignmentTargetType.TypeKind != TypeKind.Error &&
-                ShouldAttemptConversion(indexerRightExpression))
-            {
-                var right = BindLambdaToDelegateIfNeeded(indexerRightExpression, assignmentTargetType);
-                if (!IsAssignable(assignmentTargetType, right, out var conversion))
-                {
-                    ReportCannotAssignFromTypeToType(right.Type, assignmentTargetType, rightSyntax.GetLocation());
-                    return new BoundErrorExpression(assignmentTargetType, null, BoundExpressionReason.TypeMismatch);
-                }
-
-                right = ApplyConversion(right, assignmentTargetType, conversion, rightSyntax);
-                indexerRightExpression = right;
-            }
-
-            if (byRefElementType is not null)
-                return BoundFactory.CreateByRefAssignmentExpression(access, byRefElementType, indexerRightExpression);
-
-            return BoundFactory.CreateIndexerAssignmentExpression(access, indexerRightExpression);
-        }
+            return ElementAssignmentBinding.Bind(this, _diagnostics, BindExpression(elementAccess.Expression),
+                elementAccess, rightSyntax, node, operatorTokenKind, SyntaxKind.None, boundRight);
 
         // Fall back to normal variable/property assignment
         var left = BindExpressionAllowingEvent(leftSyntax);

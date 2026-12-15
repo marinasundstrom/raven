@@ -22,6 +22,17 @@ element signature and requires no new image encoding.
 with host references. `RuntimeTargetContractTests` checks the selected
 unit and unrelated types. These tests cover semantic selection only.
 
+## Compound writes through reference indexers (2026-12-15)
+
+When a getter returns a writable reference, the shared binder captures
+the selected storage once before the compound update. The CLI emitter
+uses a managed reference local and an indirect store. The read-only
+return marker prevents writes even if the receiver is mutable. A native
+backend needs to preserve the same alias, lifetime and mutability if it
+supports this signature. This change adds no native metadata encoding.
+The .NET tests exercise getter counts, writable and read-only returns
+and short-circuiting of `??=`. Native neoCLR execution is unverified.
+
 ## Constrained accessor dispatch (2026-12-15)
 
 A generic receiver can read or write an accessible property or indexer

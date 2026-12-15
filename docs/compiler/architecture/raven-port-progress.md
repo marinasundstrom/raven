@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Array and indexer assignment binding (2026-12-15)
+
+C# and Raven share the assignment rules for directly indexed and previously
+bound targets. The host supplies expression binding, conversions, operator
+binding and temporary locals. Invalid ranks and ambiguous targets stop before
+binding the right operand. Extension updates capture the receiver and indices
+once and reuse existing implicit index captures.
+
+Three .NET regressions initially reported RAV0131 for a compound write
+through a writable reference. The binder now captures the returned location
+and updates it without calling the getter again. Runtime checks include
+Span, a getter with side effects, and two consecutive null-coalescing
+assignments. Read-only references still reject simple and compound writes.
+
+All 249 baseline and 291 expanded cases passed on .NET 11. After the final
+capture type fallback and test cleanup, 84 focused cases passed. The 6,609
+C# parity cases and 434 isolated Raven cases include the same nine new
+assignment checks. ILVerify passed for the isolated component with the
+temporary reference adjustments documented for array access. This does
+not verify the full Raven compiler or native neoCLR execution.
+
 ## Indexer candidate discovery and accessor visibility (2026-12-15)
 
 C# and Raven now collect candidates once per search, apply signature

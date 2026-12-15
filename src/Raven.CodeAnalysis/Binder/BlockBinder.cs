@@ -3695,50 +3695,8 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         }
 
         if (leftSyntax is ElementAccessExpressionSyntax elementAccess)
-        {
-            var receiver = BindExpression(elementAccess.Expression);
-            var (args, indexError) = ElementAccessBinding.Arguments(this, receiver, elementAccess.ArgumentList.Arguments);
-            if (indexError is not null)
-                return indexError;
-
-            if (receiver.Type is ArrayTypeSymbol arrayType)
-            {
-                if (ElementAccessBinding.Validate(_diagnostics, arrayType, args, elementAccess, write: true) is { } invalid)
-                    return invalid;
-
-                var arrayAccess = new BoundArrayAccessExpression(receiver, args, arrayType.ElementType);
-                if (TryBindInstanceCompoundAssignment(arrayAccess, rightSyntax, leftSyntax, operatorTokenKind) is { } compound)
-                    return compound;
-
-                var arrayRightExpression = BindCompoundRight(rightSyntax, arrayType.ElementType, binaryOperator.Value);
-
-                if (IsErrorExpression(arrayRightExpression))
-                    return AsErrorExpression(arrayRightExpression);
-
-                var arrayRight = BindCompoundAssignmentValue(arrayAccess, arrayRightExpression, arrayType.ElementType, binaryOperator.Value, rightSyntax);
-                return BoundFactory.CreateArrayAssignmentExpression(arrayAccess, arrayRight);
-            }
-
-            var resolution = ImplicitIndexBinding.Resolve(this, receiver.Type!, args, elementAccess.ArgumentList.Arguments,
-                setter: true, getter: true);
-            if (resolution.Ambiguous)
-                return new BoundErrorExpression(Compilation.ErrorTypeSymbol, null, BoundExpressionReason.Ambiguous);
-            var indexer = resolution.Indexer;
-
-            if (indexer is null || !HasAccessibleOrdinarySetter(indexer))
-            {
-                _diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(node.GetLocation());
-                return new BoundErrorExpression(receiver.Type!, null, BoundExpressionReason.NotFound);
-            }
-
-            var indexerRightExpression = BindCompoundRight(rightSyntax, indexer.Type, binaryOperator.Value);
-
-            if (IsErrorExpression(indexerRightExpression))
-                return AsErrorExpression(indexerRightExpression);
-
-            var indexerAccess = CreateIndexerAccess(receiver, resolution, indexer, elementAccess);
-            return BindIndexerCompoundAssignment(indexerAccess, indexerRightExpression, binaryOperator.Value, rightSyntax);
-        }
+            return ElementAssignmentBinding.Bind(this, _diagnostics, BindExpression(elementAccess.Expression),
+                elementAccess, rightSyntax, node, operatorTokenKind, binaryOperator.Value, null);
 
         var left = BindExpressionAllowingEvent(leftSyntax);
 
@@ -3947,37 +3905,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         return ErrorExpression(reason: BoundExpressionReason.NotFound);
     }
 
-    private BoundExpression BindIndexerCompoundAssignment(
-        BoundIndexerAccessExpression access,
-        BoundExpression right,
-        SyntaxKind binaryOperator,
-        ExpressionSyntax syntax)
-    {
-        var statements = new List<BoundStatement>();
-        if (access.Indexer.IsExtensionProperty && !access.Captures.Any())
-        {
-            // Extension accessors receive their receiver by value. Capture it and
-            // the indices before the getter/RHS/setter sequence, exactly once.
-            BoundExpression Capture(BoundExpression value, string name)
-            {
-                var local = CreateTempLocal(name, value.Type!, syntax);
-                statements.Add(new BoundLocalDeclarationStatement([new BoundVariableDeclarator(local, value)]));
-                return new BoundLocalAccess(local);
-            }
-
-            var receiver = Capture(ConvertExtensionIndexerReceiver(access.Receiver, access.Indexer, syntax), "indexerReceiver");
-            var arguments = access.Arguments.Select(argument => Capture(argument, "indexerArgument")).ToImmutableArray();
-            access = new BoundIndexerAccessExpression(receiver, arguments, access.Indexer);
-        }
-
-        var value = BindCompoundAssignmentValue(access, right, access.Indexer.Type, binaryOperator, syntax);
-        var assignment = BoundFactory.CreateIndexerAssignmentExpression(access, value);
-        if (statements.Count == 0)
-            return assignment;
-        statements.Add(new BoundExpressionStatement(assignment));
-        return new BoundBlockExpression(statements, Compilation.GetSpecialType(SpecialType.System_Unit));
-    }
-
     private BoundExpression BindConditionalAccessAssignment(ConditionalAccessExpressionSyntax syntax,
         BoundConditionalAccessExpression access, ExpressionSyntax right, SyntaxNode node, SyntaxKind op)
         => ConditionalChainBinding.Assign(this, _diagnostics, syntax, access.Receiver, right, node, op);
@@ -3989,58 +3916,10 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         SyntaxNode leftSyntax)
     {
         if (left is BoundArrayAccessExpression arrayAccess)
-        {
-            var arrayType = arrayAccess.Type;
-            var arrayRightExpression = BindExpressionWithTargetType(rightSyntax, arrayType);
-
-            if (IsErrorExpression(arrayRightExpression))
-                return AsErrorExpression(arrayRightExpression);
-
-            if (arrayType.TypeKind != TypeKind.Error &&
-                ShouldAttemptConversion(arrayRightExpression))
-            {
-                var right = BindLambdaToDelegateIfNeeded(arrayRightExpression, arrayType);
-                if (!IsAssignable(arrayType, right, out var conversion))
-                {
-                    ReportCannotAssignFromTypeToType(right.Type, arrayType, rightSyntax.GetLocation());
-                    return new BoundErrorExpression(arrayType, null, BoundExpressionReason.TypeMismatch);
-                }
-
-                arrayRightExpression = ApplyConversion(right, arrayType, conversion, rightSyntax);
-            }
-
-            return BoundFactory.CreateArrayAssignmentExpression(arrayAccess, arrayRightExpression);
-        }
+            return ElementAssignmentBinding.ArrayStore(this, arrayAccess, rightSyntax, SyntaxKind.None, null);
 
         if (left is BoundIndexerAccessExpression indexerAccess)
-        {
-            var indexer = indexerAccess.Indexer;
-            if (!HasAccessibleOrdinarySetter(indexer))
-            {
-                _diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(node.GetLocation());
-                return new BoundErrorExpression(indexer.Type, null, BoundExpressionReason.NotFound);
-            }
-
-            var indexerRightExpression = BindExpressionWithTargetType(rightSyntax, indexer.Type);
-
-            if (IsErrorExpression(indexerRightExpression))
-                return AsErrorExpression(indexerRightExpression);
-
-            if (indexer.Type.TypeKind != TypeKind.Error &&
-                ShouldAttemptConversion(indexerRightExpression))
-            {
-                var right = BindLambdaToDelegateIfNeeded(indexerRightExpression, indexer.Type);
-                if (!IsAssignable(indexer.Type, right, out var conversion))
-                {
-                    ReportCannotAssignFromTypeToType(right.Type, indexer.Type, rightSyntax.GetLocation());
-                    return new BoundErrorExpression(indexer.Type, null, BoundExpressionReason.TypeMismatch);
-                }
-
-                indexerRightExpression = ApplyConversion(right, indexer.Type, conversion, rightSyntax);
-            }
-
-            return BoundFactory.CreateIndexerAssignmentExpression(indexerAccess, indexerRightExpression);
-        }
+            return ElementAssignmentBinding.IndexerStore(this, _diagnostics, indexerAccess, rightSyntax, node, SyntaxKind.None, null);
 
         if (left.Symbol is FieldSymbol fieldSymbol)
         {
@@ -4162,33 +4041,10 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             return instanceCompound;
 
         if (left is BoundArrayAccessExpression arrayAccess)
-        {
-            var arrayType = arrayAccess.Type;
-            var right = BindCompoundRight(rightSyntax, arrayType, binaryOperator.Value);
-
-            if (IsErrorExpression(right))
-                return AsErrorExpression(right);
-
-            var arrayRight = BindCompoundAssignmentValue(arrayAccess, right, arrayType, binaryOperator.Value, rightSyntax);
-            return BoundFactory.CreateArrayAssignmentExpression(arrayAccess, arrayRight);
-        }
+            return ElementAssignmentBinding.ArrayStore(this, arrayAccess, rightSyntax, binaryOperator.Value, null);
 
         if (left is BoundIndexerAccessExpression indexerAccess)
-        {
-            var indexer = indexerAccess.Indexer;
-            if (!HasAccessibleOrdinarySetter(indexer))
-            {
-                _diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(node.GetLocation());
-                return new BoundErrorExpression(indexer.Type, null, BoundExpressionReason.NotFound);
-            }
-
-            var right = BindCompoundRight(rightSyntax, indexer.Type, binaryOperator.Value);
-
-            if (IsErrorExpression(right))
-                return AsErrorExpression(right);
-
-            return BindIndexerCompoundAssignment(indexerAccess, right, binaryOperator.Value, rightSyntax);
-        }
+            return ElementAssignmentBinding.IndexerStore(this, _diagnostics, indexerAccess, rightSyntax, node, binaryOperator.Value, null);
 
         if (left.Symbol is FieldSymbol fieldSymbol)
         {
@@ -8339,9 +8195,6 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
     {
         return BindTypeSyntaxAndReport(typeSyntax, refKindHint: refKindHint);
     }
-
-    private bool HasAccessibleOrdinarySetter(PropertySymbol property)
-        => IndexerCandidateLookup.Writable(this, property);
 
     private bool HasAccessibleAssignmentSetter(PropertySymbol property, BoundExpression? receiver)
         => property.SetMethod is { } setter && IsSymbolAccessible(setter) &&
