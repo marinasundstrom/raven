@@ -47,10 +47,13 @@ internal abstract partial class Binder {
 
     private static func IsConstraintConjunction(intersection: IntersectionTypeSyntax) -> bool {
         var parent = intersection.Parent
-        while parent is ParenthesizedTypeSyntax or IntersectionTypeSyntax {
-            parent = parent?.Parent
+        while let node: SyntaxNode = parent {
+            if node is not (ParenthesizedTypeSyntax or IntersectionTypeSyntax) {
+                return node is TypeConstraintSyntax
+            }
+            parent = node.Parent
         }
-        return parent is TypeConstraintSyntax
+        return false
     }
 
     internal static func BindUnion<T>(unionType: UnionTypeSyntax, context: T) -> ResolveTypeResult where T: CompositionTypeServices {

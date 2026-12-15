@@ -2,14 +2,12 @@
 
 ## Nullable parent in the constraint walk (2026-12-15)
 
-Raven reported RAV0402 on `parent.Parent` inside
-`while parent is ParenthesizedTypeSyntax or IntersectionTypeSyntax`
-when `parent` was a mutable `SyntaxNode?`. C# narrows the parent in
-the loop body. The Raven implementation uses `parent?.Parent` and
-the shared nested-constraint test passes. Revisit loop flow analysis
-with a reduced test for disjunctions and reassignment before removing
-the conditional access. This case involves a nullable reference and
-does not require changing Result or Optional chaining.
+RAV0402 on `parent.Parent` inside a disjunctive type test is intentional.
+Unlike C#, Raven [keeps mutable storage nullable](../../lang/spec/type-system.md#handling-a-nullable-value)
+even when compatibility narrowing is enabled. Bind a non-null node at
+each iteration with `while let node: SyntaxNode = parent` and advance
+the nullable cursor from that node. The shared tests cover nested
+constraint syntax and a detached intersection with no parent.
 
 ## Pointer binding in type expressions (2026-12-15)
 
