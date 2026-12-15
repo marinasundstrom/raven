@@ -1,0 +1,128 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface IteratorBodyServices : TypeInferenceMatchingServices {
+    val Operators: BinaryOperatorServices { get; }
+
+    val Disposal: UseLoweringServices { get; }
+
+    val ResetExceptionType: NamedTypeSymbol? { get; }
+
+    func RewriteAwaitFor(method: MethodSymbol, body: BoundBlockStatement) -> BoundBlockStatement
+
+    func CreateMoveNextRewriter(machine: SynthesizedIteratorTypeSymbol, owner: SourceMethodSymbol) -> IteratorMoveNextRewriter
+
+    func ContainsAwait(body: BoundBlockStatement) -> bool
+
+    func RewriteAsync(method: SourceMethodSymbol, body: BoundBlockStatement) -> BoundBlockStatement
+}
+
+internal static class IteratorBodyLowering {
+    internal static func Ensure(services: IteratorBodyServices, machine: SynthesizedIteratorTypeSymbol, body: BoundBlockStatement) {
+        if machine.MoveNextBody is null {
+            machine.SetMoveNextBody(CreateMoveNextBody(services, machine, body))
+        }
+
+        EnsureIteratorHelpers(services, machine)
+    }
+
+    private static func CreateMoveNextBody(services: IteratorBodyServices, machine: SynthesizedIteratorTypeSymbol,
+        body: BoundBlockStatement) -> BoundBlockStatement {
+        machine.SetOriginalBody(body)
+        let expanded = YieldFromLowerer.Rewrite(machine.IteratorMethod, services, body)
+        let prepared = services.RewriteAwaitFor(machine.IteratorMethod, expanded)
+        let owner = machine.AsyncMoveNextMethod ?? machine.MoveNextMethod
+        let builder = services.CreateMoveNextRewriter(machine, owner)
+        let moveNext = builder.Rewrite(prepared)
+
+        if machine.DisposeBody is null {
+            if let cleanup: BoundBlockStatement = builder.DisposeBody {
+                machine.SetDisposeBody(cleanup)
+            }
+        }
+
+        if machine.IteratorMethod is not SourceLambdaSymbol {
+            if let method: SourceMethodSymbol = machine.AsyncMoveNextMethod {
+                if services.ContainsAwait(moveNext) {
+                    machine.SetAsyncMoveNextBody(services.RewriteAsync(method, moveNext))
+                    let result = BoundLiteralExpression(BoundLiteralExpressionKind.FalseLiteral, false,
+                        services.GetSpecialType(SpecialType.System_Boolean))
+                    return BoundBlockStatement(ImmutableArray.Create<BoundStatement>(BoundReturnStatement(result)))
+                }
+            }
+        }
+
+        return moveNext
+    }
+
+    private static func CreateAsyncGetEnumeratorBody(services: IteratorBodyServices,
+        machine: SynthesizedIteratorTypeSymbol, method: SourceMethodSymbol) -> BoundBlockStatement {
+        var cancellation: BoundStatement? = null
+        if let parameter: ParameterSymbol = machine.EnumeratorCancellationParameter {
+            if let original: SourceFieldSymbol = machine.EnumeratorCancellationOriginalParameterField {
+                if machine.ParameterFieldMap.TryGetValue(parameter, out let effective) {
+                    cancellation = IteratorCancellationLowering.Create(services.Operators, original, effective,
+                        machine.CombinedTokensField, method.Parameters[0])
+                }
+            }
+        }
+
+        return IteratorHelperLowering.GetEnumerator(services, machine, machine.StateField, method.ReturnType, cancellation)
+    }
+
+    private static func EnsureIteratorHelpers(services: IteratorBodyServices, machine: SynthesizedIteratorTypeSymbol) {
+        if machine.CurrentGetterBody is null {
+            machine.SetCurrentGetterBody(IteratorHelperLowering.Current(services, machine.CurrentField, machine.CurrentField.Type))
+        }
+
+        if machine.NonGenericCurrentGetterBody is null {
+            machine.SetNonGenericCurrentGetterBody(IteratorHelperLowering.Current(services, machine.CurrentField,
+                services.GetSpecialType(SpecialType.System_Object)))
+        }
+
+        if machine.DisposeMethod is not null && machine.DisposeBody is null {
+            machine.SetDisposeBody(IteratorHelperLowering.Dispose(machine.StateField, services.GetSpecialType(SpecialType.System_Unit)))
+        }
+
+        if let dispose: SourceMethodSymbol = machine.AsyncDisposeMethod {
+            if machine.AsyncDisposeBody is null {
+                let body = IteratorDisposalLowering.BuildAsync(services.Disposal, machine.StateField,
+                    machine.CombinedTokensField, machine.DisposeBody)
+                machine.SetAsyncDisposeBody(services.RewriteAsync(dispose, body))
+            }
+        }
+
+        if machine.ResetMethod is not null && machine.ResetBody is null {
+            machine.SetResetBody(IteratorHelperLowering.Reset(services.ResetExceptionType))
+        }
+
+        if let generic: SourceMethodSymbol = machine.GenericGetEnumeratorMethod {
+            if machine.GenericGetEnumeratorBody is null {
+                machine.SetGenericGetEnumeratorBody(IteratorHelperLowering.GetEnumerator(services, machine,
+                    machine.StateField, generic.ReturnType))
+            }
+        }
+
+        if let nonGeneric: SourceMethodSymbol = machine.NonGenericGetEnumeratorMethod {
+            if machine.NonGenericGetEnumeratorBody is null {
+                machine.SetNonGenericGetEnumeratorBody(IteratorHelperLowering.GetEnumerator(services, machine,
+                    machine.StateField, nonGeneric.ReturnType))
+            }
+        }
+
+        if let move: SourceMethodSymbol = machine.AsyncMoveNextMethod {
+            if machine.AsyncMoveNextBody is null {
+                machine.SetAsyncMoveNextBody(IteratorHelperLowering.MoveNextAsync(services, machine,
+                    machine.MoveNextMethod, move.ReturnType))
+            }
+        }
+
+        if let get: SourceMethodSymbol = machine.AsyncGetEnumeratorMethod {
+            if machine.AsyncGetEnumeratorBody is null {
+                machine.SetAsyncGetEnumeratorBody(CreateAsyncGetEnumeratorBody(services, machine, get))
+            }
+        }
+    }
+}

@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Iterator body coordination (2026-12-15)
+
+`IteratorBodyLowering` now prepares MoveNext and supplies missing helpers
+for methods and lambdas in both sources. The C# compilation implements
+`IteratorBodyServices` for await-for, async and match lowering and runtime
+lookups. The outer iterator entry points and compilation adapter still
+need porting.
+
+On .NET 11, 5,430 C# parity cases, 297 focused tests and 10 additional
+iterator and await-for cases passed. The isolated Raven assembly passed
+IL verification and 62 tests against a prior Raven dependency assembly.
+The shared coordinator tests use controlled async callbacks. The .NET
+runtime tests exercise the actual C# async rewriter. This does not
+establish full Raven bootstrap or native neoCLR execution.
+
 ## Iterator MoveNext visitor (2026-12-15)
 
 Both sources implement `IteratorMoveNextRewriter` for captured storage,

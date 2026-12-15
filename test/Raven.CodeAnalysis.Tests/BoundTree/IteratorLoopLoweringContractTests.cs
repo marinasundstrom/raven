@@ -30,11 +30,99 @@ public sealed class IteratorLoopLoweringContractTests
     }
 
     private sealed class MoveNext(PortableLoopLoweringContractTests.Services operators,
-        UseDisposalContractTests.Services disposal, SynthesizedIteratorTypeSymbol machine)
-        : IteratorMoveNextRewriter(operators, disposal, new Conversions(), machine, machine.MoveNextMethod)
+        UseDisposalContractTests.Services disposal, SynthesizedIteratorTypeSymbol machine, SourceMethodSymbol? owner = null)
+        : IteratorMoveNextRewriter(operators, disposal, new Conversions(), machine, owner ?? machine.MoveNextMethod)
     {
         protected override BoundExpression LowerMatchExpression(BoundMatchExpression expression) => expression;
         protected override BoundStatement LowerMatchStatement(BoundMatchStatement statement) => statement;
+    }
+
+    private sealed class BodyServices(bool awaits) : IteratorBodyServices
+    {
+        private readonly PortableLoopLoweringContractTests.Services _operators = new();
+        private readonly UseDisposalContractTests.Services _disposal = new();
+
+        public BinaryOperatorServices Operators => _operators;
+        public UseLoweringServices Disposal => _disposal;
+        public NamedTypeSymbol? ResetExceptionType => null;
+        internal int Preparations { get; private set; }
+        internal List<SourceMethodSymbol> AsyncMethods { get; } = [];
+
+        public NamedTypeSymbol GetSpecialType(SpecialType specialType) => _operators.GetSpecialType(specialType);
+
+        public Conversion ClassifyConversion(TypeSymbol source, TypeSymbol destination, bool includeUserDefined) =>
+            new(isIdentity: ReferenceEquals(source, destination));
+
+        public BoundBlockStatement RewriteAwaitFor(MethodSymbol method, BoundBlockStatement body)
+        {
+            Preparations++;
+            return body;
+        }
+
+        public IteratorMoveNextRewriter CreateMoveNextRewriter(SynthesizedIteratorTypeSymbol machine, SourceMethodSymbol owner)
+        {
+            Assert.Same(machine.AsyncMoveNextMethod ?? machine.MoveNextMethod, owner);
+            return new MoveNext(_operators, _disposal, machine, owner);
+        }
+
+        public bool ContainsAwait(BoundBlockStatement body) => awaits;
+
+        public BoundBlockStatement RewriteAsync(SourceMethodSymbol method, BoundBlockStatement body)
+        {
+            AsyncMethods.Add(method);
+            return body;
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void IteratorBodiesAreAssignedOnceAndOnlyAsyncMethodsUseAsyncLowering(bool asyncIterator, bool awaits)
+    {
+        var services = new BodyServices(awaits);
+        var symbols = IteratorServices();
+        var boolean = symbols.GetSpecialType(SpecialType.System_Boolean);
+        Set(boolean, "get_IsValueType", true);
+        Set(boolean, "get_IsReferenceType", false);
+        Set(symbols.ErrorTypeSymbol, "get_IsReferenceType", false);
+        var enumerable = symbols.GetSpecialType(SpecialType.System_Collections_Generic_IEnumerable_T);
+        Set(enumerable, "Construct", enumerable);
+        var item = services.GetSpecialType(SpecialType.System_Boolean);
+        var method = new SourceMethodSymbol("Values", item, [], Make<Symbol>(SymbolKind.Namespace, "Root"),
+            null, null, [], [], isStatic: true, isAsync: asyncIterator);
+        var kind = asyncIterator ? IteratorMethodKind.AsyncEnumerable : IteratorMethodKind.Enumerable;
+        var machine = new SynthesizedIteratorTypeSymbol(symbols, method, "Iterator", kind, item);
+        var body = new BoundBlockStatement([new BoundYieldStatement(new BoundDefaultValueExpression(item), item, kind)]);
+
+        IteratorBodyLowering.Ensure(services, machine, body);
+        var move = machine.MoveNextBody;
+        Assert.NotNull(move);
+        Assert.False(IteratorAnalysis.ContainsYield(move));
+        Assert.NotNull(machine.CurrentGetterBody);
+        Assert.NotNull(machine.NonGenericCurrentGetterBody);
+        Assert.Equal(asyncIterator, machine.AsyncMoveNextBody is not null);
+        Assert.Equal(asyncIterator, machine.AsyncDisposeBody is not null);
+        Assert.Equal(asyncIterator, machine.AsyncGetEnumeratorBody is not null);
+        Assert.Equal(!asyncIterator, machine.DisposeBody is not null);
+        Assert.Equal(!asyncIterator, machine.ResetBody is not null);
+        Assert.Equal(!asyncIterator, machine.GenericGetEnumeratorBody is not null);
+        Assert.Equal(!asyncIterator, machine.NonGenericGetEnumeratorBody is not null);
+        if (awaits)
+        {
+            var result = Assert.IsType<BoundReturnStatement>(Assert.Single(move.Statements));
+            Assert.False(Assert.IsType<bool>(Assert.IsType<BoundLiteralExpression>(result.Expression).Value));
+        }
+
+        IteratorBodyLowering.Ensure(services, machine, new BoundBlockStatement([]));
+        Assert.Same(body, machine.OriginalBody);
+        Assert.Same(move, machine.MoveNextBody);
+        Assert.Equal(1, services.Preparations);
+        Assert.Equal(asyncIterator ? (awaits ? 2 : 1) : 0, services.AsyncMethods.Count);
+        if (asyncIterator)
+            Assert.Same(machine.AsyncDisposeMethod, services.AsyncMethods.Last());
+        if (awaits)
+            Assert.Same(machine.AsyncMoveNextMethod, services.AsyncMethods.First());
     }
 
     private static StateMachineServices IteratorServices()

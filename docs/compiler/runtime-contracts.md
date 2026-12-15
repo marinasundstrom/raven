@@ -1,5 +1,21 @@
 # Runtime Contracts
 
+## Iterator body coordination (2026-12-15)
+
+The iterator coordinator expands delegation and await-for before rewriting
+suspension. It preserves any pending cleanup from the visitor. A method
+whose MoveNext contains an await uses the async rewriter and a synchronous
+fallback returning Boolean false. For an async iterator without an await,
+MoveNextAsync wraps the synchronous result. The existing lambda path skips
+the method-specific await check. Review that distinction when porting async
+lambda rewriting.
+
+The compilation supplies async and match rewriting, conversion and disposal
+services, and the optional Reset exception type. Helper construction fills
+only missing bodies. Async disposal protects pending cleanup with finally
+and does not require catch support. This change leaves native target
+capability selection unchanged.
+
 ## Iterator storage during suspension (2026-12-15)
 
 Iterator lowering redirects accesses and addresses of captured parameters

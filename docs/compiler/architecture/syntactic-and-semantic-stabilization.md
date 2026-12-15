@@ -1,5 +1,13 @@
 # Syntactic and semantic stabilization
 
+## Boolean result of the synchronous iterator fallback (2026-12-15)
+
+The unused synchronous MoveNext of an awaited iterator previously contained
+a numeric zero tagged with the Boolean type. Both implementations now use
+a false literal with a Boolean value. Shared tests cover that value, the
+async wrapper path without awaits and the synchronous path. Repeating
+body preparation must preserve the original source and synthesized bodies.
+
 ## Iterator storage and constructor order (2026-12-15)
 
 Preserve address flags and fixed-local information when the iterator
