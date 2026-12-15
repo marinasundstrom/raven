@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Compound field and property assignments (2026-12-15)
+
+Direct and conditional compound writes now use `MemberAssignmentBinding` in
+both sources. The binder checks initialization and setter access before
+binding a property operand, reuses existing field and member reads, and
+reads projected properties from the field it will write. Simple writes
+still use input nullability metadata. Compound operators use the storage
+type and leave shift operand binding to the host. Only reference and
+element writes require the temporary allocation service.
+
+The .NET 11 baseline passed 88 tests and the expanded run passed 675.
+The conditional `??=` case with a present receiver checks getter, operand
+and setter order across two writes. Five new shared cases ran in both
+the 6,635 C# parity cases and the 478 isolated Raven cases. ILVerify
+passed on the isolated assembly using the field-import snapshot adjustments
+described below. Full self-hosting and native neoCLR execution remain
+unverified. Operator selection and conversion still reside in the C# host.
+
 ## Local, parameter and dereference assignments (2026-12-15)
 
 Both sources now bind these writes in `VariableAssignmentBinding` and

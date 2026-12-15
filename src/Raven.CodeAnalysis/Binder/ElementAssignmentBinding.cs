@@ -2,7 +2,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal interface ElementAssignmentServices : ElementAccessServices, ImplicitIndexServices, AssignmentValueServices
+internal interface ElementAssignmentServices : ElementAccessServices, ImplicitIndexServices, ReferenceAssignmentServices
 {
     TypeSymbol ErrorType { get; }
     BoundExpression? InstanceAssignment(BoundArrayAccessExpression access, ExpressionSyntax right,

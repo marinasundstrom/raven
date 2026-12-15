@@ -8,15 +8,19 @@ namespace Raven.CodeAnalysis;
 internal interface AssignmentValueServices
 {
     BoundNodeFactory Factory { get; }
-    LocalSymbol ReferenceTemp(TypeSymbol type, SyntaxNode syntax);
     BoundExpression Right(ExpressionSyntax syntax, TypeSymbol target, SyntaxKind binary);
     BoundExpression Value(BoundExpression left, BoundExpression right, TypeSymbol target,
         SyntaxKind binary, ExpressionSyntax syntax);
 }
 
+internal interface ReferenceAssignmentServices : AssignmentValueServices
+{
+    LocalSymbol ReferenceTemp(TypeSymbol type, SyntaxNode syntax);
+}
+
 internal static class VariableAssignmentBinding
 {
-    internal static BoundExpression Bind(AssignmentValueServices host, DiagnosticBag diagnostics,
+    internal static BoundExpression Bind(ReferenceAssignmentServices host, DiagnosticBag diagnostics,
         BoundExpression left, ExpressionSyntax syntax, ExpressionSyntax rightSyntax, SyntaxNode node,
         SyntaxKind binary, BoundExpression? supplied)
     {
@@ -76,13 +80,13 @@ internal static class VariableAssignmentBinding
             : host.Factory.CreateParameterAssignmentExpression(input.Parameter, input, converted);
     }
 
-    private static BoundExpression Immutable(AssignmentValueServices host, DiagnosticBag diagnostics, ExpressionSyntax syntax)
+    private static BoundExpression Immutable(ReferenceAssignmentServices host, DiagnosticBag diagnostics, ExpressionSyntax syntax)
     {
         diagnostics.ReportThisValueIsNotMutable(syntax.GetLocation());
         return host.Factory.ErrorExpression(reason: BoundExpressionReason.NotFound);
     }
 
-    internal static BoundExpression ReferenceStore(AssignmentValueServices host, BoundExpression address,
+    internal static BoundExpression ReferenceStore(ReferenceAssignmentServices host, BoundExpression address,
         TypeSymbol type, BoundExpression right, SyntaxKind binary, ExpressionSyntax syntax)
     {
         // Capture computed addresses once so the read and write select the same storage.

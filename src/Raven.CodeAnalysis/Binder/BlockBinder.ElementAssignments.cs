@@ -6,7 +6,7 @@ partial class BlockBinder : ElementAssignmentServices
 {
     BoundNodeFactory AssignmentValueServices.Factory => BoundFactory;
 
-    LocalSymbol AssignmentValueServices.ReferenceTemp(TypeSymbol type, SyntaxNode syntax) =>
+    LocalSymbol ReferenceAssignmentServices.ReferenceTemp(TypeSymbol type, SyntaxNode syntax) =>
         CreateTempLocal("reference", type, syntax);
 
     TypeSymbol ElementAssignmentServices.ErrorType => Compilation.ErrorTypeSymbol;

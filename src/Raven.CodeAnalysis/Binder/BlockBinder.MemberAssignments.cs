@@ -4,11 +4,6 @@ namespace Raven.CodeAnalysis;
 
 partial class BlockBinder : MemberAssignmentServices
 {
-    BoundNodeFactory MemberAssignmentServices.Factory => BoundFactory;
-
-    BoundExpression MemberAssignmentServices.Right(ExpressionSyntax syntax, TypeSymbol target) =>
-        BindExpressionWithTargetType(syntax, target);
-
     BoundExpression MemberAssignmentServices.ConvertInput(BoundExpression value, TypeSymbol input,
         TypeSymbol storage, ExpressionSyntax syntax)
     {

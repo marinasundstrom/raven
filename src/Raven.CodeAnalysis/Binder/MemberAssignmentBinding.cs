@@ -2,10 +2,8 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal interface MemberAssignmentServices
+internal interface MemberAssignmentServices : AssignmentValueServices
 {
-    BoundNodeFactory Factory { get; }
-    BoundExpression Right(ExpressionSyntax syntax, TypeSymbol target);
     BoundExpression ConvertInput(BoundExpression value, TypeSymbol input, TypeSymbol storage, ExpressionSyntax syntax);
     bool CanWrite(FieldSymbol member, BoundExpression? receiver, SyntaxNode syntax);
     bool InvalidInit(PropertySymbol property, BoundExpression? receiver);
@@ -25,20 +23,20 @@ internal static class MemberAssignmentBinding
     };
 
     internal static BoundExpression Bind(MemberAssignmentServices host, DiagnosticBag diagnostics,
-        BoundExpression left, SyntaxNode leftSyntax, ExpressionSyntax right, BoundExpression? supplied)
+        BoundExpression left, SyntaxNode leftSyntax, ExpressionSyntax right, BoundExpression? supplied, SyntaxKind binary = SyntaxKind.None)
     {
         var receiver = Receiver(left);
         return left.Symbol switch
         {
-            FieldSymbol storage => FieldStore(host, diagnostics, receiver, storage, leftSyntax, right, supplied),
-            PropertySymbol property => PropertyStore(host, diagnostics, left, receiver, property, leftSyntax, right, supplied),
+            FieldSymbol storage => FieldStore(host, diagnostics, left, receiver, storage, leftSyntax, right, supplied, binary),
+            PropertySymbol property => PropertyStore(host, diagnostics, left, receiver, property, leftSyntax, right, supplied, binary),
             _ => host.Factory.ErrorExpression(reason: BoundExpressionReason.NotFound)
         };
     }
 
     private static BoundExpression FieldStore(MemberAssignmentServices host, DiagnosticBag diagnostics,
-        BoundExpression? receiver, FieldSymbol storage, SyntaxNode leftSyntax,
-        ExpressionSyntax right, BoundExpression? supplied)
+        BoundExpression left, BoundExpression? receiver, FieldSymbol storage, SyntaxNode leftSyntax,
+        ExpressionSyntax right, BoundExpression? supplied, SyntaxKind binary)
     {
         var type = storage.Type;
         if (storage.IsConst)
@@ -46,19 +44,22 @@ internal static class MemberAssignmentBinding
             diagnostics.ReportThisValueIsNotMutable(leftSyntax.GetLocation());
             return new BoundErrorExpression(type, null, BoundExpressionReason.NotFound);
         }
-        var input = NullableMetadataFacts.GetInputType(storage, type);
-        var value = supplied ?? host.Right(right, input);
+        var input = binary == SyntaxKind.None ? NullableMetadataFacts.GetInputType(storage, type) : type;
+        var value = supplied ?? host.Right(right, input, binary);
         if (value is BoundErrorExpression)
             return value;
         if (!host.CanWrite(storage, receiver, leftSyntax))
             return new BoundErrorExpression(type, storage, BoundExpressionReason.NotFound);
-        var converted = Convert(host, value, input, type, right);
+        var converted = binary == SyntaxKind.None
+            ? Convert(host, value, input, type, right)
+            : host.Value(left is BoundPointerMemberAccessExpression or BoundFieldAccess ? left : new BoundFieldAccess(receiver, storage),
+                value, type, binary, right);
         return converted is BoundErrorExpression ? converted : host.Factory.CreateFieldAssignmentExpression(receiver, storage, converted);
     }
 
     private static BoundExpression PropertyStore(MemberAssignmentServices host, DiagnosticBag diagnostics,
         BoundExpression left, BoundExpression? receiver, PropertySymbol property, SyntaxNode leftSyntax,
-        ExpressionSyntax right, BoundExpression? supplied)
+        ExpressionSyntax right, BoundExpression? supplied, SyntaxKind binary)
     {
         if (host.InvalidInit(property, receiver))
         {
@@ -77,24 +78,35 @@ internal static class MemberAssignmentBinding
         }
 
         var type = property.Type;
-        var input = NullableMetadataFacts.GetInputType(property, type);
-        var value = supplied ?? host.Right(right, input);
-        var converted = Convert(host, value, input, type, right);
-        if (converted is BoundErrorExpression)
-            return converted;
-        if (backing is not null)
+        var input = binary == SyntaxKind.None ? NullableMetadataFacts.GetInputType(property, type) : type;
+        var value = supplied ?? host.Right(right, input, binary);
+        if (value is BoundErrorExpression)
+            return value;
+        if (binary == SyntaxKind.None)
         {
-            if (!host.CanWrite(backing, receiver, leftSyntax))
-                return new BoundErrorExpression(backing.Type, backing, BoundExpressionReason.NotFound);
-            return host.Factory.CreateFieldAssignmentExpression(receiver, backing, converted);
+            value = Convert(host, value, input, type, right);
+            if (value is BoundErrorExpression)
+                return value;
         }
-        return host.Factory.CreatePropertyAssignmentExpression(receiver, property, converted);
+        if (backing is not null && !host.CanWrite(backing, receiver, leftSyntax))
+            return new BoundErrorExpression(backing.Type, backing, BoundExpressionReason.NotFound);
+        if (binary != SyntaxKind.None)
+        {
+            BoundExpression read = backing is not null
+                ? new BoundFieldAccess(receiver, backing)
+                : left is BoundMemberAccessExpression ? left : new BoundMemberAccessExpression(receiver, property);
+            value = host.Value(read, value, type, binary, right);
+            if (value is BoundErrorExpression)
+                return value;
+        }
+        return backing is not null
+            ? host.Factory.CreateFieldAssignmentExpression(receiver, backing, value)
+            : host.Factory.CreatePropertyAssignmentExpression(receiver, property, value);
     }
 
     private static BoundExpression Convert(MemberAssignmentServices host, BoundExpression value,
         TypeSymbol input, TypeSymbol storage, ExpressionSyntax syntax) => value switch
         {
-            BoundErrorExpression => value,
             BoundEmptyCollectionExpression => host.Factory.CreateEmptyCollectionExpression(storage),
             _ => host.ConvertInput(value, input, storage, syntax)
         };

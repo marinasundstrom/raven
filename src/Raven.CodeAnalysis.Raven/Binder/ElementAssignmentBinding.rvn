@@ -5,7 +5,7 @@ import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal interface ElementAssignmentServices : ElementAccessServices, ImplicitIndexServices, AssignmentValueServices {
+internal interface ElementAssignmentServices : ElementAccessServices, ImplicitIndexServices, ReferenceAssignmentServices {
     val ErrorType: TypeSymbol { get; }
 
     func InstanceAssignment(access: BoundArrayAccessExpression, right: ExpressionSyntax,

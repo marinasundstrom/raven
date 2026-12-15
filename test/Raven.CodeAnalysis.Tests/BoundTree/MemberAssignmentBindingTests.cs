@@ -63,12 +63,46 @@ public sealed class MemberAssignmentBindingTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void InvalidPropertyWriteStopsBeforeBindingRight(bool init)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public void CompoundWriteReadsAndWritesSameMember(bool field, bool projected)
+    {
+        var host = new Services { UseField = projected };
+        var result = host.Bind(field, binary: SyntaxKind.PlusToken);
+        Assert.Same(host.Type, host.Target);
+        Assert.Same(host.Type, host.Destination);
+        Assert.Null(host.Input);
+        if (field || projected)
+        {
+            var read = Assert.IsType<BoundFieldAccess>(host.Read);
+            var store = Assert.IsType<BoundFieldAssignmentExpression>(result);
+            Assert.Same(host.Storage, read.Field);
+            Assert.Same(read.Field, store.Field);
+            Assert.Same(host.Owner, read.Receiver);
+            Assert.Same(read.Receiver, store.Receiver);
+            Assert.True(host.CheckedField);
+        }
+        else
+        {
+            var read = Assert.IsType<BoundMemberAccessExpression>(host.Read);
+            var store = Assert.IsType<BoundPropertyAssignmentExpression>(result);
+            Assert.Same(host.Property, read.Member);
+            Assert.Same(read.Member, store.Property);
+            Assert.Same(host.Owner, read.Receiver);
+            Assert.Same(read.Receiver, store.Receiver);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, SyntaxKind.None)]
+    [InlineData(false, SyntaxKind.None)]
+    [InlineData(true, SyntaxKind.PlusToken)]
+    [InlineData(false, SyntaxKind.PlusToken)]
+    public void InvalidPropertyWriteStopsBeforeBindingRight(bool init, SyntaxKind binary)
     {
         var host = new Services { InvalidInitialization = init, Setter = init };
-        var error = Assert.IsType<BoundErrorExpression>(host.Bind(false));
+        var error = Assert.IsType<BoundErrorExpression>(host.Bind(false, binary: binary));
         Assert.Equal(init ? BoundExpressionReason.UnsupportedOperation : BoundExpressionReason.NotFound, error.Reason);
         Assert.Equal("RAV0200", Assert.Single(host.Diagnostics.AsEnumerable()).Id);
         Assert.Null(host.Target);
@@ -128,17 +162,28 @@ public sealed class MemberAssignmentBindingTests
         public bool Setter { get; init; } = true;
         public bool InvalidInitialization { get; init; }
 
-        public BoundExpression Bind(bool field, BoundExpression? supplied = null)
+        public BoundExpression? Read { get; private set; }
+
+        public BoundExpression Bind(bool field, BoundExpression? supplied = null, SyntaxKind binary = SyntaxKind.None)
         {
             BoundExpression left = field ? new BoundFieldAccess(Owner, Storage) : new BoundMemberAccessExpression(Owner, Property);
             var syntax = SyntaxTree.ParseText("box.Value = item").GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>().Last();
-            return MemberAssignmentBinding.Bind(this, Diagnostics, left, syntax, syntax, supplied);
+            return MemberAssignmentBinding.Bind(this, Diagnostics, left, syntax, syntax, supplied, binary);
         }
 
-        public BoundExpression Right(ExpressionSyntax syntax, TypeSymbol target)
+        public BoundExpression Right(ExpressionSyntax syntax, TypeSymbol target, SyntaxKind binary)
         {
             Target = target;
             return new BoundTypeExpression(target);
+        }
+
+        public BoundExpression Value(BoundExpression left, BoundExpression right, TypeSymbol target,
+            SyntaxKind binary, ExpressionSyntax syntax)
+        {
+            Assert.Equal(SyntaxKind.PlusToken, binary);
+            Read = left;
+            Destination = target;
+            return right;
         }
 
         public BoundExpression ConvertInput(BoundExpression value, TypeSymbol input, TypeSymbol storage, ExpressionSyntax syntax)

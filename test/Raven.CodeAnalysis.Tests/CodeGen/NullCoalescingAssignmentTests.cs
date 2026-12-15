@@ -24,6 +24,7 @@ public sealed class NullCoalescingAssignmentTests
     [InlineData("GetHolder().Value", "RGWSRG")]
     [InlineData("GetHolder()[Index()]", "RIGWSRIG")]
     [InlineData("GetArray()[Index()]", "RIWRI")]
+    [InlineData("Present()?.Value", "RGWSRG")]
     [InlineData("Missing()?.Value", "RR")]
     public void PropertyAndIndexerLocationsAreEvaluatedOnceAndSetterIsSkipped(string target, string expected)
     {
@@ -44,6 +45,7 @@ public sealed class NullCoalescingAssignmentTests
                 private static val holder: Holder = Holder()
                 private static val items: string?[] = [null]
                 static func GetArray() -> string?[] { Trace += "R"; return items }
+                static func Present() -> Holder? { Trace += "R"; return holder }
                 static func Missing() -> Holder? { Trace += "R"; return null }
                 static func GetHolder() -> Holder { Trace += "R"; return holder }
                 static func Index() -> int { Trace += "I"; return 0 }

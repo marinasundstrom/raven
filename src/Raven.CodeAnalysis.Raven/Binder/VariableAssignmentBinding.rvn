@@ -7,16 +7,18 @@ import Raven.CodeAnalysis.Syntax.*
 internal interface AssignmentValueServices {
     val Factory: BoundNodeFactory { get; }
 
-    func ReferenceTemp(type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol
-
     func Right(syntax: ExpressionSyntax, target: TypeSymbol, binary: SyntaxKind) -> BoundExpression
 
     func Value(left: BoundExpression, right: BoundExpression, target: TypeSymbol,
         binary: SyntaxKind, syntax: ExpressionSyntax) -> BoundExpression
 }
 
+internal interface ReferenceAssignmentServices : AssignmentValueServices {
+    func ReferenceTemp(type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol
+}
+
 internal static class VariableAssignmentBinding {
-    internal static func Bind(host: AssignmentValueServices, diagnostics: DiagnosticBag,
+    internal static func Bind(host: ReferenceAssignmentServices, diagnostics: DiagnosticBag,
         left: BoundExpression, syntax: ExpressionSyntax, rightSyntax: ExpressionSyntax, node: SyntaxNode,
         binary: SyntaxKind, supplied: BoundExpression?) -> BoundExpression {
         let type: TypeSymbol = match left {
@@ -85,13 +87,13 @@ internal static class VariableAssignmentBinding {
         return host.Factory.CreateParameterAssignmentExpression(input.Parameter, input, converted)
     }
 
-    private static func Immutable(host: AssignmentValueServices, diagnostics: DiagnosticBag,
+    private static func Immutable(host: ReferenceAssignmentServices, diagnostics: DiagnosticBag,
         syntax: ExpressionSyntax) -> BoundExpression {
         DiagnosticBagExtensions.ReportThisValueIsNotMutable(diagnostics, syntax.GetLocation())
         return host.Factory.ErrorExpression(reason: BoundExpressionReason.NotFound)
     }
 
-    internal static func ReferenceStore(host: AssignmentValueServices, address: BoundExpression,
+    internal static func ReferenceStore(host: ReferenceAssignmentServices, address: BoundExpression,
         type: TypeSymbol, right: BoundExpression, binary: SyntaxKind, syntax: ExpressionSyntax) -> BoundExpression {
         // Capture computed addresses once so the read and write select the same storage.
         let capture: LocalSymbol? = if binary != SyntaxKind.None && address is not BoundLocalAccess then host.ReferenceTemp(address.Type!, syntax) else null

@@ -3785,67 +3785,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             return VariableAssignmentBinding.Bind(this, _diagnostics, left, leftSyntax, rightSyntax, node,
                 binaryOperator.Value, null);
 
-        if (left.Symbol is FieldSymbol fieldSymbol)
-        {
-            if (fieldSymbol.IsConst)
-            {
-                _diagnostics.ReportThisValueIsNotMutable(leftSyntax.GetLocation());
-                return new BoundErrorExpression(fieldSymbol.Type, null, BoundExpressionReason.NotFound);
-            }
-
-            var receiver = GetReceiver(left);
-
-            var right = BindCompoundRight(rightSyntax, fieldSymbol.Type, binaryOperator.Value);
-
-            if (IsErrorExpression(right))
-                return AsErrorExpression(right);
-
-            if (!CanAssignToField(fieldSymbol, receiver, leftSyntax))
-                return new BoundErrorExpression(fieldSymbol.Type, fieldSymbol, BoundExpressionReason.NotFound);
-
-            var access = left is BoundPointerMemberAccessExpression
-                ? left
-                : new BoundFieldAccess(receiver, fieldSymbol);
-
-            var fieldRight = BindCompoundAssignmentValue(access, right, fieldSymbol.Type, binaryOperator.Value, rightSyntax);
-            return CreateFieldAssignmentExpression(receiver, fieldSymbol, fieldRight);
-        }
-        else if (left.Symbol is PropertySymbol propertySymbol)
-        {
-            FieldSymbol? backingField = null;
-            var useFieldOnlyLowering = TryGetFieldOnlyPropertyBackingField(propertySymbol, out backingField);
-
-            var receiver = GetReceiver(left);
-
-            if (!useFieldOnlyLowering && !HasAccessibleAssignmentSetter(propertySymbol, receiver))
-            {
-                if (!TryGetWritableAutoPropertyBackingField(propertySymbol, left, out backingField))
-                {
-                    _diagnostics.ReportPropertyOrIndexerCannotBeAssignedIsReadOnly(propertySymbol.Name, leftSyntax.GetLocation());
-                    return ErrorExpression(reason: BoundExpressionReason.NotFound);
-                }
-            }
-
-            var right = BindCompoundRight(rightSyntax, propertySymbol.Type, binaryOperator.Value);
-
-            if (IsErrorExpression(right))
-                return AsErrorExpression(right);
-
-            if (backingField is not null)
-            {
-                var backingAccess = new BoundFieldAccess(receiver, backingField);
-                if (!CanAssignToField(backingField, receiver, leftSyntax))
-                    return new BoundErrorExpression(backingField.Type, backingField, BoundExpressionReason.NotFound);
-                var backingRight = BindCompoundAssignmentValue(backingAccess, right, propertySymbol.Type, binaryOperator.Value, rightSyntax);
-                return CreateFieldAssignmentExpression(receiver, backingField, backingRight);
-            }
-
-            var propertyAccess = new BoundMemberAccessExpression(receiver, propertySymbol);
-            var result = BindCompoundAssignmentValue(propertyAccess, right, propertySymbol.Type, binaryOperator.Value, rightSyntax);
-            return BoundFactory.CreatePropertyAssignmentExpression(receiver, propertySymbol, result);
-        }
-
-        return ErrorExpression(reason: BoundExpressionReason.NotFound);
+        return MemberAssignmentBinding.Bind(this, _diagnostics, left, leftSyntax, rightSyntax, null, binaryOperator.Value);
     }
 
     private BoundExpression BindConditionalAccessAssignment(ConditionalAccessExpressionSyntax syntax,
@@ -3891,67 +3831,13 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         if (left is BoundIndexerAccessExpression indexerAccess)
             return ElementAssignmentBinding.IndexerStore(this, _diagnostics, indexerAccess, rightSyntax, node, binaryOperator.Value, null);
 
-        if (left.Symbol is FieldSymbol fieldSymbol)
+        if (left.Symbol is not (FieldSymbol or PropertySymbol))
         {
-            if (fieldSymbol.IsConst)
-            {
-                _diagnostics.ReportThisValueIsNotMutable(leftSyntax.GetLocation());
-                return new BoundErrorExpression(fieldSymbol.Type, null, BoundExpressionReason.NotFound);
-            }
-
-            var receiver = GetReceiver(left);
-            var right = BindCompoundRight(rightSyntax, fieldSymbol.Type, binaryOperator.Value);
-
-            if (IsErrorExpression(right))
-                return AsErrorExpression(right);
-
-            if (!CanAssignToField(fieldSymbol, receiver, leftSyntax))
-                return new BoundErrorExpression(fieldSymbol.Type, fieldSymbol, BoundExpressionReason.NotFound);
-
-            var access = left is BoundPointerMemberAccessExpression
-                ? left
-                : new BoundFieldAccess(receiver, fieldSymbol);
-            var fieldRight = BindCompoundAssignmentValue(access, right, fieldSymbol.Type, binaryOperator.Value, rightSyntax);
-            return CreateFieldAssignmentExpression(receiver, fieldSymbol, fieldRight);
+            _diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(node.GetLocation());
+            return ErrorExpression(reason: BoundExpressionReason.NotFound);
         }
 
-        if (left.Symbol is PropertySymbol propertySymbol)
-        {
-            FieldSymbol? backingField = null;
-            var useFieldOnlyLowering = TryGetFieldOnlyPropertyBackingField(propertySymbol, out backingField);
-            var receiver = GetReceiver(left);
-
-            if (!useFieldOnlyLowering && !HasAccessibleAssignmentSetter(propertySymbol, receiver))
-            {
-                if (!TryGetWritableAutoPropertyBackingField(propertySymbol, left, out backingField))
-                {
-                    _diagnostics.ReportPropertyOrIndexerCannotBeAssignedIsReadOnly(propertySymbol.Name, leftSyntax.GetLocation());
-                    return ErrorExpression(reason: BoundExpressionReason.NotFound);
-                }
-            }
-
-            var right = BindCompoundRight(rightSyntax, propertySymbol.Type, binaryOperator.Value);
-
-            if (IsErrorExpression(right))
-                return AsErrorExpression(right);
-
-            if (backingField is not null)
-            {
-                var backingAccess = new BoundFieldAccess(receiver, backingField);
-                if (!CanAssignToField(backingField, receiver, leftSyntax))
-                    return new BoundErrorExpression(backingField.Type, backingField, BoundExpressionReason.NotFound);
-
-                var backingRight = BindCompoundAssignmentValue(backingAccess, right, propertySymbol.Type, binaryOperator.Value, rightSyntax);
-                return CreateFieldAssignmentExpression(receiver, backingField, backingRight);
-            }
-
-            var propertyAccess = new BoundMemberAccessExpression(receiver, propertySymbol);
-            var result = BindCompoundAssignmentValue(propertyAccess, right, propertySymbol.Type, binaryOperator.Value, rightSyntax);
-            return BoundFactory.CreatePropertyAssignmentExpression(receiver, propertySymbol, result);
-        }
-
-        _diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(node.GetLocation());
-        return ErrorExpression(reason: BoundExpressionReason.NotFound);
+        return MemberAssignmentBinding.Bind(this, _diagnostics, left, leftSyntax, rightSyntax, null, binaryOperator.Value);
     }
 
     private BoundExpression BindTypeName(string name, Location location, ImmutableArray<TypeSymbol> typeArguments, SeparatedSyntaxList<TypeArgumentSyntax> typeArgumentSyntax = default, int? arityOverride = null)
