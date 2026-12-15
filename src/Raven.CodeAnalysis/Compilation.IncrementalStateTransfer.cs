@@ -9,50 +9,64 @@ namespace Raven.CodeAnalysis;
 
 public partial class Compilation
 {
+    internal enum IncrementalReuse
+    {
+        None,
+        MetadataOnly,
+        Incremental
+    }
+
     internal void InitializeIncrementalStateFrom(
+        Compilation previousCompilation,
+        IncrementalCompilationPlan plan)
+    {
+        switch (TransferIncrementalStateFrom(previousCompilation, plan))
+        {
+            case IncrementalReuse.MetadataOnly:
+                AdoptMetadataReuseFrom(previousCompilation);
+                break;
+            case IncrementalReuse.Incremental:
+                AdoptIncrementalReuseFrom(previousCompilation);
+                TryReuseLocalMacroPartitionFrom(previousCompilation);
+                break;
+        }
+    }
+
+    internal IncrementalReuse TransferIncrementalStateFrom(
         Compilation previousCompilation,
         IncrementalCompilationPlan plan)
     {
         ArgumentNullException.ThrowIfNull(previousCompilation);
 
-        if (Options.TargetPlatform != previousCompilation.Options.TargetPlatform
-            || Options.AllowNullableValueTypes != previousCompilation.Options.AllowNullableValueTypes
-            || Options.PropagateAsyncCancellation != previousCompilation.Options.PropagateAsyncCancellation
-            || Options.UseHeapAsyncStateMachines != previousCompilation.Options.UseHeapAsyncStateMachines
-            || Options.CaptureAsyncExceptions != previousCompilation.Options.CaptureAsyncExceptions
-            || Options.RuntimeDisposalContract != previousCompilation.Options.RuntimeDisposalContract
-            || Options.RuntimeSelfTypeContract != previousCompilation.Options.RuntimeSelfTypeContract
-            || Options.RuntimeUnitContract != previousCompilation.Options.RuntimeUnitContract
-            || Options.RuntimeTypeOfContract != previousCompilation.Options.RuntimeTypeOfContract
-            || Options.MetadataImportOptions != previousCompilation.Options.MetadataImportOptions
-            || Options.RuntimeIterationContract != previousCompilation.Options.RuntimeIterationContract
-            || Options.RuntimePropagationContract != previousCompilation.Options.RuntimePropagationContract
-            || Options.TargetCoreAssemblyName != previousCompilation.Options.TargetCoreAssemblyName)
-            return;
+        var previous = previousCompilation.Options;
+        if (Options.TargetPlatform != previous.TargetPlatform
+            || Options.AllowNullableValueTypes != previous.AllowNullableValueTypes
+            || Options.AllowArrayCovariance != previous.AllowArrayCovariance
+            || Options.EnableIsNotNullNarrowing != previous.EnableIsNotNullNarrowing
+            || Options.PropagateAsyncCancellation != previous.PropagateAsyncCancellation
+            || Options.UseHeapAsyncStateMachines != previous.UseHeapAsyncStateMachines
+            || Options.CaptureAsyncExceptions != previous.CaptureAsyncExceptions
+            || Options.RuntimeDisposalContract != previous.RuntimeDisposalContract
+            || Options.RuntimeFailureContract != previous.RuntimeFailureContract
+            || Options.RuntimeSelfTypeContract != previous.RuntimeSelfTypeContract
+            || Options.RuntimeUnitContract != previous.RuntimeUnitContract
+            || Options.RuntimeTypeOfContract != previous.RuntimeTypeOfContract
+            || Options.MetadataImportOptions != previous.MetadataImportOptions
+            || Options.RuntimeIterationContract != previous.RuntimeIterationContract
+            || Options.RuntimePropagationContract != previous.RuntimePropagationContract
+            || Options.TargetCoreAssemblyName != previous.TargetCoreAssemblyName)
+            return IncrementalReuse.None;
 
-        var changedTreeRequiresFullSemanticRebind = plan.RequiresFullSemanticRebind;
-        var blockReusedDeclarationSensitiveState =
-            plan.BlocksSemanticDiagnosticTransfer ||
+        // Recovery edits need fresh source binding, but unchanged reference metadata remains reusable.
+        if (plan.RequiresFullSemanticRebind)
+            return IncrementalReuse.MetadataOnly;
+
+        var blockReusedDeclarationSensitiveState = plan.BlocksSemanticDiagnosticTransfer ||
             plan.ChangedSyntaxTrees.Any(static tree => tree.BlocksSemanticDiagnosticTransfer);
-
-        // Recovery-shaped edits and trivia-only changes outside executable
-        // bodies require a genuinely fresh semantic compilation. Reusing
-        // metadata symbols, declaration tables, or owner-relative descriptors
-        // here can make an undo retain stale overrides or lose top-level
-        // declarations. Unchanged reference metadata is independent of source
-        // binding and remains reusable even for a complete source replacement.
-        if (changedTreeRequiresFullSemanticRebind)
-        {
-            AdoptMetadataReuseFrom(previousCompilation);
-            return;
-        }
-
         InitializeIncrementalState(previousCompilation.CreateIncrementalState(
             plan.ReusedSyntaxTrees,
             plan.MatchedSyntaxTrees,
             blockReusedDeclarationSensitiveState));
-        AdoptIncrementalReuseFrom(previousCompilation);
-        TryReuseLocalMacroPartitionFrom(previousCompilation);
 
         foreach (var changedTree in plan.ChangedSyntaxTrees)
         {
@@ -69,6 +83,8 @@ public partial class Compilation
             foreach (var syntaxTree in plan.ReusedSyntaxTrees)
                 RegisterSemanticDiagnosticTransferBlocked(syntaxTree);
         }
+
+        return IncrementalReuse.Incremental;
     }
 
     internal IncrementalCompilationState? CreateIncrementalState(

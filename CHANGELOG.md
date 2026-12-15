@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Invalidated incremental semantic results when array covariance, null narrowing or the neoCLR terminal failure contract changes.
+
 - 2026-12-15: Fixed reuse of stale empty diagnostics when the current snapshot reports an error in an owner affected by a nested edit.
 
 - 2026-12-15: Fixed incremental lookups on detached syntax nodes and distinguished transferred diagnostics from results computed in the current snapshot in reuse tests.

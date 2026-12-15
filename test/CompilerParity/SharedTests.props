@@ -354,6 +354,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/UnionPatternTargetTests.cs" Link="UnionPatternTargetTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/UnionPatternAccessorTests.cs" Link="UnionPatternAccessorTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Semantics/Functions/Parameters/ParameterSyntaxUtilitiesTests.cs" Link="ParameterSyntaxUtilitiesTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IncrementalInitializationContractTests.cs" Link="IncrementalInitializationContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IncrementalStateTransferContractTests.cs" Link="IncrementalStateTransferContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IncrementalStateContractTests.cs" Link="IncrementalStateContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/Workspaces/IncrementalPlanContractTests.cs" Link="IncrementalPlanContractTests.cs" />

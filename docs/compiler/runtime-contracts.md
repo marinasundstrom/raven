@@ -1,5 +1,18 @@
 # Runtime Contracts
 
+## Incremental reuse and binding options (2026-12-15)
+
+The snapshot compatibility check includes `AllowArrayCovariance`,
+`EnableIsNotNullNarrowing` and `RuntimeFailureContract`. The latter
+identifies a terminal call for neoCLR flow analysis. Changing or removing
+it can change reachability diagnostics. Equivalent contract values still
+permit reuse. The check is conservative across targets and does not
+enable neoCLR terminal-call semantics on .NET.
+
+A recovery edit that requires full source binding can still reuse
+unchanged reference metadata when the options are compatible. A target
+change rejects the transfer before metadata adoption.
+
 ## Incremental diagnostic transfer across nested edits (2026-12-15)
 
 For matched owners, descriptor transfer consults the current snapshot

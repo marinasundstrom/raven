@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Incremental option compatibility (2026-12-15)
+
+The bootstrap compiler carried an old diagnostic result across a switch
+from `Panic` to `Abort`, removal of a neoCLR terminal failure contract
+and a change in array covariance. Null narrowing also affects binding and
+was missing from the same check. Both implementations now reject those
+transfers and preserve reuse for equivalent failure contracts. Tests
+exercise the plan decision and the actual presence of carried diagnostics.
+
 ## Stale diagnostic results after a nested change (2026-12-15)
 
 An inherited empty diagnostic array could transfer across a nested edit

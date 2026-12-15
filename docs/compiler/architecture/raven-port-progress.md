@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Incremental reuse decisions (2026-12-15)
+
+Ported option compatibility, selection of metadata-only reuse for full
+rebinds, and registration of changed owners and transfer blocks. Both
+implementations return the reuse decision to the caller. The C# workspace
+entry point performs the remaining metadata, declaration and macro adoption.
+
+On .NET 11, 250 focused tests and all 5,563 C# parity cases passed.
+The isolated Raven assembly passed IL verification and 21 shared tests
+of incremental state, transfer and initialization. Tests using neoCLR
+options exercise compiler decisions without a native runtime.
+
 ## Incremental state transfer (2026-12-15)
 
 Ported `CreateIncrementalState` for reused trees and matched owners.

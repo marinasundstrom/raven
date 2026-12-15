@@ -1,5 +1,7 @@
 namespace Raven.CodeAnalysis
 
+import System.*
+import System.Linq.*
 import System.Collections.Concurrent.*
 import System.Collections.Generic.*
 import System.Collections.Immutable.*
@@ -7,6 +9,67 @@ import Raven.CodeAnalysis.Syntax.*
 import Raven.CodeAnalysis.Text.*
 
 public open partial class Compilation {
+    internal enum IncrementalReuse {
+        None,
+        MetadataOnly,
+        Incremental
+    }
+
+    internal func TransferIncrementalStateFrom(previousCompilation: Compilation,
+        plan: IncrementalCompilationPlan) -> IncrementalReuse {
+        ArgumentNullException.ThrowIfNull(previousCompilation, nameof(previousCompilation))
+
+        let previous = previousCompilation.Options
+        if Options.TargetPlatform != previous.TargetPlatform ||
+            Options.AllowNullableValueTypes != previous.AllowNullableValueTypes ||
+            Options.AllowArrayCovariance != previous.AllowArrayCovariance ||
+            Options.EnableIsNotNullNarrowing != previous.EnableIsNotNullNarrowing ||
+            Options.PropagateAsyncCancellation != previous.PropagateAsyncCancellation ||
+            Options.UseHeapAsyncStateMachines != previous.UseHeapAsyncStateMachines ||
+            Options.CaptureAsyncExceptions != previous.CaptureAsyncExceptions ||
+            Options.RuntimeDisposalContract != previous.RuntimeDisposalContract ||
+            Options.RuntimeFailureContract != previous.RuntimeFailureContract ||
+            Options.RuntimeSelfTypeContract != previous.RuntimeSelfTypeContract ||
+            Options.RuntimeUnitContract != previous.RuntimeUnitContract ||
+            Options.RuntimeTypeOfContract != previous.RuntimeTypeOfContract ||
+            Options.MetadataImportOptions != previous.MetadataImportOptions ||
+            Options.RuntimeIterationContract != previous.RuntimeIterationContract ||
+            Options.RuntimePropagationContract != previous.RuntimePropagationContract ||
+            Options.TargetCoreAssemblyName != previous.TargetCoreAssemblyName {
+            return IncrementalReuse.None
+        }
+
+        // Recovery edits need fresh source binding, but unchanged reference metadata remains reusable.
+        if plan.RequiresFullSemanticRebind {
+            return IncrementalReuse.MetadataOnly
+        }
+
+        let blockReusedDeclarationSensitiveState = plan.BlocksSemanticDiagnosticTransfer ||
+            plan.ChangedSyntaxTrees.Any(static func(tree) => tree.BlocksSemanticDiagnosticTransfer)
+        InitializeIncrementalState(previousCompilation.CreateIncrementalState(
+            plan.ReusedSyntaxTrees,
+            plan.MatchedSyntaxTrees,
+            blockReusedDeclarationSensitiveState))
+
+        for changedTree in plan.ChangedSyntaxTrees {
+            RegisterChangedExecutableOwnerDescriptors(changedTree.CurrentTree, changedTree.ChangedOwners)
+            RegisterMatchedExecutableOwners(changedTree.CurrentTree, changedTree.MatchedOwners)
+            RegisterExecutableOwnerChanges(changedTree.CurrentTree, changedTree.OwnerChanges)
+
+            if changedTree.BlocksSemanticDiagnosticTransfer {
+                RegisterSemanticDiagnosticTransferBlocked(changedTree.CurrentTree)
+            }
+        }
+
+        if blockReusedDeclarationSensitiveState {
+            for syntaxTree in plan.ReusedSyntaxTrees {
+                RegisterSemanticDiagnosticTransferBlocked(syntaxTree)
+            }
+        }
+
+        return IncrementalReuse.Incremental
+    }
+
     internal func CreateIncrementalState(reusedSyntaxTrees: ImmutableArray<SyntaxTree>,
         matchedSyntaxTrees: ImmutableArray<IncrementalMatchedSyntaxTree>,
         blockReusedDeclarationSensitiveState: bool) -> IncrementalCompilationState? {
