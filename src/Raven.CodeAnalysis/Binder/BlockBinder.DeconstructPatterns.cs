@@ -6,8 +6,13 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : PositionalPatternServices, DeconstructLookupServices, PrimaryConstructorTypeResolver
+partial class BlockBinder : PositionalPatternServices, NominalPatternServices, PrimaryConstructorTypeResolver
 {
+    Symbol NominalPatternServices.ErrorSymbol => Compilation.ErrorSymbol;
+
+    bool NominalPatternServices.CanMatch(TypeSymbol input, TypeSymbol target)
+        => CanPatternMatchInputType(input, target);
+
     TypeSymbol DeconstructPatternServices.ErrorType => Compilation.ErrorTypeSymbol;
 
     TypeSymbol DeconstructPatternServices.AccessibleType(TypeSymbol type, Location location)

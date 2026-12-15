@@ -1103,15 +1103,6 @@ internal partial class BlockBinder
     }
 
     private BoundPattern BindDeconstructPattern(
-        SeparatedSyntaxList<PositionalPatternElementSyntax> elements,
-        MethodSymbol deconstructMethod,
-        TypeSymbol inputType,
-        TypeSymbol? narrowedType,
-        VariableDesignationSyntax? designation)
-        => DeconstructPatternBinding.Bind(this, _diagnostics, elements, deconstructMethod,
-            inputType, narrowedType, designation, null);
-
-    private BoundPattern BindDeconstructPattern(
         ImmutableArray<PatternSyntax> arguments,
         MethodSymbol deconstructMethod,
         TypeSymbol inputType,
@@ -1542,7 +1533,7 @@ internal partial class BlockBinder
         inputType ??= Compilation.GetSpecialType(SpecialType.System_Object);
 
         var boundType = BindTypeSyntaxAsExpression(syntax.Type);
-        return BindNominalDeconstructionPatternAgainstKnownType(syntax, inputType, boundType.Type);
+        return NominalPatternBinding.Bind(this, _diagnostics, syntax, inputType, boundType.Type);
     }
 
     private bool TryBindUnionMemberNominalDeconstructionPattern(
@@ -1583,99 +1574,9 @@ internal partial class BlockBinder
             return true;
         }
 
-        var innerPattern = BindNominalDeconstructionPatternAgainstKnownType(syntax, inputType, memberType);
+        var innerPattern = NominalPatternBinding.Bind(this, _diagnostics, syntax, inputType, memberType);
         pattern = new BoundUnionMemberPattern(inputType, memberType, tryGetMethod, innerPattern);
         return true;
-    }
-
-    private BoundPattern BindNominalDeconstructionPatternAgainstKnownType(
-        NominalDeconstructionPatternSyntax syntax,
-        TypeSymbol inputType,
-        TypeSymbol memberType)
-    {
-        var recordType = EnsureTypeAccessible(memberType, syntax.Type.GetLocation());
-
-        if (recordType.TypeKind == TypeKind.Error)
-        {
-            var props = BindNominalDeconstructionPatternSubpatternsAsDiscards(syntax);
-            return new BoundPropertyPattern(
-                inputType: inputType,
-                receiverType: Compilation.ErrorTypeSymbol,
-                narrowedType: recordType,
-                designator: BindWholePatternDesignation(syntax.Designation, inputType),
-                properties: props,
-                reason: BoundExpressionReason.TypeMismatch);
-        }
-
-        if (recordType is not NamedTypeSymbol)
-        {
-            _diagnostics.ReportNominalDeconstructionPatternRequiresDeconstructableType(
-                recordType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                syntax.Type.GetLocation());
-
-            var props = BindNominalDeconstructionPatternSubpatternsAsDiscards(syntax);
-            return new BoundPropertyPattern(
-                inputType: inputType,
-                receiverType: Compilation.ErrorTypeSymbol,
-                narrowedType: recordType,
-                designator: BindWholePatternDesignation(syntax.Designation, inputType),
-                properties: props,
-                reason: BoundExpressionReason.TypeMismatch);
-        }
-
-        if (recordType.TypeKind != TypeKind.Error &&
-            inputType.TypeKind != TypeKind.Error &&
-            !CanPatternMatchInputType(inputType, recordType))
-        {
-            _diagnostics.ReportNominalDeconstructionPatternTypeMismatch(
-                inputType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                recordType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                syntax.Type.GetLocation());
-        }
-
-        var argumentList = syntax.ArgumentList;
-        var argumentCount = argumentList.Arguments.Count;
-        var lookup = DeconstructLookup.Find(this, recordType, argumentCount);
-        if (lookup.Arity is not int deconstructArity)
-        {
-            _diagnostics.ReportNominalDeconstructionPatternRequiresDeconstructableType(
-                recordType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                syntax.Type.GetLocation());
-
-            var props = BindNominalDeconstructionPatternSubpatternsAsDiscards(syntax);
-            return new BoundPropertyPattern(
-                inputType: inputType,
-                receiverType: Compilation.ErrorTypeSymbol,
-                narrowedType: recordType,
-                designator: BindWholePatternDesignation(syntax.Designation, recordType),
-                properties: props,
-                reason: BoundExpressionReason.TypeMismatch);
-        }
-
-        if (lookup.Method is not { } deconstructMethod)
-        {
-            _diagnostics.ReportNominalDeconstructionPatternArgumentCountMismatch(
-                recordType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                deconstructArity,
-                argumentCount,
-                argumentList.GetLocation());
-
-            var props = BindNominalDeconstructionPatternSubpatternsAsDiscards(syntax);
-            return new BoundPropertyPattern(
-                inputType: inputType,
-                receiverType: recordType,
-                narrowedType: recordType,
-                designator: BindWholePatternDesignation(syntax.Designation, recordType),
-                properties: props,
-                reason: BoundExpressionReason.NotFound);
-        }
-
-        return BindDeconstructPattern(
-            syntax.ArgumentList.Arguments,
-            deconstructMethod,
-            inputType,
-            narrowedType: recordType,
-            designation: syntax.Designation);
     }
 
     private bool TryBindNominalDeconstructionPatternAsCasePattern(
@@ -2389,21 +2290,6 @@ internal partial class BlockBinder
             syntax.PropertyPatternClause.Properties.Count);
 
         foreach (var sub in syntax.PropertyPatternClause.Properties)
-        {
-            builder.Add(new BoundPropertySubpattern(
-                Member: Compilation.ErrorSymbol,
-                Type: Compilation.ErrorTypeSymbol,
-                Pattern: new BoundDiscardPattern(Compilation.ErrorTypeSymbol, BoundExpressionReason.TypeMismatch)));
-        }
-
-        return builder.ToImmutable();
-    }
-
-    private ImmutableArray<BoundPropertySubpattern> BindNominalDeconstructionPatternSubpatternsAsDiscards(NominalDeconstructionPatternSyntax syntax)
-    {
-        var builder = ImmutableArray.CreateBuilder<BoundPropertySubpattern>(syntax.ArgumentList.Arguments.Count);
-
-        foreach (var argument in syntax.ArgumentList.Arguments)
         {
             builder.Add(new BoundPropertySubpattern(
                 Member: Compilation.ErrorSymbol,

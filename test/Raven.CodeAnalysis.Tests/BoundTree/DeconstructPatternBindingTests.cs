@@ -258,12 +258,101 @@ public sealed class DeconstructPatternBindingTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NominalBindingPreservesNarrowingAndBindsAfterInputMismatch(bool compatible)
+    {
+        var services = new Services { Compatible = compatible };
+        var method = services.Method(false, 2);
+        services.Instances = [method];
+        var syntax = ParseNominal();
+        var diagnostics = new DiagnosticBag();
+        var result = Assert.IsType<BoundDeconstructPattern>(
+            NominalPatternBinding.Bind(services, diagnostics, syntax, services.Input, services.Narrowed));
+        Assert.Same(method, result.DeconstructMethod);
+        Assert.Same(services.Input, result.InputType);
+        Assert.Same(services.Narrowed, result.NarrowedType);
+        Assert.Same(services.Narrowed, services.Whole);
+        Assert.Equal("BA", string.Concat(services.Elements.Select(e => e.Type!.Name)));
+        Assert.Equal("AB", string.Concat(result.Arguments.Select(a => a.Type!.Name)));
+        if (compatible)
+            Assert.True(diagnostics.IsEmpty);
+        else
+        {
+            var diagnostic = Assert.Single(diagnostics.AsEnumerable());
+            Assert.Equal("RAV1611", diagnostic.Id);
+            Assert.Equal(syntax.Type.Span, diagnostic.Location.SourceSpan);
+        }
+    }
+
+    [Theory]
+    [InlineData(-1, "RAV1610")]
+    [InlineData(0, "RAV1612")]
+    [InlineData(3, "RAV1612")]
+    public void NominalRecoveryPreservesArityAndDiagnosticLocation(int outputs, string id)
+    {
+        var services = new Services();
+        if (outputs >= 0)
+            services.Instances = [services.Method(false, outputs)];
+        var syntax = ParseNominal();
+        var diagnostics = new DiagnosticBag();
+        var result = Assert.IsType<BoundPropertyPattern>(
+            NominalPatternBinding.Bind(services, diagnostics, syntax, services.Input, services.Narrowed));
+        var diagnostic = Assert.Single(diagnostics.AsEnumerable());
+        Assert.Equal(id, diagnostic.Id);
+        Assert.Equal(outputs < 0 ? syntax.Type.Span : syntax.ArgumentList.Span, diagnostic.Location.SourceSpan);
+        Assert.Same(services.Narrowed, services.Whole);
+        Assert.Same(services.Narrowed, result.NarrowedType);
+        Assert.Same(outputs < 0 ? services.ErrorType : services.Narrowed, result.ReceiverType);
+        Assert.Equal(outputs < 0 ? BoundExpressionReason.TypeMismatch : BoundExpressionReason.NotFound, result.Reason);
+        Assert.Equal(2, result.Properties.Length);
+        Assert.All(result.Properties, p =>
+        {
+            Assert.Same(services.ErrorSymbol, p.Member);
+            Assert.Same(services.ErrorType, p.Type);
+            Assert.Equal(BoundExpressionReason.TypeMismatch, Assert.IsType<BoundDiscardPattern>(p.Pattern).Reason);
+        });
+    }
+
+    [Fact]
+    public void UnresolvedNominalTypeRetainsInputWithoutCascadingDiagnostics()
+    {
+        var services = new Services();
+        var diagnostics = new DiagnosticBag();
+        var error = Make<TypeSymbol>(SymbolKind.Type, "Error", TypeKind.Error);
+        var result = Assert.IsType<BoundPropertyPattern>(
+            NominalPatternBinding.Bind(services, diagnostics, ParseNominal(), services.Input, error));
+        Assert.True(diagnostics.IsEmpty);
+        Assert.Same(services.Input, services.Whole);
+        Assert.Same(error, result.NarrowedType);
+        Assert.Equal(0, services.ExtensionSearches);
+    }
+
+    private static NominalDeconstructionPatternSyntax ParseNominal()
+        => SyntaxTree.ParseText("let result = input is Narrowed(B: _, A: _)").GetRoot().DescendantNodes()
+            .OfType<NominalDeconstructionPatternSyntax>().Single();
+
     private static PositionalPatternSyntax Parse(string elements)
         => SyntaxTree.ParseText($"let ({elements}) = input").GetRoot().DescendantNodes()
             .OfType<PositionalPatternSyntax>().Single();
 
-    private sealed class Services : PositionalPatternServices, DeconstructLookupServices
+    private sealed class Services : PositionalPatternServices, NominalPatternServices
     {
+        public Services()
+        {
+            foreach (var type in new[] { Input, Narrowed })
+            {
+                Set(type, "get_Arity", 0);
+                Set(type, "get_IsUnion", false);
+                Set(type, "get_IsUnionCase", false);
+                Set(type, "get_IsTupleType", false);
+                Set(type, "get_TypeParameters", ImmutableArray<TypeParameterSymbol>.Empty);
+            }
+        }
+
+        public Symbol ErrorSymbol => ErrorType;
+        public bool CanMatch(TypeSymbol input, TypeSymbol target) => Compatible;
         public TypeSymbol ErrorType { get; } = Named("A", "Example.Error");
         public TypeSymbol Input { get; } = Named("A", "Example.Input");
         public NamedTypeSymbol Narrowed { get; } = Named("A", "Example.Narrowed");
@@ -320,11 +409,6 @@ public sealed class DeconstructPatternBindingTests
 
         public MethodSymbol Method(bool extension, int count = 3)
         {
-            Set(Narrowed, "get_Arity", 0);
-            Set(Narrowed, "get_IsUnion", false);
-            Set(Narrowed, "get_IsUnionCase", false);
-            Set(Narrowed, "get_IsTupleType", false);
-            Set(Narrowed, "get_TypeParameters", ImmutableArray<TypeParameterSymbol>.Empty);
             var method = Make<MethodSymbol>(SymbolKind.Method, "Deconstruct");
             var unit = Named("A", "Example.Unit");
             Set(unit, "get_SpecialType", SpecialType.System_Unit);

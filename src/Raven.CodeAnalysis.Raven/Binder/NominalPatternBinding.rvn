@@ -1,0 +1,66 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface NominalPatternServices : DeconstructPatternServices, DeconstructLookupServices {
+    val ErrorSymbol: Symbol { get; }
+
+    func CanMatch(input: TypeSymbol, target: TypeSymbol) -> bool
+}
+
+internal static class NominalPatternBinding {
+    internal static func Bind(services: NominalPatternServices, diagnostics: DiagnosticBag,
+        syntax: NominalDeconstructionPatternSyntax, input: TypeSymbol, member: TypeSymbol) -> BoundPattern {
+        let location = syntax.Type.GetLocation()
+        let target = services.AccessibleType(member, location)
+        let arguments = syntax.ArgumentList.Arguments
+        if target.TypeKind == TypeKind.Error || target is not NamedTypeSymbol {
+            if target.TypeKind != TypeKind.Error {
+                DiagnosticBagExtensions.ReportNominalDeconstructionPatternRequiresDeconstructableType(diagnostics,
+                    Display(target), location)
+            }
+            return Recover(services, syntax, input, target, services.ErrorType, input, BoundExpressionReason.TypeMismatch)
+        }
+
+        if input.TypeKind != TypeKind.Error && !services.CanMatch(input, target) {
+            DiagnosticBagExtensions.ReportNominalDeconstructionPatternTypeMismatch(diagnostics,
+                Display(input), Display(target), location)
+        }
+
+        let lookup = DeconstructLookup.Find(services, target, arguments.Count)
+        if let method: MethodSymbol = lookup.Method {
+            return DeconstructPatternBinding.Bind(services, diagnostics, arguments, method, input, target, syntax.Designation, null)
+        }
+
+        if let arity: int = lookup.Arity {
+            DiagnosticBagExtensions.ReportNominalDeconstructionPatternArgumentCountMismatch(diagnostics,
+                Display(target), arity, arguments.Count, syntax.ArgumentList.GetLocation())
+            return Recover(services, syntax, input, target, target, target, BoundExpressionReason.NotFound)
+        }
+
+        DiagnosticBagExtensions.ReportNominalDeconstructionPatternRequiresDeconstructableType(diagnostics,
+            Display(target), location)
+        return Recover(services, syntax, input, target, services.ErrorType, target, BoundExpressionReason.TypeMismatch)
+    }
+
+    private static func Recover(services: NominalPatternServices, syntax: NominalDeconstructionPatternSyntax,
+        input: TypeSymbol, target: TypeSymbol, receiver: TypeSymbol, designationType: TypeSymbol,
+        reason: BoundExpressionReason) -> BoundPropertyPattern {
+        let count = syntax.ArgumentList.Arguments.Count
+        let properties = ImmutableArray.CreateBuilder<BoundPropertySubpattern>(count)
+        let errorType = services.ErrorType
+        let errorSymbol = services.ErrorSymbol
+        for i in 0..count {
+            let discard = BoundDiscardPattern(errorType, BoundExpressionReason.TypeMismatch)
+            properties.Add(BoundPropertySubpattern(errorSymbol, errorType, discard))
+        }
+
+        let designator = services.BindDesignation(syntax.Designation, designationType)
+        return BoundPropertyPattern(input, receiver, target, designator, properties.MoveToImmutable(), reason)
+    }
+
+    private static func Display(type: TypeSymbol) -> string =>
+        type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+}

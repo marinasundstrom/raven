@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Nominal pattern binding (2026-12-15)
+
+Ordinary nominal patterns and structural union members now delegate to
+NominalPatternBinding after resolving the target. Both implementations
+bind matching overloads and recover failed lookups with a discard per
+argument. An unresolved type preserves the input designation without
+another diagnostic. An arity mismatch preserves the narrowed receiver.
+
+On .NET 11, 324 focused tests and all 6,271 C# parity cases passed.
+All 41 shared deconstruction cases passed against the isolated Raven
+components. They check named arguments, narrowing, error recovery and
+the diagnostic locations for RAV1610 through RAV1612. IL verification
+passed. Full bootstrap and native neoCLR execution remain unverified.
+
 ## Primary constructor deconstruction fallback (2026-12-15)
 
 C# and Raven now collect element types directly from the first declaration
