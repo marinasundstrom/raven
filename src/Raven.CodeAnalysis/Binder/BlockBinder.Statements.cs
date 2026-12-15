@@ -56,175 +56,13 @@ partial class BlockBinder
             ? this
             : semanticModel.GetBinder(forStmt, this) as BlockBinder ?? this;
         using var loopExecutionScope = EnterNestedBinderExecutionScope(loopBinder);
-        BoundExpression collection;
-        ForIterationInfo iteration;
-        var isAwaitFor = forStmt.AwaitKeyword.Kind == SyntaxKind.AwaitKeyword;
-
-        if (isAwaitFor && !IsAwaitExpressionAllowed())
-            _diagnostics.ReportAwaitExpressionRequiresAsyncContext(forStmt.AwaitKeyword.GetLocation());
-
-        if (!isAwaitFor && forStmt.Expression is RangeExpressionSyntax rangeSyntax)
-        {
-            (collection, iteration) = loopBinder.BindForRangeIteration(forStmt, rangeSyntax);
-            CacheBoundNode(forStmt.Expression, collection);
-        }
-        else
-        {
-            collection = BindExpression(forStmt.Expression);
-            iteration = isAwaitFor
-                ? ClassifyAwaitForIteration(collection, forStmt.Expression)
-                : ClassifyForIteration(collection, forStmt.Expression);
-            CacheBoundNode(forStmt.Expression, collection);
-
-            if (forStmt.ByKeyword.Kind == SyntaxKind.ByKeyword)
-                _diagnostics.ReportRangeForLoopByClauseRequiresRange(forStmt.ByKeyword.GetLocation());
-        }
-
-        LocalSymbol? local = null;
-        BoundStatement body;
-
-        switch (forStmt.Target)
-        {
-            case null:
-                body = loopBinder.BindStatementInLoop(forStmt.Body);
-                break;
-
-            case DiscardPatternSyntax:
-                body = loopBinder.BindStatementInLoop(forStmt.Body);
-                break;
-
-            case IdentifierNameSyntax identifierName:
-                local = loopBinder.BindForSimpleIterationTarget(
-                    forStmt,
-                    identifierName.Identifier,
-                    typeAnnotation: null,
-                    declaringSyntax: forStmt,
-                    iteration.ElementType);
-                body = loopBinder.BindStatementInLoop(forStmt.Body);
-                break;
-
-            case VariablePatternSyntax variablePattern
-                when TryGetTypedForSimpleIterationTarget(variablePattern, out var singleDesignation, out var typeAnnotation):
-                local = loopBinder.BindForSimpleIterationTarget(
-                    forStmt,
-                    singleDesignation.Identifier,
-                    typeAnnotation,
-                    singleDesignation,
-                    iteration.ElementType);
-                body = loopBinder.BindStatementInLoop(forStmt.Body);
-                break;
-
-            case PatternSyntax patternSyntax:
-                local = loopBinder.CreateLocalSymbol(forStmt, $"__forPattern{loopBinder._tempCounter++}", isMutable: false, iteration.ElementType);
-                var inlineBindingKeyword = FindFirstInlinePatternBindingKeyword(patternSyntax);
-                if (inlineBindingKeyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword &&
-                    forStmt.BindingKeyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword)
-                {
-                    loopBinder._diagnostics.ReportPatternDeclarationBindingKeywordConflict(
-                        forStmt.BindingKeyword.Text,
-                        inlineBindingKeyword.Text,
-                        inlineBindingKeyword.GetLocation());
-                }
-
-                var previousBindingKeyword = loopBinder._ambientPatternDeclarationBindingKeyword;
-                loopBinder._ambientPatternDeclarationBindingKeyword = forStmt.BindingKeyword.Kind;
-                BoundPattern pattern;
-                try
-                {
-                    pattern = loopBinder.BindPattern(patternSyntax, iteration.ElementType);
-                }
-                finally
-                {
-                    loopBinder._ambientPatternDeclarationBindingKeyword = previousBindingKeyword;
-                }
-
-                var loweredBody = loopBinder.BindStatementInLoop(forStmt.Body);
-                var condition = new BoundIsPatternExpression(new BoundLocalAccess(local), pattern, Compilation.GetSpecialType(SpecialType.System_Boolean));
-                body = new BoundIfStatement(condition, loweredBody);
-                break;
-
-            default:
-                _diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(forStmt.Target.GetLocation());
-                body = loopBinder.BindStatementInLoop(forStmt.Body);
-                break;
-        }
-
-        return new BoundForStatement(local, iteration, collection, body);
+        return BindForLoop(forStmt, loopBinder);
     }
 
-    private SourceLocalSymbol? BindForSimpleIterationTarget(
-        ForStatementSyntax forStmt,
-        SyntaxToken identifier,
-        TypeAnnotationClauseSyntax? typeAnnotation,
-        SyntaxNode declaringSyntax,
-        TypeSymbol elementType)
-    {
-        if (forStmt.BindingKeyword.Kind == SyntaxKind.VarKeyword)
-        {
-            _diagnostics.ReportForIdentifierBindingKeywordMustBeValOrLet(
-                identifier.ValueText,
-                forStmt.BindingKeyword.GetLocation());
-        }
+    protected override void ReportInvalidIterationTarget(TypeSymbol source, TypeSymbol target, Location location)
+        => ReportCannotAssignFromTypeToType(source, target, location);
 
-        var localType = BindForIterationTargetType(typeAnnotation, elementType);
-        if (string.IsNullOrEmpty(identifier.ValueText) || identifier.Text == "_")
-            return null;
-
-        var local = CreateLocalSymbol(declaringSyntax, identifier.ValueText, isMutable: false, localType);
-        if (declaringSyntax is SingleVariableDesignationSyntax singleDesignation)
-            CacheBoundNode(singleDesignation, new BoundSingleVariableDesignator(local));
-
-        return local;
-    }
-
-    private TypeSymbol BindForIterationTargetType(TypeAnnotationClauseSyntax? typeAnnotation, TypeSymbol elementType)
-    {
-        var normalizedElementType = TypeSymbolNormalization.NormalizeForInference(elementType);
-        if (typeAnnotation is null)
-            return normalizedElementType.TypeKind == TypeKind.Error ? Compilation.ErrorTypeSymbol : normalizedElementType;
-
-        var declaredType = ResolveTypeSyntaxOrError(typeAnnotation.Type);
-        declaredType = EnsureTypeAccessible(declaredType, typeAnnotation.Type.GetLocation());
-        declaredType = EnsureTypeValidForStorageLocation(declaredType, typeAnnotation.Type.GetLocation());
-
-        var sourceType = normalizedElementType.UnwrapLiteralType() ?? normalizedElementType;
-        if (declaredType.TypeKind != TypeKind.Error &&
-            sourceType.TypeKind != TypeKind.Error &&
-            !IsAssignable(declaredType, sourceType, out _))
-        {
-            ReportCannotAssignFromTypeToType(sourceType, declaredType, typeAnnotation.Type.GetLocation());
-            return Compilation.ErrorTypeSymbol;
-        }
-
-        return declaredType;
-    }
-
-    private static bool TryGetTypedForSimpleIterationTarget(
-        VariablePatternSyntax variablePattern,
-        out SingleVariableDesignationSyntax singleDesignation,
-        out TypeAnnotationClauseSyntax typeAnnotation)
-    {
-        if (variablePattern is
-            {
-                BindingKeyword.Kind: SyntaxKind.None,
-                Designation: TypedVariableDesignationSyntax
-                {
-                    Designation: SingleVariableDesignationSyntax single,
-                    TypeAnnotation: { } annotation
-                }
-            })
-        {
-            singleDesignation = single;
-            typeAnnotation = annotation;
-            return true;
-        }
-
-        singleDesignation = null!;
-        typeAnnotation = null!;
-        return false;
-    }
-
-    private (BoundExpression Collection, ForIterationInfo Iteration) BindForRangeIteration(ForStatementSyntax forStatement, RangeExpressionSyntax rangeSyntax)
+    protected override (BoundExpression Collection, ForIterationInfo Iteration) BindForRangeIteration(ForStatementSyntax forStatement, RangeExpressionSyntax rangeSyntax)
     {
         var start = BindForRangeBoundary(rangeSyntax.LeftExpression);
         if (start is BoundErrorExpression)
@@ -381,7 +219,7 @@ partial class BlockBinder
         return ForIterationInfo.ForNonGeneric(Compilation.ErrorTypeSymbol);
     }
 
-    private ForIterationInfo ClassifyAwaitForIteration(BoundExpression collection, ExpressionSyntax iterationSyntax)
+    protected override ForIterationInfo ClassifyAwaitForIteration(BoundExpression collection, ExpressionSyntax iterationSyntax)
     {
         var collectionType = collection.Type;
         if (collectionType?.ContainsErrorType() == true)
@@ -1175,12 +1013,6 @@ partial class BlockBinder
         }
 
         return false;
-    }
-
-    public BoundStatement BindStatementInLoop(StatementSyntax syntax)
-    {
-        using var _ = EnterExecutionScope();
-        return BindLoopBody(syntax);
     }
 
     private NamedTypeSymbol GetGenericEnumeratorDefinition()

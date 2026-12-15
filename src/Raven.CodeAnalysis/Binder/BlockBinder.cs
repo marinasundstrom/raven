@@ -2185,7 +2185,7 @@ partial class BlockBinder : BlockDeclarationBinder
             awaitable.IsCompletedProperty);
     }
 
-    private bool IsAwaitExpressionAllowed()
+    protected override bool IsAwaitExpressionAllowed()
     {
         static bool IsAsyncSymbol(Symbol? symbol)
         {

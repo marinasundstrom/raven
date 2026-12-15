@@ -179,7 +179,8 @@ The collection's element type must be implicitly assignable to the annotation.
 ### Pattern targets
 
 A pattern target runs the body only for matching elements. Non-matching
-elements are skipped.
+elements are skipped. Only names declared by the pattern enter the loop
+body’s scope. All other names keep their enclosing bindings.
 
 ```raven
 for (let x, 0) in points {

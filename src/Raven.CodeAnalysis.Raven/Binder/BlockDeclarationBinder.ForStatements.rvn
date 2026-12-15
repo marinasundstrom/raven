@@ -1,0 +1,126 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class BlockDeclarationBinder {
+    protected abstract func IsAwaitExpressionAllowed() -> bool
+
+    protected abstract func ClassifyAwaitForIteration(collection: BoundExpression, iterationSyntax: ExpressionSyntax) -> ForIterationInfo
+
+    protected abstract func BindForRangeIteration(statement: ForStatementSyntax, range: RangeExpressionSyntax) ->
+        (Collection: BoundExpression, Iteration: ForIterationInfo)
+
+    protected abstract func ReportInvalidIterationTarget(source: TypeSymbol, target: TypeSymbol, location: Location)
+
+    protected func BindForLoop(statement: ForStatementSyntax, loopBinder: BlockDeclarationBinder) -> BoundForStatement {
+        let source = statement.Expression
+        let isAsync = statement.AwaitKeyword.Kind == SyntaxKind.AwaitKeyword
+        if isAsync && !IsAwaitExpressionAllowed() {
+            DiagnosticBagExtensions.ReportAwaitExpressionRequiresAsyncContext(_diagnostics, statement.AwaitKeyword.GetLocation())
+        }
+
+        let pair: (Collection: BoundExpression, Iteration: ForIterationInfo) = if !isAsync && source is RangeExpressionSyntax range {
+            loopBinder.BindForRangeIteration(statement, range)
+        } else {
+            let collection = BindExpression(source)
+            let iteration = if isAsync {
+                ClassifyAwaitForIteration(collection, source)
+            } else {
+                ClassifyForIteration(collection, source)
+            }
+            if statement.ByKeyword.Kind == SyntaxKind.ByKeyword {
+                DiagnosticBagExtensions.ReportRangeForLoopByClauseRequiresRange(_diagnostics, statement.ByKeyword.GetLocation())
+            }
+            (collection, iteration)
+        }
+
+        CacheBoundNode(source, pair.Collection)
+        return loopBinder.BindForTarget(statement, pair.Iteration, pair.Collection)
+    }
+
+    private func BindForTarget(statement: ForStatementSyntax, iteration: ForIterationInfo,
+        collection: BoundExpression) -> BoundForStatement {
+        let element = iteration.ElementType
+        var local: LocalSymbol? = null
+        var filter: BoundIsPatternExpression? = null
+        match statement.Target {
+            null => {}
+            DiscardPatternSyntax => {}
+            IdentifierNameSyntax name => {
+                local = BindForLocal(statement, name.Identifier, null, statement, element)
+            }
+            VariablePatternSyntax {
+                BindingKeyword.Kind: SyntaxKind.None,
+                Designation: TypedVariableDesignationSyntax { Designation: SingleVariableDesignationSyntax single } typed
+            } => {
+                local = BindForLocal(statement, single.Identifier, typed.TypeAnnotation, single, element)
+            }
+            PatternSyntax pattern => {
+                // The element slot belongs to the loop, never to source name lookup.
+                let slot = SourceLocalSymbol("<forPattern>${statement.Span.Start}", element, false, _containingSymbol,
+                    _containingSymbol.ContainingType as NamedTypeSymbol, _containingSymbol.ContainingNamespace,
+                    [statement.GetLocation()], GetDeclaringSyntaxReferences(statement), isImplicitlyDeclared: true)
+                local = slot
+                if BlockDeclarationSyntax.IsDeclarationBindingKeyword(statement.BindingKeyword.Kind) {
+                    CheckPatternBindingKeyword(statement.BindingKeyword, pattern)
+                }
+                filter = BindPatternTest(statement.BindingKeyword, pattern, BoundLocalAccess(slot))
+            }
+            ExpressionOrPatternSyntax invalid => {
+                DiagnosticBagExtensions.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(_diagnostics, invalid.GetLocation())
+            }
+        }
+
+        let body = BindLoopBody(statement.Body)
+        let guarded: BoundStatement = if let condition: BoundIsPatternExpression = filter {
+            BoundIfStatement(condition, body)
+        } else {
+            body
+        }
+        return BoundForStatement(local, iteration, collection, guarded)
+    }
+
+    private func BindForLocal(statement: ForStatementSyntax, identifier: SyntaxToken, annotation: TypeAnnotationClauseSyntax?,
+        declaration: SyntaxNode, element: TypeSymbol) -> SourceLocalSymbol? {
+        if statement.BindingKeyword.Kind == SyntaxKind.VarKeyword {
+            DiagnosticBagExtensions.ReportForIdentifierBindingKeywordMustBeValOrLet(_diagnostics,
+                identifier.ValueText, statement.BindingKeyword.GetLocation())
+        }
+
+        let localType = BindForIterationTargetType(annotation, element)
+        if String.IsNullOrEmpty(identifier.ValueText) || identifier.Text == "_" {
+            return null
+        }
+
+        let local = CreateLocalSymbol(declaration, identifier.ValueText, false, localType)
+        if let single: SingleVariableDesignationSyntax = declaration {
+            CacheBoundNode(single, BoundSingleVariableDesignator(local))
+        }
+        return local
+    }
+
+    private func BindForIterationTargetType(annotation: TypeAnnotationClauseSyntax?, element: TypeSymbol) -> TypeSymbol {
+        let normalized = TypeSymbolNormalization.NormalizeForInference(element)
+        let clause: TypeAnnotationClauseSyntax = annotation else {
+            return if normalized.TypeKind == TypeKind.Error {
+                BindingRuntime.ErrorTypeSymbol
+            } else {
+                normalized
+            }
+        }
+
+        let location = clause.Type.GetLocation()
+        let target = ValidateLocalType(BindTypeSyntaxAndReport(clause.Type), location)
+        let source = normalized.UnwrapLiteralType() ?? normalized
+        if !target.ContainsErrorType() && !source.ContainsErrorType() {
+            let conversion = BindingRuntime.ClassifyConversion(source, target, true)
+            if !conversion.Exists || !conversion.IsImplicit {
+                ReportInvalidIterationTarget(source, target, location)
+                return BindingRuntime.ErrorTypeSymbol
+            }
+        }
+        return target
+    }
+}

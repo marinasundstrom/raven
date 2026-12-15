@@ -204,6 +204,28 @@ for number: string in numbers {
     }
 
     [Fact]
+    public void For_PatternStorageDoesNotShadowSourceNames()
+    {
+        const string source = """
+            let __forPattern0 = "outer"
+            let persons = [(1, "Ada", 20)]
+            for let (1, name, _) in persons {
+                __forPattern0.Length
+            }
+            """;
+
+        var (compilation, tree) = CreateCompilation(source);
+        compilation.EnsureSetup();
+        compilation.GetDiagnostics().ShouldBeEmpty();
+
+        var model = compilation.GetSemanticModel(tree);
+        var use = tree.GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>()
+            .Single(identifier => identifier.Identifier.ValueText == "__forPattern0");
+        var local = model.GetSymbolInfo(use).Symbol.ShouldBeAssignableTo<LocalSymbol>();
+        local.Type.SpecialType.ShouldBe(SpecialType.System_String);
+    }
+
+    [Fact]
     public void For_WithOuterLetPatternTarget_BindsImplicitPatternCaptures()
     {
         const string source = """

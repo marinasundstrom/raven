@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## For statement binding (2026-12-15)
+
+Ported collection dispatch and iteration targets, including typed locals,
+omitted and discard targets, and pattern filters. The outer binder evaluates
+ordinary collections once. The loop binder owns the target and body. The
+concrete C# adapter still selects and locks the loop binder, binds range
+boundaries and supplies runtime iteration classification and diagnostics.
+
+The pattern element slot is implicitly declared and stays out of lookup.
+Removed the redundant loop body lock inside the existing nested execution
+scope. Both sources reuse pattern-header binding and local type validation.
+
+On .NET 11, 246 focused tests, 38 adjacent loop and pattern tests, 6,097 C#
+parity tests and 547 isolated Raven tests passed. ILVerify passed for the
+isolated assembly. No native neoCLR execution was performed.
+
 ## Pattern declarations and guarded exits (2026-12-15)
 
 Moved pattern declaration dispatch, guarded binding and early exit checks into

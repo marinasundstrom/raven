@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Pattern loop storage and source lookup (2026-12-15)
+
+A pattern loop registered its temporary element as a source local named
+`__forPattern0`. Accessing an outer string's `Length` then failed with
+RAV0103 because the binder selected the tuple element instead. Both binders
+now use an implicitly declared local outside the source lookup table.
+ForStatementSemanticTests checks resolution of the original string and
+StatementDeclarationBindingTests checks that only captures enter lookup.
+
 ## Pattern binding cleanup (2026-12-15)
 
 An interrupted pattern could leave provisional locals visible during later

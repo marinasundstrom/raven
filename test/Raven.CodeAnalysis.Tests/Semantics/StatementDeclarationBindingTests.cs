@@ -1270,6 +1270,67 @@ public sealed class StatementDeclarationBindingTests
         Assert.Equal(0, scope.FlowChecks);
     }
 
+    [Theory]
+    [InlineData("for in items", false)]
+    [InlineData("for _ in items", false)]
+    [InlineData("for item in items", true)]
+    [InlineData("for let item in items", true)]
+    public void ForLoopBindsCollectionOutsideTheIterationScope(string header, bool named)
+    {
+        var scope = new Scope();
+        scope.ConfigureDiscard();
+        var loop = new Scope();
+        loop.ConfigureDiscard();
+        var bound = scope.For(header, loop);
+        Assert.Same(scope.Condition, bound.Collection);
+        Assert.Equal(1, scope.SyncIterations);
+        Assert.Equal(0, loop.SyncIterations);
+        Assert.Equal(0, scope.VisibleLocals);
+        Assert.Equal(named ? 1 : 0, loop.VisibleLocals);
+        Assert.Same(bound.Local, Assert.Single(loop.BranchLocals));
+        if (named)
+        {
+            Assert.Same(scope.Item, bound.Local!.Type);
+            Assert.False(bound.Local.IsMutable);
+        }
+        else
+            Assert.Null(bound.Local);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+        Assert.Empty(loop.Diagnostics.AsEnumerable());
+    }
+
+    [Fact]
+    public void ForPatternStorageIsImplicitAndOnlyCapturesEnterLookup()
+    {
+        var scope = new Scope();
+        scope.ConfigureDiscard();
+        var bound = scope.For("for let (item, _) in items", scope);
+        Assert.True(bound.Local!.IsImplicitlyDeclared);
+        Assert.NotSame(bound.Local, scope.Current);
+        Assert.Same(scope.Current, Assert.Single(scope.BranchLocals));
+        Assert.Equal(1, scope.VisibleLocals);
+        Assert.Equal(SyntaxKind.None, scope.PatternKeyword);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+    }
+
+    [Theory]
+    [InlineData("for item in 1..5 by 2", (int)ForIterationKind.Range, null)]
+    [InlineData("for item in items by 2", (int)ForIterationKind.NonGeneric, "RAV2605")]
+    [InlineData("await for item in items", (int)ForIterationKind.Async, "RAV2700")]
+    [InlineData("for var item in items", (int)ForIterationKind.NonGeneric, "RAV0343")]
+    public void ForLoopSelectsIterationAndReportsInvalidModifiers(string header, int kind, string? diagnostic)
+    {
+        var scope = new Scope();
+        scope.ConfigureDiscard();
+        var bound = scope.For(header, scope);
+        Assert.Equal((ForIterationKind)kind, bound.Iteration.Kind);
+        Assert.Equal(kind == (int)ForIterationKind.Range ? 0 : 1, scope.CollectionBinds);
+        if (diagnostic is null)
+            Assert.Empty(scope.Diagnostics.AsEnumerable());
+        else
+            Assert.Equal(diagnostic, Assert.Single(scope.Diagnostics.AsEnumerable()).Id);
+    }
+
     private static CompilationUnitSyntax Parse(string source)
     {
         var tree = SyntaxTree.ParseText(source);
@@ -1388,6 +1449,26 @@ public sealed class StatementDeclarationBindingTests
         public BoundYieldExpression YieldValue(YieldExpressionSyntax syntax)
             => Assert.IsType<BoundYieldExpression>(BindYieldExpression(syntax));
 
+        public int CollectionBinds { get; private set; }
+
+        public BoundForStatement For(string header, Scope loop)
+        {
+            var syntax = Parse(header + " { Observe() }").DescendantNodes().OfType<ForStatementSyntax>().Single();
+            return BindForLoop(syntax, loop);
+        }
+
+        protected override bool IsAwaitExpressionAllowed() => false;
+
+        protected override ForIterationInfo ClassifyAwaitForIteration(BoundExpression collection, ExpressionSyntax iterationSyntax)
+            => new(ForIterationKind.Async, Item);
+
+        protected override (BoundExpression Collection, ForIterationInfo Iteration) BindForRangeIteration(
+            ForStatementSyntax statement, RangeExpressionSyntax range)
+            => (Literal(), new ForIterationInfo(ForIterationKind.Range, Item));
+
+        protected override void ReportInvalidIterationTarget(TypeSymbol source, TypeSymbol target, Location location)
+            => throw new InvalidOperationException();
+
         protected override ForIterationInfo ClassifyForIteration(BoundExpression collection, ExpressionSyntax iterationSyntax)
         {
             SyncIterations++;
@@ -1470,6 +1551,8 @@ public sealed class StatementDeclarationBindingTests
 
         public override BoundExpression BindExpression(ExpressionSyntax expression)
         {
+            if (expression.Parent is ForStatementSyntax)
+                CollectionBinds++;
             if (Condition is not null)
                 return Condition;
             Assert.True(Diagnostics.IsReportingDisabled);
