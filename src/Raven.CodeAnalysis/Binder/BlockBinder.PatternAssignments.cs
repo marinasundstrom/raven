@@ -14,7 +14,7 @@ partial class BlockBinder : PatternAssignmentServices
         => BindStructuralParameterPattern(syntax, input, keyword);
 
     bool PatternAssignmentServices.IsRefutable(TypeSymbol input, BoundPattern pattern)
-        => FindRefutableParameterPattern(input, pattern) is not null;
+        => ParameterPatternCoverage.FindFailure(this, input, pattern) is not null;
 
     void PatternAssignmentServices.Register(BoundPattern pattern) => RegisterConditionLocals(pattern);
 

@@ -26,7 +26,4 @@ partial class BlockBinder : PatternBindingServices
 
     private MethodSymbol? FindDeconstructMethod(TypeSymbol inputType, int parameterCount)
         => DeconstructLookup.Find(this, inputType, parameterCount).Method;
-
-    private static int GetDeconstructParameterOffset(MethodSymbol method)
-        => method.IsExtensionMethod ? 1 : 0;
 }

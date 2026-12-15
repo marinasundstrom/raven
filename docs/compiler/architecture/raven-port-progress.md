@@ -16,6 +16,27 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Parameter pattern coverage (2026-12-15)
+
+C# and Raven now walk nested parameter patterns in source order and
+report RAV1618 on the first component that can fail. The same coverage
+check handles nominal declarations. Existing errors inside the parameter
+suppress follow-on coverage diagnostics. The host still supplies type
+relations, cached patterns, and the general totality check for leaf and
+logical patterns.
+
+Sequence binding and coverage share element and slice typing. Coverage
+sums fixed widths once and reuses the result for the rest slice. An
+inconsistent bound Deconstruct signature fails coverage before indexing
+its outputs. The extension receiver is excluded from that count.
+
+On .NET 11 the baseline passed 603 tests. After adding 15 shared cases,
+618 focused tests and 6,408 C# parity tests passed. The combined isolated
+Raven build passed 218 tests and IL verification. The temporary reference
+retained the earlier probe adjustments for friend access and the closed
+BoundPattern hierarchy. Production metadata was unchanged. This run did
+not exercise a full bootstrap or native neoCLR execution.
+
 ## Assignment scope and existing locals (2026-12-15)
 
 C# and Raven now enter and restore the deconstruction context around

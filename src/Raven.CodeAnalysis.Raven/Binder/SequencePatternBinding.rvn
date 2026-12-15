@@ -93,19 +93,9 @@ internal static class SequencePatternBinding {
         }
 
         let bound = ImmutableArray.CreateBuilder<BoundPattern>(elements.Count)
+        let knownLength: int? = if valid { fixedLength } else { null }
         for i in 0..elements.Count {
-            var expected = item
-            if kinds[i] != ElementKind.Single {
-                var sliceLength: int? = null
-                if valid && fixedLength is int size {
-                    if kinds[i] == ElementKind.FixedSegment {
-                        sliceLength = widths[i]
-                    } else if size >= requiredWidth {
-                        sliceLength = size - requiredWidth
-                    }
-                }
-                expected = services.GetSliceType(source, item, sliceLength)
-            }
+            let expected = ElementType(services, source, item, knownLength, kinds[i], widths[i], requiredWidth)
             bound.Add(services.BindElement(elements[i].Pattern, expected, keyword))
         }
 
@@ -116,5 +106,22 @@ internal static class SequencePatternBinding {
         }
         return BoundPositionalPattern(patternType, bound.MoveToImmutable(), designator, reason,
             rest, widths.MoveToImmutable(), kinds.MoveToImmutable(), isSequence: true)
+    }
+
+    internal static func ElementType(services: SequencePatternServices, input: TypeSymbol, item: TypeSymbol,
+        fixedLength: int?, kind: ElementKind, width: int, requiredWidth: int) -> TypeSymbol {
+        if kind == ElementKind.Single {
+            return item
+        }
+
+        var length: int? = null
+        if fixedLength is int size {
+            if kind == ElementKind.FixedSegment {
+                length = width
+            } else if size >= requiredWidth {
+                length = size - requiredWidth
+            }
+        }
+        return services.GetSliceType(input, item, length)
     }
 }

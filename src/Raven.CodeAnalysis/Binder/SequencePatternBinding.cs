@@ -92,26 +92,29 @@ internal static class SequencePatternBinding
         var bound = ImmutableArray.CreateBuilder<BoundPattern>(elements.Count);
         for (var i = 0; i < elements.Count; i++)
         {
-            var expected = item;
-            if (kinds[i] != ElementKind.Single)
-            {
-                int? sliceLength = null;
-                if (valid && fixedLength is int size)
-                {
-                    if (kinds[i] == ElementKind.FixedSegment)
-                        sliceLength = widths[i];
-                    else if (size >= requiredWidth)
-                        sliceLength = size - requiredWidth;
-                }
-
-                expected = services.GetSliceType(source, item, sliceLength);
-            }
-
+            var expected = ElementType(services, source, item, valid ? fixedLength : null, kinds[i], widths[i], requiredWidth);
             bound.Add(services.BindElement(elements[i].Pattern, expected, keyword));
         }
 
         var designator = keyword is null ? services.BindDesignation(syntax.Designation, input) : null;
         return new BoundPositionalPattern(patternType, bound.MoveToImmutable(), designator, reason,
             rest, widths.MoveToImmutable(), kinds.MoveToImmutable(), isSequence: true);
+    }
+
+    internal static TypeSymbol ElementType(SequencePatternServices services, TypeSymbol input, TypeSymbol item,
+        int? fixedLength, ElementKind kind, int width, int requiredWidth)
+    {
+        if (kind == ElementKind.Single)
+            return item;
+
+        int? length = null;
+        if (fixedLength is int size)
+        {
+            if (kind == ElementKind.FixedSegment)
+                length = width;
+            else if (size >= requiredWidth)
+                length = size - requiredWidth;
+        }
+        return services.GetSliceType(input, item, length);
     }
 }

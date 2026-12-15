@@ -1,0 +1,206 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal interface ParameterPatternServices {
+    val Sequence: SequencePatternServices { get; }
+
+    val Positional: PositionalPatternServices { get; }
+
+    func Unwrap(input: TypeSymbol) -> TypeSymbol
+
+    func CanBeNull(input: TypeSymbol) -> bool
+
+    func CanAssign(target: TypeSymbol, source: TypeSymbol) -> bool
+
+    func IsTotal(input: TypeSymbol, pattern: BoundPattern) -> bool
+
+    func CachedPattern(syntax: PatternSyntax) -> BoundPattern?
+}
+
+internal readonly record struct ParameterPatternFailure(InputType: TypeSymbol, Pattern: BoundPattern)
+
+internal static class ParameterPatternCoverage {
+    internal static func Validate(services: ParameterPatternServices, diagnostics: DiagnosticBag,
+        syntax: PatternSyntax, input: TypeSymbol, pattern: BoundPattern) -> unit {
+        // An existing binding error already explains an invalid shape or type.
+        for diagnostic in diagnostics.AsEnumerable() {
+            if diagnostic.Severity == DiagnosticSeverity.Error &&
+                diagnostic.Location.SourceTree == syntax.SyntaxTree &&
+                syntax.Span.Contains(diagnostic.Location.SourceSpan) {
+                return
+            }
+        }
+
+        let failure: ParameterPatternFailure = FindFailure(services, input, pattern) else {
+            if !CanEmit(pattern) {
+                DiagnosticBagExtensions.ReportParameterPatternContextNotSupported(diagnostics,
+                    "with this nested pattern form", syntax.GetLocation())
+            }
+            return
+        }
+
+        var failedSyntax = syntax
+        for node in syntax.DescendantNodesAndSelf() {
+            if node is PatternSyntax candidate && Object.ReferenceEquals(services.CachedPattern(candidate), failure.Pattern) {
+                failedSyntax = candidate
+                break
+            }
+        }
+        DiagnosticBagExtensions.ReportRefutableParameterPattern(diagnostics,
+            failure.InputType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), failedSyntax.GetLocation())
+    }
+
+    private static func CanEmit(pattern: BoundPattern) -> bool {
+        match pattern {
+            BoundDeclarationPattern or BoundDiscardPattern => {
+                return true
+            }
+            BoundPositionalPattern positional => {
+                for element in positional.Elements {
+                    if !CanEmit(element) {
+                        return false
+                    }
+                }
+                return true
+            }
+            BoundDeconstructPattern deconstruction => {
+                for argument in deconstruction.Arguments {
+                    if !CanEmit(argument) {
+                        return false
+                    }
+                }
+                return true
+            }
+            BoundPropertyPattern property => {
+                for member in property.Properties {
+                    if !CanEmit(member.Pattern) {
+                        return false
+                    }
+                }
+                return true
+            }
+            BoundDictionaryPattern dictionary => {
+                for entry in dictionary.Entries {
+                    if !CanEmit(entry.Pattern) {
+                        return false
+                    }
+                }
+                return true
+            }
+            _ => {
+                return false
+            }
+        }
+    }
+
+    internal static func FindFailure(services: ParameterPatternServices, source: TypeSymbol,
+        pattern: BoundPattern) -> ParameterPatternFailure? {
+        let input = services.Unwrap(source)
+        if input.TypeKind == TypeKind.Error || pattern.Type?.TypeKind == TypeKind.Error || pattern.Reason != BoundExpressionReason.None {
+            return null
+        }
+
+        match pattern {
+            BoundPositionalPattern positional => {
+                if services.CanBeNull(input) {
+                    return ParameterPatternFailure(input, pattern)
+                }
+                if positional.IsSequence {
+                    return CheckSequence(services, input, positional)
+                }
+
+                let types = services.Positional.GetElementTypes(input)
+                if types.Length != positional.Elements.Length {
+                    return ParameterPatternFailure(input, pattern)
+                }
+                for i in 0..types.Length {
+                    if let failure: ParameterPatternFailure = FindFailure(services, types[i], positional.Elements[i]) {
+                        return failure
+                    }
+                }
+                return null
+            }
+            BoundDeconstructPattern deconstruction => {
+                if services.CanBeNull(input) ||
+                    deconstruction.NarrowedType is TypeSymbol receiver && !services.CanAssign(receiver, input) {
+                    return ParameterPatternFailure(input, pattern)
+                }
+
+                let method = deconstruction.DeconstructMethod
+                let parameters = method.Parameters
+                let offset = if method.IsExtensionMethod { 1 } else { 0 }
+                if parameters.Length - offset != deconstruction.Arguments.Length {
+                    return ParameterPatternFailure(input, pattern)
+                }
+                for i in 0..deconstruction.Arguments.Length {
+                    if let failure: ParameterPatternFailure = FindFailure(services, parameters[i + offset].Type, deconstruction.Arguments[i]) {
+                        return failure
+                    }
+                }
+                return null
+            }
+            BoundPropertyPattern property => {
+                if services.CanBeNull(input) ||
+                    property.NarrowedType is TypeSymbol narrowed && !services.CanAssign(narrowed, input) {
+                    return ParameterPatternFailure(input, pattern)
+                }
+                for member in property.Properties {
+                    if let failure: ParameterPatternFailure = FindFailure(services, member.Type, member.Pattern) {
+                        return failure
+                    }
+                }
+                return null
+            }
+            BoundDictionaryPattern dictionary => {
+                // No key is guaranteed to exist.
+                if services.CanBeNull(input) || !dictionary.Entries.IsEmpty {
+                    return ParameterPatternFailure(input, pattern)
+                }
+                return null
+            }
+            _ => {
+                if services.IsTotal(input, pattern) {
+                    return null
+                }
+                return ParameterPatternFailure(input, pattern)
+            }
+        }
+    }
+
+    private static func CheckSequence(services: ParameterPatternServices, input: TypeSymbol,
+        pattern: BoundPositionalPattern) -> ParameterPatternFailure? {
+        var required = 0
+        for width in pattern.ElementWidths {
+            if width > 0 {
+                required += width
+            }
+        }
+
+        let rest = pattern.RestIndex >= 0
+        let length = (input as ArrayTypeSymbol)?.FixedLength
+        let covered = if length is int size {
+            if rest { required <= size } else { required == size }
+        } else {
+            rest && required == 0
+        }
+        if !covered {
+            return ParameterPatternFailure(input, pattern)
+        }
+        let item: TypeSymbol = services.Sequence.GetElementType(input) else {
+            return ParameterPatternFailure(input, pattern)
+        }
+
+        for i in 0..pattern.Elements.Length {
+            let expected = SequencePatternBinding.ElementType(services.Sequence, input, item, length,
+                pattern.ElementKinds[i], pattern.ElementWidths[i], required)
+            if let failure: ParameterPatternFailure = FindFailure(services, expected, pattern.Elements[i]) {
+                return failure
+            }
+        }
+        return null
+    }
+}

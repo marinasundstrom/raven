@@ -209,7 +209,111 @@ public sealed class DeconstructPatternBindingTests
         Assert.Empty(services.Patterns);
     }
 
-    private sealed class DispatchServices : Services, PatternAssignmentServices, DeconstructionAssignmentServices, BoundNodeTypeProvider
+    [Theory]
+    [InlineData(2, false, true)]
+    [InlineData(3, false, false)]
+    [InlineData(null, false, false)]
+    [InlineData(3, true, true)]
+    [InlineData(2, true, true)]
+    [InlineData(1, true, false)]
+    [InlineData(null, true, false)]
+    public void SequenceCoverageUsesGuaranteedLengthAndRemainingSlice(int? length, bool rest, bool covered)
+    {
+        var services = new DispatchServices();
+        var input = Make<ArrayTypeSymbol>(SymbolKind.Type, "Values", TypeKind.Array);
+        Set(input, "get_FixedLength", length);
+        var item = new BoundDiscardPattern(services.Narrowed);
+        var pattern = new BoundPositionalPattern(input, rest ? [item, item] : [item],
+            restIndex: rest ? 1 : -1, elementWidths: rest ? [2, -1] : [2],
+            elementKinds: rest ? [BoundPositionalPattern.SequenceElementKind.FixedSegment, BoundPositionalPattern.SequenceElementKind.RestSegment]
+                : [BoundPositionalPattern.SequenceElementKind.FixedSegment], isSequence: true);
+        var failure = ParameterPatternCoverage.FindFailure(services, input, pattern);
+        Assert.Equal(covered, failure is null);
+        if (!covered)
+        {
+            Assert.Same(pattern, failure!.Value.Pattern);
+            Assert.Empty(services.SliceLengths);
+        }
+        else
+        {
+            Assert.Equal<int?>(rest ? [2, length - 2] : [2], services.SliceLengths);
+        }
+    }
+
+    [Fact]
+    public void RestOnlyParameterAcceptsEveryArrayLength()
+    {
+        var services = new DispatchServices();
+        var input = Make<ArrayTypeSymbol>(SymbolKind.Type, "Values", TypeKind.Array);
+        Set(input, "get_FixedLength", null);
+        var pattern = new BoundPositionalPattern(input, [new BoundDiscardPattern(input)],
+            restIndex: 0, elementWidths: [-1], elementKinds: [BoundPositionalPattern.SequenceElementKind.RestSegment],
+            isSequence: true);
+        var syntax = SyntaxFactory.ParsePattern("[..items]");
+        ParameterPatternCoverage.Validate(services, services.Diagnostics, syntax, input, pattern);
+        Assert.True(services.Diagnostics.IsEmpty);
+        Assert.Null(Assert.Single(services.SliceLengths));
+    }
+
+    [Fact]
+    public void IncompleteDeconstructSignatureFailsBeforeIndexingOutputs()
+    {
+        var services = new DispatchServices();
+        var pattern = new BoundDeconstructPattern(services.Input, services.Input, null, services.Method(true, 0),
+            [new BoundDiscardPattern(services.Input)]);
+        var failure = ParameterPatternCoverage.FindFailure(services, services.Input, pattern);
+        Assert.NotNull(failure);
+        Assert.Same(pattern, failure.Value.Pattern);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NominalCoverageReportsTheFirstFailingOutputAndSkipsTheReceiver(bool extension)
+    {
+        var services = new DispatchServices();
+        var method = services.Method(extension, 3);
+        var firstFailure = new BoundConstantPattern(new BoundTypeExpression(services.Input));
+        var pattern = new BoundDeconstructPattern(services.Input, services.Input, null, method,
+            [new BoundDiscardPattern(services.Input), firstFailure, new BoundConstantPattern(new BoundTypeExpression(services.Input))]);
+        var failure = ParameterPatternCoverage.FindFailure(services, services.Input, pattern);
+        Assert.NotNull(failure);
+        Assert.Same(firstFailure, failure.Value.Pattern);
+        Assert.Equal("B", failure.Value.InputType.Name);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ParameterCoverageLocatesNestedFailureUnlessBindingAlreadyFailed(bool existingError)
+    {
+        var services = new DispatchServices();
+        services.Types = [services.Input, services.Narrowed];
+        Set(services.Narrowed, "get_SpecialType", SpecialType.System_Int32);
+        var syntax = Parse("_, 1");
+        var child = syntax.Elements[1].Pattern;
+        var constant = new BoundConstantPattern(new BoundTypeExpression(services.Narrowed));
+        var pattern = new BoundPositionalPattern(services.Input, [new BoundDiscardPattern(services.Input), constant]);
+        services.CachePattern(child, constant);
+        if (existingError)
+            services.Diagnostics.ReportThisValueIsNotMutable(child.GetLocation());
+        ParameterPatternCoverage.Validate(services, services.Diagnostics, syntax, services.Input, pattern);
+        var diagnostic = Assert.Single(services.Diagnostics.AsEnumerable());
+        Assert.Equal(!existingError, diagnostic.Id == "RAV1618");
+        Assert.Equal(child.Span, diagnostic.Location.SourceSpan);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void OnlyNonNullableInputsGuaranteeAnEmptyDictionaryPattern(bool nullable)
+    {
+        var services = new DispatchServices { NullableInput = nullable };
+        var pattern = new BoundDictionaryPattern(services.Input, services.Input, services.Input, services.Narrowed, null, []);
+        Assert.Equal(nullable, ParameterPatternCoverage.FindFailure(services, services.Input, pattern) is not null);
+    }
+
+    private sealed class DispatchServices : Services, PatternAssignmentServices, DeconstructionAssignmentServices, BoundNodeTypeProvider, ParameterPatternServices
     {
         public List<string> LocalLookups { get; } = [];
         public List<ExpressionSyntax> Targets { get; } = [];
@@ -283,7 +387,20 @@ public sealed class DeconstructPatternBindingTests
         }
 
         public TypeSymbol GetElementType(TypeSymbol input) => Narrowed;
-        public TypeSymbol GetSliceType(TypeSymbol input, TypeSymbol element, int? length) => input;
+        public List<int?> SliceLengths { get; } = [];
+        public bool NullableInput { get; init; }
+        public SequencePatternServices Sequence => this;
+        public TypeSymbol Unwrap(TypeSymbol input) => input;
+        public bool CanBeNull(TypeSymbol input) => NullableInput;
+        public bool IsTotal(TypeSymbol input, BoundPattern pattern) => pattern is BoundDiscardPattern or BoundDeclarationPattern;
+        public BoundPattern? CachedPattern(PatternSyntax syntax) => Patterns.FirstOrDefault(entry => entry.Syntax == syntax).Pattern;
+
+        public TypeSymbol GetSliceType(TypeSymbol input, TypeSymbol element, int? length)
+        {
+            SliceLengths.Add(length);
+            return input;
+        }
+
         public BoundPattern BindElement(PatternSyntax syntax, TypeSymbol type, SyntaxKind? keyword) => BindArgument(syntax, type);
         public void ReportInvalidDeconstruction(TypeSymbol type, Location location) => throw new InvalidOperationException();
 
