@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Reflection field attribute import (2026-12-15)
+
+Field symbols now use the reflection attribute factory in both sources.
+The missing attributes originally caused four .NET failures for direct and
+conditional null writes to fields with AllowNull or DisallowNull. The
+metadata baseline passed 82 cases. The combined importer and assignment
+check passed 120 cases, including all eight field and property write cases.
+All ten shared PE field tests passed in both implementations. Two new
+cases check attribute projection, cache reuse and absence of runtime loads.
+
+The isolated Raven probe compiled the field symbol, its generated visitor
+partial and the field provider alongside the binder components. In addition
+to the array-access probe's reference adjustments, it renamed the old field
+symbol and field provider in a temporary snapshot to avoid duplicate types.
+ILVerify passed. No native neoCLR image change or execution is implied.
+
 ## Array and indexer assignment binding (2026-12-15)
 
 C# and Raven share the assignment rules for directly indexed and previously

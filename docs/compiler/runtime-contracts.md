@@ -93,6 +93,16 @@ the corresponding tree in a later snapshot. A diagnostic without a
 matching source or with a span outside the destination is left unchanged.
 This does not reconstruct source coordinates inside generated macro code.
 
+## Imported field attributes (.NET only, 2026-12-15)
+
+The reflection field provider also resolves attribute types. Imported fields
+project custom attributes through the same metadata factory as properties.
+The field symbol caches the immutable result, including an empty result.
+Reading attributes uses the metadata field without resolving or executing a
+runtime field. Substituted fields forward the original field's attributes.
+This changes reflection import only. Native neoCLR image readers must supply
+equivalent attributes through their own symbol implementations.
+
 ## Generic property and indexer access (2026-12-15)
 
 The binder includes indexers from a type parameter's class and interface

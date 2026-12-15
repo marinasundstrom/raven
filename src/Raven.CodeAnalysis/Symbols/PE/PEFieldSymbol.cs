@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Reflection;
 
 using Raven.CodeAnalysis.Documentation;
@@ -14,6 +15,7 @@ internal partial class PEFieldSymbol : PESymbol, FieldSymbol
     private TypeSymbol? _type;
     private Accessibility? _accessibility;
     private FieldInfo? _runtimeFieldInfo;
+    private ImmutableArray<AttributeData> _attributes;
 
     public PEFieldSymbol(ReflectionFieldTypeProvider reflectionTypeLoader, FieldInfo fieldInfo, NamedTypeSymbol containingType, Location[] locations)
         : base(containingType, containingType, containingType.ContainingNamespace, locations)
@@ -46,6 +48,30 @@ internal partial class PEFieldSymbol : PESymbol, FieldSymbol
             _isRequired ??= _fieldInfo.GetCustomAttributesData().Any(attribute => attribute.AttributeType.FullName == "System.Runtime.CompilerServices.RequiredMemberAttribute");
             return _isRequired.Value;
         }
+    }
+
+    public override ImmutableArray<AttributeData> GetAttributes()
+    {
+        if (!_attributes.IsDefault)
+            return _attributes;
+
+        try
+        {
+            var attributes = _fieldInfo.GetCustomAttributesData();
+            if (attributes.Count == 0)
+                return _attributes = ImmutableArray<AttributeData>.Empty;
+
+            var builder = ImmutableArray.CreateBuilder<AttributeData>(attributes.Count);
+            foreach (var attribute in attributes)
+                if (PEAttributeDataFactory.Create(_reflectionTypeLoader, attribute) is { } data)
+                    builder.Add(data);
+            _attributes = builder.DrainToImmutable();
+        }
+        catch
+        {
+            _attributes = ImmutableArray<AttributeData>.Empty;
+        }
+        return _attributes;
     }
 
     public override Accessibility DeclaredAccessibility

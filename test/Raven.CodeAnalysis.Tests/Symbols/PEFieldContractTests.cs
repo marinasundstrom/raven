@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 
 using Raven.CodeAnalysis.Metadata;
@@ -58,6 +60,21 @@ public sealed class PEFieldContractTests
         Assert.EndsWith("." + name, field.DocumentationMemberId);
     }
 
+    [Theory]
+    [InlineData(nameof(Fields.AcceptsNull), typeof(AllowNullAttribute))]
+    [InlineData(nameof(Fields.RejectsNull), typeof(DisallowNullAttribute))]
+    public void InputAttributesAreImportedOnceWithoutResolvingTheRuntimeField(string name, Type expected)
+    {
+        var provider = new Provider();
+        var field = Create(name, provider);
+        var attributes = field.GetAttributes();
+        var attribute = Assert.Single(attributes);
+        Assert.Equal(expected.Name, attribute.AttributeClass?.Name);
+        Assert.True(attributes == field.GetAttributes());
+        Assert.Equal(1, provider.AttributeReads);
+        Assert.Equal(0, provider.RuntimeReads);
+    }
+
     [Fact]
     public void GeneratedVisitorsDispatchToField()
     {
@@ -78,6 +95,22 @@ public sealed class PEFieldContractTests
         public FieldInfo? RuntimeField { get; set; }
         public int TypeReads { get; private set; }
         public int RuntimeReads { get; private set; }
+
+        public int AttributeReads { get; private set; }
+
+        public NamedTypeSymbol? GetTypeByMetadataName(string metadataName)
+        {
+            if (metadataName != typeof(AllowNullAttribute).FullName && metadataName != typeof(DisallowNullAttribute).FullName)
+                return null;
+            AttributeReads++;
+            var type = MetadataSymbolFixture.Named("System.Runtime", metadataName);
+            var constructor = MetadataSymbolFixture.Make<MethodSymbol>(SymbolKind.Method, ".ctor");
+            MetadataSymbolFixture.Set(constructor, "get_Parameters", ImmutableArray<ParameterSymbol>.Empty);
+            MetadataSymbolFixture.Set(type, "GetMembers", ImmutableArray.Create<Symbol>(constructor));
+            return type;
+        }
+
+        public TypeSymbol? ResolveType(Type type) => null;
 
         public TypeSymbol? ResolveType(FieldInfo field)
         {
@@ -105,6 +138,8 @@ public sealed class PEFieldContractTests
 
     public sealed class Fields
     {
+        [AllowNull] public string AcceptsNull = "";
+        [DisallowNull] public string? RejectsNull;
         public int Mutable;
         public readonly int ReadOnly;
         public const int Constant = 42;

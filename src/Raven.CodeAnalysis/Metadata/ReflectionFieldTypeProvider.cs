@@ -2,7 +2,7 @@ using System.Reflection;
 
 namespace Raven.CodeAnalysis.Metadata;
 
-internal interface ReflectionFieldTypeProvider
+internal interface ReflectionFieldTypeProvider : ReflectionAttributeTypeProvider
 {
     TypeSymbol ErrorTypeSymbol { get; }
 
