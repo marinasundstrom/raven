@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Predefined types and explicit invocation arguments (2026-12-15)
+
+Ported keyword resolution and the overload resolver's fallback for explicit
+type arguments. The binder and compilation now share the mapping. Target
+contracts retain control of the char keyword. The fallback handles both
+unit spellings and ignores trivia inside qualified names. Nested generic
+constructions remain the responsibility of the full binder.
+
+On .NET 11, 348 focused tests and 5,675 C# parity cases passed. The isolated
+Raven assembly passed IL verification and 149 tests, including all 23 new
+shared cases. The native target policy was exercised on the .NET host.
+Native neoCLR execution remains unverified.
+
 ## Retired declaration walker (2026-12-15)
 
 Removed the private `Compilation.AnalyzeMemberDeclaration` recursion and its

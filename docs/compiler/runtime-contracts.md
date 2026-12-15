@@ -1,5 +1,11 @@
 # Runtime Contracts
 
+## Predefined types and explicit type arguments (2026-12-15)
+
+The binder, `Compilation.ResolvePredefinedType` and the overload resolver share the keyword mapping in `TypeSyntaxLookup`. The runtime contract still controls `char`. A malformed predefined node returns the compilation error symbol. Direct binding of built-in types skips collecting imports and type parameters but still applies target normalization and nullable checks.
+
+When bound type arguments are unavailable, direct and member invocations preserve argument order and unresolved slots. The fallback handles predefined types, `()`, identifiers and qualified metadata names. Qualified names use token values so spaces and comments do not enter the metadata key. Nested generic constructions still require the full binder.
+
 ## Special types during metadata import (2026-12-15)
 
 A metadata provider can query a special type before the core assembly has loaded. A miss at that point returns an error type with no containing symbol. The compiler does not cache import-time hits or misses. Once setup completes, ordinary queries prefer the configured core assembly and stable misses use the compilation error symbol.

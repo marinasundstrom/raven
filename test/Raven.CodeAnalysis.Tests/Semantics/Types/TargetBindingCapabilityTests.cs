@@ -4,6 +4,24 @@ namespace Raven.CodeAnalysis.Tests;
 
 public sealed class TargetBindingCapabilityTests
 {
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNetMalformedPredefinedTypeReturnsAnErrorSymbol()
+    {
+        var compilation = Create("");
+        var syntax = SyntaxFactory.PredefinedType(SyntaxFactory.Identifier("Invalid"));
+        Assert.Same(compilation.ErrorTypeSymbol, compilation.ResolvePredefinedType(syntax));
+        Assert.Same(compilation.ErrorTypeSymbol, TypeSyntaxLookup.ResolveTypeArgument(compilation, syntax));
+    }
+
+    [Fact, Trait("Target", "DotNet")]
+    public void DotNetQualifiedTypeArgumentLookupIgnoresTrivia()
+    {
+        var compilation = Create("class Consumer { static func Read(value: System . String) {} }");
+        var syntax = Assert.Single(compilation.SyntaxTrees.Single().GetRoot().DescendantNodes().OfType<QualifiedNameSyntax>());
+        var type = TypeSyntaxLookup.ResolveTypeArgument(compilation, syntax);
+        Assert.Equal(SpecialType.System_String, type.SpecialType);
+    }
+
     [Fact]
     [Trait("Target", "DotNet")]
     public void DotNetDefaultKeepsReturnTypeAsAnOrdinaryGenericName()

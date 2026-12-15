@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Predefined type queries now return the compilation error symbol for invalid keyword tokens. Overload resolution recognizes `()` and ignores trivia inside qualified names when recovering explicit type arguments.
+
 - 2026-12-15: Special-type queries made while loading references no longer require a global namespace or retain a provisional result after setup.
 
 - 2026-12-15: Compilation setup now reloads references after a failed attempt so the new module does not retain imported assemblies from the failed metadata session.

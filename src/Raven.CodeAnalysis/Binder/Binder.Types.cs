@@ -116,6 +116,12 @@ internal abstract partial class Binder
 
     public ResolveTypeResult BindTypeSyntax(TypeSyntax syntax, TypeResolutionOptions? options)
     {
+        // Built-in names cannot be shadowed by imports or type parameters.
+        if (syntax is PredefinedTypeSyntax predefined)
+            return FinishTypeResolution(syntax, BindPredefined(predefined));
+        if (syntax is UnitTypeSyntax)
+            return FinishTypeResolution(syntax, BindUnit());
+
         options ??= new TypeResolutionOptions();
 
         // Binder-scope type parameters (method + containing types etc)
@@ -146,7 +152,7 @@ internal abstract partial class Binder
             IdentifierNameSyntax id => BindIdentifier(id, typeParams, importedScopes, allowBinderLookup),
             GenericNameSyntax g => BindGenericName(g, typeParams, importedScopes, allowBinderLookup),
             QualifiedNameSyntax q => BindQualifiedName(q, typeParams, importedScopes, allowBinderLookup),
-            PredefinedTypeSyntax p => BindPredefined(p, importedScopes),
+            PredefinedTypeSyntax p => BindPredefined(p),
             UnitTypeSyntax => BindUnit(),
             ParenthesizedTypeSyntax p => BindTypeCore(p.Type, typeParams, importedScopes, allowBinderLookup),
             TupleTypeSyntax t => BindTuple(t, typeParams, importedScopes, allowBinderLookup),
@@ -160,6 +166,11 @@ internal abstract partial class Binder
             _ => Fail(syntax, TypeResolutionFailureKind.UnsupportedTypeSyntax)
         };
 
+        return FinishTypeResolution(syntax, result);
+    }
+
+    private ResolveTypeResult FinishTypeResolution(TypeSyntax syntax, ResolveTypeResult result)
+    {
         if (result.Success)
         {
             var (type, definition) = Compilation.NormalizeResolvedTypeForTarget(
@@ -635,33 +646,9 @@ internal abstract partial class Binder
     // Predefined
     // -----------------------------
 
-    private ResolveTypeResult BindPredefined(
-        PredefinedTypeSyntax p,
-        IReadOnlyList<NamespaceOrTypeSymbol> importedScopes)
+    private ResolveTypeResult BindPredefined(PredefinedTypeSyntax p)
     {
-        var specialType = p.Keyword.Kind switch
-        {
-            SyntaxKind.IntKeyword => SpecialType.System_Int32,
-            SyntaxKind.UIntKeyword => SpecialType.System_UInt32,
-            SyntaxKind.LongKeyword => SpecialType.System_Int64,
-            SyntaxKind.ULongKeyword => SpecialType.System_UInt64,
-            SyntaxKind.ShortKeyword => SpecialType.System_Int16,
-            SyntaxKind.UShortKeyword => SpecialType.System_UInt16,
-            SyntaxKind.SByteKeyword => SpecialType.System_SByte,
-            SyntaxKind.BoolKeyword => SpecialType.System_Boolean,
-            SyntaxKind.StringKeyword => SpecialType.System_String,
-            SyntaxKind.CharKeyword when Compilation.SupportsCharKeyword => SpecialType.System_Char,
-            SyntaxKind.FloatKeyword => SpecialType.System_Single,
-            SyntaxKind.DoubleKeyword => SpecialType.System_Double,
-            SyntaxKind.DecimalKeyword => SpecialType.System_Decimal,
-            SyntaxKind.ByteKeyword => SpecialType.System_Byte,
-            SyntaxKind.ObjectKeyword => SpecialType.System_Object,
-            SyntaxKind.NIntKeyword => SpecialType.System_IntPtr,
-            SyntaxKind.NUIntKeyword => SpecialType.System_UIntPtr,
-            SyntaxKind.UnitKeyword => SpecialType.System_Unit,
-            _ => SpecialType.None
-        };
-
+        var specialType = TypeSyntaxLookup.GetPredefinedSpecialType(Compilation, p.Keyword.Kind);
         if (specialType is SpecialType.None)
             return Fail(p, TypeResolutionFailureKind.UnknownPredefinedKeyword);
 

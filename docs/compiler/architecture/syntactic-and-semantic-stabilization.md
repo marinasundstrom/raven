@@ -1,5 +1,11 @@
 # Syntactic and semantic stabilization
 
+## Predefined and explicit type lookup (2026-12-15)
+
+Two .NET regressions failed before the port. A malformed predefined node threw from the public compilation API, and `System . String` resolved to the error type during overload fallback because the lookup included whitespace. Both implementations now use the same keyword mapping and normalize qualified names through token values. Shared tests also cover the `()` spelling of unit, which had fallen through to the error case.
+
+The fallback builds an exact-size immutable array and transfers its storage. Direct predefined and unit queries in the bootstrap binder bypass scope collection while retaining the final target checks. No parser or language syntax changed.
+
 ## Special-type resolution during reference import (2026-12-15)
 
 The live .NET regression queried `System.String` before the core library loaded. With no references imported, creating the error type tried to merge an empty set of namespaces and threw. With another assembly present, the compiler cached the error and returned it even after loading the core library.

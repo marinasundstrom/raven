@@ -1,6 +1,6 @@
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation
+public partial class Compilation : TypeSyntaxLookupServices
 {
     private Targets.LockMethods? _lockMethods;
 
@@ -25,7 +25,7 @@ public partial class Compilation
     internal bool SupportsFunctionTypeMethods => _target.RuntimeContract.SupportsFunctionTypeMethods;
     internal bool SupportsFunctionReturnTypeProjection => _target.RuntimeContract.SupportsFunctionReturnTypeProjection;
     internal bool SupportsIntersectionTypes => _target.RuntimeContract.SupportsIntersectionTypes;
-    internal bool SupportsCharKeyword => _target.RuntimeContract.SupportsCharKeyword;
+    bool TypeSyntaxLookupServices.SupportsCharKeyword => _target.RuntimeContract.SupportsCharKeyword;
 
     internal (TypeSymbol Type, NamedTypeSymbol? Definition) NormalizeResolvedTypeForTarget(
         TypeSymbol type, NamedTypeSymbol? definition)

@@ -37,7 +37,7 @@ internal sealed class OverloadResolver
         public IOverloadResolutionLogger? Logger => compilation.Options.OverloadResolutionLogger;
 
         public ImmutableArray<TypeSymbol> GetExplicitTypeArguments(SyntaxNode? callSyntax)
-            => OverloadResolver.GetExplicitTypeArguments(callSyntax, compilation);
+            => TypeSyntaxLookup.GetExplicitTypeArguments(compilation, callSyntax);
 
         public MethodSymbol? InferCandidate(MethodSymbol candidate, BoundExpression? receiver, BoundArgument[] arguments,
             ImmutableArray<TypeSymbol> explicitTypeArguments, out TypeArgumentConstraintFailure? constraintFailure)
@@ -66,48 +66,6 @@ internal sealed class OverloadResolver
         var assemblyName = containingType.ContainingAssembly?.Name ?? string.Empty;
         var metadataName = containingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
         return $"{assemblyName}|{metadataName}";
-    }
-
-    private static ImmutableArray<TypeSymbol> GetExplicitTypeArguments(SyntaxNode? callSyntax, Compilation compilation)
-    {
-        // Fallback: Only used if the binder cannot provide explicit type arguments.
-        // We only support explicit method type arguments from invocation receivers like:
-        //   items.CountItems<double>(2)
-        // where the member name is a GenericNameSyntax.
-        if (callSyntax is not InvocationExpressionSyntax inv)
-            return ImmutableArray<TypeSymbol>.Empty;
-
-        // InvocationExpressionSyntax.Expression can be IdentifierNameSyntax, MemberAccessExpressionSyntax, etc.
-        // We only care about the right-most name being a GenericNameSyntax.
-        GenericNameSyntax? genericName = null;
-
-        if (inv.Expression is MemberAccessExpressionSyntax ma)
-            genericName = ma.Name as GenericNameSyntax;
-        else if (inv.Expression is IdentifierNameSyntax)
-            genericName = null;
-        else if (inv.Expression is GenericNameSyntax g)
-            genericName = g;
-
-        if (genericName is null)
-            return ImmutableArray<TypeSymbol>.Empty;
-
-        // Bind the explicit type arguments using a binder-independent binder helper.
-        // We can’t bind types here without a binder, so we only support predefined/identifier types
-        // through the compilation’s type resolver via metadata/predefined lookup.
-        // If a type arg can’t be resolved, we keep it as ErrorType to let resolution fail gracefully.
-        var args = genericName.TypeArgumentList.Arguments;
-        if (args.Count == 0)
-            return ImmutableArray<TypeSymbol>.Empty;
-
-        var builder = ImmutableArray.CreateBuilder<TypeSymbol>(args.Count);
-        for (int i = 0; i < args.Count; i++)
-        {
-            var ts = args[i];
-            var resolved = compilation.TryBindTypeSyntaxWithoutBinder(ts.Type);
-            builder.Add(resolved ?? compilation.ErrorTypeSymbol);
-        }
-
-        return builder.ToImmutable();
     }
 
     internal static MethodSymbol? ApplyTypeArgumentInference(

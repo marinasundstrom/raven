@@ -745,37 +745,7 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     SourceNamespaceSymbol TypeConstructionServices.SourceGlobalNamespace => SourceGlobalNamespace;
 
     public TypeSymbol ResolvePredefinedType(PredefinedTypeSyntax predefinedType)
-    {
-        var keywordKind = predefinedType.Keyword.Kind;
-        if (keywordKind == SyntaxKind.CharKeyword && !SupportsCharKeyword)
-            return ErrorTypeSymbol;
-
-        var specialType = keywordKind switch
-        {
-            SyntaxKind.BoolKeyword => SpecialType.System_Boolean,
-            SyntaxKind.CharKeyword => SpecialType.System_Char,
-            SyntaxKind.SByteKeyword => SpecialType.System_SByte,
-            SyntaxKind.ShortKeyword => SpecialType.System_Int16,
-            SyntaxKind.UShortKeyword => SpecialType.System_UInt16,
-            SyntaxKind.DoubleKeyword => SpecialType.System_Double,
-            SyntaxKind.DecimalKeyword => SpecialType.System_Decimal,
-            SyntaxKind.FloatKeyword => SpecialType.System_Single,
-            SyntaxKind.IntKeyword => SpecialType.System_Int32,
-            SyntaxKind.UIntKeyword => SpecialType.System_UInt32,
-            SyntaxKind.LongKeyword => SpecialType.System_Int64,
-            SyntaxKind.ULongKeyword => SpecialType.System_UInt64,
-            SyntaxKind.NIntKeyword => SpecialType.System_IntPtr,
-            SyntaxKind.NUIntKeyword => SpecialType.System_UIntPtr,
-            SyntaxKind.ByteKeyword => SpecialType.System_Byte,
-            SyntaxKind.ObjectKeyword => SpecialType.System_Object,
-            SyntaxKind.StringKeyword => SpecialType.System_String,
-            SyntaxKind.UnitKeyword => SpecialType.System_Unit,
-            _ => throw new Exception($"Unexpected predefined keyword: {keywordKind}")
-        };
-
-        return GetSpecialType(specialType)
-               ?? throw new Exception($"Special type not found for: {specialType}");
-    }
+        => TypeSyntaxLookup.ResolvePredefinedType(this, predefinedType);
 
     public TypeSymbol? GetType(Type type)
     {
@@ -836,35 +806,5 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     {
         EnsureSetup();
         return LookupMetadataType(this, metadataName, preferredAssembly);
-    }
-
-    internal TypeSymbol? TryBindTypeSyntaxWithoutBinder(TypeSyntax syntax)
-    {
-        // Minimal binding for explicit generic type arguments at overload-resolution time.
-        // Supports predefined types and simple/qualified identifiers via metadata lookup.
-        // Full fidelity binding still happens in the binder.
-
-        switch (syntax)
-        {
-            case PredefinedTypeSyntax pts:
-                return ResolvePredefinedType(pts);
-
-            case IdentifierNameSyntax id:
-                return GetTypeByMetadataName(id.Identifier.ValueText) ?? ErrorTypeSymbol;
-
-            case QualifiedNameSyntax q:
-                {
-                    // Use the display string as a metadata name best-effort.
-                    var name = q.ToString();
-                    return GetTypeByMetadataName(name) ?? ErrorTypeSymbol;
-                }
-
-            case GenericNameSyntax:
-                // Nested generic type args in explicit method arg lists are not supported here yet.
-                return ErrorTypeSymbol;
-
-            default:
-                return ErrorTypeSymbol;
-        }
     }
 }
