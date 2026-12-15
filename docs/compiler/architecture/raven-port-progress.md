@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Compilation unit binder (2026-12-15)
+
+Each compilation unit supplies the semantic model inherited by its local
+scopes. Both implementations consult the binding runtime for source-first
+global lookup after checking the parent. Type-only fallback scans members
+directly. Symbol enumeration stays lazy so an alias can satisfy a single
+result without opening referenced assemblies.
+
+The direct translation exposed an unverifiable virtual base call in the
+generated iterator. The separate .NET emitter fix in `463f758a3` allowed
+the original loop to remain intact. ILVerify passed for the isolated Raven
+binder and semantic model and for reduced iterator, accessor, async,
+generic class and generic method examples.
+
+On .NET 11, 5,890 C# parity cases, 108 focused binder tests and 60 adjacent
+lowering and emission tests passed. The isolated suite passed 338 tests
+with remaining dependencies supplied by the integration snapshot.
+
 ## Local scope binder (2026-12-15)
 
 Both implementations pass the parent to the base binder through a primary

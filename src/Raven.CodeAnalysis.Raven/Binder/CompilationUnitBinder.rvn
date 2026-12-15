@@ -1,0 +1,34 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Linq.*
+
+internal open class CompilationUnitBinder(parent: Binder, semanticModel: SemanticModel) : Binder(parent) {
+    override val SemanticModel: SemanticModel { get; } = semanticModel
+
+    override func LookupType(name: string) -> TypeSymbol? {
+        if let type: TypeSymbol = base.LookupType(name) {
+            return type
+        }
+
+        for member in BindingRuntime.SymbolLookup.GetGlobalMembersSourceFirst(name) {
+            if let globalType: TypeSymbol = member {
+                return globalType
+            }
+        }
+
+        return null
+    }
+
+    override func LookupSymbol(name: string) -> Symbol? => LookupSymbols(name).FirstOrDefault()
+
+    override func LookupSymbols(name: string) -> IEnumerable<Symbol> {
+        for symbol in base.LookupSymbols(name) {
+            yield symbol
+        }
+
+        for symbol in BindingRuntime.SymbolLookup.GetGlobalMembersSourceFirst(name) {
+            yield symbol
+        }
+    }
+}
