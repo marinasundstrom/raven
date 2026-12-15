@@ -1,0 +1,214 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public open partial class Compilation {
+    internal func CreateIncrementalState(reusedSyntaxTrees: ImmutableArray<SyntaxTree>,
+        matchedSyntaxTrees: ImmutableArray<IncrementalMatchedSyntaxTree>,
+        blockReusedDeclarationSensitiveState: bool) -> IncrementalCompilationState? {
+        if reusedSyntaxTrees.IsEmpty && matchedSyntaxTrees.IsEmpty {
+            return null
+        }
+
+        let state = IncrementalCompilationState()
+        for tree in reusedSyntaxTrees {
+            CopyExact(tree, _descriptorState.ExecutableOwnerDescriptors,
+                _incrementalState?.ExecutableOwnerDescriptors, state.ExecutableOwnerDescriptors)
+            CopyExact(tree, _descriptorState.FunctionExpressionRebindRootDescriptors,
+                _incrementalState?.FunctionExpressionRebindRootDescriptors, state.FunctionExpressionRebindRootDescriptors)
+            CopyExact(tree, _descriptorState.BinderParentAnchorDescriptors,
+                _incrementalState?.BinderParentAnchorDescriptors, state.BinderParentAnchorDescriptors)
+            if !blockReusedDeclarationSensitiveState {
+                CopyExact(tree, _descriptorState.VisibleValueScopeDeclarations,
+                    _incrementalState?.VisibleValueScopeDeclarations, state.VisibleValueScopeDeclarations)
+                CopyExact(tree, _descriptorState.NodeInterestSymbolDescriptors,
+                    _incrementalState?.NodeInterestSymbolDescriptors, state.NodeInterestSymbolDescriptors)
+                CopyExact(tree, _descriptorState.ContextualBindingRootDescriptors,
+                    _incrementalState?.ContextualBindingRootDescriptors, state.ContextualBindingRootDescriptors)
+                CopyExact(tree, _descriptorState.InterestBindingRootDescriptors,
+                    _incrementalState?.InterestBindingRootDescriptors, state.InterestBindingRootDescriptors)
+                CopyExact(tree, _descriptorState.SemanticDiagnosticsByOwner,
+                    _incrementalState?.SemanticDiagnosticsByOwner, state.SemanticDiagnosticsByOwner)
+            }
+        }
+
+        for tree in matchedSyntaxTrees {
+            // The owner analyzer matches each previous owner at most once.
+            let owners = Dictionary<ExecutableOwnerDescriptor, ExecutableOwnerDescriptor>(tree.Matches.Length)
+            for pair in tree.Matches {
+                owners.Add(pair.PreviousOwner, pair.CurrentOwner)
+                CopyDiagnostics(tree, pair, state)
+            }
+
+            CopyRelative(tree, owners, true, _descriptorState.VisibleValueScopeDeclarationsByOwner,
+                _incrementalState?.VisibleValueScopeDeclarationsByOwner, state.VisibleValueScopeDeclarationsByOwner)
+            CopyRelative(tree, owners, false, _descriptorState.NodeInterestSymbolDescriptorsByOwner,
+                _incrementalState?.NodeInterestSymbolDescriptorsByOwner, state.NodeInterestSymbolDescriptorsByOwner)
+            CopyRelative(tree, owners, true, _descriptorState.ContextualBindingRootDescriptorsByOwner,
+                _incrementalState?.ContextualBindingRootDescriptorsByOwner, state.ContextualBindingRootDescriptorsByOwner)
+            CopyRelative(tree, owners, true, _descriptorState.InterestBindingRootDescriptorsByOwner,
+                _incrementalState?.InterestBindingRootDescriptorsByOwner, state.InterestBindingRootDescriptorsByOwner)
+            CopyRelative(tree, owners, false, _descriptorState.FunctionExpressionRebindRootDescriptorsByOwner,
+                _incrementalState?.FunctionExpressionRebindRootDescriptorsByOwner, state.FunctionExpressionRebindRootDescriptorsByOwner)
+            CopyRelative(tree, owners, false, _descriptorState.BinderParentAnchorDescriptorsByOwner,
+                _incrementalState?.BinderParentAnchorDescriptorsByOwner, state.BinderParentAnchorDescriptorsByOwner)
+        }
+
+        return if HasTransferredState(state) then state else null
+    }
+
+    private static func HasTransferredState(state: IncrementalCompilationState) -> bool =>
+            state.ExecutableOwnerDescriptors.Count != 0 ||
+            state.FunctionExpressionRebindRootDescriptors.Count != 0 ||
+            state.BinderParentAnchorDescriptors.Count != 0 ||
+            state.VisibleValueScopeDeclarations.Count != 0 ||
+            state.NodeInterestSymbolDescriptors.Count != 0 ||
+            state.ContextualBindingRootDescriptors.Count != 0 ||
+            state.InterestBindingRootDescriptors.Count != 0 ||
+            state.SemanticDiagnosticsByOwner.Count != 0 ||
+            state.VisibleValueScopeDeclarationsByOwner.Count != 0 ||
+            state.NodeInterestSymbolDescriptorsByOwner.Count != 0 ||
+            state.ContextualBindingRootDescriptorsByOwner.Count != 0 ||
+            state.InterestBindingRootDescriptorsByOwner.Count != 0 ||
+            state.FunctionExpressionRebindRootDescriptorsByOwner.Count != 0 ||
+            state.BinderParentAnchorDescriptorsByOwner.Count != 0 ||
+            state.SemanticDiagnosticsByRelativeOwner.Count != 0
+
+    private static func CopyExact<TKey, TValue>(tree: SyntaxTree,
+        current: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<TKey, TValue>>,
+        transferred: Dictionary<SyntaxTree, Dictionary<TKey, TValue>>?,
+        destination: Dictionary<SyntaxTree, Dictionary<TKey, TValue>>) where TKey: struct where TValue: struct {
+        if let source: Dictionary<SyntaxTree, Dictionary<TKey, TValue>> = transferred {
+            if source.TryGetValue(tree, out let previous) && previous.Count != 0 {
+                destination[tree] = Dictionary<TKey, TValue>(previous)
+            }
+        }
+
+        if !current.TryGetValue(tree, out let live) || live.IsEmpty {
+            return
+        }
+
+        if !destination.TryGetValue(tree, out var entries) {
+            entries = Dictionary<TKey, TValue>()
+            destination[tree] = entries
+        }
+
+        for entry in live {
+            entries[entry.Key] = entry.Value
+        }
+    }
+
+    private static func CopyRelative<TValue>(tree: IncrementalMatchedSyntaxTree,
+        owners: Dictionary<ExecutableOwnerDescriptor, ExecutableOwnerDescriptor>, declarationSensitive: bool,
+        current: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, TValue>>,
+        transferred: Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, TValue>>?,
+        destination: Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, TValue>>) where TValue: struct {
+        if let source: Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, TValue>> = transferred {
+            if source.TryGetValue(tree.PreviousTree, out let previous) {
+                RemapEntries(tree, owners, declarationSensitive, previous, destination)
+            }
+        }
+
+        if current.TryGetValue(tree.PreviousTree, out let live) {
+            RemapEntries(tree, owners, declarationSensitive, live, destination)
+        }
+    }
+
+    private static func RemapEntries<TValue>(tree: IncrementalMatchedSyntaxTree,
+        owners: Dictionary<ExecutableOwnerDescriptor, ExecutableOwnerDescriptor>, declarationSensitive: bool,
+        entries: IEnumerable<KeyValuePair<OwnerRelativeDescriptorKey, TValue>>,
+        destination: Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, TValue>>) where TValue: struct {
+        var values: Dictionary<OwnerRelativeDescriptorKey, TValue>? = null
+        if destination.TryGetValue(tree.CurrentTree, out let existing) {
+            values = existing
+        }
+
+        for entry in entries {
+            if !owners.TryGetValue(entry.Key.Owner, out let owner) {
+                continue
+            }
+
+            let change: OwnerRelativeTextChange? = if tree.OwnerChanges.TryGetValue(owner, out let edit) then edit else null
+            var key: OwnerRelativeDescriptorKey = default
+            let keep = if declarationSensitive {
+                IncrementalBindingStateTransferPolicy.TryRemapDeclarationSensitiveDescriptorKey(
+                    entry.Key, tree.PreviousTree, tree.CurrentTree, owner, change, out key)
+            } else {
+                IncrementalBindingStateTransferPolicy.TryRemapOwnerRelativeDescriptorKey(
+                    entry.Key, tree.PreviousTree, tree.CurrentTree, owner, change, out key)
+            }
+            if !keep {
+                continue
+            }
+
+            let target = values ?? Dictionary<OwnerRelativeDescriptorKey, TValue>()
+            target[key] = entry.Value
+            values = target
+        }
+
+        if let result: Dictionary<OwnerRelativeDescriptorKey, TValue> = values {
+            destination[tree.CurrentTree] = result
+        }
+    }
+
+    private func CopyDiagnostics(tree: IncrementalMatchedSyntaxTree, pair: MatchedExecutableOwner, state: IncrementalCompilationState) {
+        // Select the latest result before checking eligibility. A rejected live result must mask older entries.
+        let previous = pair.PreviousOwner
+        let key = OwnerRelativeDescriptorKey(previous, 0, previous.Span.Length, previous.Kind)
+        if !TryReadOwnerDiagnostics(tree.PreviousTree, key, out let diagnostics) {
+            return
+        }
+
+        let owner = pair.CurrentOwner
+        if tree.OwnerChanges.TryGetValue(owner, out let edit) &&
+            (!diagnostics.IsEmpty || !HasChangedNestedOwner(tree.OwnerChanges, owner, edit)) {
+            return
+        }
+
+        if !state.SemanticDiagnosticsByRelativeOwner.TryGetValue(tree.CurrentTree, out var entries) {
+            entries = Dictionary<OwnerRelativeDescriptorKey, ImmutableArray<SemanticDiagnosticDescriptor>>()
+            state.SemanticDiagnosticsByRelativeOwner[tree.CurrentTree] = entries
+        }
+
+        entries[OwnerRelativeDescriptorKey(owner, 0, owner.Span.Length, owner.Kind)] = diagnostics
+    }
+
+    private func TryReadOwnerDiagnostics(tree: SyntaxTree, key: OwnerRelativeDescriptorKey,
+        out diagnostics: ImmutableArray<SemanticDiagnosticDescriptor>) -> bool {
+        diagnostics = default
+        if _descriptorState.SemanticDiagnosticsByRelativeOwner.TryGetValue(tree, out let live) &&
+            live.TryGetValue(key, out diagnostics) {
+            return true
+        }
+
+        let state: IncrementalCompilationState = _incrementalState else {
+            return false
+        }
+
+        return state.SemanticDiagnosticsByRelativeOwner.TryGetValue(tree, out let previous) &&
+            previous.TryGetValue(key, out diagnostics)
+    }
+
+    private static func HasChangedNestedOwner(
+        changes: ImmutableDictionary<ExecutableOwnerDescriptor, OwnerRelativeTextChange>,
+        owner: ExecutableOwnerDescriptor, edit: OwnerRelativeTextChange) -> bool {
+        let start = owner.Span.Start + edit.CurrentSpan.Start
+        let end = start + edit.CurrentSpan.Length
+        for candidate in changes.Keys {
+            if candidate == owner || !owner.Span.Contains(candidate.Span) {
+                continue
+            }
+
+            let limit = candidate.Span.End + (if edit.CurrentSpan.Length == 0 then 1 else 0)
+            if start >= candidate.Span.Start && end <= limit {
+                return true
+            }
+        }
+
+        return false
+    }
+}

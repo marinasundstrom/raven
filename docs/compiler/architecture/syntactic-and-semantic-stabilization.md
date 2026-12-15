@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Stale diagnostic results after a nested change (2026-12-15)
+
+An inherited empty diagnostic array could transfer across a nested edit
+even when the current owner had since produced diagnostics. The old
+loop copied the empty array and then skipped the newer ineligible result.
+A shared regression failed against the C# seed. Both implementations now
+look up the newest owner result directly before applying the reuse rule.
+An eligible empty result still transfers across a nested change.
+
 ## Detached nodes and diagnostic reuse (2026-12-15)
 
 A detached method caused `IsChangedExecutableOwner` to pass a null

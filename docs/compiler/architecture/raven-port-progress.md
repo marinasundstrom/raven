@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Incremental state transfer (2026-12-15)
+
+Ported `CreateIncrementalState` for reused trees and matched owners.
+Both versions copy exact results without mutating earlier snapshots.
+The owner analyzer consumes each previous owner at most once, so one
+index per changed tree replaces repeated scans of every descriptor table
+for every match. Diagnostics use direct owner keys. The remapping policy
+still distinguishes declaration changes from expression changes.
+
+On .NET 11, 230 focused tests and 5,555 C# parity cases passed. The
+isolated Raven assembly passed IL verification and all 13 shared storage
+and transfer cases. This slice covers descriptor transfer. Selecting a
+reuse plan and adopting metadata, declarations and macro state remain
+separate responsibilities.
+
 ## Full Raven library integration at `8d96e8f01` (2026-12-15)
 
 The frozen .NET 11 bootstrap driver built the Raven library in 57m48s

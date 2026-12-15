@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 
 using Raven.CodeAnalysis.Syntax;
+using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
@@ -75,376 +76,185 @@ public partial class Compilation
         ImmutableArray<IncrementalMatchedSyntaxTree> matchedSyntaxTrees,
         bool blockReusedDeclarationSensitiveState)
     {
+        if (reusedSyntaxTrees.IsEmpty && matchedSyntaxTrees.IsEmpty)
+            return null;
+
         var state = new IncrementalCompilationState();
-        var exactTransferTables = CreateExactTransferTables(
-            state,
-            includeDeclarationSensitiveDescriptors: !blockReusedDeclarationSensitiveState);
-        var ownerRelativeTransferTables = CreateOwnerRelativeTransferTables(state);
-
-        foreach (var syntaxTree in reusedSyntaxTrees)
+        foreach (var tree in reusedSyntaxTrees)
         {
-            foreach (var table in exactTransferTables)
-                table.Copy(syntaxTree);
-        }
-
-        foreach (var matchedTree in matchedSyntaxTrees)
-        {
-            foreach (var match in matchedTree.Matches)
+            CopyExact(tree, _descriptorState.ExecutableOwnerDescriptors,
+                _incrementalState?.ExecutableOwnerDescriptors, state.ExecutableOwnerDescriptors);
+            CopyExact(tree, _descriptorState.FunctionExpressionRebindRootDescriptors,
+                _incrementalState?.FunctionExpressionRebindRootDescriptors, state.FunctionExpressionRebindRootDescriptors);
+            CopyExact(tree, _descriptorState.BinderParentAnchorDescriptors,
+                _incrementalState?.BinderParentAnchorDescriptors, state.BinderParentAnchorDescriptors);
+            if (!blockReusedDeclarationSensitiveState)
             {
-                foreach (var table in ownerRelativeTransferTables)
-                    table.Copy(matchedTree, match);
+                CopyExact(tree, _descriptorState.VisibleValueScopeDeclarations,
+                    _incrementalState?.VisibleValueScopeDeclarations, state.VisibleValueScopeDeclarations);
+                CopyExact(tree, _descriptorState.NodeInterestSymbolDescriptors,
+                    _incrementalState?.NodeInterestSymbolDescriptors, state.NodeInterestSymbolDescriptors);
+                CopyExact(tree, _descriptorState.ContextualBindingRootDescriptors,
+                    _incrementalState?.ContextualBindingRootDescriptors, state.ContextualBindingRootDescriptors);
+                CopyExact(tree, _descriptorState.InterestBindingRootDescriptors,
+                    _incrementalState?.InterestBindingRootDescriptors, state.InterestBindingRootDescriptors);
+                CopyExact(tree, _descriptorState.SemanticDiagnosticsByOwner,
+                    _incrementalState?.SemanticDiagnosticsByOwner, state.SemanticDiagnosticsByOwner);
             }
         }
 
-        return HasTransferredState(exactTransferTables, ownerRelativeTransferTables) ? state : null;
+        foreach (var tree in matchedSyntaxTrees)
+        {
+            // The owner analyzer matches each previous owner at most once.
+            var owners = new Dictionary<ExecutableOwnerDescriptor, ExecutableOwnerDescriptor>(tree.Matches.Length);
+            foreach (var pair in tree.Matches)
+            {
+                owners.Add(pair.PreviousOwner, pair.CurrentOwner);
+                CopyDiagnostics(tree, pair, state);
+            }
+
+            CopyRelative(tree, owners, declarationSensitive: true, _descriptorState.VisibleValueScopeDeclarationsByOwner,
+                _incrementalState?.VisibleValueScopeDeclarationsByOwner, state.VisibleValueScopeDeclarationsByOwner);
+            CopyRelative(tree, owners, declarationSensitive: false, _descriptorState.NodeInterestSymbolDescriptorsByOwner,
+                _incrementalState?.NodeInterestSymbolDescriptorsByOwner, state.NodeInterestSymbolDescriptorsByOwner);
+            CopyRelative(tree, owners, declarationSensitive: true, _descriptorState.ContextualBindingRootDescriptorsByOwner,
+                _incrementalState?.ContextualBindingRootDescriptorsByOwner, state.ContextualBindingRootDescriptorsByOwner);
+            CopyRelative(tree, owners, declarationSensitive: true, _descriptorState.InterestBindingRootDescriptorsByOwner,
+                _incrementalState?.InterestBindingRootDescriptorsByOwner, state.InterestBindingRootDescriptorsByOwner);
+            CopyRelative(tree, owners, declarationSensitive: false, _descriptorState.FunctionExpressionRebindRootDescriptorsByOwner,
+                _incrementalState?.FunctionExpressionRebindRootDescriptorsByOwner, state.FunctionExpressionRebindRootDescriptorsByOwner);
+            CopyRelative(tree, owners, declarationSensitive: false, _descriptorState.BinderParentAnchorDescriptorsByOwner,
+                _incrementalState?.BinderParentAnchorDescriptorsByOwner, state.BinderParentAnchorDescriptorsByOwner);
+        }
+
+        return HasTransferredState(state) ? state : null;
     }
 
-    private IExactIncrementalStateTransferTable[] CreateExactTransferTables(
-        IncrementalCompilationState state,
-        bool includeDeclarationSensitiveDescriptors)
+    private static bool HasTransferredState(IncrementalCompilationState state)
+        => state.ExecutableOwnerDescriptors.Count != 0 ||
+            state.FunctionExpressionRebindRootDescriptors.Count != 0 ||
+            state.BinderParentAnchorDescriptors.Count != 0 ||
+            state.VisibleValueScopeDeclarations.Count != 0 ||
+            state.NodeInterestSymbolDescriptors.Count != 0 ||
+            state.ContextualBindingRootDescriptors.Count != 0 ||
+            state.InterestBindingRootDescriptors.Count != 0 ||
+            state.SemanticDiagnosticsByOwner.Count != 0 ||
+            state.VisibleValueScopeDeclarationsByOwner.Count != 0 ||
+            state.NodeInterestSymbolDescriptorsByOwner.Count != 0 ||
+            state.ContextualBindingRootDescriptorsByOwner.Count != 0 ||
+            state.InterestBindingRootDescriptorsByOwner.Count != 0 ||
+            state.FunctionExpressionRebindRootDescriptorsByOwner.Count != 0 ||
+            state.BinderParentAnchorDescriptorsByOwner.Count != 0 ||
+            state.SemanticDiagnosticsByRelativeOwner.Count != 0;
+
+    private static void CopyExact<TKey, TValue>(SyntaxTree tree,
+        ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<TKey, TValue>> current,
+        Dictionary<SyntaxTree, Dictionary<TKey, TValue>>? transferred,
+        Dictionary<SyntaxTree, Dictionary<TKey, TValue>> destination)
+        where TKey : struct where TValue : struct
     {
-        var tables = new List<IExactIncrementalStateTransferTable>
-        {
-            new ExactIncrementalStateTransferTable<ExecutableOwnerKey, ExecutableOwnerDescriptor>(
-                _descriptorState.ExecutableOwnerDescriptors,
-                state.ExecutableOwnerDescriptors,
-                _incrementalState?.ExecutableOwnerDescriptors),
-            new ExactIncrementalStateTransferTable<FunctionExpressionRebindRootKey, FunctionExpressionRebindRootDescriptor>(
-                _descriptorState.FunctionExpressionRebindRootDescriptors,
-                state.FunctionExpressionRebindRootDescriptors,
-                _incrementalState?.FunctionExpressionRebindRootDescriptors),
-            new ExactIncrementalStateTransferTable<BinderParentAnchorKey, BinderParentAnchorDescriptor>(
-                _descriptorState.BinderParentAnchorDescriptors,
-                state.BinderParentAnchorDescriptors,
-                _incrementalState?.BinderParentAnchorDescriptors)
-        };
+        if (transferred is not null && transferred.TryGetValue(tree, out var previous) && previous.Count != 0)
+            destination[tree] = new(previous);
 
-        if (includeDeclarationSensitiveDescriptors)
-        {
-            tables.Add(new ExactIncrementalStateTransferTable<VisibleValueScopeKey, ImmutableArray<VisibleValueDeclarationDescriptor>>(
-                _descriptorState.VisibleValueScopeDeclarations,
-                state.VisibleValueScopeDeclarations,
-                _incrementalState?.VisibleValueScopeDeclarations));
-            tables.Add(new ExactIncrementalStateTransferTable<NodeInterestSymbolKey, NodeInterestSymbolDescriptor>(
-                _descriptorState.NodeInterestSymbolDescriptors,
-                state.NodeInterestSymbolDescriptors,
-                _incrementalState?.NodeInterestSymbolDescriptors));
-            tables.Add(new ExactIncrementalStateTransferTable<ContextualBindingRootKey, ContextualBindingRootDescriptor>(
-                _descriptorState.ContextualBindingRootDescriptors,
-                state.ContextualBindingRootDescriptors,
-                _incrementalState?.ContextualBindingRootDescriptors));
-            tables.Add(new ExactIncrementalStateTransferTable<InterestBindingRootKey, InterestBindingRootDescriptor>(
-                _descriptorState.InterestBindingRootDescriptors,
-                state.InterestBindingRootDescriptors,
-                _incrementalState?.InterestBindingRootDescriptors));
-            tables.Add(new ExactIncrementalStateTransferTable<ExecutableOwnerDescriptor, ImmutableArray<SemanticDiagnosticDescriptor>>(
-                _descriptorState.SemanticDiagnosticsByOwner,
-                state.SemanticDiagnosticsByOwner,
-                _incrementalState?.SemanticDiagnosticsByOwner));
-        }
+        if (!current.TryGetValue(tree, out var live) || live.IsEmpty)
+            return;
 
-        return tables.ToArray();
+        if (!destination.TryGetValue(tree, out var entries))
+            destination[tree] = entries = new();
+
+        foreach (var entry in live)
+            entries[entry.Key] = entry.Value;
     }
 
-    private IOwnerRelativeIncrementalStateTransferTable[] CreateOwnerRelativeTransferTables(IncrementalCompilationState state)
-        =>
-        [
-            new OwnerRelativeIncrementalStateTransferTable<ImmutableArray<VisibleValueDeclarationDescriptor>>(
-                _descriptorState.VisibleValueScopeDeclarationsByOwner,
-                state.VisibleValueScopeDeclarationsByOwner,
-                _incrementalState?.VisibleValueScopeDeclarationsByOwner,
-                IncrementalBindingStateTransferPolicy.TryRemapDeclarationSensitiveDescriptorKey),
-            new OwnerRelativeIncrementalStateTransferTable<NodeInterestSymbolDescriptor>(
-                _descriptorState.NodeInterestSymbolDescriptorsByOwner,
-                state.NodeInterestSymbolDescriptorsByOwner,
-                _incrementalState?.NodeInterestSymbolDescriptorsByOwner,
-                IncrementalBindingStateTransferPolicy.TryRemapOwnerRelativeDescriptorKey),
-            new OwnerRelativeIncrementalStateTransferTable<ContextualBindingRootDescriptor>(
-                _descriptorState.ContextualBindingRootDescriptorsByOwner,
-                state.ContextualBindingRootDescriptorsByOwner,
-                _incrementalState?.ContextualBindingRootDescriptorsByOwner,
-                IncrementalBindingStateTransferPolicy.TryRemapDeclarationSensitiveDescriptorKey),
-            new OwnerRelativeIncrementalStateTransferTable<InterestBindingRootDescriptor>(
-                _descriptorState.InterestBindingRootDescriptorsByOwner,
-                state.InterestBindingRootDescriptorsByOwner,
-                _incrementalState?.InterestBindingRootDescriptorsByOwner,
-                IncrementalBindingStateTransferPolicy.TryRemapDeclarationSensitiveDescriptorKey),
-            new OwnerRelativeIncrementalStateTransferTable<FunctionExpressionRebindRootDescriptor>(
-                _descriptorState.FunctionExpressionRebindRootDescriptorsByOwner,
-                state.FunctionExpressionRebindRootDescriptorsByOwner,
-                _incrementalState?.FunctionExpressionRebindRootDescriptorsByOwner,
-                IncrementalBindingStateTransferPolicy.TryRemapOwnerRelativeDescriptorKey),
-            new OwnerRelativeIncrementalStateTransferTable<BinderParentAnchorDescriptor>(
-                _descriptorState.BinderParentAnchorDescriptorsByOwner,
-                state.BinderParentAnchorDescriptorsByOwner,
-                _incrementalState?.BinderParentAnchorDescriptorsByOwner,
-                IncrementalBindingStateTransferPolicy.TryRemapOwnerRelativeDescriptorKey),
-            new SemanticDiagnosticsIncrementalStateTransferTable(
-                _descriptorState.SemanticDiagnosticsByRelativeOwner,
-                state.SemanticDiagnosticsByRelativeOwner,
-                _incrementalState?.SemanticDiagnosticsByRelativeOwner)
-        ];
-
-    private interface IExactIncrementalStateTransferTable
+    private static void CopyRelative<TValue>(IncrementalMatchedSyntaxTree tree,
+        Dictionary<ExecutableOwnerDescriptor, ExecutableOwnerDescriptor> owners, bool declarationSensitive,
+        ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, TValue>> current,
+        Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, TValue>>? transferred,
+        Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, TValue>> destination)
+        where TValue : struct
     {
-        bool HasTransferredState { get; }
+        if (transferred is not null && transferred.TryGetValue(tree.PreviousTree, out var previous))
+            RemapEntries(tree, owners, declarationSensitive, previous, destination);
 
-        void Copy(SyntaxTree syntaxTree);
+        if (current.TryGetValue(tree.PreviousTree, out var live))
+            RemapEntries(tree, owners, declarationSensitive, live, destination);
     }
 
-    private sealed class ExactIncrementalStateTransferTable<TKey, TValue> : IExactIncrementalStateTransferTable
-        where TKey : notnull
+    private static void RemapEntries<TValue>(IncrementalMatchedSyntaxTree tree,
+        Dictionary<ExecutableOwnerDescriptor, ExecutableOwnerDescriptor> owners, bool declarationSensitive,
+        IEnumerable<KeyValuePair<OwnerRelativeDescriptorKey, TValue>> entries,
+        Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, TValue>> destination)
+        where TValue : struct
     {
-        private readonly IDictionary<SyntaxTree, ConcurrentDictionary<TKey, TValue>> _source;
-        private readonly IDictionary<SyntaxTree, Dictionary<TKey, TValue>> _destination;
-        private readonly IDictionary<SyntaxTree, Dictionary<TKey, TValue>>? _transferredSource;
-
-        public ExactIncrementalStateTransferTable(
-            IDictionary<SyntaxTree, ConcurrentDictionary<TKey, TValue>> source,
-            IDictionary<SyntaxTree, Dictionary<TKey, TValue>> destination,
-            IDictionary<SyntaxTree, Dictionary<TKey, TValue>>? transferredSource)
+        destination.TryGetValue(tree.CurrentTree, out var values);
+        foreach (var entry in entries)
         {
-            _source = source;
-            _destination = destination;
-            _transferredSource = transferredSource;
+            if (!owners.TryGetValue(entry.Key.Owner, out var owner))
+                continue;
+
+            OwnerRelativeTextChange? change = tree.OwnerChanges.TryGetValue(owner, out var edit) ? edit : null;
+            OwnerRelativeDescriptorKey key;
+            var keep = declarationSensitive
+                ? IncrementalBindingStateTransferPolicy.TryRemapDeclarationSensitiveDescriptorKey(
+                    entry.Key, tree.PreviousTree, tree.CurrentTree, owner, change, out key)
+                : IncrementalBindingStateTransferPolicy.TryRemapOwnerRelativeDescriptorKey(
+                    entry.Key, tree.PreviousTree, tree.CurrentTree, owner, change, out key);
+            if (!keep)
+                continue;
+
+            values ??= new();
+            values[key] = entry.Value;
         }
 
-        public bool HasTransferredState => _destination.Count != 0;
-
-        public void Copy(SyntaxTree syntaxTree)
-        {
-            _source.TryGetValue(syntaxTree, out var materializedValues);
-            Dictionary<TKey, TValue>? transferredValues = null;
-            _transferredSource?.TryGetValue(syntaxTree, out transferredValues);
-            if ((materializedValues is null || materializedValues.Count == 0) &&
-                (transferredValues is null || transferredValues.Count == 0))
-            {
-                return;
-            }
-
-            var values = transferredValues is null
-                ? new Dictionary<TKey, TValue>()
-                : new Dictionary<TKey, TValue>(transferredValues);
-            if (materializedValues is not null)
-            {
-                foreach (var (key, value) in materializedValues)
-                    values[key] = value;
-            }
-
-            _destination[syntaxTree] = values;
-        }
+        if (values is not null)
+            destination[tree.CurrentTree] = values;
     }
 
-    private interface IOwnerRelativeIncrementalStateTransferTable
+    private void CopyDiagnostics(IncrementalMatchedSyntaxTree tree, MatchedExecutableOwner pair, IncrementalCompilationState state)
     {
-        bool HasTransferredState { get; }
+        // Select the latest result before checking eligibility. A rejected live result must mask older entries.
+        var previous = pair.PreviousOwner;
+        var key = new OwnerRelativeDescriptorKey(previous, 0, previous.Span.Length, previous.Kind);
+        if (!TryReadOwnerDiagnostics(tree.PreviousTree, key, out var diagnostics))
+            return;
 
-        void Copy(IncrementalMatchedSyntaxTree matchedTree, MatchedExecutableOwner match);
+        var owner = pair.CurrentOwner;
+        if (tree.OwnerChanges.TryGetValue(owner, out var edit) &&
+            (!diagnostics.IsEmpty || !HasChangedNestedOwner(tree.OwnerChanges, owner, edit)))
+            return;
+
+        if (!state.SemanticDiagnosticsByRelativeOwner.TryGetValue(tree.CurrentTree, out var entries))
+            state.SemanticDiagnosticsByRelativeOwner[tree.CurrentTree] = entries = new();
+
+        entries[new(owner, 0, owner.Span.Length, owner.Kind)] = diagnostics;
     }
 
-    private sealed class OwnerRelativeIncrementalStateTransferTable<TValue> : IOwnerRelativeIncrementalStateTransferTable
+    private bool TryReadOwnerDiagnostics(SyntaxTree tree, OwnerRelativeDescriptorKey key,
+        out ImmutableArray<SemanticDiagnosticDescriptor> diagnostics)
     {
-        private readonly IDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, TValue>> _source;
-        private readonly IDictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, TValue>> _destination;
-        private readonly IDictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, TValue>>? _transferredSource;
-        private readonly TryRemapOwnerRelativeDescriptorKeyDelegate _tryRemapKey;
-
-        public OwnerRelativeIncrementalStateTransferTable(
-            IDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, TValue>> source,
-            IDictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, TValue>> destination,
-            IDictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, TValue>>? transferredSource,
-            TryRemapOwnerRelativeDescriptorKeyDelegate tryRemapKey)
-        {
-            _source = source;
-            _destination = destination;
-            _transferredSource = transferredSource;
-            _tryRemapKey = tryRemapKey;
-        }
-
-        public bool HasTransferredState => _destination.Count != 0;
-
-        public void Copy(IncrementalMatchedSyntaxTree matchedTree, MatchedExecutableOwner match)
-        {
-            _source.TryGetValue(matchedTree.PreviousTree, out var materializedValues);
-            Dictionary<OwnerRelativeDescriptorKey, TValue>? transferredValues = null;
-            _transferredSource?.TryGetValue(matchedTree.PreviousTree, out transferredValues);
-            if ((materializedValues is null || materializedValues.Count == 0) &&
-                (transferredValues is null || transferredValues.Count == 0))
-                return;
-
-            var ownerChange = TryGetOwnerChange(matchedTree.OwnerChanges, match.CurrentOwner, out var change)
-                ? change
-                : (OwnerRelativeTextChange?)null;
-            Dictionary<OwnerRelativeDescriptorKey, TValue>? remappedValues = null;
-
-            foreach (var (key, value) in EnumerateValues())
-            {
-                if (key.Owner != match.PreviousOwner)
-                    continue;
-
-                if (!_tryRemapKey(
-                        key,
-                        matchedTree.PreviousTree,
-                        matchedTree.CurrentTree,
-                        match.CurrentOwner,
-                        ownerChange,
-                        out var remappedKey))
-                {
-                    continue;
-                }
-
-                remappedValues ??= _destination.TryGetValue(matchedTree.CurrentTree, out var existing)
-                    ? existing
-                    : new Dictionary<OwnerRelativeDescriptorKey, TValue>();
-
-                remappedValues[remappedKey] = value;
-            }
-
-            if (remappedValues is not null)
-                _destination[matchedTree.CurrentTree] = remappedValues;
-
-            IEnumerable<KeyValuePair<OwnerRelativeDescriptorKey, TValue>> EnumerateValues()
-            {
-                if (transferredValues is not null)
-                {
-                    foreach (var value in transferredValues)
-                        yield return value;
-                }
-
-                if (materializedValues is not null)
-                {
-                    foreach (var value in materializedValues)
-                        yield return value;
-                }
-            }
-        }
+        diagnostics = default;
+        return (_descriptorState.SemanticDiagnosticsByRelativeOwner.TryGetValue(tree, out var live) &&
+                live.TryGetValue(key, out diagnostics)) ||
+               (_incrementalState is { } state && state.SemanticDiagnosticsByRelativeOwner.TryGetValue(tree, out var previous) &&
+                previous.TryGetValue(key, out diagnostics));
     }
 
-    private sealed class SemanticDiagnosticsIncrementalStateTransferTable : IOwnerRelativeIncrementalStateTransferTable
+    private static bool HasChangedNestedOwner(
+        ImmutableDictionary<ExecutableOwnerDescriptor, OwnerRelativeTextChange> changes,
+        ExecutableOwnerDescriptor owner, OwnerRelativeTextChange edit)
     {
-        private readonly IDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, ImmutableArray<SemanticDiagnosticDescriptor>>> _source;
-        private readonly IDictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, ImmutableArray<SemanticDiagnosticDescriptor>>> _destination;
-        private readonly IDictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, ImmutableArray<SemanticDiagnosticDescriptor>>>? _transferredSource;
-
-        public SemanticDiagnosticsIncrementalStateTransferTable(
-            IDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, ImmutableArray<SemanticDiagnosticDescriptor>>> source,
-            IDictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, ImmutableArray<SemanticDiagnosticDescriptor>>> destination,
-            IDictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, ImmutableArray<SemanticDiagnosticDescriptor>>>? transferredSource)
+        var start = owner.Span.Start + edit.CurrentSpan.Start;
+        var end = start + edit.CurrentSpan.Length;
+        foreach (var candidate in changes.Keys)
         {
-            _source = source;
-            _destination = destination;
-            _transferredSource = transferredSource;
+            if (candidate == owner || !owner.Span.Contains(candidate.Span))
+                continue;
+
+            var limit = candidate.Span.End + (edit.CurrentSpan.Length == 0 ? 1 : 0);
+            if (start >= candidate.Span.Start && end <= limit)
+                return true;
         }
 
-        public bool HasTransferredState => _destination.Count != 0;
-
-        public void Copy(IncrementalMatchedSyntaxTree matchedTree, MatchedExecutableOwner match)
-        {
-            _source.TryGetValue(matchedTree.PreviousTree, out var materializedValues);
-            Dictionary<OwnerRelativeDescriptorKey, ImmutableArray<SemanticDiagnosticDescriptor>>? transferredValues = null;
-            _transferredSource?.TryGetValue(matchedTree.PreviousTree, out transferredValues);
-            if ((materializedValues is null || materializedValues.Count == 0) &&
-                (transferredValues is null || transferredValues.Count == 0))
-                return;
-
-            var ownerChange = TryGetOwnerChange(matchedTree.OwnerChanges, match.CurrentOwner, out var change)
-                ? change
-                : (OwnerRelativeTextChange?)null;
-
-            Dictionary<OwnerRelativeDescriptorKey, ImmutableArray<SemanticDiagnosticDescriptor>>? remappedValues = null;
-
-            foreach (var (key, value) in EnumerateValues())
-            {
-                if (key.Owner != match.PreviousOwner ||
-                    !IsSemanticDiagnosticOwnerKey(key))
-                {
-                    continue;
-                }
-
-                if (ownerChange is { } semanticOwnerChange &&
-                    (!value.IsEmpty || !HasChangedNestedOwner(matchedTree.OwnerChanges, match.CurrentOwner, semanticOwnerChange)))
-                {
-                    continue;
-                }
-
-                var remappedKey = new OwnerRelativeDescriptorKey(
-                    match.CurrentOwner,
-                    RelativeStart: 0,
-                    match.CurrentOwner.Span.Length,
-                    match.CurrentOwner.Kind);
-
-                remappedValues ??= _destination.TryGetValue(matchedTree.CurrentTree, out var existing)
-                    ? existing
-                    : new Dictionary<OwnerRelativeDescriptorKey, ImmutableArray<SemanticDiagnosticDescriptor>>();
-
-                remappedValues[remappedKey] = value;
-            }
-
-            if (remappedValues is not null)
-                _destination[matchedTree.CurrentTree] = remappedValues;
-
-            IEnumerable<KeyValuePair<OwnerRelativeDescriptorKey, ImmutableArray<SemanticDiagnosticDescriptor>>> EnumerateValues()
-            {
-                if (transferredValues is not null)
-                {
-                    foreach (var value in transferredValues)
-                        yield return value;
-                }
-
-                if (materializedValues is not null)
-                {
-                    foreach (var value in materializedValues)
-                        yield return value;
-                }
-            }
-        }
-
-        private static bool IsSemanticDiagnosticOwnerKey(OwnerRelativeDescriptorKey key)
-            => key.RelativeStart == 0 &&
-               key.Length == key.Owner.Span.Length &&
-               key.Kind == key.Owner.Kind;
-
-        private static bool HasChangedNestedOwner(
-            ImmutableDictionary<ExecutableOwnerDescriptor, OwnerRelativeTextChange> ownerChanges,
-            ExecutableOwnerDescriptor owner,
-            OwnerRelativeTextChange ownerChange)
-        {
-            var changedSpan = new Text.TextSpan(owner.Span.Start + ownerChange.CurrentSpan.Start, ownerChange.CurrentSpan.Length);
-            return ownerChanges.Keys.Any(candidate =>
-                candidate != owner &&
-                ContainsSpan(owner.Span, candidate.Span) &&
-                ContainsOrTouchesInsertion(candidate.Span, changedSpan));
-        }
-
-        private static bool ContainsOrTouchesInsertion(Text.TextSpan container, Text.TextSpan span)
-        {
-            if (span.Length == 0)
-                return span.Start >= container.Start && span.Start <= container.End + 1;
-
-            return span.Start >= container.Start && span.End <= container.End;
-        }
-
-        private static bool ContainsSpan(Text.TextSpan container, Text.TextSpan span)
-            => span.Start >= container.Start && span.End <= container.End;
+        return false;
     }
-
-    private delegate bool TryRemapOwnerRelativeDescriptorKeyDelegate(
-        OwnerRelativeDescriptorKey key,
-        SyntaxTree previousTree,
-        SyntaxTree currentTree,
-        ExecutableOwnerDescriptor currentOwner,
-        OwnerRelativeTextChange? ownerChange,
-        out OwnerRelativeDescriptorKey remappedKey);
-
-    private static bool TryGetOwnerChange(
-        ImmutableDictionary<ExecutableOwnerDescriptor, OwnerRelativeTextChange> ownerChanges,
-        ExecutableOwnerDescriptor owner,
-        out OwnerRelativeTextChange change)
-        => ownerChanges.TryGetValue(owner, out change);
-
-    private static bool HasTransferredState(
-        IEnumerable<IExactIncrementalStateTransferTable> exactTransferTables,
-        IEnumerable<IOwnerRelativeIncrementalStateTransferTable> ownerRelativeTransferTables)
-        => exactTransferTables.Any(static table => table.HasTransferredState) ||
-           ownerRelativeTransferTables.Any(static table => table.HasTransferredState);
 }

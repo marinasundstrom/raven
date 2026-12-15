@@ -1,5 +1,12 @@
 # Runtime Contracts
 
+## Incremental diagnostic transfer across nested edits (2026-12-15)
+
+For matched owners, descriptor transfer consults the current snapshot
+before an inherited result. If the newest diagnostics cannot transfer,
+the next snapshot must recompute them. This is shared compiler behavior.
+No target metadata or runtime representation changed.
+
 ## Tree-local incremental state (2026-12-15)
 
 Incremental descriptor reads on detached nodes return a miss. Writes
