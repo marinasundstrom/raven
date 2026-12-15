@@ -23,8 +23,6 @@ internal abstract partial class BlockDeclarationBinder {
 
     protected abstract func ResolveLocalType(statement: TypeDeclarationStatementSyntax) -> SourceNamedTypeSymbol
 
-    protected abstract func EnsureLabelsDeclared(node: SyntaxNode)
-
     private func EnterBlockScope() -> BlockScope {
         _scopeDepth++
         let scope = BlockScope(_activeScope, _scopeDepth, _localsToDispose.Count)

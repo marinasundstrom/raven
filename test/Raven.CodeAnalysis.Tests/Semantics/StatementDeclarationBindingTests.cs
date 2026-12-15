@@ -669,6 +669,122 @@ public sealed class StatementDeclarationBindingTests
         Assert.Equal(0, scope.ExpressionDepth);
     }
 
+    [Fact]
+    public void ForwardAndBackwardJumpsShareTheDeclaredLabel()
+    {
+        var root = Parse("""
+            func Read() {
+                goto @loop
+                @loop: Work()
+                goto @loop
+            }
+            """);
+        var scope = new Scope();
+        var jumps = root.DescendantNodes().OfType<GotoStatementSyntax>().ToArray();
+        var forward = Assert.IsType<BoundGotoStatement>(scope.BindStatement(jumps[0]));
+        var labeled = Assert.IsType<BoundLabeledStatement>(scope.BindStatement(root.DescendantNodes().OfType<LabeledStatementSyntax>().Single()));
+        var backward = Assert.IsType<BoundGotoStatement>(scope.BindStatement(jumps[1]));
+        Assert.False(forward.IsBackward);
+        Assert.True(backward.IsBackward);
+        Assert.Equal("loop", labeled.Label.Name);
+        Assert.Same(labeled.Label, forward.Target);
+        Assert.Same(labeled.Label, backward.Target);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+    }
+
+    [Theory]
+    [InlineData("func Inner() { hidden: Work() }")]
+    [InlineData("let inner = func() { hidden: Work() }")]
+    public void NestedBodyLabelsAreInvisibleToOuterJumps(string nested)
+    {
+        var root = Parse("func Read() { goto hidden\n" + nested + "\n}");
+        var scope = new Scope();
+        scope.BindStatement(root.DescendantNodes().OfType<GotoStatementSyntax>().Single());
+        Assert.Equal("RAV2501", Assert.Single(scope.Diagnostics.AsEnumerable()).Id);
+    }
+
+    [Theory]
+    [InlineData("if true { use item = Open() in { goto done } }\ndone: Work()", false, "RAV2503")]
+    [InlineData("if true { use item = Open() in { Work() }\ngoto done }\ndone: Work()", false, null)]
+    [InlineData("if true { start: use item = Open()\ngoto done }\ndone: Work()", false, "RAV2503")]
+    [InlineData("goto done\nuse item = Open() in { done: Work() }", true, "RAVT007")]
+    [InlineData("goto done\nuse item = Open()\ndone: Work()", true, "RAVT007")]
+    [InlineData("use item = Open() in { goto done }\ndone: Work()", true, null)]
+    public void JumpChecksUseTheActiveResourceLifetime(string body, bool exceptionFree, string? expected)
+    {
+        var root = Parse("func Read() { " + body + "\n}");
+        var scope = new Scope();
+        if (exceptionFree)
+            scope.ConfigureCleanup(asyncOwner: false, retained: false);
+        scope.BindStatement(root.DescendantNodes().OfType<GotoStatementSyntax>().Single());
+        if (expected is null)
+            Assert.Empty(scope.Diagnostics.AsEnumerable());
+        else
+            Assert.Equal(expected, Assert.Single(scope.Diagnostics.AsEnumerable()).Id);
+    }
+
+    [Fact]
+    public void ChainedLoopLabelsResolveOnlyInsideTheLoop()
+    {
+        var root = Parse("""
+            func Read() {
+                outer: inner: loop {
+                    break outer
+                    continue inner
+                }
+                break inner
+            }
+            """);
+        var scope = new Scope();
+        var breaks = root.DescendantNodes().OfType<BreakStatementSyntax>().ToArray();
+        var next = root.DescendantNodes().OfType<ContinueStatementSyntax>().Single();
+        Assert.Equal("outer", Assert.IsType<BoundBreakStatement>(scope.BindStatement(breaks[0])).TargetLabel?.Name);
+        Assert.Equal("inner", Assert.IsType<BoundContinueStatement>(scope.BindStatement(next)).TargetLabel?.Name);
+        Assert.Null(Assert.IsType<BoundBreakStatement>(scope.BindStatement(breaks[1])).TargetLabel);
+        Assert.Equal("RAV2606", Assert.Single(scope.Diagnostics.AsEnumerable()).Id);
+    }
+
+    [Fact]
+    public void LoopDepthRestoresEvenWhenBindingIsCancelled()
+    {
+        var scope = new Scope { CancelOnExpression = true };
+        var root = Parse("func Read() { Work()\nbreak\ncontinue\n}");
+        Assert.Throws<OperationCanceledException>(() => scope.Loop(root.DescendantNodes().OfType<ExpressionStatementSyntax>().Single()));
+        var stop = root.DescendantNodes().OfType<BreakStatementSyntax>().Single();
+        var next = root.DescendantNodes().OfType<ContinueStatementSyntax>().Single();
+        scope.Loop(stop);
+        scope.Loop(next);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+        scope.BindStatement(stop);
+        scope.BindStatement(next);
+        var diagnostics = scope.Diagnostics.AsEnumerable().OrderBy(d => d.Location.SourceSpan.Start).ToArray();
+        Assert.Equal(["RAV2600", "RAV2601"], diagnostics.Select(d => d.Id));
+        Assert.Equal(stop.BreakKeyword.Span, diagnostics[0].Location.SourceSpan);
+        Assert.Equal(next.ContinueKeyword.Span, diagnostics[1].Location.SourceSpan);
+    }
+
+    [Fact]
+    public void AbruptExpressionsUseTheContextualType()
+    {
+        var scope = new Scope();
+        var root = Parse("""
+            func Read() {
+                let x = match flag {
+                    true => break
+                    _ => continue
+                }
+            }
+            """);
+        var stop = root.DescendantNodes().OfType<BreakExpressionSyntax>().Single();
+        var next = root.DescendantNodes().OfType<ContinueExpressionSyntax>().Single();
+        Assert.Same(scope.Item, scope.Stop(stop).Type);
+        Assert.Same(scope.Item, scope.Next(next).Type);
+        var diagnostics = scope.Diagnostics.AsEnumerable().OrderBy(d => d.Location.SourceSpan.Start).ToArray();
+        Assert.Equal(["RAV2600", "RAV2601"], diagnostics.Select(d => d.Id));
+        Assert.Equal(stop.BreakKeyword.Span, diagnostics[0].Location.SourceSpan);
+        Assert.Equal(next.ContinueKeyword.Span, diagnostics[1].Location.SourceSpan);
+    }
+
     private static CompilationUnitSyntax Parse(string source)
     {
         var tree = SyntaxTree.ParseText(source);
@@ -884,7 +1000,7 @@ public sealed class StatementDeclarationBindingTests
             => new(statement.Declaration.Identifier.ValueText, null, TypeKind.Class, ContainingSymbol, null, null, [],
                 [statement.Declaration.GetReference()]);
 
-        protected override void EnsureLabelsDeclared(SyntaxNode node) { }
+        protected override TypeSymbol GetAbruptExpressionType(ExpressionSyntax expression) => Item;
         protected override void ReportUnreachableStatements(SyntaxNode block) => ReachabilityChecks++;
         protected override TypeSymbol GetScopedTargetType(SyntaxNode node) => Item;
 
@@ -904,8 +1020,16 @@ public sealed class StatementDeclarationBindingTests
             return new BoundExpressionStatement(new BoundTypeExpression(Item));
         }
 
+        public BoundStatement Loop(StatementSyntax syntax) => BindLoopBody(syntax);
+        public BoundExpression Stop(BreakExpressionSyntax syntax) => BindBreakExpression(syntax);
+        public BoundExpression Next(ContinueExpressionSyntax syntax) => BindContinueExpression(syntax);
+
         public override BoundStatement BindStatement(StatementSyntax statement) => statement switch
         {
+            LabeledStatementSyntax label => BindLabeledStatement(label),
+            GotoStatementSyntax jump => BindGotoStatement(jump),
+            BreakStatementSyntax stop => BindBreakStatement(stop),
+            ContinueStatementSyntax next => BindContinueStatement(next),
             UseDeclarationStatementSyntax resource => BindUseDeclarationStatement(resource),
             LocalDeclarationStatementSyntax local => BindLocalDeclarationStatement(local),
             FunctionStatementSyntax function => BindFunction(function),

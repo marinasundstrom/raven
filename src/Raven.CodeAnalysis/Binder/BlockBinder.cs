@@ -59,10 +59,6 @@ partial class BlockBinder : BlockDeclarationBinder
         }
     }
 
-    private readonly Dictionary<string, LabelSymbol> _labelsByName = new(StringComparer.Ordinal);
-    private readonly Dictionary<LabeledStatementSyntax, LabelSymbol> _labelsBySyntax = new();
-    private readonly Dictionary<LabelSymbol, LabeledStatementSyntax> _syntaxByLabel = new(SymbolEqualityComparer.Default);
-    private readonly HashSet<SyntaxNode> _labelDeclarationNodes = new();
     private readonly Dictionary<ExpressionSyntax, ImmutableArray<NamedTypeSymbol>> _lambdaDelegateTargets = new(new ExpressionSyntaxStructuralComparer());
     private readonly Dictionary<FunctionExpressionRebindKey, BoundFunctionExpression> _reboundLambdaCache = new();
     private readonly Stack<TargetTypeFrame> _targetTypeStack = new();
@@ -71,7 +67,6 @@ partial class BlockBinder : BlockDeclarationBinder
     private readonly HashSet<Symbol> _isNotNullNarrowedSymbols = new(SymbolEqualityComparer.Default);
     private bool _allowReturnsInExpression;
     private bool _allowReturnsInBlockExpressionsOnly;
-    private int _loopDepth;
     private int _tempCounter;
     private int _objectInitializerDepth;
     private int _withInitializerDepth;
@@ -3512,24 +3507,6 @@ partial class BlockBinder : BlockDeclarationBinder
         return new BoundThrowExpression(expression, resultType);
     }
 
-    private BoundExpression BindBreakExpression(BreakExpressionSyntax breakExpression)
-    {
-        var targetLabel = BindControlFlowLabel(breakExpression.Identifier, breakExpression);
-        if (IsMissingControlFlowLabel(breakExpression.Identifier) && _loopDepth == 0)
-            _diagnostics.ReportBreakStatementNotWithinLoop(breakExpression.BreakKeyword.GetLocation());
-
-        return new BoundBreakExpression(targetLabel, GetAbruptExpressionType(breakExpression));
-    }
-
-    private BoundExpression BindContinueExpression(ContinueExpressionSyntax continueExpression)
-    {
-        var targetLabel = BindControlFlowLabel(continueExpression.Identifier, continueExpression);
-        if (IsMissingControlFlowLabel(continueExpression.Identifier) && _loopDepth == 0)
-            _diagnostics.ReportContinueStatementNotWithinLoop(continueExpression.ContinueKeyword.GetLocation());
-
-        return new BoundContinueExpression(targetLabel, GetAbruptExpressionType(continueExpression));
-    }
-
     private BoundExpression BindYieldExpression(YieldExpressionSyntax yieldExpression)
     {
         if (yieldExpression.Expression is BreakExpressionSyntax)
@@ -3577,7 +3554,7 @@ partial class BlockBinder : BlockDeclarationBinder
         return ApplyConversion(expression, elementType, conversion, expressionSyntax);
     }
 
-    private TypeSymbol GetAbruptExpressionType(ExpressionSyntax expression)
+    protected override TypeSymbol GetAbruptExpressionType(ExpressionSyntax expression)
     {
         var targetType = GetTargetType(expression);
         if (targetType is NullableTypeSymbol nullableTargetType)
@@ -15984,8 +15961,9 @@ partial class BlockBinder : BlockDeclarationBinder
                     if (block._localTypes.TryGetValue(name, out var localType) && seen.Add(GetLookupKey(localType.Symbol)))
                         yield return localType.Symbol;
 
-                    if (block._labelsByName.TryGetValue(name, out var label) && seen.Add(GetLookupKey(label)))
-                        yield return label;
+                    if (ReferenceEquals(block._containingSymbol, _containingSymbol) &&
+                        block._labelsByName.TryGetValue(name, out var label) && seen.Add(GetLookupKey(label.Symbol)))
+                        yield return label.Symbol;
                 }
 
                 // Static local functions may call enclosing-scope static local
@@ -16162,13 +16140,13 @@ partial class BlockBinder : BlockDeclarationBinder
                         yield return localType.Symbol;
                 }
 
-                foreach (var label in block._labelsByName.Values)
+                if (ReferenceEquals(block._containingSymbol, _containingSymbol))
                 {
-                    if (string.IsNullOrEmpty(label.Name))
-                        continue;
-
-                    if (seen.Add(label.Name))
-                        yield return label;
+                    foreach (var (label, _) in block._labelsByName.Values)
+                    {
+                        if (seen.Add(label.Name))
+                            yield return label;
+                    }
                 }
             }
 

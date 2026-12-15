@@ -6,6 +6,14 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 public open partial class SemanticModel {
+    private readonly field _gotoTargets = ConcurrentDictionary<SyntaxReferenceKey, (Jump: GotoStatementSyntax, Target: LabeledStatementSyntax)>()
+
+    internal func RegisterGoto(syntax: GotoStatementSyntax, target: LabeledStatementSyntax) {
+        if SyntaxReferenceKey.TryCreate(syntax, out let key) {
+            _gotoTargets[key] = (syntax, target)
+        }
+    }
+
     private readonly field _boundNodeCache2 = ConcurrentDictionary<SyntaxNode, (Binder, BoundNode)>()
 
     private readonly field _contextualBoundNodeCache2 = ConcurrentDictionary<SyntaxNode, ConcurrentDictionary<TypeSymbol, (Binder, BoundNode)>>(ReferenceEqualityComparer.Instance)

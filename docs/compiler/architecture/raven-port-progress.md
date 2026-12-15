@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Labels and control transfers (2026-12-15)
+
+Ported label discovery, labeled statements, `goto`, loop-depth management
+and both statement and expression forms of `break` and `continue`. The two
+binders share the same function boundaries, loop validation and resource
+lifetime checks. A single name table holds each symbol and its declaration.
+The semantic model records resolved jump edges without a second name search.
+The full control-flow query surface and contextual abrupt-expression typing
+still depend on the C# host.
+
+On .NET 11, 266 focused tests and 6,036 C# parity tests passed. The isolated
+Raven binder assembly passed ILVerify and 486 C# tests, including 12 new
+shared cases. Checked assembly hashes against the test outputs. The two
+nested-function regressions also ran through the C# compiler and semantic
+model. No full Raven rebuild or native neoCLR execution in this slice.
+
 ## Block binding and nested resource scopes (2026-12-15)
 
 The C# and Raven binders now share statement blocks, expression blocks,

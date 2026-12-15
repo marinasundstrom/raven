@@ -18,10 +18,7 @@ namespace Raven.CodeAnalysis;
 
 public partial class SemanticModel
 {
-    private readonly Dictionary<LabeledStatementSyntax, LabelSymbol> _labelDeclarations = new();
-    private readonly Dictionary<LabelSymbol, LabeledStatementSyntax> _labelSyntax = new(SymbolEqualityComparer.Default);
-    private readonly Dictionary<string, List<LabelSymbol>> _labelsByName = new(StringComparer.Ordinal);
-    private readonly Dictionary<GotoStatementSyntax, LabelSymbol> _gotoTargets = new();
+    private readonly ConcurrentDictionary<SyntaxReferenceKey, (GotoStatementSyntax Jump, LabeledStatementSyntax Target)> _gotoTargets = new();
     private readonly Dictionary<AttributeSyntax, AttributeData?> _attributeCache = new();
     private static readonly DiagnosticDescriptor s_globalStatementsDisabled = DiagnosticDescriptor.Create(
         "RAV7001",
@@ -97,24 +94,10 @@ public partial class SemanticModel
         return boundExpression;
     }
 
-    internal void RegisterLabel(LabeledStatementSyntax syntax, LabelSymbol symbol)
+    internal void RegisterGoto(GotoStatementSyntax syntax, LabeledStatementSyntax target)
     {
-        _labelDeclarations[syntax] = symbol;
-        _labelSyntax[symbol] = syntax;
-
-        if (!_labelsByName.TryGetValue(symbol.Name, out var list))
-        {
-            list = new List<LabelSymbol>();
-            _labelsByName[symbol.Name] = list;
-        }
-
-        if (!list.Any(existing => SymbolEqualityComparer.Default.Equals(existing, symbol)))
-            list.Add(symbol);
-    }
-
-    internal void RegisterGoto(GotoStatementSyntax syntax, LabelSymbol target)
-    {
-        _gotoTargets[syntax] = target;
+        if (SyntaxReferenceKey.TryCreate(syntax, out var key))
+            _gotoTargets[key] = (syntax, target);
     }
 
     internal void EnsureDeclarations()

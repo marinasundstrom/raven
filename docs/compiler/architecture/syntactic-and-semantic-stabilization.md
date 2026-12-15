@@ -1,5 +1,20 @@
 # Syntactic and semantic stabilization
 
+## Labels and resource lifetimes (2026-12-15)
+
+Two local-function regressions reproduced in the C# compiler. An inner
+`goto outer` could reach a label in the enclosing function, and an inner label
+with the same spelling lost to the outer declaration. Label discovery now
+stops at nested bodies. A resolved jump records the target syntax directly,
+keyed by the jump's tree and span. `GetLabelTarget` no longer falls back to
+a file-wide search by name when binding fails.
+
+Both binders distinguish a jump out of an explicit `use … in` body from
+one after cleanup has completed. They also recognize labeled resources
+and reject jumps into an explicit lifetime under the exception-free
+disposal contract. The binder consults that contract independently of
+the target name.
+
 ## Nested resource scopes (2026-12-15)
 
 A resource declared in `use item = Open() in { ... }` used to inherit the

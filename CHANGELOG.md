@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Keep `goto`, labeled `break` and `continue` within their function-like body. Semantic queries now return the exact jump target. Check `use … in` jump restrictions only during the explicit resource lifetime.
+
 - 2026-12-15: Scope `use … in` resources to their nested block. Restore shadowed names on exit and discard pending cleanup registrations when block binding is cancelled.
 
 - 2026-12-15: Bind every `let` and `val` initializer in source order when discards and named locals are mixed. Typed discards now use the same target typing and constant conversions as named locals.

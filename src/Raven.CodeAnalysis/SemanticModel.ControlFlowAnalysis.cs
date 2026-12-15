@@ -668,47 +668,20 @@ public partial class SemanticModel
     {
         EnsureControlFlowBindingReady(gotoStatement);
 
-        if (_gotoTargets.TryGetValue(gotoStatement, out var symbol))
-        {
-            if (_labelSyntax.TryGetValue(symbol, out var syntax))
-                return syntax;
-        }
-
-        var identifier = gotoStatement.Identifier;
-        if (identifier.IsMissing)
-            return null;
-
-        if (_labelsByName.TryGetValue(identifier.Text, out var candidates))
-        {
-            foreach (var candidate in candidates)
-            {
-                if (_labelSyntax.TryGetValue(candidate, out var syntax))
-                    return syntax;
-            }
-        }
-
-        return null;
+        return SyntaxReferenceKey.TryCreate(gotoStatement, out var key) && _gotoTargets.TryGetValue(key, out var entry)
+            ? entry.Target
+            : null;
     }
 
     public bool HasExternalGotoToLabel(LabeledStatementSyntax labeledStatement, ControlFlowRegion region)
     {
         EnsureControlFlowBindingReady(labeledStatement);
 
-        if (!_labelDeclarations.TryGetValue(labeledStatement, out var labelSymbol))
-            return false;
-
-        foreach (var entry in _gotoTargets)
+        foreach (var (jump, target) in _gotoTargets.Values)
         {
-            var gotoSyntax = entry.Key;
-            var targetSymbol = entry.Value;
-
-            if (!SymbolEqualityComparer.Default.Equals(targetSymbol, labelSymbol))
-                continue;
-
-            if (region.Contains(gotoSyntax))
-                continue;
-
-            return true;
+            if (ReferenceEquals(target.SyntaxTree, labeledStatement.SyntaxTree) && target.Span == labeledStatement.Span &&
+                !region.Contains(jump))
+                return true;
         }
 
         return false;

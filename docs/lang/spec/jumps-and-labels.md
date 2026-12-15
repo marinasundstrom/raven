@@ -84,3 +84,14 @@ A jump cannot cross into another function, lambda, or accessor. Any scopes it
 leaves are unwound before execution continues at the target. An unknown target
 reports `RAV2501`; a missing or invalid label name reports `RAV2502`. `goto` is
 a statement and using it directly in an expression context reports `RAV1904`.
+
+### Resource lifetimes
+
+With exception-based cleanup, a `goto` that exits a block with an active
+`use` declaration reports `RAV2503`. For `use item = Open() in { ... }`,
+the resource is active only inside the explicit block. A jump after that
+block has finished can leave the enclosing scope.
+
+With [synchronous scope-exit cleanup](local-declarations.md), outward jumps
+run cleanup. Jumping past a resource initializer into its lifetime, including
+into an explicit `in` block, reports `RAVT007`.

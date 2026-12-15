@@ -23,7 +23,6 @@ internal abstract partial class BlockDeclarationBinder
     }
 
     protected abstract SourceNamedTypeSymbol ResolveLocalType(TypeDeclarationStatementSyntax statement);
-    protected abstract void EnsureLabelsDeclared(SyntaxNode node);
 
     private BlockScope EnterBlockScope()
         => _activeScope = new BlockScope(_activeScope, ++_scopeDepth, _localsToDispose.Count);

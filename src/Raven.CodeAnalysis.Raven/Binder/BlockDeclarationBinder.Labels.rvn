@@ -1,0 +1,125 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal abstract partial class BlockDeclarationBinder {
+    protected readonly field _labelsByName = Dictionary<string, (Symbol: LabelSymbol, Syntax: LabeledStatementSyntax)>(StringComparer.Ordinal)
+
+    private field _scannedBody: SyntaxNode?
+
+    private static func IsLabelBoundary(node: SyntaxNode) -> bool =>
+        node is FunctionStatementSyntax or FunctionExpressionSyntax or BaseMethodDeclarationSyntax or AccessorDeclarationSyntax or BaseTypeDeclarationSyntax
+
+    private func LabelOwner() -> BlockDeclarationBinder {
+        var owner: BlockDeclarationBinder = self
+        var current = ParentBinder
+        while let binder: Binder = current {
+            current = binder.ParentBinder
+            let block: BlockDeclarationBinder = binder else {
+                continue
+            }
+            if !ReferenceEquals(block._containingSymbol, _containingSymbol) {
+                break
+            }
+            owner = block
+        }
+        return owner
+    }
+
+    private func EnsureLabelsDeclared(node: SyntaxNode) -> BlockDeclarationBinder {
+        let owner = LabelOwner()
+        if owner._scannedBody is SyntaxNode scanned && ReferenceEquals(scanned.SyntaxTree, node.SyntaxTree) && scanned.Span.Contains(node.Span) {
+            return owner
+        }
+
+        var body = node
+        var ancestorNode = node.Parent
+        while let ancestor: SyntaxNode = ancestorNode {
+            if IsLabelBoundary(ancestor) {
+                break
+            }
+            if ancestor is BlockStatementSyntax or BlockSyntax or CompilationUnitSyntax {
+                body = ancestor
+            }
+            ancestorNode = ancestor.Parent
+        }
+
+        let stack = Stack<SyntaxNode>()
+        stack.Push(body)
+        while stack.Count > 0 {
+            let current = stack.Pop()
+            if IsLabelBoundary(current) {
+                continue
+            }
+            if let labeled: LabeledStatementSyntax = current {
+                owner.DeclareLabel(labeled)
+                stack.Push(labeled.Statement)
+                continue
+            }
+            for child in current.ChildNodes() {
+                stack.Push(child)
+            }
+        }
+        owner._scannedBody = body
+        return owner
+    }
+
+    protected func DeclareLabelSymbol(syntax: LabeledStatementSyntax) -> LabelSymbol {
+        let owner = EnsureLabelsDeclared(syntax)
+        if owner._labelsByName.TryGetValue(syntax.Identifier.ValueText, out let entry) {
+            return entry.Symbol
+        }
+        return owner.CreateLabelSymbol("", syntax.Identifier.GetLocation(), syntax)
+    }
+
+    private func DeclareLabel(syntax: LabeledStatementSyntax) {
+        let identifier = syntax.Identifier
+        if identifier.IsMissing {
+            return
+        }
+        let name = identifier.ValueText
+        if SyntaxFacts.IsReservedWordKind(identifier.Kind) {
+            DiagnosticBagExtensions.ReportReservedWordCannotBeLabel(_diagnostics, name, identifier.GetLocation())
+            return
+        }
+        if _labelsByName.ContainsKey(name) {
+            DiagnosticBagExtensions.ReportLabelAlreadyDefined(_diagnostics, name, identifier.GetLocation())
+            return
+        }
+        _labelsByName.Add(name, (CreateLabelSymbol(name, identifier.GetLocation(), syntax), syntax))
+    }
+
+    private func CreateLabelSymbol(name: string, location: Location, syntax: SyntaxNode) -> LabelSymbol =>
+        LabelSymbolImplementation(name, _containingSymbol, _containingSymbol.ContainingType as NamedTypeSymbol,
+            _containingSymbol.ContainingNamespace, [location], GetDeclaringSyntaxReferences(syntax))
+
+    private func LookupLabel(identifier: SyntaxToken, transfer: SyntaxNode, out target: LabeledStatementSyntax?) -> LabelSymbol? {
+        target = null
+        if identifier.IsMissing || identifier.Kind == SyntaxKind.None {
+            return null
+        }
+        let name = identifier.ValueText
+        if SyntaxFacts.IsReservedWordKind(identifier.Kind) {
+            DiagnosticBagExtensions.ReportReservedWordCannotBeLabel(_diagnostics, name, identifier.GetLocation())
+            return null
+        }
+        let owner = EnsureLabelsDeclared(transfer)
+        if !owner._labelsByName.TryGetValue(name, out let entry) {
+            DiagnosticBagExtensions.ReportLabelNotFound(_diagnostics, name, identifier.GetLocation())
+            return null
+        }
+        target = entry.Syntax
+        return entry.Symbol
+    }
+
+    protected func BindLabeledStatement(statement: LabeledStatementSyntax) -> BoundStatement {
+        if _expressionContextDepth > 0 {
+            DiagnosticBagExtensions.ReportLabelInExpression(_diagnostics, statement.Identifier.GetLocation())
+        }
+        return BoundLabeledStatement(DeclareLabelSymbol(statement), BindStatement(statement.Statement))
+    }
+}

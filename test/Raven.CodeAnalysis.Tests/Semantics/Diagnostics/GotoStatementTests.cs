@@ -217,4 +217,49 @@ target:
 
         Assert.True(model.HasExternalGotoToLabel(labeled, region));
     }
+
+    [Fact]
+    public void LocalFunctionCannotJumpToEnclosingLabel()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            func Main() {
+                outer: loop {
+                    func Inner() {
+                        goto outer
+                    }
+                    Inner()
+                    break
+                }
+            }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var jump = tree.GetRoot().DescendantNodes().OfType<GotoStatementSyntax>().Single();
+        Assert.Contains(compilation.GetDiagnostics(), d => d.Id == "RAV2501");
+        Assert.Null(model.GetLabelTarget(jump));
+        var binder = model.GetBinder(jump);
+        Assert.Empty(binder.LookupSymbols("outer").OfType<LabelSymbol>());
+        Assert.DoesNotContain(binder.LookupAvailableSymbols().OfType<LabelSymbol>(), label => label.Name == "outer");
+    }
+
+    [Fact]
+    public void SameLabelNameInNestedFunctionResolvesToItsOwnDeclaration()
+    {
+        var (compilation, tree) = CreateCompilation("""
+            func Main() {
+                outer: loop {
+                    func Inner() {
+                        goto outer
+                        outer: return
+                    }
+                    Inner()
+                    break
+                }
+            }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var root = tree.GetRoot();
+        var jump = root.DescendantNodes().OfType<GotoStatementSyntax>().Single();
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Id is "RAV2500" or "RAV2501");
+        Assert.Equal(root.DescendantNodes().OfType<LabeledStatementSyntax>().Last().Span, model.GetLabelTarget(jump)?.Span);
+    }
 }
