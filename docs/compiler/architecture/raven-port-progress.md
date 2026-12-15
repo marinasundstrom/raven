@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Namespace binder, extension lookup and source constraints (2026-12-15)
+
+Ported namespace declaration and lookup, lazy extension search, the
+extension service adapters and type binding with diagnostics. Both binders
+collect constraint substitutions from the declaration owner, preserve
+reference kinds on failed queries, and defer caching extension results
+until source declarations are complete. Child binders inherit their
+parent's runtime. The Raven root still needs a concrete runtime provider.
+
+On .NET 11, 5,846 C# parity cases and 393 focused compiler tests passed.
+The isolated Raven assembly passed IL verification and 215 shared tests.
+The parity runs include two additional cases for malformed constraint
+references and substitution through the binder's extension services.
+A separate constructor capture fix passed 42 code generation tests.
+Full-library integration and native neoCLR execution remain unverified.
+
 ## Constraint substitution for extension binding (2026-12-15)
 
 Replaced the duplicate C# binder traversal with the inference helper and

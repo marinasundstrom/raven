@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Source constraint diagnostics after speculative binding (2026-12-15)
+
+A source constraint reference without type syntax used to leave a hole
+in the fixed-capacity builder. Completing the builder could throw, and a
+cached failure could refer to the wrong syntax. Both binders preserve
+one slot per reference, use an error symbol for a missing type, and
+recheck failed type syntax in the reporting declaration's scope. Cached
+constraints without syntax references also remain safe to inspect.
+
 ## Constructor receiver captured by a deferred lookup (2026-12-15)
 
 The namespace binder initializes a get-only property and creates a lazy

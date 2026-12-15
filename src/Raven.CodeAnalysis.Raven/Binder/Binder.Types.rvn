@@ -3,12 +3,14 @@ namespace Raven.CodeAnalysis
 import System.Collections.Generic.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal interface BinderRuntime : TypeBindingRuntime {
+internal interface BinderRuntime : TypeBindingRuntime, TypeInferenceServices, MethodConstraintServices {
     val Options: CompilationOptions { get; }
 
     val Assembly: AssemblySymbol { get; }
 
     val SymbolLookup: CompilationSymbolLookup { get; }
+
+    func EnsureSourceExtensionScopeDeclared(scope: NamespaceSymbol)
 
     func IsPreviousSubmissionAssembly(assembly: AssemblySymbol?) -> bool
 
@@ -16,7 +18,8 @@ internal interface BinderRuntime : TypeBindingRuntime {
 }
 
 internal abstract partial class Binder : TypeBindingHost, NameResolutionHost {
-    protected abstract val BindingRuntime: BinderRuntime { get; }
+    protected virtual val BindingRuntime: BinderRuntime =>
+        ParentBinder?.BindingRuntime ?? throw System.InvalidOperationException("The root binder must supply compilation services.")
 
     func BindType(syntax: TypeSyntax) -> ResolveTypeResult => BindTypeSyntax(syntax, null)
 

@@ -1,0 +1,119 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class Binder : ExtensionScopeLookupServices, ExtensionCacheScope {
+    val ExtensionCacheScope.CanCacheExtensionLookupResults: bool => BindingRuntime.SourceDeclarationsDeclared
+
+    val ExtensionScopeServices.IsSourceNamespaceLookupDeclarationCompletionSuppressed: bool =>
+        BindingRuntime.IsSourceNamespaceLookupDeclarationCompletionSuppressed
+
+    func ExtensionScopeServices.EnsureSourceExtensionScopeDeclared(scope: NamespaceSymbol) =>
+        BindingRuntime.EnsureSourceExtensionScopeDeclared(scope)
+
+    func ExtensionScopeServices.GetExtensionContainers(scope: NamespaceSymbol, name: string,
+        kind: ExtensionMemberKinds) -> ImmutableArray<NamedTypeSymbol> =>
+        BindingRuntime.SymbolLookup.GetExtensionContainers(scope, name, kind)
+
+    func ExtensionScopeLookupServices.IsSymbolAccessible(symbol: Symbol) -> bool => IsSymbolAccessible(symbol)
+
+    func TypeInferenceServices.ClassifyConversion(source: TypeSymbol, destination: TypeSymbol, includeUserDefined: bool) -> Conversion =>
+        BindingRuntime.ClassifyConversion(source, destination, includeUserDefined)
+
+    func MethodConstraintServices.SatisfiesTypeConstraint(argument: TypeSymbol, constraint: TypeSymbol) -> bool =>
+        BindingRuntime.SatisfiesTypeConstraint(argument, constraint)
+
+    func ExtensionConstraintServices.ResolveConstraints(parameters: ImmutableArray<TypeParameterSymbol>) =>
+        EnsureTypeParameterConstraintTypesResolved(parameters)
+
+    func ExtensionConstraintServices.SubstituteConstraint(constraint: TypeSymbol,
+        substitutions: Dictionary<TypeParameterSymbol, TypeSymbol>) -> TypeSymbol =>
+        OverloadInferenceTypes.SubstituteConstraintType(constraint, substitutions)
+
+    internal func BindTypeSyntaxAndReport(typeSyntax: TypeSyntax, options: TypeResolutionOptions? = null,
+        refKindHint: RefKind? = null, additionalDiagnostics: DiagnosticBag? = null) -> TypeSymbol {
+        let result = BindTypeSyntax(typeSyntax, options)
+        if result.Success {
+            var type = result.ResolvedType
+            if type is (NamedTypeSymbol or TypeParameterSymbol) && !IsSymbolAccessible(type) {
+                let display = type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat)
+                DiagnosticBagExtensions.ReportSymbolIsInaccessible(_diagnostics, "type", display, typeSyntax.GetLocation())
+                type = ((TypeSyntaxLookupServices)BindingRuntime).ErrorTypeSymbol
+            }
+
+            return ApplyRefKindHint(type, refKindHint)
+        }
+
+        let diagnostic = CreateTypeResolutionFailureDiagnostic(result, typeSyntax)
+        _diagnostics.Report(diagnostic)
+        if let extra: DiagnosticBag = additionalDiagnostics {
+            if !ReferenceEquals(extra, _diagnostics) {
+                extra.Report(diagnostic)
+            }
+        }
+
+        return ApplyRefKindHint(((TypeSyntaxLookupServices)BindingRuntime).ErrorTypeSymbol, refKindHint)
+    }
+
+    internal func ReportResolveTypeResultDiagnostics(result: ResolveTypeResult, rootSyntax: TypeSyntax? = null) =>
+        _diagnostics.Report(CreateTypeResolutionFailureDiagnostic(result, rootSyntax))
+
+    private static func ApplyRefKindHint(type: TypeSymbol, refKindHint: RefKind?) -> TypeSymbol {
+        if refKindHint is not (RefKind.Ref or RefKind.Out or RefKind.In or RefKind.RefReadOnly or RefKind.RefReadOnlyParameter) {
+            return type
+        }
+
+        return if type is RefTypeSymbol then type else RefTypeSymbol(type)
+    }
+
+    internal func EnsureTypeParameterConstraintTypesResolved(typeParameters: ImmutableArray<TypeParameterSymbol>) {
+        for parameter in typeParameters {
+            EnsureTypeParameterConstraintTypesResolved(parameter)
+        }
+    }
+
+    private func EnsureTypeParameterConstraintTypesResolved(typeParameter: TypeParameterSymbol) {
+        let source: SourceTypeParameterSymbol = typeParameter else {
+            return
+        }
+
+        let references = source.ConstraintTypeReferences
+        if source.HasResolvedConstraintTypes {
+            if !ReferenceEquals(source.ContainingSymbol, ContainingSymbol) || references.IsDefaultOrEmpty {
+                return
+            }
+
+            // A speculative query can populate the cache without reporting failures.
+            let constraints = source.ConstraintTypes
+            for i in 0..Math.Min(constraints.Length, references.Length) {
+                if constraints[i].TypeKind == TypeKind.Error && references[i].GetSyntax() is TypeSyntax failed {
+                    BindTypeSyntaxAndReport(failed)
+                }
+            }
+            return
+        }
+
+        if references.IsDefaultOrEmpty {
+            source.SetConstraintTypes([])
+            return
+        }
+
+        // Bind in the declaration's parameter scope even when first queried from another binder.
+        let options = TypeResolutionOptions() { TypeParameterSubstitutions = TypeParameterScope.Collect(source.ContainingSymbol) }
+        let builder = ImmutableArray.CreateBuilder<TypeSymbol>(references.Length)
+        for reference in references {
+            let bound = if let syntax: TypeSyntax = reference.GetSyntax() {
+                BindTypeSyntaxAndReport(syntax, options)
+            } else {
+                ((TypeSyntaxLookupServices)BindingRuntime).ErrorTypeSymbol
+            }
+            builder.Add(bound)
+        }
+
+        source.SetConstraintTypes(builder.MoveToImmutable())
+    }
+}

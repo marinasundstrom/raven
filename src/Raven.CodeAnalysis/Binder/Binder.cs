@@ -425,25 +425,25 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
 
     protected override ExtensionSearch? GetExtensionSource(bool cachedOnly) => ParentBinder;
 
-    bool ExtensionCacheScope.CanCacheExtensionLookupResults => Compilation.SourceDeclarationsDeclared;
+    bool ExtensionCacheScope.CanCacheExtensionLookupResults => BindingRuntime.SourceDeclarationsDeclared;
 
     bool ExtensionScopeServices.IsSourceNamespaceLookupDeclarationCompletionSuppressed
-        => Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed;
+        => BindingRuntime.IsSourceNamespaceLookupDeclarationCompletionSuppressed;
 
     void ExtensionScopeServices.EnsureSourceExtensionScopeDeclared(NamespaceSymbol scope)
-        => Compilation.EnsureSourceExtensionScopeDeclared(scope);
+        => BindingRuntime.EnsureSourceExtensionScopeDeclared(scope);
 
     ImmutableArray<NamedTypeSymbol> ExtensionScopeServices.GetExtensionContainers(
         NamespaceSymbol scope, string name, ExtensionMemberKinds kind)
-        => Compilation.SymbolLookup.GetExtensionContainers(scope, name, kind);
+        => BindingRuntime.SymbolLookup.GetExtensionContainers(scope, name, kind);
 
     bool ExtensionScopeLookupServices.IsSymbolAccessible(Symbol symbol) => IsSymbolAccessible(symbol);
 
     Conversion TypeInferenceServices.ClassifyConversion(TypeSymbol source, TypeSymbol destination, bool includeUserDefined)
-        => Compilation.ClassifyConversion(source, destination, includeUserDefined);
+        => BindingRuntime.ClassifyConversion(source, destination, includeUserDefined);
 
     bool MethodConstraintServices.SatisfiesTypeConstraint(TypeSymbol argument, TypeSymbol constraint)
-        => RuntimeSelfTypes.SatisfiesConstraint(Compilation, argument, constraint);
+        => BindingRuntime.SatisfiesTypeConstraint(argument, constraint);
 
     void ExtensionConstraintServices.ResolveConstraints(ImmutableArray<TypeParameterSymbol> parameters)
         => EnsureTypeParameterConstraintTypesResolved(parameters);
@@ -485,22 +485,24 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
     {
         var result = BindTypeSyntax(typeSyntax, options);
         if (result.Success)
-            return ApplyBoundTypeContract(result.ResolvedType, typeSyntax.GetLocation(), refKindHint);
+        {
+            var type = result.ResolvedType;
+            if (type is NamedTypeSymbol or TypeParameterSymbol && !IsSymbolAccessible(type))
+            {
+                var display = type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
+                _diagnostics.ReportSymbolIsInaccessible("type", display, typeSyntax.GetLocation());
+                type = ((TypeSyntaxLookupServices)BindingRuntime).ErrorTypeSymbol;
+            }
+
+            return ApplyRefKindHint(type, refKindHint);
+        }
 
         var diagnostic = CreateTypeResolutionFailureDiagnostic(result, typeSyntax);
         _diagnostics.Report(diagnostic);
         if (additionalDiagnostics is not null && !ReferenceEquals(additionalDiagnostics, _diagnostics))
             additionalDiagnostics.Report(diagnostic);
 
-        return ApplyRefKindHint(Compilation.ErrorTypeSymbol, refKindHint);
-    }
-
-    private TypeSymbol ApplyBoundTypeContract(TypeSymbol type, Location location, RefKind? refKindHint)
-    {
-        if (type is NamedTypeSymbol or TypeParameterSymbol)
-            return ApplyAccessibilityAndRefKind(type, location, refKindHint);
-
-        return ApplyRefKindHint(type, refKindHint);
+        return ApplyRefKindHint(((TypeSyntaxLookupServices)BindingRuntime).ErrorTypeSymbol, refKindHint);
     }
 
     internal void ReportResolveTypeResultDiagnostics(ResolveTypeResult result, TypeSyntax? rootSyntax = null)
@@ -515,27 +517,6 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
             return existing;
 
         return new RefTypeSymbol(type);
-    }
-
-    private TypeSymbol ApplyAccessibilityAndRefKind(
-        TypeSymbol type,
-        Location location,
-        RefKind? refKindHint)
-    {
-        if (IsSymbolAccessible(type))
-            return ApplyRefKindHint(type, refKindHint);
-
-        return ReportInaccessibleType(type, location, refKindHint);
-    }
-
-    private TypeSymbol ReportInaccessibleType(
-        TypeSymbol type,
-        Location location,
-        RefKind? refKindHint)
-    {
-        var display = type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
-        _diagnostics.ReportSymbolIsInaccessible("type", display, location);
-        return ApplyRefKindHint(Compilation.ErrorTypeSymbol, refKindHint);
     }
 
     internal TypeSymbol EnsureTypeValidForStorageLocation(TypeSymbol type, Location location)
@@ -921,51 +902,36 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
         if (typeParameter is not SourceTypeParameterSymbol source)
             return;
 
+        var references = source.ConstraintTypeReferences;
         if (source.HasResolvedConstraintTypes)
         {
-            if (!ReferenceEquals(source.ContainingSymbol, ContainingSymbol))
+            if (!ReferenceEquals(source.ContainingSymbol, ContainingSymbol) || references.IsDefaultOrEmpty)
                 return;
 
-            // Resolution may have happened in a non-reporting query or an earlier
-            // declaration binder. The active binder must own failures as well.
-            for (var i = 0; i < source.ConstraintTypes.Length; i++)
+            // A speculative query can populate the cache without reporting failures.
+            var constraints = source.ConstraintTypes;
+            for (var i = 0; i < constraints.Length && i < references.Length; i++)
             {
-                if (source.ConstraintTypes[i].TypeKind == TypeKind.Error &&
-                    source.ConstraintTypeReferences[i].GetSyntax() is TypeSyntax failedConstraint)
-                    _ = BindTypeSyntaxAndReport(failedConstraint);
+                if (constraints[i].TypeKind == TypeKind.Error && references[i].GetSyntax() is TypeSyntax failed)
+                    _ = BindTypeSyntaxAndReport(failed);
             }
             return;
         }
 
-        if (source.ConstraintTypeReferences.IsDefaultOrEmpty)
+        if (references.IsDefaultOrEmpty)
         {
-            source.SetConstraintTypes(ImmutableArray<TypeSymbol>.Empty);
+            source.SetConstraintTypes([]);
             return;
         }
 
-        // Constraint type parameters belong to the declaration being checked,
-        // not to a same-named parameter in the binder that first uses that type.
-        var declaredParameters = new Dictionary<string, TypeSymbol>(StringComparer.Ordinal);
-        for (Symbol? owner = source.ContainingSymbol; owner is not null; owner = owner.ContainingSymbol)
+        // Bind in the declaration's parameter scope even when first queried from another binder.
+        var options = new TypeResolutionOptions { TypeParameterSubstitutions = TypeParameterScope.Collect(source.ContainingSymbol) };
+        var builder = ImmutableArray.CreateBuilder<TypeSymbol>(references.Length);
+        foreach (var reference in references)
         {
-            var parameters = owner switch
-            {
-                MethodSymbol method => method.TypeParameters,
-                NamedTypeSymbol type => type.TypeParameters,
-                _ => ImmutableArray<TypeParameterSymbol>.Empty
-            };
-            foreach (var parameter in parameters)
-                declaredParameters.TryAdd(parameter.Name, parameter);
-        }
-        var options = new TypeResolutionOptions { TypeParameterSubstitutions = declaredParameters };
-        var builder = ImmutableArray.CreateBuilder<TypeSymbol>(source.ConstraintTypeReferences.Length);
-        foreach (var reference in source.ConstraintTypeReferences)
-        {
-            if (reference.GetSyntax() is TypeSyntax constraintType)
-            {
-                var resolved = BindTypeSyntaxAndReport(constraintType, options);
-                builder.Add(resolved);
-            }
+            builder.Add(reference.GetSyntax() is TypeSyntax syntax
+                ? BindTypeSyntaxAndReport(syntax, options)
+                : ((TypeSyntaxLookupServices)BindingRuntime).ErrorTypeSymbol);
         }
 
         source.SetConstraintTypes(builder.MoveToImmutable());

@@ -35,17 +35,9 @@ class NamespaceBinder : Binder
         => NamespaceScopeLookup.LookupNamespace(this, name);
 
     public override Symbol? BindDeclaredSymbol(SyntaxNode node)
-    {
-        if (node is BaseNamespaceDeclarationSyntax)
-            return _namespaceSymbol;
+        => node is BaseNamespaceDeclarationSyntax ? _namespaceSymbol : base.BindDeclaredSymbol(node);
 
-        return base.BindDeclaredSymbol(node);
-    }
-
-    public void DeclareType(SourceNamedTypeSymbol type)
-    {
-        _declaredTypes.Add(type);
-    }
+    public void DeclareType(SourceNamedTypeSymbol type) => _declaredTypes.Add(type);
 
     public IEnumerable<SourceNamedTypeSymbol> DeclaredTypes => _declaredTypes;
 

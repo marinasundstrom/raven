@@ -3,6 +3,7 @@ namespace Raven.CodeAnalysis;
 public partial class Compilation : BinderRuntime
 {
     CompilationSymbolLookup BinderRuntime.SymbolLookup => SymbolLookup;
+    void BinderRuntime.EnsureSourceExtensionScopeDeclared(NamespaceSymbol scope) => EnsureSourceExtensionScopeDeclared(scope);
     bool BinderRuntime.IsPreviousSubmissionAssembly(AssemblySymbol? assembly) => IsPreviousSubmissionAssembly(assembly);
     bool BinderRuntime.IsAccessible(Symbol symbol, Symbol? within, string? filePath)
         => AccessibilityUtilities.IsAccessible(symbol, within, filePath);

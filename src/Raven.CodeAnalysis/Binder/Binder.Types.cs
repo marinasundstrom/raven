@@ -2,18 +2,19 @@ using System.Collections.Generic;
 
 namespace Raven.CodeAnalysis;
 
-internal interface BinderRuntime : TypeBindingRuntime
+internal interface BinderRuntime : TypeBindingRuntime, TypeInferenceServices, MethodConstraintServices
 {
     CompilationOptions Options { get; }
     AssemblySymbol Assembly { get; }
     CompilationSymbolLookup SymbolLookup { get; }
+    void EnsureSourceExtensionScopeDeclared(NamespaceSymbol scope);
     bool IsPreviousSubmissionAssembly(AssemblySymbol? assembly);
     bool IsAccessible(Symbol symbol, Symbol? within, string? filePath);
 }
 
 internal abstract partial class Binder : TypeBindingHost, NameResolutionHost
 {
-    protected virtual BinderRuntime BindingRuntime => Compilation;
+    protected virtual BinderRuntime BindingRuntime => ParentBinder?.BindingRuntime ?? Compilation;
 
     public ResolveTypeResult BindType(TypeSyntax syntax)
         => BindTypeSyntax(syntax, options: null);

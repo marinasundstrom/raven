@@ -43,6 +43,8 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope {
 
     protected override func GetExtensionSource(cachedOnly: bool) -> ExtensionSearch? => ParentBinder
 
+    virtual func BindDeclaredSymbol(node: SyntaxNode) -> Symbol? => ParentBinder?.BindDeclaredSymbol(node)
+
     virtual func LookupType(name: string) -> TypeSymbol? {
         let scope = CurrentNamespace
         return NamespaceScopeLookup.TypeInNamespace(self, scope, name, includeGlobalFallback: scope?.IsGlobalNamespace != false)
