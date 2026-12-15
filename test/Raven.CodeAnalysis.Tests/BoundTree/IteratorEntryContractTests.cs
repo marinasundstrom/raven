@@ -1,4 +1,5 @@
 using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
 
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
@@ -9,8 +10,10 @@ public sealed class IteratorEntryContractTests
 {
     private sealed class Services : IteratorLoopLoweringContractTests.BodyServices, IteratorLoweringServices
     {
+        private readonly Compilation _compilation = Compilation.Create("IteratorEntry");
         private readonly StateMachineServices _symbols = IteratorLoopLoweringContractTests.IteratorServices();
         public AsyncReturnTypeServices ReturnTypes { get; } = Make<AsyncReturnTypeServices>(SymbolKind.Namespace, "Returns");
+        internal NamedTypeSymbol Result => _symbols.GetSpecialType(SpecialType.System_Collections_IEnumerator);
         internal int Creations { get; private set; }
 
         internal Services() : base(false)
@@ -22,8 +25,43 @@ public sealed class IteratorEntryContractTests
         public SynthesizedIteratorTypeSymbol CreateIterator(MethodSymbol method, IteratorSignature signature, TypeSymbol? selfType)
         {
             Creations++;
-            return new SynthesizedIteratorTypeSymbol(_symbols, method, "Iterator", signature.Kind, signature.ElementType, selfType);
+            return _compilation.CreateIteratorStateMachine(_symbols, method, signature.Kind, signature.ElementType, selfType);
         }
+    }
+
+    [Fact]
+    public void ReboundIteratorFactoryReadsTheCurrentParameterAndReusesTheBody()
+    {
+        var services = new Services();
+        var result = services.Result;
+        var element = services.ReturnTypes.GetSpecialType(SpecialType.System_Object);
+        var declaration = SyntaxTree.ParseText("func Values(value: object) {}").GetRoot().Members.Single().GetReference();
+        var root = Make<Symbol>(SymbolKind.Namespace, "Root");
+        SourceMethodSymbol Bind(string name)
+        {
+            var method = new SourceMethodSymbol(name, result, [], root, null, null, [], [declaration], isStatic: true);
+            method.SetParameters([new SourceParameterSymbol("value", element, method, null, null, [], [])]);
+            return method;
+        }
+
+        BoundBlockStatement Rewrite(SourceMethodSymbol method)
+        {
+            var value = new BoundParameterAccess(method.Parameters[0]);
+            var body = new BoundBlockStatement([new BoundYieldStatement(value, element, IteratorMethodKind.Enumerator)]);
+            return IteratorLowerer.Rewrite(services, method, body);
+        }
+
+        var original = Bind("Values");
+        Rewrite(original);
+        var rebound = Bind("Rebound");
+        var factory = Rewrite(rebound);
+        var machine = original.IteratorStateMachine!;
+        Assert.Same(machine, rebound.IteratorStateMachine);
+        Assert.Equal(1, services.Preparations);
+        var assignment = Assert.IsType<BoundAssignmentStatement>(factory.Statements.ElementAt(1));
+        var store = Assert.IsType<BoundFieldAssignmentExpression>(assignment.Expression);
+        Assert.Same(Assert.Single(machine.ParameterFields), store.Field);
+        Assert.Same(rebound.Parameters[0], Assert.IsType<BoundParameterAccess>(store.Right).Parameter);
     }
 
     [Theory]
@@ -32,7 +70,7 @@ public sealed class IteratorEntryContractTests
     public void RewritingReusesPreparedMachineAndClassifiesReturnType(bool useLambda)
     {
         var services = new Services();
-        var result = services.GetSpecialType(SpecialType.System_Collections_IEnumerator);
+        var result = services.Result;
         var method = new SourceMethodSymbol("Values", result, [], Make<Symbol>(SymbolKind.Namespace, "Root"),
             null, null, [], [], isStatic: true);
         var lambda = new SourceLambdaSymbol([], result, method);

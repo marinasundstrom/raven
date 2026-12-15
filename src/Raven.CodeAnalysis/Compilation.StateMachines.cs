@@ -9,20 +9,9 @@ public partial class Compilation
     // Rebinding can introduce several method keys for one emitted type.
     private sealed class StateMachineCache<T>
     {
-        internal readonly Dictionary<MethodSymbol, T> ByMethod = new(SymbolEqualityComparer.Default);
+        internal readonly Dictionary<MethodSymbol, T> ByMethod = new(ReferenceEqualityComparer.Instance);
         internal readonly List<T> Machines = [];
         internal int NextOrdinal;
-    }
-
-    private static bool SharesDeclaration(MethodSymbol candidate, SyntaxReference declaration)
-    {
-        foreach (var reference in candidate.DeclaringSyntaxReferences)
-        {
-            if (reference.SyntaxTree == declaration.SyntaxTree && reference.Span == declaration.Span)
-                return true;
-        }
-
-        return false;
     }
 
     private StateMachineCache<SynthesizedAsyncStateMachineTypeSymbol>? _synthesizedAsyncStateMachines;
@@ -41,23 +30,10 @@ public partial class Compilation
 
         foreach (var candidate in cache.Machines)
         {
-            if (SymbolEqualityComparer.Default.Equals(candidate.AsyncMethod, method))
+            if (StateMachineIdentity.Matches(candidate.AsyncMethod, method))
             {
                 cache.ByMethod[method] = candidate;
                 return candidate;
-            }
-        }
-
-        var references = method.DeclaringSyntaxReferences;
-        if (!references.IsDefaultOrEmpty)
-        {
-            foreach (var candidate in cache.Machines)
-            {
-                if (SharesDeclaration(candidate.AsyncMethod, references[0]))
-                {
-                    cache.ByMethod[method] = candidate;
-                    return candidate;
-                }
             }
         }
 
@@ -86,23 +62,10 @@ public partial class Compilation
 
         foreach (var candidate in cache.Machines)
         {
-            if (SymbolEqualityComparer.Default.Equals(candidate.IteratorMethod, method) && HasCompatibleIteratorSelfType(candidate, selfType))
+            if (StateMachineIdentity.Matches(candidate.IteratorMethod, method) && HasCompatibleIteratorSelfType(candidate, selfType))
             {
                 cache.ByMethod[method] = candidate;
                 return candidate;
-            }
-        }
-
-        var references = method.DeclaringSyntaxReferences;
-        if (!references.IsDefaultOrEmpty)
-        {
-            foreach (var candidate in cache.Machines)
-            {
-                if (SharesDeclaration(candidate.IteratorMethod, references[0]) && HasCompatibleIteratorSelfType(candidate, selfType))
-                {
-                    cache.ByMethod[method] = candidate;
-                    return candidate;
-                }
             }
         }
 

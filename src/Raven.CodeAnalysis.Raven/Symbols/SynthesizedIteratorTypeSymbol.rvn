@@ -106,7 +106,7 @@ internal partial class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol {
     private func SubstituteMethodTypeParameters(type: TypeSymbol) -> TypeSymbol => _substitutionContext?.Substitute(type, _methodToStateTypeParameters) ?? type
 
     internal func GetConstructedStateMachine(method: MethodSymbol) -> NamedTypeSymbol {
-        if !ReferenceEquals(method, IteratorMethod) {
+        if !StateMachineIdentity.Matches(IteratorMethod, method) {
             throw ArgumentException("State machine constructed for different method.", nameof(method))
         }
         if !TypeParameters.IsDefaultOrEmpty {

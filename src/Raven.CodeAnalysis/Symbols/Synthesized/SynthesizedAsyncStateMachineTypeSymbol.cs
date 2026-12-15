@@ -123,9 +123,6 @@ internal sealed partial class SynthesizedAsyncStateMachineTypeSymbol : SourceNam
         if (method is null)
             throw new ArgumentNullException(nameof(method));
 
-        if (!ReferenceEquals(method, AsyncMethod))
-            throw new ArgumentException("State machine constructed for different method.", nameof(method));
-
         if (_constructedMembersCache.TryGetValue(method, out var cached))
             return cached;
 
@@ -147,7 +144,7 @@ internal sealed partial class SynthesizedAsyncStateMachineTypeSymbol : SourceNam
         var stateField = GetConstructedField(StateField, stateMachineType);
         var builderField = GetConstructedField(BuilderField, stateMachineType);
         var thisField = ThisField is null ? null : GetConstructedField(ThisField, stateMachineType);
-        var parameterFields = ConstructParameterFieldMap(stateMachineType);
+        var parameterFields = ConstructParameterFieldMap(method, stateMachineType);
         var stateMachineBuilderMembers = _builderMemberMap.GetStateMachineMembers(builderField);
         var asyncMethodBuilderMembers = _builderMemberMap.GetAsyncMethodMembers(builderField);
 
@@ -168,7 +165,7 @@ internal sealed partial class SynthesizedAsyncStateMachineTypeSymbol : SourceNam
         if (method is null)
             throw new ArgumentNullException(nameof(method));
 
-        if (!ReferenceEquals(method, AsyncMethod))
+        if (!StateMachineIdentity.Matches(AsyncMethod, method))
             throw new ArgumentException("State machine constructed for different method.", nameof(method));
 
         if (TypeParameters.Length == 0)
@@ -332,18 +329,17 @@ internal sealed partial class SynthesizedAsyncStateMachineTypeSymbol : SourceNam
         return method;
     }
 
-    private ImmutableDictionary<ParameterSymbol, FieldSymbol> ConstructParameterFieldMap(NamedTypeSymbol stateMachineType)
+    private ImmutableDictionary<ParameterSymbol, FieldSymbol> ConstructParameterFieldMap(MethodSymbol method, NamedTypeSymbol stateMachineType)
     {
         if (_parameterFieldMap.IsEmpty)
             return ImmutableDictionary<ParameterSymbol, FieldSymbol>.Empty;
 
         var builder = ImmutableDictionary.CreateBuilder<ParameterSymbol, FieldSymbol>(SymbolEqualityComparer.Default);
 
-        foreach (var (parameter, field) in _parameterFieldMap)
-        {
-            var constructedField = GetConstructedField(field, stateMachineType);
-            builder[parameter] = constructedField;
-        }
+        var parameters = method.Parameters;
+        var fields = ParameterFields;
+        for (var i = 0; i < parameters.Length; i++)
+            builder[parameters[i]] = GetConstructedField(fields[i], stateMachineType);
 
         return builder.ToImmutable();
     }

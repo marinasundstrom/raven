@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Constructing a state machine after rebinding (2026-12-15)
+
+The cache accepted a rebound declaration but construction rejected it
+with “State machine constructed for different method.” Both iterator
+entry and async member tests reproduced the failure. Signature equality
+alone also let unrelated methods without syntax share storage. Both
+sources now share the declaration and slot checks between the cache and
+the synthesized symbols. The cache uses reference keys for repeat calls
+and scans the emitted machines once on a miss. Async member construction
+uses the current parameter keys and the original fields by position.
+
 ## Capturing iterator lambdas (2026-12-15)
 
 An outer parameter read in MoveNext failed with a missing parameter

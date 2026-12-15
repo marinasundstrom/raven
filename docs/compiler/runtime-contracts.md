@@ -1,5 +1,19 @@
 # Runtime Contracts
 
+## Rebound state machine methods (2026-12-15)
+
+Cache lookup and construction use the same identity check. The original
+method instance always matches. A new symbol needs the same syntax tree
+and declaration span, method kind, static status, generic arity and
+parameter count. Symbols without syntax retain independent state unless
+they are the same instance.
+
+Parameter fields follow declaration order. The async member map uses
+the requesting method’s parameter symbols. Iterator factories read those
+parameters and identify the original cancellation token by its slot in
+the defining method. This affects shared lowering without changing
+runtime contracts or the metadata format.
+
 ## Iterator lambda captures (2026-12-15)
 
 A capturing iterator lambda retains the closure instance supplied by the

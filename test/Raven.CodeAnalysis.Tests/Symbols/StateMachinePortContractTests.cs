@@ -62,10 +62,53 @@ public sealed class StateMachinePortContractTests
         Assert.Same(first, Create(rebound));
         Assert.Same(first, Create(rebound));
         Assert.Same(first, Assert.Single(Machines()));
-        var second = Create(MethodFor("Other", Declaration()));
+        var second = Create(MethodFor("Run", Declaration()));
         Assert.NotSame(first, second);
         Assert.NotEqual(first.Name, second.Name);
         Assert.Collection(Machines(), item => Assert.Same(first, item), item => Assert.Same(second, item));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UnrelatedMethodsWithoutDeclarationsHaveIndependentMachines(bool asyncMethod)
+    {
+        var compilation = Compilation.Create("Independent");
+        var services = Services(false);
+        var type = services.GetSpecialType(SpecialType.System_Int32);
+        NamedTypeSymbol Create(MethodSymbol method) => asyncMethod
+            ? compilation.CreateAsyncStateMachine(services, method)
+            : compilation.CreateIteratorStateMachine(services, method, IteratorMethodKind.AsyncEnumerator, type);
+
+        var method = Method();
+        var original = Create(method);
+        Assert.Same(original, Create(method));
+        Assert.NotSame(original, Create(Method()));
+    }
+
+    [Fact]
+    public void ReboundAsyncMembersUseTheCurrentParameterKeys()
+    {
+        var compilation = Compilation.Create("AsyncRebind");
+        var services = Services(false);
+        var type = services.GetSpecialType(SpecialType.System_Int32);
+        var root = Make<Symbol>(SymbolKind.Namespace, "Root");
+        var declaration = SyntaxTree.ParseText("func Run(value: int) {}").GetRoot().Members.Single().GetReference();
+        SourceMethodSymbol Bind(string name)
+        {
+            var method = new SourceMethodSymbol(name, type, [], root, null, null, [], [declaration], isAsync: true);
+            method.SetParameters([new SourceParameterSymbol("value", type, method, null, null, [], [])]);
+            return method;
+        }
+
+        var original = Bind("Run");
+        var rebound = Bind("Rebound");
+        var machine = compilation.CreateAsyncStateMachine(services, original);
+        Assert.Same(machine, compilation.CreateAsyncStateMachine(services, rebound));
+        var members = machine.GetConstructedMembers(rebound);
+        Assert.Same(rebound.Parameters[0], Assert.Single(members.ParameterFields).Key);
+        Assert.Same(machine.ParameterFields[0], members.ParameterFields[rebound.Parameters[0]]);
+        Assert.Same(original.Parameters[0], Assert.Single(machine.GetConstructedMembers(original).ParameterFields).Key);
     }
 
     [Fact]

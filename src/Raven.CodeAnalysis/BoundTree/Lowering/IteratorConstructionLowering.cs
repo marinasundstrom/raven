@@ -35,7 +35,7 @@ internal static class IteratorConstructionLowering
         for (var i = 0; i < parameters.Length; i++)
         {
             var parameter = parameters[i];
-            var field = cancellation is not null && SymbolEqualityComparer.Default.Equals(parameter, cancellation)
+            var field = cancellation is not null && ReferenceEquals(machine.IteratorMethod.Parameters[i], cancellation)
                 ? machine.EnumeratorCancellationOriginalParameterField ?? fields[i]
                 : fields[i];
             statements.Add(Assign(local, Bind(field, constructed), new BoundParameterAccess(parameter), unit));

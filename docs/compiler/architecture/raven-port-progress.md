@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## State machine declaration reuse (2026-12-15)
+
+The iterator entry test reproduced the declaration reuse issue, and
+the async member cache had the same mismatch. Both sources now use
+`StateMachineIdentity` for cache misses and member construction. See
+[the stabilization log](syntactic-and-semantic-stabilization.md).
+
+On .NET 11, 5,438 C# parity cases and 347 focused tests passed.
+Three neoCLR profile tests passed on the .NET host. The isolated
+Raven assembly passed IL verification and 17 state machine and
+construction tests using the cache partial directly. The iterator
+entry regression ran on C# and still needs the combined Raven build.
+Native neoCLR execution remains untested.
+
 ## Iterator entry points and lambda captures (2026-12-15)
 
 Both sources now implement `IteratorLowerer` for methods and lambdas.
@@ -35,11 +49,6 @@ the earlier factory and an isolated copy of the storage walker reading
 `HoistedLocals.Length` for compatibility. Neither run establishes full
 integration. Rebuild the library together to verify both changes in one
 assembly. Native neoCLR execution remains untested.
-
-Follow up on declaration reuse. The compilation cache may reuse a machine
-for a rebound method sharing the declaration, while construction currently
-requires the original method by reference. Reproduce this through the
-entry point before changing how parameter fields are mapped.
 
 ## Iterator body coordination (2026-12-15)
 

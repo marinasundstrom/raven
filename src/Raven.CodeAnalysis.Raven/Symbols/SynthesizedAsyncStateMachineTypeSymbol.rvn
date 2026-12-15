@@ -157,9 +157,6 @@ internal partial class SynthesizedAsyncStateMachineTypeSymbol : SourceNamedTypeS
         if method is null {
             throw ArgumentNullException(nameof(method))
         }
-        if !ReferenceEquals(method, AsyncMethod) {
-            throw ArgumentException("State machine constructed for different method.", nameof(method))
-        }
         if _constructedMembersCache.TryGetValue(method, out let cached) {
             return cached
         }
@@ -184,7 +181,7 @@ internal partial class SynthesizedAsyncStateMachineTypeSymbol : SourceNamedTypeS
             null
         }
         )
-        let parameterFields = ConstructParameterFieldMap(stateMachineType)
+        let parameterFields = ConstructParameterFieldMap(method, stateMachineType)
         let stateMachineBuilderMembers = _builderMemberMap.GetStateMachineMembers(builderField)
         let asyncMethodBuilderMembers = _builderMemberMap.GetAsyncMethodMembers(builderField)
         return ConstructedMembers(stateMachineType, constructor, moveNext, stateField, builderField, thisField, parameterFields, stateMachineBuilderMembers, asyncMethodBuilderMembers)
@@ -194,7 +191,7 @@ internal partial class SynthesizedAsyncStateMachineTypeSymbol : SourceNamedTypeS
         if method is null {
             throw ArgumentNullException(nameof(method))
         }
-        if !ReferenceEquals(method, AsyncMethod) {
+        if !StateMachineIdentity.Matches(AsyncMethod, method) {
             throw ArgumentException("State machine constructed for different method.", nameof(method))
         }
         if TypeParameters.Length == 0{
@@ -326,14 +323,15 @@ internal partial class SynthesizedAsyncStateMachineTypeSymbol : SourceNamedTypeS
         return method
     }
 
-    private func ConstructParameterFieldMap(stateMachineType: NamedTypeSymbol) -> ImmutableDictionary<ParameterSymbol, FieldSymbol> {
+    private func ConstructParameterFieldMap(method: MethodSymbol, stateMachineType: NamedTypeSymbol) -> ImmutableDictionary<ParameterSymbol, FieldSymbol> {
         if _parameterFieldMap.IsEmpty {
             return ImmutableDictionary<ParameterSymbol, FieldSymbol>.Empty
         }
         let builder = ImmutableDictionary.CreateBuilder<ParameterSymbol, FieldSymbol>(SymbolEqualityComparer.Default)
-        for let (parameter, @field) in _parameterFieldMap {
-            let constructedField = GetConstructedField(@field, stateMachineType)
-            builder[parameter] = constructedField
+        let parameters = method.Parameters
+        let fields = ParameterFields
+        for i in 0..parameters.Length {
+            builder[parameters[i]] = GetConstructedField(fields[i], stateMachineType)
         }
         return builder.ToImmutable()
     }

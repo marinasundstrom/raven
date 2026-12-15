@@ -33,7 +33,7 @@ internal static class IteratorConstructionLowering {
         let cancellation = machine.EnumeratorCancellationParameter
         for i in 0..parameters.Length {
             let parameter = parameters[i]
-            let storage = if cancellation is not null && SymbolEqualityComparer.Default.Equals(parameter, cancellation) {
+            let storage = if cancellation is not null && object.ReferenceEquals(machine.IteratorMethod.Parameters[i], cancellation) {
                 machine.EnumeratorCancellationOriginalParameterField ?? fields[i]
             } else {
                 fields[i]

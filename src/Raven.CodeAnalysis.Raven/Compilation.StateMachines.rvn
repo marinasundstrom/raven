@@ -7,21 +7,11 @@ import Raven.CodeAnalysis.Symbols.*
 public open partial class Compilation {
     // Rebinding can introduce several method keys for one emitted type.
     private class StateMachineCache<T> {
-        internal readonly field ByMethod: Dictionary<MethodSymbol, T> = Dictionary<MethodSymbol, T>(SymbolEqualityComparer.Default)
+        internal readonly field ByMethod: Dictionary<MethodSymbol, T> = Dictionary<MethodSymbol, T>(ReferenceEqualityComparer.Instance)
 
         internal readonly field Machines: List<T> = List<T>()
 
         internal field NextOrdinal: int = 0
-    }
-
-    private static func SharesDeclaration(candidate: MethodSymbol, declaration: SyntaxReference) -> bool {
-        for reference in candidate.DeclaringSyntaxReferences {
-            if reference.SyntaxTree == declaration.SyntaxTree && reference.Span == declaration.Span {
-                return true
-            }
-        }
-
-        return false
     }
 
     private field _synthesizedAsyncStateMachines: StateMachineCache<SynthesizedAsyncStateMachineTypeSymbol>? = null
@@ -43,19 +33,9 @@ public open partial class Compilation {
         }
 
         for candidate in cache.Machines {
-            if SymbolEqualityComparer.Default.Equals(candidate.AsyncMethod, method) {
+            if StateMachineIdentity.Matches(candidate.AsyncMethod, method) {
                 cache.ByMethod[method] = candidate
                 return candidate
-            }
-        }
-
-        let references = method.DeclaringSyntaxReferences
-        if !references.IsDefaultOrEmpty {
-            for candidate in cache.Machines {
-                if SharesDeclaration(candidate.AsyncMethod, references[0]) {
-                    cache.ByMethod[method] = candidate
-                    return candidate
-                }
             }
         }
 
@@ -86,19 +66,9 @@ public open partial class Compilation {
         }
 
         for candidate in cache.Machines {
-            if SymbolEqualityComparer.Default.Equals(candidate.IteratorMethod, method) && HasCompatibleIteratorSelfType(candidate, selfType) {
+            if StateMachineIdentity.Matches(candidate.IteratorMethod, method) && HasCompatibleIteratorSelfType(candidate, selfType) {
                 cache.ByMethod[method] = candidate
                 return candidate
-            }
-        }
-
-        let references = method.DeclaringSyntaxReferences
-        if !references.IsDefaultOrEmpty {
-            for candidate in cache.Machines {
-                if SharesDeclaration(candidate.IteratorMethod, references[0]) && HasCompatibleIteratorSelfType(candidate, selfType) {
-                    cache.ByMethod[method] = candidate
-                    return candidate
-                }
             }
         }
 

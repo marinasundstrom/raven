@@ -141,7 +141,7 @@ internal sealed partial class SynthesizedIteratorTypeSymbol : SourceNamedTypeSym
 
     internal NamedTypeSymbol GetConstructedStateMachine(MethodSymbol method)
     {
-        if (!ReferenceEquals(method, IteratorMethod))
+        if (!StateMachineIdentity.Matches(IteratorMethod, method))
             throw new ArgumentException("State machine constructed for different method.", nameof(method));
         if (!TypeParameters.IsDefaultOrEmpty)
             return new ConstructedNamedTypeSymbol(this, method.TypeParameters.Cast<TypeSymbol>().ToImmutableArray());
