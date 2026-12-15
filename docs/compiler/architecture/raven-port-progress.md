@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Pattern dispatch and is expressions (2026-12-15)
+
+C# and Raven now use a single entry point for matching patterns. The
+dispatcher selects the specialized binder and caches each result after
+its children. It binds the operand of an `is` expression once, passes its
+type to the pattern and returns a Boolean expression. The C# host still
+provides symbol lookup, conversions and caching. Assignment patterns
+remain a separate path. BoundIsPatternExpression.cs now contains only
+bound nodes and related types.
+
+On .NET 11, 818 focused tests and 6,378 C# parity cases passed. The
+combined isolated Raven binder passed 175 shared tests and IL verification.
+As in the dictionary slice, the isolated build removed IsClosedTypeAttribute
+from BoundPattern in a temporary copy of the older reference so it could
+include the new dictionary node across assembly boundaries. Production
+metadata was unchanged. The suite included host-side neoCLR checks.
+Native execution and a full bootstrap remain unverified.
+
 ## Pattern name resolution (2026-12-15)
 
 C# and Raven now resolve pattern names as cases, values or types and

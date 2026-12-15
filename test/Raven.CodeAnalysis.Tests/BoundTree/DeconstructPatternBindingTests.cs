@@ -10,6 +10,109 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 public sealed class DeconstructPatternBindingTests
 {
     [Fact]
+    public void IsExpressionCachesNestedPatternsOnceInEvaluationOrder()
+    {
+        var services = new DispatchServices();
+        Set(services.Input, "get_SpecialType", SpecialType.System_Int32);
+        var syntax = SyntaxTree.ParseText("let result = value is > 1 and < 5").GetRoot()
+            .DescendantNodes().OfType<IsPatternExpressionSyntax>().Single();
+        var result = PatternBinding.BindIs(services, services.Diagnostics, syntax);
+        Assert.True(services.Diagnostics.IsEmpty);
+        Assert.Same(services.BooleanType, result.Type);
+        Assert.Same(services.Input, result.Expression.Type);
+        var both = Assert.IsType<BoundAndPattern>(result.Pattern);
+        var binary = Assert.IsType<BinaryPatternSyntax>(syntax.Pattern);
+        Assert.Collection(services.Patterns,
+            entry => Assert.Equal((binary.Left, both.Left), entry),
+            entry => Assert.Equal((binary.Right, both.Right), entry),
+            entry => Assert.Equal((syntax.Pattern, result.Pattern), entry));
+        Assert.Equal(["value", "1", "5"], services.Operands.Select(node => node.ToString().Trim()));
+    }
+
+    [Theory]
+    [InlineData("[let item]", false)]
+    [InlineData("[1: let item]", true)]
+    public void CollectionDispatchBindsCapturesWithElementType(string source, bool dictionary)
+    {
+        var services = new DispatchServices();
+        var syntax = SyntaxFactory.ParsePattern(source);
+        var result = PatternBinding.Bind(services, services.Diagnostics, syntax, null);
+        Assert.True(services.Diagnostics.IsEmpty);
+        var child = dictionary
+            ? Assert.Single(Assert.IsType<BoundDictionaryPattern>(result).Entries).Pattern
+            : Assert.Single(Assert.IsType<BoundPositionalPattern>(result).Elements);
+        Assert.Same(services.Narrowed, Assert.IsType<BoundDeclarationPattern>(child).DeclaredType);
+        Assert.Equal(("item", false, (TypeSymbol)services.Narrowed), Assert.Single(services.Captures));
+        Assert.Equal(2, services.Patterns.Count);
+        Assert.Same(child, services.Patterns[0].Pattern);
+        Assert.Equal((syntax, result), services.Patterns[1]);
+        Assert.Same(services.ObjectType, services.Whole);
+    }
+
+    [Theory]
+    [InlineData("let item", typeof(BoundDeclarationPattern))]
+    [InlineData("Narrowed item", typeof(BoundDeclarationPattern))]
+    [InlineData("Narrowed", typeof(BoundDeclarationPattern))]
+    [InlineData("{ }", typeof(BoundPropertyPattern))]
+    [InlineData("_", typeof(BoundDiscardPattern))]
+    public void DispatchCachesTheReturnedPattern(string source, Type expected)
+    {
+        var services = new DispatchServices();
+        var syntax = SyntaxFactory.ParsePattern(source);
+        var result = PatternBinding.Bind(services, services.Diagnostics, syntax, services.Input);
+        Assert.True(services.Diagnostics.IsEmpty);
+        Assert.IsType(expected, result);
+        Assert.Equal((syntax, result), Assert.Single(services.Patterns));
+    }
+
+    [Fact]
+    public void MatchCompatibilityChecksTheReverseConversionOnlyWhenNecessary()
+    {
+        var services = new DispatchServices();
+        Assert.True(PatternBinding.CanMatch(services, services.Input, services.Narrowed));
+        Assert.Single(services.Conversions);
+        services.Compatible = false;
+        services.Conversions.Clear();
+        Assert.False(PatternBinding.CanMatch(services, services.Input, services.Narrowed));
+        Assert.Equal([(services.Input, (TypeSymbol)services.Narrowed), (services.Narrowed, services.Input)], services.Conversions);
+    }
+
+    private sealed class DispatchServices : Services, PatternBindingServices
+    {
+        public DiagnosticBag Diagnostics { get; } = new();
+        public TypeSymbol BooleanType { get; } = Named("A", "System.Boolean");
+        public List<(PatternSyntax Syntax, BoundPattern Pattern)> Patterns { get; } = [];
+        public List<(TypeSymbol Source, TypeSymbol Target)> Conversions { get; } = [];
+
+        public void CachePattern(PatternSyntax syntax, BoundPattern pattern) => Patterns.Add((syntax, pattern));
+
+        public override BoundPattern BindArgument(PatternSyntax syntax, TypeSymbol? expected)
+            => PatternBinding.Bind(this, Diagnostics, syntax, expected);
+
+        public override bool HasConversion(TypeSymbol source, TypeSymbol target)
+        {
+            Conversions.Add((source, target));
+            return Compatible;
+        }
+
+        public TypeSymbol GetElementType(TypeSymbol input) => Narrowed;
+        public TypeSymbol GetSliceType(TypeSymbol input, TypeSymbol element, int? length) => input;
+        public BoundPattern BindElement(PatternSyntax syntax, TypeSymbol type, SyntaxKind? keyword) => BindArgument(syntax, type);
+        public void ReportInvalidDeconstruction(TypeSymbol type, Location location) => throw new InvalidOperationException();
+
+        public NamedTypeSymbol ResolveReceiver(TypeSymbol type)
+        {
+            var receiver = Named("A", "Example.Dictionary");
+            Set(receiver, "get_TypeArguments", ImmutableArray.Create(Input, Narrowed));
+            return receiver;
+        }
+
+        public BoundExpression BindKey(ExpressionSyntax syntax, TypeSymbol keyType) => new BoundTypeExpression(keyType);
+        public bool IsChecked(BoundExpression expression) => false;
+        public BoundPattern BindValue(PatternSyntax syntax, TypeSymbol type, SyntaxKind? keyword) => BindArgument(syntax, type);
+    }
+
+    [Fact]
     public void BarePatternNameInfersFromTheUnderlyingGenericType()
     {
         var services = new Services();
@@ -1129,7 +1232,7 @@ public sealed class DeconstructPatternBindingTests
         => SyntaxTree.ParseText($"let ({elements}) = input").GetRoot().DescendantNodes()
             .OfType<PositionalPatternSyntax>().Single();
 
-    private sealed class Services : PatternNameServices, UnionCasePatternServices, PropertyPatternServices, VariablePatternServices, PatternOperatorServices
+    private class Services : PatternNameServices, UnionCasePatternServices, PropertyPatternServices, VariablePatternServices, PatternOperatorServices
     {
         public Services()
         {
@@ -1171,7 +1274,7 @@ public sealed class DeconstructPatternBindingTests
         public bool OmitDesignation { get; set; }
         public BoundExpression? Value { get; set; }
         public TypeSymbol? ValueTarget { get; private set; }
-        public bool HasConversion(TypeSymbol source, TypeSymbol target) => Compatible;
+        public virtual bool HasConversion(TypeSymbol source, TypeSymbol target) => Compatible;
         public TypeSymbol ResolveQualifier(TypeSyntax syntax) => Narrowed;
 
         public BoundExpression ResolveValue(MemberPatternPathSyntax path, TypeSymbol target)
@@ -1277,7 +1380,7 @@ public sealed class DeconstructPatternBindingTests
             return Narrowed;
         }
 
-        public BoundPattern BindArgument(PatternSyntax syntax, TypeSymbol? expected)
+        public virtual BoundPattern BindArgument(PatternSyntax syntax, TypeSymbol? expected)
         {
             Arguments.Add(expected);
             return new BoundDiscardPattern(expected ?? ErrorType);

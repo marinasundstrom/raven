@@ -23,9 +23,6 @@ partial class BlockBinder : VariablePatternServices
     private void ReportTypedPatternBindingsMissingKeyword(TypedVariableDesignationSyntax typed, bool hasAmbientBindingKeyword)
         => VariablePatternBinding.CheckKeywords(_diagnostics, typed, hasAmbientBindingKeyword);
 
-    private BoundPattern BindVariablePattern(VariablePatternSyntax syntax, TypeSymbol? expectedType)
-        => VariablePatternBinding.Bind(this, _diagnostics, syntax, expectedType);
-
     private BoundPattern BindVariableDesignation(VariableDesignationSyntax syntax, bool isMutable, TypeSymbol? expectedType)
         => VariablePatternBinding.BindVariable(this, _diagnostics, syntax, isMutable, expectedType);
 

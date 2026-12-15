@@ -4,7 +4,6 @@ using System.Collections.Immutable;
 using System.Linq;
 
 using Raven.CodeAnalysis.Symbols;
-using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
@@ -478,95 +477,6 @@ internal sealed class BoundDiscardDesignator : BoundDesignator
     {
         return visitor.VisitDiscardDesignator(this);
     }
-}
-
-internal partial class BlockBinder
-{
-    public override BoundPattern BindPattern(PatternSyntax syntax, TypeSymbol? inputType = null)
-    {
-        var bound = syntax switch
-        {
-            ConstantPatternSyntax constant => PatternNameBinding.BindConstant(this, _diagnostics, constant, inputType),
-            VariablePatternSyntax variable => BindVariablePattern(variable, inputType),
-            DeclarationPatternSyntax d => PatternNameBinding.BindDeclaration(this, _diagnostics, d, inputType),
-            PositionalPatternSyntax t => BindPositionalPattern(t, inputType),
-            SequencePatternSyntax s => BindSequencePattern(s, inputType),
-            DictionaryPatternSyntax d => BindDictionaryPattern(d, inputType),
-            MemberPatternSyntax c => ConstantPatternBinding.BindMember(this, _diagnostics, c, inputType),
-            NominalDeconstructionPatternSyntax r => BindNominalDeconstructionPattern(r, inputType),
-            PropertyPatternSyntax p => BindPropertyPattern(p, inputType),
-            _ => PatternOperatorBinding.Bind(this, _diagnostics, syntax, inputType)
-        };
-
-        CacheBoundNode(syntax, bound);
-        return bound;
-    }
-
-    private BoundPattern BindPositionalPattern(PositionalPatternSyntax syntax, TypeSymbol? inputType)
-        => PositionalPatternBinding.Bind(this, _diagnostics, syntax, inputType, null);
-
-    private BoundPattern BindSequencePattern(SequencePatternSyntax syntax, TypeSymbol? inputType)
-        => SequencePatternBinding.Bind(this, _diagnostics, syntax,
-            inputType ?? Compilation.GetSpecialType(SpecialType.System_Object), null);
-
-    private BoundPattern BindDictionaryPattern(DictionaryPatternSyntax syntax, TypeSymbol? inputType)
-        => DictionaryPatternBinding.Bind(this, _diagnostics, syntax,
-            inputType ?? Compilation.GetSpecialType(SpecialType.System_Object), null);
-
-    private BoundPattern BindPositionalPatternElement(PatternSyntax syntax, TypeSymbol? expectedType)
-    {
-        expectedType ??= Compilation.GetSpecialType(SpecialType.System_Object);
-
-        return BindPattern(syntax, expectedType);
-    }
-
-    private BoundPattern BindNominalDeconstructionPattern(NominalDeconstructionPatternSyntax syntax, TypeSymbol? inputType)
-        => NominalPatternDispatch.Bind(this, _diagnostics, syntax, inputType);
-
-    private MethodSymbol? FindDeconstructMethod(TypeSymbol inputType, int parameterCount)
-        => DeconstructLookup.Find(this, inputType, parameterCount).Method;
-
-    private static int GetDeconstructParameterOffset(MethodSymbol deconstructMethod)
-    {
-        return deconstructMethod.IsExtensionMethod ? 1 : 0;
-    }
-
-    private BoundPattern BindPropertyPattern(PropertyPatternSyntax syntax, TypeSymbol? inputType)
-        => PropertyPatternBinding.Bind(this, _diagnostics, syntax, inputType);
-
-    private static TypeSymbol StripNullableReference(TypeSymbol type)
-        => type is NullableTypeSymbol { IsValueType: false } nullable ? nullable.UnderlyingType : type;
-
-    private bool CanPatternMatchInputType(TypeSymbol inputType, TypeSymbol targetType)
-    {
-        inputType = StripNullableReference(UnwrapAlias(inputType));
-        targetType = StripNullableReference(UnwrapAlias(targetType));
-
-        if (inputType.TypeKind == TypeKind.Error || targetType.TypeKind == TypeKind.Error)
-            return true;
-
-        if (TypeCoverageHelper.CanTypeParameterMatchPattern(inputType, targetType))
-            return true;
-
-        return Compilation.ClassifyConversion(inputType, targetType).Exists ||
-               Compilation.ClassifyConversion(targetType, inputType).Exists;
-    }
-}
-
-internal partial class BlockBinder
-{
-    private BoundExpression BindIsPatternExpression(IsPatternExpressionSyntax syntax)
-    {
-        var expression = BindExpression(syntax.Expression);
-        var pattern = BindPattern(syntax.Pattern, expression.Type);
-
-        var booleanType = Compilation.GetSpecialType(SpecialType.System_Boolean);
-
-        return new BoundIsPatternExpression(expression, pattern, booleanType);
-    }
-
-    private BoundSingleVariableDesignator? BindSingleVariableDesignation(SingleVariableDesignationSyntax single)
-        => VariablePatternBinding.BindStandalone(this, _diagnostics, single) as BoundSingleVariableDesignator;
 }
 
 internal sealed class BoundPropertyPattern : BoundPattern
