@@ -1,5 +1,9 @@
 # Runtime Contracts
 
+## Preparing compilations for emission (2026-12-15)
+
+After setup, `PrepareForEmission` merges any supplied diagnostics with diagnostics from the actual source compilation. Errors stop preparation. For a compiler plugin, both implementations keep consumer trees first, append lowered macro trees in source order and validate the resulting library before backend selection. The original compilation and target options remain intact.
+
 ## Local macro lookup (2026-12-15)
 
 The bootstrap semantic model implements `MacroLoweringServices` directly. Both sources use that contract for local declaration lookup and lowering, obtaining one model per visited file. Name and arity checks precede import searches. A second matching declaration establishes ambiguity and ends the search.

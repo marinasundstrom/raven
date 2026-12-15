@@ -1,0 +1,55 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Macros.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class Compilation {
+    internal func PrepareForEmission(services: LocalMacroCompilationServices,
+        diagnostics: ImmutableArray<Diagnostic>?, out effectiveDiagnostics: ImmutableArray<Diagnostic>) -> Compilation? {
+        // Workspace diagnostics can come from a separate analysis compilation.
+        // Bind and validate this compilation before any backend consumes its bodies.
+        let compilationDiagnostics = services.GetDiagnostics(self, null)
+        effectiveDiagnostics = if let supplied: ImmutableArray<Diagnostic> = diagnostics {
+            supplied.Concat(compilationDiagnostics).Distinct().ToImmutableArray()
+        } else {
+            compilationDiagnostics
+        }
+
+        if effectiveDiagnostics.Any(static func(diagnostic) => diagnostic.Severity == DiagnosticSeverity.Error) {
+            return null
+        }
+
+        if MacroSyntaxTrees.Length == 0 ||
+            !(SyntaxTrees.Any(LocalMacroSyntaxClassifier.IsCompilerPluginTree) ||
+              MacroSyntaxTrees.Any(LocalMacroSyntaxClassifier.IsCompilerPluginTree)) {
+            return self
+        }
+
+        let plugin = CreateMacroPluginCompilation(services)
+        let pluginDiagnostics = services.GetDiagnostics(plugin, null)
+        effectiveDiagnostics = effectiveDiagnostics.AddRange(pluginDiagnostics)
+        return if pluginDiagnostics.Any(static func(diagnostic) => diagnostic.Severity == DiagnosticSeverity.Error) {
+            null
+        } else {
+            plugin
+        }
+    }
+
+    private func CreateMacroPluginCompilation(services: LocalMacroCompilationServices) -> Compilation {
+        let references = EnsureMacroContractsReference(_references)
+        let options = Options.WithOutputKind(OutputKind.DynamicallyLinkedLibrary)
+        let signatures = _macroSignatureCompilation ?? Compilation(
+            "${AssemblyName}.MacroSignatures", MacroSyntaxTrees, [], references, _macroReferences, options)
+        let trees = SyntaxTree[](SyntaxTrees.Length + MacroSyntaxTrees.Length)
+        Array.Copy(SyntaxTrees, trees, SyntaxTrees.Length)
+        for i in 0..MacroSyntaxTrees.Length {
+            let tree = MacroSyntaxTrees[i]
+            trees[SyntaxTrees.Length + i] = MacroLowering.Lower(tree, services.GetModel(signatures, tree))
+        }
+
+        return Compilation(AssemblyName, trees, [], references, _macroReferences, options)
+    }
+}

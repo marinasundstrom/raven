@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Preparing compilations for emission (2026-12-15)
+
+Ported source diagnostic merging and compiler plugin preparation. Both implementations reuse the existing signature compilation when available and allocate the final tree array directly. Added seven shared cases for supplied diagnostics, errors, plugin markers on either partition, tree order and failure after lowering.
+
+On .NET 11, 50 focused compiler cases passed, including typed macro execution, along with 5,602 C# parity cases. The isolated Raven build passed IL verification and 57 cases with controlled semantic services.
+
 ## Local macro lookup (2026-12-15)
 
 Ported local declaration lookup and shared the semantic model access used by lowering. Both implementations stop at the second match without building a list. The C# semantic model now supplies declared symbols directly. The shared lifecycle tests run real lowering with a controlled declaration provider.
