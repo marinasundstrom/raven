@@ -41,23 +41,26 @@ public sealed class ExtensionConversionLookupTests
         Operator(firstOwner);
         var secondOwner = Type("Second");
         var expected = Operator(secondOwner);
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var started = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         var limit = TimeSpan.FromSeconds(15);
         var slow = new Services(() =>
         {
-            started.SetResult();
+            started.Set();
             Assert.True(release.Wait(limit));
             return [firstOwner];
         });
         var fast = new Services(() => [secondOwner]);
 
-        var first = Task.Run(() => Find(slow));
+        // Keep the blocked reader off the pool. The test thread can publish
+        // the competing snapshot without waiting for another worker.
+        var first = Task.Factory.StartNew(() => Find(slow), CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
         try
         {
-            await started.Task.WaitAsync(limit);
+            Assert.True(started.Wait(limit));
             Assert.False(_lookup.IsDiscovering);
-            var second = await Task.Run(() => Find(fast)).WaitAsync(limit);
+            var second = Find(fast);
             Assert.Same(expected, Assert.Single(second));
         }
         finally
