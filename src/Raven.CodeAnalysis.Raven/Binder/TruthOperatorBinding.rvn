@@ -1,0 +1,84 @@
+namespace Raven.CodeAnalysis
+
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface TruthOperatorServices : UserDefinedOperatorServices {
+    val BooleanType: TypeSymbol { get; }
+
+    func Classify(source: TypeSymbol, target: TypeSymbol) -> Conversion
+
+    func Apply(value: BoundExpression, target: TypeSymbol, conversion: Conversion, syntax: SyntaxNode) -> BoundExpression
+
+    func InvalidCondition(source: TypeSymbol, target: TypeSymbol, location: Location) -> BoundExpression
+
+    func InvalidLogical(kind: SyntaxKind, left: BoundExpression, right: BoundExpression, location: Location?) -> BoundExpression
+}
+
+internal static class TruthOperatorBinding {
+    internal static func Condition(host: TruthOperatorServices, condition: BoundExpression, syntax: SyntaxNode) -> BoundExpression {
+        let source = condition.Type ?? host.ErrorType
+        let target = host.BooleanType
+        let conversion = host.Classify(source, target)
+        if conversion.Exists && conversion.IsImplicit {
+            return host.Apply(condition, target, conversion, syntax)
+        }
+
+        let location = syntax.GetLocation()
+        if let truth: BoundExpression = UserDefinedOperatorBinding.Bind(host, SyntaxKind.TrueKeyword, condition, null,
+            location, syntax as ExpressionSyntax, null, syntax) {
+            if truth is BoundErrorExpression || truth.Type?.SpecialType == SpecialType.System_Boolean {
+                return truth
+            }
+        }
+        return host.InvalidCondition(source, target, location)
+    }
+
+    internal static func Logical(host: TruthOperatorServices, kind: SyntaxKind, left: BoundExpression,
+        right: BoundExpression, location: Location?, leftSyntax: ExpressionSyntax?, rightSyntax: ExpressionSyntax?,
+        syntax: SyntaxNode?) -> BoundExpression {
+        let isAnd = kind is SyntaxKind.AmpersandAmpersandToken or SyntaxKind.AndToken
+        let op = if isAnd then SyntaxKind.AmpersandToken else SyntaxKind.BarToken
+        let binary = UserDefinedOperatorBinding.Bind(host, op, left, right, location, leftSyntax, rightSyntax, syntax)
+        if let error: BoundErrorExpression = binary {
+            return error
+        }
+        let invocation: BoundInvocationExpression = binary else {
+            return host.InvalidLogical(kind, left, right, location)
+        }
+        if !HasMatchingSignature(invocation.Method) {
+            return host.InvalidLogical(kind, left, right, location)
+        }
+
+        let local = host.Temporary("logicalLeft", invocation.Method.ReturnType, syntax ?? leftSyntax)
+        let access = BoundLocalAccess(local)
+        let whenTrue: BoundExpression = UserDefinedOperatorBinding.Bind(host, SyntaxKind.TrueKeyword, access,
+            null, location, leftSyntax, null, syntax) else {
+            return host.InvalidLogical(kind, left, right, location)
+        }
+        let whenFalse: BoundExpression = UserDefinedOperatorBinding.Bind(host, SyntaxKind.FalseKeyword, access,
+            null, location, leftSyntax, null, syntax) else {
+            return host.InvalidLogical(kind, left, right, location)
+        }
+        if whenTrue.Type?.SpecialType != SpecialType.System_Boolean || whenFalse.Type?.SpecialType != SpecialType.System_Boolean {
+            return host.InvalidLogical(kind, left, right, location)
+        }
+
+        // Both truth operators must exist, but only one runs. Keep the right operand inside the other branch.
+        let arguments = (invocation.Arguments as BoundExpression[]) ?? invocation.Arguments.ToArray()
+        let combine = BoundInvocationExpression(invocation.Method, [access, arguments[1]], invocation.Receiver)
+        let result = BoundIfExpression(if isAnd then whenFalse else whenTrue, access, combine)
+        return BoundBlockExpression([
+            BoundLocalDeclarationStatement([BoundVariableDeclarator(local, arguments[0])]),
+            BoundExpressionStatement(result)
+        ], host.UnitType)
+    }
+
+    private static func HasMatchingSignature(method: MethodSymbol) -> bool {
+        let parameters = method.Parameters
+        let result = method.ReturnType
+        return parameters.Length == 2 &&
+            SymbolEqualityComparer.Default.Equals(parameters[0].Type, result) &&
+            SymbolEqualityComparer.Default.Equals(parameters[1].Type, result)
+    }
+}

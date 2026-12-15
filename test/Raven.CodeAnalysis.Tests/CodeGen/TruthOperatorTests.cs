@@ -17,7 +17,7 @@ public class TruthOperatorTests
         }
         """;
 
-    [Theory]
+    [Theory, Trait("Target", "DotNet")]
     [InlineData("&&", -1, 0, -1)]
     [InlineData("&&", 0, 1, 42)]
     [InlineData("||", 1, 0, 1)]
@@ -28,7 +28,16 @@ public class TruthOperatorTests
     {
         Run(Truth + "\n" + $$"""
             class Runner {
+                static var LeftCalls: int = 0
                 static var Calls: int = 0
+
+                static func Left() -> Truth {
+                    LeftCalls = LeftCalls + 1
+                    let value = Truth()
+                    value.State = {{state}}
+                    return value
+                }
+
                 static func Right() -> Truth {
                     Calls = Calls + 1
                     let result = Truth()
@@ -36,9 +45,8 @@ public class TruthOperatorTests
                     return result
                 }
                 static func Run() -> int {
-                    let left = Truth()
-                    left.State = {{state}}
-                    let result = left {{token}} Right()
+                    let result = Left() {{token}} Right()
+                    if LeftCalls != 1 { return 2 }
                     if Calls != {{calls}} || result.State != {{expected}} { return 1 }
                     return 42
                 }

@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Truth operators and short-circuit binding (2026-12-15)
+
+C# and Raven now share the same Boolean condition and conditional logical
+binding procedure. Implicit Boolean conversion takes precedence over
+`true`. The converted left operand is stored once. The result uses
+`false` for conjunction and `true` for disjunction, keeping the right
+operand in the branch that needs it. The binder reads the selected
+signature once and reuses the converted argument array.
+
+The 148-test baseline passed. The final .NET 11 run passed 218 focused
+cases including left and right call counts and the conversion regressions.
+All 6,706 C# parity cases and 584 isolated Raven cases passed. The Raven
+assembly passed ILVerify. The probe still uses the earlier Raven library
+and isolated receiver partial. This does not establish full self-hosting
+or native neoCLR execution.
+
 ## Explicit reference conversions and array downcasts (2026-12-15)
 
 The compiler rejected a cast from an argument sequence to the array

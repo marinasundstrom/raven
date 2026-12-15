@@ -78,7 +78,76 @@ public sealed class UserDefinedOperatorBindingTests
         }
     }
 
-    private sealed class Services : UserDefinedOperatorServices
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ConditionPrefersImplicitConversionBeforeTruthOperator(bool implicitConversion)
+    {
+        var host = new Services { ImplicitBoolean = implicitConversion };
+        var truth = host.Add("op_True");
+        host.Results.Enqueue(new OverloadResolutionResult(truth));
+        var syntax = SyntaxTree.ParseText("let x = 1").GetRoot().DescendantNodes().OfType<LiteralExpressionSyntax>().Single();
+        var value = new BoundDefaultValueExpression(host.Number);
+
+        var result = TruthOperatorBinding.Condition(host, value, syntax);
+        if (implicitConversion)
+        {
+            Assert.Empty(host.Attempts);
+            Assert.IsType<BoundLiteralExpression>(result);
+        }
+        else
+        {
+            var invocation = Assert.IsType<BoundInvocationExpression>(result);
+            Assert.Same(truth, invocation.Method);
+            Assert.Same(value, Assert.Single(invocation.Arguments));
+        }
+    }
+
+    [Theory]
+    [InlineData(SyntaxKind.AmpersandAmpersandToken, "op_BitwiseAnd", "op_False")]
+    [InlineData(SyntaxKind.AndToken, "op_BitwiseAnd", "op_False")]
+    [InlineData(SyntaxKind.BarBarToken, "op_BitwiseOr", "op_True")]
+    [InlineData(SyntaxKind.OrToken, "op_BitwiseOr", "op_True")]
+    public void LogicalOperatorTestsCapturedLeftAndKeepsRightConditional(SyntaxKind kind, string combine, string test)
+    {
+        var host = new Services();
+        foreach (var name in new[] { combine, "op_True", "op_False" })
+            host.Results.Enqueue(new OverloadResolutionResult(host.Add(name)));
+
+        var left = new BoundDefaultValueExpression(host.Number);
+        var right = new BoundDefaultValueExpression(host.Number);
+        var result = TruthOperatorBinding.Logical(host, kind, left, right, null, null, null, null);
+        var statements = Assert.IsType<BoundBlockExpression>(result).Statements.ToArray();
+        var capture = Assert.Single(Assert.IsType<BoundLocalDeclarationStatement>(statements[0]).Declarators);
+        Assert.Same(left, capture.Initializer);
+        var branch = Assert.IsType<BoundIfExpression>(Assert.IsType<BoundExpressionStatement>(statements[1]).Expression);
+        var access = Assert.IsType<BoundLocalAccess>(branch.ThenBranch);
+        Assert.Same(capture.Local, access.Local);
+        var truth = Assert.IsType<BoundInvocationExpression>(branch.Condition);
+        Assert.Equal(test, truth.Method.Name);
+        Assert.Same(access, Assert.Single(truth.Arguments));
+        var call = Assert.IsType<BoundInvocationExpression>(branch.ElseBranch);
+        Assert.Equal(combine, call.Method.Name);
+        Assert.Collection(call.Arguments, a => Assert.Same(access, a), b => Assert.Same(right, b));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MissingTruthPairRejectsLogicalOperator(bool hasTrue)
+    {
+        var host = new Services();
+        host.Results.Enqueue(new OverloadResolutionResult(host.Add("op_BitwiseAnd")));
+        if (hasTrue)
+            host.Results.Enqueue(new OverloadResolutionResult(host.Add("op_True")));
+        else
+            host.Add("op_False");
+        var value = new BoundDefaultValueExpression(host.Number);
+        var result = TruthOperatorBinding.Logical(host, SyntaxKind.AndToken, value, value, null, null, null, null);
+        Assert.IsType<BoundErrorExpression>(result);
+    }
+
+    private sealed class Services : TruthOperatorServices
     {
         internal SourceNamedTypeSymbol Number { get; } = new("Number", null, TypeKind.Struct,
             Make<Symbol>(SymbolKind.Namespace, "Root"), null, null, [], []);
@@ -90,12 +159,34 @@ public sealed class UserDefinedOperatorBindingTests
         public TypeSymbol ErrorType => throw new InvalidOperationException();
         public TypeSymbol UnitType { get; } = Make<TypeSymbol>(SymbolKind.Type, "Unit", TypeKind.Struct);
 
-        public Services() => Set(_boolean, "get_IsValueType", true);
+        public Services()
+        {
+            Set(_boolean, "get_IsValueType", true);
+            Set(_boolean, "get_SpecialType", SpecialType.System_Boolean);
+        }
+
+        public TypeSymbol BooleanType => _boolean;
+        internal bool ImplicitBoolean { get; init; }
+
+        public Conversion Classify(TypeSymbol source, TypeSymbol target) => new(isImplicit: ImplicitBoolean);
+
+        public BoundExpression Apply(BoundExpression value, TypeSymbol target, Conversion conversion, SyntaxNode syntax) =>
+            Boolean(true);
+
+        public BoundExpression InvalidCondition(TypeSymbol source, TypeSymbol target, Location location) => new BoundErrorExpression(Number);
+
+        public BoundExpression InvalidLogical(SyntaxKind kind, BoundExpression left, BoundExpression right, Location? location) =>
+            new BoundErrorExpression(Number);
 
         internal MethodSymbol Add(string name)
         {
-            var method = new SourceMethodSymbol(name, name == "op_Equality" ? _boolean : Number, [], Number, Number,
+            var method = new SourceMethodSymbol(name, name is "op_Equality" or "op_True" or "op_False" ? _boolean : Number, [], Number, Number,
                 null, [], [], methodKind: MethodKind.UserDefinedOperator);
+            if (name is "op_BitwiseAnd" or "op_BitwiseOr")
+                method.SetParameters([
+                    new SourceParameterSymbol("left", Number, method, Number, null, [], []),
+                    new SourceParameterSymbol("right", Number, method, Number, null, [], [])
+                ]);
             Number.AddMember(method);
             return method;
         }

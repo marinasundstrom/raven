@@ -5,7 +5,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : UserDefinedOperatorServices
+partial class BlockBinder : TruthOperatorServices
 {
     TypeSymbol UserDefinedOperatorServices.ErrorType => Compilation.ErrorTypeSymbol;
 
@@ -35,4 +35,25 @@ partial class BlockBinder : UserDefinedOperatorServices
     BoundExpression UserDefinedOperatorServices.HasValue(BoundExpression value) => CreateNullableHasValueCondition(value);
 
     BoundLiteralExpression UserDefinedOperatorServices.Boolean(bool value) => CreateBoolLiteral(value);
+
+    TypeSymbol TruthOperatorServices.BooleanType => Compilation.GetSpecialType(SpecialType.System_Boolean);
+
+    Conversion TruthOperatorServices.Classify(TypeSymbol source, TypeSymbol target) =>
+        Compilation.ClassifyConversion(source, target);
+
+    BoundExpression TruthOperatorServices.Apply(BoundExpression value, TypeSymbol target, Conversion conversion, SyntaxNode syntax) =>
+        ApplyConversion(value, target, conversion, syntax);
+
+    BoundExpression TruthOperatorServices.InvalidCondition(TypeSymbol source, TypeSymbol target, Location location)
+    {
+        ReportCannotConvertFromTypeToType(source, target, location);
+        return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
+    }
+
+    BoundExpression TruthOperatorServices.InvalidLogical(SyntaxKind kind, BoundExpression left, BoundExpression right, Location? location)
+    {
+        _diagnostics.ReportOperatorCannotBeAppliedToOperandsOfTypes(OperatorFacts.GetDisplayText(kind),
+            left.Type.ToDisplayString(), right.Type.ToDisplayString(), location ?? Location.None);
+        return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
+    }
 }
