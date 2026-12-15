@@ -58,6 +58,19 @@ binding applies rank specifiers from left to right, preserving fixed
 lengths for single-dimensional ranks. Declarations and type expressions
 share array construction and pointer element selection.
 
+## Type lookup scopes
+
+Each type lookup collects its own ordered list. The nearest imports come
+first, followed by ancestor imports, the root namespace, global lookup
+roots and nested namespace declarations from outermost to innermost.
+Only repeated references to the same symbol are removed. A scope that
+inherits a namespace contributes no additional namespace entry.
+
+During declaration suppression the lookup visits the source and reference
+roots individually. Otherwise it uses the merged global namespace. The
+next query observes changes to imports and suppression without altering
+the list held by a previous query.
+
 ## Simple type identifiers
 
 The binder checks type parameter substitutions before ordinary scope

@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 
@@ -59,17 +58,7 @@ internal abstract partial class Binder
 
         public bool HasNativeSelfContract => binder.Compilation.HasNativeSelfContract;
 
-        public NamedTypeSymbol? FindSelfOwner()
-        {
-            for (Binder? scope = binder; scope is not null; scope = scope.ParentBinder)
-            {
-                var symbol = scope.ContainingSymbol;
-                if ((symbol as NamedTypeSymbol ?? symbol?.ContainingType) is { } owner)
-                    return owner;
-            }
-
-            return null;
-        }
+        public NamedTypeSymbol? FindSelfOwner() => TypeResolutionScopes.FindSelfOwner(binder);
 
         public NamedTypeSymbol? ResolveRuntimeSelfType() => binder.Compilation.ResolveRuntimeSelfType();
 
@@ -154,50 +143,7 @@ internal abstract partial class Binder
     /// precedence and deduplicating by reference identity.
     /// </summary>
     protected IReadOnlyList<NamespaceOrTypeSymbol> GetImportedScopesForTypeResolution()
-    {
-        var scopes = new List<NamespaceOrTypeSymbol>(capacity: 8);
-        CollectImportedScopesForTypeResolution(scopes);
-        return scopes;
-    }
-
-    /// <summary>
-    /// Appends this binder's scopes to the current query. Import binders prepend
-    /// their imports before delegating here; namespace scopes follow their parents.
-    /// </summary>
-    protected virtual void CollectImportedScopesForTypeResolution(List<NamespaceOrTypeSymbol> scopes)
-    {
-        ParentBinder?.CollectImportedScopesForTypeResolution(scopes);
-
-        if (CurrentNamespace is { } currentNamespace)
-            AddTypeResolutionScopeIfMissing(scopes, currentNamespace);
-
-        // The root contributes global scopes once per query, at the same position
-        // as inherited scopes. Never retain them across declaration-completion states.
-        if (ParentBinder is not null)
-            return;
-
-        if (Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed)
-        {
-            foreach (var globalRoot in Compilation.SymbolLookup.EnumerateGlobalNamespaceRoots())
-                AddTypeResolutionScopeIfMissing(scopes, globalRoot);
-        }
-        else
-        {
-            AddTypeResolutionScopeIfMissing(scopes, Compilation.GlobalNamespace);
-        }
-    }
-
-    protected static void AddTypeResolutionScopeIfMissing(
-        List<NamespaceOrTypeSymbol> scopes, NamespaceOrTypeSymbol scope)
-    {
-        for (var i = 0; i < scopes.Count; i++)
-        {
-            if (ReferenceEquals(scopes[i], scope))
-                return;
-        }
-
-        scopes.Add(scope);
-    }
+        => TypeResolutionScopes.Collect(this);
 
     /// <summary>
     /// Lookup a named type by a sequence of name parts (e.g. ["System","Collections","Generic","IEnumerable"]).

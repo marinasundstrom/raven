@@ -75,15 +75,5 @@ class ImportBinder : Binder, ImportMemberServices, UnionCaseImports
     protected override ExtensionSearch? GetExtensionSource(bool cachedOnly)
         => ScopedExtensionSearch.Resolve(_extensions, cachedOnly);
 
-    protected override void CollectImportedScopesForTypeResolution(List<NamespaceOrTypeSymbol> scopes)
-    {
-        // Nearest imports precede ancestor imports and namespace scopes.
-        foreach (var scope in _namespaceOrTypeScopeImports)
-        {
-            if (scope is not null)
-                AddTypeResolutionScopeIfMissing(scopes, scope);
-        }
-
-        base.CollectImportedScopesForTypeResolution(scopes);
-    }
+    public override IReadOnlyList<NamespaceOrTypeSymbol> TypeScopeImports => _namespaceOrTypeScopeImports;
 }

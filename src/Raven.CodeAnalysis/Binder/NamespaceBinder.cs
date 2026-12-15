@@ -20,7 +20,7 @@ class NamespaceBinder : Binder
             new ExtensionAggregation(this, ParentBinder, _namespaceSymbol, [], [])));
     }
 
-    public override NamespaceSymbol? CurrentNamespace => _namespaceSymbol;
+    public override NamespaceSymbol? DeclaredNamespace => _namespaceSymbol;
 
     public override Symbol? LookupSymbol(string name)
         => LookupSymbols(name).FirstOrDefault();

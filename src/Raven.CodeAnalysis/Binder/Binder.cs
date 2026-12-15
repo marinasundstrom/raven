@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal abstract partial class Binder : ExtensionBinder, NameLookup, BinderLookupServices, ExtensionScopeLookupServices, ExtensionCacheScope, UnionCaseScope
+internal abstract partial class Binder : ExtensionBinder, NameLookup, TypeResolutionScope, ExtensionScopeLookupServices, ExtensionCacheScope, UnionCaseScope
 {
     protected readonly DiagnosticBag _diagnostics;
 
@@ -225,7 +225,13 @@ internal abstract partial class Binder : ExtensionBinder, NameLookup, BinderLook
         }
     }
 
-    public virtual NamespaceSymbol? CurrentNamespace => ParentBinder?.CurrentNamespace;
+    public NamespaceSymbol? CurrentNamespace => TypeResolutionScopes.CurrentNamespace(this);
+
+    TypeResolutionScope? TypeResolutionScope.ParentTypeScope => ParentBinder;
+
+    public virtual NamespaceSymbol? DeclaredNamespace => null;
+
+    public virtual IReadOnlyList<NamespaceOrTypeSymbol>? TypeScopeImports => null;
 
     public virtual Symbol? BindDeclaredSymbol(SyntaxNode node) => ParentBinder?.BindDeclaredSymbol(node);
 

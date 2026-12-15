@@ -143,7 +143,7 @@ public sealed class BinderScopeContractTests
 
     private sealed class ScopeProbeBinder(Binder parent, NamespaceSymbol currentNamespace) : Binder(parent)
     {
-        public override NamespaceSymbol CurrentNamespace => currentNamespace;
+        public override NamespaceSymbol DeclaredNamespace => currentNamespace;
 
         public IReadOnlyList<NamespaceOrTypeSymbol> GetScopes() => GetImportedScopesForTypeResolution();
     }

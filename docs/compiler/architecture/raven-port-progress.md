@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Type resolution scopes (2026-12-15)
+
+Ported scope collection, current namespace lookup and the enclosing
+owner search for native `Self`. Each frame now exposes its own declaration
+and imports. The collector walks blocks iteratively, recursing only for
+namespace declarations whose position follows their parents. It keeps
+a query-owned list and deduplicates by reference identity.
+
+On .NET 11, 5,790 C# parity cases and 252 focused tests passed. The
+isolated Raven assembly passed IL verification and 137 C# tests,
+including a 1,024-frame chain, switching declaration suppression,
+changing imports between queries and preserving same-name scopes.
+The live compiler still uses C# binder classes.
+
 ## Qualified name binding (2026-12-15)
 
 Ported namespace-first resolution, nested member selection, sealed

@@ -17,7 +17,7 @@ sealed class GlobalBinder : Binder
 
     public override Compilation Compilation { get; }
 
-    public override NamespaceSymbol? CurrentNamespace => _currentNamespace;
+    public override NamespaceSymbol? DeclaredNamespace => _currentNamespace;
 
     public override TypeSymbol? LookupType(string name)
     {
