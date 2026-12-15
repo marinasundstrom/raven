@@ -24,6 +24,18 @@ A projection can replace the type and its named definition while retaining
 the resolved generic arguments. Failed lookups bypass projection so that
 their original issues reach the enclosing type.
 
+A query captures the selected runtime once. Built-in type syntax skips
+scope collection. For other types the binder combines the declaration's
+type parameters with supplied substitutions before resolving any nested
+arguments. `SubstitutionPrecedence.BinderWins` keeps a conflicting local
+type parameter. The default keeps the explicit substitution.
+
+An explicit `ImportedScopesOverride`, even an empty one, bypasses local
+and namespace binder searches throughout the query. Metadata lookup
+remains available. During suppressed declaration completion, namespace
+lookup can declare an indexed source member by name before enumeration
+and consults metadata without completing unrelated declarations.
+
 ## Union and intersection type binding
 
 Union binding resolves all alternatives before requesting a runtime type.

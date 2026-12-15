@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Recursive type binding context (2026-12-15)
+
+The C# compiler now uses the same query entry and value-type context
+ported to Raven. The context captures target services once and carries
+substitution precedence and explicit import overrides into every nested
+lookup. The compilation adapter owns carrier union construction. Built-in
+types still bypass scope collection.
+
+On .NET 11, 5,798 C# parity cases and 412 focused compiler tests passed.
+The isolated Raven assembly passed IL verification and 145 C# tests,
+including eight queries through the new context. The tests use host
+and runtime fixtures to exercise recursive binding, indexed namespace
+lookup and neoCLR function projection. The full Raven binder and
+compilation still need concrete host and runtime adapters. Native
+neoCLR execution remains unverified.
+
 ## Type resolution scopes (2026-12-15)
 
 Ported scope collection, current namespace lookup and the enclosing

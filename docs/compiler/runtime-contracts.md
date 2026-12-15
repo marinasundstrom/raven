@@ -1931,6 +1931,12 @@ This boundary is shared by .NET, neoCLR and explicitly supplied emission backend
 
 ## Binding capabilities and special-type ownership
 
+The recursive type binder receives lexical lookup from `TypeBindingHost`
+and compilation services from `TypeBindingRuntime`. The latter exposes
+the selected target's capabilities and type factories, including carrier
+construction. The .NET compilation adapter resolves the arity-specific
+`System.Union` definition. Structural union binding skips that lookup.
+
 Target contracts expose internal availability decisions for function-type methods,
 `ReturnType<T>` projection, intersection types and the `char` keyword. Availability
 is distinct from structural runtime representation. .NET remains the default:

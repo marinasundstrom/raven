@@ -1,0 +1,142 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface TypeBindingHost : TypeResolutionScope {
+    val Runtime: TypeBindingRuntime { get; }
+
+    val IsUnsafeEnabled: bool { get; }
+
+    func LookupType(name: string) -> TypeSymbol?
+
+    func FindAccessibleNamedType(name: string, arity: int) -> NamedTypeSymbol?
+
+    func ResolveNamespace(name: NameSyntax) -> NamespaceSymbol?
+}
+
+internal interface TypeBindingRuntime : TypeBindingServices, GenericTypeConstructionServices, CompilationLookupServices {
+    val HasNativeSelfContract: bool { get; }
+
+    func ResolveRuntimeSelfType() -> NamedTypeSymbol?
+
+    val SupportsFunctionReturnTypeProjection: bool { get; }
+
+    val SupportsIntersectionTypes: bool { get; }
+
+    val UsesStructuralCompositions: bool { get; }
+
+    func CreateTuple(elements: (name: string?, type: TypeSymbol)[]) -> TypeSymbol
+
+    func CreateFunctionTypeSymbol(parameterTypes: TypeSymbol[], returnType: TypeSymbol) -> TypeSymbol
+
+    func CreateIntersectionTypeSymbol(params constituentTypes: TypeSymbol[]) -> TypeSymbol
+
+    func CreateStructuralUnionTypeSymbol(params constituentTypes: TypeSymbol[]) -> TypeSymbol
+
+    func CreateCarrierUnion(types: TypeSymbol[]) -> TypeSymbol?
+}
+
+internal abstract partial class Binder {
+    internal static func ResolveTypeSyntax(binder: TypeBindingHost, syntax: TypeSyntax, options: TypeResolutionOptions?) -> ResolveTypeResult {
+        // Built-ins cannot be shadowed and need no scope walk.
+        let runtime = binder.Runtime
+        if syntax is PredefinedTypeSyntax or UnitTypeSyntax {
+            return BindBuiltInType(runtime, syntax)
+        }
+
+        let typeParams = TypeParameterScope.Collect(binder.ContainingSymbol, options?.TypeParameterSubstitutions,
+            preferSubstitutions: options?.SubstitutionPrecedence != SubstitutionPrecedence.BinderWins)
+        let supplied = options?.ImportedScopesOverride
+        let scopes = supplied ?? TypeResolutionScopes.Collect(binder)
+        return BindTypeCore(syntax, TypeBindingContext(binder, runtime, typeParams, scopes, supplied is null))
+    }
+
+    private readonly struct TypeBindingContext(binder: TypeBindingHost, runtime: TypeBindingRuntime,
+        typeParams: IReadOnlyDictionary<string, TypeSymbol>,
+        importedScopes: IReadOnlyList<NamespaceOrTypeSymbol>,
+        allowBinderLookup: bool) : TypeDispatchServices, IdentifierBindingServices, QualifiedNameBindingServices {
+        val Services: TypeBindingServices => runtime
+
+        val IsUnsafeEnabled: bool => binder.IsUnsafeEnabled
+
+        func Resolve(syntax: TypeSyntax) -> ResolveTypeResult => Binder.BindTypeCore(syntax, self)
+
+        func ResolveIdentifier(syntax: IdentifierNameSyntax) -> ResolveTypeResult =>
+            Binder.BindIdentifier(syntax, self)
+
+        val HasNativeSelfContract: bool => runtime.HasNativeSelfContract
+
+        func FindSelfOwner() -> NamedTypeSymbol? => TypeResolutionScopes.FindSelfOwner(binder)
+
+        func ResolveRuntimeSelfType() -> NamedTypeSymbol? => runtime.ResolveRuntimeSelfType()
+
+        func LookupSubstitution(name: string) -> TypeSymbol? {
+            return if typeParams.TryGetValue(name, out let type) {
+                type
+            } else {
+                null
+            }
+        }
+
+        func LookupLocalType(name: string) -> TypeSymbol? =>
+            if allowBinderLookup then binder.LookupType(name) else null
+
+        func LookupAccessibleType(name: string, arity: int) -> NamedTypeSymbol? =>
+            if allowBinderLookup then binder.FindAccessibleNamedType(name, arity) else null
+
+        func LookupImportedType(name: string, arity: int?) -> NamedTypeLookupResult =>
+            NamedTypeLookup.Find(runtime, [name], importedScopes, arity)
+
+        val Construction: GenericTypeConstructionServices => runtime
+
+        val SupportsFunctionReturnTypeProjection: bool => runtime.SupportsFunctionReturnTypeProjection
+
+        val UnitType: TypeSymbol => runtime.GetSpecialType(SpecialType.System_Unit)
+
+        func ResolveGeneric(syntax: GenericNameSyntax) -> ResolveTypeResult => Binder.BindGenericName(syntax, self)
+
+        func ResolveQualified(syntax: QualifiedNameSyntax) -> ResolveTypeResult => Binder.BindQualifiedName(syntax, self)
+
+        func LookupNamespace(name: NameSyntax) -> NamespaceSymbol? =>
+            if allowBinderLookup then binder.ResolveNamespace(name) else null
+
+        func GetNamespaceMembers(scope: NamespaceSymbol, name: string) -> ImmutableArray<Symbol> {
+            if runtime.IsSourceNamespaceLookupDeclarationCompletionSuppressed {
+                runtime.DeclareIndexedSourceType(scope, name)
+            }
+            return scope.GetMembers(name)
+        }
+
+        func LookupMetadataDefinition(metadataName: string) -> NamedTypeSymbol? =>
+            if runtime.IsSourceNamespaceLookupDeclarationCompletionSuppressed {
+                binder.SymbolLookup.GetTypeByMetadataNameMetadataOnly(metadataName)
+            } else {
+                Services.GetTypeByMetadataName(metadataName)
+            }
+
+        func LookupQualifiedType(parts: string[], arity: int?) -> NamedTypeLookupResult =>
+            NamedTypeLookup.Find(runtime, parts, importedScopes, arity)
+
+        val ErrorTypeSymbol: TypeSymbol => Services.ErrorTypeSymbol
+
+        func CreateTuple(elements: (name: string?, type: TypeSymbol)[]) -> TypeSymbol =>
+            runtime.CreateTuple(elements)
+
+        func CreateFunction(parameters: TypeSymbol[], returnType: TypeSymbol) -> TypeSymbol =>
+            runtime.CreateFunctionTypeSymbol(parameters, returnType)
+
+        val SupportsIntersectionTypes: bool => runtime.SupportsIntersectionTypes
+
+        val UsesStructuralCompositions: bool => runtime.UsesStructuralCompositions
+
+        func CreateIntersection(types: TypeSymbol[]) -> TypeSymbol =>
+            runtime.CreateIntersectionTypeSymbol(types)
+
+        func CreateStructuralUnion(types: TypeSymbol[]) -> TypeSymbol =>
+            runtime.CreateStructuralUnionTypeSymbol(types)
+
+        func CreateCarrierUnion(types: TypeSymbol[]) -> TypeSymbol? => runtime.CreateCarrierUnion(types)
+    }
+}

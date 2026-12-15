@@ -1,6 +1,6 @@
 namespace Raven.CodeAnalysis;
 
-public partial class Compilation : TypeBindingServices
+public partial class Compilation : TypeBindingRuntime
 {
     private Targets.LockMethods? _lockMethods;
 
@@ -26,6 +26,19 @@ public partial class Compilation : TypeBindingServices
     internal bool SupportsFunctionReturnTypeProjection => _target.RuntimeContract.SupportsFunctionReturnTypeProjection;
     internal bool SupportsIntersectionTypes => _target.RuntimeContract.SupportsIntersectionTypes;
     bool TypeSyntaxLookupServices.SupportsCharKeyword => _target.RuntimeContract.SupportsCharKeyword;
+
+    bool TypeBindingRuntime.HasNativeSelfContract => HasNativeSelfContract;
+    NamedTypeSymbol? TypeBindingRuntime.ResolveRuntimeSelfType() => ResolveRuntimeSelfType();
+    bool TypeBindingRuntime.SupportsFunctionReturnTypeProjection => SupportsFunctionReturnTypeProjection;
+    bool TypeBindingRuntime.SupportsIntersectionTypes => SupportsIntersectionTypes;
+    bool TypeBindingRuntime.UsesStructuralCompositions => UsesStructuralCompositions;
+    TypeSymbol TypeBindingRuntime.CreateTuple((string? name, TypeSymbol type)[] elements) => CreateTupleTypeSymbol(elements);
+
+    TypeSymbol? TypeBindingRuntime.CreateCarrierUnion(TypeSymbol[] types)
+    {
+        var definition = GetTypeByMetadataName($"System.Union`{types.Length}");
+        return definition?.TypeParameters.Length == types.Length ? definition.Construct(types) : null;
+    }
 
     bool TypeBindingServices.AllowNullableValueTypes => Options.AllowNullableValueTypes;
 

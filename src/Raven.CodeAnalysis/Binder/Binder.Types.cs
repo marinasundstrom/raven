@@ -1,9 +1,8 @@
 using System.Collections.Generic;
-using System.Collections.Immutable;
 
 namespace Raven.CodeAnalysis;
 
-internal abstract partial class Binder
+internal abstract partial class Binder : TypeBindingHost
 {
     // -----------------------------
     // Public/Protected entry points (Roslyn-ish)
@@ -19,121 +18,19 @@ internal abstract partial class Binder
         => BindTypeSyntax(syntax, options: null);
 
     public ResolveTypeResult BindTypeSyntax(TypeSyntax syntax, TypeResolutionOptions? options)
-    {
-        // Built-in names cannot be shadowed by imports or type parameters.
-        if (syntax is PredefinedTypeSyntax or UnitTypeSyntax)
-            return BindBuiltInType(Compilation, syntax);
+        => ResolveTypeSyntax(this, syntax, options);
 
-        var mergedTypeParams = TypeParameterScope.Collect(ContainingSymbol, options?.TypeParameterSubstitutions,
-            preferSubstitutions: options?.SubstitutionPrecedence != SubstitutionPrecedence.BinderWins);
-        var importedScopes = options?.ImportedScopesOverride ?? GetImportedScopesForTypeResolution();
-        var allowBinderLookup = options?.ImportedScopesOverride is null;
-
-        return BindTypeCore(syntax, mergedTypeParams, importedScopes, allowBinderLookup);
-    }
-
-    // -----------------------------
-    // Core dispatcher (unifies generic arg resolution)
-    // -----------------------------
-
-    private ResolveTypeResult BindTypeCore(
-        TypeSyntax syntax,
-        IReadOnlyDictionary<string, TypeSymbol> typeParams,
-        IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
-        bool allowBinderLookup)
-        => BindTypeCore(syntax, new TypeBindingContext(this, typeParams, importedScopes, allowBinderLookup));
-
-    private readonly struct TypeBindingContext(Binder binder,
-        IReadOnlyDictionary<string, TypeSymbol> typeParams,
-        IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
-        bool allowBinderLookup) : TypeDispatchServices, IdentifierBindingServices, QualifiedNameBindingServices
-    {
-        public TypeBindingServices Services => binder.Compilation;
-        public bool IsUnsafeEnabled => binder.IsUnsafeEnabled;
-
-        public ResolveTypeResult Resolve(TypeSyntax syntax) => BindTypeCore(syntax, this);
-
-        public ResolveTypeResult ResolveIdentifier(IdentifierNameSyntax syntax)
-            => BindIdentifier(syntax, this);
-
-        public bool HasNativeSelfContract => binder.Compilation.HasNativeSelfContract;
-
-        public NamedTypeSymbol? FindSelfOwner() => TypeResolutionScopes.FindSelfOwner(binder);
-
-        public NamedTypeSymbol? ResolveRuntimeSelfType() => binder.Compilation.ResolveRuntimeSelfType();
-
-        public TypeSymbol? LookupSubstitution(string name)
-            => typeParams.TryGetValue(name, out var type) ? type : null;
-
-        public TypeSymbol? LookupLocalType(string name)
-            => allowBinderLookup ? binder.LookupType(name) : null;
-
-        public NamedTypeSymbol? LookupAccessibleType(string name, int arity)
-            => allowBinderLookup ? binder.FindAccessibleNamedType(name, arity) : null;
-
-        public NamedTypeLookupResult LookupImportedType(string name, int? arity)
-            => binder.LookupNamedTypeByParts([name], importedScopes, arity);
-
-        public GenericTypeConstructionServices Construction => binder.Compilation;
-        public bool SupportsFunctionReturnTypeProjection => binder.Compilation.SupportsFunctionReturnTypeProjection;
-        public TypeSymbol UnitType => binder.Compilation.GetSpecialType(SpecialType.System_Unit);
-
-        public ResolveTypeResult ResolveGeneric(GenericNameSyntax syntax) => BindGenericName(syntax, this);
-
-        public ResolveTypeResult ResolveQualified(QualifiedNameSyntax syntax) => BindQualifiedName(syntax, this);
-
-        public NamespaceSymbol? LookupNamespace(NameSyntax name)
-            => allowBinderLookup ? binder.ResolveNamespace(name) : null;
-
-        public ImmutableArray<Symbol> GetNamespaceMembers(NamespaceSymbol scope, string name)
-        {
-            if (binder.Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed)
-                binder.Compilation.TryDeclareIndexedSourceType(scope, name, out _);
-            return scope.GetMembers(name);
-        }
-
-        public NamedTypeSymbol? LookupMetadataDefinition(string metadataName)
-            => binder.Compilation.IsSourceNamespaceLookupDeclarationCompletionSuppressed
-                ? binder.Compilation.SymbolLookup.GetTypeByMetadataNameMetadataOnly(metadataName)
-                : binder.Compilation.GetTypeByMetadataName(metadataName);
-
-        public NamedTypeLookupResult LookupQualifiedType(string[] parts, int? arity)
-            => binder.LookupNamedTypeByParts(parts, importedScopes, arity);
-
-        public TypeSymbol ErrorTypeSymbol => binder.Compilation.ErrorTypeSymbol;
-
-        public TypeSymbol CreateTuple((string? name, TypeSymbol type)[] elements)
-            => binder.Compilation.CreateTupleTypeSymbol(elements);
-
-        public TypeSymbol CreateFunction(TypeSymbol[] parameters, TypeSymbol returnType)
-            => binder.Compilation.CreateFunctionTypeSymbol(parameters, returnType);
-
-        public bool SupportsIntersectionTypes => binder.Compilation.SupportsIntersectionTypes;
-        public bool UsesStructuralCompositions => binder.Compilation.UsesStructuralCompositions;
-
-        public TypeSymbol CreateIntersection(TypeSymbol[] types)
-            => binder.Compilation.CreateIntersectionTypeSymbol(types);
-
-        public TypeSymbol CreateStructuralUnion(TypeSymbol[] types)
-            => binder.Compilation.CreateStructuralUnionTypeSymbol(types);
-
-        public TypeSymbol? CreateCarrierUnion(TypeSymbol[] types)
-        {
-            var definition = binder.Compilation.GetTypeByMetadataName($"System.Union`{types.Length}");
-            return definition?.TypeParameters.Length == types.Length ? definition.Construct(types) : null;
-        }
-    }
-
-    // -----------------------------
-    // Type arguments (shared, binder-aware, options-preserving)
-    // -----------------------------
+    TypeBindingRuntime TypeBindingHost.Runtime => Compilation;
+    bool TypeBindingHost.IsUnsafeEnabled => IsUnsafeEnabled;
+    NamedTypeSymbol? TypeBindingHost.FindAccessibleNamedType(string name, int arity) => FindAccessibleNamedType(name, arity);
+    NamespaceSymbol? TypeBindingHost.ResolveNamespace(NameSyntax name) => ResolveNamespace(name);
 
     private TypeArgumentResolution BindTypeArguments(
         TypeArgumentListSyntax list,
         IReadOnlyDictionary<string, TypeSymbol> typeParams,
         IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
         bool allowBinderLookup)
-        => BindTypeArguments(list, new TypeBindingContext(this, typeParams, importedScopes, allowBinderLookup));
+        => BindTypeArguments(list, new TypeBindingContext(this, Compilation, typeParams, importedScopes, allowBinderLookup));
 
     private IReadOnlyDictionary<string, TypeSymbol> GetInScopeTypeParameters()
         => TypeParameterScope.Collect(ContainingSymbol);
