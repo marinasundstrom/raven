@@ -58,6 +58,29 @@ public sealed class BlockDeclarationSyntaxTests
         Assert.Same(locals[1].FirstAncestorOrSelf<BlockStatementSyntax>(), Declarations.GetLexicalScope(locals[1]));
     }
 
+    [Fact]
+    public void ResourceAndBodyShareTheExplicitUseScope()
+    {
+        var root = Parse("""
+            func Read() {
+                use outer = Open()
+                use item = Open() in {
+                    let value = item
+                }
+            }
+            """);
+        var locals = root.DescendantNodes().OfType<VariableDeclaratorSyntax>().ToArray();
+        Assert.Equal(3, locals.Length);
+        var body = root.DescendantNodes().OfType<InBlockClauseSyntax>().Single().Block;
+        foreach (var local in locals.Skip(1))
+        {
+            var owner = Assert.IsType<BlockStatementSyntax>(Declarations.GetLexicalScope(local));
+            Assert.Same(body.SyntaxTree, owner.SyntaxTree);
+            Assert.Equal(body.Span, owner.Span);
+        }
+        Assert.NotEqual(body.Span, Declarations.GetLexicalScope(locals[0]).Span);
+    }
+
     private static SingleVariableDesignationSyntax Item(string source)
         => Parse(source).DescendantNodes().OfType<SingleVariableDesignationSyntax>()
             .Single(node => node.Identifier.ValueText == "item");

@@ -194,7 +194,14 @@ internal abstract partial class BlockDeclarationBinder
         => syntax.SyntaxTree is null ? [] : [syntax.GetReference()];
 
     protected void RegisterLocalForCurrentLookup(string name, LocalSymbol local)
-        => _locals[name] = (local, _scopeDepth);
+    {
+        if (_activeScope is { } scope && scope.Depth == _scopeDepth)
+        {
+            if (!_locals.TryGetValue(name, out var prior) || prior.Depth != _scopeDepth)
+                (scope.Locals ??= new()).Add((name, prior.Symbol, prior.Depth));
+        }
+        _locals[name] = (local, _scopeDepth);
+    }
 
     protected virtual void OnLocalDeclared(LocalSymbol local, SyntaxNode declaringSyntax)
         => _declarationState.AddDeclaredLocal(local, declaringSyntax);

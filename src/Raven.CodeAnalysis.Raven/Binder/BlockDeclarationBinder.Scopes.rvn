@@ -1,0 +1,131 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class BlockDeclarationBinder {
+    protected readonly field _localTypes: Dictionary<string, (Symbol: SourceNamedTypeSymbol, Depth: int)> =
+        Dictionary<string, (Symbol: SourceNamedTypeSymbol, Depth: int)>()
+
+    protected field _expressionContextDepth: int
+
+    private field _activeScope: BlockScope?
+
+    private class BlockScope(val Parent: BlockScope?, val Depth: int, val DisposalStart: int) {
+        field Locals: List<(Name: string, Symbol: LocalSymbol?, Depth: int)>?
+
+        field Types: List<(Name: string, Symbol: SourceNamedTypeSymbol?, Depth: int)>?
+
+        field FunctionCounts: Dictionary<string, int>?
+    }
+
+    protected abstract func ResolveLocalType(statement: TypeDeclarationStatementSyntax) -> SourceNamedTypeSymbol
+
+    protected abstract func EnsureLabelsDeclared(node: SyntaxNode)
+
+    private func EnterBlockScope() -> BlockScope {
+        _scopeDepth++
+        let scope = BlockScope(_activeScope, _scopeDepth, _localsToDispose.Count)
+        _activeScope = scope
+        return scope
+    }
+
+    private func PrepareBlock(scope: BlockScope, block: SyntaxNode, statements: SyntaxList<StatementSyntax>) {
+        EnsureLabelsDeclared(block)
+        for statement in statements {
+            SemanticModel?.ThrowIfDiagnosticBindingCancellationRequested()
+            let declaration: TypeDeclarationStatementSyntax = statement else {
+                continue
+            }
+            let symbol = ResolveLocalType(declaration)
+            if _localTypes.TryGetValue(symbol.Name, out let prior) && prior.Depth == scope.Depth {
+                if !IsSameLocalType(prior.Symbol, declaration) {
+                    DiagnosticBagExtensions.ReportTypeAlreadyDefined(_diagnostics, symbol.Name, declaration.Declaration.Identifier.GetLocation())
+                }
+                continue
+            }
+
+            let types = scope.Types ?? List<(Name: string, Symbol: SourceNamedTypeSymbol?, Depth: int)>()
+            scope.Types = types
+            types.Add((symbol.Name, prior.Symbol, prior.Depth))
+            _localTypes[symbol.Name] = (symbol, scope.Depth)
+        }
+
+        for statement in statements {
+            SemanticModel?.ThrowIfDiagnosticBindingCancellationRequested()
+            if let function: FunctionStatementSyntax = statement {
+                DeclareBlockFunction(scope, function)
+            }
+        }
+    }
+
+    private static func IsSameLocalType(symbol: SourceNamedTypeSymbol, statement: TypeDeclarationStatementSyntax) -> bool {
+        for reference in symbol.DeclaringSyntaxReferences {
+            if reference.SyntaxTree == statement.SyntaxTree && reference.Span == statement.Declaration.Span {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func BlockResources(scope: BlockScope) -> ImmutableArray<LocalSymbol> {
+        let count = _localsToDispose.Count - scope.DisposalStart
+        if count == 0 {
+            return ImmutableArray<LocalSymbol>.Empty
+        }
+
+        let resources = ImmutableArray.CreateBuilder<LocalSymbol>(count)
+        var i = scope.DisposalStart
+        while i < _localsToDispose.Count {
+            resources.Add(_localsToDispose[i].Local)
+            i++
+        }
+        return resources.MoveToImmutable()
+    }
+
+    private func ExitBlockScope(scope: BlockScope) {
+        if _localsToDispose.Count > scope.DisposalStart {
+            _localsToDispose.RemoveRange(scope.DisposalStart, _localsToDispose.Count - scope.DisposalStart)
+        }
+
+        if let locals: List<(Name: string, Symbol: LocalSymbol?, Depth: int)> = scope.Locals {
+            var i = locals.Count
+            while i > 0 {
+                i--
+                let prior = locals[i]
+                if let symbol: LocalSymbol = prior.Symbol {
+                    _locals[prior.Name] = (symbol, prior.Depth)
+                } else {
+                    _locals.Remove(prior.Name)
+                }
+            }
+        }
+
+        if let types: List<(Name: string, Symbol: SourceNamedTypeSymbol?, Depth: int)> = scope.Types {
+            for prior in types {
+                if let symbol: SourceNamedTypeSymbol = prior.Symbol {
+                    _localTypes[prior.Name] = (symbol, prior.Depth)
+                } else {
+                    _localTypes.Remove(prior.Name)
+                }
+            }
+        }
+
+        if let counts: Dictionary<string, int> = scope.FunctionCounts {
+            for pair in counts {
+                let name = pair.Key
+                let count = pair.Value
+                if count == 0 {
+                    _functions.Remove(name)
+                } else if _functions.TryGetValue(name, out let overloads) && overloads.Count > count {
+                    overloads.RemoveRange(count, overloads.Count - count)
+                }
+            }
+        }
+
+        _activeScope = scope.Parent
+        _scopeDepth--
+    }
+}

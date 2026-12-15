@@ -59,7 +59,6 @@ partial class BlockBinder : BlockDeclarationBinder
         }
     }
 
-    private readonly Dictionary<string, (SourceNamedTypeSymbol Symbol, int Depth)> _localTypes = new();
     private readonly Dictionary<string, LabelSymbol> _labelsByName = new(StringComparer.Ordinal);
     private readonly Dictionary<LabeledStatementSyntax, LabelSymbol> _labelsBySyntax = new();
     private readonly Dictionary<LabelSymbol, LabeledStatementSyntax> _syntaxByLabel = new(SymbolEqualityComparer.Default);
@@ -73,7 +72,6 @@ partial class BlockBinder : BlockDeclarationBinder
     private bool _allowReturnsInExpression;
     private bool _allowReturnsInBlockExpressionsOnly;
     private int _loopDepth;
-    private int _expressionContextDepth;
     private int _tempCounter;
     private int _objectInitializerDepth;
     private int _withInitializerDepth;
@@ -799,71 +797,6 @@ partial class BlockBinder : BlockDeclarationBinder
         finally
         {
             _unsafeBlockDepth--;
-        }
-    }
-
-    private BoundStatement BindUseDeclarationStatement(UseDeclarationStatementSyntax useDeclaration)
-    {
-        if (useDeclaration.InBlockClause is not null)
-            return BindUseInClauseStatement(useDeclaration);
-
-        return BindUseDeclarationCore(useDeclaration.Declaration);
-    }
-
-    private BoundBlockStatement BindUseInClauseStatement(UseDeclarationStatementSyntax useDeclaration)
-    {
-        _scopeDepth++;
-        var depth = _scopeDepth;
-        var functionScope = CaptureFunctionScope();
-
-        try
-        {
-            var boundUse = BindUseDeclarationCore(useDeclaration.Declaration);
-
-            var inBlock = useDeclaration.InBlockClause!.Block;
-
-            EnsureLabelsDeclared(inBlock);
-
-            foreach (var stmt in inBlock.Statements)
-            {
-                if (stmt is FunctionStatementSyntax func)
-                {
-                    var functionBinder = SemanticModel.GetBinder(func, this);
-                    if (functionBinder is FunctionBinder lfBinder)
-                    {
-                        var symbol = lfBinder.GetMethodSymbol();
-                        if (HasFunctionInCurrentScope(functionScope, symbol))
-                            _diagnostics.ReportFunctionAlreadyDefined(symbol.Name, func.Identifier.GetLocation());
-                        else
-                            AddFunctionToScope(symbol);
-                    }
-                }
-            }
-
-            var boundStatements = new List<BoundStatement>(inBlock.Statements.Count + 1) { boundUse };
-            foreach (var stmt in inBlock.Statements)
-                boundStatements.Add(BindStatement(stmt));
-
-            var localsAtDepth = _localsToDispose
-                .Where(l => l.Depth == depth)
-                .Select(l => l.Local)
-                .ToList();
-
-            if (localsAtDepth.Count > 0)
-                _localsToDispose.RemoveAll(l => l.Depth == depth);
-
-            var boundBlock = new BoundBlockStatement(boundStatements.ToArray(), localsAtDepth.ToImmutableArray());
-            CacheBoundNode(useDeclaration, boundBlock);
-
-            foreach (var name in _locals.Where(kvp => kvp.Value.Depth == depth).Select(kvp => kvp.Key).ToList())
-                _locals.Remove(name);
-
-            return boundBlock;
-        }
-        finally
-        {
-            RestoreFunctionScope(functionScope);
-            _scopeDepth--;
         }
     }
 
@@ -5837,7 +5770,7 @@ partial class BlockBinder : BlockDeclarationBinder
         return null;
     }
 
-    private TypeSymbol? GetScopedTargetType(SyntaxNode node)
+    protected override TypeSymbol? GetScopedTargetType(SyntaxNode node)
     {
         if (_targetTypeStack.Count == 0)
             return null;

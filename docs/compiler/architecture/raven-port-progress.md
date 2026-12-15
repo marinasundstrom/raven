@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Block binding and nested resource scopes (2026-12-15)
+
+The C# and Raven binders now share statement blocks, expression blocks,
+`use … in` bodies, local function signature comparison and scope restoration.
+Blocks record changed bindings and overload counts as needed. They build
+statement and resource arrays directly and restore scope state in `finally`.
+The [nested resource correction](syntactic-and-semantic-stabilization.md#nested-resource-scopes-2026-12-15)
+also aligns lexical identity with runtime cleanup.
+
+On .NET 11, 638 focused compiler and runtime tests passed. The final C#
+parity run passed 6,024 cases and the isolated Raven run passed 474,
+including an additional local type restoration test. The isolated assembly
+passed IL verification. The Raven fixture supplies local type and function
+symbols, individual statements, target typing, label and flow services.
+Runtime execution used the C# compiler. No native neoCLR execution was tested.
+
 ## Discard declarations (2026-12-15)
 
 The Raven binder now handles discard declarations directly. Both versions

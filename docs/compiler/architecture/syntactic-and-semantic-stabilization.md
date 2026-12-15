@@ -1,5 +1,19 @@
 # Syntactic and semantic stabilization
 
+## Nested resource scopes (2026-12-15)
+
+A resource declared in `use item = Open() in { ... }` used to inherit the
+enclosing block's declaration key. A runtime regression that reused an outer
+`item` failed before emission with RAV0167. Both binders now key the
+resource to the explicit body, just like its other locals. A second
+declaration directly inside that body still reports RAV0167.
+
+Block exit restores previous local, type and overload bindings and removes
+the block's pending resources even if binding is cancelled. Shared tests
+cover cancellation and retry, scoped type and function visibility, resource
+ownership and same-scope duplicates. The .NET runtime test records cleanup
+in reverse acquisition order and reads the outer local after the block.
+
 ## Discards in local declarations (2026-12-15)
 
 The first declarator used to decide the entire group's behavior. A leading

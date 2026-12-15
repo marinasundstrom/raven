@@ -205,6 +205,13 @@ internal abstract partial class BlockDeclarationBinder {
     }
 
     protected func RegisterLocalForCurrentLookup(name: string, local: LocalSymbol) {
+        if _activeScope is BlockScope scope && scope.Depth == _scopeDepth {
+            if !_locals.TryGetValue(name, out let prior) || prior.Depth != _scopeDepth {
+                let locals = scope.Locals ?? List<(Name: string, Symbol: LocalSymbol?, Depth: int)>()
+                scope.Locals = locals
+                locals.Add((name, prior.Symbol, prior.Depth))
+            }
+        }
         _locals[name] = (local, _scopeDepth)
     }
 

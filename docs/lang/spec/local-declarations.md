@@ -82,22 +82,25 @@ initializer.
 
 ### Shadowing
 
-A later declaration in the same scope may reuse, or shadow, an earlier local or
-parameter name. Following code refers to the newer declaration:
+Declaring the same local name twice in one scope is an error (`RAV0167`).
+An inner block can introduce a distinct local with the same name as an
+outer local or parameter. Raven warns about this shadowing with `RAV0168`.
 
 ```raven
 let answer = 41
-let answer = answer + 1 // RAV0168 (warning)
+if answer > 0 {
+    let answer = 42 // RAV0168
+    System.Console.WriteLine(answer) // 42
+}
+System.Console.WriteLine(answer) // 41
 ```
 
 An already-declared local in a nested block remains visible there even if an
 enclosing block declares the same name later. A use before a declaration in its
 own scope still receives the use-before-declaration diagnostic.
 
-Each declaration introduces a distinct symbol. Shadowing is allowed for both
-immutable and mutable bindings, but warning `RAV0168` helps catch accidental
-redeclarations. Parameters of the enclosing function count as earlier
-declarations and produce the same warning when shadowed.
+Both mutable and immutable locals can shadow an outer binding. The same
+warning applies when a function body declares a local with a parameter's name.
 
 Positional deconstruction lets you bind or assign multiple values at once. The outer
 `val`/`var` controls the default mutability for shorthand forms, while each element
@@ -369,8 +372,10 @@ use stream = OpenRead(path) in {
 }
 ```
 
-The `in { ... }` form is equivalent to introducing a nested block whose first
-statement is the `use` declaration:
+The resource belongs to the `in` block, just as if the `use` declaration
+were its first statement. It can shadow an outer binding. Declaring the
+same name again directly inside the block reports `RAV0167`. After the
+block ends, the outer binding is visible again.
 
 ```raven
 use obj = Foo { Value = 2 } in {

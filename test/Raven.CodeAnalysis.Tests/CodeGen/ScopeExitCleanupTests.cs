@@ -41,6 +41,16 @@ public sealed class ScopeExitCleanupTests
     [Theory]
     [InlineData("""
         public static func Run() -> int {
+            let item = 9
+            use item = Resource(1) in {
+                use second = Resource(2)
+                Record(item.Id)
+            }
+            return Record(item)
+        }
+        """, 7, 1219)]
+    [InlineData("""
+        public static func Run() -> int {
             use a = Resource(1)
             use b = Resource(2)
             return Record(9)

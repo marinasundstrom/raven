@@ -1,0 +1,126 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class BlockDeclarationBinder {
+    protected abstract func ReportUnreachableStatements(block: SyntaxNode)
+
+    protected abstract func GetScopedTargetType(node: SyntaxNode) -> TypeSymbol?
+
+    protected abstract func BindExpressionStatement(expressionStmt: ExpressionStatementSyntax,
+        contextualTargetType: TypeSymbol? = null, preserveValue: bool = false) -> BoundStatement
+
+    protected func BindUseDeclarationStatement(statement: UseDeclarationStatementSyntax) -> BoundStatement {
+        return if let clause: InBlockClauseSyntax = statement.InBlockClause {
+            BindStatementBlock(clause.Block, statement)
+        } else {
+            BindUseDeclarationCore(statement.Declaration)
+        }
+    }
+
+    virtual func BindBlockStatement(block: BlockStatementSyntax) -> BoundBlockStatement =>
+        (TryGetCachedBoundNode(block) as BoundBlockStatement) ?? BindStatementBlock(block, null)
+
+    private func BindStatementBlock(block: BlockStatementSyntax, resource: UseDeclarationStatementSyntax?) -> BoundBlockStatement {
+        SemanticModel?.ThrowIfDiagnosticBindingCancellationRequested()
+        let scope = EnterBlockScope()
+        try {
+            let statements = block.Statements
+            let count = statements.Count + (if resource is null then 0 else 1)
+            let bound = ImmutableArray.CreateBuilder<BoundStatement>(count)
+            if let useStatement: UseDeclarationStatementSyntax = resource {
+                bound.Add(BindUseDeclarationCore(useStatement.Declaration))
+            }
+
+            PrepareBlock(scope, block, statements)
+            for statement in statements {
+                SemanticModel?.ThrowIfDiagnosticBindingCancellationRequested()
+                bound.Add(BindStatement(statement))
+            }
+
+            let result = BoundBlockStatement(bound.MoveToImmutable(), BlockResources(scope))
+            // BindStatement caches the entire use statement, including its resource.
+            if resource is null {
+                CacheBoundNode(block, result)
+                SemanticModel?.ThrowIfDiagnosticBindingCancellationRequested()
+                ReportUnreachableStatements(block)
+            }
+            return result
+        } finally {
+            ExitBlockScope(scope)
+        }
+    }
+
+    virtual func BindBlock(block: BlockSyntax, allowReturn: bool = true, isExpressionContext: bool = true) -> BoundBlockExpression {
+        let target = GetScopedTargetType(block)
+        let cached = if target is null {
+            TryGetCachedBoundNode(block)
+        } else {
+            TryGetCachedBoundNode(block, target)
+        }
+        if let existing: BoundBlockExpression = cached {
+            return existing
+        }
+
+        SemanticModel?.ThrowIfDiagnosticBindingCancellationRequested()
+        let scope = EnterBlockScope()
+        if isExpressionContext {
+            _expressionContextDepth++
+        }
+        try {
+            let statements = block.Statements
+            PrepareBlock(scope, block, statements)
+            let unitType = BindingRuntime.GetSpecialType(SpecialType.System_Unit)
+            let bound = ImmutableArray.CreateBuilder<BoundStatement>(statements.Count)
+            var disallowedReturn = false
+            var i = 0
+            while i < statements.Count {
+                SemanticModel?.ThrowIfDiagnosticBindingCancellationRequested()
+                let statement = statements[i]
+                if !allowReturn && statement is ReturnStatementSyntax ret {
+                    disallowedReturn = true
+                    DiagnosticBagExtensions.ReportReturnStatementInExpression(_diagnostics, statement.GetLocation())
+                    let value: BoundExpression = if let expression: ExpressionSyntax = ret.Expression {
+                        BindExpression(expression)
+                    } else {
+                        BoundUnitExpression(unitType)
+                    }
+                    bound.Add(BoundExpressionStatement(value))
+                } else if isExpressionContext && i == statements.Count - 1 && statement is ExpressionStatementSyntax last {
+                    let value = BindExpressionStatement(last, target, preserveValue: true)
+                    CacheBoundNode(last, value)
+                    bound.Add(value)
+                } else {
+                    let item = BindStatement(statement)
+                    if !allowReturn && item is BoundReturnStatement returned {
+                        disallowedReturn = true
+                        DiagnosticBagExtensions.ReportReturnStatementInExpression(_diagnostics, statement.GetLocation())
+                        bound.Add(BoundExpressionStatement(returned.Expression ?? BoundUnitExpression(unitType)))
+                    } else {
+                        bound.Add(item)
+                    }
+                }
+                i++
+            }
+
+            let result = BoundBlockExpression(bound.MoveToImmutable(), unitType, BlockResources(scope))
+            if target is null {
+                CacheBoundNode(block, result)
+            } else {
+                CacheBoundNode(block, result, target)
+            }
+
+            if !disallowedReturn {
+                SemanticModel?.ThrowIfDiagnosticBindingCancellationRequested()
+                ReportUnreachableStatements(block)
+            }
+            return result
+        } finally {
+            ExitBlockScope(scope)
+            if isExpressionContext {
+                _expressionContextDepth--
+            }
+        }
+    }
+}

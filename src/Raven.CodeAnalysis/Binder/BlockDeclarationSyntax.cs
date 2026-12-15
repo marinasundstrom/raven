@@ -75,6 +75,8 @@ internal static class BlockDeclarationSyntax
 
         for (var node = declaration; node is not null; node = node.Parent)
         {
+            if (node is UseDeclarationStatementSyntax { InBlockClause: { } clause })
+                return clause.Block;
             if (node is BlockSyntax or BlockStatementSyntax or CompilationUnitSyntax)
                 return node;
         }

@@ -101,6 +101,9 @@ internal static class BlockDeclarationSyntax {
 
         var current: SyntaxNode? = declaration
         while let node: SyntaxNode = current {
+            if node is UseDeclarationStatementSyntax resource && resource.InBlockClause is InBlockClauseSyntax clause {
+                return clause.Block
+            }
             if node is BlockSyntax or BlockStatementSyntax or CompilationUnitSyntax {
                 return node
             }

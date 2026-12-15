@@ -533,6 +533,142 @@ public sealed class StatementDeclarationBindingTests
         Assert.Empty(scope.Disposals);
     }
 
+    [Fact]
+    public void NestedResourcesBelongToTheirOwnBlockAndRestoreOuterLookup()
+    {
+        var scope = new Scope();
+        var outer = scope.BindLocal(Variable(Parse("let item = Read()"), "item")).Local;
+        var body = Parse("""
+            func Read() {
+                use first = Open()
+                use item = Open() in {
+                    use second = Open()
+                    let inner = Read()
+                }
+                use last = Open()
+            }
+            """).DescendantNodes().OfType<FunctionStatementSyntax>().Single().Body!;
+        var block = scope.BindBlockStatement(body);
+        var nested = Assert.IsType<BoundBlockStatement>(block.Statements.ElementAt(1));
+        Assert.Equal(["first", "last"], block.LocalsToDispose.Select(local => local.Name));
+        Assert.Equal(["item", "second"], nested.LocalsToDispose.Select(local => local.Name));
+        Assert.Same(outer, scope.Current);
+        Assert.Equal(1, scope.VisibleLocals);
+        Assert.Empty(scope.Disposals);
+        Assert.Equal(0, scope.Depth);
+    }
+
+    [Fact]
+    public void UseResourceShadowsOuterNameButConflictsWithBodyDeclaration()
+    {
+        var scope = new Scope();
+        var body = Parse("""
+            func Read() {
+                let item = Read()
+                use item = Open() in {
+                    let item = Read()
+                }
+            }
+            """).DescendantNodes().OfType<FunctionStatementSyntax>().Single().Body!;
+        scope.BindBlockStatement(body);
+        var duplicate = Assert.Single(scope.Diagnostics.AsEnumerable());
+        Assert.Equal("RAV0167", duplicate.Id);
+        var inner = body.DescendantNodes().OfType<VariableDeclaratorSyntax>().Last();
+        Assert.Equal(inner.Identifier.Span, duplicate.Location.SourceSpan);
+    }
+
+    [Fact]
+    public void CancelledUseBlockRestoresNamesFunctionsAndResources()
+    {
+        var scope = new Scope();
+        var outer = scope.BindLocal(Variable(Parse("use item = Open()"), "item")).Local;
+        var statement = Parse("""
+            use item = Open() in {
+                func Nested() {}
+                Cancel()
+            }
+            """).DescendantNodes().OfType<UseDeclarationStatementSyntax>().Single();
+        scope.CancelOnExpression = true;
+        Assert.Throws<OperationCanceledException>(() => scope.BindStatement(statement));
+        Assert.Same(outer, scope.Current);
+        Assert.Same(outer, Assert.Single(scope.Disposals));
+        Assert.Equal(0, scope.VisibleFunctions);
+        Assert.Equal(0, scope.Depth);
+        scope.CancelOnExpression = false;
+        var retry = Assert.IsType<BoundBlockStatement>(scope.BindStatement(statement));
+        Assert.Single(retry.LocalsToDispose);
+        Assert.Same(outer, scope.Current);
+        Assert.Same(outer, Assert.Single(scope.Disposals));
+    }
+
+    [Fact]
+    public void UseBlockPredeclaresLocalTypesAndRestoresShadowedTypes()
+    {
+        var scope = new Scope();
+        var outer = scope.AddOuterType("Local");
+        var statement = Parse("""
+            use resource = Open() in {
+                Read()
+                class Local {}
+                class Local {}
+            }
+            """).DescendantNodes().OfType<UseDeclarationStatementSyntax>().Single();
+        scope.BindStatement(statement);
+        var duplicate = Assert.Single(scope.Diagnostics.AsEnumerable());
+        Assert.Equal("RAV0600", duplicate.Id);
+        var types = statement.DescendantNodes().OfType<TypeDeclarationStatementSyntax>().ToArray();
+        Assert.Equal(types[1].Declaration.Identifier.Span, duplicate.Location.SourceSpan);
+        var visible = Assert.IsType<SourceNamedTypeSymbol>(scope.TypeAtExpression);
+        Assert.Equal(types[0].Declaration.Span, Assert.Single(visible.DeclaringSyntaxReferences).Span);
+        Assert.Same(outer, scope.CurrentType);
+    }
+
+    [Fact]
+    public void BlockFunctionsAreVisibleBeforeTheirDeclarationAndOverloadsAreRestored()
+    {
+        var scope = new Scope();
+        scope.AddOuterFunction("Read");
+        var body = Parse("""
+            func Run() {
+                Read()
+                func Read() {}
+                func Read() {}
+                func Other() {}
+            }
+            """).DescendantNodes().OfType<FunctionStatementSyntax>().First().Body!;
+        scope.BindBlockStatement(body);
+        Assert.Equal(3, scope.FunctionsAtExpression);
+        Assert.Equal(1, scope.VisibleFunctions);
+        Assert.Equal("RAV0112", Assert.Single(scope.Diagnostics.AsEnumerable()).Id);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ExpressionBlockPreservesOnlyItsFinalValueWhenRequested(bool expressionContext)
+    {
+        var scope = new Scope();
+        var block = Parse("let result = { First()\n Last() }").DescendantNodes().OfType<BlockSyntax>().Single();
+        var bound = scope.BindBlock(block, isExpressionContext: expressionContext);
+        Assert.Equal(2, bound.Statements.Count());
+        Assert.Equal(expressionContext ? 1 : 0, scope.PreservedValues);
+        Assert.Equal(0, scope.ExpressionDepth);
+        Assert.Equal(0, scope.Depth);
+        Assert.Equal(1, scope.ReachabilityChecks);
+    }
+
+    [Fact]
+    public void DisallowedReturnReportsOneDiagnosticAndSkipsReachability()
+    {
+        var scope = new Scope();
+        var block = Parse("let result = func() { return }").DescendantNodes().OfType<BlockSyntax>().Single();
+        var bound = scope.BindBlock(block, allowReturn: false);
+        Assert.Equal("RAV1900", Assert.Single(scope.Diagnostics.AsEnumerable()).Id);
+        Assert.IsType<BoundUnitExpression>(Assert.IsType<BoundExpressionStatement>(Assert.Single(bound.Statements)).Expression);
+        Assert.Equal(0, scope.ReachabilityChecks);
+        Assert.Equal(0, scope.ExpressionDepth);
+    }
+
     private static CompilationUnitSyntax Parse(string source)
     {
         var tree = SyntaxTree.ParseText(source);
@@ -711,6 +847,72 @@ public sealed class StatementDeclarationBindingTests
             Evaluations++;
             return ConstantValueEvaluator.TryEvaluate(syntax, out constant);
         }
+
+        public int Depth => _scopeDepth;
+        public int ExpressionDepth => _expressionContextDepth;
+        public int VisibleLocals => _locals.Count;
+        public int VisibleFunctions => _functions.Values.Sum(group => group.Count);
+        public int FunctionsAtExpression { get; private set; }
+        public bool CancelOnExpression { get; set; }
+        public int PreservedValues { get; private set; }
+        public int ReachabilityChecks { get; private set; }
+
+        public void AddOuterFunction(string name) => AddFunctionToScope(NewMethod(name));
+
+        private static MethodSymbol NewMethod(string name)
+        {
+            var method = Make<MethodSymbol>(SymbolKind.Method, name);
+            Set(method, "get_Parameters", ImmutableArray<ParameterSymbol>.Empty);
+            Set(method, "get_TypeParameters", ImmutableArray<TypeParameterSymbol>.Empty);
+            return method;
+        }
+
+        protected override MethodSymbol ResolveLocalFunction(FunctionStatementSyntax function)
+            => NewMethod(function.Identifier.ValueText);
+
+        public SourceNamedTypeSymbol? CurrentType => _localTypes.TryGetValue("Local", out var entry) ? entry.Item1 : null;
+        public SourceNamedTypeSymbol? TypeAtExpression { get; private set; }
+
+        public SourceNamedTypeSymbol AddOuterType(string name)
+        {
+            var symbol = new SourceNamedTypeSymbol(name, null, TypeKind.Class, ContainingSymbol, null, null, [], []);
+            _localTypes.Add(name, (symbol, _scopeDepth));
+            return symbol;
+        }
+
+        protected override SourceNamedTypeSymbol ResolveLocalType(TypeDeclarationStatementSyntax statement)
+            => new(statement.Declaration.Identifier.ValueText, null, TypeKind.Class, ContainingSymbol, null, null, [],
+                [statement.Declaration.GetReference()]);
+
+        protected override void EnsureLabelsDeclared(SyntaxNode node) { }
+        protected override void ReportUnreachableStatements(SyntaxNode block) => ReachabilityChecks++;
+        protected override TypeSymbol GetScopedTargetType(SyntaxNode node) => Item;
+
+        protected override BoundStatement BindExpressionStatement(ExpressionStatementSyntax statement,
+            TypeSymbol? contextualTargetType = null, bool preserveValue = false)
+        {
+            if (CancelOnExpression)
+                throw new OperationCanceledException();
+            FunctionsAtExpression = VisibleFunctions;
+            TypeAtExpression = CurrentType;
+            if (preserveValue)
+            {
+                Assert.Same(Item, contextualTargetType);
+                Assert.Equal(1, ExpressionDepth);
+                PreservedValues++;
+            }
+            return new BoundExpressionStatement(new BoundTypeExpression(Item));
+        }
+
+        public override BoundStatement BindStatement(StatementSyntax statement) => statement switch
+        {
+            UseDeclarationStatementSyntax resource => BindUseDeclarationStatement(resource),
+            LocalDeclarationStatementSyntax local => BindLocalDeclarationStatement(local),
+            FunctionStatementSyntax function => BindFunction(function),
+            TypeDeclarationStatementSyntax => new BoundExpressionStatement(new BoundUnitExpression(Item)),
+            ExpressionStatementSyntax expression => BindExpressionStatement(expression),
+            _ => throw new NotSupportedException(statement.Kind.ToString())
+        };
 
         protected override void DeclareVariable(VariableDeclaratorSyntax declarator, bool precedingReady)
         {
