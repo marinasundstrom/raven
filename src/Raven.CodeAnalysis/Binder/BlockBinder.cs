@@ -11625,30 +11625,16 @@ partial class BlockBinder : BlockDeclarationBinder
             iterationType = GetSpreadElementType(sourceType);
         }
 
-        var (iterationLocal, patternCondition, condition, selector, _, _) = BindComprehensionTargetAndBody(
-            syntax,
-            syntax.BindingKeyword,
-            syntax.Target,
-            syntax.Condition,
-            syntax.Selector,
-            iterationType,
-            keySelectorSyntax: null,
-            valueSelectorSyntax: null,
-            targetKeyType: targetElementType,
-            targetValueType: null,
-            out _,
-            out _);
-
-        if (patternCondition is not null)
-            condition = CombineBooleanConditions(patternCondition, condition);
-
+        var body = BindComprehensionBody(this, syntax, syntax.BindingKeyword, syntax.Target, iterationType,
+            syntax.Condition, syntax.Selector, targetElementType);
+        var selector = body.Selector;
         var selectorType = selector.Type ?? Compilation.ErrorTypeSymbol;
         var resultArrayType = Compilation.CreateArrayTypeSymbol(selectorType);
         var comprehension = new BoundCollectionComprehensionExpression(
             resultArrayType,
             source,
-            iterationLocal,
-            condition,
+            body.Local,
+            body.Condition,
             selector,
             selectorType);
 
@@ -11694,23 +11680,12 @@ partial class BlockBinder : BlockDeclarationBinder
             iterationType = GetSpreadElementType(sourceType);
         }
 
-        var (iterationLocal, patternCondition, condition, _, keySelector, valueSelector) = BindComprehensionTargetAndBody(
-            syntax,
-            syntax.BindingKeyword,
-            syntax.Target,
-            syntax.Condition,
-            selectorSyntax: null,
-            iterationType,
-            syntax.KeySelector,
-            syntax.ValueSelector,
-            targetKeyType,
-            targetValueType,
-            out _,
-            out _);
-
-        if (patternCondition is not null)
-            condition = CombineBooleanConditions(patternCondition, condition);
-
+        var body = BindComprehensionBody(this, syntax, syntax.BindingKeyword, syntax.Target, iterationType,
+            syntax.Condition, syntax.KeySelector, targetKeyType, syntax.ValueSelector, targetValueType);
+        var iterationLocal = body.Local;
+        var condition = body.Condition;
+        var keySelector = body.Selector;
+        var valueSelector = body.Value!;
         var keyType = targetKeyType is not null && targetKeyType.TypeKind != TypeKind.Error
             ? targetKeyType
             : keySelector.Type ?? Compilation.ErrorTypeSymbol;
@@ -11739,164 +11714,6 @@ partial class BlockBinder : BlockDeclarationBinder
             valueType);
     }
 
-    private (
-        LocalSymbol IterationLocal,
-        BoundExpression? PatternCondition,
-        BoundExpression? Condition,
-        BoundExpression Selector,
-        BoundExpression KeySelector,
-        BoundExpression ValueSelector)
-        BindComprehensionTargetAndBody(
-            SyntaxNode syntax,
-            SyntaxToken bindingKeyword,
-            ExpressionOrPatternSyntax targetSyntax,
-            ExpressionSyntax? conditionSyntax,
-            ExpressionSyntax? selectorSyntax,
-            TypeSymbol iterationType,
-            ExpressionSyntax? keySelectorSyntax,
-            ExpressionSyntax? valueSelectorSyntax,
-            TypeSymbol? targetKeyType,
-            TypeSymbol? targetValueType,
-            out TypeSymbol? selectorType,
-            out ImmutableArray<LocalSymbol> patternLocals)
-    {
-        selectorType = null;
-        patternLocals = ImmutableArray<LocalSymbol>.Empty;
-
-        var iterationLocal = GetComprehensionLocal(syntax, targetSyntax, iterationType);
-        var priorDepth = _scopeDepth;
-        _scopeDepth = priorDepth + 1;
-        var currentDepth = _scopeDepth;
-        var shadowedLocals = new Dictionary<string, (LocalSymbol Symbol, int Depth)?>(StringComparer.Ordinal);
-
-        BoundExpression? patternCondition = null;
-        BoundExpression? condition = null;
-        BoundExpression selector = ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-        BoundExpression keySelector = ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-        BoundExpression valueSelector = ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-
-        try
-        {
-            switch (targetSyntax)
-            {
-                case IdentifierNameSyntax identifierName:
-                    if (bindingKeyword.Kind == SyntaxKind.VarKeyword)
-                    {
-                        _diagnostics.ReportForIdentifierBindingKeywordMustBeValOrLet(
-                            identifierName.Identifier.ValueText,
-                            bindingKeyword.GetLocation());
-                    }
-
-                    RegisterComprehensionLocal(identifierName.Identifier.ValueText, iterationLocal, currentDepth, shadowedLocals);
-                    OnComprehensionTargetBound(identifierName, iterationLocal);
-                    break;
-
-                case DiscardPatternSyntax:
-                    break;
-
-                case PatternSyntax patternSyntax:
-                    {
-                        CapturePatternLocalShadows(patternSyntax, shadowedLocals);
-
-                        var inlineBindingKeyword = FindFirstInlinePatternBindingKeyword(patternSyntax);
-                        if (inlineBindingKeyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword &&
-                            bindingKeyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword)
-                        {
-                            _diagnostics.ReportPatternDeclarationBindingKeywordConflict(
-                                bindingKeyword.Text,
-                                inlineBindingKeyword.Text,
-                                inlineBindingKeyword.GetLocation());
-                        }
-
-                        var previousBindingKeyword = _ambientPatternDeclarationBindingKeyword;
-                        _ambientPatternDeclarationBindingKeyword = bindingKeyword.Kind;
-                        BoundPattern pattern;
-                        try
-                        {
-                            pattern = BindPattern(patternSyntax, iterationType);
-                        }
-                        finally
-                        {
-                            _ambientPatternDeclarationBindingKeyword = previousBindingKeyword;
-                        }
-
-                        patternLocals = CollectPatternDesignatorLocals(pattern);
-                        patternCondition = new BoundIsPatternExpression(
-                            new BoundLocalAccess(iterationLocal),
-                            pattern,
-                            Compilation.GetSpecialType(SpecialType.System_Boolean));
-                        break;
-                    }
-
-                default:
-                    _diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(targetSyntax.GetLocation());
-                    break;
-            }
-
-            if (conditionSyntax is not null)
-            {
-                using var _ = PushTargetType(null);
-                condition = BindBooleanComprehensionCondition(conditionSyntax);
-            }
-
-            if (selectorSyntax is not null)
-            {
-                selector = targetKeyType is not null && targetKeyType.TypeKind != TypeKind.Error
-                    ? BindExpressionWithTargetType(selectorSyntax, targetKeyType)
-                    : BindExpressionWithoutTargetType(selectorSyntax);
-                selectorType = selector.Type ?? Compilation.ErrorTypeSymbol;
-            }
-
-            if (keySelectorSyntax is not null)
-            {
-                keySelector = targetKeyType is not null && targetKeyType.TypeKind != TypeKind.Error
-                    ? BindExpressionWithTargetType(keySelectorSyntax, targetKeyType)
-                    : BindExpressionWithoutTargetType(keySelectorSyntax);
-
-                if (targetKeyType is not null &&
-                    targetKeyType.TypeKind != TypeKind.Error &&
-                    keySelector.Type is not null &&
-                    keySelector.Type.TypeKind != TypeKind.Error &&
-                    ShouldAttemptConversion(keySelector) &&
-                    IsAssignable(targetKeyType, keySelector.Type, out var keyConversion))
-                {
-                    keySelector = ApplyConversion(keySelector, targetKeyType, keyConversion, keySelectorSyntax);
-                }
-            }
-
-            if (valueSelectorSyntax is not null)
-            {
-                valueSelector = targetValueType is not null && targetValueType.TypeKind != TypeKind.Error
-                    ? BindExpressionWithTargetType(valueSelectorSyntax, targetValueType)
-                    : BindExpressionWithoutTargetType(valueSelectorSyntax);
-
-                if (targetValueType is not null &&
-                    targetValueType.TypeKind != TypeKind.Error &&
-                    valueSelector.Type is not null &&
-                    valueSelector.Type.TypeKind != TypeKind.Error &&
-                    ShouldAttemptConversion(valueSelector) &&
-                    IsAssignable(targetValueType, valueSelector.Type, out var valueConversion))
-                {
-                    valueSelector = ApplyConversion(valueSelector, targetValueType, valueConversion, valueSelectorSyntax);
-                }
-            }
-        }
-        finally
-        {
-            foreach (var entry in shadowedLocals)
-            {
-                if (entry.Value is { } shadowed)
-                    _locals[entry.Key] = shadowed;
-                else
-                    _locals.Remove(entry.Key);
-            }
-
-            _scopeDepth = priorDepth;
-        }
-
-        return (iterationLocal, patternCondition, condition, selector, keySelector, valueSelector);
-    }
-
     private BoundExpression BindBooleanComprehensionCondition(ExpressionSyntax conditionSyntax)
     {
         var condition = BindExpression(conditionSyntax);
@@ -11919,67 +11736,6 @@ partial class BlockBinder : BlockDeclarationBinder
         }
 
         return condition;
-    }
-
-    private BoundExpression? CombineBooleanConditions(BoundExpression? left, BoundExpression? right)
-    {
-        if (left is null)
-            return right;
-
-        if (right is null)
-            return left;
-
-        if (!BoundBinaryOperator.TryLookup(
-                Compilation,
-                SyntaxKind.AmpersandAmpersandToken,
-                Compilation.GetSpecialType(SpecialType.System_Boolean),
-                Compilation.GetSpecialType(SpecialType.System_Boolean),
-                out var op))
-        {
-            return right;
-        }
-
-        return new BoundBinaryExpression(left, op, right);
-    }
-
-    private LocalSymbol GetComprehensionLocal(SyntaxNode syntax, ExpressionOrPatternSyntax target, TypeSymbol type)
-    {
-        // Inference and target typing may bind the same comprehension twice.
-        // Cached selectors must reference the very same iteration slot.
-        if (target is IdentifierNameSyntax identifier && !string.IsNullOrWhiteSpace(identifier.Identifier.ValueText))
-        {
-            if (TryGetDeclaredLocal(syntax, out var existing) && SymbolEqualityComparer.Default.Equals(existing.Type, type))
-                return existing;
-
-            var local = CreateTempLocal(identifier.Identifier.ValueText, type, syntax);
-            _declarationState.AddDeclaredLocal(local, syntax);
-            return local;
-        }
-        return CreateTempLocal($"__item{_tempCounter++}", type, syntax);
-    }
-
-    private void RegisterComprehensionLocal(
-        string name,
-        LocalSymbol local,
-        int depth,
-        Dictionary<string, (LocalSymbol Symbol, int Depth)?> shadowedLocals)
-    {
-        if (!shadowedLocals.ContainsKey(name))
-            shadowedLocals[name] = _locals.TryGetValue(name, out var existing) ? existing : null;
-
-        _locals[name] = (local, depth);
-    }
-
-    private static ImmutableArray<LocalSymbol> CollectPatternDesignatorLocals(BoundPattern pattern)
-    {
-        var builder = ImmutableArray.CreateBuilder<LocalSymbol>();
-        foreach (var designator in pattern.GetDesignators())
-        {
-            if (designator is BoundSingleVariableDesignator single)
-                builder.Add(single.Local);
-        }
-
-        return builder.ToImmutable();
     }
 
     private void CapturePatternLocalShadows(

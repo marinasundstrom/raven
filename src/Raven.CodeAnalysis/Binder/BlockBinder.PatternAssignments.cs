@@ -11,7 +11,7 @@ partial class BlockBinder : PatternAssignmentServices
         => PatternAssignmentBinding.BindDesignation(this, _diagnostics, syntax, input, isMutable ? SyntaxKind.VarKeyword : SyntaxKind.LetKeyword);
 
     BoundPattern PatternAssignmentServices.BindStructural(PatternSyntax syntax, TypeSymbol input, SyntaxKind keyword)
-        => BindStructuralParameterPattern(syntax, input, keyword);
+        => BindHeaderPattern(keyword, syntax, input);
 
     bool PatternAssignmentServices.IsRefutable(TypeSymbol input, BoundPattern pattern)
         => ParameterPatternCoverage.FindFailure(this, input, pattern) is not null;

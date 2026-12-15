@@ -537,6 +537,27 @@ class Foo {
     }
 }
 """;
+        Assert.Equal(9, RunComprehension(code));
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_DictionaryComprehension_RestoresShadowedLocalAfterSelectors()
+    {
+        const string code = """
+class Foo {
+    static func Read() -> int {
+        let x = 10
+        let values = [for x in [|1, 2|] if x < 2 => x: x + 3]
+        return x + values[1]
+    }
+}
+""";
+        Assert.Equal(14, RunComprehension(code));
+    }
+
+    private static int RunComprehension(string code)
+    {
         var references = TestMetadataReferences.Default;
         var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
             .AddSyntaxTrees(SyntaxTree.ParseText(code))
@@ -546,7 +567,7 @@ class Foo {
         CollectionExpressionTestHelpers.AssertSuccess(compilation.Emit(stream));
         using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
         var method = loaded.Assembly.GetType("Foo", true)!.GetMethod("Read")!;
-        Assert.Equal(9, (int)method.Invoke(null, null)!);
+        return (int)method.Invoke(null, null)!;
     }
 
     [Fact]

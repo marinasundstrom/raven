@@ -11,21 +11,6 @@ internal partial class BlockBinder : ParameterPatternServices
 
     PatternAssignmentServices ParameterPatternServices.Assignments => this;
 
-    private BoundPattern BindStructuralParameterPattern(
-        PatternSyntax syntax, TypeSymbol inputType, SyntaxKind bindingKeyword)
-    {
-        var previousKeyword = _ambientPatternDeclarationBindingKeyword;
-        _ambientPatternDeclarationBindingKeyword = bindingKeyword;
-        try
-        {
-            return BindPattern(syntax, inputType);
-        }
-        finally
-        {
-            _ambientPatternDeclarationBindingKeyword = previousKeyword;
-        }
-    }
-
     private void ValidateParameterPattern(PatternSyntax syntax, TypeSymbol inputType, BoundPattern pattern)
         => ParameterPatternCoverage.Validate(this, _diagnostics, syntax, inputType, pattern);
 

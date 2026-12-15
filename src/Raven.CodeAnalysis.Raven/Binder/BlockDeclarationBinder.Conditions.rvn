@@ -148,7 +148,7 @@ internal abstract partial class BlockDeclarationBinder {
         return BindPatternTest(bindingKeyword, patternSyntax, expression)
     }
 
-    private func CheckPatternBindingKeyword(bindingKeyword: SyntaxToken, patternSyntax: PatternSyntax) {
+    protected func CheckPatternBindingKeyword(bindingKeyword: SyntaxToken, patternSyntax: PatternSyntax) {
         let inlineKeyword = FindFirstInlinePatternBindingKeyword(patternSyntax)
         if BlockDeclarationSyntax.IsDeclarationBindingKeyword(inlineKeyword.Kind) {
             DiagnosticBagExtensions.ReportPatternDeclarationBindingKeywordConflict(_diagnostics,
@@ -156,14 +156,14 @@ internal abstract partial class BlockDeclarationBinder {
         }
     }
 
-    private func BindPatternTest(bindingKeyword: SyntaxToken, patternSyntax: PatternSyntax,
+    protected func BindPatternTest(bindingKeyword: SyntaxToken, patternSyntax: PatternSyntax,
         expression: BoundExpression) -> BoundIsPatternExpression {
         let pattern = BindHeaderPattern(bindingKeyword.Kind, patternSyntax, expression.Type)
         let booleanType = BindingRuntime.GetSpecialType(SpecialType.System_Boolean)
         return BoundIsPatternExpression(expression, pattern, booleanType)
     }
 
-    private func BindHeaderPattern(keyword: SyntaxKind, syntax: PatternSyntax, inputType: TypeSymbol?) -> BoundPattern {
+    protected func BindHeaderPattern(keyword: SyntaxKind, syntax: PatternSyntax, inputType: TypeSymbol?) -> BoundPattern {
         let previous = _ambientPatternDeclarationBindingKeyword
         _ambientPatternDeclarationBindingKeyword = keyword
         try {

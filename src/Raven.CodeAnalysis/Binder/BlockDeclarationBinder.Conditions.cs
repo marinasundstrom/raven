@@ -164,7 +164,7 @@ internal abstract partial class BlockDeclarationBinder
         return BindPatternTest(bindingKeyword, patternSyntax, expression);
     }
 
-    private void CheckPatternBindingKeyword(SyntaxToken bindingKeyword, PatternSyntax patternSyntax)
+    protected void CheckPatternBindingKeyword(SyntaxToken bindingKeyword, PatternSyntax patternSyntax)
     {
         var inlineBindingKeyword = FindFirstInlinePatternBindingKeyword(patternSyntax);
         if (inlineBindingKeyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword)
@@ -176,14 +176,14 @@ internal abstract partial class BlockDeclarationBinder
         }
     }
 
-    private BoundIsPatternExpression BindPatternTest(SyntaxToken bindingKeyword, PatternSyntax patternSyntax, BoundExpression expression)
+    protected BoundIsPatternExpression BindPatternTest(SyntaxToken bindingKeyword, PatternSyntax patternSyntax, BoundExpression expression)
     {
         var pattern = BindHeaderPattern(bindingKeyword.Kind, patternSyntax, expression.Type);
         var booleanType = ((TypeSyntaxLookupServices)BindingRuntime).GetSpecialType(SpecialType.System_Boolean);
         return new BoundIsPatternExpression(expression, pattern, booleanType);
     }
 
-    private BoundPattern BindHeaderPattern(SyntaxKind keyword, PatternSyntax syntax, TypeSymbol? inputType)
+    protected BoundPattern BindHeaderPattern(SyntaxKind keyword, PatternSyntax syntax, TypeSymbol? inputType)
     {
         var previousBindingKeyword = _ambientPatternDeclarationBindingKeyword;
         _ambientPatternDeclarationBindingKeyword = keyword;

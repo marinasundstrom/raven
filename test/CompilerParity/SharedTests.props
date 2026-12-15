@@ -122,6 +122,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/UnreachableCodeOptimizerContractTests.cs" Link="UnreachableCodeOptimizerContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/BooleanExpressionOptimizerContractTests.cs" Link="BooleanExpressionOptimizerContractTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/BoundCompositePatternContractTests.cs" Link="BoundTree/BoundCompositePatternContractTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/ComprehensionBindingTests.cs" Link="BoundTree/ComprehensionBindingTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/DictionaryPatternBindingTests.cs" Link="BoundTree/DictionaryPatternBindingTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/SequencePatternBindingTests.cs" Link="BoundTree/SequencePatternBindingTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/DeconstructPatternBindingTests.cs" Link="BoundTree/DeconstructPatternBindingTests.cs" />

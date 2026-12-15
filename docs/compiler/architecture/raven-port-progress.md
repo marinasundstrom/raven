@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Comprehension targets, filters and selectors (2026-12-15)
+
+C# and Raven share the binding sequence for collection and dictionary
+comprehensions. The iteration local survives rebinding of the same
+declaration and type. Pattern filtering precedes the explicit guard.
+Dictionary selectors get separate conversion targets. Collection element
+conversion stays with the enclosing collection. The binder no longer
+constructs unused error expressions or collects unused pattern locals.
+
+The declaration binder uses its existing block scope to restore outer
+locals, and parameters and comprehensions reuse header keyword handling.
+The C# host still supplies source binding, filter conversion, selector
+conversion, local construction and target-dependent type lookup.
+
+On .NET 11, 703 focused cases passed. A follow-up run of 76 overlapping
+cases included a new runtime check for restoration of a shadowed local.
+All 6,423 C# parity cases passed. The isolated Raven build passed 233
+shared tests and IL verification with the temporary friend access and
+BoundPattern hierarchy adjustments described above. It exercised the
+comprehension component and declaration state. The partial declaration
+binder wrapper awaits full library integration. Production metadata was
+unchanged. Native neoCLR execution and self-hosting remain unverified.
+
 ## Dictionary comprehension iteration identity (2026-12-15)
 
 An inferred dictionary binds its selectors during inference and again
