@@ -12432,7 +12432,7 @@ partial class BlockBinder : BlockDeclarationBinder
                string.Equals(def.MetadataName, "MulticastDelegate", StringComparison.Ordinal);
     }
 
-    protected BoundExpression CreateOptionalArgument(ParameterSymbol parameter)
+    protected override BoundExpression CreateOptionalArgument(ParameterSymbol parameter)
     {
         if (!parameter.HasExplicitDefaultValue)
             return new BoundErrorExpression(parameter.Type, null, BoundExpressionReason.ArgumentBindingFailed);

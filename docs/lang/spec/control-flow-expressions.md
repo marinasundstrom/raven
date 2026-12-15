@@ -250,6 +250,9 @@ The .NET async pattern applies the same accessibility checks to the
 factory, the `Current` getter and `MoveNextAsync()`. The advance method
 takes no parameters or type arguments and its result must await to `bool`.
 
+For .NET async enumeration, a callable parameterless `GetAsyncEnumerator()`
+that supplies a valid cursor takes precedence over an overload that needs
+omitted arguments, regardless of declaration order.
 When the selected `GetAsyncEnumerator` has optional parameters, the
 implicit call uses their declared defaults just like an explicit call.
 For async `yield from`, a forwarded cancellation token replaces the

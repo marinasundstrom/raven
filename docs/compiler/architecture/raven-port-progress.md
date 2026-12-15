@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## .NET enumerator factory lookup (2026-12-15)
+
+Moved synchronous and asynchronous factory selection into paired
+`BlockDeclarationBinder.DotNetEnumeration` files. Configured iteration
+contracts still run first. The .NET fallback checks constraints once per
+type parameter, scans members directly, and defers
+optional argument conversion to the host for the selected factory.
+
+The shared fixture covers cyclic constraints, instance, extension and
+interface precedence, and async defaults with and without a constant.
+All 466 focused tests passed, including both declaration orders. The C#
+parity project passed 6,126 cases and the isolated Raven binder passed
+576 cases after IL verification. These checks cover .NET 11. The configured
+runtime classifier still lives in the C# host.
+
 ## Enumerator member lookup (2026-12-15)
 
 Ported sync and async cursor member lookup into the paired declaration

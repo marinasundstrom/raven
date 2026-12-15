@@ -14,6 +14,9 @@ public sealed class AwaitForFactoryDefaultTests
                 }
             }
 
+            """ + "\n" + Cursor;
+
+    private const string Cursor = """
             public class Cursor(val Current: int) {
                 private var first: bool = true
 
@@ -59,9 +62,31 @@ public sealed class AwaitForFactoryDefaultTests
     }
 
     [Fact]
-    public async Task AwaitForPassesDeclaredFactoryDefaults()
+    public Task AwaitForPassesDeclaredFactoryDefaults() => AssertFactoryResult(Provider, 42);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task AwaitForPrefersParameterlessFactoryRegardlessOfOrder(bool optionalFirst)
     {
-        var syntax = SyntaxTree.ParseText(Provider);
+        const string exact = "func GetAsyncEnumerator() -> Cursor => Cursor(7)";
+        const string optional = "func GetAsyncEnumerator(start: int = 41) -> Cursor => Cursor(start)";
+        var source = $$"""
+            import System.Threading.Tasks.*
+
+            public class Items {
+                {{(optionalFirst ? optional : exact)}}
+
+                {{(optionalFirst ? exact : optional)}}
+            }
+
+            """ + "\n" + Cursor;
+        return AssertFactoryResult(source, 8);
+    }
+
+    private static async Task AssertFactoryResult(string source, int expected)
+    {
+        var syntax = SyntaxTree.ParseText(source);
         var consumer = SyntaxTree.ParseText(Consumer);
         var compilation = Compilation.Create("AwaitForDefaults", [syntax, consumer], TestMetadataReferences.Default,
             new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
@@ -71,6 +96,6 @@ public sealed class AwaitForFactoryDefaultTests
         using var loaded = TestAssemblyLoader.LoadFromStream(image, compilation.References);
         var run = loaded.Assembly.GetType("Probe")!.GetMethod("Run")!;
         var result = (Task<int>)run.Invoke(null, null)!;
-        Assert.Equal(42, await result.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(expected, await result.WaitAsync(TimeSpan.FromSeconds(10)));
     }
 }

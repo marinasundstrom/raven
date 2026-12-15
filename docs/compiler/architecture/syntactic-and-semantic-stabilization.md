@@ -1,5 +1,17 @@
 # Syntactic and semantic stabilization
 
+## Async enumerator overload order (2026-12-15)
+
+The .NET pattern lookup took the first callable factory. With the optional
+overload declared first, the loop in `AwaitForFactoryDefaultTests` returned
+42 instead of 8. Both binders now check valid parameterless factories first
+and bind defaults only for the selected overload. This applies within each
+lookup source and leaves configured runtime acquisition unchanged.
+
+Keep both declaration orders in the runtime test. The shared binder fixture
+also checks the fallback with a required parameter, an explicit default and
+an optional metadata parameter without a constant.
+
 ## Enumerator member accessibility (2026-12-15)
 
 Six reduced .NET cases bound loops whose advance method was private or

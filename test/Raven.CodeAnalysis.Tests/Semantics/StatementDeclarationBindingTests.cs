@@ -1447,6 +1447,100 @@ public sealed class StatementDeclarationBindingTests
         Assert.Null(actual.Dispose);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [InlineData(null)]
+    public void AsyncEnumeratorBindsDefaultsOnlyForSelectedFactory(bool? optionalFirst)
+    {
+        var scope = new Scope();
+        var cursor = FactoryCursor(scope.Item, true);
+        var source = CompleteType();
+        var exact = CursorMethod("GetAsyncEnumerator", cursor);
+        var optional = CursorMethod("GetAsyncEnumerator", cursor);
+        var required = CursorMethod("GetAsyncEnumerator", cursor);
+        var start = Make<ParameterSymbol>(SymbolKind.Parameter, "start");
+        Set(start, "get_Type", scope.Item);
+        Set(start, "get_IsOptional", true);
+        Set(start, "get_HasExplicitDefaultValue", true);
+        Set(start, "get_ExplicitDefaultValue", 41);
+        var token = Make<ParameterSymbol>(SymbolKind.Parameter, "token");
+        Set(token, "get_Type", scope.Item);
+        Set(token, "get_IsOptional", true);
+        Set(token, "get_HasExplicitDefaultValue", false);
+        var other = Make<ParameterSymbol>(SymbolKind.Parameter, "other");
+        Set(other, "get_IsOptional", false);
+        Set(required, "get_Parameters", ImmutableArray.Create(other));
+        Set(optional, "get_Parameters", ImmutableArray.Create(start, token));
+        Members(source, optionalFirst switch
+        {
+            true => [required, optional, exact],
+            false => [required, exact, optional],
+            null => [required, optional]
+        });
+
+        var iteration = Assert.IsType<ForIterationInfo>(scope.FindFactory(source, true));
+        Assert.Same(scope.Item, iteration.ElementType);
+        if (optionalFirst.HasValue)
+        {
+            Assert.Same(exact, iteration.GetEnumeratorMethod);
+            Assert.True(iteration.FactoryArguments.IsDefaultOrEmpty);
+            Assert.Equal(0, scope.DefaultsBound);
+        }
+        else
+        {
+            Assert.Same(optional, iteration.GetEnumeratorMethod);
+            Assert.Collection(iteration.FactoryArguments,
+                value => Assert.Equal(41, Assert.IsType<BoundLiteralExpression>(value).Value),
+                value => Assert.Same(scope.Item, Assert.IsType<BoundDefaultValueExpression>(value).Type));
+            Assert.Equal(1, scope.DefaultsBound);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void ConstrainedEnumeratorPrefersInstanceThenExtensionThenInterface(bool instance, bool extension)
+    {
+        var scope = new Scope();
+        var cursor = FactoryCursor(scope.Item, false);
+        var source = CompleteType();
+        var own = CursorMethod("GetEnumerator", cursor);
+        Members(source, instance ? [own] : []);
+        var contract = CompleteType();
+        Set(contract, "get_SpecialType", SpecialType.System_Collections_Generic_IEnumerable_T);
+        Set(contract, "get_TypeArguments", ImmutableArray.Create<TypeSymbol>(scope.Item));
+        var inherited = CursorMethod("GetEnumerator", cursor);
+        Members(contract, inherited);
+        Set(source, "get_AllInterfaces", ImmutableArray.Create(contract));
+        var candidate = CursorMethod("GetEnumerator", cursor);
+        Set(candidate, "get_IsStatic", true);
+        Set(candidate, "get_IsExtensionMethod", true);
+        Set(candidate, "get_Parameters", ImmutableArray.Create(Make<ParameterSymbol>(SymbolKind.Parameter, "receiver")));
+        if (extension)
+            scope.ExtensionFactory = candidate;
+        var parameter = Parameter("T", 0);
+        Set(parameter, "get_ConstraintTypes", ImmutableArray.Create<TypeSymbol>(parameter, source));
+
+        var iteration = Assert.IsType<ForIterationInfo>(scope.FindFactory(parameter, false));
+        Assert.Same(instance ? own : extension ? candidate : inherited, iteration.GetEnumeratorMethod);
+        Assert.Same(scope.Item, iteration.ElementType);
+        Assert.Same(instance || extension ? null : contract, iteration.EnumerableInterface);
+        Assert.Equal(instance ? 0 : 1, scope.ExtensionLookups);
+    }
+
+    private static NamedTypeSymbol FactoryCursor(TypeSymbol item, bool asynchronous)
+    {
+        var cursor = CompleteType();
+        var boolean = CompleteType();
+        Set(boolean, "get_SpecialType", SpecialType.System_Boolean);
+        Set(cursor, "get_AllInterfaces", ImmutableArray<NamedTypeSymbol>.Empty);
+        Members(cursor, CursorProperty("Current", CursorMethod("get_Current", item)),
+            CursorMethod(asynchronous ? "MoveNextAsync" : "MoveNext", asynchronous ? Awaitable(boolean) : boolean));
+        return cursor;
+    }
+
     private static MethodSymbol CursorMethod(string name, TypeSymbol result)
     {
         var method = Make<MethodSymbol>(SymbolKind.Method, name);
@@ -1497,6 +1591,7 @@ public sealed class StatementDeclarationBindingTests
     {
         public Scope() : base(Make<MethodSymbol>(SymbolKind.Method, "Read"), null)
         {
+            Set(ContainingSymbol, "get_IsExtensionMethod", false);
             Set(ContainingSymbol, "get_IsAsync", false);
             Set(ContainingSymbol, "get_ReturnType", Item);
             Set(ContainingSymbol, "get_IsIterator", false);
@@ -1522,6 +1617,8 @@ public sealed class StatementDeclarationBindingTests
                 return Item;
             }));
             BindingRuntime = Make<ScopeRuntime>(SymbolKind.Assembly, "Compilation");
+            Set(BindingRuntime, "IsAccessible", (Func<object?[]?, object?>)(args =>
+                ((Symbol)args![0]!).DeclaredAccessibility == Accessibility.Public));
             Set(BindingRuntime, "get_ErrorTypeSymbol", Error);
             Set(BindingRuntime, "get_AllowNullableValueTypes", true);
             Set(BindingRuntime, "GetSpecialType", (Func<object?[]?, object?>)(args =>
@@ -1603,10 +1700,28 @@ public sealed class StatementDeclarationBindingTests
 
         public (MethodSymbol? Advance, MethodSymbol? Current, MethodSymbol? Dispose) ResolveCursor(TypeSymbol cursor, bool asynchronous)
         {
-            Set(ContainingSymbol, "get_IsExtensionMethod", false);
-            Set(BindingRuntime, "IsAccessible", (Func<object?[]?, object?>)(args =>
-                ((Symbol)args![0]!).DeclaredAccessibility == Accessibility.Public));
             return ResolveEnumeratorMembers(cursor, asynchronous);
+        }
+
+        public ForIterationInfo? FindFactory(TypeSymbol type, bool asynchronous) => FindDotNetEnumerator(type, asynchronous);
+
+        public int DefaultsBound { get; private set; }
+
+        protected override BoundExpression CreateOptionalArgument(ParameterSymbol parameter)
+        {
+            DefaultsBound++;
+            return new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, parameter.ExplicitDefaultValue, parameter.Type);
+        }
+
+        public MethodSymbol? ExtensionFactory { get; set; }
+
+        public int ExtensionLookups { get; private set; }
+
+        public override IEnumerable<MethodSymbol> LookupExtensionMethods(string? name, TypeSymbol receiverType, bool includePartialMatches = false)
+        {
+            Assert.Equal("GetEnumerator", name);
+            ExtensionLookups++;
+            return ExtensionFactory is { } factory ? [factory] : [];
         }
 
         public int CollectionBinds { get; private set; }

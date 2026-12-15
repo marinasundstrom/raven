@@ -579,7 +579,9 @@ The argument vector follows the selected factory signature. For a bound
 extension call the collection occupies the first parameter slot. This
 does not extend source-level lookup to new factory patterns.
 
-Pattern and interface lookup bind omitted factory arguments once using
+For .NET async iteration, pattern and interface lookup each check valid
+parameterless factories before factories that require optional arguments.
+Only the selected factory binds omitted arguments, once, using
 ordinary optional-parameter conversions. ForIterationInfo retains them
 for both async iteration and delegation. A forwarded cancellation token
 only replaces matching parameters. The configured runtime iteration
