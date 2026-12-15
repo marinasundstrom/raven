@@ -100,8 +100,13 @@ func numbers(max: int) -> IEnumerable<int> {
 }
 ```
 
-The yielded value must be convertible to the iterator's element type. In an
-expression position, a yield evaluates to `unit` when execution resumes.
+A direct `yield` uses the iterator's element type as the expected type of its
+operand. The value must convert implicitly to that type. For example, an
+iterator of `byte` accepts `yield 255` but rejects `yield 256` and an arbitrary
+`int` variable. An iterator of `int[]` accepts `yield [1, 2]` as one array.
+For `yield from`, the source sequence's element type must convert implicitly
+to the iterator's element type. In an expression position, a yield evaluates
+to `unit` when execution resumes.
 
 Bare `return` completes the iterator without producing another element. It is
 valid in statement or expression position; as an expression, it never resumes

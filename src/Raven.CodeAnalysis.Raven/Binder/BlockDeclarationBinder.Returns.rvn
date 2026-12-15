@@ -7,7 +7,7 @@ import Raven.CodeAnalysis.Syntax.*
 internal abstract partial class BlockDeclarationBinder {
     private field _bodyWithoutYield: SyntaxNode?
 
-    protected abstract func ReportInvalidReturn(expression: BoundExpression, type: TypeSymbol, location: Location)
+    protected abstract func ReportInvalidConversion(expression: BoundExpression, type: TypeSymbol, location: Location)
 
     protected abstract func ReportStructUnionReturnMayBeDefault(returnType: TypeSymbol, expression: BoundExpression, syntaxNode: SyntaxNode?) -> bool
 
@@ -112,7 +112,7 @@ internal abstract partial class BlockDeclarationBinder {
                 let success = TryConvertValue(value, destination, source, out let assigned)
                 value = assigned
                 if !success {
-                    ReportInvalidReturn(value, destination, source.GetLocation())
+                    ReportInvalidConversion(value, destination, source.GetLocation())
                 }
             }
             if (method is not null || convert) && ReportStructUnionReturnMayBeDefault(destination, value, source) {

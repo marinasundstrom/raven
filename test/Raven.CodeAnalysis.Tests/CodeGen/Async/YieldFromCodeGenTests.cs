@@ -14,6 +14,38 @@ namespace Raven.CodeAnalysis.Tests.CodeGen.Async;
 
 public sealed class YieldFromCodeGenTests
 {
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_YieldElementContext_ConvertsRepresentableConstants()
+    {
+        var method = Compile("""
+            class Counter {
+                func Values() -> IEnumerable<byte> {
+                    yield 255
+                    let done = (yield 0)
+                }
+            }
+            """);
+        var values = (IEnumerable<byte>)method.Invoke(Activator.CreateInstance(method.DeclaringType!), null)!;
+        Assert.Equal<byte>([255, 0], values);
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_YieldElementContext_TargetTypesArrayLiterals()
+    {
+        var method = Compile("""
+            class Counter {
+                func Values() -> IEnumerable<int[]> {
+                    yield [1, 2]
+                    let done = (yield [3])
+                }
+            }
+            """);
+        var values = (IEnumerable<int[]>)method.Invoke(Activator.CreateInstance(method.DeclaringType!), null)!;
+        Assert.Collection(values, first => Assert.Equal<int>([1, 2], first), second => Assert.Equal<int>([3], second));
+    }
+
     [Theory]
     [Trait("Target", "DotNet")]
     [InlineData(true, 1)]

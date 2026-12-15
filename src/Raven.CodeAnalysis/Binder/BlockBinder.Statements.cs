@@ -451,7 +451,9 @@ partial class BlockBinder
                 rangeUpperExclusive: range.IsUpperExclusive));
     }
 
-    private ForIterationInfo ClassifyForIteration(BoundExpression collection, ExpressionSyntax iterationSyntax)
+    protected override AttributeValidationServices AttributeServices => Compilation;
+
+    protected override ForIterationInfo ClassifyForIteration(BoundExpression collection, ExpressionSyntax iterationSyntax)
     {
         var collectionType = collection.Type;
         if (collectionType?.ContainsErrorType() == true)
@@ -528,7 +530,7 @@ partial class BlockBinder
         return ForIterationInfo.ForNonGeneric(Compilation.ErrorTypeSymbol);
     }
 
-    private bool TryClassifyAwaitForEnumerator(TypeSymbol collectionType, out ForIterationInfo iteration)
+    protected override bool TryClassifyAwaitForEnumerator(TypeSymbol collectionType, out ForIterationInfo iteration)
     {
         if (Compilation.Options.RuntimeIterationContract is { Async: not null } contract)
             return TryClassifyTargetIteration(collectionType, contract, out iteration, out _, async: true);
@@ -1300,41 +1302,6 @@ partial class BlockBinder
             BoundAssignmentExpression assignmentExpr => new BoundAssignmentStatement(assignmentExpr),
             _ => new BoundExpressionStatement(expression),
         };
-    }
-
-    private BoundStatement BindYieldStatement(YieldStatementSyntax yieldStatement)
-    {
-        if (yieldStatement.Expression is BreakExpressionSyntax)
-        {
-            ResolveIteratorInfoForCurrentMethod();
-            return new BoundReturnStatement(null);
-        }
-
-        if (yieldStatement.Expression is ReturnExpressionSyntax { Expression: { } recoveredExpression })
-            return BindYieldValueExpression(recoveredExpression);
-
-        return BindYieldValueExpression(yieldStatement.Expression, yieldStatement.FromKeyword.Kind != SyntaxKind.None);
-    }
-
-    private BoundStatement BindYieldValueExpression(ExpressionSyntax expressionSyntax, bool isDelegating = false)
-    {
-        if (_expressionContextDepth > 0)
-        {
-            var exprInExpressionContext = BindExpression(expressionSyntax);
-            return new BoundExpressionStatement(exprInExpressionContext);
-        }
-
-        var expression = BindExpression(expressionSyntax);
-        var (kind, elementType) = ResolveIteratorInfoForCurrentMethod();
-
-        if (elementType.TypeKind == TypeKind.Error)
-            elementType = Compilation.ErrorTypeSymbol;
-
-        var iteration = isDelegating ? BindYieldFromIteration(expression, expressionSyntax, kind, elementType) : null;
-        if (!isDelegating)
-            expression = BindYieldValueConversion(expression, elementType, expressionSyntax);
-
-        return new BoundYieldStatement(expression, elementType, kind, iteration);
     }
 
     public BoundStatement BindStatementInLoop(StatementSyntax syntax)

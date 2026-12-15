@@ -3467,53 +3467,6 @@ partial class BlockBinder : BlockDeclarationBinder
         return boundTry;
     }
 
-    private BoundExpression BindYieldExpression(YieldExpressionSyntax yieldExpression)
-    {
-        if (yieldExpression.Expression is BreakExpressionSyntax)
-        {
-            ResolveIteratorInfoForCurrentMethod();
-            return new BoundReturnExpression(null, GetAbruptExpressionType(yieldExpression));
-        }
-
-        var expressionSyntax = yieldExpression.Expression is ReturnExpressionSyntax { Expression: { } recoveredExpression }
-            ? recoveredExpression
-            : yieldExpression.Expression;
-        var expression = BindExpression(expressionSyntax);
-        var (kind, elementType) = ResolveIteratorInfoForCurrentMethod();
-
-        if (elementType.TypeKind == TypeKind.Error)
-            elementType = Compilation.ErrorTypeSymbol;
-
-        var isDelegating = yieldExpression.FromKeyword.Kind != SyntaxKind.None;
-        var iteration = isDelegating ? BindYieldFromIteration(expression, expressionSyntax, kind, elementType) : null;
-        if (!isDelegating)
-            expression = BindYieldValueConversion(expression, elementType, expressionSyntax);
-
-        return new BoundYieldExpression(expression, elementType, kind, Compilation.UnitTypeSymbol, iteration);
-    }
-
-    private BoundExpression BindYieldValueConversion(
-        BoundExpression expression,
-        TypeSymbol elementType,
-        ExpressionSyntax expressionSyntax)
-    {
-        if (!ShouldAttemptConversion(expression) ||
-            expression.Type is not { TypeKind: not TypeKind.Error } expressionType ||
-            elementType.TypeKind == TypeKind.Error)
-        {
-            return expression;
-        }
-
-        if (!IsAssignable(elementType, expressionType, out var conversion))
-        {
-            ReportCannotConvertExpressionToType(expression, elementType, expressionSyntax.GetLocation());
-            ReportExplicitConversionHint(expressionType, elementType, expressionSyntax.GetLocation());
-            return expression;
-        }
-
-        return ApplyConversion(expression, elementType, conversion, expressionSyntax);
-    }
-
     protected override TypeSymbol GetAbruptExpressionType(ExpressionSyntax expression)
     {
         var targetType = GetTargetType(expression);
@@ -12470,7 +12423,7 @@ partial class BlockBinder : BlockDeclarationBinder
         return true;
     }
 
-    protected override void ReportInvalidReturn(BoundExpression expression, TypeSymbol type, Location location)
+    protected override void ReportInvalidConversion(BoundExpression expression, TypeSymbol type, Location location)
         => ReportCannotConvertExpressionToType(expression, type, location);
 
     protected override bool ReportStructUnionReturnMayBeDefault(

@@ -5,6 +5,27 @@ namespace Raven.CodeAnalysis.Tests.Semantics.Diagnostics;
 
 public class YieldStatementDiagnosticsTests : DiagnosticTestBase
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("yield 256", "256")]
+    [InlineData("yield item", "item")]
+    [InlineData("yield from items", "items")]
+    public void YieldElementContext_RejectsImplicitNarrowingOutsideConstantRange(string statement, string operand)
+    {
+        var code = $$"""
+            import System.Collections.Generic.*
+
+            func Main() {}
+            func Values(item: int, items: IEnumerable<int>) -> IEnumerable<byte> {
+                {{statement}}
+            }
+            """;
+        var compilation = CreateVerifier(code).GetResult().Compilation;
+        var diagnostic = Assert.Single(compilation.GetDiagnostics().Where(d => d.Id == "RAV1503"));
+        Assert.Equal(code.LastIndexOf(operand, System.StringComparison.Ordinal), diagnostic.Location.SourceSpan.Start);
+        Assert.Equal(operand.Length, diagnostic.Location.SourceSpan.Length);
+    }
+
     [Fact]
     public void Iterator_YieldValueNotAssignableToElementType_ReportsDiagnostic()
     {

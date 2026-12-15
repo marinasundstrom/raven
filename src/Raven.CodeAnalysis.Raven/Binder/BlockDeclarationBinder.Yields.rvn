@@ -1,0 +1,114 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class BlockDeclarationBinder {
+    protected abstract val AttributeServices: AttributeValidationServices { get; }
+
+    protected abstract func ClassifyForIteration(collection: BoundExpression, iterationSyntax: ExpressionSyntax) -> ForIterationInfo
+
+    protected abstract func TryClassifyAwaitForEnumerator(collectionType: TypeSymbol, out iteration: ForIterationInfo) -> bool
+
+    protected func BindYieldStatement(syntax: YieldStatementSyntax) -> BoundStatement {
+        if syntax.Expression is BreakExpressionSyntax {
+            ResolveIteratorInfoForCurrentMethod()
+            return BoundReturnStatement(null)
+        }
+
+        let operand = RecoverYieldOperand(syntax.Expression)
+        if _expressionContextDepth > 0 {
+            return BoundExpressionStatement(BindExpression(operand))
+        }
+        let value = BindYieldValue(operand, syntax.FromKeyword.Kind != SyntaxKind.None)
+        return BoundYieldStatement(value.Expression, value.ElementType, value.Kind, value.Iteration)
+    }
+
+    protected func BindYieldExpression(syntax: YieldExpressionSyntax) -> BoundExpression {
+        if syntax.Expression is BreakExpressionSyntax {
+            ResolveIteratorInfoForCurrentMethod()
+            return BoundReturnExpression(null, GetAbruptExpressionType(syntax))
+        }
+        let value = BindYieldValue(RecoverYieldOperand(syntax.Expression), syntax.FromKeyword.Kind != SyntaxKind.None)
+        let unitType = BindingRuntime.GetSpecialType(SpecialType.System_Unit)
+        return BoundYieldExpression(value.Expression, value.ElementType, value.Kind, unitType, value.Iteration)
+    }
+
+    private static func RecoverYieldOperand(operand: ExpressionSyntax) -> ExpressionSyntax {
+        if let recovered: ReturnExpressionSyntax = operand {
+            return recovered.Expression ?? operand
+        }
+        return operand
+    }
+
+    private func BindYieldValue(operand: ExpressionSyntax, delegating: bool) ->
+        (Expression: BoundExpression, ElementType: TypeSymbol, Kind: IteratorMethodKind, Iteration: ForIterationInfo?) {
+        let iterator = ResolveIteratorInfoForCurrentMethod()
+        let kind = iterator.Kind
+        let element: TypeSymbol = if iterator.ElementType.TypeKind == TypeKind.Error {
+            AsyncReturns.ErrorTypeSymbol
+        } else {
+            iterator.ElementType
+        }
+
+        if delegating {
+            let collection = BindExpression(operand)
+            let iteration = BindYieldFromIteration(collection, operand, kind, element)
+            return (collection, element, kind, iteration)
+        }
+
+        let expression = if element.TypeKind == TypeKind.Error {
+            BindExpression(operand)
+        } else {
+            BindExpressionWithTargetType(operand, element)
+        }
+        if element.TypeKind != TypeKind.Error && ShouldAttemptConversion(expression) {
+            if !TryConvertValue(expression, element, operand, out let converted) {
+                let location = operand.GetLocation()
+                ReportInvalidConversion(converted, element, location)
+                if let source: TypeSymbol = converted.Type {
+                    ReportYieldConversionHint(source, element, location, BindingRuntime.ClassifyConversion(source, element, true))
+                }
+            }
+            return (converted, element, kind, null)
+        }
+        return (expression, element, kind, null)
+    }
+
+    private func BindYieldFromIteration(collection: BoundExpression, syntax: ExpressionSyntax,
+        kind: IteratorMethodKind, element: TypeSymbol) -> ForIterationInfo {
+        let iteration = if kind is (IteratorMethodKind.AsyncEnumerable or IteratorMethodKind.AsyncEnumerator) &&
+            collection.Type is TypeSymbol collectionType && TryClassifyAwaitForEnumerator(collectionType, out let asyncIteration) {
+            asyncIteration
+        } else {
+            ClassifyForIteration(collection, syntax)
+        }
+
+        // Delegation converts each source element, never the collection or a constant value.
+        let source = iteration.ElementType
+        if !source.ContainsErrorType() && !element.ContainsErrorType() {
+            let conversion = BindingRuntime.ClassifyConversion(source, element, true)
+            if !conversion.Exists || !conversion.IsImplicit {
+                let location = syntax.GetLocation()
+                DiagnosticBagExtensions.ReportCannotConvertFromTypeToType(_diagnostics,
+                    source.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                    element.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), location)
+                ReportYieldConversionHint(source, element, location, conversion)
+            }
+        }
+
+        if iteration.Kind == ForIterationKind.Async && _containingSymbol is MethodSymbol method &&
+            AsyncIteratorCancellationUtilities.GetEffectiveEnumeratorCancellationParameter(AttributeServices, method, kind) is ParameterSymbol token {
+            return iteration with { CancellationToken = BoundParameterAccess(token) }
+        }
+        return iteration
+    }
+
+    private func ReportYieldConversionHint(source: TypeSymbol, element: TypeSymbol, location: Location, conversion: Conversion) {
+        if conversion.IsExplicit {
+            DiagnosticBagExtensions.ReportExplicitConversionExists(_diagnostics,
+                source.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                element.ToDisplayStringForDiagnostics(SymbolDisplayFormat.MinimallyQualifiedFormat), location)
+        }
+    }
+}

@@ -1076,6 +1076,60 @@ public sealed class StatementDeclarationBindingTests
         }
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void YieldTargetsDirectValuesButNeverTheDelegatedCollection(bool expression, bool delegated)
+    {
+        var scope = new Scope();
+        scope.ConfigureIterator(false);
+        var operand = delegated ? "from source" : "source";
+        var text = expression ? $"let done = (yield {operand})" : $"yield {operand}";
+        var root = Parse("func Read() { " + text + " }");
+        if (expression)
+        {
+            var bound = scope.YieldValue(root.DescendantNodes().OfType<YieldExpressionSyntax>().Single());
+            Assert.Same(scope.Item, bound.ElementType);
+            Assert.Equal(IteratorMethodKind.Enumerable, bound.IteratorKind);
+            Assert.Equal(delegated, bound.Iteration is not null);
+            Assert.Same(scope.Condition, bound.Expression);
+            Assert.Equal([SpecialType.System_Unit], scope.SpecialTypes);
+        }
+        else
+        {
+            var bound = Assert.IsType<BoundYieldStatement>(scope.BindStatement(root.DescendantNodes().OfType<YieldStatementSyntax>().Single()));
+            Assert.Same(scope.Item, bound.ElementType);
+            Assert.Equal(IteratorMethodKind.Enumerable, bound.IteratorKind);
+            Assert.Equal(delegated, bound.Iteration is not null);
+            Assert.Same(scope.Condition, bound.Expression);
+        }
+        Assert.Equal(delegated ? 0 : 1, scope.Assignments);
+        Assert.Equal(delegated ? 0 : 1, scope.YieldContexts);
+        Assert.Equal(delegated ? 1 : 0, scope.SyncIterations);
+        Assert.Equal(0, scope.AsyncProbes);
+        Assert.Equal(0, scope.VisibleLocals);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AsyncDelegationPrefersAsyncAndFallsBackToSync(bool hasAsync)
+    {
+        var scope = new Scope { AsyncAvailable = hasAsync };
+        scope.ConfigureIterator(true);
+        var syntax = Parse("func Read() { yield from source }").DescendantNodes().OfType<YieldStatementSyntax>().Single();
+        var bound = Assert.IsType<BoundYieldStatement>(scope.BindStatement(syntax));
+        Assert.Equal(IteratorMethodKind.AsyncEnumerable, bound.IteratorKind);
+        Assert.Equal(hasAsync ? ForIterationKind.Async : ForIterationKind.NonGeneric, bound.Iteration!.Kind);
+        Assert.Equal(1, scope.AsyncProbes);
+        Assert.Equal(hasAsync ? 0 : 1, scope.SyncIterations);
+        Assert.Equal(0, scope.VisibleLocals);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+    }
+
     private static CompilationUnitSyntax Parse(string source)
     {
         var tree = SyntaxTree.ParseText(source);
@@ -1159,11 +1213,59 @@ public sealed class StatementDeclarationBindingTests
         public SyntaxKind PatternKeyword => _ambientPatternDeclarationBindingKeyword;
         protected override bool EnableIsNotNullNarrowing => true;
         protected override bool HasBranchErrors(BoundExpression expression) => expression is BoundErrorExpression;
+        public int YieldContexts { get; private set; }
+        public int SyncIterations { get; private set; }
+        public int AsyncProbes { get; private set; }
+        public bool AsyncAvailable { get; init; }
+        protected override AttributeValidationServices AttributeServices { get; } = Make<AttributeValidationServices>(SymbolKind.Assembly, "Attributes");
+
+        public void ConfigureIterator(bool asyncOwner)
+        {
+            var sequence = Named("Core", asyncOwner ? "IAsyncEnumerable`1" : "IEnumerable`1");
+            if (asyncOwner)
+            {
+                var ns = Make<NamespaceSymbol>(SymbolKind.Namespace, "");
+                Set(ns, "get_IsGlobalNamespace", true);
+                foreach (var name in new[] { "System", "Collections", "Generic" })
+                {
+                    var child = Make<NamespaceSymbol>(SymbolKind.Namespace, name);
+                    Set(child, "get_ContainingNamespace", ns);
+                    ns = child;
+                }
+                Set(sequence, "get_ContainingNamespace", ns);
+            }
+            else
+                Set(sequence, "get_SpecialType", SpecialType.System_Collections_Generic_IEnumerable_T);
+
+            Set(sequence, "get_TypeArguments", ImmutableArray.Create<TypeSymbol>(Item));
+            Set(ContainingSymbol, "get_IsIterator", true);
+            Set(ContainingSymbol, "get_IsAsync", asyncOwner);
+            Set(ContainingSymbol, "get_ReturnType", sequence);
+            Set(ContainingSymbol, "get_Parameters", ImmutableArray<ParameterSymbol>.Empty);
+            Condition = new BoundTypeExpression(Item);
+        }
+
+        public BoundYieldExpression YieldValue(YieldExpressionSyntax syntax)
+            => Assert.IsType<BoundYieldExpression>(BindYieldExpression(syntax));
+
+        protected override ForIterationInfo ClassifyForIteration(BoundExpression collection, ExpressionSyntax iterationSyntax)
+        {
+            SyncIterations++;
+            return ForIterationInfo.ForNonGeneric(Item);
+        }
+
+        protected override bool TryClassifyAwaitForEnumerator(TypeSymbol collectionType, out ForIterationInfo iteration)
+        {
+            AsyncProbes++;
+            iteration = new ForIterationInfo(ForIterationKind.Async, Item);
+            return AsyncAvailable;
+        }
+
         public TypeSymbol? ReturnContext { get; private set; }
         public BoundExpression ReturnValue(ReturnExpressionSyntax syntax) => BindReturnExpression(syntax);
         public BoundExpression CheckStorage(BoundExpression expression, SyntaxNode syntax)
             => ValidateByRefReturnExpression((MethodSymbol)ContainingSymbol, expression, syntax);
-        protected override void ReportInvalidReturn(BoundExpression expression, TypeSymbol type, Location location)
+        protected override void ReportInvalidConversion(BoundExpression expression, TypeSymbol type, Location location)
             => Events.Add("invalid return");
         protected override bool ReportStructUnionReturnMayBeDefault(TypeSymbol returnType, BoundExpression expression, SyntaxNode? syntaxNode)
             => false;
@@ -1192,6 +1294,11 @@ public sealed class StatementDeclarationBindingTests
                 return BindExpression(syntax);
             }
             Assert.Same(Item, targetType);
+            if (syntax.Parent is YieldStatementSyntax or YieldExpressionSyntax)
+            {
+                YieldContexts++;
+                return BindExpression(syntax);
+            }
             FilterLocal = Current;
             if (CancelFilter)
                 throw new OperationCanceledException();
@@ -1391,6 +1498,7 @@ public sealed class StatementDeclarationBindingTests
 
         public override BoundStatement BindStatement(StatementSyntax statement) => statement switch
         {
+            YieldStatementSyntax produce => BindYieldStatement(produce),
             ReturnStatementSyntax result => BindReturnStatement(result),
             TryStatementSyntax attempt => BindTryStatement(attempt),
             ThrowStatementSyntax raise => BindThrowStatement(raise),

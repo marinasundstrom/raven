@@ -1,5 +1,14 @@
 # Syntactic and semantic stabilization
 
+## Iterator element conversions (2026-12-15)
+
+Direct yield statements and expressions lost constant and collection context,
+rejecting representable byte constants and inferring lists for array elements.
+Both binders now supply the iterator element type and reuse value conversion.
+Delegation checks the source element type directly, avoiding a synthetic local
+in the caller's scope. Regression tests cover runtime values, out-of-range
+constants, nonconstant integers, async preference and scope preservation.
+
 ## Bare return expressions and iterator classification (2026-12-15)
 
 A bare `return` expression used to classify a sequence-returning method

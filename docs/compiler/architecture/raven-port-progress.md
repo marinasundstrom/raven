@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Yield binding (2026-12-15)
+
+Ported direct and delegated yield statements and expressions to the paired
+BlockDeclarationBinder implementations. The concrete binder supplies iteration
+classification and attribute services. Delegation prefers async iteration when
+available and carries the effective cancellation parameter.
+
+On .NET 11, 289 focused tests, 6,074 C# parity tests and 524 isolated Raven
+tests passed. The isolated binder assembly passed ILVerify. Runtime examples
+used the C# bootstrap compiler. Full self-hosting and neoCLR execution remain
+unverified for this slice.
+
 ## Return binding and iterator detection (2026-12-15)
 
 Ported explicit return statements and expressions, method and property

@@ -7,7 +7,7 @@ internal abstract partial class BlockDeclarationBinder
 {
     private SyntaxNode? _bodyWithoutYield;
 
-    protected abstract void ReportInvalidReturn(BoundExpression expression, TypeSymbol type, Location location);
+    protected abstract void ReportInvalidConversion(BoundExpression expression, TypeSymbol type, Location location);
     protected abstract bool ReportStructUnionReturnMayBeDefault(TypeSymbol returnType, BoundExpression expression, SyntaxNode? syntaxNode);
 
     protected BoundStatement BindReturnStatement(ReturnStatementSyntax syntax)
@@ -99,7 +99,7 @@ internal abstract partial class BlockDeclarationBinder
         {
             var convert = ShouldAttemptConversion(value) && target.TypeKind != TypeKind.Error;
             if (convert && !TryConvertValue(value, target, operand, out value))
-                ReportInvalidReturn(value, target, operand.GetLocation());
+                ReportInvalidConversion(value, target, operand.GetLocation());
             if ((method is not null || convert) && ReportStructUnionReturnMayBeDefault(target, value, operand))
                 value = new BoundErrorExpression(target, null, BoundExpressionReason.OtherError);
         }
