@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Guarded initializer continuation (2026-12-15)
+
+A multiline `??` in the carrier operator port caused typed declaration
+lookahead to stop before `else`. Both parsers now follow an unfinished
+initializer across the line break. The scanner still stops before an
+independent declaration. No syntax model or token changes were needed.
+
+Four new cases failed before the fix. On .NET 11 the 155-test focused
+baseline grew to 160 passing tests. The same 14 C# parser cases passed
+against the isolated Raven statement parser with test-only friend access
+to the bootstrap reference. The bootstrap compiler also parsed and emitted
+the original multiline carrier expression successfully.
+
 ## Propagation carrier discovery (2026-12-15)
 
 C# and Raven now resolve the carrier protocol and union cases in

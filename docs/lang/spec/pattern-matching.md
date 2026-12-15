@@ -202,6 +202,16 @@ Typed guards follow the usual identifier rules. A contextual keyword such
 as `add` can name a local in `let add: MethodSymbol = member else { return }`.
 The same rule applies to `val` and `var`.
 
+The initializer can span lines. A line break after `=` or on either side of
+`??` keeps the following `else` attached to the guarded declaration.
+
+```raven
+let item: Widget = cached ??
+    FindWidget() else {
+    return
+}
+```
+
 A guarded declaration may also capture the whole matched value, using the same
 whole-pattern designation as `if let`:
 

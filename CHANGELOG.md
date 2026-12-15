@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Typed guarded declarations now recognize `else` when the initializer continues after `=`, after an infix operator, or across `??` on the next line.
+
 - 2026-12-15: Carrier discovery now skips `FromResidual` overloads that take the residual by reference. Both default .NET discovery and configured runtime contracts require a by-value factory.
 
 - 2026-12-15: Conditional expression binding now restores shadowed locals and removes temporary pattern captures if binding stops during the condition or an early `else` branch.

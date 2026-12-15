@@ -6,6 +6,31 @@ namespace Raven.CodeAnalysis.Syntax.Parser.Tests;
 public sealed class LetElseWholePatternParserTests
 {
     [Theory]
+    [InlineData("candidate ??\n    Find()")]
+    [InlineData("candidate\n    ?? Find()")]
+    [InlineData("candidate +\n    offset")]
+    [InlineData("\n    Find()")]
+    public void GuardedInitializerCanContinueOnNextLine(string initializer)
+    {
+        var source = $"let item: int = {initializer} else {{ return }}";
+        var parser = new StatementSyntaxParser(new BaseParseContext(new Lexer(new StringReader(source))));
+        var statement = Assert.IsType<PatternDeclarationAssignmentStatementSyntax>(parser.ParseStatement().CreateRed());
+        Assert.Empty(parser.Diagnostics);
+        Assert.NotNull(statement.ElseClause);
+        Assert.Equal(initializer.Trim(), statement.Right.ToString().Trim());
+    }
+
+    [Fact]
+    public void SeparateDeclarationDoesNotBorrowFollowingGuard()
+    {
+        const string source = "let item: int = Find()\nlet other: int = Find() else { return }";
+        var parser = new StatementSyntaxParser(new BaseParseContext(new Lexer(new StringReader(source))));
+        Assert.IsType<LocalDeclarationStatementSyntax>(parser.ParseStatement().CreateRed());
+        Assert.IsType<PatternDeclarationAssignmentStatementSyntax>(parser.ParseStatement().CreateRed());
+        Assert.Empty(parser.Diagnostics);
+    }
+
+    [Theory]
     [InlineData("let", "add")]
     [InlineData("val", "remove")]
     [InlineData("var", "get")]

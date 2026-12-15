@@ -1356,6 +1356,12 @@ internal class StatementSyntaxParser : SyntaxParser
         return ExpressionStatement(expression, terminatorToken);
     }
 
+    private static bool ContinuesInitializer(SyntaxKind previous, SyntaxKind current)
+        => current == SyntaxKind.QuestionQuestionToken ||
+           previous is SyntaxKind.EqualsToken or SyntaxKind.QuestionQuestionToken or
+               SyntaxKind.AmpersandAmpersandToken or SyntaxKind.BarBarToken ||
+           (previous != SyntaxKind.DotDotToken && SyntaxFacts.TryResolveOperatorPrecedence(previous, out _));
+
     private bool HasTopLevelElseClauseAhead()
     {
         var depth = 0;
@@ -1365,13 +1371,15 @@ internal class StatementSyntaxParser : SyntaxParser
         {
             var token = PeekToken(offset);
             var kind = token.Kind;
-            if (depth == 0 &&
-                kind != SyntaxKind.ElseKeyword &&
-                kind != SyntaxKind.DotToken &&
-                (HasLeadingEndOfLineTrivia(token) ||
-                 HasTrailingEndOfLineTrivia(PeekToken(offset - 1))))
+            if (depth == 0 && kind != SyntaxKind.ElseKeyword && kind != SyntaxKind.DotToken)
             {
-                return false;
+                var previous = PeekToken(offset - 1);
+                if (HasLeadingEndOfLineTrivia(token) || HasTrailingEndOfLineTrivia(previous))
+                {
+                    // An unfinished initializer can cross a statement boundary.
+                    if (!sawEquals || !ContinuesInitializer(previous.Kind, kind))
+                        return false;
+                }
             }
 
             switch (kind)
