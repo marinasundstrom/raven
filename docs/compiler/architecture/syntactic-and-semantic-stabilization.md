@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Capturing iterator lambdas (2026-12-15)
+
+An outer parameter read in MoveNext failed with a missing parameter
+builder. A local captured by the same form of lambda yielded 0 and 1
+instead of 42 and 43. The visitor had created fresh iterator storage for
+the outer local and the iterator had no path back to the shared frame.
+
+Both compiler sources retain the closure separately from the instance
+receiver and skip captured locals during hoisting. The .NET emitter
+loads the frame for the synthesized methods. Shared tests cover storage
+and construction. Runtime tests enumerate the returned sequences after
+the enclosing call has returned and exercise a later local assignment.
+
 ## Boolean result of the synchronous iterator fallback (2026-12-15)
 
 The unused synchronous MoveNext of an awaited iterator previously contained

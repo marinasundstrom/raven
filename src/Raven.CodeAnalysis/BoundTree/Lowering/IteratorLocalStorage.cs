@@ -26,6 +26,19 @@ internal sealed class IteratorLocalStorage(SynthesizedIteratorTypeSymbol machine
     internal BoundAssignmentStatement Assign(LocalSymbol local, BoundExpression value) =>
         new(new BoundFieldAssignmentExpression(new BoundSelfExpression(machine), GetOrAdd(local), value, unitType));
 
+    private void TrackAccess(LocalSymbol local)
+    {
+        // Outer locals live in the shared closure, not in new iterator fields.
+        if (machine.IteratorMethod is SourceLambdaSymbol lambda)
+        {
+            foreach (var capture in lambda.CapturedVariables)
+                if (SymbolEqualityComparer.Default.Equals(capture, local))
+                    return;
+        }
+
+        GetOrAdd(local);
+    }
+
     // Nested callables manage their own storage.
     public override void VisitFunctionExpression(BoundFunctionExpression node) { }
 
@@ -41,19 +54,19 @@ internal sealed class IteratorLocalStorage(SynthesizedIteratorTypeSymbol machine
 
     public override void VisitLocalAccess(BoundLocalAccess node)
     {
-        GetOrAdd(node.Local);
+        TrackAccess(node.Local);
         base.VisitLocalAccess(node);
     }
 
     public override void VisitVariableExpression(BoundVariableExpression node)
     {
-        GetOrAdd(node.Variable);
+        TrackAccess(node.Variable);
         base.VisitVariableExpression(node);
     }
 
     public override void VisitLocalAssignmentExpression(BoundLocalAssignmentExpression node)
     {
-        GetOrAdd(node.Local);
+        TrackAccess(node.Local);
         base.VisitLocalAssignmentExpression(node);
     }
 

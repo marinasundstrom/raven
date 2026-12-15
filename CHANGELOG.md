@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Fix iterator lambdas losing outer parameters and reading default values for captured locals across suspension.
+
 - 2026-12-15: Share iterator body construction between methods and lambdas in the C# and Raven sources. Represent the unused synchronous entry point of an awaited iterator with a Boolean false literal.
 
 - 2026-12-15: Preserve out-argument flags and fixed-local information when rewriting iterator storage.

@@ -18,7 +18,7 @@ internal static class IteratorConstructionLowering
             method.ContainingNamespace, [], []);
         var creation = new BoundObjectCreationExpression(constructor, ImmutableArray<BoundExpression>.Empty);
         var parameters = method.Parameters;
-        var receiver = machine.ThisField;
+        var receiver = machine.ThisField ?? machine.ClosureField;
         var statements = ImmutableArray.CreateBuilder<BoundStatement>(parameters.Length + (receiver is null ? 3 : 4));
         statements.Add(new BoundLocalDeclarationStatement(ImmutableArray.Create(new BoundVariableDeclarator(local, creation))));
         var unit = services.GetSpecialType(SpecialType.System_Unit);

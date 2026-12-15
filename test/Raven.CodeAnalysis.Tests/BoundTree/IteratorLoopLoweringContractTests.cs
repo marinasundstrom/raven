@@ -154,6 +154,35 @@ public sealed class IteratorLoopLoweringContractTests
     }
 
     [Fact]
+    public void IteratorLambdaKeepsOuterLocalsInTheClosure()
+    {
+        var services = IteratorServices();
+        var item = services.GetSpecialType(SpecialType.System_Int32);
+        var outer = new SourceMethodSymbol("Outer", item, [], Make<Symbol>(SymbolKind.Namespace, "Root"),
+            null, null, [], [], isStatic: true);
+        var lambda = new SourceLambdaSymbol([], item, outer);
+        var local = new SourceLocalSymbol("value", item, true, outer, null, null, [], []);
+        lambda.SetCapturedVariables([local]);
+        var closure = Named("Core", "Closure");
+        var machine = new SynthesizedIteratorTypeSymbol(services, lambda, "Iterator", IteratorMethodKind.Enumerator, item, closure);
+        var visitor = new MoveNext(new PortableLoopLoweringContractTests.Services(), new UseDisposalContractTests.Services(), machine);
+        var body = new BoundBlockStatement([new BoundYieldStatement(new BoundLocalAccess(local), item, IteratorMethodKind.Enumerator)]);
+
+        visitor.Rewrite(body);
+
+        Assert.Null(machine.ThisField);
+        Assert.Equal(SpecialType.System_Object, machine.ClosureField!.Type.SpecialType);
+        Assert.Empty(machine.HoistedLocals);
+        Assert.False(machine.TryGetHoistedLocalField(local, out _));
+
+        var factory = IteratorConstructionLowering.Rewrite(new BodyServices(false), lambda, machine);
+        var assignment = Assert.IsType<BoundAssignmentStatement>(factory.Statements.ElementAt(1));
+        var store = Assert.IsType<BoundFieldAssignmentExpression>(assignment.Expression);
+        Assert.Same(machine.ClosureField, store.Field);
+        Assert.IsType<BoundSelfExpression>(store.Right);
+    }
+
+    [Fact]
     public void FilterAndAddressUseTheCapturedParameter()
     {
         var (visitor, machine, parameter) = CreateVisitor();

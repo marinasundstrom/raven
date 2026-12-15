@@ -1026,13 +1026,20 @@ internal partial class MethodBodyGenerator
         if (_lambdaClosure is null)
             throw new InvalidOperationException("No closure parameter available for this lambda.");
 
-        if (MethodSymbol.ContainingType is SynthesizedAsyncStateMachineTypeSymbol asyncStateMachine &&
-            asyncStateMachine.GetConstructedMembers(asyncStateMachine.AsyncMethod).ThisField is { } closureField)
+        var closureField = MethodSymbol.ContainingType switch
+        {
+            SynthesizedAsyncStateMachineTypeSymbol asyncMachine => asyncMachine.GetConstructedMembers(asyncMachine.AsyncMethod).ThisField,
+            SynthesizedIteratorTypeSymbol iterator => iterator.ClosureField,
+            _ => null
+        };
+        if (closureField is not null)
         {
             ILGenerator.Emit(OpCodes.Ldarg_0);
             ILGenerator.Emit(
                 OpCodes.Ldfld,
                 MethodGenerator.TypeGenerator.CodeGen.RuntimeSymbolResolver.GetFieldInfo(closureField));
+            if (MethodSymbol.ContainingType is SynthesizedIteratorTypeSymbol)
+                ILGenerator.Emit(OpCodes.Castclass, _lambdaClosure.GetRuntimeType(MethodGenerator.TypeGenerator.CodeGen));
             return;
         }
 
@@ -1995,6 +2002,9 @@ internal partial class MethodBodyGenerator
             return;
         }
 
+        if (iteratorType.ClosureField is not null)
+            _lambdaClosure ??= GetStateMachineLambdaClosure(iteratorType.IteratorMethod);
+
         var body = GetIteratorBody(iteratorType);
         if (body is null)
         {
@@ -2016,7 +2026,7 @@ internal partial class MethodBodyGenerator
         var previousClosure = _lambdaClosure;
 
         if (_lambdaClosure is null)
-            _lambdaClosure = GetAsyncLambdaClosure(asyncStateMachine);
+            _lambdaClosure = GetStateMachineLambdaClosure(asyncStateMachine.AsyncMethod);
 
         if (SymbolEqualityComparer.Default.Equals(MethodSymbol, asyncStateMachine.Constructor))
         {
@@ -2081,9 +2091,9 @@ internal partial class MethodBodyGenerator
         semanticModel.RegisterLoweredSyntaxMappings(body, syntaxReference.GetSyntax());
     }
 
-    private TypeGenerator.LambdaClosure? GetAsyncLambdaClosure(SynthesizedAsyncStateMachineTypeSymbol asyncStateMachine)
+    private TypeGenerator.LambdaClosure? GetStateMachineLambdaClosure(MethodSymbol method)
     {
-        if (asyncStateMachine.AsyncMethod is not SourceLambdaSymbol { HasCaptures: true } lambda)
+        if (method is not SourceLambdaSymbol { HasCaptures: true } lambda)
             return null;
 
         if (MethodGenerator.LambdaClosure is { } existing)
@@ -2092,7 +2102,7 @@ internal partial class MethodBodyGenerator
         if (lambda.ContainingType is null)
             return null;
 
-        var containingType = asyncStateMachine.AsyncMethod.ContainingType ?? lambda.ContainingType;
+        var containingType = lambda.ContainingType;
         var containingGenerator = MethodGenerator.TypeGenerator.CodeGen
             .GetOrCreateTypeGenerator(containingType);
 

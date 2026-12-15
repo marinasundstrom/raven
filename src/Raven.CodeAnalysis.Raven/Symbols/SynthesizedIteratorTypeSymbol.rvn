@@ -48,7 +48,10 @@ internal partial class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol {
         ElementType = substitutedElementType
         StateField = CreateField("_state", compilation.GetSpecialType(SpecialType.System_Int32))
         CurrentField = CreateField("_current", substitutedElementType)
-        if !iteratorMethod.IsStatic && iteratorMethod is not SourceLambdaSymbol {
+        // Shared closure selection happens during emission, after iterator layout.
+        if iteratorMethod is SourceLambdaSymbol { HasCaptures: true } {
+            ClosureField = CreateField("<>closure", compilation.GetSpecialType(SpecialType.System_Object))
+        } else if !iteratorMethod.IsStatic && iteratorMethod is not SourceLambdaSymbol {
             let thisType = selfType ?? iteratorMethod.ContainingType ?? compilation.GetSpecialType(SpecialType.System_Object)
             ThisField = CreateField("_this", thisType)
         }
@@ -146,6 +149,8 @@ internal partial class SynthesizedIteratorTypeSymbol : SourceNamedTypeSymbol {
     val ThisField: SourceFieldSymbol? {
         get;
     }
+
+    internal val ClosureField: SourceFieldSymbol? { get; }
 
     val ParameterFields: ImmutableArray<SourceFieldSymbol> {
         get;

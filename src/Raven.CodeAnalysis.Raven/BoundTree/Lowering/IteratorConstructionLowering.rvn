@@ -17,7 +17,7 @@ internal static class IteratorConstructionLowering {
             method.ContainingNamespace, [], [])
         let creation = BoundObjectCreationExpression(constructor, ImmutableArray<BoundExpression>.Empty)
         let parameters = method.Parameters
-        let receiver = machine.ThisField
+        let receiver = machine.ThisField ?? machine.ClosureField
         let fixedCount = if receiver is null { 3 } else { 4 }
         let statements = ImmutableArray.CreateBuilder<BoundStatement>(parameters.Length + fixedCount)
         statements.Add(BoundLocalDeclarationStatement(ImmutableArray.Create<BoundVariableDeclarator>(BoundVariableDeclarator(local, creation))))

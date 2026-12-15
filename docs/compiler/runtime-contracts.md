@@ -1,5 +1,19 @@
 # Runtime Contracts
 
+## Iterator lambda captures (2026-12-15)
+
+A capturing iterator lambda retains the closure instance supplied by the
+delegate. The compiler chooses the shared frame during emission, after
+iterator layout. The synthesized type therefore reserves an object field
+for the closure separately from the receiver of an instance method.
+On .NET the factory stores the incoming closure and the emitter resolves
+its actual frame type when reading captures from the state machine.
+
+Iterator storage leaves captured outer locals in that frame. A change
+after factory invocation remains visible during enumeration. Lambdas
+without captures need no closure field. Native neoCLR execution of
+capturing iterator lambdas still requires separate validation.
+
 ## Iterator body coordination (2026-12-15)
 
 The iterator coordinator expands delegation and await-for before rewriting

@@ -11,6 +11,41 @@ namespace Raven.CodeAnalysis.Tests.CodeGen.Async;
 public class IteratorClosureCodeGenTests
 {
     [Theory]
+    [InlineData("", "offset", "")]
+    [InlineData("var local = offset", "local", "local += 1")]
+    public void IteratorLambdaReadsOuterVariableAcrossSuspension(string setup, string capture, string update)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            import System.*
+            import System.Collections.Generic.*
+
+            class Probe {
+                static func Values(offset: int) -> IEnumerable<int> {
+                    {{setup}}
+                    let produce: Func<IEnumerable<int>> = func () -> IEnumerable<int> {
+                        yield {{capture}}
+                        yield {{capture}} + 1
+                    }
+                    let result = produce()
+                    {{update}}
+                    return result
+                }
+            }
+            """);
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("IteratorLambdaCapture", [tree], references,
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        using var loaded = TestAssemblyLoader.LoadFromStream(image, references);
+        var method = loaded.Assembly.GetType("Probe")!.GetMethod("Values")!;
+        var values = (IEnumerable<int>)method.Invoke(null, [41])!;
+        var first = update.Length == 0 ? 41 : 42;
+        Assert.Equal(new[] { first, first + 1 }, values);
+    }
+
+    [Theory]
     [InlineData("let text: string = value else { return }; yield text; yield text")]
     [InlineData("if let text: string = value { yield text; yield text }")]
     [InlineData("let input: string = value else { return }; let (text, number) = (input, 1); yield text; yield text")]

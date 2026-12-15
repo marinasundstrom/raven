@@ -24,6 +24,19 @@ internal class IteratorLocalStorage(machine: SynthesizedIteratorTypeSymbol, owne
     internal func Assign(local: LocalSymbol, value: BoundExpression) -> BoundAssignmentStatement =>
         BoundAssignmentStatement(BoundFieldAssignmentExpression(BoundSelfExpression(machine), GetOrAdd(local), value, unitType))
 
+    private func TrackAccess(local: LocalSymbol) {
+        // Outer locals live in the shared closure, not in new iterator fields.
+        if let lambda: SourceLambdaSymbol = machine.IteratorMethod {
+            for capture in lambda.CapturedVariables {
+                if SymbolEqualityComparer.Default.Equals(capture, local) {
+                    return
+                }
+            }
+        }
+
+        GetOrAdd(local)
+    }
+
     // Nested callables manage their own storage.
     override func VisitFunctionExpression(node: BoundFunctionExpression) { }
 
@@ -38,17 +51,17 @@ internal class IteratorLocalStorage(machine: SynthesizedIteratorTypeSymbol, owne
     }
 
     override func VisitLocalAccess(node: BoundLocalAccess) {
-        GetOrAdd(node.Local)
+        TrackAccess(node.Local)
         base.VisitLocalAccess(node)
     }
 
     override func VisitVariableExpression(node: BoundVariableExpression) {
-        GetOrAdd(node.Variable)
+        TrackAccess(node.Variable)
         base.VisitVariableExpression(node)
     }
 
     override func VisitLocalAssignmentExpression(node: BoundLocalAssignmentExpression) {
-        GetOrAdd(node.Local)
+        TrackAccess(node.Local)
         base.VisitLocalAssignmentExpression(node)
     }
 
