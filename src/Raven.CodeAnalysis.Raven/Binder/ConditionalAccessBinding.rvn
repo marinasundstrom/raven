@@ -1,0 +1,253 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface ConditionalAccessServices : CarrierOperatorServices {
+    func BindContinuation(syntax: ExpressionSyntax, receiver: BoundExpression, lookup: TypeSymbol?) -> BoundExpression
+
+    func EventReceiver(symbol: EventSymbol, access: BoundMemberAccessExpression, syntax: ExpressionSyntax) -> BoundExpression
+}
+
+internal static class ConditionalAccessBinding {
+    private static func Kind(type: TypeSymbol) -> BoundCarrierKind {
+        return match type {
+            NamedTypeSymbol { Name: OptionalFacts.TypeName, Arity: 1, TypeArguments.Length: 1 } => BoundCarrierKind.Optional
+            NamedTypeSymbol { Name: "Result", Arity: 2, TypeArguments.Length: 2 } => BoundCarrierKind.Result
+            _ => BoundCarrierKind.Nullable
+        }
+    }
+
+    internal static func LookupType(type: TypeSymbol?) -> TypeSymbol? {
+        let input: TypeSymbol = type else {
+            return null
+        }
+        let plain = input.UnwrapLiteralType() ?? input
+        if plain is NamedTypeSymbol named && Kind(named) != BoundCarrierKind.Nullable {
+            return named.TypeArguments[0].GetNonNullableType()
+        }
+        return plain.GetNonNullableType()
+    }
+
+    internal static func Bind(services: ConditionalAccessServices, diagnostics: DiagnosticBag,
+        syntax: ConditionalAccessExpressionSyntax, receiver: BoundExpression) -> BoundExpression {
+        if receiver is BoundErrorExpression {
+            return receiver
+        }
+
+        var type = receiver.Type ?? services.ErrorType
+        while type.IsAlias {
+            let alias: TypeSymbol = type.UnderlyingSymbol else {
+                break
+            }
+            type = alias
+        }
+        if let carrier: NamedTypeSymbol = type.UnwrapLiteralType() ?? type {
+            let kind = Kind(carrier)
+            if kind != BoundCarrierKind.Nullable {
+                return Map(services, diagnostics, syntax, receiver, carrier, kind)
+            }
+            if services.Resolve(carrier) is PropagationInfo { Kind: PropagationKind.Contract } protocol {
+                let value = CarrierOperatorBinding.Propagate(services, diagnostics, receiver, syntax.OperatorToken, protocol)
+                if value is BoundErrorExpression {
+                    return value
+                }
+                return services.BindContinuation(syntax.WhenNotNull, value, value.Type ?? services.ErrorType)
+            }
+        }
+
+        var actual = receiver
+        if receiver is BoundMemberAccessExpression { Member: EventSymbol symbol } access {
+            actual = services.EventReceiver(symbol, access, syntax.Expression)
+            if actual is BoundErrorExpression {
+                return actual
+            }
+        }
+        if actual.Type is TypeSymbol { TypeKind: not TypeKind.Error, IsNullable: false, IsReferenceType: false } invalid {
+            DiagnosticBagExtensions.ReportConditionalAccessRequiresNullableReceiver(diagnostics,
+                invalid.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.OperatorToken.GetLocation())
+        }
+
+        let lookup = LookupType(actual.Type)
+        let placeholder = BoundConditionalReceiverExpression(lookup ?? services.ErrorType)
+        let branch = services.BindContinuation(syntax.WhenNotNull, placeholder, lookup)
+        return BoundConditionalAccessExpression(actual, branch, (branch.Type ?? services.ErrorType).GetNullableType())
+    }
+
+    private static func Map(services: ConditionalAccessServices, diagnostics: DiagnosticBag,
+        syntax: ConditionalAccessExpressionSyntax, receiver: BoundExpression, carrier: NamedTypeSymbol, kind: BoundCarrierKind) -> BoundExpression {
+        if !UnionFacts.UsesCarrierRepresentation(carrier) {
+            return BoundErrorExpression(services.ErrorType, null, BoundExpressionReason.UnsupportedOperation)
+        }
+
+        let arguments = carrier.TypeArguments
+        let payload = arguments[0]
+        let local = services.Temp("payload", payload, syntax)
+        let branch = services.BindContinuation(syntax.WhenNotNull, BoundLocalAccess(local), payload)
+        let access = branch.Type ?? services.ErrorType
+        let output = (access.UnwrapLiteralType() ?? access).GetNonNullableType()
+        let error: TypeSymbol? = if kind == BoundCarrierKind.Result then arguments[1] else null
+        let result = if let residual: TypeSymbol = error {
+            carrier.Construct(output, residual)
+        } else {
+            carrier.Construct(output)
+        }
+        ValidateReturn(services, diagnostics, syntax, kind, result, error)
+        let mapped: NamedTypeSymbol = result else {
+            return BoundCarrierConditionalAccessExpression(receiver, kind, payload, local, branch, result)
+        }
+
+        let same = ReferenceEquals(carrier, mapped)
+        if kind == BoundCarrierKind.Optional {
+            let input = FindCase(carrier, OptionalFacts.SomeCaseName)
+            let some = if same then input.Type else FindCase(mapped, OptionalFacts.SomeCaseName).Type
+            let none = FindCase(mapped, OptionalFacts.NoneCaseName).Type
+            return BoundCarrierConditionalAccessExpression(receiver, kind, payload, local, branch, mapped, mapped,
+                optionSomeCaseType: some, optionNoneCaseType: none, optionTryGetValueMethod: input.Extractor,
+                optionSomeValueGetter: Getter(input.Type, "Value") ?? Getter(input.Type, "Item") ?? Getter(input.Type, "Payload"),
+                optionSomeCtor: Constructor(some, 1), optionNoneCtorOrFactory: Constructor(none, 0),
+                optionImplicitFromSome: Conversion(mapped, some), optionImplicitFromNone: Conversion(mapped, none))
+        }
+
+        let success = FindCase(carrier, ResultFacts.OkCaseName)
+        let failure = Failure(carrier)
+        let ok = if same then success.Type else FindCase(mapped, ResultFacts.OkCaseName).Type
+        let failed = if same then failure.Type else Failure(mapped).Type
+        let value = Getter(success.Type, "Value")
+        let data = ErrorGetter(failure.Type)
+        return BoundCarrierConditionalAccessExpression(receiver, kind, payload, local, branch, mapped, mapped,
+            success.Type, failure.Type, value, data, ok, failed, success.Extractor, failure.Extractor,
+            if same then value else Getter(ok, "Value"), if same then data else ErrorGetter(failed),
+            Constructor(ok, 1), Constructor(failed, 1) ?? Constructor(failed, 0),
+            Conversion(mapped, ok), Conversion(mapped, failed))
+    }
+
+    private static func ValidateReturn(services: ConditionalAccessServices, diagnostics: DiagnosticBag,
+        syntax: ConditionalAccessExpressionSyntax, kind: BoundCarrierKind, result: TypeSymbol, error: TypeSymbol?) -> unit {
+        if syntax.Parent is not (ReturnStatementSyntax or ArrowExpressionClauseSyntax) {
+            return
+        }
+        let enclosing: NamedTypeSymbol = services.EnclosingCarrier else {
+            return
+        }
+        if enclosing.TypeKind == TypeKind.Error {
+            return
+        }
+        let expected = if kind == BoundCarrierKind.Result then PropagationKind.Result else PropagationKind.Optional
+        let target = services.Resolve(enclosing)
+        if target?.Kind != expected {
+            DiagnosticBagExtensions.ReportCannotConvertFromTypeToType(diagnostics,
+                result.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                enclosing.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.OperatorToken.GetLocation())
+            return
+        }
+        if error is TypeSymbol source && target?.ErrorPayloadType is TypeSymbol residual {
+            CarrierOperatorBinding.ResidualConversion(services, diagnostics, source, residual, syntax.OperatorToken)
+        }
+    }
+
+    internal readonly record struct Case(Type: NamedTypeSymbol?, Extractor: MethodSymbol?)
+
+    private static func Failure(carrier: NamedTypeSymbol) -> Case {
+        let failure = FindCase(carrier, ResultFacts.FailureCaseName)
+        return if failure.Type is null then FindCase(carrier, ResultFacts.LegacyErrorCaseName) else failure
+    }
+
+    internal static func FindCase(carrier: NamedTypeSymbol, name: string) -> Case {
+        for member in carrier.GetMembers("TryGetValue") {
+            let method: MethodSymbol = member else {
+                continue
+            }
+            if method.IsStatic {
+                continue
+            }
+            let parameters = method.Parameters
+            if parameters.Length != 1 || parameters[0].RefKind is not (RefKind.Out or RefKind.Ref) ||
+                method.ReturnType.SpecialType != SpecialType.System_Boolean {
+                continue
+            }
+            if parameters[0].GetByRefElementType().GetNonNullableType() is NamedTypeSymbol output && Matches(carrier, output, name) {
+                return Case(output, method)
+            }
+        }
+        for ctor in carrier.Constructors {
+            if ctor.IsStatic {
+                continue
+            }
+            let parameters = ctor.Parameters
+            if parameters.Length == 1 && parameters[0].Type.GetNonNullableType() is NamedTypeSymbol input && Matches(carrier, input, name) {
+                return Case(input, null)
+            }
+        }
+        for nested in carrier.GetTypeMembers(name) {
+            return Case(nested, null)
+        }
+        for nested in carrier.GetTypeMembers() {
+            if Matches(carrier, nested, name) {
+                return Case(nested, null)
+            }
+        }
+        if let unionSymbol: UnionSymbol = carrier.TryGetUnion() {
+            for variant in unionSymbol.Variants {
+                if variant is NamedTypeSymbol named && named.Name == name {
+                    return Case(named, null)
+                }
+            }
+        }
+        return default(Case)
+    }
+
+    private static func Matches(carrier: NamedTypeSymbol, variant: NamedTypeSymbol, name: string) -> bool {
+        if variant.Name == name {
+            return true
+        }
+        let metadata = ((variant.OriginalDefinition as NamedTypeSymbol) ?? variant).MetadataName
+        // The out value also strips generic arity from unprefixed metadata names.
+        UnionFacts.TryGetLogicalCaseNameFromMetadata(carrier.Name, metadata, out let logical)
+        if logical == name {
+            return true
+        }
+        return carrier.OriginalDefinition is NamedTypeSymbol definition && definition.Name != carrier.Name &&
+            UnionFacts.TryGetLogicalCaseNameFromMetadata(definition.Name, metadata, out let original) && original == name
+    }
+
+    private static func ErrorGetter(type: NamedTypeSymbol?) -> MethodSymbol? =>
+        Getter(type, "Data") ?? Getter(type, "Value")
+
+    private static func Getter(type: NamedTypeSymbol?, name: string) -> MethodSymbol? {
+        if let owner: NamedTypeSymbol = type {
+            for member in owner.GetMembers(name) {
+                if member is PropertySymbol { GetMethod: MethodSymbol getter } {
+                    return getter
+                }
+            }
+        }
+        return null
+    }
+
+    private static func Constructor(type: NamedTypeSymbol?, count: int) -> MethodSymbol? {
+        if let owner: NamedTypeSymbol = type {
+            for ctor in owner.Constructors {
+                if !ctor.IsStatic && ctor.Parameters.Length == count {
+                    return ctor
+                }
+            }
+        }
+        return null
+    }
+
+    private static func Conversion(carrier: NamedTypeSymbol, from: NamedTypeSymbol?) -> MethodSymbol? {
+        if let variant: NamedTypeSymbol = from {
+            for member in carrier.GetMembers("op_Implicit") {
+                if member is MethodSymbol { IsStatic: true } method && method.ReturnType.MetadataIdentityEquals(carrier) {
+                    let parameters = method.Parameters
+                    if parameters.Length == 1 && parameters[0].Type.MetadataIdentityEquals(variant) {
+                        return method
+                    }
+                }
+            }
+        }
+        return null
+    }
+}

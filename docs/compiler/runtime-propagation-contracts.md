@@ -40,6 +40,16 @@ behavior are unchanged. Optional copies and incremental semantic reuse account f
 selection. There is no new language syntax. This is an experimental target hook, not
 an automatic retargeting of arbitrary .NET programs.
 
+Conditional access on `Result` and `Optional` binds the continuation
+against a payload local. The receiver supplies the extraction methods and
+getters. The mapped carrier supplies the new cases, constructors and
+conversions. The binder pairs each receiver case with the instance
+`TryGetValue` overload returning Boolean whose single `out` or `ref`
+parameter carries that case. It compares full logical names after decoding
+generic arity and current or historical carrier prefixes. For example,
+`Result_Ok` and `ResultOk` can denote `Ok`, while `Okay` is a distinct case.
+Custom propagation protocols still propagate before binding the member.
+
 For union carriers, lowering and fallback emission share the same
 `TryGetValue` lookup. An instance method must return Boolean and have a
 single `out` parameter. An exact case wins over an open case projection

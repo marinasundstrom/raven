@@ -14,7 +14,7 @@ using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, CarrierOperatorServices
+partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
 {
     private static readonly DiagnosticDescriptor s_macroUsedLikeAType = DiagnosticDescriptor.Create(
         "RAVM015",
@@ -4016,7 +4016,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices, Carrie
 
         var receiverLocal = CreateTempLocal("conditionalReceiver", receiverType, syntax.Expression);
         var receiverAccess = new BoundLocalAccess(receiverLocal);
-        var lookupType = GetConditionalAccessLookupType(receiverType);
+        var lookupType = ConditionalAccessBinding.LookupType(receiverType);
         var whenNotNullReceiver = GetConditionalAccessWhenNotNullReceiver(receiverAccess, lookupType);
 
         var target = BindConditionalAccessContinuation(syntax.WhenNotNull, whenNotNullReceiver, lookupType);

@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Conditional access and carrier mapping (2026-12-15)
+
+C# and Raven now share the procedure for conditional receiver lookup,
+nullable lifting, custom propagation and Result or Optional mapping.
+The binder still binds the member or invocation chain and handles event
+access. Mapping keeps the receiver's extraction symbols separate from
+the constructed carrier's cases and constructors. Identical receiver
+and mapped symbols reuse case lookups. Each case search pairs a valid
+instance extraction method with its output in one pass.
+
+The previous prefix test allowed `Okay` to match `Ok`. The resolver
+compares full names and decodes metadata prefixes and generic arity.
+An isolated regression exposed a missing unprefixed generic name during
+the change. Eight shared tests cover these representations, overload
+filtering, payload mapping and defensive reference access.
+
+On .NET 11 the 245-test baseline grew to 251 focused passes with the
+prior operator cases. After the generic-name correction, 25 targeted
+tests passed, including runtime mapping and neoCLR CLI semantic checks.
+All 6,542 C# parity tests passed. The isolated Raven build passed ILVerify
+and 367 cases with the propagation reference adjustments. No full Raven
+library rebuild or native neoCLR execution was performed.
+
 ## Postfix carrier operators (2026-12-15)
 
 C# and Raven bind carrier propagation and forced unwrap in
