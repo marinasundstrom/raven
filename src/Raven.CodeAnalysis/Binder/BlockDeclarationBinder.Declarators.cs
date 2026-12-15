@@ -6,7 +6,6 @@ namespace Raven.CodeAnalysis;
 
 internal abstract partial class BlockDeclarationBinder
 {
-    protected abstract BoundVariableDeclarator BindLocalDeclaration(VariableDeclaratorSyntax variableDeclarator, bool declarationOnly = false);
     protected abstract BoundStatement BindDiscardDeclarator(VariableDeclaratorSyntax variableDeclarator, bool isUseDeclaration);
 
     protected LocalSymbol BindDeclaredLocalSymbol(VariableDeclaratorSyntax variableDeclarator)

@@ -1,0 +1,116 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly record struct LocalInitializerBinding(Type: TypeSymbol, Initializer: BoundExpression?,
+    ConstantValue: object?, FunctionTarget: MethodSymbol?, FixedAddress: BoundAddressOfExpression?,
+    PinnedLocal: LocalSymbol?, ShouldDispose: bool)
+
+internal abstract partial class BlockDeclarationBinder {
+    protected readonly field _localsToDispose: List<(Local: LocalSymbol, Depth: int)> =
+        List<(Local: LocalSymbol, Depth: int)>()
+
+    protected abstract func BindLocalInitializer(variableDeclarator: VariableDeclaratorSyntax,
+        decl: VariableDeclarationSyntax) -> LocalInitializerBinding
+
+    protected func BindLocalDeclaration(syntax: VariableDeclaratorSyntax,
+        declarationOnly: bool = false) -> BoundVariableDeclarator {
+        let name = syntax.Identifier.ValueText
+        let declaration = (VariableDeclarationSyntax)syntax.Parent
+        TryGetDeclaredLocal(syntax, out let existing)
+        if existing is not null && TryGetCachedBoundNode(syntax) is BoundVariableDeclarator cached &&
+            SymbolEqualityComparer.Default.Equals(cached.Local, existing) && IsCompleteLocalDeclarationType(cached.Local.Type) {
+            RegisterLocalForCurrentLookup(name, cached.Local)
+            return cached
+        }
+
+        if declarationOnly {
+            if existing is LocalSymbol declared && IsCompleteLocalDeclarationType(declared.Type) &&
+                SemanticModel?.IsCollectingDiagnostics != true {
+                RegisterLocalForCurrentLookup(name, declared)
+                return BoundVariableDeclarator(declared, null)
+            }
+
+            if TryGetSameLocalFromCurrentLookup(name, syntax, out let same) &&
+                same is LocalSymbol current && IsCompleteLocalDeclarationType(current.Type) {
+                RegisterLocalForCurrentLookup(name, current)
+                return BoundVariableDeclarator(current, null)
+            }
+        }
+
+        var duplicate = false
+        if _locals.TryGetValue(name, out let active) && active.Depth == _scopeDepth {
+            duplicate = !IsSameDeclaringSyntax(active.Symbol, syntax)
+            if !duplicate && declarationOnly {
+                return BoundVariableDeclarator(active.Symbol, null)
+            }
+        }
+
+        CheckLocalName(syntax, name, duplicate)
+        let binding = BindLocalInitializer(syntax, declaration)
+        let local: LocalSymbol = if existing is LocalSymbol previous &&
+            !ShouldUpgradeLocalDeclarationType(previous.Type, binding.Type) {
+            RegisterLocalForCurrentLookup(name, previous)
+            previous
+        } else {
+            let kind = declaration.BindingKeyword.Kind
+            let symbol: LocalSymbol = if let target: MethodSymbol = binding.FunctionTarget {
+                CreateFunctionValueSymbol(syntax, name, kind == SyntaxKind.VarKeyword,
+                    binding.Type, target, existing is null)
+            } else {
+                CreateLocalSymbol(syntax, name, kind == SyntaxKind.VarKeyword, binding.Type,
+                    kind == SyntaxKind.ConstKeyword, binding.ConstantValue,
+                    GetLocalScopedKind(declaration, binding.Type), existing is null)
+            }
+            if let original: LocalSymbol = existing {
+                _declarationState.ReplaceDeclaredLocal(original, symbol, syntax)
+            }
+            symbol
+        }
+
+        let bound = BoundVariableDeclarator(local, binding.Initializer, binding.FixedAddress, binding.PinnedLocal)
+        if binding.ShouldDispose {
+            _localsToDispose.Add((local, _scopeDepth))
+        }
+
+        CacheBoundNode(syntax, bound)
+        return bound
+    }
+
+    private func CheckLocalName(syntax: VariableDeclaratorSyntax, name: string, duplicate: bool) {
+        if duplicate || (_declarationState.TryGetDeclaredLocalInSameScope(name, syntax, out let other) &&
+            other is LocalSymbol earlier && !IsSameDeclaringSyntax(earlier, syntax)) {
+            DiagnosticBagExtensions.ReportVariableAlreadyDefined(_diagnostics, name, syntax.Identifier.GetLocation())
+            return
+        }
+
+        for candidate in LookupLocalDeclarationSymbols(name, includeTypeFields: true) {
+            if candidate is (LocalSymbol or ParameterSymbol or FieldSymbol) {
+                if !IsSameDeclaringSyntax(candidate, syntax) {
+                    DiagnosticBagExtensions.ReportVariableShadowsPreviousDeclaration(_diagnostics, name, syntax.Identifier.GetLocation())
+                }
+                break
+            }
+        }
+    }
+
+    private func CreateFunctionValueSymbol(syntax: VariableDeclaratorSyntax, name: string,
+        isMutable: bool, type: TypeSymbol, targetMethod: MethodSymbol, recordDeclaration: bool) -> SourceFunctionValueSymbol {
+        let identifier = syntax.Identifier
+        let references: SyntaxReference[] = if let tree: SyntaxTree = syntax.SyntaxTree {
+            [SyntaxReference(tree, identifier.Span)]
+        } else {
+            []
+        }
+        let symbol = SourceFunctionValueSymbol(name, type, isMutable, _containingSymbol,
+            _containingSymbol.ContainingType as NamedTypeSymbol, _containingSymbol.ContainingNamespace,
+            [identifier.GetLocation()], references, targetMethod)
+        RegisterLocalForCurrentLookup(name, symbol)
+        if recordDeclaration {
+            OnLocalDeclared(symbol, syntax)
+        }
+        return symbol
+    }
+}

@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Individual local declarations (2026-12-15)
+
+The paired declaration binders now reuse complete locals, upgrade provisional
+symbols after initializer binding, report duplicate and shadowing diagnostics,
+preserve generic function aliases and track resources for disposal. One
+declaration lookup feeds both cache validation and symbol registration.
+The C# block binder supplies the initializer result, including conversions,
+constant evaluation, fixed addresses and target-specific disposal checks.
+
+On .NET 11, 240 focused compiler tests and 5,995 C# parity cases passed.
+The isolated Raven assembly passed IL verification and 445 tests. The shared
+fixture supplies initializer results and exercises the real symbol and scope
+logic. These tests do not establish end-to-end Raven initializer binding.
+
 ## Local and use declaration groups (2026-12-15)
 
 Both block declaration binders now coordinate symbol queries, shallow

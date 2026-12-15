@@ -4,9 +4,6 @@ import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal abstract partial class BlockDeclarationBinder {
-    protected abstract func BindLocalDeclaration(variableDeclarator: VariableDeclaratorSyntax,
-        declarationOnly: bool = false) -> BoundVariableDeclarator
-
     protected abstract func BindDiscardDeclarator(variableDeclarator: VariableDeclaratorSyntax,
         isUseDeclaration: bool) -> BoundStatement
 

@@ -1,11 +1,13 @@
 using System.Collections.Immutable;
 using System.Threading;
 
+using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
 
 using static Raven.CodeAnalysis.Tests.Symbols.MetadataSymbolFixture;
 
 using DeclarationBinder = Raven.CodeAnalysis.BlockDeclarationBinder;
+using LocalInitializerBinding = Raven.CodeAnalysis.LocalInitializerBinding;
 using ScopeRuntime = Raven.CodeAnalysis.BinderRuntime;
 
 namespace Raven.CodeAnalysis.Tests;
@@ -264,7 +266,73 @@ public sealed class StatementDeclarationBindingTests
     {
         var scope = new Scope();
         scope.SeedVariable(Variable(Parse("const item: int = 42"), "item"));
-        Assert.Equal("declare item", Assert.Single(scope.Events));
+        Assert.Equal("bind item", Assert.Single(scope.Events));
+        Assert.True(scope.Current.IsConst);
+        Assert.Equal(42, scope.Current.ConstantValue);
+    }
+
+    [Fact]
+    public void FullBindingUpgradesPlaceholderAndDeclarationQueriesKeepIdentity()
+    {
+        var scope = new Scope();
+        var syntax = Variable(Parse("let item = Read()"), "item");
+        var placeholder = scope.TryDeclareLocalSymbolShallow(syntax, allowInitializerBinding: false);
+        var bound = scope.BindLocal(syntax);
+        Assert.NotSame(placeholder, bound.Local);
+        Assert.Same(scope.Item, bound.Type);
+        Assert.Same(scope.Item, bound.Initializer!.Type);
+        Assert.Same(bound.Local, scope.Current);
+        Assert.Same(bound.Local, scope.BindLocal(syntax, declarationOnly: true).Local);
+        Assert.Equal("bind item", Assert.Single(scope.Events));
+        Assert.Equal(2, scope.Version);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+    }
+
+    [Fact]
+    public void GenericFunctionAliasRetainsItsTargetAndIdentifierReference()
+    {
+        var scope = new Scope { Method = Make<MethodSymbol>(SymbolKind.Method, "Identity") };
+        var syntax = Variable(Parse("let item = Read()"), "item");
+        var alias = Assert.IsType<SourceFunctionValueSymbol>(scope.BindLocal(syntax).Local);
+        Assert.Same(scope.Method, alias.TargetMethod);
+        Assert.Equal(syntax.Identifier.Span, Assert.Single(alias.DeclaringSyntaxReferences).Span);
+        Assert.Same(alias, scope.BindLocal(syntax, declarationOnly: true).Local);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DuplicateIsReportedEvenWhenTheFirstDeclarationIsOnlyRecorded(bool active)
+    {
+        var scope = new Scope();
+        var nodes = Parse("let item = 1\nlet item = 2").DescendantNodes().OfType<VariableDeclaratorSyntax>().ToArray();
+        if (active)
+            scope.BindLocal(nodes[0]);
+        else
+            scope.Record(nodes[0], scope.Item);
+
+        scope.BindLocal(nodes[1]);
+        var diagnostic = Assert.Single(scope.Diagnostics.AsEnumerable());
+        Assert.Equal("RAV0167", diagnostic.Id);
+        Assert.Equal(nodes[1].Identifier.Span, diagnostic.Location.SourceSpan);
+    }
+
+    [Fact]
+    public void OuterDeclarationProducesShadowingDiagnostic()
+    {
+        var outer = new Scope();
+        var scope = new Scope { Active = outer.BindLocal(Variable(Parse("let item = 1"), "item")).Local };
+        scope.BindLocal(Variable(Parse("let item = 2"), "item"));
+        Assert.Equal("RAV0168", Assert.Single(scope.Diagnostics.AsEnumerable()).Id);
+    }
+
+    [Fact]
+    public void OnlyDisposableDeclarationsAreTracked()
+    {
+        var scope = new Scope();
+        scope.BindLocal(Variable(Parse("let other = Read()"), "other"));
+        var resource = scope.BindLocal(Variable(Parse("use item = Open()"), "item"));
+        Assert.Same(resource.Local, Assert.Single(scope.Disposals));
     }
 
     private static CompilationUnitSyntax Parse(string source)
@@ -353,11 +421,17 @@ public sealed class StatementDeclarationBindingTests
 
         public void SeedVariable(VariableDeclaratorSyntax node) => base.DeclareVariable(node, precedingReady: true);
 
-        protected override BoundVariableDeclarator BindLocalDeclaration(VariableDeclaratorSyntax variableDeclarator, bool declarationOnly)
+        public IEnumerable<LocalSymbol> Disposals => _localsToDispose.Select(entry => entry.Item1);
+
+        public BoundVariableDeclarator BindLocal(VariableDeclaratorSyntax node, bool declarationOnly = false)
+            => BindLocalDeclaration(node, declarationOnly);
+
+        protected override LocalInitializerBinding BindLocalInitializer(VariableDeclaratorSyntax variableDeclarator, VariableDeclarationSyntax decl)
         {
-            var name = variableDeclarator.Identifier.ValueText;
-            Events.Add((declarationOnly ? "declare " : "bind ") + name);
-            return new BoundVariableDeclarator(Make<LocalSymbol>(SymbolKind.Local, name), null);
+            Events.Add("bind " + variableDeclarator.Identifier.ValueText);
+            return new LocalInitializerBinding(Item, new BoundTypeExpression(Item),
+                decl.BindingKeyword.Kind == SyntaxKind.ConstKeyword ? 42 : null,
+                Method, null, null, decl.Parent is UseDeclarationStatementSyntax);
         }
 
         protected override BoundStatement BindDiscardDeclarator(VariableDeclaratorSyntax variableDeclarator, bool isUseDeclaration)
