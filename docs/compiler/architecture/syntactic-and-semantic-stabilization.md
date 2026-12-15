@@ -1,5 +1,19 @@
 # Syntactic and semantic stabilization
 
+## Macro diagnostic ownership (2026-12-15)
+
+A reduced bootstrap probe turned RAV0103 on an unrelated tree into
+RAVM003. The same probe retained only one of two equal messages from
+distinct trees. The combined compilation never included that unrelated
+tree, so the absence of an error there could not establish a dependency.
+
+Both compilers now restrict cycle detection to the authored inputs and
+enumerate the combined compilation's diagnostics at most once per check.
+Diagnostic merging uses the lowering pass's ordered file mapping and
+compares locations directly when both results use the same tree. Across
+different projections of one file, exact coordinates are unavailable.
+Matching still relies on descriptor, severity and message arguments there.
+
 ## Recovery with mixed macro declarations (2026-12-15)
 
 A broken `macro` left a valid `IMacroDefinition` class unresolved

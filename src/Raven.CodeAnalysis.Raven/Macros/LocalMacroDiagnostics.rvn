@@ -1,0 +1,123 @@
+namespace Raven.CodeAnalysis.Macros
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal static class LocalMacroDiagnostics {
+    private static val s_dependencyCycle: DiagnosticDescriptor = DiagnosticDescriptor.Create(
+        "RAVM003",
+        "Local macro dependency cycle",
+        "Local macro implementations are compiled before consumer declarations.",
+        string.Empty,
+        "Local macro code cannot reference consumer declaration '{0}' because consumer binding depends on local macro activation. Move the dependency into the local macro partition or a referenced assembly.",
+        "Macros",
+        DiagnosticSeverity.Error)
+
+    private readonly record struct DiagnosticSite(Tree: SyntaxTree, Span: TextSpan)
+
+    internal static func RewriteDependencyCycles(authoredTrees: SyntaxTree[],
+        diagnostics: ImmutableArray<Diagnostic>, probe: IEnumerable<Diagnostic>) -> ImmutableArray<Diagnostic> {
+        if diagnostics.IsDefaultOrEmpty {
+            return diagnostics
+        }
+
+        let missingName = CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext.Id
+        var unresolved: HashSet<DiagnosticSite>? = null
+        var result: ImmutableArray<Diagnostic>.Builder? = null
+        for i in 0..diagnostics.Length {
+            let diagnostic = diagnostics[i]
+            if diagnostic.Id != missingName {
+                continue
+            }
+
+            let tree: SyntaxTree = diagnostic.Location.SourceTree else {
+                continue
+            }
+            if !authoredTrees.Contains(tree) {
+                continue
+            }
+
+            // Only authored locations can be compared with the combined compilation.
+            let sites = unresolved ?? CollectUnresolved(probe, missingName)
+            unresolved = sites
+            if sites.Contains(DiagnosticSite(tree, diagnostic.Location.SourceSpan)) {
+                continue
+            }
+
+            let builder = result ?? diagnostics.ToBuilder()
+            builder[i] = Diagnostic(s_dependencyCycle, diagnostic.Location, diagnostic.GetMessageArgs())
+            result = builder
+        }
+
+        return if let changed: ImmutableArray<Diagnostic>.Builder = result {
+            changed.MoveToImmutable()
+        } else {
+            diagnostics
+        }
+    }
+
+    private static func CollectUnresolved(probe: IEnumerable<Diagnostic>, missingName: string) -> HashSet<DiagnosticSite> {
+        let sites = HashSet<DiagnosticSite>()
+        for other in probe {
+            if other.Id == missingName && other.Location.SourceTree is SyntaxTree source {
+                sites.Add(DiagnosticSite(source, other.Location.SourceSpan))
+            }
+        }
+
+        return sites
+    }
+
+    internal static func Combine(authored: ImmutableArray<Diagnostic>,
+        emitted: ImmutableArray<Diagnostic>, authoredTrees: SyntaxTree[], loweredTrees: SyntaxTree[]) -> ImmutableArray<Diagnostic> {
+        if authored.IsDefaultOrEmpty {
+            return emitted
+        }
+        if emitted.IsDefaultOrEmpty {
+            return authored
+        }
+
+        var result: ImmutableArray<Diagnostic>.Builder? = null
+        for diagnostic in emitted {
+            let source = diagnostic.Location.SourceTree
+            let index = if let tree: SyntaxTree = source { Array.IndexOf(loweredTrees, tree) } else { -1 }
+            let original = if index >= 0 && index < authoredTrees.Length then authoredTrees[index] else source
+            if AlreadyReported(authored, diagnostic, original) {
+                continue
+            }
+
+            let builder = result ?? authored.ToBuilder()
+            builder.Add(diagnostic)
+            result = builder
+        }
+
+        return if let changed: ImmutableArray<Diagnostic>.Builder = result {
+            changed.ToImmutable()
+        } else {
+            authored
+        }
+    }
+
+    private static func AlreadyReported(authored: ImmutableArray<Diagnostic>, emitted: Diagnostic, original: SyntaxTree?) -> bool {
+        for diagnostic in authored {
+            if !object.ReferenceEquals(diagnostic.Location.SourceTree, original) ||
+                diagnostic.Descriptor != emitted.Descriptor || diagnostic.Severity != emitted.Severity {
+                continue
+            }
+
+            // Within one projection we also know the exact coordinates.
+            if object.ReferenceEquals(original, emitted.Location.SourceTree) && !diagnostic.Location.Equals(emitted.Location) {
+                continue
+            }
+
+            if diagnostic.GetMessageArgs().SequenceEqual(emitted.GetMessageArgs()) {
+                return true
+            }
+        }
+
+        return false
+    }
+}

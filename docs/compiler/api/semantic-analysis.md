@@ -185,6 +185,14 @@ successfully. File identity comes from the partition order, so equal
 paths do not merge diagnostics. Diagnostics without a matching source
 keep their original location.
 
+An unresolved name on a macro source tree becomes RAVM003 only when
+checking that tree alongside consumer code resolves the name at the
+same location. An unrelated generated tree cannot establish this cycle.
+Combining signature and emission diagnostics preserves equal messages
+from different files. Within a single file, matching across generated
+and authored projections still uses descriptor, severity and arguments
+because lowering can move the diagnostic span.
+
 ### Macro identities
 
 `MacroSymbol.Name` is the declared short name. `MacroSymbol.CanonicalName` includes

@@ -1,5 +1,13 @@
 # Runtime Contracts
 
+## Macro dependency diagnostics (2026-12-15)
+
+The dependency check runs only for an unresolved name on an authored
+macro tree. Its combined compilation must resolve that site before the
+compiler reports RAVM003. Emission diagnostics are matched to authored
+diagnostics by the corresponding file in the lowering pass. Equal paths
+do not establish file identity. This changes compiler diagnostics only.
+
 ## Recovery in mixed local macro partitions (2026-12-15)
 
 Recovery recognizes top-level and namespace macro declarations and

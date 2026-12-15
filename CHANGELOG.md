@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Prevented false macro dependency cycles for generated trees and retained equal diagnostic messages from different macro files.
+
 - 2026-12-15: Kept valid local macros available when a sibling declared with a different macro form has a signature error.
 
 - 2026-12-15: Kept local macro diagnostics attached to the current source tree after consumer edits when a broken declaration has a valid sibling.

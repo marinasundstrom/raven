@@ -16,6 +16,12 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Local macro diagnostics (2026-12-15)
+
+Ported diagnostic merging and lazy consumer checks to Raven. Matching now preserves identical errors in distinct files and limits dependency-cycle rewrites to authored macro trees. The pre-fix probe retained only one of two files and misclassified a generated-tree diagnostic.
+
+On .NET 11, 122 focused compiler tests and 5,577 C# parity cases passed. All four new shared tests passed against the isolated Raven slice, which also passed IL verification. The separate integration build uses an earlier snapshot.
+
 ## Local macro recovery (2026-12-15)
 
 Moved declaration recovery into the shared syntax classifier in C# and

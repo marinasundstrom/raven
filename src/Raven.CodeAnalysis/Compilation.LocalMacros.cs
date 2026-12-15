@@ -6,21 +6,11 @@ using System.Linq;
 
 using Raven.CodeAnalysis.Macros;
 using Raven.CodeAnalysis.Syntax;
-using Raven.CodeAnalysis.Text;
 
 namespace Raven.CodeAnalysis;
 
 public partial class Compilation
 {
-    private static readonly DiagnosticDescriptor s_localMacroDependencyCycle = DiagnosticDescriptor.Create(
-        "RAVM003",
-        "Local macro dependency cycle",
-        "Local macro implementations are compiled before consumer declarations.",
-        string.Empty,
-        "Local macro code cannot reference consumer declaration '{0}' because consumer binding depends on local macro activation. Move the dependency into the local macro partition or a referenced assembly.",
-        "Macros",
-        DiagnosticSeverity.Error);
-
     private Compilation? _macroPartitionCompilation;
     private Compilation? _macroSignatureCompilation;
 
@@ -81,9 +71,9 @@ public partial class Compilation
 
         using var image = new MemoryStream();
         var emitResult = _macroPartitionCompilation.Emit(image);
-        _macroPartitionDiagnostics = CombineLocalMacroDiagnostics(
-            signatureDiagnostics,
-            RewriteLocalMacroDependencyCycles(emitResult.Diagnostics));
+        _macroPartitionDiagnostics = LocalMacroDiagnostics.Combine(
+            signatureDiagnostics, RewriteLocalMacroDependencyCycles(emitResult.Diagnostics),
+            _macroSyntaxTrees, loweredMacroTrees);
         PerformanceInstrumentation.Macros.RecordLocalPartitionCompilation();
 
         var reference = emitResult.Success
@@ -175,20 +165,6 @@ public partial class Compilation
         return matches.Count == 1;
     }
 
-    private static ImmutableArray<Diagnostic> CombineLocalMacroDiagnostics(
-        ImmutableArray<Diagnostic> authoredDiagnostics,
-        ImmutableArray<Diagnostic> emittedDiagnostics)
-    {
-        if (authoredDiagnostics.IsDefaultOrEmpty)
-            return emittedDiagnostics;
-
-        return authoredDiagnostics.AddRange(emittedDiagnostics.Where(emitted =>
-            !authoredDiagnostics.Any(authored =>
-                authored.Descriptor == emitted.Descriptor &&
-                authored.Severity == emitted.Severity &&
-                authored.GetMessageArgs().SequenceEqual(emitted.GetMessageArgs()))));
-    }
-
     private MacroReference? CompleteFailedLocalMacroPartition(
         ImmutableArray<Diagnostic> diagnostics, SyntaxTree[]? implementation = null)
     {
@@ -202,13 +178,14 @@ public partial class Compilation
     private ImmutableArray<Diagnostic> RewriteLocalMacroDependencyCycles(
         ImmutableArray<Diagnostic> diagnostics)
     {
-        if (_syntaxTrees.Length == 0 ||
-            !diagnostics.Any(static diagnostic =>
-                diagnostic.Id == CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext.Id))
-        {
+        if (_syntaxTrees.Length == 0 || diagnostics.IsDefaultOrEmpty)
             return diagnostics;
-        }
 
+        return LocalMacroDiagnostics.RewriteDependencyCycles(_macroSyntaxTrees, diagnostics, ProbeMacroDependencies());
+    }
+
+    private IEnumerable<Diagnostic> ProbeMacroDependencies()
+    {
         var probeCompilation = new Compilation(
             $"{AssemblyName}.MacroDependencyProbe",
             _macroSyntaxTrees.Concat(_syntaxTrees).ToArray(),
@@ -216,36 +193,11 @@ public partial class Compilation
             EnsureMacroContractsReference(_references),
             _macroReferences,
             Options.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
-        var unresolvedProbeLocations = _macroSyntaxTrees
-            .SelectMany(tree => probeCompilation.GetDiagnostics(tree))
-            .Where(static diagnostic =>
-                diagnostic.Id == CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext.Id)
-            .Select(static diagnostic => new LocalMacroDiagnosticLocation(
-                diagnostic.Location.SourceTree,
-                diagnostic.Location.SourceSpan))
-            .ToHashSet();
-
-        var builder = ImmutableArray.CreateBuilder<Diagnostic>(diagnostics.Length);
-        foreach (var diagnostic in diagnostics)
+        foreach (var tree in _macroSyntaxTrees)
         {
-            if (diagnostic.Id == CompilerDiagnostics.TheNameDoesNotExistInTheCurrentContext.Id &&
-                diagnostic.Location.SourceTree is not null &&
-                !unresolvedProbeLocations.Contains(new LocalMacroDiagnosticLocation(
-                    diagnostic.Location.SourceTree,
-                    diagnostic.Location.SourceSpan)))
-            {
-                builder.Add(Diagnostic.Create(
-                    s_localMacroDependencyCycle,
-                    diagnostic.Location,
-                    diagnostic.GetMessageArgs()));
-            }
-            else
-            {
-                builder.Add(diagnostic);
-            }
+            foreach (var diagnostic in probeCompilation.GetDiagnostics(tree))
+                yield return diagnostic;
         }
-
-        return builder.ToImmutable();
     }
 
     private static MetadataReference[] EnsureMacroContractsReference(
@@ -266,8 +218,4 @@ public partial class Compilation
 
         return [.. references, MetadataReference.CreateFromFile(path)];
     }
-
-    private readonly record struct LocalMacroDiagnosticLocation(
-        SyntaxTree? SyntaxTree,
-        TextSpan Span);
 }
