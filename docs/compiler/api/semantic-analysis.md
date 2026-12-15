@@ -46,6 +46,13 @@ collection uses the same binders but remains a separate reporting pipeline.
 entries, and caches the resulting immutable array. It triggers binding for the
 current tree if diagnostics have not yet been collected.【F:src/Raven.CodeAnalysis/SemanticModel.cs†L23-L45】
 
+When document diagnostics are reused, locations move with the executable
+declaration that produced them. A file with runnable top-level code is
+one unit, including its nested functions. Elsewhere, individual methods,
+functions, accessors and macro declarations can retain independent
+diagnostics. An empty set records that an owner has been checked. A missing
+entry requires the model to obtain diagnostics again.
+
 At the tree level, `SyntaxTree.GetDiagnostics` provides parser diagnostics. A
 compilation's `Emit` and `GetEntryPoint` flows also surface aggregated
 information when generating IL or determining the program entry point.【F:src/Raven.CodeAnalysis/Syntax/SyntaxTree.cs†L46-L67】【F:src/Raven.CodeAnalysis/Compilation.cs†L124-L206】

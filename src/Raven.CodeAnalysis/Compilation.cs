@@ -1311,14 +1311,6 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     internal readonly record struct FunctionExpressionRebindRootDescriptor(TextSpan Span, SyntaxKind Kind);
     internal readonly record struct BinderParentAnchorKey(TextSpan Span, SyntaxKind Kind);
     internal readonly record struct BinderParentAnchorDescriptor(TextSpan Span, SyntaxKind Kind);
-    internal readonly record struct SemanticDiagnosticDescriptor(
-        DiagnosticDescriptor Descriptor,
-        int RelativeStart,
-        int Length,
-        DiagnosticSeverity Severity,
-        bool IsSuppressed,
-        ImmutableDictionary<string, string?> Properties,
-        ImmutableArray<object?> MessageArgs);
     internal readonly record struct OwnerRelativeDescriptorKey(
         ExecutableOwnerDescriptor Owner,
         int RelativeStart,
@@ -1346,17 +1338,7 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
         SyntaxNode node,
         out ExecutableOwnerDescriptor descriptor)
     {
-        var owner = node.AncestorsAndSelf().FirstOrDefault(static current =>
-            current is FunctionExpressionSyntax
-                or FunctionStatementSyntax
-                or BaseMethodDeclarationSyntax
-                or BaseConstructorDeclarationSyntax
-                or ParameterlessConstructorDeclarationSyntax
-                or AccessorDeclarationSyntax
-                or PropertyDeclarationSyntax
-                or EventDeclarationSyntax
-                or GlobalStatementSyntax
-                or CompilationUnitSyntax);
+        var owner = IncrementalExecutableOwnerAnalyzer.FindSyntaxOwner(node);
 
         if (owner is null)
         {

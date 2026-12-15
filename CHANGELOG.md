@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Preserved diagnostics when reusing a runnable file and separated diagnostic entries for distinct macro declarations.
+
 - 2026-12-15: Fixed stale type information after removing and rebinding an expression at the same source location.
 
 - 2026-12-15: Kept diagnostic visibility with each selected binding and made invalidation local to the syntax node in the C# and Raven caches.

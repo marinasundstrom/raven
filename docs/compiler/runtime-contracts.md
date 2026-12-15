@@ -1,5 +1,14 @@
 # Runtime Contracts
 
+## Diagnostic reuse in runnable files and macros (2026-12-15)
+
+A runnable file stores its source diagnostics relative to the compilation
+unit. Other files use individual executable owners, including macro
+declarations. Both compilers retain severity, suppression, properties and
+message arguments when moving a diagnostic to the current source tree.
+This is compiler state for incremental queries. It does not change the
+runtime metadata format or require a target-specific encoding.
+
 ## Semantic mapping invalidation (2026-12-15)
 
 Symbol and type mappings carry their own diagnostic visibility. Removing

@@ -7,6 +7,38 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class SemanticModelDiagnosticCachingTests : CompilationTestBase
 {
+    [Fact, Trait("Target", "Shared")]
+    public void RunnableFileRetainsDiagnosticsWhenReusingTheCompilationUnit()
+    {
+        var tree = SyntaxTree.ParseText("let x = Missing()");
+        var compilation = CreateCompilation(tree);
+        var model = compilation.GetSemanticModel(tree);
+        var diagnostics = model.GetDocumentDiagnostics();
+        var missing = Assert.Single(diagnostics.Where(diagnostic => diagnostic.Id == "RAV0103"));
+        var root = tree.GetRoot();
+        Assert.True(compilation.TryGetSemanticDiagnosticDescriptors(root, out var stored));
+        var descriptor = Assert.Single(stored.Where(item => item.Descriptor.Id == missing.Id));
+        Assert.Equal(missing.Location.SourceSpan.Start, root.Span.Start + descriptor.RelativeStart);
+        Assert.Equal(missing.Location.SourceSpan.Length, descriptor.Length);
+
+        var reused = new SemanticModel(compilation, tree).GetDocumentDiagnostics();
+        var restored = Assert.Single(reused.Where(diagnostic => diagnostic.Id == missing.Id));
+        Assert.Equal(missing.Location.SourceSpan, restored.Location.SourceSpan);
+        Assert.Equal(missing.GetMessage(), restored.GetMessage());
+    }
+
+    [Fact, Trait("Target", "Shared")]
+    public void MacroOwnersHaveIndependentDiagnosticEntries()
+    {
+        var tree = SyntaxTree.ParseText("macro First() -> int => 1\nmacro Second() -> int => 2");
+        var compilation = CreateCompilation(tree);
+        var macros = tree.GetRoot().DescendantNodes().OfType<MacroDeclarationSyntax>().ToArray();
+        Assert.Equal(2, macros.Length);
+        compilation.StoreSemanticDiagnosticDescriptors(macros[0], []);
+        Assert.True(compilation.TryGetSemanticDiagnosticDescriptors(macros[0], out _));
+        Assert.False(compilation.TryGetSemanticDiagnosticDescriptors(macros[1], out _));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

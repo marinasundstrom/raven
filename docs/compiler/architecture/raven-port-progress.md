@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bound diagnostics and executable owners (2026-12-15)
+
+Ported bound diagnostic storage and invalidation, owner selection, grouping
+and restoration. Both sources use the incremental analyzer predicate.
+Invalidation visits entries directly and removes only the observed value.
+The C# transfer planner checks descriptor presence without reconstructing
+the diagnostic list. The corresponding Raven transfer tables remain to
+be ported.
+
+On .NET 11 the bootstrap passed 5,539 parity cases, 123 focused cases and
+36 incremental checks. An isolated Raven build passed IL verification and
+41 tests including owner analysis and cache reuse. Restoration assumes an
+attached syntax tree and emits RAV0403 at the explicit assertion. A wider
+workspace run exposed an existing member hover failure reproduced on two
+earlier compiler builds. That case needs separate symbol identity handling.
+
 ## Semantic symbol and type mappings (2026-12-15)
 
 Both models now publish the selected bound node, source and symbol

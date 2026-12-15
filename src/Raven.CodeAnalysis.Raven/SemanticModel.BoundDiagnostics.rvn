@@ -1,0 +1,107 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import System.Threading.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+internal readonly record struct SemanticDiagnosticDescriptor(
+    Descriptor: DiagnosticDescriptor,
+    RelativeStart: int,
+    Length: int,
+    Severity: DiagnosticSeverity,
+    IsSuppressed: bool,
+    Properties: ImmutableDictionary<string, string?>,
+    MessageArgs: ImmutableArray<object?>)
+
+internal static class DiagnosticOwners {
+    internal static func GetOwners(root: SyntaxNode, runnableFile: bool) -> SyntaxNode[] =>
+        if runnableFile then [root] else root.DescendantNodesAndSelf().Where(IncrementalExecutableOwnerAnalyzer.IsExecutableOwnerNode).ToArray()
+
+    internal static func Store(
+        root: SyntaxNode,
+        runnableFile: bool,
+        diagnostics: ImmutableArray<Diagnostic>,
+        store: (SyntaxNode, ImmutableArray<SemanticDiagnosticDescriptor>) -> unit) {
+        let groups = Dictionary<SyntaxNode, ImmutableArray<SemanticDiagnosticDescriptor>.Builder>()
+        let tree = root.SyntaxTree
+        for diagnostic in diagnostics {
+            if !object.ReferenceEquals(diagnostic.Location.SourceTree, tree) {
+                continue
+            }
+
+            let span = diagnostic.Location.SourceSpan
+            // A runnable file is rebound as one unit, including its nested functions.
+            let candidate: SyntaxNode? = if runnableFile {
+                root
+            } else {
+                root.FindNode(span, getInnermostNodeForTie: true)?.AncestorsAndSelf().FirstOrDefault(IncrementalExecutableOwnerAnalyzer.IsExecutableOwnerNode)
+            }
+            let owner: SyntaxNode = candidate else {
+                continue
+            }
+
+            if !groups.TryGetValue(owner, out var group) {
+                group = ImmutableArray.CreateBuilder<SemanticDiagnosticDescriptor>()
+                groups.Add(owner, group)
+            }
+
+            group.Add(SemanticDiagnosticDescriptor(
+                diagnostic.Descriptor, span.Start - owner.Span.Start, span.Length,
+                diagnostic.Severity, diagnostic.IsSuppressed, diagnostic.Properties,
+                diagnostic.GetMessageArgs().ToImmutableArray()))
+        }
+
+        // An empty result is a cache hit as well.
+        for owner in GetOwners(root, runnableFile) {
+            store(owner, if groups.TryGetValue(owner, out let group) then group.ToImmutable() else ImmutableArray<SemanticDiagnosticDescriptor>.Empty)
+        }
+    }
+
+    internal static func Restore(
+        owner: SyntaxNode, descriptors: ImmutableArray<SemanticDiagnosticDescriptor>, cancellationToken: CancellationToken) -> ImmutableArray<Diagnostic> {
+        if descriptors.IsEmpty {
+            return ImmutableArray<Diagnostic>.Empty
+        }
+
+        let builder = ImmutableArray.CreateBuilder<Diagnostic>(descriptors.Length)
+        let start = owner.Span.Start
+        let tree = owner.SyntaxTree!
+        for descriptor in descriptors {
+            cancellationToken.ThrowIfCancellationRequested()
+            let location = Location.Create(tree, TextSpan(start + descriptor.RelativeStart, descriptor.Length))
+            builder.Add(Diagnostic(descriptor.Descriptor, location, descriptor.MessageArgs.ToArray(),
+                descriptor.Severity, descriptor.IsSuppressed, descriptor.Properties))
+        }
+
+        return builder.MoveToImmutable()
+    }
+}
+
+public open partial class SemanticModel {
+    private readonly field _boundNodeDiagnostics: ConcurrentDictionary<SyntaxNode, ImmutableArray<Diagnostic>> = ConcurrentDictionary<SyntaxNode, ImmutableArray<Diagnostic>>()
+
+    internal func StoreBoundDiagnostics(node: SyntaxNode, diagnostics: ImmutableArray<Diagnostic>) {
+        _boundNodeDiagnostics[node] = diagnostics
+    }
+
+    internal func TryGetCachedBoundDiagnostics(node: SyntaxNode, out diagnostics: ImmutableArray<Diagnostic>) -> bool =>
+        _boundNodeDiagnostics.TryGetValue(node, out diagnostics)
+
+    internal func ClearBoundDiagnostics(span: TextSpan) {
+        for entry in _boundNodeDiagnostics {
+            let node = entry.Key
+            if object.ReferenceEquals(node.SyntaxTree, SyntaxTree) && node.Span.IntersectsWith(span) {
+                _boundNodeDiagnostics.TryRemove(entry)
+            }
+        }
+    }
+
+    internal func RemoveBoundDiagnostics(node: SyntaxNode) {
+        _boundNodeDiagnostics.TryRemove(node, out _)
+    }
+}

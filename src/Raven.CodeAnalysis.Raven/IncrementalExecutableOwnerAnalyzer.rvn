@@ -321,7 +321,11 @@ internal static class IncrementalExecutableOwnerAnalyzer {
         return if parent is SyntaxNode found { Owner(found.Span, found.Kind) } else { null }
     }
 
-    private static func IsExecutableOwnerNode(node: SyntaxNode) -> bool {
+    internal static func FindSyntaxOwner(node: SyntaxNode) -> SyntaxNode? =>
+        node.AncestorsAndSelf().FirstOrDefault(static func(current) =>
+            current is GlobalStatementSyntax or CompilationUnitSyntax || IsExecutableOwnerNode(current))
+
+    internal static func IsExecutableOwnerNode(node: SyntaxNode) -> bool {
         return node is FunctionStatementSyntax or MacroDeclarationSyntax or FunctionExpressionSyntax or BaseMethodDeclarationSyntax or
             BaseConstructorDeclarationSyntax or ParameterlessConstructorDeclarationSyntax or AccessorDeclarationSyntax or PropertyDeclarationSyntax or
             EventDeclarationSyntax or GlobalStatementSyntax { Statement: not FunctionStatementSyntax }

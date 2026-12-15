@@ -597,7 +597,11 @@ internal static class IncrementalExecutableOwnerAnalyzer
         return true;
     }
 
-    private static bool IsExecutableOwnerNode(SyntaxNode node)
+    internal static SyntaxNode? FindSyntaxOwner(SyntaxNode node)
+        => node.AncestorsAndSelf().FirstOrDefault(static current =>
+            current is GlobalStatementSyntax or CompilationUnitSyntax || IsExecutableOwnerNode(current));
+
+    internal static bool IsExecutableOwnerNode(SyntaxNode node)
         => node is FunctionStatementSyntax
             or MacroDeclarationSyntax
             or FunctionExpressionSyntax

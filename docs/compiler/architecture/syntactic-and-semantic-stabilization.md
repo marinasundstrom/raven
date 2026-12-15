@@ -1,5 +1,16 @@
 # Syntactic and semantic stabilization
 
+## Diagnostic owner mismatches (2026-12-15)
+
+A runnable file was stored under a single compilation unit, yet its
+diagnostics were grouped by descendant statements and functions. The
+resulting empty entry lost errors such as RAV0103 on reuse. A second
+regression showed that two distinct macros shared a compilation-unit
+key because the syntax lookup omitted macro declarations. Both sources
+now use the incremental analyzer's executable owner predicate, with an
+explicit root for runnable files. Tests cover both regressions, restoration
+after a source offset change and cancellation during reconstruction.
+
 ## Type fallback survived binding removal (2026-12-15)
 
 After a type query, removing a binding only removed its direct type entry.

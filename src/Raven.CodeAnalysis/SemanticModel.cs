@@ -48,7 +48,6 @@ public partial class SemanticModel
     private ConcurrentDictionary<SyntaxNodeMapKey, Binder> _binderCacheByKey => _bindingState.BinderCacheByKey;
     private ConcurrentDictionary<Binder, BinderLifecycleSnapshot> _binderLifecycleSnapshots => _bindingState.BinderLifecycleSnapshots;
     private ConcurrentDictionary<SyntaxNode, (Binder, BoundNode)> _boundNodeCache2 => _bindingState.BoundNodeCacheWithBinder;
-    private ConcurrentDictionary<SyntaxNode, ImmutableArray<Diagnostic>> _boundNodeDiagnostics => _bindingState.BoundNodeDiagnostics;
     private ConcurrentDictionary<SyntaxNode, (Binder, BoundNode)> _loweredBoundNodeCache2 => _bindingState.LoweredBoundNodeCacheWithBinder;
     private ConcurrentDictionary<FunctionExpressionSyntax, MethodSymbol> _functionExpressionSymbolCache => _bindingState.FunctionExpressionSymbolCache;
     private ConcurrentDictionary<FunctionExpressionSyntax, TypeSymbol> _functionExpressionDelegateTypeCache => _bindingState.FunctionExpressionDelegateTypeCache;
@@ -120,7 +119,6 @@ public partial class SemanticModel
         public ConcurrentDictionary<SyntaxNodeMapKey, Binder> BinderCacheByKey { get; } = new();
         public ConcurrentDictionary<Binder, BinderLifecycleSnapshot> BinderLifecycleSnapshots { get; } = new();
         public ConcurrentDictionary<SyntaxNode, (Binder, BoundNode)> BoundNodeCacheWithBinder { get; } = new();
-        public ConcurrentDictionary<SyntaxNode, ImmutableArray<Diagnostic>> BoundNodeDiagnostics { get; } = new();
         public ConcurrentDictionary<SyntaxNode, (Binder, BoundNode)> LoweredBoundNodeCacheWithBinder { get; } = new();
         public ConcurrentDictionary<FunctionExpressionSyntax, MethodSymbol> FunctionExpressionSymbolCache { get; } = new();
         public ConcurrentDictionary<FunctionExpressionSyntax, TypeSymbol> FunctionExpressionDelegateTypeCache { get; } = new();
@@ -601,7 +599,7 @@ public partial class SemanticModel
             if (Compilation.IsSemanticDiagnosticTransferBlocked(SyntaxTree))
                 return false;
 
-            var owners = GetExecutableOwnersForDiagnostics(root).ToArray();
+            var owners = DiagnosticOwners.GetOwners(root, IsRunnableFile(root));
             if (owners.Length == 0)
                 return false;
 
@@ -1456,7 +1454,7 @@ public partial class SemanticModel
             if (Compilation.IsSemanticDiagnosticTransferBlocked(SyntaxTree))
                 return false;
 
-            var allOwners = GetExecutableOwnersForDiagnostics(root).ToArray();
+            var allOwners = DiagnosticOwners.GetOwners(root, IsRunnableFile(root));
             var changedOwners = allOwners
                 .Where(owner =>
                 {
@@ -1481,7 +1479,7 @@ public partial class SemanticModel
 
             var ownersToBind = changedOwners
                 .Where(owner => !owner.Ancestors()
-                    .Any(ancestor => IsExecutableOwnerForDiagnostics(ancestor) &&
+                    .Any(ancestor => IncrementalExecutableOwnerAnalyzer.IsExecutableOwnerNode(ancestor) &&
                                      changedOwnerSet.Contains(new Compilation.ExecutableOwnerDescriptor(ancestor.Span, ancestor.Kind))))
                 .Where(owner => owner is GlobalStatementSyntax ||
                                 !orderSensitiveChangedGlobalOwners.Any(globalOwner =>
@@ -1507,7 +1505,7 @@ public partial class SemanticModel
                 if (IsCoveredBy(owner, ownersToBind))
                     continue;
 
-                if (!TryGetTransferredSemanticDiagnostics(owner, out _))
+                if (!Compilation.TryGetSemanticDiagnosticDescriptors(owner, out _))
                     missingTransferOwners.Add(owner);
             }
 
@@ -1644,7 +1642,7 @@ public partial class SemanticModel
                 return false;
 
             var outerOwners = allOwners
-                .Where(owner => !owner.Ancestors().Any(IsExecutableOwnerForDiagnostics))
+                .Where(owner => !owner.Ancestors().Any(IncrementalExecutableOwnerAnalyzer.IsExecutableOwnerNode))
                 .ToArray();
 
             var ownersToBind = outerOwners
@@ -1883,62 +1881,15 @@ public partial class SemanticModel
             if (!Compilation.TryGetSemanticDiagnosticDescriptors(owner, out var descriptors))
                 return false;
 
-            var builder = ImmutableArray.CreateBuilder<Diagnostic>(descriptors.Length);
-            foreach (var descriptor in descriptors)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                var location = Location.Create(
-                    owner.SyntaxTree,
-                    new Text.TextSpan(owner.Span.Start + descriptor.RelativeStart, descriptor.Length));
-
-                builder.Add(new Diagnostic(
-                    descriptor.Descriptor,
-                    location,
-                    descriptor.MessageArgs.ToArray(),
-                    descriptor.Severity,
-                    descriptor.IsSuppressed,
-                    descriptor.Properties));
-            }
-
-            diagnostics = builder.ToImmutable();
+            diagnostics = DiagnosticOwners.Restore(owner, descriptors, cancellationToken);
             return true;
         }
 
-        void StoreSemanticDiagnosticDescriptors(
-            SyntaxNode root,
-            ImmutableArray<Diagnostic> diagnostics)
-        {
-            var byOwner = diagnostics
-                .Where(diagnostic => ReferenceEquals(diagnostic.Location.SourceTree, SyntaxTree))
-                .Select(diagnostic => (diagnostic, owner: TryFindDiagnosticOwner(root, diagnostic.Location.SourceSpan)))
-                .Where(static item => item.owner is not null)
-                .GroupBy(static item => item.owner!)
-                .ToDictionary(static group => group.Key, static group => group.ToImmutableArray());
+        void StoreSemanticDiagnosticDescriptors(SyntaxNode root, ImmutableArray<Diagnostic> diagnostics)
+            => DiagnosticOwners.Store(root, IsRunnableFile(root), diagnostics, Compilation.StoreSemanticDiagnosticDescriptors);
 
-            foreach (var owner in GetExecutableOwnersForDiagnostics(root))
-            {
-                var descriptors = byOwner.TryGetValue(owner, out var ownerDiagnostics)
-                    ? ownerDiagnostics.Select(item => new Compilation.SemanticDiagnosticDescriptor(
-                        item.diagnostic.Descriptor,
-                        item.diagnostic.Location.SourceSpan.Start - owner.Span.Start,
-                        item.diagnostic.Location.SourceSpan.Length,
-                        item.diagnostic.Severity,
-                        item.diagnostic.IsSuppressed,
-                        item.diagnostic.Properties,
-                        item.diagnostic.GetMessageArgs().Cast<object?>().ToImmutableArray()))
-                    .ToImmutableArray()
-                    : ImmutableArray<Compilation.SemanticDiagnosticDescriptor>.Empty;
-
-                Compilation.StoreSemanticDiagnosticDescriptors(owner, descriptors);
-            }
-        }
-
-        static SyntaxNode? TryFindDiagnosticOwner(SyntaxNode root, Text.TextSpan span)
-        {
-            var node = root.FindNode(span, getInnermostNodeForTie: true);
-            return node?.AncestorsAndSelf().FirstOrDefault(IsExecutableOwnerForDiagnostics);
-        }
+        bool IsRunnableFile(SyntaxNode root)
+            => root is CompilationUnitSyntax unit && Compilation.HasRunnableFileScopeCode(unit);
 
         static bool BelongsToOwner(Diagnostic diagnostic, SyntaxNode owner)
             => ReferenceEquals(diagnostic.Location.SourceTree, owner.SyntaxTree) &&
@@ -1954,31 +1905,6 @@ public partial class SemanticModel
 
         static bool ContainsSpan(Text.TextSpan container, Text.TextSpan span)
             => span.Start >= container.Start && span.End <= container.End;
-
-        IEnumerable<SyntaxNode> GetExecutableOwnersForDiagnostics(SyntaxNode root)
-        {
-            if (root is CompilationUnitSyntax compilationUnit &&
-                Compilation.HasRunnableFileScopeCode(compilationUnit))
-            {
-                yield return root;
-                yield break;
-            }
-
-            foreach (var owner in root.DescendantNodesAndSelf().Where(IsExecutableOwnerForDiagnostics))
-                yield return owner;
-        }
-
-        static bool IsExecutableOwnerForDiagnostics(SyntaxNode node)
-            => node is FunctionExpressionSyntax
-                or FunctionStatementSyntax
-                or MacroDeclarationSyntax
-                or BaseMethodDeclarationSyntax
-                or BaseConstructorDeclarationSyntax
-                or ParameterlessConstructorDeclarationSyntax
-                or AccessorDeclarationSyntax
-                or PropertyDeclarationSyntax
-                or EventDeclarationSyntax
-                or GlobalStatementSyntax { Statement: not FunctionStatementSyntax };
 
         void BindStatementAttributeSyntaxes(SyntaxNode statementNode, Binder parentBinder)
         {
@@ -2059,31 +1985,6 @@ public partial class SemanticModel
                     unionSymbol.Name));
             }
         }
-    }
-
-    private void StoreBoundDiagnostics(SyntaxNode node, ImmutableArray<Diagnostic> diagnostics)
-    {
-        _boundNodeDiagnostics[node] = diagnostics;
-    }
-
-    internal bool TryGetCachedBoundDiagnostics(SyntaxNode node, out ImmutableArray<Diagnostic> diagnostics)
-        => _boundNodeDiagnostics.TryGetValue(node, out diagnostics);
-
-    private void ClearBoundDiagnostics(Text.TextSpan span)
-    {
-        var nodes = _boundNodeDiagnostics.Keys
-            .Where(node =>
-                ReferenceEquals(node.SyntaxTree, SyntaxTree) &&
-                node.Span.IntersectsWith(span))
-            .ToArray();
-
-        foreach (var node in nodes)
-            _boundNodeDiagnostics.TryRemove(node, out _);
-    }
-
-    private void RemoveBoundDiagnostics(SyntaxNode node)
-    {
-        _boundNodeDiagnostics.TryRemove(node, out _);
     }
 
     private static bool ShouldPreserveBinderDiagnosticsDuringExecutableRebind(Binder binderState)
