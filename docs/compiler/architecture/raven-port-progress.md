@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Covariant read-only span conversions (2026-12-15)
+
+C# and Raven now use the same span recognition as generic inference and
+the reference constraint check used for array variance. This avoids
+formatting namespace names and prevents nested lookalikes from qualifying.
+The classifier scans the runtime's CastUp members without a LINQ iterator.
+Same-element conversions still go through their normal operators.
+
+Before the fix, arrays, mutable spans and read-only spans of unconstrained
+T all converted to ReadOnlySpan<object>. All six .NET regression cases now
+pass, including the three positive cases with a class constraint. On .NET
+11, 116 focused tests and 6,812 C# parity cases passed. The isolated Raven
+component passed ILVerify and 690 shared cases against the bootstrap
+snapshot. Native neoCLR span execution was not tested.
+
 ## Pointer and managed address conversions (2026-12-15)
 
 C# and Raven now classify pointer reinterpretation, erasure to void,

@@ -26,6 +26,12 @@ The following implicit conversions are available:
 * an array, `Span<T>`, or `ReadOnlySpan<T>` to `ReadOnlySpan<U>` when the
   element reference conversion from `T` to `U` is covariant.
 
+For covariance, a type parameter must be known to represent a reference
+type. For example, `T[]` can convert to `ReadOnlySpan<object>` when `T`
+has a class constraint such as `where T: Root` for a class `Root`. An
+unconstrained `T` could represent a value type, so the conversion is
+unavailable. The same-element conversions above require no such constraint.
+
 Span conversions participate in generic type inference and overload resolution.
 When neither target exactly matches the source expression, a span conversion is
 preferred over a non-span conversion. Between equivalent mutable and read-only

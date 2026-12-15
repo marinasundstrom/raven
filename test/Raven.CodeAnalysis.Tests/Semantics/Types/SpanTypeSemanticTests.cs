@@ -9,6 +9,33 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class SpanTypeSemanticTests : CompilationTestBase
 {
+    [Theory, Trait("Target", "DotNet")]
+    [InlineData("array", "", false)]
+    [InlineData("array", "where T: Root", true)]
+    [InlineData("System.Span`1", "", false)]
+    [InlineData("System.Span`1", "where T: Root", true)]
+    [InlineData("System.ReadOnlySpan`1", "", false)]
+    [InlineData("System.ReadOnlySpan`1", "where T: Root", true)]
+    public void DotNet_SpanVarianceRequiresKnownReference(string shape, string constraint, bool expected)
+    {
+        var (compilation, tree) = CreateCompilation($$"""
+            open class Root {}
+            class Probe {
+                static func Keep<T>(value: T) -> T {{constraint}} => value
+            }
+            """);
+        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var method = Assert.IsAssignableFrom<MethodSymbol>(compilation.GetSemanticModel(tree).GetDeclaredSymbol(
+            tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single()));
+        var parameter = method.Parameters[0].Type;
+        TypeSymbol source = shape == "array"
+            ? compilation.CreateArrayTypeSymbol(parameter)
+            : compilation.GetTypeByMetadataName(shape)!.Construct(parameter);
+        var target = compilation.GetTypeByMetadataName("System.ReadOnlySpan`1")!
+            .Construct(compilation.GetSpecialType(SpecialType.System_Object));
+        Assert.Equal(expected, compilation.ClassifyConversion(source, target).IsImplicit);
+    }
+
     [Fact]
     public void BuiltInSpanConversions_BindWithoutErrors()
     {

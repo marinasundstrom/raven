@@ -1,0 +1,53 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+
+internal static class SpanConversion {
+    internal static func Classify(host: StandardConversionServices, source: TypeSymbol, destination: TypeSymbol) -> Conversion {
+        let target: NamedTypeSymbol = destination else {
+            return Conversion.None
+        }
+        if target.Name != "ReadOnlySpan" {
+            return Conversion.None
+        }
+
+        let to: TypeSymbol = Element(target) else {
+            return Conversion.None
+        }
+        let from: TypeSymbol = SourceElement(source) else {
+            return Conversion.None
+        }
+        if SymbolEqualityComparer.Default.Equals(from, to) ||
+            !StandardConversion.SupportsVariance(from) || !StandardConversion.SupportsVariance(to) {
+            return Conversion.None
+        }
+
+        let element = host.ClassifyStandard(from, to)
+        if !element.IsImplicit || !element.IsReference {
+            return Conversion.None
+        }
+
+        for member in target.GetMembers("CastUp") {
+            if member is MethodSymbol { IsStatic: true, Arity: 1 } method && method.Parameters.Length == 1 {
+                return Conversion(isImplicit: true, isUserDefined: true, methodSymbol: method.Construct(from))
+            }
+        }
+
+        return Conversion.None
+    }
+
+    private static func SourceElement(type: TypeSymbol) -> TypeSymbol? {
+        return match type {
+            ArrayTypeSymbol { Rank: 1 } array => array.ElementType
+            NamedTypeSymbol span => Element(span)
+            _ => null
+        }
+    }
+
+    private static func Element(span: NamedTypeSymbol) -> TypeSymbol? {
+        if TypeInferenceMatcher.TryGetSpanTypeInfo(span, out let element, out _) {
+            return element
+        }
+        return null
+    }
+}
