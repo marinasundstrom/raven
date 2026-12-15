@@ -8,9 +8,6 @@ internal abstract partial class BlockDeclarationBinder {
 
     protected abstract func GetScopedTargetType(node: SyntaxNode) -> TypeSymbol?
 
-    protected abstract func BindExpressionStatement(expressionStmt: ExpressionStatementSyntax,
-        contextualTargetType: TypeSymbol? = null, preserveValue: bool = false) -> BoundStatement
-
     protected func BindUseDeclarationStatement(statement: UseDeclarationStatementSyntax) -> BoundStatement {
         return if let clause: InBlockClauseSyntax = statement.InBlockClause {
             BindStatementBlock(clause.Block, statement)

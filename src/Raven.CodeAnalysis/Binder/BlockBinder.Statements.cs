@@ -10,87 +10,19 @@ namespace Raven.CodeAnalysis;
 
 partial class BlockBinder
 {
-    protected override BoundStatement BindExpressionStatement(
-        ExpressionStatementSyntax expressionStmt,
-        TypeSymbol? contextualTargetType = null,
-        bool preserveValue = false)
+    protected override BoundStatement BindMacroStatement(FreestandingMacroExpressionSyntax macroExpression)
     {
-        if (expressionStmt.Expression is FreestandingMacroExpressionSyntax { TokenTree: not null } macroExpression)
-        {
-            var expansion = GetFreestandingMacroExpansion(macroExpression);
-            if (expansion?.Statement is not { } expansionStatement)
-                return new BoundExpressionStatement(ErrorExpression(reason: BoundExpressionReason.NotFound));
+        var expansion = GetFreestandingMacroExpansion(macroExpression);
+        if (expansion?.Statement is not { } expansionStatement)
+            return new BoundExpressionStatement(ErrorExpression(reason: BoundExpressionReason.NotFound));
 
-            SemanticModel.RegisterMacroReplacementSyntaxTree(macroExpression, expansionStatement);
-            var boundStatement = BindStatement(expansionStatement);
-            CacheBoundNode(expansionStatement, boundStatement);
-            return boundStatement;
-        }
-
-        var isImplicitReturnTarget =
-            _containingSymbol is MethodSymbol &&
-            expressionStmt.Parent switch
-            {
-                BlockStatementSyntax blockStatement => IsImplicitReturnTarget(blockStatement, expressionStmt),
-                BlockSyntax blockExpression => IsImplicitReturnTarget(blockExpression, expressionStmt),
-                _ => false
-            };
-
-        // Expression blocks reparse trailing conditionals as expressions. When
-        // this block is used as statements, bind their branches for effects only.
-        if (!preserveValue && !isImplicitReturnTarget &&
-            expressionStmt.Expression is IfExpressionSyntax or IfPatternExpressionSyntax)
-        {
-            return ExpressionToStatement(BindDiscardedBranchExpression(expressionStmt.Expression));
-        }
-
-        var expressionTargetType = contextualTargetType ??
-            (isImplicitReturnTarget && _containingSymbol is MethodSymbol method
-                ? GetReturnTargetType(method)
-                : null);
-
-        if (expressionTargetType is not null)
-        {
-            // A value-bearing expression may already have been queried without its surrounding
-            // context. Force the contextual path so target-typed union cases don't degrade into
-            // open-generic fallbacks.
-            RemoveCachedBoundNode(expressionStmt.Expression);
-        }
-
-        var expr = expressionTargetType is not null
-            ? BindExpressionWithTargetType(expressionStmt.Expression, expressionTargetType)
-            : BindExpression(expressionStmt.Expression, allowReturn: true);
-
-        var valueExpression = expr;
-        while (valueExpression is BoundParenthesizedExpression parenthesized)
-            valueExpression = parenthesized.Expression;
-
-        if (valueExpression is BoundTypeExpression { Type: not NullTypeSymbol } typeExpression)
-        {
-            _diagnostics.ReportTypeUsedAsValue(typeExpression.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), expressionStmt.Expression.GetLocation());
-            expr = ErrorExpression(reason: BoundExpressionReason.OtherError);
-            CacheBoundNode(expressionStmt.Expression, expr);
-        }
-
-        if (isImplicitReturnTarget && _containingSymbol is MethodSymbol implicitReturnMethod)
-        {
-            var targetType = GetReturnTargetType(implicitReturnMethod);
-            if (ReportStructUnionReturnMayBeDefault(targetType, expr, expressionStmt.Expression))
-            {
-                expr = new BoundErrorExpression(targetType, null, BoundExpressionReason.OtherError);
-            }
-        }
-
-        if (expr is BoundMethodGroupExpression methodGroup && methodGroup.GetConvertedType() is null)
-        {
-            expr = ReportMethodGroupRequiresDelegate(methodGroup, expressionStmt.Expression);
-            CacheBoundNode(expressionStmt.Expression, expr);
-        }
-
-        return preserveValue ? new BoundExpressionStatement(expr) : ExpressionToStatement(expr);
+        SemanticModel.RegisterMacroReplacementSyntaxTree(macroExpression, expansionStatement);
+        var boundStatement = BindStatement(expansionStatement);
+        CacheBoundNode(expansionStatement, boundStatement);
+        return boundStatement;
     }
 
-    private BoundExpression BindDiscardedBranchExpression(ExpressionSyntax syntax)
+    protected override BoundExpression BindDiscardedBranchExpression(ExpressionSyntax syntax)
     {
         var expression = syntax switch
         {
@@ -1288,20 +1220,6 @@ partial class BlockBinder
         }
 
         return false;
-    }
-
-    private BoundStatement ExpressionToStatement(BoundExpression expression)
-    {
-        return expression switch
-        {
-            BoundIfExpression ifExpr => new BoundIfStatement(
-                ifExpr.Condition,
-                ExpressionToStatement(ifExpr.ThenBranch),
-                ifExpr.ElseBranch is not null ? ExpressionToStatement(ifExpr.ElseBranch) : null),
-            BoundBlockExpression blockExpr => new BoundBlockStatement(blockExpr.Statements, blockExpr.LocalsToDispose),
-            BoundAssignmentExpression assignmentExpr => new BoundAssignmentStatement(assignmentExpr),
-            _ => new BoundExpressionStatement(expression),
-        };
     }
 
     public BoundStatement BindStatementInLoop(StatementSyntax syntax)

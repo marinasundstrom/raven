@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Expression statements and implicit returns (2026-12-15)
+
+Moved expression statement binding, implicit return detection and conversion
+of conditional, block and assignment expressions to statements into both
+BlockDeclarationBinder implementations. Tail detection checks the final
+statement directly and the binder reuses the return type for contextual
+binding and union validation. Macro expansion and discarded branch binding
+still use concrete binder services.
+
+The shared fixture now observes expression operands instead of replacing
+statement binding. Tests cover function tails, parenthesized type diagnostics
+and discarded conditionals. Error recovery uses the binding runtime's error
+type without requiring a fully constructed compilation.
+
+On .NET 11, 286 focused tests, 6,077 C# parity tests and 527 isolated Raven
+tests passed. The isolated assembly passed ILVerify. This slice did not run
+a full Raven library build or execute on neoCLR.
+
 ## Yield binding (2026-12-15)
 
 Ported direct and delegated yield statements and expressions to the paired

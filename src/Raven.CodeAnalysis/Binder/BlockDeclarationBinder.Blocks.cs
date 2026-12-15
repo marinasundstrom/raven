@@ -8,9 +8,6 @@ internal abstract partial class BlockDeclarationBinder
 {
     protected abstract void ReportUnreachableStatements(SyntaxNode block);
     protected abstract TypeSymbol? GetScopedTargetType(SyntaxNode node);
-    protected abstract BoundStatement BindExpressionStatement(ExpressionStatementSyntax expressionStmt,
-        TypeSymbol? contextualTargetType = null, bool preserveValue = false);
-
     protected BoundStatement BindUseDeclarationStatement(UseDeclarationStatementSyntax statement)
         => statement.InBlockClause is { } clause
             ? BindStatementBlock(clause.Block, statement)

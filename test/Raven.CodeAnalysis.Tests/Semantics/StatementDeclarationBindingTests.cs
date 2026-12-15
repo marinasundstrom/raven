@@ -1130,6 +1130,39 @@ public sealed class StatementDeclarationBindingTests
         Assert.Empty(scope.Diagnostics.AsEnumerable());
     }
 
+    [Fact]
+    public void OnlyTheFunctionTailReceivesTheReturnType()
+    {
+        var scope = new Scope();
+        var body = Parse("func Read() -> int { First()\n Last() }").DescendantNodes().OfType<BlockStatementSyntax>().Single();
+        foreach (var statement in body.Statements)
+            Assert.IsType<BoundExpressionStatement>(scope.BindStatement(statement));
+        Assert.Collection(scope.StatementTargets, Assert.Null, target => Assert.Same(scope.Item, target));
+    }
+
+    [Fact]
+    public void ParenthesesDoNotTurnATypeIntoAStatementValue()
+    {
+        var scope = new Scope();
+        scope.Value = new BoundParenthesizedExpression(new BoundTypeExpression(scope.Item));
+        var syntax = Parse("func Read() { (Item) }").DescendantNodes().OfType<ExpressionStatementSyntax>().Single();
+        var statement = Assert.IsType<BoundExpressionStatement>(scope.BindStatement(syntax));
+        Assert.IsType<BoundErrorExpression>(statement.Expression);
+        Assert.Equal(CompilerDiagnostics.TypeUsedAsValue.Id, Assert.Single(scope.Diagnostics.AsEnumerable()).Id);
+    }
+
+    [Fact]
+    public void DiscardedConditionalKeepsBothBranchesAsStatements()
+    {
+        var scope = new Scope();
+        var block = Parse("let result = { if true { First() } else { Last() } }").DescendantNodes().OfType<BlockSyntax>().First();
+        var bound = scope.BindBlock(block, isExpressionContext: false);
+        var conditional = Assert.IsType<BoundIfStatement>(Assert.Single(bound.Statements));
+        Assert.IsType<BoundExpressionStatement>(conditional.ThenNode);
+        Assert.IsType<BoundExpressionStatement>(conditional.ElseNode);
+        Assert.Empty(scope.StatementTargets);
+    }
+
     private static CompilationUnitSyntax Parse(string source)
     {
         var tree = SyntaxTree.ParseText(source);
@@ -1288,6 +1321,8 @@ public sealed class StatementDeclarationBindingTests
         protected override BoundExpression BindExpressionWithTargetType(ExpressionSyntax syntax, TypeSymbol? targetType,
             bool allowReturn = true, bool allowReturnInBlockExpressionsOnly = false)
         {
+            if (syntax.Parent is ExpressionStatementSyntax)
+                return BindStatementOperand(targetType);
             if (!allowReturn)
             {
                 ReturnContext = targetType;
@@ -1474,22 +1509,32 @@ public sealed class StatementDeclarationBindingTests
         protected override void ReportUnreachableStatements(SyntaxNode block) => ReachabilityChecks++;
         protected override TypeSymbol GetScopedTargetType(SyntaxNode node) => Item;
 
-        protected override BoundStatement BindExpressionStatement(ExpressionStatementSyntax statement,
-            TypeSymbol? contextualTargetType = null, bool preserveValue = false)
+        protected override BoundStatement BindMacroStatement(FreestandingMacroExpressionSyntax syntax)
+            => throw new InvalidOperationException();
+
+        protected override BoundExpression BindDiscardedBranchExpression(ExpressionSyntax syntax)
+            => new BoundIfExpression(Literal(), Literal(), Literal());
+
+        private BoundExpression Literal() => new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 1, Item);
+
+        public List<TypeSymbol?> StatementTargets { get; } = [];
+
+        private BoundExpression BindStatementOperand(TypeSymbol? target)
         {
+            StatementTargets.Add(target);
             if (CancelOnExpression)
                 throw new OperationCanceledException();
             if (Condition is not null)
                 BranchLocals.Add(_locals.TryGetValue("item", out var entry) ? entry.Item1 : null);
             FunctionsAtExpression = VisibleFunctions;
             TypeAtExpression = CurrentType;
-            if (preserveValue)
+            if (target is not null && ExpressionDepth > 0)
             {
-                Assert.Same(Item, contextualTargetType);
+                Assert.Same(Item, target);
                 Assert.Equal(1, ExpressionDepth);
                 PreservedValues++;
             }
-            return new BoundExpressionStatement(new BoundTypeExpression(Item));
+            return Value ?? Literal();
         }
 
         public BoundStatement Loop(StatementSyntax syntax) => BindLoopBody(syntax);

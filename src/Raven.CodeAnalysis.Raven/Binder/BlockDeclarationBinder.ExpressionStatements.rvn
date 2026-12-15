@@ -1,0 +1,90 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class BlockDeclarationBinder {
+    protected abstract func BindMacroStatement(syntax: FreestandingMacroExpressionSyntax) -> BoundStatement
+
+    protected abstract func BindDiscardedBranchExpression(syntax: ExpressionSyntax) -> BoundExpression
+
+    protected static func IsImplicitReturnTarget(statement: ExpressionStatementSyntax) -> bool {
+        let block = statement.Parent
+        if block?.Parent is not (BaseMethodDeclarationSyntax or FunctionStatementSyntax or AccessorDeclarationSyntax or FunctionExpressionSyntax) {
+            return false
+        }
+
+        return match block {
+            BlockStatementSyntax body => body.Statements.Count > 0 && body.Statements[body.Statements.Count - 1] == statement
+            BlockSyntax body => body.Statements.Count > 0 && body.Statements[body.Statements.Count - 1] == statement
+            _ => false
+        }
+    }
+
+    protected func BindExpressionStatement(statement: ExpressionStatementSyntax,
+        contextualTargetType: TypeSymbol? = null, preserveValue: bool = false) -> BoundStatement {
+        let syntax = statement.Expression
+        if syntax is FreestandingMacroExpressionSyntax { TokenTree: not null } expansion {
+            return BindMacroStatement(expansion)
+        }
+
+        let returnType: TypeSymbol? = if _containingSymbol is MethodSymbol method && IsImplicitReturnTarget(statement) {
+            GetReturnTargetType(method)
+        } else {
+            null
+        }
+
+        // A trailing conditional in a discarded block only contributes side effects.
+        if !preserveValue && returnType is null && syntax is (IfExpressionSyntax or IfPatternExpressionSyntax) {
+            return ExpressionToStatement(BindDiscardedBranchExpression(syntax))
+        }
+
+        let target = contextualTargetType ?? returnType
+        // An earlier query may have bound a union case without its target.
+        if target is not null {
+            RemoveCachedBoundNode(syntax)
+        }
+
+        var expression = BindExpressionWithTargetType(syntax, target)
+        var value = expression
+        while value is BoundParenthesizedExpression parenthesized {
+            value = parenthesized.Expression
+        }
+
+        if value is BoundTypeExpression { TypeSymbol: not NullTypeSymbol } typeValue {
+            DiagnosticBagExtensions.ReportTypeUsedAsValue(_diagnostics,
+                typeValue.TypeSymbol.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation())
+            expression = BoundErrorExpression(BindingRuntime.ErrorTypeSymbol, null, BoundExpressionReason.OtherError)
+            CacheBoundNode(syntax, expression)
+        }
+
+        if returnType is TypeSymbol destination && ReportStructUnionReturnMayBeDefault(destination, expression, syntax) {
+            expression = BoundErrorExpression(destination, null, BoundExpressionReason.OtherError)
+        }
+
+        if expression is BoundMethodGroupExpression group && group.GetConvertedType() is null {
+            expression = BindLocalMethodGroup(group, null, syntax)
+            CacheBoundNode(syntax, expression)
+        }
+
+        return if preserveValue {
+            BoundExpressionStatement(expression)
+        } else {
+            ExpressionToStatement(expression)
+        }
+    }
+
+    protected func ExpressionToStatement(expression: BoundExpression) -> BoundStatement => match expression {
+        BoundIfExpression conditional => BoundIfStatement(
+            conditional.Condition,
+            ExpressionToStatement(conditional.ThenBranch),
+            if let alternative: BoundExpression = conditional.ElseBranch {
+                ExpressionToStatement(alternative)
+            } else {
+                null
+            })
+        BoundBlockExpression block => BoundBlockStatement(block.Statements, block.LocalsToDispose)
+        BoundAssignmentExpression assignment => BoundAssignmentStatement(assignment)
+        _ => BoundExpressionStatement(expression)
+    }
+}

@@ -1763,7 +1763,7 @@ partial class BlockBinder : BlockDeclarationBinder
             return false;
         if (statement.Parent is BlockSyntax)
             return false; // A block expression may supply its final value.
-        if (statement.Parent is BlockStatementSyntax block && IsImplicitReturnTarget(block, statement))
+        if (IsImplicitReturnTarget(statement))
             return _containingSymbol is MethodSymbol method &&
                 GetReturnTargetType(method).SpecialType is SpecialType.System_Unit or SpecialType.System_Void;
         return true;
@@ -2213,36 +2213,6 @@ partial class BlockBinder : BlockDeclarationBinder
         }
 
         return false;
-    }
-
-    private static bool IsImplicitReturnTarget(BlockStatementSyntax block, ExpressionStatementSyntax expressionStatement)
-    {
-        if (block.Statements.Count == 0 || block.Statements.LastOrDefault() != expressionStatement)
-            return false;
-
-        return block.Parent switch
-        {
-            BaseMethodDeclarationSyntax => true,
-            FunctionStatementSyntax => true,
-            AccessorDeclarationSyntax => true,
-            FunctionExpressionSyntax => true,
-            _ => false,
-        };
-    }
-
-    private static bool IsImplicitReturnTarget(BlockSyntax block, ExpressionStatementSyntax expressionStatement)
-    {
-        if (block.Statements.Count == 0 || block.Statements.LastOrDefault() != expressionStatement)
-            return false;
-
-        return block.Parent switch
-        {
-            BaseMethodDeclarationSyntax => true,
-            FunctionStatementSyntax => true,
-            AccessorDeclarationSyntax => true,
-            FunctionExpressionSyntax => true,
-            _ => false,
-        };
     }
 
     private BoundExpression BindAddressOfExpression(BoundExpression operand, PrefixOperatorExpressionSyntax syntax)
