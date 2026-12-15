@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Union construction and case compatibility (2026-12-15)
+
+C# and Raven now classify carrier widening, project case arguments, reject
+conflicting closed slots and select constructors or provider factories.
+A missing result lets the compilation driver continue. A definite rejection
+stops it. The user-defined conversion service delegates case compatibility
+to the same code. Provider selection no longer materializes two filtered
+arrays. The duplicate unused implicit operator search was removed.
+
+The imported `Choice(long | int)` regression selected the long constructor
+for an int before this change. Constructor lookup now prefers the exact
+alternative. The relative order of implicit fallback constructors remains
+unchanged. Review ranking when several non-exact alternatives are viable.
+
+On .NET 11, 329 focused tests and 6,795 C# parity cases passed. The isolated
+Raven component passed ILVerify and 673 shared cases. The .NET 10 native
+source-core metadata probe passed and ImportedConversions, RecordCopy and
+Consumer returned 42 in the neoCLR interpreter. Those programs exercise
+native integration but do not execute the numeric union regression.
+
 ## Explicit discriminated union extraction (2026-12-15)
 
 C# and Raven now select a public instance `bool TryGetValue(out T)` by the

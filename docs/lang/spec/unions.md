@@ -252,6 +252,9 @@ let left = (int)outcome
   Constructor lookup distinguishes closed generic variants, including after
   metadata import. For example, a constructor accepting `List<int>` cannot
   construct the `List<string>` alternative.
+  An exact input type takes precedence over an implicit widening conversion.
+  For example, an `int` assigned to `Choice(long | int)` selects `int`, regardless
+  of the order of the alternatives.
   `TryGetValue(out CaseType)` exposes carrier inspection for each case type but
   does not add extra variants when constructors already define that set.
 * Explicit extraction requires a matching variant type, including its generic

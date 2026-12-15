@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Union construction now selects an exact alternative before an earlier widening conversion, including for imported carriers. For `Choice(long | int)`, an `int` retains its `int` alternative.
+
 - 2026-12-15: Explicit union casts now require a matching closed output type. Classification and .NET emission select the same public `TryGetValue(out T)` overload when alternatives share a generic definition.
 
 - 2026-12-15: **neoCLR only** — Native metadata imports now expose marked extension containers with static implicit or explicit conversion operators to shared conversion lookup.

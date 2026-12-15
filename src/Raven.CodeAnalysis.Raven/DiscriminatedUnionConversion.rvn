@@ -1,5 +1,6 @@
 namespace Raven.CodeAnalysis
 
+import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Symbols.*
 
 internal static class DiscriminatedUnionConversion {
@@ -22,5 +23,189 @@ internal static class DiscriminatedUnionConversion {
         }
 
         return null
+    }
+
+    // Null leaves other conversion rules available. None rejects a conflicting case.
+    internal static func Classify(host: StandardConversionServices, source: TypeSymbol, destination: TypeSymbol) -> Conversion? {
+        if UnionFacts.IsStandardCarrierWidening(source, destination) {
+            return Conversion(isImplicit: true, isDiscriminatedUnion: true)
+        }
+
+        if let target: UnionSymbol = destination.TryGetUnion() {
+            let variant = source.TryGetUnionCase()
+            let carrier = Project(source, variant)
+            var sameFamily = false
+            if let projected: NamedTypeSymbol = carrier {
+                sameFamily = SameFamily(projected, target)
+                if sameFamily && !TypeArgumentsAreCompatible(projected, target) {
+                    return Conversion.None
+                }
+            }
+
+            if UnionFacts.GetMemberProvider(target) is not null {
+                if source.TypeKind != TypeKind.Null || target.IsValueType {
+                    if let factory: MethodSymbol = FindFactory(host, source, UnionFacts.GetProviderFactories(target)) {
+                        return Conversion(isImplicit: true, isDiscriminatedUnion: true, methodSymbol: factory)
+                    }
+                }
+            } else if sameFamily || (carrier is null && source.TypeKind != TypeKind.Null) {
+                if let named: NamedTypeSymbol = destination {
+                    if let constructor: MethodSymbol = FindConstructor(host, source, variant, named) {
+                        return Conversion(isImplicit: true, isDiscriminatedUnion: true, constructorSymbol: constructor)
+                    }
+                }
+            }
+        }
+
+        if source is NamedTypeSymbol owner && owner.TryGetUnion() is not null &&
+            FindExtractor(UnionFacts.GetMemberProvider(owner) ?? owner, destination) is not null {
+            return Conversion(isDiscriminatedUnion: true)
+        }
+
+        return null
+    }
+
+    internal static func MatchesCase(source: TypeSymbol, parameter: TypeSymbol) -> bool {
+        let target: UnionSymbol = parameter.TryGetUnion() else {
+            return false
+        }
+        let carrier: NamedTypeSymbol = Project(source, source.TryGetUnionCase()) else {
+            return false
+        }
+        return SameFamily(carrier, target) && TypeArgumentsAreCompatible(carrier, target)
+    }
+
+    private static func Project(source: TypeSymbol, variant: UnionCaseTypeSymbol?) -> NamedTypeSymbol? {
+        let sourceCase: UnionCaseTypeSymbol = variant else {
+            return null
+        }
+
+        if let named: NamedTypeSymbol = source {
+            return UnionCarrierInference.Project(named, sourceCase) ?? sourceCase.Union
+        }
+        return sourceCase.Union
+    }
+
+    private static func SameFamily(left: NamedTypeSymbol, right: NamedTypeSymbol) -> bool {
+        return SymbolEqualityComparer.Default.Equals(left.OriginalDefinition ?? left, right.OriginalDefinition ?? right)
+    }
+
+    internal static func FindFactory(host: StandardConversionServices, source: TypeSymbol,
+        factories: ImmutableArray<MethodSymbol>) -> MethodSymbol? {
+        var selected: MethodSymbol? = null
+        for factory in factories {
+            if !SymbolEqualityComparer.Default.Equals(factory.Parameters[0].GetByRefElementType(), source) {
+                continue
+            }
+            if selected is not null {
+                return null
+            }
+
+            selected = factory
+        }
+
+        if selected is not null {
+            return selected
+        }
+
+        for factory in factories {
+            if !host.ClassifyStandard(source, factory.Parameters[0].GetByRefElementType()).IsImplicit {
+                continue
+            }
+            if selected is not null {
+                return null
+            }
+
+            selected = factory
+        }
+
+        return selected
+    }
+
+    private static func FindConstructor(host: StandardConversionServices, source: TypeSymbol,
+        variant: UnionCaseTypeSymbol?, target: NamedTypeSymbol) -> MethodSymbol? {
+        let constructors = target.Constructors
+        let definition = source.OriginalDefinition ?? source
+        let caseDefinition = variant?.OriginalDefinition ?? variant
+        var openMatch: MethodSymbol? = null
+        for candidate in constructors {
+            if candidate.IsStatic || candidate.Parameters.Length != 1 {
+                continue
+            }
+
+            let input = candidate.Parameters[0].Type
+            if SymbolEqualityComparer.Default.Equals(input, source) {
+                return EnsureConstructedConstructor(candidate, target)
+            }
+
+            let original = input.OriginalDefinition ?? input
+            if openMatch is null && (SymbolEqualityComparer.Default.Equals(original, definition) ||
+                (caseDefinition is not null && SymbolEqualityComparer.Default.Equals(original, caseDefinition))) &&
+                TypeArgumentsAreCompatible(source, input) {
+                openMatch = candidate
+            }
+        }
+
+        if let selected: MethodSymbol = openMatch {
+            return EnsureConstructedConstructor(selected, target)
+        }
+
+        for candidate in constructors {
+            if !candidate.IsStatic && candidate.Parameters.Length == 1 &&
+                host.ClassifyStandard(source, candidate.Parameters[0].Type).IsImplicit {
+                return EnsureConstructedConstructor(candidate, target)
+            }
+        }
+
+        return null
+    }
+
+    private static func EnsureConstructedConstructor(constructorSymbol: MethodSymbol, targetUnionType: NamedTypeSymbol) -> MethodSymbol {
+        if constructorSymbol is SubstitutedMethodSymbol or ConstructedMethodSymbol {
+            return constructorSymbol
+        }
+
+        let constructedType: ConstructedNamedTypeSymbol = targetUnionType else {
+            return constructorSymbol
+        }
+        let constructedDefinition: NamedTypeSymbol = constructedType.ConstructedFrom else {
+            return constructorSymbol
+        }
+        let owner: NamedTypeSymbol = constructorSymbol.ContainingType else {
+            return constructorSymbol
+        }
+        if !SymbolEqualityComparer.Default.Equals(owner.OriginalDefinition ?? owner, constructedDefinition) {
+            return constructorSymbol
+        }
+
+        return SubstitutedMethodSymbol(constructorSymbol, constructedType)
+    }
+
+    // Open slots can be filled from either side. Concrete arguments must agree.
+    private static func TypeArgumentsAreCompatible(sourceType: TypeSymbol, destinationType: TypeSymbol) -> bool {
+        let sourceNamed: NamedTypeSymbol = sourceType else {
+            return true
+        }
+        let destinationNamed: NamedTypeSymbol = destinationType else {
+            return true
+        }
+
+        let sourceArguments = sourceNamed.TypeArguments
+        let destinationArguments = destinationNamed.TypeArguments
+        if sourceArguments.Length != destinationArguments.Length {
+            return false
+        }
+
+        for i in 0..sourceArguments.Length {
+            if sourceArguments[i] is TypeParameterSymbol || destinationArguments[i] is TypeParameterSymbol {
+                continue
+            }
+
+            if !SymbolEqualityComparer.Default.Equals(sourceArguments[i], destinationArguments[i]) {
+                return false
+            }
+        }
+
+        return true
     }
 }

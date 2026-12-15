@@ -483,6 +483,20 @@ union Mixed {
 
     [Fact]
     [Trait("Target", "DotNet")]
+    public void DotNet_UnionConstructionPrefersExactMemberOverEarlierWidening()
+    {
+        var reference = TestMetadataFactory.CreateFileReferenceFromSource("public union Choice(long | int)", "NumericMembers");
+        var compilation = Compilation.Create("Consumer", [], [.. TestMetadataReferences.Default, reference],
+            new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var carrier = Assert.IsAssignableFrom<NamedTypeSymbol>(compilation.GetTypeByMetadataName("Choice"));
+        var conversion = compilation.ClassifyConversion(compilation.GetSpecialType(SpecialType.System_Int32), carrier);
+        Assert.True(conversion.IsUnion);
+        var constructor = Assert.IsAssignableFrom<MethodSymbol>(conversion.ConstructorSymbol);
+        Assert.Equal(SpecialType.System_Int32, Assert.Single(constructor.Parameters).Type.SpecialType);
+    }
+
+    [Fact]
+    [Trait("Target", "DotNet")]
     public void DotNet_ImportedCarrierConstructorsPreserveClosedGenericArguments()
     {
         const string source = """
