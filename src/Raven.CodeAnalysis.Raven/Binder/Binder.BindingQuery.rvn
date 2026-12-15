@@ -1,0 +1,97 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class Binder {
+    protected func TryGetCachedBoundNode(node: SyntaxNode) -> BoundNode? =>
+        SemanticModel?.TryGetCachedBoundNode(node)
+
+    protected func TryGetCachedBoundNode(node: SyntaxNode, targetType: TypeSymbol?) -> BoundNode? =>
+        SemanticModel?.TryGetCachedBoundNode(node, targetType)
+
+    protected func CacheBoundNode(node: SyntaxNode, bound: BoundNode) {
+        SemanticModel?.CacheBoundNode(node, bound, self)
+    }
+
+    protected func CacheBoundNode(node: SyntaxNode, bound: BoundNode, targetType: TypeSymbol?) {
+        SemanticModel?.CacheBoundNode(node, bound, self, targetType)
+    }
+
+    protected func RemoveCachedBoundNode(node: SyntaxNode) {
+        SemanticModel?.RemoveCachedBoundNode(node)
+    }
+
+    protected func ErrorExpression(type: TypeSymbol? = null, symbol: Symbol? = null,
+        reason: BoundExpressionReason = BoundExpressionReason.None,
+        candidates: ImmutableArray<Symbol> = default(ImmutableArray<Symbol>)) -> BoundErrorExpression =>
+        BoundErrorExpression(type ?? BindingRuntime.ErrorTypeSymbol, symbol, reason, candidates)
+
+    virtual func BindExpression(expression: ExpressionSyntax) -> BoundExpression {
+        if let cached: BoundExpression = TryGetCachedBoundNode(expression) {
+            return cached
+        }
+
+        let result = ParentBinder?.BindExpression(expression) ?? ErrorExpression()
+        CacheBoundNode(expression, result)
+        return result
+    }
+
+    virtual func BindStatement(statement: StatementSyntax) -> BoundStatement {
+        if let cached: BoundStatement = TryGetCachedBoundNode(statement) {
+            return cached
+        }
+
+        let result = ParentBinder?.BindStatement(statement) ?? BoundExpressionStatement(ErrorExpression())
+        CacheBoundNode(statement, result)
+        return result
+    }
+
+    virtual func BindFunction(function: FunctionStatementSyntax) -> BoundFunctionStatement =>
+        ParentBinder?.BindFunction(function) ?? throw InvalidOperationException("Function statements require an enclosing executable block binder.")
+
+    virtual func GetOrBind(node: SyntaxNode) -> BoundNode {
+        let reentry = SemanticModel?.Compilation.Options.PerformanceInstrumentation.BinderReentry
+        reentry?.RecordInvocation(node)
+
+        if let cached: BoundNode = TryGetCachedBoundNode(node) {
+            reentry?.RecordCacheHit(node)
+            return cached
+        }
+
+        if node is FunctionExpressionSyntax && node.Parent is ArgumentSyntax argument &&
+            argument.Parent is ArgumentListSyntax list && list.Parent is InvocationExpressionSyntax invocation {
+            BindExpression(invocation)
+            if let rebound: BoundNode = TryGetCachedBoundNode(node) {
+                reentry?.RecordCacheHit(node)
+                return rebound
+            }
+        }
+
+        reentry?.RecordBindExecution(node)
+        let result: BoundNode = node match {
+            ExpressionSyntax expression => BindExpression(expression)
+            StatementSyntax statement => BindStatement(statement)
+            ArrowExpressionClauseSyntax arrow => BindArrowExpressionClause(arrow)
+            _ => throw NotSupportedException("Unsupported node kind: ${node.Kind}")
+        }
+
+        CacheBoundNode(node, result)
+        return result
+    }
+
+    virtual func GetOrBindForSemanticQuery(node: SyntaxNode) -> BoundNode {
+        use scope = _diagnostics.CreateNonReportingScope()
+        return GetOrBind(node)
+    }
+
+    protected virtual func BindArrowExpressionClause(clause: ArrowExpressionClauseSyntax) -> BoundNode {
+        let expression = BindExpression(clause.Expression)
+        return if let block: BoundBlockExpression = expression {
+            BoundBlockStatement(block.Statements, block.LocalsToDispose)
+        } else {
+            BoundBlockStatement([BoundExpressionStatement(expression)])
+        }
+    }
+}

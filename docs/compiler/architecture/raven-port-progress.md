@@ -16,6 +16,26 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Bound-node caching and semantic queries (2026-12-15)
+
+The Raven binder now dispatches expression, statement and arrow-clause
+queries. A lambda argument first gives its enclosing call a chance to
+supply a contextual binding. The semantic model tracks ordinary, contextual
+and lowered nodes, debug owners, and signature repairs for inferred lambdas.
+Removal also invalidates operation, symbol and diagnostic entries. Binder
+lifecycle caching remains separate.
+
+Both implementations reuse the instrumentation object during a query and
+avoid a second signature walk for valid methods. A repaired source lambda
+is still checked before publication. Direct dictionary assignment replaces
+an unconditional update delegate. The Raven root error fallback uses the
+binding runtime error type while the compilation factory adapter is pending.
+
+On .NET 11, 156 focused tests and 5,881 C# parity cases passed. The isolated
+assembly included the Raven semantic model, bound caches and binder sources
+with dependencies from the integration snapshot. It passed IL verification
+and 329 shared tests, including nine new query cases.
+
 ## Available symbols in declaration scopes (2026-12-15)
 
 Both binders enumerate explicit types and wildcard scopes from the nearest

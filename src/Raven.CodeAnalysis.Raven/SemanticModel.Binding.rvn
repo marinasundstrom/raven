@@ -1,0 +1,109 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+public open partial class SemanticModel {
+    private readonly field _boundNodeCache2 = ConcurrentDictionary<SyntaxNode, (Binder, BoundNode)>()
+
+    private readonly field _contextualBoundNodeCache2 = ConcurrentDictionary<SyntaxNode, ConcurrentDictionary<TypeSymbol, (Binder, BoundNode)>>(ReferenceEqualityComparer.Instance)
+
+    private readonly field _loweredBoundNodeCache2 = ConcurrentDictionary<SyntaxNode, (Binder, BoundNode)>()
+
+    private readonly field _functionExpressionSymbolCache = ConcurrentDictionary<FunctionExpressionSyntax, MethodSymbol>()
+
+    private readonly field _functionExpressionSymbolCreationInProgress = ConcurrentDictionary<FunctionExpressionSyntax, byte>()
+
+    internal func CacheBoundNode(node: SyntaxNode, bound: BoundNode, binder: Binder? = null) {
+        CacheBoundNode(node, bound, binder, null)
+    }
+
+    internal func CacheBoundNode(node: SyntaxNode, bound: BoundNode, binder: Binder?, targetType: TypeSymbol?) {
+        let selected = CacheBoundNodeCore(node, bound, targetType, binder?.Diagnostics.IsReportingDisabled == true)
+        if IsDebuggingEnabled && binder is Binder owner && object.ReferenceEquals(selected, bound) {
+            if let target: TypeSymbol = targetType {
+                let targets = _contextualBoundNodeCache2.GetOrAdd(node, static func(_) =>
+                    ConcurrentDictionary<TypeSymbol, (Binder, BoundNode)>(1, 1, SymbolEqualityComparer.Default))
+                targets[target] = (owner, bound)
+            } else {
+                _boundNodeCache2[node] = (owner, bound)
+            }
+        }
+
+        if node is FunctionExpressionSyntax syntax && selected is BoundFunctionExpression function {
+            RemoveCachedSymbolMapping(syntax)
+            TryUpgradeFunctionExpressionSymbolFromBoundFunction(syntax, function, out _)
+        }
+    }
+
+    internal func CacheLoweredBoundNode(node: SyntaxNode, bound: BoundNode, binder: Binder? = null) {
+        _boundNodes.StoreLowered(node, bound)
+        if IsDebuggingEnabled && binder is Binder owner {
+            _loweredBoundNodeCache2[node] = (owner, bound)
+        }
+    }
+
+    internal func RemoveCachedBoundNode(node: SyntaxNode) {
+        RemoveBoundDiagnostics(node)
+        _boundNodes.Remove(node)
+        RemoveCachedSymbolMapping(node)
+        _operationCache.TryRemove(node, out _)
+        if let function: FunctionExpressionSyntax = node {
+            _functionExpressionSymbolCache.TryRemove(function, out _)
+            _functionExpressionSymbolCreationInProgress.TryRemove(function, out _)
+        }
+
+        if IsDebuggingEnabled {
+            _boundNodeCache2.TryRemove(node, out _)
+            _contextualBoundNodeCache2.TryRemove(node, out _)
+            _loweredBoundNodeCache2.TryRemove(node, out _)
+        }
+    }
+
+    private static func FunctionExpressionSymbolContainsError(method: MethodSymbol) -> bool {
+        if method.ReturnType.ContainsErrorType() {
+            return true
+        }
+
+        for parameter in method.Parameters {
+            if parameter.Type.ContainsErrorType() {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private func TryUpgradeFunctionExpressionSymbolFromBoundFunction(syntax: FunctionExpressionSyntax,
+        function: BoundFunctionExpression, out functionSymbol: MethodSymbol?) -> bool {
+        functionSymbol = null
+        let method: MethodSymbol = function.Symbol else {
+            return false
+        }
+
+        if FunctionExpressionSymbolContainsError(method) {
+            let lambda: SourceLambdaSymbol = method else {
+                return false
+            }
+
+            lambda.SetParameters(function.Parameters)
+            if function.ReturnType.TypeKind != TypeKind.Error {
+                lambda.SetReturnType(function.ReturnType)
+            }
+            if function.DelegateType.TypeKind != TypeKind.Error {
+                lambda.SetDelegateType(function.DelegateType)
+            }
+            lambda.SetCapturedVariables(function.CapturedVariables)
+
+            if FunctionExpressionSymbolContainsError(method) {
+                return false
+            }
+        }
+
+        _functionExpressionSymbolCache[syntax] = method
+        functionSymbol = method
+        return true
+    }
+}

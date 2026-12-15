@@ -717,11 +717,12 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
 
     public virtual BoundNode GetOrBind(SyntaxNode node)
     {
-        SemanticModel?.Compilation.PerformanceInstrumentation.BinderReentry.RecordInvocation(node);
+        var reentry = SemanticModel?.Compilation.PerformanceInstrumentation.BinderReentry;
+        reentry?.RecordInvocation(node);
 
         if (TryGetCachedBoundNode(node) is BoundNode cached)
         {
-            SemanticModel?.Compilation.PerformanceInstrumentation.BinderReentry.RecordCacheHit(node);
+            reentry?.RecordCacheHit(node);
             return cached;
         }
 
@@ -734,12 +735,12 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
 
             if (TryGetCachedBoundNode(node) is BoundNode rebound)
             {
-                SemanticModel?.Compilation.PerformanceInstrumentation.BinderReentry.RecordCacheHit(node);
+                reentry?.RecordCacheHit(node);
                 return rebound;
             }
         }
 
-        SemanticModel?.Compilation.PerformanceInstrumentation.BinderReentry.RecordBindExecution(node);
+        reentry?.RecordBindExecution(node);
 
         BoundNode result = node switch
         {

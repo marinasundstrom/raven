@@ -14546,16 +14546,15 @@ public partial class SemanticModel : MacroLoweringServices
         BoundFunctionExpression boundFunction,
         out MethodSymbol? functionSymbol)
     {
+        functionSymbol = null;
         if (boundFunction.Symbol is not MethodSymbol boundMethod)
-        {
-            functionSymbol = null;
             return false;
-        }
 
-        var upgradedMethod = boundMethod;
-        if (FunctionExpressionSymbolContainsError(boundMethod) &&
-            boundMethod is SourceLambdaSymbol sourceLambda)
+        if (FunctionExpressionSymbolContainsError(boundMethod))
         {
+            if (boundMethod is not SourceLambdaSymbol sourceLambda)
+                return false;
+
             sourceLambda.SetParameters(boundFunction.Parameters);
 
             if (boundFunction.ReturnType.TypeKind != TypeKind.Error)
@@ -14565,20 +14564,13 @@ public partial class SemanticModel : MacroLoweringServices
                 sourceLambda.SetDelegateType(boundFunction.DelegateType);
 
             sourceLambda.SetCapturedVariables(boundFunction.CapturedVariables);
-            upgradedMethod = sourceLambda;
+
+            if (FunctionExpressionSymbolContainsError(boundMethod))
+                return false;
         }
 
-        if (FunctionExpressionSymbolContainsError(upgradedMethod))
-        {
-            functionSymbol = null;
-            return false;
-        }
-
-        _functionExpressionSymbolCache.AddOrUpdate(
-            functionExpression,
-            upgradedMethod,
-            (_, _) => upgradedMethod);
-        functionSymbol = upgradedMethod;
+        _functionExpressionSymbolCache[functionExpression] = boundMethod;
+        functionSymbol = boundMethod;
         return true;
     }
 
