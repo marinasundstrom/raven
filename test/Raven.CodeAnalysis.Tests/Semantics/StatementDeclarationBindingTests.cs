@@ -15,6 +15,71 @@ namespace Raven.CodeAnalysis.Tests;
 [Trait("Target", "Shared")]
 public sealed class StatementDeclarationBindingTests
 {
+    [Theory]
+    [InlineData("pattern")]
+    [InlineData("guard")]
+    [InlineData("value")]
+    public void MatchCancellationRestoresOuterLookupAndBindingKeyword(string stage)
+    {
+        var scope = new Scope { CancelPattern = stage == "pattern", CancelMatch = stage };
+        var outer = scope.BindLocal(Variable(Parse("let item = Read()"), "item")).Local;
+        scope.Condition = new BoundTypeExpression(scope.Item);
+        var match = Parse("func Read() { match input { let item when check => item } }")
+            .DescendantNodes().OfType<MatchStatementSyntax>().Single();
+        Assert.Throws<OperationCanceledException>(() => scope.BindStatement(match));
+        Assert.Same(outer, scope.Current);
+        Assert.Equal(0, scope.Depth);
+        Assert.Equal(SyntaxKind.None, scope.PatternKeyword);
+        Assert.False(scope.ExecutionGateHeld);
+        Assert.Equal(0, scope.MatchValidations);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void MatchStatementSeparatesIgnoredValuesFromImplicitAndAbruptReturns(bool tail, bool abrupt)
+    {
+        var scope = new Scope();
+        var outer = scope.BindLocal(Variable(Parse("let item = Read()"), "item")).Local;
+        scope.Condition = new BoundTypeExpression(scope.Item);
+        scope.Value = abrupt ? new BoundReturnExpression(null, scope.Item) : new BoundTypeExpression(scope.Item);
+        var suffix = tail ? "" : "\nObserve()";
+        var match = Parse("func Read() { match input { let item when check => item }" + suffix + " }")
+            .DescendantNodes().OfType<MatchStatementSyntax>().Single();
+        var result = scope.BindStatement(match);
+        if (tail && !abrupt)
+        {
+            var value = Assert.IsType<BoundMatchExpression>(Assert.IsType<BoundExpressionStatement>(result).Expression);
+            Assert.Same(scope.Item, value.Type);
+        }
+        else
+            Assert.IsType<BoundMatchStatement>(result);
+        Assert.Equal(!tail, scope.Diagnostics.AsEnumerable().Any(d => d.Id == "RAV2107"));
+        Assert.Same(tail ? scope.Item : null, scope.MatchTarget);
+        Assert.NotSame(outer, scope.GuardLocal);
+        Assert.NotNull(scope.GuardLocal);
+        Assert.Same(scope.GuardLocal, scope.ValueLocal);
+        Assert.Same(outer, scope.Current);
+        Assert.Equal(1, scope.MatchValidations);
+    }
+
+    [Theory]
+    [InlineData("match input { let item => item }")]
+    [InlineData("input match { let item => item }")]
+    public void MatchExpressionRequiresArmValuesAndPreservesTarget(string expression)
+    {
+        var scope = new Scope();
+        scope.Condition = new BoundTypeExpression(scope.Item);
+        var syntax = Variable(Parse("let result = " + expression), "result").Initializer!.Value;
+        var match = Assert.IsType<BoundMatchExpression>(scope.MatchValue(syntax));
+        Assert.Same(scope.Item, match.Type);
+        Assert.Same(scope.Item, scope.MatchTarget);
+        Assert.IsType<BoundRequiredResultExpression>(Assert.Single(match.Arms).Expression);
+        Assert.Equal(0, scope.Depth);
+        Assert.Equal(1, scope.MatchValidations);
+    }
+
     [Fact]
     public void EmptyAndIncompleteStatementsKeepDistinctRecoveryValues()
     {
@@ -335,6 +400,9 @@ public sealed class StatementDeclarationBindingTests
     {
         var type = Named("Core", "Item");
         Set(type, "get_IsRefLikeType", false);
+        Set(type, "get_IsUnion", false);
+        Set(type, "get_IsUnionCase", false);
+        Set(type, "get_ContainingType", null);
         Set(type, "get_Arity", 0);
         return type;
     }
@@ -2109,6 +2177,14 @@ public sealed class StatementDeclarationBindingTests
         protected override BoundExpression BindExpressionWithTargetType(ExpressionSyntax syntax, TypeSymbol? targetType,
             bool allowReturn = true, bool allowReturnInBlockExpressionsOnly = false)
         {
+            if (syntax.Parent is MatchArmSyntax)
+            {
+                MatchTarget = targetType;
+                ValueLocal = Current;
+                if (CancelMatch == "value")
+                    throw new OperationCanceledException();
+                return Value ?? Literal();
+            }
             if (syntax.Parent is ExpressionStatementSyntax)
                 return BindStatementOperand(targetType);
             if (targetType is null && allowReturn)
@@ -2141,7 +2217,12 @@ public sealed class StatementDeclarationBindingTests
 
         public override BoundPattern BindPattern(PatternSyntax syntax, TypeSymbol? inputType = null)
         {
-            Assert.Equal(syntax.Parent is CatchClauseSyntax ? SyntaxKind.None : SyntaxKind.LetKeyword, PatternKeyword);
+            Assert.Equal(syntax.Parent switch
+            {
+                CatchClauseSyntax => SyntaxKind.None,
+                MatchArmSyntax arm => arm.BindingKeyword.Kind,
+                _ => SyntaxKind.LetKeyword
+            }, PatternKeyword);
             Assert.Same(Item, inputType);
             var capture = GetOrCreatePatternLocal(syntax, "item", false, Item);
             if (CancelPattern)
@@ -2151,6 +2232,12 @@ public sealed class StatementDeclarationBindingTests
 
         public override BoundExpression BindExpression(ExpressionSyntax expression)
         {
+            if (expression.Parent is WhenClauseSyntax)
+            {
+                GuardLocal = Current;
+                if (CancelMatch == "guard")
+                    throw new OperationCanceledException();
+            }
             if (expression.Parent is ForStatementSyntax statement)
             {
                 if (expression == statement.Expression)
@@ -2371,7 +2458,30 @@ public sealed class StatementDeclarationBindingTests
         public bool ExecutionGateHeld => Monitor.IsEntered(_executionGate);
 
         protected override BoundStatement BindForStatement(ForStatementSyntax statement) => BindForLoop(statement, this);
-        protected override BoundStatement BindMatchStatement(MatchStatementSyntax statement) => throw new InvalidOperationException();
+
+        public string? CancelMatch { get; init; }
+        public LocalSymbol? GuardLocal { get; private set; }
+        public LocalSymbol? ValueLocal { get; private set; }
+        public TypeSymbol? MatchTarget { get; private set; }
+        public int MatchValidations { get; private set; }
+
+        public BoundExpression MatchValue(ExpressionSyntax syntax) => syntax switch
+        {
+            MatchExpressionSyntax prefix => BindMatchExpression(prefix, prefix.Expression, prefix.Arms, false),
+            PostfixMatchExpressionSyntax postfix => BindMatchExpression(postfix, postfix.Expression, postfix.Arms, false),
+            _ => throw new InvalidOperationException()
+        };
+
+        protected override BoundExpression BindLambdaToDelegateIfNeeded(BoundExpression expression, TypeSymbol targetType) => expression;
+
+        protected override void ValidateMatch(SyntaxNode syntax, SyntaxList<MatchArmSyntax> armSyntaxes,
+            BoundExpression scrutinee, ImmutableArray<BoundMatchArm> arms)
+        {
+            Assert.Equal(0, Depth);
+            Assert.Equal(armSyntaxes.Count, arms.Length);
+            Assert.Same(Condition, scrutinee);
+            MatchValidations++;
+        }
 
         protected override BoundExpression BindAssignment(ExpressionSyntax leftSyntax, ExpressionSyntax rightSyntax,
             SyntaxNode node, SyntaxKind operatorTokenKind, BoundExpression? boundRight = null)

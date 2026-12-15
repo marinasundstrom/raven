@@ -819,11 +819,11 @@ partial class BlockBinder : BlockDeclarationBinder
             MatchExpressionSyntax matchExpression => BindMatchExpression(
                 matchExpression,
                 matchExpression.Expression,
-                matchExpression.Arms),
+                matchExpression.Arms, _allowReturnsInExpression),
             PostfixMatchExpressionSyntax matchExpression => BindMatchExpression(
                 matchExpression,
                 matchExpression.Expression,
-                matchExpression.Arms),
+                matchExpression.Arms, _allowReturnsInExpression),
             TryExpressionSyntax tryExpression => BindTryExpression(tryExpression),
             ReturnExpressionSyntax returnExpression => BindReturnExpression(returnExpression),
             ThrowExpressionSyntax throwExpression => BindThrowExpression(throwExpression),
@@ -2989,299 +2989,12 @@ partial class BlockBinder : BlockDeclarationBinder
         return new BoundAsExpression(expression, resultType, conversion);
     }
 
-    protected override BoundStatement BindMatchStatement(MatchStatementSyntax matchStatement)
+    protected override void ValidateMatch(SyntaxNode syntax, SyntaxList<MatchArmSyntax> armSyntaxes,
+        BoundExpression scrutinee, ImmutableArray<BoundMatchArm> arms)
     {
-        var isImplicitReturn = IsMatchStatementImplicitReturn(matchStatement);
-        var armTargetType = isImplicitReturn && _containingSymbol is MethodSymbol method
-            ? GetReturnTargetType(method)
-            : null;
-
-        var (scrutinee, arms) = BindMatchCommon(
-            matchStatement,
-            matchStatement.Expression,
-            matchStatement.Arms,
-            allowReturnInArmExpressions: true,
-            requireArmValue: false,
-            armTargetType: armTargetType);
-
-        if (!isImplicitReturn &&
-            _containingSymbol is MethodSymbol containingMethod &&
-            GetReturnTargetType(containingMethod) is { } methodReturnType &&
-            methodReturnType.SpecialType is not SpecialType.System_Void and not SpecialType.System_Unit &&
-            HasIgnoredValueProducingMatchArm(arms))
-        {
-            _diagnostics.ReportMatchStatementValueIgnored(matchStatement.MatchKeyword.GetLocation());
-        }
-
-        // When a match statement is the last statement in a function body that
-        // has a non-void return type, and at least one arm produces a value
-        // (i.e. it is not an explicit return/throw), promote it to a
-        // BoundMatchExpression wrapped in an ExpressionStatement so that the
-        // method body's implicit-return logic can emit `ret` for it.
-        if (isImplicitReturn)
-        {
-            var hasContributingArm = arms.Any(arm => !BoundNodeFacts.IsAbruptExpression(arm.Expression));
-
-            if (hasContributingArm)
-            {
-                var contributingArmTypes = arms
-                    .Select(arm => arm.Expression)
-                    .Where(static expression => !BoundNodeFacts.IsAbruptExpression(expression))
-                    .Select(expression => expression.Type ?? Compilation.ErrorTypeSymbol)
-                    .ToArray();
-
-                var resultType = TypeSymbolNormalization.GetBestCommonType(
-                    contributingArmTypes,
-                    errorTypeSymbol: Compilation.ErrorTypeSymbol);
-                var matchExpr = new BoundMatchExpression(scrutinee, arms, resultType);
-                return new BoundExpressionStatement(matchExpr);
-            }
-        }
-
-        return new BoundMatchStatement(scrutinee, arms);
-    }
-
-    private bool IsMatchStatementImplicitReturn(MatchStatementSyntax matchStatement)
-    {
-        if (_containingSymbol is not MethodSymbol method)
-            return false;
-
-        // Yield may occur only inside the trailing match, before any arm has bound.
-        // Iterator bodies yield elements; they do not implicitly return the sequence.
-        MarkIteratorFromEnclosingSyntax(matchStatement);
-        if (method.IsIterator)
-            return false;
-
-        var returnType = GetReturnTargetType(method);
-        if (returnType is null ||
-            returnType.SpecialType is SpecialType.System_Void or SpecialType.System_Unit)
-            return false;
-
-        if (matchStatement.Parent is BlockStatementSyntax blockStatement)
-        {
-            if (blockStatement.Statements.Count == 0 || blockStatement.Statements.LastOrDefault() != matchStatement)
-                return false;
-
-            return blockStatement.Parent switch
-            {
-                BaseMethodDeclarationSyntax => true,
-                FunctionStatementSyntax => true,
-                AccessorDeclarationSyntax => true,
-                FunctionExpressionSyntax => true,
-                _ => false,
-            };
-        }
-
-        if (matchStatement.Parent is BlockSyntax blockExpression)
-        {
-            if (blockExpression.Statements.Count == 0 || blockExpression.Statements.LastOrDefault() != matchStatement)
-                return false;
-
-            return blockExpression.Parent switch
-            {
-                BaseMethodDeclarationSyntax => true,
-                FunctionStatementSyntax => true,
-                AccessorDeclarationSyntax => true,
-                FunctionExpressionSyntax => true,
-                _ => false,
-            };
-        }
-
-        return false;
-    }
-
-    private static bool HasIgnoredValueProducingMatchArm(ImmutableArray<BoundMatchArm> arms)
-    {
-        foreach (var arm in arms)
-        {
-            var expression = arm.Expression;
-            if (BoundNodeFacts.IsAbruptExpression(expression) || HasExpressionErrors(expression))
-                continue;
-
-            var type = expression.Type;
-            if (type is null || type.SpecialType is SpecialType.System_Void or SpecialType.System_Unit)
-                continue;
-
-            return true;
-        }
-
-        return false;
-    }
-
-    private BoundExpression BindMatchExpression(
-        SyntaxNode matchExpression,
-        ExpressionSyntax expression,
-        SyntaxList<MatchArmSyntax> matchArms)
-    {
-        var armTargetType = GetTargetType(matchExpression);
-
-        var (scrutinee, arms) = BindMatchCommon(
-            matchExpression,
-            expression,
-            matchArms,
-            allowReturnInArmExpressions: _allowReturnsInExpression,
-            requireArmValue: true,
-            armTargetType: armTargetType);
-        var contributingArmTypes = arms
-            .Select(arm => arm.Expression)
-            .Where(static expression => !BoundNodeFacts.IsAbruptExpression(expression))
-            .Select(expression => expression.Type ?? Compilation.ErrorTypeSymbol)
-            .ToArray();
-
-        // If every arm is abrupt (e.g., all return/throw), retain legacy behavior.
-        if (contributingArmTypes.Length == 0)
-        {
-            contributingArmTypes = arms
-                .Select(arm => arm.Expression.Type ?? Compilation.ErrorTypeSymbol)
-                .ToArray();
-        }
-
-        var resultType = TypeSymbolNormalization.GetBestCommonType(
-            contributingArmTypes,
-            errorTypeSymbol: Compilation.ErrorTypeSymbol);
-
-        return new BoundMatchExpression(scrutinee, arms, resultType);
-    }
-
-    private (BoundExpression Scrutinee, ImmutableArray<BoundMatchArm> Arms) BindMatchCommon(
-        SyntaxNode matchSyntax,
-        ExpressionSyntax scrutineeSyntax,
-        SyntaxList<MatchArmSyntax> armSyntaxes,
-        bool allowReturnInArmExpressions,
-        bool requireArmValue,
-        TypeSymbol? armTargetType)
-    {
-        var scrutinee = BindExpression(scrutineeSyntax);
-
-        var armBuilder = ImmutableArray.CreateBuilder<BoundMatchArm>();
-
-        foreach (var arm in armSyntaxes)
-        {
-            _scopeDepth++;
-            var depth = _scopeDepth;
-
-            var inlineBindingKeyword = FindFirstInlinePatternBindingKeyword(arm.Pattern);
-            if (inlineBindingKeyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword &&
-                arm.BindingKeyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword)
-            {
-                _diagnostics.ReportPatternDeclarationBindingKeywordConflict(
-                    arm.BindingKeyword.Text,
-                    inlineBindingKeyword.Text,
-                    inlineBindingKeyword.GetLocation());
-            }
-
-            var previousBindingKeyword = _ambientPatternDeclarationBindingKeyword;
-            _ambientPatternDeclarationBindingKeyword = arm.BindingKeyword.Kind;
-            BoundPattern pattern;
-            try
-            {
-                pattern = BindPattern(arm.Pattern, scrutinee.Type);
-            }
-            finally
-            {
-                _ambientPatternDeclarationBindingKeyword = previousBindingKeyword;
-            }
-
-            // ✅ Make locals introduced by the pattern visible to `when` + arm expression
-            RegisterPatternDesignatorLocals(pattern, depth);
-
-            BoundExpression? guard = null;
-            if (arm.WhenClause is { } whenClause && whenClause.Guard is ExpressionSyntax guardSyntax)
-                guard = BindExpression(guardSyntax);
-
-            var expressionTargetType = armTargetType;
-
-            var expression = !requireArmValue && arm.Expression is BlockSyntax statementArmBlock
-                ? BindBlock(statementArmBlock, allowReturn: true, isExpressionContext: false)
-                : BindExpressionWithTargetType(
-                    arm.Expression,
-                    expressionTargetType,
-                    allowReturn: allowReturnInArmExpressions);
-
-            // Case-only arm expressions like `None` can bind as open generic case carriers
-            // (`Optional<T>`) when no explicit target exists. If the arm pattern already
-            // establishes the scrutinee union, retarget only union-case expressions to that
-            // concrete scrutinee carrier.
-            if (expressionTargetType is null &&
-                expression is BoundUnionCaseExpression &&
-                scrutinee.Type is NamedTypeSymbol scrutineeUnion &&
-                TryGetPatternUnion(pattern) is NamedTypeSymbol caseUnion &&
-                ((TypeSymbol)(scrutineeUnion.OriginalDefinition ?? scrutineeUnion)).MetadataIdentityEquals(
-                    caseUnion.OriginalDefinition ?? caseUnion))
-            {
-                expressionTargetType = scrutineeUnion;
-                RemoveCachedBoundNode(arm.Expression);
-                expression = BindExpressionWithTargetType(
-                    arm.Expression,
-                    expressionTargetType,
-                    allowReturn: allowReturnInArmExpressions);
-            }
-
-            if (expressionTargetType is not null &&
-                expressionTargetType.TypeKind != TypeKind.Error &&
-                !BoundNodeFacts.IsAbruptExpression(expression) &&
-                ShouldAttemptConversion(expression))
-            {
-                expression = BindLambdaToDelegateIfNeeded(expression, expressionTargetType);
-
-                var sourceType = expression.Type;
-                if (sourceType is not null &&
-                    !SymbolEqualityComparer.Default.Equals(sourceType, expressionTargetType))
-                {
-                    if (!IsAssignable(expressionTargetType, sourceType, out var conversion))
-                    {
-                        ReportCannotConvertFromTypeToType(
-                            sourceType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                            expressionTargetType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                            arm.Expression.GetLocation());
-                        expression = new BoundErrorExpression(expressionTargetType, null, BoundExpressionReason.TypeMismatch);
-                    }
-                    else
-                    {
-                        expression = ApplyConversion(expression, expressionTargetType, conversion, arm.Expression);
-                    }
-                }
-            }
-
-            if (requireArmValue)
-                expression = expression.RequireValue();
-
-            foreach (var name in _locals.Where(kvp => kvp.Value.Depth == depth).Select(kvp => kvp.Key).ToList())
-                _locals.Remove(name);
-
-            _scopeDepth--;
-
-            armBuilder.Add(new BoundMatchArm(pattern, guard, expression));
-        }
-
-        var arms = armBuilder.ToImmutable();
-
-        EnsureMatchArmPatternsValid(scrutinee, matchSyntax, armSyntaxes, arms);
-        EnsureMatchArmOrder(matchSyntax, armSyntaxes, scrutinee, arms);
-        EnsureMatchExhaustive(matchSyntax, armSyntaxes, scrutinee, arms);
-        return (scrutinee, arms);
-
-        // Local helper: take locals carried by the bound pattern and register them in this arm scope.
-        void RegisterPatternDesignatorLocals(BoundPattern boundPattern, int depth)
-        {
-            foreach (var designator in boundPattern.GetDesignators())
-            {
-                if (designator is BoundSingleVariableDesignator single)
-                {
-                    var local = single.Local;
-                    _locals[local.Name] = (local, depth);
-                }
-            }
-        }
-
-        static UnionSymbol? TryGetPatternUnion(BoundPattern boundPattern)
-            => boundPattern switch
-            {
-                BoundCasePattern casePattern => casePattern.CaseSymbol.Union,
-                BoundUnionMemberPattern memberPattern => memberPattern.MemberType.TryGetUnionCase()?.Union,
-                BoundDeclarationPattern declarationPattern => declarationPattern.Type.TryGetUnionCase()?.Union,
-                _ => null,
-            };
+        EnsureMatchArmPatternsValid(scrutinee, syntax, armSyntaxes, arms);
+        EnsureMatchArmOrder(syntax, armSyntaxes, scrutinee, arms);
+        EnsureMatchExhaustive(syntax, armSyntaxes, scrutinee, arms);
     }
 
     private BoundExpression BindTryExpression(TryExpressionSyntax tryExpression)
@@ -11795,18 +11508,6 @@ partial class BlockBinder : BlockDeclarationBinder
         return false;
     }
 
-    protected bool IsAssignable(TypeSymbol targetType, TypeSymbol sourceType, out Conversion conversion)
-    {
-        if (targetType.ContainsErrorType() || sourceType.ContainsErrorType())
-        {
-            conversion = new Conversion(isImplicit: true, isIdentity: true);
-            return true;
-        }
-
-        conversion = Compilation.ClassifyConversion(sourceType, targetType);
-        return conversion.Exists && conversion.IsImplicit;
-    }
-
     protected bool IsAssignable(TypeSymbol targetType, BoundExpression sourceExpression, out Conversion conversion)
     {
         conversion = BoundExpressionConversions.Classify(Compilation, sourceExpression, targetType, this);
@@ -11855,7 +11556,7 @@ partial class BlockBinder : BlockDeclarationBinder
         return false;
     }
 
-    private BoundExpression BindLambdaToDelegateIfNeeded(BoundExpression expression, TypeSymbol targetType)
+    protected override BoundExpression BindLambdaToDelegateIfNeeded(BoundExpression expression, TypeSymbol targetType)
     {
         if (targetType is NullableTypeSymbol nullableTargetType)
             targetType = nullableTargetType.UnderlyingType;

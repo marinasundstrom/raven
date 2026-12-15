@@ -7,7 +7,7 @@ internal abstract partial class BlockDeclarationBinder
 {
     protected abstract BoundStatement BindMacroStatement(FreestandingMacroExpressionSyntax syntax);
 
-    protected static bool IsImplicitReturnTarget(ExpressionStatementSyntax statement)
+    protected static bool IsImplicitReturnTarget(StatementSyntax statement)
     {
         var block = statement.Parent;
         if (block?.Parent is not (BaseMethodDeclarationSyntax or FunctionStatementSyntax or AccessorDeclarationSyntax or FunctionExpressionSyntax))

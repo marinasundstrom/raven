@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: A match-arm capture that shadows a local no longer hides the outer local in later arms or after the match. This fixes spurious `RAV0103` errors for match statements and both expression forms.
+
 - 2026-12-15: Configured iteration now rejects an inaccessible element property or a malformed iterable without an element type through the existing `RAVT001` diagnostic. Default .NET lookup is unchanged.
 
 - 2026-12-15: On .NET, `await for` and async `yield from` prefer a valid parameterless `GetAsyncEnumerator()` over an overload with optional parameters in either declaration order.

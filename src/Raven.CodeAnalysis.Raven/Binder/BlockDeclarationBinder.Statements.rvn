@@ -11,8 +11,6 @@ internal abstract partial class BlockDeclarationBinder {
 
     protected abstract func BindForStatement(statement: ForStatementSyntax) -> BoundStatement
 
-    protected abstract func BindMatchStatement(statement: MatchStatementSyntax) -> BoundStatement
-
     protected abstract func BindAssignment(leftSyntax: ExpressionSyntax, rightSyntax: ExpressionSyntax,
         node: SyntaxNode, operatorTokenKind: SyntaxKind, boundRight: BoundExpression? = null) -> BoundExpression
 

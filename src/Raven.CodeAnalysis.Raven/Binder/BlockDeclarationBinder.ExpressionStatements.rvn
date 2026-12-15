@@ -6,8 +6,7 @@ import Raven.CodeAnalysis.Syntax.*
 internal abstract partial class BlockDeclarationBinder {
     protected abstract func BindMacroStatement(syntax: FreestandingMacroExpressionSyntax) -> BoundStatement
 
-
-    protected static func IsImplicitReturnTarget(statement: ExpressionStatementSyntax) -> bool {
+    protected static func IsImplicitReturnTarget(statement: StatementSyntax) -> bool {
         let block = statement.Parent
         if block?.Parent is not (BaseMethodDeclarationSyntax or FunctionStatementSyntax or AccessorDeclarationSyntax or FunctionExpressionSyntax) {
             return false

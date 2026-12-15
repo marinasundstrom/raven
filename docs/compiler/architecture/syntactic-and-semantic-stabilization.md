@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Shadowed match locals (2026-12-15)
+
+`MatchArmsRestoreShadowedLocal` reproduced two RAV0103 errors per syntax
+form before the fix. A pattern capture replaced the outer entry and the
+old depth-based cleanup deleted the name. An exception during binding
+could also leave the arm's depth and captures active.
+
+Use the same block scope as a pattern branch. Bind the pattern, guard and
+value within it and restore the preceding scope in a finally block before
+validating all arms. The shared binder fixture cancels at each stage.
+The semantic tests check the identity of the capture and the outer local
+for statements and both expression spellings.
+
 ## Configured iteration member validation (2026-12-15)
 
 The configured protocol checked getter accessibility alone and indexed

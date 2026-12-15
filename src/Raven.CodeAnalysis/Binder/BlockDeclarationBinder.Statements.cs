@@ -12,7 +12,6 @@ internal abstract partial class BlockDeclarationBinder
     protected override bool IsInUnsafeContext => _unsafeBlockDepth > 0 || base.IsInUnsafeContext;
 
     protected abstract BoundStatement BindForStatement(ForStatementSyntax statement);
-    protected abstract BoundStatement BindMatchStatement(MatchStatementSyntax statement);
     protected abstract BoundExpression BindAssignment(ExpressionSyntax leftSyntax, ExpressionSyntax rightSyntax,
         SyntaxNode node, SyntaxKind operatorTokenKind, BoundExpression? boundRight = null);
 

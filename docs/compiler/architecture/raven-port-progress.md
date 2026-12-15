@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Match statement and expression binding (2026-12-15)
+
+Both BlockDeclarationBinder implementations now bind statements and prefix
+and postfix match expressions. Each arm restores outer locals even if
+binding stops in the pattern, guard or body. The paired implementations
+also handle target conversions, implicit returns and common result types.
+BlockBinder still owns pattern validation, arm ordering, exhaustiveness
+and contextual lambda binding.
+
+On .NET 11, 6,164 C# parity tests and 614 isolated Raven binder tests
+passed. The emitted binder assembly passed IL verification. The focused
+compiler run passed 483 of 491 tests, including three regressions that
+failed before the fix. All eight failures were in the new test fixture.
+After correcting its keyword and type assumptions, all 206 tests in the
+fixture and shadowing rerun passed, including those eight. This slice
+did not exercise a native neoCLR runtime or rebuild the full Raven port.
+
 ## Statement dispatch and cache replay (2026-12-15)
 
 Moved statement dispatch, cached declaration restoration, unsafe scope

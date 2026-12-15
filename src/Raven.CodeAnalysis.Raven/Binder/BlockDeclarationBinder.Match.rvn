@@ -1,0 +1,160 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class BlockDeclarationBinder {
+    protected abstract func ValidateMatch(syntax: SyntaxNode, armSyntaxes: SyntaxList<MatchArmSyntax>,
+        scrutinee: BoundExpression, arms: ImmutableArray<BoundMatchArm>)
+
+    protected abstract func BindLambdaToDelegateIfNeeded(expression: BoundExpression, targetType: TypeSymbol) -> BoundExpression
+
+    private func BindMatchStatement(syntax: MatchStatementSyntax) -> BoundStatement {
+        var target: TypeSymbol? = null
+        var tail = false
+        if let method: MethodSymbol = _containingSymbol {
+            // The first yield may be inside the last match, before any arm has bound.
+            MarkIteratorFromEnclosingSyntax(syntax)
+            let result = GetReturnTargetType(method)
+            if result.SpecialType is not (SpecialType.System_Void or SpecialType.System_Unit) {
+                target = result
+                tail = !method.IsIterator && IsImplicitReturnTarget(syntax)
+            }
+        }
+
+        let bound = BindMatchCommon(syntax, syntax.Expression, syntax.Arms, true, false, if tail then target else null)
+        if tail {
+            if let result: TypeSymbol = MatchResultType(bound.Arms, false) {
+                return BoundExpressionStatement(BoundMatchExpression(bound.Input, bound.Arms, result))
+            }
+        } else if target is not null && HasIgnoredMatchValue(bound.Arms) {
+            DiagnosticBagExtensions.ReportMatchStatementValueIgnored(_diagnostics, syntax.MatchKeyword.GetLocation())
+        }
+        return BoundMatchStatement(bound.Input, bound.Arms)
+    }
+
+    private func HasIgnoredMatchValue(arms: ImmutableArray<BoundMatchArm>) -> bool {
+        for arm in arms {
+            let value = arm.Expression
+            if !BoundNodeFacts.IsAbruptExpression(value) && !HasBranchErrors(value) &&
+                value.Type is TypeSymbol type && type.SpecialType is not (SpecialType.System_Void or SpecialType.System_Unit) {
+                return true
+            }
+        }
+        return false
+    }
+
+    protected func BindMatchExpression(syntax: SyntaxNode, expression: ExpressionSyntax,
+        armSyntaxes: SyntaxList<MatchArmSyntax>, allowReturn: bool) -> BoundExpression {
+        let bound = BindMatchCommon(syntax, expression, armSyntaxes, allowReturn, true, GetTargetType(syntax))
+        let result = MatchResultType(bound.Arms, true) ?? AsyncReturns.ErrorTypeSymbol
+        return BoundMatchExpression(bound.Input, bound.Arms, result)
+    }
+
+    private func MatchResultType(arms: ImmutableArray<BoundMatchArm>, requireValue: bool) -> TypeSymbol? {
+        var types: List<TypeSymbol>? = null
+        for arm in arms {
+            if !BoundNodeFacts.IsAbruptExpression(arm.Expression) {
+                let collected = types ?? List<TypeSymbol>(arms.Length)
+                collected.Add(arm.Expression.Type ?? AsyncReturns.ErrorTypeSymbol)
+                types = collected
+            }
+        }
+        // A statement with only abrupt arms stays a statement. Expressions still need a type.
+        if let contributing: List<TypeSymbol> = types {
+            return TypeSymbolNormalization.GetBestCommonType(contributing, errorTypeSymbol: AsyncReturns.ErrorTypeSymbol)
+        }
+        if !requireValue {
+            return null
+        }
+        let all = List<TypeSymbol>(arms.Length)
+        for arm in arms {
+            all.Add(arm.Expression.Type ?? AsyncReturns.ErrorTypeSymbol)
+        }
+        return TypeSymbolNormalization.GetBestCommonType(all, errorTypeSymbol: AsyncReturns.ErrorTypeSymbol)
+    }
+
+    private func BindMatchCommon(syntax: SyntaxNode, expression: ExpressionSyntax, armSyntaxes: SyntaxList<MatchArmSyntax>,
+        allowReturn: bool, requireValue: bool, target: TypeSymbol?) ->
+        (Input: BoundExpression, Arms: ImmutableArray<BoundMatchArm>) {
+        let input = BindExpression(expression)
+        let builder = ImmutableArray.CreateBuilder<BoundMatchArm>(armSyntaxes.Count)
+        for arm in armSyntaxes {
+            let scope = EnterBlockScope()
+            try {
+                if BlockDeclarationSyntax.IsDeclarationBindingKeyword(arm.BindingKeyword.Kind) {
+                    CheckPatternBindingKeyword(arm.BindingKeyword, arm.Pattern)
+                }
+                let pattern = BindHeaderPattern(arm.BindingKeyword.Kind, arm.Pattern, input.Type)
+                RegisterConditionLocals(pattern)
+                let guard: BoundExpression? = if let test: ExpressionSyntax = arm.WhenClause?.Guard then BindExpression(test) else null
+                let value = BindMatchValue(arm.Expression, pattern, input.Type, target, allowReturn, requireValue)
+                builder.Add(BoundMatchArm(pattern, guard, if requireValue then value.RequireValue() else value))
+            } finally {
+                ExitBlockScope(scope)
+            }
+        }
+        let arms = builder.MoveToImmutable()
+        ValidateMatch(syntax, armSyntaxes, input, arms)
+        return (input, arms)
+    }
+
+    private func BindMatchValue(syntax: ExpressionSyntax, pattern: BoundPattern, input: TypeSymbol?,
+        target: TypeSymbol?, allowReturn: bool, requireValue: bool) -> BoundExpression {
+        var expected = target
+        var value: BoundExpression = if !requireValue && syntax is BlockSyntax block {
+            BindBlock(block, allowReturn: true, isExpressionContext: false)
+        } else {
+            BindExpressionWithTargetType(syntax, target, allowReturn: allowReturn)
+        }
+
+        // A bare case like None can need the concrete carrier established by the arm pattern.
+        if target is null && value is BoundUnionCaseExpression && input is NamedTypeSymbol receiver &&
+            PatternUnion(pattern) is NamedTypeSymbol carrier &&
+            (receiver.OriginalDefinition ?? receiver).MetadataIdentityEquals(carrier.OriginalDefinition ?? carrier) {
+            expected = receiver
+            RemoveCachedBoundNode(syntax)
+            value = BindExpressionWithTargetType(syntax, receiver, allowReturn: allowReturn)
+        }
+
+        let destination: TypeSymbol = expected else {
+            return value
+        }
+        if destination.TypeKind == TypeKind.Error || BoundNodeFacts.IsAbruptExpression(value) || !ShouldAttemptConversion(value) {
+            return value
+        }
+        value = BindLambdaToDelegateIfNeeded(value, destination)
+        let source: TypeSymbol = value.Type else {
+            return value
+        }
+        if SymbolEqualityComparer.Default.Equals(source, destination) {
+            return value
+        }
+        if IsAssignable(destination, source, out let conversion) {
+            return ApplyConversion(value, destination, conversion, syntax)
+        }
+
+        ReportCannotConvertFromTypeToType(source.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            destination.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation())
+        return BoundErrorExpression(destination, null, BoundExpressionReason.TypeMismatch)
+    }
+
+    protected func IsAssignable(targetType: TypeSymbol, sourceType: TypeSymbol, out conversion: Conversion) -> bool {
+        if targetType.ContainsErrorType() || sourceType.ContainsErrorType() {
+            conversion = Conversion(isImplicit: true, isIdentity: true)
+            return true
+        }
+        conversion = BindingRuntime.ClassifyConversion(sourceType, targetType, true)
+        return conversion.Exists && conversion.IsImplicit
+    }
+
+    private static func PatternUnion(pattern: BoundPattern) -> UnionSymbol? =>
+        pattern match {
+            BoundCasePattern specific => specific.CaseSymbol.Union
+            BoundUnionMemberPattern member => member.MemberType.TryGetUnionCase()?.Union
+            BoundDeclarationPattern declaration => declaration.Type.TryGetUnionCase()?.Union
+            _ => null
+        }
+}

@@ -101,6 +101,10 @@ match value {
 }
 ```
 
+A pattern capture is in scope in its arm's `when` guard and body. If the
+capture shadows an outer local, later arms and code after the match see
+the outer local again. This applies to both statement and expression forms.
+
 For match arms, the outer binding keyword uses the same shorthand rule as
 deconstruction assignment and `for` pattern targets: it supplies the binding
 mode for otherwise bare captures inside the arm pattern. The same ambient
