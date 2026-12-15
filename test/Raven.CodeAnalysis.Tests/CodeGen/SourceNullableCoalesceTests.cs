@@ -40,6 +40,13 @@ public sealed class SourceNullableCoalesceTests
                     let selected = Read{{typeParameters}}(present) ?? Fallback{{typeParameters}}()
                     return selected.Number * 100 + reads * 10 + fallbacks
                 }
+                static func BothNullable{{typeParameters}}(present: bool, fallback: bool) -> int {
+                    reads = 0
+                    let selected = Read{{typeParameters}}(present) ?? Read{{typeParameters}}(fallback)
+                    let item = selected ?? default
+                    return item.Number * 10 + reads
+                }
+
                 static func Default{{typeParameters}}(present: bool) -> int
                 {
                     let value = Read{{typeParameters}}(present)
@@ -58,11 +65,15 @@ public sealed class SourceNullableCoalesceTests
         var type = loaded.Assembly.GetType("Probe")!;
         var run = type.GetMethod("Run")!;
         var readDefault = type.GetMethod("Default")!;
+        var both = type.GetMethod("BothNullable")!;
         if (generic)
         {
+            both = both.MakeGenericMethod(typeof(string));
             run = run.MakeGenericMethod(typeof(string));
             readDefault = readDefault.MakeGenericMethod(typeof(string));
         }
+        Assert.Equal(present ? 31 : 32, both.Invoke(null, [present, true]));
+        Assert.Equal(present ? 31 : 2, both.Invoke(null, [present, false]));
         Assert.Equal(present ? 310 : 711, run.Invoke(null, [present]));
         Assert.Equal(present ? 3 : 0, readDefault.Invoke(null, [present]));
     }

@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Nullable struct fallback in the .NET emitter (2026-12-15)
+
+Builder discovery exposed invalid IL when both operands of `??` were
+nullable instances of a source-defined struct. Reflection.Emit can
+represent the same constructed nullable type with different Type objects.
+The .NET emitter checks symbol equality for nullable results before
+unwrapping the left value. The portable neoCLR path handles reference
+coalescing here and does not use this CLR representation. Carry the check
+forward when porting ExpressionGenerator.
+
+The regression exercises present, missing and both-missing values and
+counts reads for generic and non-generic structs. Both present cases
+returned incorrect values before the fix. All 59 focused .NET 11 tests
+passed afterwards, and ILVerify accepted the regenerated component.
+
 ## Collection-builder method selection (2026-12-15)
 
 C# and Raven now specialize factory candidates, prepare ordinary arguments,

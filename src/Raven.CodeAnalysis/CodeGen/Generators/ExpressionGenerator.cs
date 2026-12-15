@@ -9240,7 +9240,11 @@ internal partial class ExpressionGenerator : Generator
             ILGenerator.Emit(OpCodes.Call, hasValueGetter);
             ILGenerator.Emit(OpCodes.Brfalse, loadRight);
 
-            if (leftClrType == resultClrType)
+            // Reflection.Emit can construct distinct Type objects for the same
+            // Nullable<T> when T is still being built in this compilation.
+            if (leftClrType == resultClrType ||
+                (resultClrType.IsGenericType && resultClrType.GetGenericTypeDefinition() == typeof(Nullable<>) &&
+                 SymbolEqualityComparer.Default.Equals(leftType, node.Type)))
             {
                 // Both branches must leave a Nullable<T> on the stack.
                 ILGenerator.Emit(OpCodes.Ldloc, leftLocal);
