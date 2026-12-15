@@ -36,18 +36,7 @@ public partial class SemanticModel
     private readonly object _diagnosticsCollectionGate = new();
     private readonly object _bindingSetupGate = new();
     private readonly object _expandedRootGate = new();
-    private readonly SemaphoreSlim _semanticAccessGate = new(1, 1);
-    // Null removes inactive entries from the execution context; zero would retain
-    // one key per visited model and amplify the cost of every later update.
-    private readonly AsyncLocal<int?> _semanticAccessDepth = new();
-    // Public semantic APIs are allowed to run while diagnostics are being collected,
-    // but they must keep using non-reporting binding. Diagnostic traversal is the
-    // only path that should add binder diagnostics during a diagnostics pass.
-    private readonly AsyncLocal<int?> _semanticQueryBindingDepth = new();
     private readonly AsyncLocal<AvailableLocalBindingQuery?> _availableLocalBindingQuery = new();
-    private bool _isCollectingDiagnostics;
-    private int _diagnosticCollectionThreadId;
-    private CancellationToken _diagnosticBindingCancellationToken;
     private bool _declarationsComplete;
     private bool _rootBinderCreated;
     private bool _isEnsuringDeclarations;
@@ -138,151 +127,6 @@ public partial class SemanticModel
     internal static bool IsFrameworkProjectionMethod(MethodSymbol method)
         => method is ProjectedMethodSymbol;
 
-    internal bool IsCollectingDiagnostics => _isCollectingDiagnostics;
-
-    private bool IsInSemanticQueryBinding => _semanticQueryBindingDepth.Value > 0;
-
-    internal bool IsCollectingBindingDiagnosticsForCurrentFlow =>
-        _isCollectingDiagnostics && !IsInSemanticQueryBinding;
-
-    private bool HasSemanticAccessForCurrentFlow =>
-        _semanticAccessDepth.Value > 0 ||
-        (_isCollectingDiagnostics && _diagnosticCollectionThreadId == Environment.CurrentManagedThreadId);
-
-    private static bool RequiresSemanticAccessGate
-    {
-        get
-        {
-#if NET11_0_OR_GREATER
-            return RuntimeFeature.IsMultithreadingSupported;
-#else
-            return true;
-#endif
-        }
-    }
-
-    internal void ThrowIfDiagnosticBindingCancellationRequested()
-        => _diagnosticBindingCancellationToken.ThrowIfCancellationRequested();
-
-    internal async ValueTask<IDisposable> EnterSemanticAccessAsync(CancellationToken cancellationToken)
-    {
-        if (HasSemanticAccessForCurrentFlow)
-            return new SemanticAccessLease(this, releaseDepth: false, releaseGate: false);
-
-        if (!RequiresSemanticAccessGate)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return new SemanticAccessLease(this, releaseDepth: false, releaseGate: false);
-        }
-
-        var declarationAccess = await Compilation.EnterSourceDeclarationAccessAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            await _semanticAccessGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch
-        {
-            declarationAccess?.Dispose();
-            throw;
-        }
-        // AsyncLocal changes made here do not flow back into the awaiting caller.
-        // The caller establishes ambient access in its own execution context.
-        return new SemanticAccessLease(this, releaseDepth: false, releaseGate: true, declarationAccess);
-    }
-
-    internal IDisposable EnterSemanticAccess(CancellationToken cancellationToken)
-    {
-        if (HasSemanticAccessForCurrentFlow)
-            return new SemanticAccessLease(this, releaseDepth: false, releaseGate: false);
-
-        if (!RequiresSemanticAccessGate)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            _semanticAccessDepth.Value = (_semanticAccessDepth.Value ?? 0) + 1;
-            return new SemanticAccessLease(this, releaseDepth: true, releaseGate: false);
-        }
-
-        var declarationAccess = Compilation.EnterSourceDeclarationAccess(cancellationToken);
-        try
-        {
-            _semanticAccessGate.Wait(cancellationToken);
-        }
-        catch
-        {
-            declarationAccess?.Dispose();
-            throw;
-        }
-        _semanticAccessDepth.Value = (_semanticAccessDepth.Value ?? 0) + 1;
-        return new SemanticAccessLease(this, releaseDepth: true, releaseGate: true, declarationAccess);
-    }
-
-    internal async ValueTask<IDisposable?> TryEnterSemanticAccessAsync(CancellationToken cancellationToken)
-    {
-        if (HasSemanticAccessForCurrentFlow)
-            return new SemanticAccessLease(this, releaseDepth: false, releaseGate: false);
-
-        if (!RequiresSemanticAccessGate)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return new SemanticAccessLease(this, releaseDepth: false, releaseGate: false);
-        }
-
-        var declarationAccess = await Compilation.EnterSourceDeclarationAccessAsync(cancellationToken, tryEnter: true).ConfigureAwait(false);
-        if (declarationAccess is null)
-            return null;
-        try
-        {
-            if (await _semanticAccessGate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
-                return new SemanticAccessLease(this, releaseDepth: false, releaseGate: true, declarationAccess);
-        }
-        catch
-        {
-            declarationAccess.Dispose();
-            throw;
-        }
-        declarationAccess.Dispose();
-        return null;
-    }
-
-    internal IDisposable? TryEnterSemanticAccess(CancellationToken cancellationToken)
-    {
-        if (HasSemanticAccessForCurrentFlow)
-            return new SemanticAccessLease(this, releaseDepth: false, releaseGate: false);
-
-        if (!RequiresSemanticAccessGate)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            _semanticAccessDepth.Value = (_semanticAccessDepth.Value ?? 0) + 1;
-            return new SemanticAccessLease(this, releaseDepth: true, releaseGate: false);
-        }
-
-        var declarationAccess = Compilation.EnterSourceDeclarationAccess(cancellationToken, tryEnter: true);
-        if (declarationAccess is null)
-            return null;
-        try
-        {
-            if (_semanticAccessGate.Wait(0, cancellationToken))
-            {
-                _semanticAccessDepth.Value = (_semanticAccessDepth.Value ?? 0) + 1;
-                return new SemanticAccessLease(this, releaseDepth: true, releaseGate: true, declarationAccess);
-            }
-        }
-        catch
-        {
-            declarationAccess.Dispose();
-            throw;
-        }
-        declarationAccess.Dispose();
-        return null;
-    }
-
-    internal IDisposable EnterAmbientSemanticAccess()
-    {
-        _semanticAccessDepth.Value = (_semanticAccessDepth.Value ?? 0) + 1;
-        return new SemanticAccessLease(this, releaseDepth: true, releaseGate: false,
-            Compilation.EnterAmbientSourceDeclarationAccess());
-    }
-
     private sealed class SemanticBindingState
     {
         public ConcurrentDictionary<SyntaxNode, Binder> BinderCache { get; } = new();
@@ -318,38 +162,6 @@ public partial class SemanticModel
         public IImmutableList<Diagnostic>? DocumentDiagnostics { get; set; }
     }
 
-    private sealed class SemanticAccessLease : IDisposable
-    {
-        private SemanticModel? _semanticModel;
-        private readonly bool _releaseDepth;
-        private readonly bool _releaseGate;
-        private readonly IDisposable? _declarationAccess;
-
-        public SemanticAccessLease(SemanticModel semanticModel, bool releaseDepth, bool releaseGate, IDisposable? declarationAccess = null)
-        {
-            _semanticModel = semanticModel;
-            _releaseDepth = releaseDepth;
-            _releaseGate = releaseGate;
-            _declarationAccess = declarationAccess;
-        }
-
-        public void Dispose()
-        {
-            var semanticModel = Interlocked.Exchange(ref _semanticModel, null);
-            if (semanticModel is null)
-                return;
-
-            if (_releaseDepth)
-                semanticModel._semanticAccessDepth.Value = semanticModel._semanticAccessDepth.Value is > 1
-                    ? semanticModel._semanticAccessDepth.Value - 1
-                    : null;
-
-            if (_releaseGate)
-                semanticModel._semanticAccessGate.Release();
-            _declarationAccess?.Dispose();
-        }
-    }
-
     private sealed class AvailableLocalBindingQuery
     {
         public int Depth { get; set; }
@@ -363,33 +175,6 @@ public partial class SemanticModel
         bool AllowInitializerBinding,
         bool AllowBindingFallback,
         bool AllowBoundInitializerBindingWithoutFallback);
-
-    private SemanticQueryBindingLease EnterSemanticQueryBinding()
-    {
-        _semanticQueryBindingDepth.Value = (_semanticQueryBindingDepth.Value ?? 0) + 1;
-        return new SemanticQueryBindingLease(this);
-    }
-
-    private sealed class SemanticQueryBindingLease : IDisposable
-    {
-        private SemanticModel? _semanticModel;
-
-        public SemanticQueryBindingLease(SemanticModel semanticModel)
-        {
-            _semanticModel = semanticModel;
-        }
-
-        public void Dispose()
-        {
-            var semanticModel = Interlocked.Exchange(ref _semanticModel, null);
-            if (semanticModel is null)
-                return;
-
-            semanticModel._semanticQueryBindingDepth.Value = semanticModel._semanticQueryBindingDepth.Value is > 1
-                    ? semanticModel._semanticQueryBindingDepth.Value - 1
-                    : null;
-        }
-    }
 
     private readonly record struct ContextualBoundNodeCacheKey(SyntaxNode Node, TypeSymbol TargetType);
 

@@ -1,5 +1,9 @@
 # Runtime Contracts
 
+## Semantic access leases (2026-12-15)
+
+The model acquires declaration access before document access. Nested calls in the same execution context reuse a lease with no release obligations. The owning scope still releases its gates once. Async acquisition leaves ambient ownership to the caller. This is compiler host behavior and does not change program semantics or target metadata.
+
 ## Operation query identity (2026-12-15)
 
 Operation lookup first uses an existing bound node. For uncached patterns it

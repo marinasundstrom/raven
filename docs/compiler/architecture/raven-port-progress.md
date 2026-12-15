@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Semantic access and query scopes (2026-12-15)
+
+Ported blocking, asynchronous and immediate semantic access, ambient
+ownership, diagnostic cancellation and nested non-reporting query scopes.
+Both sources reuse an empty lease when reentering an owned model. An
+isolated .NET 11 probe measured zero thread allocations across 10,000
+warmed synchronous reentries in Raven. The caller must still establish
+ambient access after asynchronous acquisition.
+
+The .NET 11 build passed 5,511 C# parity cases and 67 focused tests.
+The isolated Raven assembly passed IL verification and ten shared access
+tests against the existing compilation gate. These cover cancellation,
+early declaration completion, independent callers and repeated disposal.
+The diagnostic collection and binding entry points remain to be ported.
+
 ## Full Raven library integration at `1557519a0` (2026-12-15)
 
 The isolated .NET 11 bootstrap driver built the Raven library in 1h14m05s

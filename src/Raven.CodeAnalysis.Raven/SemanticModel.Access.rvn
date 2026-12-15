@@ -1,0 +1,185 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Runtime.CompilerServices.*
+import System.Threading.*
+import System.Threading.Tasks.*
+
+public open partial class SemanticModel {
+    private readonly field _semanticAccessGate: SemaphoreSlim = SemaphoreSlim(1, 1)
+
+    // Null removes inactive entries from the execution context.
+    private readonly field _semanticAccessDepth: AsyncLocal<int?> = AsyncLocal<int?>()
+
+    // Nested semantic queries must keep using non-reporting binding.
+    private readonly field _semanticQueryBindingDepth: AsyncLocal<int?> = AsyncLocal<int?>()
+
+    private field _isCollectingDiagnostics: bool
+
+    private field _diagnosticCollectionThreadId: int
+
+    private field _diagnosticBindingCancellationToken: CancellationToken
+
+    internal val IsCollectingDiagnostics: bool => _isCollectingDiagnostics
+
+    private val IsInSemanticQueryBinding: bool => (_semanticQueryBindingDepth.Value ?? 0) > 0
+
+    internal val IsCollectingBindingDiagnosticsForCurrentFlow: bool => _isCollectingDiagnostics && !IsInSemanticQueryBinding
+
+    private val HasSemanticAccessForCurrentFlow: bool =>
+        (_semanticAccessDepth.Value ?? 0) > 0 ||
+        (_isCollectingDiagnostics && _diagnosticCollectionThreadId == Environment.CurrentManagedThreadId)
+
+    private static val RequiresSemanticAccessGate: bool => RuntimeFeature.IsMultithreadingSupported
+
+    internal func ThrowIfDiagnosticBindingCancellationRequested() {
+        _diagnosticBindingCancellationToken.ThrowIfCancellationRequested()
+    }
+
+    internal async func EnterSemanticAccessAsync(cancellationToken: CancellationToken) -> ValueTask<IDisposable> {
+        if HasSemanticAccessForCurrentFlow {
+            return SemanticAccessLease.Empty
+        }
+
+        if !RequiresSemanticAccessGate {
+            cancellationToken.ThrowIfCancellationRequested()
+            return SemanticAccessLease.Empty
+        }
+
+        let declarationAccess = await Compilation.EnterSourceDeclarationAccessAsync(cancellationToken).ConfigureAwait(false)
+        try {
+            await _semanticAccessGate.WaitAsync(cancellationToken).ConfigureAwait(false)
+        } catch {
+            declarationAccess?.Dispose()
+            throw
+        }
+
+        // AsyncLocal changes do not flow back to the caller. It enters ambient access itself.
+        return SemanticAccessLease(self, false, true, declarationAccess)
+    }
+
+    internal func EnterSemanticAccess(cancellationToken: CancellationToken) -> IDisposable {
+        if HasSemanticAccessForCurrentFlow {
+            return SemanticAccessLease.Empty
+        }
+
+        if !RequiresSemanticAccessGate {
+            cancellationToken.ThrowIfCancellationRequested()
+            _semanticAccessDepth.Value = (_semanticAccessDepth.Value ?? 0) + 1
+            return SemanticAccessLease(self, true, false)
+        }
+
+        let declarationAccess = Compilation.EnterSourceDeclarationAccess(cancellationToken)
+        try {
+            _semanticAccessGate.Wait(cancellationToken)
+        } catch {
+            declarationAccess?.Dispose()
+            throw
+        }
+
+        _semanticAccessDepth.Value = (_semanticAccessDepth.Value ?? 0) + 1
+        return SemanticAccessLease(self, true, true, declarationAccess)
+    }
+
+    internal async func TryEnterSemanticAccessAsync(cancellationToken: CancellationToken) -> ValueTask<IDisposable?> {
+        if HasSemanticAccessForCurrentFlow {
+            return SemanticAccessLease.Empty
+        }
+
+        if !RequiresSemanticAccessGate {
+            cancellationToken.ThrowIfCancellationRequested()
+            return SemanticAccessLease.Empty
+        }
+
+        let declarationAccess: IDisposable = await Compilation.EnterSourceDeclarationAccessAsync(cancellationToken, true).ConfigureAwait(false) else {
+            return null
+        }
+
+        try {
+            if await _semanticAccessGate.WaitAsync(0, cancellationToken).ConfigureAwait(false) {
+                return SemanticAccessLease(self, false, true, declarationAccess)
+            }
+        } catch {
+            declarationAccess.Dispose()
+            throw
+        }
+
+        declarationAccess.Dispose()
+        return null
+    }
+
+    internal func TryEnterSemanticAccess(cancellationToken: CancellationToken) -> IDisposable? {
+        if HasSemanticAccessForCurrentFlow {
+            return SemanticAccessLease.Empty
+        }
+
+        if !RequiresSemanticAccessGate {
+            cancellationToken.ThrowIfCancellationRequested()
+            _semanticAccessDepth.Value = (_semanticAccessDepth.Value ?? 0) + 1
+            return SemanticAccessLease(self, true, false)
+        }
+
+        let declarationAccess: IDisposable = Compilation.EnterSourceDeclarationAccess(cancellationToken, true) else {
+            return null
+        }
+
+        try {
+            if _semanticAccessGate.Wait(0, cancellationToken) {
+                _semanticAccessDepth.Value = (_semanticAccessDepth.Value ?? 0) + 1
+                return SemanticAccessLease(self, true, true, declarationAccess)
+            }
+        } catch {
+            declarationAccess.Dispose()
+            throw
+        }
+
+        declarationAccess.Dispose()
+        return null
+    }
+
+    internal func EnterAmbientSemanticAccess() -> IDisposable {
+        _semanticAccessDepth.Value = (_semanticAccessDepth.Value ?? 0) + 1
+        return SemanticAccessLease(self, true, false, Compilation.EnterAmbientSourceDeclarationAccess())
+    }
+
+    private class SemanticAccessLease(model: SemanticModel?, releaseDepth: bool, releaseGate: bool, declarationAccess: IDisposable? = null) : IDisposable {
+        static readonly field Empty: IDisposable = SemanticAccessLease(null, false, false)
+
+        private field _semanticModel: SemanticModel? = model
+
+        func Dispose() {
+            let owner: SemanticModel = Interlocked.Exchange(ref _semanticModel, null) else {
+                return
+            }
+
+            if releaseDepth {
+                let depth = owner._semanticAccessDepth.Value ?? 0
+                owner._semanticAccessDepth.Value = if depth > 1 then depth - 1 else null
+            }
+
+            if releaseGate {
+                owner._semanticAccessGate.Release()
+            }
+
+            declarationAccess?.Dispose()
+        }
+    }
+
+    private func EnterSemanticQueryBinding() -> SemanticQueryBindingLease {
+        _semanticQueryBindingDepth.Value = (_semanticQueryBindingDepth.Value ?? 0) + 1
+        return SemanticQueryBindingLease(self)
+    }
+
+    private class SemanticQueryBindingLease(model: SemanticModel) : IDisposable {
+        private field _semanticModel: SemanticModel? = model
+
+        func Dispose() {
+            let owner: SemanticModel = Interlocked.Exchange(ref _semanticModel, null) else {
+                return
+            }
+
+            let depth = owner._semanticQueryBindingDepth.Value ?? 0
+            owner._semanticQueryBindingDepth.Value = if depth > 1 then depth - 1 else null
+        }
+    }
+}
