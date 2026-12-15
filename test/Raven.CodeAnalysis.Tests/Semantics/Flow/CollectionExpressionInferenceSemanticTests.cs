@@ -622,6 +622,16 @@ let inferred = [3..=MAX_VALUE]
         Assert.Equal("Int32", listType.TypeArguments.Single().MetadataName);
     }
 
+    [Theory]
+    [InlineData("let values = [|0..=2147483647|]")]
+    [InlineData("let values = [|0..2147483647, 42|]")]
+    [InlineData("let values: int[2] = [0..=2147483647]")]
+    [InlineData("let values: int[] = [0..=2147483647]")]
+    public void OversizedConstantArray_ReportsLengthDiagnostic(string source)
+    {
+        CreateVerifier(source, [new DiagnosticResult("RAV0385").WithAnySpan()]).Verify();
+    }
+
     [Fact]
     public void NoTargetType_ExplicitArrayLiteralWithConstRangeEndpoint_InfersFixedArray()
     {

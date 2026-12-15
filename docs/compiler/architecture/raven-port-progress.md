@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Array length inference and overflow (2026-12-15)
+
+C# and Raven count fixed spreads and identity range comprehensions in
+Int128. This covers the full distance between integral endpoints before
+narrowing to an array length. The host evaluates bound constants and
+reports RAV0385 when the result exceeds Int32.MaxValue. Ordinary elements
+without spreads use the existing count. Dictionary expressions bypass
+allocation of the positional element and syntax lists.
+
+On .NET 11 the baseline passed 192 cases. Before the fix two source cases
+threw OverflowException and one missed the aggregate overflow. The updated
+suite passed 205 tests including inferred, fixed and ordinary array
+targets. C# parity passed 6,432 tests. The isolated Raven build passed
+242 tests and IL verification, including signed and unsigned boundaries.
+Both diagnostic catalogs and reporting helpers were regenerated. The probe
+used temporary friend access and the earlier closed BoundPattern adjustment.
+Production metadata was unchanged. Native neoCLR execution and full
+bootstrap remain unverified.
+
 ## Comprehension targets, filters and selectors (2026-12-15)
 
 C# and Raven share the binding sequence for collection and dictionary

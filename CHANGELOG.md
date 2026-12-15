@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Array literals whose known length exceeds 2,147,483,647 elements now report `RAV0385`. Counting constant ranges and fixed-length spreads no longer wraps or throws during binding.
+
 - 2026-12-15: Dictionary comprehensions preserve outer locals in filters, keys and values when their names contain the iteration variable’s name. For example, binding `x` leaves `extra` intact.
 
 - 2026-12-15: A bare generic type pattern such as `Box` now infers `Box<int>` from a nullable `Box<int>?` input, just like `Box box`. Explicit type arguments are preserved.

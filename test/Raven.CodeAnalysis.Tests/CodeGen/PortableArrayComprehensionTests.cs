@@ -31,12 +31,12 @@ public class PortableArrayComprehensionTests
     }
 
     [Theory]
-    [InlineData("[for i in 0..4 if i > 1 => i]")]
-    [InlineData("[for i in 0..=2147483647 => i]")]
-    [InlineData("[1, ...[|2, 3|]]")]
-    public void UnsupportedShapesRemainDiagnosed(string expression)
+    [InlineData("[for i in 0..4 if i > 1 => i]", null)]
+    [InlineData("[for i in 0..=2147483647 => i]", "RAV0385")]
+    [InlineData("[1, ...[|2, 3|]]", null)]
+    public void UnsupportedShapesRemainDiagnosed(string expression, string? bindingError)
     {
-        var (_, syntax, model) = Create(expression);
+        var (_, syntax, model) = Create(expression, bindingError);
         Assert.False(LinearMethodBody.TryLower((MethodSymbol)model.GetDeclaredSymbol(syntax)!, model,
             syntax.Body!, _ => false, out _, out var failure, Capabilities()));
         Assert.NotNull(failure);
@@ -94,7 +94,7 @@ public class PortableArrayComprehensionTests
         Enum.GetValues<EmissionPrimitiveType>(), Enum.GetValues<LinearInstructionKind>(),
         allowsArrays: true, allowsRangeEnumeration: true);
 
-    private static (Compilation, MethodDeclarationSyntax, SemanticModel) Create(string expression)
+    private static (Compilation, MethodDeclarationSyntax, SemanticModel) Create(string expression, string? bindingError = null)
     {
         var tree = SyntaxTree.ParseText($$"""
             public static class Arrays {
@@ -105,7 +105,11 @@ public class PortableArrayComprehensionTests
             """);
         var compilation = Compilation.Create("PortableArray" + Guid.NewGuid().ToString("N"),
             [tree], TestMetadataReferences.Default, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        Assert.DoesNotContain(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error);
+        var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+        if (bindingError is null)
+            Assert.Empty(errors);
+        else
+            Assert.Equal(bindingError, Assert.Single(errors).Id);
         return (compilation, tree.GetRoot().DescendantNodes().OfType<MethodDeclarationSyntax>().Single(),
             compilation.GetSemanticModel(tree));
     }

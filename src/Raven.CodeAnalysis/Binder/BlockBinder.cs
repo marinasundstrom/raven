@@ -10119,12 +10119,13 @@ partial class BlockBinder : BlockDeclarationBinder
             return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
         }
 
-        var elements = new List<BoundExpression>(syntaxElements.Count);
-        var elementNodes = new List<SyntaxNode>(syntaxElements.Count);
-
         if (hasDictionaryElements)
             return BindDictionaryExpressionCore(syntax, syntaxElements, targetType, inferArrayByDefault);
 
+        var elements = new List<BoundExpression>(syntaxElements.Count);
+        var elementNodes = new List<SyntaxNode>(syntaxElements.Count);
+
+        var hasSpread = false;
         var collectionElementTargetType = GetCollectionElementTargetType(targetType);
 
         foreach (var elementSyntax in syntaxElements)
@@ -10168,6 +10169,7 @@ partial class BlockBinder : BlockDeclarationBinder
                     continue;
             }
 
+            hasSpread |= boundElement is BoundSpreadElement;
             elements.Add(boundElement);
             elementNodes.Add(elementNode);
         }
@@ -10184,9 +10186,8 @@ partial class BlockBinder : BlockDeclarationBinder
             }
 
             var elementType = arrayType.ElementType;
-            if (arrayType.FixedLength is int fixedLength &&
-                TryGetStaticallyKnownCollectionLength(elements, out var targetLength) &&
-                targetLength != fixedLength)
+            var length = hasSpread ? GetKnownArrayLength(elements, syntax) : elements.Count;
+            if (arrayType.FixedLength is int fixedLength && length is int targetLength && targetLength != fixedLength)
             {
                 _diagnostics.ReportPositionalDeconstructionElementCountMismatch(
                     targetLength,
@@ -10393,9 +10394,7 @@ partial class BlockBinder : BlockDeclarationBinder
 
         if (inferArrayByDefault)
         {
-            var fallbackFixedLength = TryGetStaticallyKnownCollectionLength(elements, out var knownLength)
-                ? (int?)knownLength
-                : null;
+            var fallbackFixedLength = hasSpread ? GetKnownArrayLength(elements, syntax) : elements.Count;
             var inferredArrayType = Compilation.CreateArrayTypeSymbol(inferredElementType, fixedLength: fallbackFixedLength);
             return new BoundCollectionExpression(inferredArrayType, convertedFallback.ToImmutable());
         }
@@ -11786,119 +11785,15 @@ partial class BlockBinder : BlockDeclarationBinder
         return loweredSource is BoundRangeExpression;
     }
 
-    private static bool TryGetStaticallyKnownCollectionLength(
-        IReadOnlyList<BoundExpression> elements,
-        out int knownLength)
+    private int? GetKnownArrayLength(IReadOnlyList<BoundExpression> elements, SyntaxNode syntax)
     {
-        knownLength = 0;
+        if (CollectionLength.Measure(this, elements) is not { } count)
+            return null;
+        if (count <= int.MaxValue)
+            return (int)count;
 
-        foreach (var element in elements)
-        {
-            switch (element)
-            {
-                case BoundSpreadElement { Expression.Type: ArrayTypeSymbol { FixedLength: int spreadLength, Rank: 1 } }:
-                    knownLength += spreadLength;
-                    break;
-                case BoundSpreadElement { Expression: BoundCollectionComprehensionExpression comprehension }
-                    when TryGetStaticallyKnownCollectionComprehensionLength(comprehension, out var comprehensionLength):
-                    knownLength += comprehensionLength;
-                    break;
-                case BoundSpreadElement:
-                case BoundCollectionComprehensionExpression:
-                    knownLength = 0;
-                    return false;
-                default:
-                    knownLength++;
-                    break;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool TryGetStaticallyKnownCollectionComprehensionLength(
-        BoundCollectionComprehensionExpression comprehension,
-        out int knownLength)
-    {
-        knownLength = 0;
-
-        if (comprehension.Condition is not null ||
-            comprehension.Source is not BoundRangeExpression range ||
-            comprehension.Selector is not BoundLocalAccess selectorLocal ||
-            !SymbolEqualityComparer.Default.Equals(selectorLocal.Local, comprehension.IterationLocal))
-        {
-            return false;
-        }
-
-        return TryGetStaticallyKnownRangeLength(range, out knownLength);
-    }
-
-    private static bool TryGetStaticallyKnownRangeLength(BoundRangeExpression range, out int knownLength)
-    {
-        knownLength = 0;
-
-        if (range.Left is not { IsFromEnd: false, Value: var startValue } ||
-            range.Right is not { IsFromEnd: false, Value: var endValue })
-        {
-            return false;
-        }
-
-        if (!TryGetCountableRangeEndpoint(startValue, out var start) ||
-            !TryGetCountableRangeEndpoint(endValue, out var end))
-        {
-            return false;
-        }
-
-        if (start.Kind != end.Kind)
-            return false;
-
-        var distance = end.Value - start.Value;
-        if (distance < 0)
-        {
-            knownLength = 0;
-            return true;
-        }
-
-        knownLength = checked((int)(range.IsUpperExclusive ? distance : distance + 1));
-        return true;
-    }
-
-    private static bool TryGetCountableRangeEndpoint(BoundExpression expression, out (CountableRangeEndpointKind Kind, long Value) endpoint)
-    {
-        endpoint = default;
-
-        if (!TryGetExpressionConstantValue(expression, out var value))
-            return false;
-
-        switch (value)
-        {
-            case byte byteValue:
-                endpoint = (CountableRangeEndpointKind.Integral, byteValue);
-                return true;
-            case sbyte sbyteValue:
-                endpoint = (CountableRangeEndpointKind.Integral, sbyteValue);
-                return true;
-            case short shortValue:
-                endpoint = (CountableRangeEndpointKind.Integral, shortValue);
-                return true;
-            case ushort ushortValue:
-                endpoint = (CountableRangeEndpointKind.Integral, ushortValue);
-                return true;
-            case int intValue:
-                endpoint = (CountableRangeEndpointKind.Integral, intValue);
-                return true;
-            case uint uintValue:
-                endpoint = (CountableRangeEndpointKind.Integral, uintValue);
-                return true;
-            case long longValue:
-                endpoint = (CountableRangeEndpointKind.Integral, longValue);
-                return true;
-            case char charValue:
-                endpoint = (CountableRangeEndpointKind.Char, charValue);
-                return true;
-            default:
-                return false;
-        }
+        _diagnostics.ReportArrayLengthTooLarge(syntax.GetLocation());
+        return null;
     }
 
     private static bool TryGetExpressionConstantValue(BoundExpression expression, out object? value)
@@ -11970,12 +11865,6 @@ partial class BlockBinder : BlockDeclarationBinder
             .FirstOrDefault(static method => method.Parameters.Length == 1);
 
         return addMethod is not null;
-    }
-
-    private enum CountableRangeEndpointKind
-    {
-        Integral,
-        Char
     }
 
     private bool TryInferCollectionElementType(

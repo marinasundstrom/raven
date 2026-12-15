@@ -2,8 +2,17 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : ComprehensionServices
+partial class BlockBinder : ComprehensionServices, CollectionLengthServices
 {
+    object? CollectionLengthServices.EndpointValue(BoundExpression expression)
+    {
+        if (expression is BoundLiteralExpression literal)
+            return literal.Value;
+        var status = BoundNumericConstantEvaluator.Evaluate(expression,
+            node => IsCheckedContext(SemanticModel.GetSyntax(node), defaultValue: true), out var value);
+        return status == BoundNumericConstantEvaluator.Status.Constant ? value : null;
+    }
+
     BlockDeclarationState ComprehensionServices.Declarations => _declarationState;
 
     LocalSymbol ComprehensionServices.CreateIterationLocal(string? name, TypeSymbol type, SyntaxNode syntax)

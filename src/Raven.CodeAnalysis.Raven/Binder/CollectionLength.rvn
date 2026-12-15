@@ -1,0 +1,76 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface CollectionLengthServices {
+    func EndpointValue(expression: BoundExpression) -> object?
+}
+
+internal static class CollectionLength {
+    // A single integral range can span all 2^64 values. Widen before subtracting.
+    internal static func Measure(services: CollectionLengthServices, elements: IReadOnlyList<BoundExpression>) -> Int128? {
+        var count: Int128 = 0
+        for i in 0..elements.Count {
+            match elements[i] {
+                BoundSpreadElement spread => {
+                    if spread.Expression.Type is ArrayTypeSymbol { FixedLength: int length, Rank: 1 } {
+                        count += length
+                    } else if let comprehension: BoundCollectionComprehensionExpression = spread.Expression {
+                        let size: Int128 = RangeLength(services, comprehension) else {
+                            return null
+                        }
+                        count += size
+                    } else {
+                        return null
+                    }
+                }
+                BoundCollectionComprehensionExpression => {
+                    return null
+                }
+                _ => {
+                    count += 1
+                }
+            }
+        }
+        return count
+    }
+
+    private static func RangeLength(services: CollectionLengthServices,
+        comprehension: BoundCollectionComprehensionExpression) -> Int128? {
+        if comprehension.Condition is not null {
+            return null
+        }
+        let range: BoundRangeExpression = comprehension.Source else {
+            return null
+        }
+        let selector: BoundLocalAccess = comprehension.Selector else {
+            return null
+        }
+        if !SymbolEqualityComparer.Default.Equals(selector.Local, comprehension.IterationLocal) {
+            return null
+        }
+        let left: BoundIndexExpression = range.Left else {
+            return null
+        }
+        let right: BoundIndexExpression = range.Right else {
+            return null
+        }
+        if left.IsFromEnd || right.IsFromEnd {
+            return null
+        }
+
+        let first = services.EndpointValue(left.Value)
+        let last = services.EndpointValue(right.Value)
+        if (first is char) != (last is char) ||
+            !NumericInterval.TryGetValue(first, out let start) || !NumericInterval.TryGetValue(last, out let end) {
+            return null
+        }
+
+        if end < start {
+            return Int128.Zero
+        }
+        return if range.IsUpperExclusive { end - start } else { end - start + 1 }
+    }
+}

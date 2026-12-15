@@ -221,6 +221,12 @@ For a fixed-length target `T[N]`, Raven checks the element count whenever it can
 prove it statically. Ordinary elements contribute one item, and a spread from a
 fixed-length `T[M]` contributes `M`. A proven mismatch is a compile-time error.
 
+For both inferred arrays and explicit array targets, a statically known
+length greater than 2,147,483,647 produces `RAV0385`. For example,
+`[|0..=2147483647|]` has one element too many because the range includes
+both endpoints. The compiler counts these elements without allocating the
+array. Runtime allocation limits can be lower.
+
 Multidimensional arrays such as `T[,]` are not created by collection-expression
 syntax. Create them through a runtime API or another existing value, then use
 normal indexing and assignment.

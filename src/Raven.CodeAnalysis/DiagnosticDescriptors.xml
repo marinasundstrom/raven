@@ -891,6 +891,10 @@
     Title="Stack allocation count must be an integer"
     Message="The stack allocation count must be implicitly convertible to 'int'; found '{typeName}'."
     Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
+  <Descriptor Id="RAV0385" Identifier="ArrayLengthTooLarge"
+    Title="Array length exceeds the supported limit"
+    Message="The array length cannot exceed 2147483647 elements."
+    Category="compiler" Severity="Error" EnabledByDefault="true" Description="" HelpLinkUri="" />
   <Descriptor Id="RAV0378" Identifier="ArrayLengthCannotBeNegative"
     Title="Array length cannot be negative"
     Message="The array length cannot be a negative constant."

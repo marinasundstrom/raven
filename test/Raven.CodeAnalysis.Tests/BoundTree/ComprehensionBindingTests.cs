@@ -9,6 +9,63 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 [Trait("Target", "Shared")]
 public sealed class ComprehensionBindingTests
 {
+    [Theory]
+    [InlineData(0, int.MaxValue, true, 2147483647L)]
+    [InlineData(0, int.MaxValue, false, 2147483648L)]
+    [InlineData(4, 2, false, 0L)]
+    [InlineData('a', 'z', false, 26L)]
+    [InlineData(ulong.MaxValue, ulong.MaxValue, false, 1L)]
+    public void ConstantRangeLengthUsesWideArithmetic(object start, object end, bool exclusive, long expected)
+    {
+        var services = new Services();
+        var spread = Range(services, start, end, exclusive);
+        Assert.Equal((Int128)expected, CollectionLength.Measure(services, [spread]));
+    }
+
+    [Fact]
+    public void FullSignedRangePlusAnotherElementDoesNotWrap()
+    {
+        var services = new Services();
+        var spread = Range(services, long.MinValue, long.MaxValue, false);
+        var count = CollectionLength.Measure(services, [spread, new BoundTypeExpression(services.Item)]);
+        Assert.Equal((Int128)ulong.MaxValue + 2, count);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void FilteredOrFromEndRangeDoesNotPromiseLength(bool filtered, bool fromEnd)
+    {
+        var services = new Services();
+        var spread = Range(services, 0, 3, true, filtered, fromEnd);
+        Assert.Null(CollectionLength.Measure(services, [spread]));
+    }
+
+    [Fact]
+    public void FixedArraySpreadAddsItsEntireLength()
+    {
+        var services = new Services();
+        var type = Make<ArrayTypeSymbol>(SymbolKind.Type, "Values", TypeKind.Array);
+        Set(type, "get_Rank", 1);
+        Set(type, "get_FixedLength", int.MaxValue);
+        var spread = new BoundSpreadElement(new BoundTypeExpression(type));
+        Assert.Equal((Int128)int.MaxValue + 1, CollectionLength.Measure(services, [spread, new BoundTypeExpression(services.Item)]));
+    }
+
+    private static BoundSpreadElement Range(Services services, object start, object end, bool exclusive,
+        bool filtered = false, bool fromEnd = false)
+    {
+        var type = services.Item;
+        var local = Make<LocalSymbol>(SymbolKind.Local, "item");
+        Set(local, "get_Type", type);
+        BoundIndexExpression Endpoint(object value, bool reverse)
+            => new(new BoundLiteralExpression(value is char ? BoundLiteralExpressionKind.CharLiteral : BoundLiteralExpressionKind.NumericLiteral,
+                value, type), reverse, type);
+        var range = new BoundRangeExpression(Endpoint(start, false), Endpoint(end, fromEnd), type, exclusive);
+        return new BoundSpreadElement(new BoundCollectionComprehensionExpression(type, range, local,
+            filtered ? new BoundTypeExpression(type) : null, new BoundLocalAccess(local), type));
+    }
+
     [Fact]
     public void InferenceAndTargetTypingShareOnlyTheSameDeclarationAndType()
     {
@@ -59,8 +116,10 @@ public sealed class ComprehensionBindingTests
         return result;
     }
 
-    private sealed class Services : ComprehensionServices
+    private sealed class Services : ComprehensionServices, CollectionLengthServices
     {
+        public object? EndpointValue(BoundExpression expression) => Assert.IsType<BoundLiteralExpression>(expression).Value;
+
         public BlockDeclarationState Declarations { get; } = new();
         public TypeSymbol Item { get; } = Named("A", "Example.Item");
         public TypeSymbol Key { get; } = Named("A", "Example.Key");
