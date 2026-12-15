@@ -2,7 +2,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : ComprehensionServices, CollectionLengthServices
+partial class BlockBinder : ComprehensionSourceServices, CollectionLengthServices
 {
     object? CollectionLengthServices.EndpointValue(BoundExpression expression)
     {
@@ -12,6 +12,41 @@ partial class BlockBinder : ComprehensionServices, CollectionLengthServices
             node => IsCheckedContext(SemanticModel.GetSyntax(node), defaultValue: true), out var value);
         return status == BoundNumericConstantEvaluator.Status.Constant ? value : null;
     }
+
+    TypeSymbol ComprehensionSourceServices.ErrorType => Compilation.ErrorTypeSymbol;
+
+    bool ComprehensionSourceServices.HasDictionaryEntryType
+        => Compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2") is NamedTypeSymbol;
+
+    ComprehensionSource ComprehensionSourceServices.BindRange(RangeExpressionSyntax syntax)
+    {
+        var (source, element) = BindIterationRange(syntax);
+        return new ComprehensionSource(source, element);
+    }
+
+    void ComprehensionSourceServices.CacheRange(RangeExpressionSyntax syntax, BoundExpression range)
+        => CacheBoundNode(syntax, range);
+
+    BoundExpression ComprehensionSourceServices.BindSource(ExpressionSyntax syntax)
+    {
+        var source = BindExpressionWithoutTargetType(syntax);
+        return HasExpressionErrors(source) ? AsErrorExpression(source) : source;
+    }
+
+    bool ComprehensionSourceServices.IsEnumerable(TypeSymbol type) => IsSpreadEnumerable(type);
+
+    TypeSymbol ComprehensionSourceServices.ElementType(TypeSymbol type) => GetSpreadElementType(type);
+
+    TypeSymbol ComprehensionSourceServices.ArrayType(TypeSymbol element) => Compilation.CreateArrayTypeSymbol(element);
+
+    ComprehensionBody ComprehensionSourceServices.BindCollectionBody(CollectionComprehensionElementSyntax syntax,
+        TypeSymbol item, TypeSymbol? target)
+        => BindComprehensionBody(this, syntax, syntax.BindingKeyword, syntax.Target, item, syntax.Condition, syntax.Selector, target);
+
+    ComprehensionBody ComprehensionSourceServices.BindDictionaryBody(DictionaryComprehensionElementSyntax syntax,
+        TypeSymbol item, TypeSymbol? key, TypeSymbol? value)
+        => BindComprehensionBody(this, syntax, syntax.BindingKeyword, syntax.Target, item, syntax.Condition,
+            syntax.KeySelector, key, syntax.ValueSelector, value);
 
     BlockDeclarationState ComprehensionServices.Declarations => _declarationState;
 

@@ -67,6 +67,73 @@ public sealed class ComprehensionBindingTests
     }
 
     [Fact]
+    public void RangeSpreadCachesSourceAndUsesTheIterationSlotAsSelector()
+    {
+        var services = new Services();
+        var syntax = Parse<CollectionComprehensionElementSyntax>("for i in 1..=4 => i");
+        var spread = ComprehensionSourceBinding.BindRangeElement(services, Assert.IsType<RangeExpressionSyntax>(syntax.Source));
+        var body = Assert.IsType<BoundCollectionComprehensionExpression>(spread!.Expression);
+        Assert.Same(body.Source, services.CachedRange);
+        Assert.Same(body.IterationLocal, Assert.IsType<BoundLocalAccess>(body.Selector).Local);
+        Assert.Same(services.Item, body.ElementType);
+        Assert.Equal(["range", "cache"], services.Events);
+    }
+
+    [Theory]
+    [InlineData("for i in 1..=4 => result", true)]
+    [InlineData("for i in values => result", false)]
+    public void CollectionSourceDeterminesIterationTypeIndependentlyOfSelector(string text, bool range)
+    {
+        var services = new Services();
+        var syntax = Parse<CollectionComprehensionElementSyntax>(text);
+        var bound = ComprehensionSourceBinding.BindCollection(services, new DiagnosticBag(), syntax, services.Value);
+        var body = Assert.IsType<BoundCollectionComprehensionExpression>(Assert.IsType<BoundSpreadElement>(bound).Expression);
+        Assert.Same(services.Item, body.IterationLocal.Type);
+        Assert.Same(services.Value, body.ElementType);
+        Assert.Equal<string>(range ? ["range", "cache", "register", "result"] : ["source", "register", "result"], services.Events);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DictionarySourceKeepsKeyAndValueTargetsSeparate(bool typed)
+    {
+        var services = new Services();
+        var syntax = Parse<DictionaryComprehensionElementSyntax>("for i in values => key: value");
+        var result = ComprehensionSourceBinding.BindDictionary(services, new DiagnosticBag(), syntax,
+            typed ? services.Key : null, typed ? services.Value : null);
+        Assert.Same(services.Item, result.IterationLocal.Type);
+        Assert.Same(typed ? services.Key : services.Item, result.KeyType);
+        Assert.Same(typed ? services.Value : services.Item, result.ValueType);
+        Assert.Equal("source", services.Events[0]);
+    }
+
+    [Fact]
+    public void MissingDictionaryEntryTypePreservesTheBoundFilterDuringRecovery()
+    {
+        var services = new Services { HasDictionaryEntryType = false };
+        var syntax = Parse<DictionaryComprehensionElementSyntax>("for i in values if keep => key: value");
+        var result = ComprehensionSourceBinding.BindDictionary(services, new DiagnosticBag(), syntax, null, null);
+        Assert.NotNull(result.Condition);
+        Assert.Same(services.Item, result.IterationLocal.Type);
+        Assert.IsType<BoundErrorExpression>(result.Source);
+        Assert.IsType<BoundErrorExpression>(result.KeySelector);
+        Assert.IsType<BoundErrorExpression>(result.ValueSelector);
+    }
+
+    [Fact]
+    public void InvalidSourceStopsBeforeBindingEitherSelector()
+    {
+        var services = new Services { InvalidSource = true };
+        var syntax = Parse<DictionaryComprehensionElementSyntax>("for i in missing => key: value");
+        var result = ComprehensionSourceBinding.BindDictionary(services, new DiagnosticBag(), syntax, null, null);
+        Assert.IsType<BoundErrorExpression>(result.Source);
+        Assert.Same(services.ErrorType, result.KeyType);
+        Assert.Same(services.ErrorType, result.ValueType);
+        Assert.Equal(["source"], services.Events);
+    }
+
+    [Fact]
     public void InferenceAndTargetTypingShareOnlyTheSameDeclarationAndType()
     {
         var services = new Services();
@@ -116,8 +183,46 @@ public sealed class ComprehensionBindingTests
         return result;
     }
 
-    private sealed class Services : ComprehensionServices, CollectionLengthServices
+    private sealed class Services : ComprehensionSourceServices, CollectionLengthServices
     {
+        public TypeSymbol ErrorType { get; } = Named("A", "Example.Error");
+        public bool HasDictionaryEntryType { get; init; } = true;
+        public bool InvalidSource { get; init; }
+        public BoundExpression? CachedRange { get; private set; }
+
+        public ComprehensionSource BindRange(RangeExpressionSyntax syntax)
+        {
+            Events.Add("range");
+            var source = Assert.IsType<BoundCollectionComprehensionExpression>(Range(this, 1, 4, false).Expression).Source;
+            return new ComprehensionSource(source, Item);
+        }
+
+        public void CacheRange(RangeExpressionSyntax syntax, BoundExpression range)
+        {
+            Events.Add("cache");
+            CachedRange = range;
+        }
+
+        public BoundExpression BindSource(ExpressionSyntax syntax)
+        {
+            Events.Add("source");
+            return InvalidSource ? new BoundErrorExpression(ErrorType) : new BoundTypeExpression(Key);
+        }
+
+        public bool IsEnumerable(TypeSymbol type) => ReferenceEquals(type, Key);
+        public TypeSymbol ElementType(TypeSymbol type) => Item;
+        public TypeSymbol ArrayType(TypeSymbol element) => element;
+
+        public ComprehensionBody BindCollectionBody(CollectionComprehensionElementSyntax syntax, TypeSymbol item, TypeSymbol? target)
+            => ComprehensionBinding.Bind(this, new DiagnosticBag(), syntax, syntax.BindingKeyword, syntax.Target,
+                item, syntax.Condition, syntax.Selector, target, null, null);
+
+        public ComprehensionBody BindDictionaryBody(DictionaryComprehensionElementSyntax syntax, TypeSymbol item,
+            TypeSymbol? key, TypeSymbol? value)
+            => ComprehensionBinding.Bind(this, new DiagnosticBag(), syntax, syntax.BindingKeyword, syntax.Target,
+                item, syntax.Condition, syntax.KeySelector, key, syntax.ValueSelector, value);
+
+
         public object? EndpointValue(BoundExpression expression) => Assert.IsType<BoundLiteralExpression>(expression).Value;
 
         public BlockDeclarationState Declarations { get; } = new();

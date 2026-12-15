@@ -10136,7 +10136,7 @@ partial class BlockBinder : BlockDeclarationBinder
             {
                 case ExpressionElementSyntax exprElem:
                     if (exprElem.Expression is RangeExpressionSyntax rangeExpression &&
-                        TryBindCollectionRangeElement(rangeExpression, out var rangeElement))
+                        ComprehensionSourceBinding.BindRangeElement(this, rangeExpression) is { } rangeElement)
                     {
                         boundElement = rangeElement;
                     }
@@ -10162,7 +10162,7 @@ partial class BlockBinder : BlockDeclarationBinder
                     elementNode = spreadElem.Expression;
                     break;
                 case CollectionComprehensionElementSyntax comprehensionElem:
-                    boundElement = BindCollectionComprehensionElement(comprehensionElem, collectionElementTargetType);
+                    boundElement = ComprehensionSourceBinding.BindCollection(this, _diagnostics, comprehensionElem, collectionElementTargetType);
                     elementNode = comprehensionElem.Source;
                     break;
                 default:
@@ -10642,7 +10642,7 @@ partial class BlockBinder : BlockDeclarationBinder
                     elements.Add(new DictionarySpreadBinding(spreadExpression));
                     break;
                 case DictionaryComprehensionElementSyntax comprehension:
-                    elements.Add(BindDictionaryComprehensionElement(comprehension, keyType, valueType));
+                    elements.Add(ComprehensionSourceBinding.BindDictionary(this, _diagnostics, comprehension, keyType, valueType));
                     break;
             }
         }
@@ -10759,7 +10759,7 @@ partial class BlockBinder : BlockDeclarationBinder
                     valueTypes.Add(spreadValueType);
                     break;
                 case DictionaryComprehensionElementSyntax comprehension:
-                    var boundComprehension = BindDictionaryComprehensionElement(comprehension, targetKeyType: null, targetValueType: null);
+                    var boundComprehension = ComprehensionSourceBinding.BindDictionary(this, _diagnostics, comprehension, null, null);
                     keyTypes.Add(boundComprehension.KeyType);
                     valueTypes.Add(boundComprehension.ValueType);
                     break;
@@ -11593,126 +11593,6 @@ partial class BlockBinder : BlockDeclarationBinder
         return runtimeType.FullName ?? runtimeType.Name;
     }
 
-    private BoundExpression BindCollectionComprehensionElement(
-        CollectionComprehensionElementSyntax syntax,
-        TypeSymbol? targetElementType)
-    {
-        BoundExpression source;
-        TypeSymbol iterationType;
-
-        if (syntax.Source is RangeExpressionSyntax rangeSource &&
-            TryBindCollectionComprehensionRangeSource(rangeSource, out var loweredRangeSource, out var rangeIterationType))
-        {
-            source = loweredRangeSource;
-            iterationType = rangeIterationType;
-            CacheBoundNode(syntax.Source, source);
-        }
-        else
-        {
-            source = BindExpressionWithoutTargetType(syntax.Source);
-            if (HasExpressionErrors(source))
-                return AsErrorExpression(source);
-
-            var sourceType = source.Type ?? Compilation.ErrorTypeSymbol;
-            if (!IsSpreadEnumerable(sourceType))
-            {
-                _diagnostics.ReportSpreadSourceMustBeEnumerable(
-                    sourceType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    syntax.Source.GetLocation());
-            }
-
-            iterationType = GetSpreadElementType(sourceType);
-        }
-
-        var body = BindComprehensionBody(this, syntax, syntax.BindingKeyword, syntax.Target, iterationType,
-            syntax.Condition, syntax.Selector, targetElementType);
-        var selector = body.Selector;
-        var selectorType = selector.Type ?? Compilation.ErrorTypeSymbol;
-        var resultArrayType = Compilation.CreateArrayTypeSymbol(selectorType);
-        var comprehension = new BoundCollectionComprehensionExpression(
-            resultArrayType,
-            source,
-            body.Local,
-            body.Condition,
-            selector,
-            selectorType);
-
-        return new BoundSpreadElement(comprehension);
-    }
-
-    private DictionaryComprehensionBinding BindDictionaryComprehensionElement(
-        DictionaryComprehensionElementSyntax syntax,
-        TypeSymbol? targetKeyType,
-        TypeSymbol? targetValueType)
-    {
-        BoundExpression source;
-        TypeSymbol iterationType;
-
-        if (syntax.Source is RangeExpressionSyntax rangeSource &&
-            TryBindCollectionComprehensionRangeSource(rangeSource, out var loweredRangeSource, out var rangeIterationType))
-        {
-            source = loweredRangeSource;
-            iterationType = rangeIterationType;
-            CacheBoundNode(syntax.Source, source);
-        }
-        else
-        {
-            source = BindExpressionWithoutTargetType(syntax.Source);
-            if (HasExpressionErrors(source))
-                return new DictionaryComprehensionBinding(
-                    AsErrorExpression(source),
-                    CreateTempLocal("__error", Compilation.ErrorTypeSymbol, syntax),
-                    condition: null,
-                    ErrorExpression(reason: BoundExpressionReason.TypeMismatch),
-                    ErrorExpression(reason: BoundExpressionReason.TypeMismatch),
-                    Compilation.ErrorTypeSymbol,
-                    Compilation.ErrorTypeSymbol);
-
-            var sourceType = source.Type ?? Compilation.ErrorTypeSymbol;
-            if (!IsSpreadEnumerable(sourceType))
-            {
-                _diagnostics.ReportSpreadSourceMustBeEnumerable(
-                    sourceType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    syntax.Source.GetLocation());
-            }
-
-            iterationType = GetSpreadElementType(sourceType);
-        }
-
-        var body = BindComprehensionBody(this, syntax, syntax.BindingKeyword, syntax.Target, iterationType,
-            syntax.Condition, syntax.KeySelector, targetKeyType, syntax.ValueSelector, targetValueType);
-        var iterationLocal = body.Local;
-        var condition = body.Condition;
-        var keySelector = body.Selector;
-        var valueSelector = body.Value!;
-        var keyType = targetKeyType is not null && targetKeyType.TypeKind != TypeKind.Error
-            ? targetKeyType
-            : keySelector.Type ?? Compilation.ErrorTypeSymbol;
-        var valueType = targetValueType is not null && targetValueType.TypeKind != TypeKind.Error
-            ? targetValueType
-            : valueSelector.Type ?? Compilation.ErrorTypeSymbol;
-
-        var keyValuePairDefinition = Compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2") as NamedTypeSymbol;
-        if (keyValuePairDefinition is null)
-            return new DictionaryComprehensionBinding(
-                ErrorExpression(reason: BoundExpressionReason.TypeMismatch),
-                iterationLocal,
-                condition,
-                ErrorExpression(reason: BoundExpressionReason.TypeMismatch),
-                ErrorExpression(reason: BoundExpressionReason.TypeMismatch),
-                Compilation.ErrorTypeSymbol,
-                Compilation.ErrorTypeSymbol);
-
-        return new DictionaryComprehensionBinding(
-            source,
-            iterationLocal,
-            condition,
-            keySelector,
-            valueSelector,
-            keyType,
-            valueType);
-    }
-
     private BoundExpression BindBooleanComprehensionCondition(ExpressionSyntax conditionSyntax)
     {
         var condition = BindExpression(conditionSyntax);
@@ -11753,36 +11633,6 @@ partial class BlockBinder : BlockDeclarationBinder
 
     protected virtual void OnComprehensionTargetBound(IdentifierNameSyntax syntax, LocalSymbol local)
     {
-    }
-
-    private bool TryBindCollectionRangeElement(RangeExpressionSyntax rangeSyntax, out BoundExpression result)
-    {
-        result = ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
-
-        if (!TryBindCollectionComprehensionRangeSource(rangeSyntax, out var loweredRangeSource, out var iterationType))
-            return false;
-
-        var iterationLocal = CreateTempLocal("__rangeItem", iterationType, rangeSyntax);
-        var comprehension = new BoundCollectionComprehensionExpression(
-            Compilation.CreateArrayTypeSymbol(iterationType),
-            loweredRangeSource,
-            iterationLocal,
-            condition: null,
-            selector: new BoundLocalAccess(iterationLocal),
-            iterationType);
-
-        result = new BoundSpreadElement(comprehension);
-        CacheBoundNode(rangeSyntax, loweredRangeSource);
-        return true;
-    }
-
-    private bool TryBindCollectionComprehensionRangeSource(
-        RangeExpressionSyntax rangeSyntax,
-        out BoundExpression loweredSource,
-        out TypeSymbol iterationType)
-    {
-        (loweredSource, iterationType) = BindIterationRange(rangeSyntax);
-        return loweredSource is BoundRangeExpression;
     }
 
     private int? GetKnownArrayLength(IReadOnlyList<BoundExpression> elements, SyntaxNode syntax)

@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Comprehension sources and bare ranges (2026-12-15)
+
+C# and Raven share one source-binding path for collection and dictionary
+comprehensions. Ordinary sources bind without a selector target. Ranges
+reuse iteration binding and cache their source expression. A bare range
+uses the iteration slot as its selector and no longer allocates an error
+expression on success. A source error stops binding before the body.
+The host supplies enumeration, array construction and the existing
+dictionary entry type availability check.
+
+The .NET 11 run passed 212 focused tests, including host-side neoCLR
+collection default checks, and 6,439 C# parity cases. The isolated
+Raven build passed 249 shared tests and IL verification with the
+preceding temporary reference adjustments. These component tests do not
+establish native neoCLR execution or a full bootstrap.
+
 ## Array length inference and overflow (2026-12-15)
 
 C# and Raven count fixed spreads and identity range comprehensions in

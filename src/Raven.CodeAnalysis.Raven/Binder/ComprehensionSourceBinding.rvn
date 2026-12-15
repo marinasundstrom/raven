@@ -1,0 +1,117 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface ComprehensionSourceServices : ComprehensionServices {
+    val ErrorType: TypeSymbol { get; }
+
+    val HasDictionaryEntryType: bool { get; }
+
+    func BindRange(syntax: RangeExpressionSyntax) -> ComprehensionSource
+
+    func CacheRange(syntax: RangeExpressionSyntax, range: BoundExpression) -> unit
+
+    func BindSource(syntax: ExpressionSyntax) -> BoundExpression
+
+    func IsEnumerable(type: TypeSymbol) -> bool
+
+    func ElementType(type: TypeSymbol) -> TypeSymbol
+
+    func ArrayType(element: TypeSymbol) -> TypeSymbol
+
+    func BindCollectionBody(syntax: CollectionComprehensionElementSyntax, item: TypeSymbol,
+        target: TypeSymbol?) -> ComprehensionBody
+
+    func BindDictionaryBody(syntax: DictionaryComprehensionElementSyntax, item: TypeSymbol,
+        key: TypeSymbol?, value: TypeSymbol?) -> ComprehensionBody
+}
+
+internal readonly record struct ComprehensionSource(Expression: BoundExpression, Element: TypeSymbol)
+
+internal static class ComprehensionSourceBinding {
+    internal static func BindCollection(services: ComprehensionSourceServices, diagnostics: DiagnosticBag,
+        syntax: CollectionComprehensionElementSyntax, target: TypeSymbol?) -> BoundExpression {
+        let source = Bind(services, diagnostics, syntax.Source)
+        if let error: BoundErrorExpression = source.Expression {
+            return error
+        }
+
+        let body = services.BindCollectionBody(syntax, source.Element, target)
+        let element = body.Selector.Type ?? services.ErrorType
+        return BoundSpreadElement(BoundCollectionComprehensionExpression(services.ArrayType(element),
+            source.Expression, body.Local, body.Condition, body.Selector, element))
+    }
+
+    internal static func BindDictionary(services: ComprehensionSourceServices, diagnostics: DiagnosticBag,
+        syntax: DictionaryComprehensionElementSyntax, key: TypeSymbol?, value: TypeSymbol?) -> DictionaryComprehensionBinding {
+        let source = Bind(services, diagnostics, syntax.Source)
+        if let error: BoundErrorExpression = source.Expression {
+            return InvalidDictionary(services.ErrorType, error,
+                services.CreateIterationLocal("__error", services.ErrorType, syntax), null)
+        }
+
+        let body = services.BindDictionaryBody(syntax, source.Element, key, value)
+        if !services.HasDictionaryEntryType {
+            return InvalidDictionary(services.ErrorType, Mismatch(services.ErrorType), body.Local, body.Condition)
+        }
+
+        let selector: BoundExpression = body.Value else {
+            return InvalidDictionary(services.ErrorType, Mismatch(services.ErrorType), body.Local, body.Condition)
+        }
+        let keyType = if key is TypeSymbol k && k.TypeKind != TypeKind.Error {
+            k
+        } else {
+            body.Selector.Type ?? services.ErrorType
+        }
+        let valueType = if value is TypeSymbol v && v.TypeKind != TypeKind.Error {
+            v
+        } else {
+            selector.Type ?? services.ErrorType
+        }
+        return DictionaryComprehensionBinding(source.Expression, body.Local, body.Condition, body.Selector, selector, keyType, valueType)
+    }
+
+    private static func Mismatch(type: TypeSymbol) -> BoundErrorExpression =>
+        BoundErrorExpression(type, null, BoundExpressionReason.TypeMismatch)
+
+    private static func InvalidDictionary(type: TypeSymbol, source: BoundExpression,
+        local: LocalSymbol, condition: BoundExpression?) -> DictionaryComprehensionBinding =>
+        DictionaryComprehensionBinding(source, local, condition, Mismatch(type), Mismatch(type), type, type)
+
+    internal static func BindRangeElement(services: ComprehensionSourceServices, syntax: RangeExpressionSyntax) -> BoundSpreadElement? {
+        let source = services.BindRange(syntax)
+        if source.Expression is not BoundRangeExpression {
+            return null
+        }
+
+        let local = services.CreateIterationLocal("__rangeItem", source.Element, syntax)
+        let comprehension = BoundCollectionComprehensionExpression(services.ArrayType(source.Element),
+            source.Expression, local, null, BoundLocalAccess(local), source.Element)
+        services.CacheRange(syntax, source.Expression)
+        return BoundSpreadElement(comprehension)
+    }
+
+    private static func Bind(services: ComprehensionSourceServices, diagnostics: DiagnosticBag,
+        syntax: ExpressionSyntax) -> ComprehensionSource {
+        if let range: RangeExpressionSyntax = syntax {
+            let source = services.BindRange(range)
+            if source.Expression is BoundRangeExpression {
+                services.CacheRange(range, source.Expression)
+                return source
+            }
+        }
+
+        // Selector targets never supply a contextual type for the source.
+        let expression = services.BindSource(syntax)
+        if expression is BoundErrorExpression {
+            return ComprehensionSource(expression, services.ErrorType)
+        }
+
+        let type = expression.Type ?? services.ErrorType
+        if !services.IsEnumerable(type) {
+            DiagnosticBagExtensions.ReportSpreadSourceMustBeEnumerable(diagnostics,
+                type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation())
+        }
+        return ComprehensionSource(expression, services.ElementType(type))
+    }
+}
