@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Fixed incremental lookups on detached syntax nodes and distinguished transferred diagnostics from results computed in the current snapshot in reuse tests.
+
 - 2026-12-15: Applied implicit constant conversions to simple assignments, including array and indexer writes and conditional assignments.
 
 - 2026-12-15: Fixed invalid .NET delegates created from interface methods on generic receivers, including struct implementations.

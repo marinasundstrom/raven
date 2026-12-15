@@ -1,5 +1,13 @@
 # Runtime Contracts
 
+## Tree-local incremental state (2026-12-15)
+
+Incremental descriptor reads on detached nodes return a miss. Writes
+without a syntax tree are ignored. The test query for transferred
+diagnostics now checks only state carried between snapshots. Ordinary
+semantic queries continue to prefer current results. This policy is
+shared across compiler targets and does not change runtime metadata.
+
 ## Constant conversions on assignment (2026-12-15)
 
 The shared binder classifies the right-hand expression against the

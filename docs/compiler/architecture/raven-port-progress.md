@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Incremental compilation state (2026-12-15)
+
+Ported tree-local descriptor storage, change tracking, matched owners
+and semantic diagnostic lookup to `Compilation.IncrementalState.rvn`.
+The C# partial now owns the same operations. A shared lookup order
+within each implementation replaces per-descriptor callbacks. It checks
+current and exact results before looking up an owner for relative reuse.
+
+The five shared C# tests cover detached nodes, tree isolation, function
+rebinding roots, lookup precedence and change tracking. The isolated
+Raven build uses the existing diagnostic descriptor declaration from
+`SemanticModel.BoundDiagnostics.rvn`. Building transfer tables and
+remapping keys between snapshots remain separate porting work.
+
 ## Incremental symbol descriptors (2026-12-15)
 
 Ported selection of a declaration in the queried tree and location-based

@@ -7,6 +7,11 @@ Semantic analysis is orchestrated by the `Compilation` and its per-tree
 `SemanticModel`. Together they resolve symbols, infer types, track diagnostics,
 and expose higher-level views such as operations.
 
+Incremental binding looks for a current result before consulting a reused
+tree or a matched executable owner. Detached syntax nodes have no tree
+identity and cannot read or publish these descriptors. Callers continue to
+use the ordinary semantic model queries for attached nodes.
+
 ---
 
 ## Building a compilation

@@ -1,0 +1,397 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Concurrent.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Text.*
+
+public open partial class Compilation {
+    private readonly field _descriptorState: DescriptorState = DescriptorState()
+
+    private field _incrementalState: IncrementalCompilationState?
+
+    internal readonly record struct VisibleValueScopeKey(Span: TextSpan, Kind: SyntaxKind)
+
+    internal readonly record struct VisibleValueDeclarationNodeDescriptor(Span: TextSpan, Kind: SyntaxKind)
+
+    internal readonly record struct VisibleValueDeclarationDescriptor(Name: string, Start: int, Declaration: VisibleValueDeclarationNodeDescriptor)
+
+    internal readonly record struct VisibleValueDeclaration(Name: string, Start: int, DeclarationNode: SyntaxNode)
+
+    internal readonly record struct NodeInterestSymbolKey(Span: TextSpan, Kind: SyntaxKind)
+
+    internal readonly record struct ContextualBindingRootKey(Span: TextSpan, Kind: SyntaxKind)
+
+    internal readonly record struct ContextualBindingRootDescriptor(Span: TextSpan, Kind: SyntaxKind)
+
+    internal readonly record struct InterestBindingRootKey(Span: TextSpan, Kind: SyntaxKind)
+
+    internal readonly record struct InterestBindingRootDescriptor(Span: TextSpan, Kind: SyntaxKind)
+
+    internal readonly record struct ExecutableOwnerKey(Span: TextSpan, Kind: SyntaxKind)
+
+    internal readonly record struct FunctionExpressionRebindRootKey(Span: TextSpan, Kind: SyntaxKind)
+
+    internal readonly record struct FunctionExpressionRebindRootDescriptor(Span: TextSpan, Kind: SyntaxKind)
+
+    internal readonly record struct BinderParentAnchorKey(Span: TextSpan, Kind: SyntaxKind)
+
+    internal readonly record struct BinderParentAnchorDescriptor(Span: TextSpan, Kind: SyntaxKind)
+
+    internal class DescriptorState {
+        val VisibleValueScopeDeclarations: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<VisibleValueScopeKey, ImmutableArray<VisibleValueDeclarationDescriptor>>> { get; } =
+            ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<VisibleValueScopeKey, ImmutableArray<VisibleValueDeclarationDescriptor>>>()
+
+        val VisibleValueScopeDeclarationsByOwner: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, ImmutableArray<VisibleValueDeclarationDescriptor>>> { get; } =
+            ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, ImmutableArray<VisibleValueDeclarationDescriptor>>>()
+
+        val NodeInterestSymbolDescriptors: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<NodeInterestSymbolKey, NodeInterestSymbolDescriptor>> { get; } =
+            ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<NodeInterestSymbolKey, NodeInterestSymbolDescriptor>>()
+
+        val NodeInterestSymbolDescriptorsByOwner: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, NodeInterestSymbolDescriptor>> { get; } =
+            ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, NodeInterestSymbolDescriptor>>()
+
+        val ContextualBindingRootDescriptors: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<ContextualBindingRootKey, ContextualBindingRootDescriptor>> { get; } =
+            ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<ContextualBindingRootKey, ContextualBindingRootDescriptor>>()
+
+        val ContextualBindingRootDescriptorsByOwner: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, ContextualBindingRootDescriptor>> { get; } =
+            ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, ContextualBindingRootDescriptor>>()
+
+        val InterestBindingRootDescriptors: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<InterestBindingRootKey, InterestBindingRootDescriptor>> { get; } =
+            ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<InterestBindingRootKey, InterestBindingRootDescriptor>>()
+
+        val InterestBindingRootDescriptorsByOwner: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, InterestBindingRootDescriptor>> { get; } =
+            ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, InterestBindingRootDescriptor>>()
+
+        val ExecutableOwnerDescriptors: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<ExecutableOwnerKey, ExecutableOwnerDescriptor>> { get; } =
+            ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<ExecutableOwnerKey, ExecutableOwnerDescriptor>>()
+
+        val FunctionExpressionRebindRootDescriptors: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<FunctionExpressionRebindRootKey, FunctionExpressionRebindRootDescriptor>> { get; } =
+            ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<FunctionExpressionRebindRootKey, FunctionExpressionRebindRootDescriptor>>()
+
+        val FunctionExpressionRebindRootDescriptorsByOwner: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, FunctionExpressionRebindRootDescriptor>> { get; } =
+            ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, FunctionExpressionRebindRootDescriptor>>()
+
+        val BinderParentAnchorDescriptors: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<BinderParentAnchorKey, BinderParentAnchorDescriptor>> { get; } =
+            ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<BinderParentAnchorKey, BinderParentAnchorDescriptor>>()
+
+        val BinderParentAnchorDescriptorsByOwner: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, BinderParentAnchorDescriptor>> { get; } =
+            ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, BinderParentAnchorDescriptor>>()
+
+        val SemanticDiagnosticsByOwner: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<ExecutableOwnerDescriptor, ImmutableArray<SemanticDiagnosticDescriptor>>> { get; } =
+            ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<ExecutableOwnerDescriptor, ImmutableArray<SemanticDiagnosticDescriptor>>>()
+
+        val SemanticDiagnosticsByRelativeOwner: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, ImmutableArray<SemanticDiagnosticDescriptor>>> { get; } =
+            ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, ImmutableArray<SemanticDiagnosticDescriptor>>>()
+
+        val ChangedExecutableOwnerDescriptors: ConcurrentDictionary<SyntaxTree, ImmutableHashSet<ExecutableOwnerDescriptor>> { get; } =
+            ConcurrentDictionary<SyntaxTree, ImmutableHashSet<ExecutableOwnerDescriptor>>()
+
+        val MatchedExecutableOwners: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<ExecutableOwnerDescriptor, MatchedExecutableOwner>> { get; } =
+            ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<ExecutableOwnerDescriptor, MatchedExecutableOwner>>()
+
+        val ExecutableOwnerChanges: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<ExecutableOwnerDescriptor, OwnerRelativeTextChange>> { get; } =
+            ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<ExecutableOwnerDescriptor, OwnerRelativeTextChange>>()
+
+        val SemanticDiagnosticTransferBlockedSyntaxTrees: ConcurrentDictionary<SyntaxTree, byte> { get; } =
+            ConcurrentDictionary<SyntaxTree, byte>()
+    }
+
+    internal class IncrementalCompilationState {
+        val VisibleValueScopeDeclarations: Dictionary<SyntaxTree, Dictionary<VisibleValueScopeKey, ImmutableArray<VisibleValueDeclarationDescriptor>>> { get; } =
+            Dictionary<SyntaxTree, Dictionary<VisibleValueScopeKey, ImmutableArray<VisibleValueDeclarationDescriptor>>>()
+
+        val VisibleValueScopeDeclarationsByOwner: Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, ImmutableArray<VisibleValueDeclarationDescriptor>>> { get; } =
+            Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, ImmutableArray<VisibleValueDeclarationDescriptor>>>()
+
+        val NodeInterestSymbolDescriptors: Dictionary<SyntaxTree, Dictionary<NodeInterestSymbolKey, NodeInterestSymbolDescriptor>> { get; } =
+            Dictionary<SyntaxTree, Dictionary<NodeInterestSymbolKey, NodeInterestSymbolDescriptor>>()
+
+        val NodeInterestSymbolDescriptorsByOwner: Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, NodeInterestSymbolDescriptor>> { get; } =
+            Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, NodeInterestSymbolDescriptor>>()
+
+        val ContextualBindingRootDescriptors: Dictionary<SyntaxTree, Dictionary<ContextualBindingRootKey, ContextualBindingRootDescriptor>> { get; } =
+            Dictionary<SyntaxTree, Dictionary<ContextualBindingRootKey, ContextualBindingRootDescriptor>>()
+
+        val ContextualBindingRootDescriptorsByOwner: Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, ContextualBindingRootDescriptor>> { get; } =
+            Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, ContextualBindingRootDescriptor>>()
+
+        val InterestBindingRootDescriptors: Dictionary<SyntaxTree, Dictionary<InterestBindingRootKey, InterestBindingRootDescriptor>> { get; } =
+            Dictionary<SyntaxTree, Dictionary<InterestBindingRootKey, InterestBindingRootDescriptor>>()
+
+        val InterestBindingRootDescriptorsByOwner: Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, InterestBindingRootDescriptor>> { get; } =
+            Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, InterestBindingRootDescriptor>>()
+
+        val ExecutableOwnerDescriptors: Dictionary<SyntaxTree, Dictionary<ExecutableOwnerKey, ExecutableOwnerDescriptor>> { get; } =
+            Dictionary<SyntaxTree, Dictionary<ExecutableOwnerKey, ExecutableOwnerDescriptor>>()
+
+        val FunctionExpressionRebindRootDescriptors: Dictionary<SyntaxTree, Dictionary<FunctionExpressionRebindRootKey, FunctionExpressionRebindRootDescriptor>> { get; } =
+            Dictionary<SyntaxTree, Dictionary<FunctionExpressionRebindRootKey, FunctionExpressionRebindRootDescriptor>>()
+
+        val FunctionExpressionRebindRootDescriptorsByOwner: Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, FunctionExpressionRebindRootDescriptor>> { get; } =
+            Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, FunctionExpressionRebindRootDescriptor>>()
+
+        val BinderParentAnchorDescriptors: Dictionary<SyntaxTree, Dictionary<BinderParentAnchorKey, BinderParentAnchorDescriptor>> { get; } =
+            Dictionary<SyntaxTree, Dictionary<BinderParentAnchorKey, BinderParentAnchorDescriptor>>()
+
+        val BinderParentAnchorDescriptorsByOwner: Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, BinderParentAnchorDescriptor>> { get; } =
+            Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, BinderParentAnchorDescriptor>>()
+
+        val SemanticDiagnosticsByOwner: Dictionary<SyntaxTree, Dictionary<ExecutableOwnerDescriptor, ImmutableArray<SemanticDiagnosticDescriptor>>> { get; } =
+            Dictionary<SyntaxTree, Dictionary<ExecutableOwnerDescriptor, ImmutableArray<SemanticDiagnosticDescriptor>>>()
+
+        val SemanticDiagnosticsByRelativeOwner: Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, ImmutableArray<SemanticDiagnosticDescriptor>>> { get; } =
+            Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, ImmutableArray<SemanticDiagnosticDescriptor>>>()
+    }
+
+    internal func InitializeIncrementalState(state: IncrementalCompilationState?) {
+        _incrementalState = state
+    }
+
+    private static func TryGetSyntaxOnlyExecutableOwnerDescriptor(node: SyntaxNode, out descriptor: ExecutableOwnerDescriptor) -> bool {
+        if let owner: SyntaxNode = IncrementalExecutableOwnerAnalyzer.FindSyntaxOwner(node) {
+            descriptor = ExecutableOwnerDescriptor(owner.Span, owner.Kind)
+            return true
+        }
+
+        descriptor = default
+        return false
+    }
+
+    private static func RelativeKey(node: SyntaxNode, owner: ExecutableOwnerDescriptor) -> OwnerRelativeDescriptorKey {
+        let span = node.Span
+        return OwnerRelativeDescriptorKey(owner, span.Start - owner.Span.Start, span.Length, node.Kind)
+    }
+
+    // Current results win, then exact transfers. Resolve the owner only on a relative lookup.
+    private func TryReadDescriptor<TKey, TValue>(
+        node: SyntaxNode, key: TKey,
+        current: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<TKey, TValue>>?,
+        exact: Dictionary<SyntaxTree, Dictionary<TKey, TValue>>?,
+        relative: Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, TValue>>?,
+        out value: TValue) -> bool where TKey: struct where TValue: struct {
+        value = default
+        let tree: SyntaxTree = node.SyntaxTree else {
+            return false
+        }
+
+        if let table: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<TKey, TValue>> = current {
+            if table.TryGetValue(tree, out let live) && live.TryGetValue(key, out value) {
+                return true
+            }
+        }
+
+        if let transferred: Dictionary<SyntaxTree, Dictionary<TKey, TValue>> = exact {
+            if transferred.TryGetValue(tree, out let reused) && reused.TryGetValue(key, out value) {
+                return true
+            }
+        }
+
+        let owners: Dictionary<SyntaxTree, Dictionary<OwnerRelativeDescriptorKey, TValue>> = relative else {
+            return false
+        }
+
+        return owners.TryGetValue(tree, out let entries) &&
+            TryGetMatchedExecutableOwner(node, out let found) &&
+            entries.TryGetValue(RelativeKey(node, found.CurrentOwner), out value)
+    }
+
+    private static func StoreDescriptor<TKey, TValue>(
+        node: SyntaxNode, key: TKey, value: TValue,
+        current: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<TKey, TValue>>,
+        relative: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, TValue>>?) where TKey: struct where TValue: struct {
+        let tree: SyntaxTree = node.SyntaxTree else {
+            return
+        }
+
+        current.GetOrAdd(tree, static func(_) => ConcurrentDictionary<TKey, TValue>())[key] = value
+        let owners: ConcurrentDictionary<SyntaxTree, ConcurrentDictionary<OwnerRelativeDescriptorKey, TValue>> = relative else {
+            return
+        }
+
+        if TryGetSyntaxOnlyExecutableOwnerDescriptor(node, out let owner) {
+            owners.GetOrAdd(tree, static func(_) => ConcurrentDictionary<OwnerRelativeDescriptorKey, TValue>())[RelativeKey(node, owner)] = value
+        }
+    }
+
+    internal func TryGetVisibleValueScopeDeclarations(scopeNode: SyntaxNode, out declarations: ImmutableArray<VisibleValueDeclarationDescriptor>) -> bool =>
+        TryReadDescriptor(scopeNode, VisibleValueScopeKey(scopeNode.Span, scopeNode.Kind), _descriptorState.VisibleValueScopeDeclarations,
+            _incrementalState?.VisibleValueScopeDeclarations, _incrementalState?.VisibleValueScopeDeclarationsByOwner, out declarations)
+
+    internal func StoreVisibleValueScopeDeclarations(scopeNode: SyntaxNode, declarations: ImmutableArray<VisibleValueDeclarationDescriptor>) {
+        StoreDescriptor(scopeNode, VisibleValueScopeKey(scopeNode.Span, scopeNode.Kind), declarations,
+            _descriptorState.VisibleValueScopeDeclarations, _descriptorState.VisibleValueScopeDeclarationsByOwner)
+    }
+
+    internal func HasTransferredVisibleValueScopeDeclarationsForTesting(scopeNode: SyntaxNode) -> bool =>
+        TryReadDescriptor(scopeNode, VisibleValueScopeKey(scopeNode.Span, scopeNode.Kind), null,
+            _incrementalState?.VisibleValueScopeDeclarations, _incrementalState?.VisibleValueScopeDeclarationsByOwner, out _)
+
+    internal func TryGetNodeInterestSymbolDescriptor(node: SyntaxNode, out descriptor: NodeInterestSymbolDescriptor) -> bool =>
+        TryReadDescriptor(node, NodeInterestSymbolKey(node.Span, node.Kind), _descriptorState.NodeInterestSymbolDescriptors,
+            _incrementalState?.NodeInterestSymbolDescriptors, _incrementalState?.NodeInterestSymbolDescriptorsByOwner, out descriptor)
+
+    internal func StoreNodeInterestSymbolDescriptor(node: SyntaxNode, descriptor: NodeInterestSymbolDescriptor) {
+        StoreDescriptor(node, NodeInterestSymbolKey(node.Span, node.Kind), descriptor,
+            _descriptorState.NodeInterestSymbolDescriptors, _descriptorState.NodeInterestSymbolDescriptorsByOwner)
+    }
+
+    internal func HasTransferredNodeInterestSymbolDescriptorForTesting(node: SyntaxNode) -> bool =>
+        TryReadDescriptor(node, NodeInterestSymbolKey(node.Span, node.Kind), null,
+            _incrementalState?.NodeInterestSymbolDescriptors, _incrementalState?.NodeInterestSymbolDescriptorsByOwner, out _)
+
+    internal func TryGetContextualBindingRootDescriptor(node: SyntaxNode, out descriptor: ContextualBindingRootDescriptor) -> bool =>
+        TryReadDescriptor(node, ContextualBindingRootKey(node.Span, node.Kind), _descriptorState.ContextualBindingRootDescriptors,
+            _incrementalState?.ContextualBindingRootDescriptors, _incrementalState?.ContextualBindingRootDescriptorsByOwner, out descriptor)
+
+    internal func StoreContextualBindingRootDescriptor(node: SyntaxNode, descriptor: ContextualBindingRootDescriptor) {
+        StoreDescriptor(node, ContextualBindingRootKey(node.Span, node.Kind), descriptor,
+            _descriptorState.ContextualBindingRootDescriptors, _descriptorState.ContextualBindingRootDescriptorsByOwner)
+    }
+
+    internal func HasTransferredContextualBindingRootDescriptorForTesting(node: SyntaxNode) -> bool =>
+        TryReadDescriptor(node, ContextualBindingRootKey(node.Span, node.Kind), null,
+            _incrementalState?.ContextualBindingRootDescriptors, _incrementalState?.ContextualBindingRootDescriptorsByOwner, out _)
+
+    internal func TryGetInterestBindingRootDescriptor(node: SyntaxNode, out descriptor: InterestBindingRootDescriptor) -> bool =>
+        TryReadDescriptor(node, InterestBindingRootKey(node.Span, node.Kind), _descriptorState.InterestBindingRootDescriptors,
+            _incrementalState?.InterestBindingRootDescriptors, _incrementalState?.InterestBindingRootDescriptorsByOwner, out descriptor)
+
+    internal func StoreInterestBindingRootDescriptor(node: SyntaxNode, descriptor: InterestBindingRootDescriptor) {
+        StoreDescriptor(node, InterestBindingRootKey(node.Span, node.Kind), descriptor,
+            _descriptorState.InterestBindingRootDescriptors, _descriptorState.InterestBindingRootDescriptorsByOwner)
+    }
+
+    internal func HasTransferredInterestBindingRootDescriptorForTesting(node: SyntaxNode) -> bool =>
+        TryReadDescriptor(node, InterestBindingRootKey(node.Span, node.Kind), null,
+            _incrementalState?.InterestBindingRootDescriptors, _incrementalState?.InterestBindingRootDescriptorsByOwner, out _)
+
+    internal func TryGetExecutableOwnerDescriptor(node: SyntaxNode, out descriptor: ExecutableOwnerDescriptor) -> bool =>
+        TryReadDescriptor(node, ExecutableOwnerKey(node.Span, node.Kind), _descriptorState.ExecutableOwnerDescriptors,
+            _incrementalState?.ExecutableOwnerDescriptors, null, out descriptor)
+
+    internal func StoreExecutableOwnerDescriptor(node: SyntaxNode, descriptor: ExecutableOwnerDescriptor) {
+        StoreDescriptor(node, ExecutableOwnerKey(node.Span, node.Kind), descriptor,
+            _descriptorState.ExecutableOwnerDescriptors, null)
+    }
+
+    internal func TryGetFunctionExpressionRebindRootDescriptor(functionExpression: FunctionExpressionSyntax, out descriptor: FunctionExpressionRebindRootDescriptor) -> bool =>
+        TryReadDescriptor(functionExpression, FunctionExpressionRebindRootKey(functionExpression.Span, functionExpression.Kind), _descriptorState.FunctionExpressionRebindRootDescriptors,
+            _incrementalState?.FunctionExpressionRebindRootDescriptors, _incrementalState?.FunctionExpressionRebindRootDescriptorsByOwner, out descriptor)
+
+    internal func StoreFunctionExpressionRebindRootDescriptor(functionExpression: FunctionExpressionSyntax, descriptor: FunctionExpressionRebindRootDescriptor) {
+        StoreDescriptor(functionExpression, FunctionExpressionRebindRootKey(functionExpression.Span, functionExpression.Kind), descriptor,
+            _descriptorState.FunctionExpressionRebindRootDescriptors, _descriptorState.FunctionExpressionRebindRootDescriptorsByOwner)
+    }
+
+    internal func HasTransferredFunctionExpressionRebindRootDescriptorForTesting(functionExpression: FunctionExpressionSyntax) -> bool =>
+        TryReadDescriptor(functionExpression, FunctionExpressionRebindRootKey(functionExpression.Span, functionExpression.Kind), null,
+            _incrementalState?.FunctionExpressionRebindRootDescriptors, _incrementalState?.FunctionExpressionRebindRootDescriptorsByOwner, out _)
+
+    internal func TryGetBinderParentAnchorDescriptor(node: SyntaxNode, out descriptor: BinderParentAnchorDescriptor) -> bool =>
+        TryReadDescriptor(node, BinderParentAnchorKey(node.Span, node.Kind), _descriptorState.BinderParentAnchorDescriptors,
+            _incrementalState?.BinderParentAnchorDescriptors, _incrementalState?.BinderParentAnchorDescriptorsByOwner, out descriptor)
+
+    internal func StoreBinderParentAnchorDescriptor(node: SyntaxNode, descriptor: BinderParentAnchorDescriptor) {
+        StoreDescriptor(node, BinderParentAnchorKey(node.Span, node.Kind), descriptor,
+            _descriptorState.BinderParentAnchorDescriptors, _descriptorState.BinderParentAnchorDescriptorsByOwner)
+    }
+
+    internal func HasTransferredBinderParentAnchorDescriptorForTesting(node: SyntaxNode) -> bool =>
+        TryReadDescriptor(node, BinderParentAnchorKey(node.Span, node.Kind), null,
+            _incrementalState?.BinderParentAnchorDescriptors, _incrementalState?.BinderParentAnchorDescriptorsByOwner, out _)
+
+    internal func RegisterChangedExecutableOwnerDescriptors(syntaxTree: SyntaxTree, descriptors: ImmutableArray<ExecutableOwnerDescriptor>) {
+        _descriptorState.ChangedExecutableOwnerDescriptors[syntaxTree] = if descriptors.IsDefaultOrEmpty {
+            ImmutableHashSet<ExecutableOwnerDescriptor>.Empty
+        } else {
+            descriptors.ToImmutableHashSet()
+        }
+    }
+
+    internal func RegisterExecutableOwnerChanges(syntaxTree: SyntaxTree, ownerChanges: ImmutableDictionary<ExecutableOwnerDescriptor, OwnerRelativeTextChange>) {
+        if ownerChanges.IsEmpty {
+            return
+        }
+
+        let map = _descriptorState.ExecutableOwnerChanges.GetOrAdd(syntaxTree, static func(_) => ConcurrentDictionary<ExecutableOwnerDescriptor, OwnerRelativeTextChange>())
+        for entry in ownerChanges {
+            map[entry.Key] = entry.Value
+        }
+    }
+
+    internal func RegisterMatchedExecutableOwners(syntaxTree: SyntaxTree, matches: ImmutableArray<MatchedExecutableOwner>) {
+        if matches.IsDefaultOrEmpty {
+            return
+        }
+
+        let map = _descriptorState.MatchedExecutableOwners.GetOrAdd(syntaxTree, static func(_) => ConcurrentDictionary<ExecutableOwnerDescriptor, MatchedExecutableOwner>())
+        for entry in matches {
+            map[entry.CurrentOwner] = entry
+        }
+    }
+
+    internal func RegisterSemanticDiagnosticTransferBlocked(syntaxTree: SyntaxTree) {
+        _descriptorState.SemanticDiagnosticTransferBlockedSyntaxTrees[syntaxTree] = 0
+    }
+
+    internal func IsSemanticDiagnosticTransferBlocked(syntaxTree: SyntaxTree) -> bool =>
+        _descriptorState.SemanticDiagnosticTransferBlockedSyntaxTrees.ContainsKey(syntaxTree)
+
+    internal func IsChangedExecutableOwner(node: SyntaxNode) -> bool =>
+        node.SyntaxTree is SyntaxTree tree && _descriptorState.ChangedExecutableOwnerDescriptors.TryGetValue(tree, out let descriptors) &&
+            descriptors.Contains(ExecutableOwnerDescriptor(node.Span, node.Kind))
+
+    internal func TryGetExecutableOwnerChange(node: SyntaxNode, out change: OwnerRelativeTextChange) -> bool {
+        change = default
+        return node.SyntaxTree is SyntaxTree tree && _descriptorState.ExecutableOwnerChanges.TryGetValue(tree, out let changes) &&
+            changes.TryGetValue(ExecutableOwnerDescriptor(node.Span, node.Kind), out change)
+    }
+
+    internal func GetChangedExecutableOwnerDescriptorsForTesting(syntaxTree: SyntaxTree) -> ImmutableArray<ExecutableOwnerDescriptor> {
+        return if _descriptorState.ChangedExecutableOwnerDescriptors.TryGetValue(syntaxTree, out let descriptors) {
+            descriptors.ToImmutableArray()
+        } else {
+            ImmutableArray<ExecutableOwnerDescriptor>.Empty
+        }
+    }
+
+    internal func GetMatchedExecutableOwnerForTesting(node: SyntaxNode) -> MatchedExecutableOwner? =>
+        if TryGetMatchedExecutableOwner(node, out let found) then found else null
+
+    internal func TryGetMatchedExecutableOwner(node: SyntaxNode, out result: MatchedExecutableOwner) -> bool {
+        result = default
+        return node.SyntaxTree is SyntaxTree tree &&
+            _descriptorState.MatchedExecutableOwners.TryGetValue(tree, out let matches) &&
+            TryGetSyntaxOnlyExecutableOwnerDescriptor(node, out let owner) &&
+            matches.TryGetValue(owner, out result)
+    }
+
+    internal func TryGetSemanticDiagnosticDescriptors(owner: SyntaxNode, out descriptors: ImmutableArray<SemanticDiagnosticDescriptor>) -> bool {
+        descriptors = default
+        return TryGetSyntaxOnlyExecutableOwnerDescriptor(owner, out let key) &&
+            TryReadDescriptor(owner, key, _descriptorState.SemanticDiagnosticsByOwner,
+                _incrementalState?.SemanticDiagnosticsByOwner, _incrementalState?.SemanticDiagnosticsByRelativeOwner, out descriptors)
+    }
+
+    internal func StoreSemanticDiagnosticDescriptors(owner: SyntaxNode, descriptors: ImmutableArray<SemanticDiagnosticDescriptor>) {
+        let tree: SyntaxTree = owner.SyntaxTree else {
+            return
+        }
+
+        if !TryGetSyntaxOnlyExecutableOwnerDescriptor(owner, out let key) {
+            return
+        }
+
+        _descriptorState.SemanticDiagnosticsByOwner.GetOrAdd(tree, static func(_) => ConcurrentDictionary<ExecutableOwnerDescriptor, ImmutableArray<SemanticDiagnosticDescriptor>>())[key] = descriptors
+        let relativeKey = OwnerRelativeDescriptorKey(key, 0, key.Span.Length, key.Kind)
+        _descriptorState.SemanticDiagnosticsByRelativeOwner.GetOrAdd(tree, static func(_) => ConcurrentDictionary<OwnerRelativeDescriptorKey, ImmutableArray<SemanticDiagnosticDescriptor>>())[relativeKey] = descriptors
+    }
+
+    internal func HasTransferredSemanticDiagnosticsForTesting(owner: SyntaxNode) -> bool =>
+        TryGetSyntaxOnlyExecutableOwnerDescriptor(owner, out let key) &&
+           TryReadDescriptor(owner, key, null,
+               _incrementalState?.SemanticDiagnosticsByOwner, _incrementalState?.SemanticDiagnosticsByRelativeOwner, out _)
+}

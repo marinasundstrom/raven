@@ -1,5 +1,17 @@
 # Syntactic and semantic stabilization
 
+## Detached nodes and diagnostic reuse (2026-12-15)
+
+A detached method caused `IsChangedExecutableOwner` to pass a null
+tree to a concurrent dictionary. Both implementations now guard
+tree-specific reads and writes. The shared regression creates a
+detached red node from the same green method as an attached node.
+
+A second regression found that the diagnostic transfer test helper
+returned true immediately after a local store. It now ignores the
+current dictionary, while still recognizing diagnostics transferred
+through an exact key or a matched owner.
+
 ## Assignment of integer constants (2026-12-15)
 
 Storing zero in a `ConcurrentDictionary<SyntaxTree, byte>` during
