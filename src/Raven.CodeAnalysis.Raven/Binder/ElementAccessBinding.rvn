@@ -1,0 +1,176 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Targets.*
+
+internal interface ElementAccessServices {
+    val ObjectType: TypeSymbol { get; }
+
+    func BindIndex(syntax: ExpressionSyntax) -> BoundExpression
+
+    func ReadIndexer(receiver: BoundExpression, arguments: BoundExpression[],
+        syntax: SeparatedSyntaxList<ArgumentSyntax>, node: SyntaxNode) -> BoundIndexerAccessExpression?
+
+    val RangeType: TypeSymbol { get; }
+
+    func ConvertRange(range: BoundExpression, type: TypeSymbol, syntax: ExpressionSyntax) -> BoundExpression
+
+    func ArraySlice(array: ArrayTypeSymbol, rangeType: TypeSymbol) -> MethodSymbol?
+
+    func RuntimeSlice(receiver: TypeSymbol, range: TypeSymbol) -> RuntimeRangeSliceMembers?
+
+    func SliceTemp(type: TypeSymbol, syntax: SyntaxNode) -> LocalSymbol
+}
+
+internal static class ElementAccessBinding {
+    internal static func Arguments(services: ElementAccessServices, receiver: BoundExpression,
+        arguments: SeparatedSyntaxList<ArgumentSyntax>) -> (Values: BoundExpression[], Error: BoundErrorExpression?) {
+        let count = arguments.Count
+        let values = BoundExpression[](count)
+        var error = receiver as BoundErrorExpression
+        // Bind all indices for diagnostics, retaining the first error in source order.
+        var i = 0
+        while i < count {
+            let value = services.BindIndex(arguments[i].Expression)
+            values[i] = value
+            error ??= value as BoundErrorExpression
+            i++
+        }
+        return (values, error)
+    }
+
+    internal static func Read(services: ElementAccessServices, diagnostics: DiagnosticBag,
+        receiver: BoundExpression, list: BracketedArgumentListSyntax, syntax: SyntaxNode) -> BoundExpression {
+        let arguments = list.Arguments
+        let bound = Arguments(services, receiver, arguments)
+        if let error: BoundErrorExpression = bound.Error {
+            return error
+        }
+        let values = bound.Values
+        let type: TypeSymbol = receiver.Type else {
+            DiagnosticBagExtensions.ReportInvalidInvocation(diagnostics, syntax.GetLocation())
+            return BoundErrorExpression(services.ObjectType, null, BoundExpressionReason.NotFound)
+        }
+
+        if let array: ArrayTypeSymbol = type {
+            if values.Length == 1 && IsRange(values[0].Type) {
+                let rangeSyntax = arguments[0].Expression
+                if array.Rank != 1 {
+                    return Invalid(diagnostics, array, rangeSyntax)
+                }
+                let expected = services.RangeType
+                let range = services.ConvertRange(values[0], expected, rangeSyntax)
+                if range is BoundErrorExpression {
+                    return range
+                }
+                let slice: MethodSymbol = services.ArraySlice(array, expected) else {
+                    return Invalid(diagnostics, array, rangeSyntax)
+                }
+                return BoundInvocationExpression(slice, [receiver, range])
+            }
+            if let invalid: BoundErrorExpression = Validate(diagnostics, array, values, syntax, write: false) {
+                return invalid
+            }
+            return BoundArrayAccessExpression(receiver, values, array.ElementType)
+        }
+
+        if values.Length == 1 && values[0].Type is TypeSymbol rangeType && IsRange(rangeType) {
+            if let members: RuntimeRangeSliceMembers = services.RuntimeSlice(type, rangeType) {
+                return Slice(services, receiver, type, values[0], rangeType, syntax, members)
+            }
+            if type.SpecialType == SpecialType.System_String {
+                return Invalid(diagnostics, type, syntax)
+            }
+        }
+
+        let access: BoundIndexerAccessExpression = services.ReadIndexer(receiver, values, arguments, syntax) else {
+            return BoundErrorExpression(type, null, BoundExpressionReason.NotFound)
+        }
+        return if let element: TypeSymbol = ByRefElement(access.Indexer) {
+            BoundDereferenceExpression(access, element)
+        } else {
+            access
+        }
+    }
+
+    internal static func Validate(diagnostics: DiagnosticBag, array: ArrayTypeSymbol,
+        values: BoundExpression[], syntax: SyntaxNode, write: bool) -> BoundErrorExpression? {
+        let rank = array.Rank
+        if rank != values.Length {
+            return Invalid(diagnostics, array, syntax)
+        }
+
+        // A single range read has already been dispatched to the target's slice implementation.
+        if rank == 1 && !write {
+            return null
+        }
+        for value in values {
+            if IsRange(value.Type) {
+                if !write {
+                    return Invalid(diagnostics, array, syntax)
+                }
+                DiagnosticBagExtensions.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(diagnostics, syntax.GetLocation())
+                return BoundErrorExpression(array, null, BoundExpressionReason.NotFound)
+            }
+            if rank != 1 && value is BoundIndexExpression {
+                return Invalid(diagnostics, array, syntax)
+            }
+        }
+        return null
+    }
+
+    private static func IsRange(type: TypeSymbol?) -> bool =>
+        type is NamedTypeSymbol named && named.ToFullyQualifiedMetadataName() == "System.Range"
+
+    private static func Invalid(diagnostics: DiagnosticBag, type: TypeSymbol, syntax: SyntaxNode) -> BoundErrorExpression {
+        DiagnosticBagExtensions.ReportCannotApplyIndexingWithToAnExpressionOfType(diagnostics,
+            type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation())
+        return BoundErrorExpression(type, null, BoundExpressionReason.NotFound)
+    }
+
+    internal static func ByRefElement(indexer: PropertySymbol) -> TypeSymbol? {
+        let type = indexer.Type
+        let plain = if let nullable: NullableTypeSymbol = type then nullable.UnderlyingType else type
+        let reference: RefTypeSymbol = plain else {
+            return null
+        }
+        var result = indexer.GetMethod?.ReturnType
+        if let wrapper: NullableTypeSymbol = result {
+            result = wrapper.UnderlyingType
+        }
+        return if let returned: RefTypeSymbol = result then returned.ElementType else result ?? reference.ElementType
+    }
+
+    // Method.IsReadOnly describes the receiver, not the returned reference.
+    internal static func IsReadOnlyReference(indexer: PropertySymbol) -> bool {
+        if let getter: MethodSymbol = indexer.GetMethod {
+            for attribute in getter.GetReturnTypeAttributes() {
+                if attribute.AttributeClass?.ToFullyQualifiedMetadataName() == "System.Runtime.CompilerServices.IsReadOnlyAttribute" {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private static func Slice(services: ElementAccessServices, receiver: BoundExpression, type: TypeSymbol,
+        range: BoundExpression, rangeType: TypeSymbol, syntax: SyntaxNode, members: RuntimeRangeSliceMembers) -> BoundExpression {
+        let address = type.IsValueType
+        let input = BoundLocalAccess(services.SliceTemp(type, syntax))
+        let bounds = BoundLocalAccess(services.SliceTemp(rangeType, syntax))
+        let length = BoundInvocationExpression(members.GetLength, [], input, requiresReceiverAddress: address)
+        let compute = BoundInvocationExpression(members.GetOffsetAndLength, [length], bounds)
+        let offsets = BoundLocalAccess(services.SliceTemp(compute.Type ?? members.GetOffsetAndLength.ReturnType, syntax))
+        let result = BoundInvocationExpression(members.Slice,
+            [BoundFieldAccess(offsets, members.Offset), BoundFieldAccess(offsets, members.Length)], input,
+            requiresReceiverAddress: address)
+        let statements = ImmutableArray.Create<BoundStatement>(Declare(input, receiver), Declare(bounds, range),
+            Declare(offsets, compute), BoundExpressionStatement(result))
+        return BoundBlockExpression(statements, result.Type ?? members.Slice.ReturnType)
+    }
+
+    private static func Declare(access: BoundLocalAccess, value: BoundExpression) -> BoundLocalDeclarationStatement =>
+        BoundLocalDeclarationStatement([BoundVariableDeclarator(access.Local, value)])
+}

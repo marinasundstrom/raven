@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Array reads, assignments and compound assignments require one index per dimension. A rank mismatch now reports one RAV0021 diagnostic on the indexed expression.
+
 - 2026-12-15: A conditional call whose target has no value type now reports the non-invocable member or invalid invocation diagnostic instead of attempting nullable lookup on a missing type.
 
 - 2026-12-15: Conditional access on `Result` and `Optional` now matches complete case names and ignores static or by-value `TryGetValue` overloads. A case named `Okay` cannot stand in for `Ok`. Generic metadata names and historical case encodings remain supported.

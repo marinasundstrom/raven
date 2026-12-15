@@ -3697,38 +3697,14 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         if (leftSyntax is ElementAccessExpressionSyntax elementAccess)
         {
             var receiver = BindExpression(elementAccess.Expression);
-            var args = elementAccess.ArgumentList.Arguments.Select(x => BindExpression(x.Expression)).ToArray();
-
-            if (IsErrorExpression(receiver))
-                return receiver is BoundErrorExpression boundError
-                    ? boundError
-                    : new BoundErrorExpression(
-                        receiver.Type ?? Compilation.ErrorTypeSymbol,
-                        null,
-                        BoundExpressionReason.OtherError);
-
-            var firstErrorArg = args.FirstOrDefault(IsErrorExpression);
-            if (firstErrorArg is not null)
-                return firstErrorArg is BoundErrorExpression errorArg
-                    ? errorArg
-                    : new BoundErrorExpression(
-                        firstErrorArg.Type ?? Compilation.ErrorTypeSymbol,
-                        null,
-                        BoundExpressionReason.OtherError);
+            var (args, indexError) = ElementAccessBinding.Arguments(this, receiver, elementAccess.ArgumentList.Arguments);
+            if (indexError is not null)
+                return indexError;
 
             if (receiver.Type is ArrayTypeSymbol arrayType)
             {
-                if (args.Any(argument => IsRangeType(argument.Type)))
-                {
-                    _diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(node.GetLocation());
-                    return new BoundErrorExpression(receiver.Type!, null, BoundExpressionReason.NotFound);
-                }
-
-                if (!ValidateArrayElementAccess(arrayType, args, node))
-                {
-                    _diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(node.GetLocation());
-                    return new BoundErrorExpression(receiver.Type!, null, BoundExpressionReason.NotFound);
-                }
+                if (ElementAccessBinding.Validate(_diagnostics, arrayType, args, elementAccess, write: true) is { } invalid)
+                    return invalid;
 
                 var arrayAccess = new BoundArrayAccessExpression(receiver, args, arrayType.ElementType);
                 if (TryBindInstanceCompoundAssignment(arrayAccess, rightSyntax, leftSyntax, operatorTokenKind) is { } compound)

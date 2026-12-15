@@ -6,6 +6,46 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class IndexerDiagnosticsTests : DiagnosticTestBase
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("int[]", "let value = items[0, 1]")]
+    [InlineData("int[]", "items[0, 1] = 2")]
+    [InlineData("int[]", "items[0, 1] += 2")]
+    [InlineData("int[,]", "let value = items[0]")]
+    [InlineData("int[,]", "items[0] = 2")]
+    [InlineData("int[,]", "items[0] += 2")]
+    public void ArrayRankMismatchReportsOneIndexingError(string type, string statement)
+    {
+        var source = $$"""
+            func Main() {}
+
+            func test(items: {{type}}) {
+                {{statement}}
+            }
+            """;
+        var errors = CreateVerifier(source).GetResult().Compilation.GetDiagnostics()
+            .Where(d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Equal("RAV0021", Assert.Single(errors).Id);
+    }
+
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData("int[]", "0")]
+    [InlineData("int[,]", "0, 1")]
+    public void MatchingRankAllowsReadsAndWrites(string type, string indices)
+    {
+        var source = $$"""
+            func Main() {}
+
+            func test(items: {{type}}) {
+                let value = items[{{indices}}]
+                items[{{indices}}] = value
+                items[{{indices}}] += value
+            }
+            """;
+        CreateVerifier(source).Verify();
+    }
+
     [Fact]
     public void ElementAccess_WithMismatchedIndexerArgument_ReportsNoMatchingIndexer()
     {

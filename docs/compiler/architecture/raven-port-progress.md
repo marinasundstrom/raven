@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Array and indexer access binding (2026-12-15)
+
+C# and Raven bind indices once in source order, retain the first error,
+and check array rank consistently for reads, assignments and compound
+assignments. Slice binding captures the receiver, range and offsets once.
+Target services choose a copy or view. The C# host still resolves indexers.
+
+All 257 focused tests, 18 additional array and range tests and 6,565 C#
+parity tests passed. The isolated Raven component passed ILVerify and 390
+tests, including the same 11 element access cases. Its temporary reference
+to the 7b30a2f1f snapshot grants internal access and omits the closed
+hierarchy marker on BoundPattern for cross-assembly compilation. This
+does not validate the full Raven library or execution on neoCLR.
+
 ## Conditional access chains and assignment (2026-12-15)
 
 C# and Raven now bind each member, invocation and index in a conditional

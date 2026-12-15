@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : ConditionalChainServices
+partial class BlockBinder : ConditionalChainServices, ElementAccessServices
 {
     private ImmutableArray<MethodSymbol> LookupStaticMethodCandidates(string name, TypeSymbol receiverType, Location location)
     {
@@ -2494,74 +2494,46 @@ partial class BlockBinder : ConditionalChainServices
         if (!suppressNullWarning)
             ReportNullableValueMemberAccess(receiver, syntax);
 
-        var argumentExprs = argumentList.Arguments.Select(x => BindExpression(x.Expression)).ToArray();
-
-        if (IsErrorExpression(receiver))
-            return receiver is BoundErrorExpression boundError
-                ? boundError
-                : new BoundErrorExpression(receiver.Type ?? Compilation.ErrorTypeSymbol, null, BoundExpressionReason.OtherError);
-
-        var firstErrorArg = argumentExprs.FirstOrDefault(IsErrorExpression);
-        if (firstErrorArg is not null)
-            return firstErrorArg is BoundErrorExpression errorArg
-                ? errorArg
-                : new BoundErrorExpression(
-                    firstErrorArg.Type ?? Compilation.ErrorTypeSymbol,
-                    null,
-                    BoundExpressionReason.OtherError);
-
-        var receiverType = receiver.Type;
-        if (receiverType is null)
-        {
-            _diagnostics.ReportInvalidInvocation(syntax.GetLocation());
-            return new BoundErrorExpression(
-                Compilation.GetSpecialType(SpecialType.System_Object),
-                null,
-                BoundExpressionReason.NotFound);
-        }
-
-        if (receiverType.TypeKind is TypeKind.Array)
-        {
-            var arrayType = (ArrayTypeSymbol)receiverType;
-            if (argumentExprs.Length == 1 && IsRangeType(argumentExprs[0].Type))
-            {
-                return BindArrayRangeAccess(receiver, arrayType, argumentExprs[0], argumentList.Arguments[0].Expression);
-            }
-
-            if (argumentExprs.Any(argument => IsRangeType(argument.Type)))
-            {
-                _diagnostics.ReportCannotApplyIndexingWithToAnExpressionOfType(
-                    FormatIndexableReceiverType(receiverType),
-                    syntax.GetLocation());
-                return new BoundErrorExpression(receiverType, null, BoundExpressionReason.NotFound);
-            }
-
-            if (!ValidateArrayElementAccess(arrayType, argumentExprs, syntax))
-                return new BoundErrorExpression(receiverType, null, BoundExpressionReason.NotFound);
-
-            return new BoundArrayAccessExpression(receiver, argumentExprs, ((ArrayTypeSymbol)receiverType).ElementType);
-        }
-
-        if (receiverType.SpecialType == SpecialType.System_String && argumentExprs.Length == 1 && IsRangeType(argumentExprs[0].Type))
-            return BindStringRangeAccess(receiver, argumentExprs[0], syntax);
-
-        if (argumentExprs.Length == 1 && IsRangeType(argumentExprs[0].Type) &&
-            Compilation.ResolveSpanSliceMembers(receiverType, argumentExprs[0].Type!) is { } spanSlice)
-            return BindRuntimeRangeAccess(receiver, argumentExprs[0], syntax, spanSlice);
-
-        var indexer = ResolveIndexerWithImplicitIndex(receiver, argumentExprs, argumentList.Arguments, requireSetter: false, out var convertedArguments);
-
-        if (indexer is null)
-        {
-            ReportIndexerResolutionFailure(receiverType, argumentExprs, syntax.GetLocation(), requireSetter: false);
-            return new BoundErrorExpression(receiverType, null, BoundExpressionReason.NotFound);
-        }
-
-        var access = CreateIndexerAccess(receiver, convertedArguments, indexer, syntax);
-        return TryGetIndexerByRefElementType(indexer, out var elementType)
-            ? new BoundDereferenceExpression(access, elementType)
-            : access;
+        return ElementAccessBinding.Read(this, _diagnostics, receiver, argumentList, syntax);
     }
+
+    TypeSymbol ElementAccessServices.ObjectType => Compilation.GetSpecialType(SpecialType.System_Object);
+
+    BoundExpression ElementAccessServices.BindIndex(ExpressionSyntax syntax) => BindExpression(syntax);
+
+    BoundIndexerAccessExpression? ElementAccessServices.ReadIndexer(BoundExpression receiver, BoundExpression[] arguments,
+        SeparatedSyntaxList<ArgumentSyntax> syntax, SyntaxNode node)
+    {
+        var indexer = ResolveIndexerWithImplicitIndex(receiver, arguments, syntax, requireSetter: false, out var converted);
+        if (indexer is not null)
+            return CreateIndexerAccess(receiver, converted, indexer, node);
+        ReportIndexerResolutionFailure(receiver.Type!, arguments, node.GetLocation(), requireSetter: false);
+        return null;
+    }
+
+    TypeSymbol ElementAccessServices.RangeType => GetRangeType();
+
+    BoundExpression ElementAccessServices.ConvertRange(BoundExpression range, TypeSymbol type, ExpressionSyntax syntax)
+    {
+        if (type.TypeKind == TypeKind.Error || !ShouldAttemptConversion(range))
+            return range;
+        if (IsAssignable(type, range.Type, out var conversion))
+            return ApplyConversion(range, type, conversion, syntax);
+        ReportCannotConvertFromTypeToType(
+            range.Type.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
+            type.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation());
+        return new BoundErrorExpression(type, null, BoundExpressionReason.TypeMismatch);
+    }
+
+    MethodSymbol? ElementAccessServices.ArraySlice(ArrayTypeSymbol array, TypeSymbol rangeType)
+        => Compilation.ResolveArraySliceMethod(array, rangeType);
+
+    Targets.RuntimeRangeSliceMembers? ElementAccessServices.RuntimeSlice(TypeSymbol receiver, TypeSymbol range)
+        => receiver.SpecialType == SpecialType.System_String
+            ? Compilation.ResolveStringSliceMembers(range)
+            : Compilation.ResolveSpanSliceMembers(receiver, range);
+
+    LocalSymbol ElementAccessServices.SliceTemp(TypeSymbol type, SyntaxNode syntax) => CreateTempLocal("slice", type, syntax);
 
     private BoundExpression ConvertExtensionIndexerReceiver(BoundExpression receiver, PropertySymbol indexer, SyntaxNode? syntax)
     {
@@ -2570,39 +2542,6 @@ partial class BlockBinder : ConditionalChainServices
         var conversion = Compilation.ClassifyConversion(receiver.Type!, target);
         return ApplyConversion(receiver, target, conversion, syntax);
     }
-
-    private static bool TryGetIndexerByRefElementType(
-        PropertySymbol indexer,
-        out TypeSymbol elementType)
-    {
-        var type = indexer.Type;
-        if (type is NullableTypeSymbol nullable)
-            type = nullable.UnderlyingType;
-
-        if (type is not RefTypeSymbol refType)
-        {
-            elementType = null!;
-            return false;
-        }
-
-        var getterReturnType = indexer.GetMethod?.ReturnType;
-        if (getterReturnType is NullableTypeSymbol nullableGetterReturn)
-            getterReturnType = nullableGetterReturn.UnderlyingType;
-
-        elementType = getterReturnType switch
-        {
-            RefTypeSymbol getterRefType => getterRefType.ElementType,
-            not null => getterReturnType,
-            _ => refType.ElementType
-        };
-        return true;
-    }
-
-    private static bool IsReadOnlyByRefIndexer(PropertySymbol indexer)
-        // Method.IsReadOnly describes the receiver, not the returned reference.
-        => indexer.GetMethod?.GetReturnTypeAttributes().Any(attribute =>
-            attribute.AttributeClass?.ToFullyQualifiedMetadataName() ==
-                "System.Runtime.CompilerServices.IsReadOnlyAttribute") == true;
 
     private PropertySymbol? ResolveIndexer(
         TypeSymbol receiverType,
@@ -2809,109 +2748,6 @@ partial class BlockBinder : ConditionalChainServices
             : $"({string.Join(", ", parameterTypes)})";
     }
 
-    private BoundExpression BindStringRangeAccess(BoundExpression receiver, BoundExpression range, SyntaxNode syntax)
-    {
-        var members = Compilation.ResolveStringSliceMembers(range.Type!);
-        if (members is null)
-        {
-            _diagnostics.ReportCannotApplyIndexingWithToAnExpressionOfType(
-                FormatIndexableReceiverType(receiver.Type!), syntax.GetLocation());
-            return new BoundErrorExpression(receiver.Type!, null, BoundExpressionReason.NotFound);
-        }
-
-        return BindRuntimeRangeAccess(receiver, range, syntax, members);
-    }
-
-    private BoundExpression BindRuntimeRangeAccess(BoundExpression receiver, BoundExpression range, SyntaxNode syntax,
-        Targets.RuntimeRangeSliceMembers members)
-    {
-        var statements = new List<BoundStatement>();
-        BoundExpression Capture(BoundExpression expression)
-        {
-            var local = CreateTempLocal("slice", expression.Type!, syntax);
-            statements.Add(new BoundLocalDeclarationStatement([new BoundVariableDeclarator(local, expression)]));
-            return new BoundLocalAccess(local);
-        }
-
-        var text = Capture(receiver);
-        var bounds = Capture(range);
-        var length = new BoundInvocationExpression(members.GetLength, [], text, requiresReceiverAddress: receiver.Type!.IsValueType);
-        var offsets = Capture(new BoundInvocationExpression(members.GetOffsetAndLength, [length], bounds));
-        var result = new BoundInvocationExpression(members.Slice,
-            [new BoundFieldAccess(offsets, members.Offset), new BoundFieldAccess(offsets, members.Length)], text,
-            requiresReceiverAddress: receiver.Type!.IsValueType);
-        statements.Add(new BoundExpressionStatement(result));
-        return new BoundBlockExpression(statements, result.Type!);
-    }
-
-    private BoundExpression BindArrayRangeAccess(
-        BoundExpression receiver,
-        ArrayTypeSymbol arrayType,
-        BoundExpression rangeExpression,
-        ExpressionSyntax rangeSyntax)
-    {
-        if (arrayType.Rank != 1)
-        {
-            _diagnostics.ReportCannotApplyIndexingWithToAnExpressionOfType(
-                FormatIndexableReceiverType(arrayType),
-                rangeSyntax.GetLocation());
-            return new BoundErrorExpression(arrayType, null, BoundExpressionReason.NotFound);
-        }
-
-        var rangeType = GetRangeType();
-        if (rangeType.TypeKind != TypeKind.Error && ShouldAttemptConversion(rangeExpression))
-        {
-            if (!IsAssignable(rangeType, rangeExpression.Type, out var conversion))
-            {
-                ReportCannotConvertFromTypeToType(
-                    rangeExpression.Type.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    rangeType.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                    rangeSyntax.GetLocation());
-                return new BoundErrorExpression(rangeType, null, BoundExpressionReason.TypeMismatch);
-            }
-
-            rangeExpression = ApplyConversion(rangeExpression, rangeType, conversion, rangeSyntax);
-        }
-
-        var subArrayMethod = Compilation.ResolveArraySliceMethod(arrayType, rangeType);
-        if (subArrayMethod is null)
-        {
-            _diagnostics.ReportCannotApplyIndexingWithToAnExpressionOfType(
-                FormatIndexableReceiverType(arrayType),
-                rangeSyntax.GetLocation());
-            return new BoundErrorExpression(arrayType, null, BoundExpressionReason.NotFound);
-        }
-
-        return new BoundInvocationExpression(subArrayMethod, [receiver, rangeExpression], receiver: null, extensionReceiver: null);
-    }
-
-    private bool ValidateArrayElementAccess(ArrayTypeSymbol arrayType, BoundExpression[] arguments, SyntaxNode syntax)
-    {
-        if (arrayType.Rank == 1)
-            return true;
-
-        if (arguments.Length != arrayType.Rank)
-        {
-            _diagnostics.ReportCannotApplyIndexingWithToAnExpressionOfType(
-                FormatIndexableReceiverType(arrayType),
-                syntax.GetLocation());
-            return false;
-        }
-
-        if (arguments.Any(argument => argument is BoundIndexExpression))
-        {
-            _diagnostics.ReportCannotApplyIndexingWithToAnExpressionOfType(
-                FormatIndexableReceiverType(arrayType),
-                syntax.GetLocation());
-            return false;
-        }
-
-        return true;
-    }
-
-    private static bool IsRangeType(TypeSymbol? type)
-        => type is NamedTypeSymbol named && named.ToFullyQualifiedMetadataName() == "System.Range";
-
     protected override BoundExpression BindAssignment(ExpressionSyntax leftSyntax, ExpressionSyntax rightSyntax, SyntaxNode node, SyntaxKind operatorTokenKind, BoundExpression? boundRight = null)
     {
         BoundExpression BindAssignmentValue(TypeSymbol? targetType)
@@ -2932,32 +2768,14 @@ partial class BlockBinder : ConditionalChainServices
         if (leftSyntax is ElementAccessExpressionSyntax elementAccess)
         {
             var receiver = BindExpression(elementAccess.Expression);
-            var args = elementAccess.ArgumentList.Arguments.Select(x => BindExpression(x.Expression)).ToArray();
-
-            if (IsErrorExpression(receiver))
-                return receiver is BoundErrorExpression boundError
-                    ? boundError
-                    : new BoundErrorExpression(
-                        receiver.Type ?? Compilation.ErrorTypeSymbol,
-                        null,
-                        BoundExpressionReason.OtherError);
-
-            var firstErrorArg = args.FirstOrDefault(IsErrorExpression);
-            if (firstErrorArg is not null)
-                return firstErrorArg is BoundErrorExpression errorArg
-                    ? errorArg
-                    : new BoundErrorExpression(
-                        firstErrorArg.Type ?? Compilation.ErrorTypeSymbol,
-                        null,
-                        BoundExpressionReason.OtherError);
+            var (args, indexError) = ElementAccessBinding.Arguments(this, receiver, elementAccess.ArgumentList.Arguments);
+            if (indexError is not null)
+                return indexError;
 
             if (receiver.Type is ArrayTypeSymbol arrayType)
             {
-                if (args.Any(argument => IsRangeType(argument.Type)))
-                {
-                    _diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(node.GetLocation());
-                    return new BoundErrorExpression(receiver.Type!, null, BoundExpressionReason.NotFound);
-                }
+                if (ElementAccessBinding.Validate(_diagnostics, arrayType, args, elementAccess, write: true) is { } invalid)
+                    return invalid;
 
                 var arrayRightExpression = BindAssignmentValue(arrayType.ElementType);
 
@@ -2995,11 +2813,8 @@ partial class BlockBinder : ConditionalChainServices
                     out convertedArguments);
             }
 
-            var byRefElementType = indexer is not null &&
-                TryGetIndexerByRefElementType(indexer, out var resolvedByRefElementType)
-                    ? resolvedByRefElementType
-                    : null;
-            var isWritableByRef = byRefElementType is not null && !IsReadOnlyByRefIndexer(indexer!);
+            var byRefElementType = indexer is null ? null : ElementAccessBinding.ByRefElement(indexer);
+            var isWritableByRef = byRefElementType is not null && !ElementAccessBinding.IsReadOnlyReference(indexer!);
             if (indexer is null || !HasAccessibleOrdinarySetter(indexer) && !isWritableByRef)
             {
                 _diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(node.GetLocation());
@@ -3054,7 +2869,7 @@ partial class BlockBinder : ConditionalChainServices
         if (left is BoundDereferenceExpression dereference)
         {
             if (dereference.Reference is BoundIndexerAccessExpression indexerAccess &&
-                IsReadOnlyByRefIndexer(indexerAccess.Indexer))
+                ElementAccessBinding.IsReadOnlyReference(indexerAccess.Indexer))
             {
                 _diagnostics.ReportLeftOfAssignmentMustBeAVariablePropertyOrIndexer(node.GetLocation());
                 return new BoundErrorExpression(dereference.ElementType, null, BoundExpressionReason.NotFound);

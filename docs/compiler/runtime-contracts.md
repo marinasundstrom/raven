@@ -2000,7 +2000,12 @@ See [bootstrap boundary validation](architecture/bootstrap-target-boundaries.md#
 ## Array range-access contracts
 
 Array range syntax, bound evaluation, conversion to `System.Range`, rank checks
-and source diagnostics remain shared binder responsibilities. The binder asks
+and source diagnostics remain shared binder responsibilities.
+`ElementAccessBinding` binds all indices in source order before returning
+the first error. Reads and both simple and compound writes check the
+array rank at the access site. A mismatch reports RAV0021 once.
+A rank-one range read uses the target slice contract, while assigning to
+that slice reports RAV0131. The binder asks
 `Compilation.ResolveArraySliceMethod` for a semantic method symbol; the selected
 runtime contract owns runtime-helper resolution and result-shape requirements.
 No backend switch or new public semantic API is exposed to language services.
