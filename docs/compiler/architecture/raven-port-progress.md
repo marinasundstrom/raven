@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Dictionary comprehension iteration identity (2026-12-15)
+
+An inferred dictionary binds its selectors during inference and again
+with the selected key and value types. The first binding could leave
+cached references to an earlier iteration local. Rewriting references by
+name also replaced unrelated symbols such as `extra` for `x`. Reuse the
+iteration slot for the same declaration and type across both passes.
+
+On .NET 11 the new runtime case returned -1 instead of 9 before the fix.
+Deleting the rewrite alone left stale references in both the new case
+and an existing comprehension test. With stable symbols all 72 focused
+tests passed. The wider pre-change baseline passed 699 cases. The Raven
+body binder is the next porting step.
+
 ## Named parameter bindings and logical coverage (2026-12-15)
 
 C# and Raven build destructuring statements in parameter order and check

@@ -146,7 +146,11 @@ let rangeSquares = [for n in 1..=10 => n * n]
 ```
 
 The optional `if` filters values before the selector runs. The source may be a
-range or any value accepted by `for`.
+range or any value accepted by `for`. The iteration variable is in scope in
+the filter and selectors, including both the key and value of a dictionary
+entry. It shadows an outer local of the same name only within that scope.
+For example, `x` and `extra` refer to distinct locals in
+`[for x in values if x < extra => x: extra - x]`.
 
 The iteration target can be a pattern:
 

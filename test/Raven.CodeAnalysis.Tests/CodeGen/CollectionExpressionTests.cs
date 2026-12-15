@@ -525,6 +525,31 @@ class Foo {
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void DotNet_DictionaryComprehension_PreservesOuterLocalContainingIterationName()
+    {
+        const string code = """
+class Foo {
+    static func Read() -> int {
+        let extra = 10
+        let values = [for x in [|1, 2|] if x < extra => x + extra: extra - x]
+        return if values.ContainsKey(11) { values[11] } else { -1 }
+    }
+}
+""";
+        var references = TestMetadataReferences.Default;
+        var compilation = Compilation.Create("test", new CompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+            .AddSyntaxTrees(SyntaxTree.ParseText(code))
+            .AddReferences(references);
+
+        using var stream = new MemoryStream();
+        CollectionExpressionTestHelpers.AssertSuccess(compilation.Emit(stream));
+        using var loaded = TestAssemblyLoader.LoadFromStream(stream, references);
+        var method = loaded.Assembly.GetType("Foo", true)!.GetMethod("Read")!;
+        Assert.Equal(9, (int)method.Invoke(null, null)!);
+    }
+
+    [Fact]
     public void DictionaryCollectionExpressions_SupportDictionaryComprehension()
     {
         var code = """

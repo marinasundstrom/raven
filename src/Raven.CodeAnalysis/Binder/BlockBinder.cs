@@ -11718,14 +11718,6 @@ partial class BlockBinder : BlockDeclarationBinder
             ? targetValueType
             : valueSelector.Type ?? Compilation.ErrorTypeSymbol;
 
-        var iterationName = syntax.Target is IdentifierNameSyntax identifierTarget && !string.IsNullOrWhiteSpace(identifierTarget.Identifier.ValueText)
-            ? identifierTarget.Identifier.ValueText
-            : iterationLocal.Name;
-        if (condition is not null)
-            condition = RewriteDictionaryComprehensionIterationAccess(condition, iterationName, iterationLocal);
-        keySelector = RewriteDictionaryComprehensionIterationAccess(keySelector, iterationName, iterationLocal);
-        valueSelector = RewriteDictionaryComprehensionIterationAccess(valueSelector, iterationName, iterationLocal);
-
         var keyValuePairDefinition = Compilation.GetTypeByMetadataName("System.Collections.Generic.KeyValuePair`2") as NamedTypeSymbol;
         if (keyValuePairDefinition is null)
             return new DictionaryComprehensionBinding(
@@ -11771,13 +11763,7 @@ partial class BlockBinder : BlockDeclarationBinder
         selectorType = null;
         patternLocals = ImmutableArray<LocalSymbol>.Empty;
 
-        var iterationName = targetSyntax switch
-        {
-            IdentifierNameSyntax identifier when !string.IsNullOrWhiteSpace(identifier.Identifier.ValueText) => identifier.Identifier.ValueText,
-            _ => $"__item{_tempCounter++}"
-        };
-
-        var iterationLocal = CreateTempLocal(iterationName, iterationType, syntax);
+        var iterationLocal = GetComprehensionLocal(syntax, targetSyntax, iterationType);
         var priorDepth = _scopeDepth;
         _scopeDepth = priorDepth + 1;
         var currentDepth = _scopeDepth;
@@ -11956,6 +11942,22 @@ partial class BlockBinder : BlockDeclarationBinder
         return new BoundBinaryExpression(left, op, right);
     }
 
+    private LocalSymbol GetComprehensionLocal(SyntaxNode syntax, ExpressionOrPatternSyntax target, TypeSymbol type)
+    {
+        // Inference and target typing may bind the same comprehension twice.
+        // Cached selectors must reference the very same iteration slot.
+        if (target is IdentifierNameSyntax identifier && !string.IsNullOrWhiteSpace(identifier.Identifier.ValueText))
+        {
+            if (TryGetDeclaredLocal(syntax, out var existing) && SymbolEqualityComparer.Default.Equals(existing.Type, type))
+                return existing;
+
+            var local = CreateTempLocal(identifier.Identifier.ValueText, type, syntax);
+            _declarationState.AddDeclaredLocal(local, syntax);
+            return local;
+        }
+        return CreateTempLocal($"__item{_tempCounter++}", type, syntax);
+    }
+
     private void RegisterComprehensionLocal(
         string name,
         LocalSymbol local,
@@ -11996,39 +11998,6 @@ partial class BlockBinder : BlockDeclarationBinder
 
     protected virtual void OnComprehensionTargetBound(IdentifierNameSyntax syntax, LocalSymbol local)
     {
-    }
-
-    private static BoundExpression RewriteDictionaryComprehensionIterationAccess(
-        BoundExpression expression,
-        string iterationName,
-        LocalSymbol iterationLocal)
-    {
-        var rewritten = new DictionaryComprehensionIterationLocalRewriter(iterationName, iterationLocal).Visit(expression);
-        return (BoundExpression)rewritten!;
-    }
-
-    private sealed class DictionaryComprehensionIterationLocalRewriter : BoundTreeRewriter
-    {
-        private readonly string _iterationName;
-        private readonly LocalSymbol _iterationLocal;
-
-        public DictionaryComprehensionIterationLocalRewriter(string iterationName, LocalSymbol iterationLocal)
-        {
-            _iterationName = iterationName;
-            _iterationLocal = iterationLocal;
-        }
-
-        public override BoundNode? VisitLocalAccess(BoundLocalAccess node)
-        {
-            if (string.Equals(node.Local.Name, _iterationName, StringComparison.Ordinal) ||
-                string.Equals(node.Local.Name, _iterationLocal.Name, StringComparison.Ordinal) ||
-                node.Local.Name.Contains(_iterationName, StringComparison.Ordinal))
-            {
-                return new BoundLocalAccess(_iterationLocal, node.Reason);
-            }
-
-            return node;
-        }
     }
 
     private bool TryBindCollectionRangeElement(RangeExpressionSyntax rangeSyntax, out BoundExpression result)
