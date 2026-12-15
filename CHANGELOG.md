@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Typed `let`, `val` and `var` guards now accept contextual identifiers such as `add`, `remove` and `get`. The parser preserves the `else` clause and the typed binding.
+
 - 2026-12-15: Dictionary spread binding now checks the number of generic arguments on imported `IEnumerable<T>` and `KeyValuePair<TKey, TValue>` contracts before reading them. Malformed contracts follow the existing invalid spread diagnostic path (`RAV2022`).
 
 - 2026-12-15: Collection spreads and comprehensions now infer `T` from an implemented `IEnumerable<T>` even when the imported interface lacks a special-type marker. This matches `params` inference.

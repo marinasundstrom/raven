@@ -1110,9 +1110,9 @@ internal open class StatementSyntaxParser : SyntaxParser {
         let token = PeekToken()
 
         match token.Kind {
-                SyntaxKind.ScopedKeyword or SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword or SyntaxKind.ConstKeyword => {
-                    if (token.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword &&
-                    PeekToken(1).Kind == SyntaxKind.IdentifierToken &&
+            SyntaxKind.ScopedKeyword or SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword or SyntaxKind.ConstKeyword => {
+                if (token.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword &&
+                    CanTokenBeIdentifier(PeekToken(1)) &&
                     PeekToken(2).Kind == SyntaxKind.ColonToken &&
                     HasTopLevelElseClauseAhead()) {
                     return ParseCollectionPatternDeclarationAssignmentStatement()
@@ -1140,9 +1140,9 @@ internal open class StatementSyntaxParser : SyntaxParser {
 
                     return LocalDeclarationStatement(declaration!, declarationTerminator)
                 }
-                }
-                _ => {}
             }
+            _ => {}
+        }
 
         SetTreatNewlinesAsTokens(false)
 

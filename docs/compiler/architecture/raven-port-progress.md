@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Contextual names in typed guards (2026-12-15)
+
+Porting dictionary binding exposed a parser discrepancy in
+`let add: MethodSymbol = FindAdd(target) else { return }`. Statement
+lookahead required an identifier token even though pattern parsing already
+allowed contextual names. Both parsers now use the same identifier check.
+Reserved keywords and accessor syntax retain their existing rules.
+
+Three shared tests reproduced the incorrect local declaration before
+the fix. All five whole-pattern and contextual guard cases passed on the
+C# compiler and the isolated Raven statement parser on .NET 11. The
+parser probe granted temporary friend access on a reference copy.
+
 ## Dictionary entry and spread inference (2026-12-15)
 
 C# and Raven bind the key and value expressions in source order. One

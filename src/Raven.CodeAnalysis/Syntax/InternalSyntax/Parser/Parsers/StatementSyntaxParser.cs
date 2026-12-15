@@ -1280,7 +1280,7 @@ internal class StatementSyntaxParser : SyntaxParser
             case SyntaxKind.VarKeyword:
             case SyntaxKind.ConstKeyword:
                 if (token.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword &&
-                    PeekToken(1).Kind == SyntaxKind.IdentifierToken &&
+                    CanTokenBeIdentifier(PeekToken(1)) &&
                     PeekToken(2).Kind == SyntaxKind.ColonToken &&
                     HasTopLevelElseClauseAhead())
                 {

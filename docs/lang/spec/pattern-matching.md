@@ -198,6 +198,10 @@ let Ok(value) = result else {
 Console.WriteLine(value)
 ```
 
+Typed guards follow the usual identifier rules. A contextual keyword such
+as `add` can name a local in `let add: MethodSymbol = member else { return }`.
+The same rule applies to `val` and `var`.
+
 A guarded declaration may also capture the whole matched value, using the same
 whole-pattern designation as `if let`:
 

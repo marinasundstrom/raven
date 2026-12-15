@@ -6,6 +6,21 @@ namespace Raven.CodeAnalysis.Syntax.Parser.Tests;
 public sealed class LetElseWholePatternParserTests
 {
     [Theory]
+    [InlineData("let", "add")]
+    [InlineData("val", "remove")]
+    [InlineData("var", "get")]
+    public void TypedGuardAcceptsContextualIdentifier(string binding, string name)
+    {
+        var source = $"{binding} {name}: MethodSymbol = Find() else {{ return }}";
+        var parser = new StatementSyntaxParser(new BaseParseContext(new Lexer(new StringReader(source))));
+        var statement = Assert.IsType<PatternDeclarationAssignmentStatementSyntax>(parser.ParseStatement().CreateRed());
+        Assert.Empty(parser.Diagnostics);
+        Assert.Equal($"{name}: MethodSymbol", statement.Left.ToString());
+        Assert.Equal("Find()", statement.Right.ToString());
+        Assert.NotNull(statement.ElseClause);
+    }
+
+    [Theory]
     [InlineData("[item]", SyntaxKind.SequencePattern)]
     [InlineData("(first, second)", SyntaxKind.PositionalPattern)]
     public void GuardedDeclarationPreservesWholeDesignation(string pattern, SyntaxKind expectedKind)
