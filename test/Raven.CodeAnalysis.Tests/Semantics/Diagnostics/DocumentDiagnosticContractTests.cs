@@ -122,7 +122,7 @@ public sealed class DocumentDiagnosticContractTests
         internal List<SyntaxTree> Requests { get; } = [];
         internal Diagnostic? Failure { get; init; }
         public ImmutableArray<Diagnostic> MacroPartitionDiagnostics { get; init; } = [];
-        public Diagnostic? GetDocumentSetupDiagnostic() => Failure;
+        public Diagnostic? GetSetupDiagnostic() => Failure;
 
         public IImmutableList<Diagnostic> GetSemanticDiagnostics(SyntaxTree tree, CancellationToken cancellationToken)
         {

@@ -8,19 +8,23 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal interface DocumentDiagnosticServices
+internal interface DiagnosticSetupServices
 {
-    Diagnostic? GetDocumentSetupDiagnostic();
+    Diagnostic? GetSetupDiagnostic();
     ImmutableArray<Diagnostic> MacroPartitionDiagnostics { get; }
+}
+
+internal interface DocumentDiagnosticServices : DiagnosticSetupServices
+{
     IImmutableList<Diagnostic> GetSemanticDiagnostics(SyntaxTree tree, CancellationToken cancellationToken);
 }
 
 public partial class Compilation : DocumentDiagnosticServices
 {
-    Diagnostic? DocumentDiagnosticServices.GetDocumentSetupDiagnostic() =>
+    Diagnostic? DiagnosticSetupServices.GetSetupDiagnostic() =>
         GetSetupDiagnostic(BootstrapCompilationServices.Instance);
 
-    ImmutableArray<Diagnostic> DocumentDiagnosticServices.MacroPartitionDiagnostics => MacroPartitionDiagnostics;
+    ImmutableArray<Diagnostic> DiagnosticSetupServices.MacroPartitionDiagnostics => MacroPartitionDiagnostics;
 
     IImmutableList<Diagnostic> DocumentDiagnosticServices.GetSemanticDiagnostics(SyntaxTree tree, CancellationToken cancellationToken) =>
         GetSemanticModel(tree).GetDocumentDiagnostics(cancellationToken);
@@ -39,7 +43,7 @@ public partial class Compilation : DocumentDiagnosticServices
     {
         ArgumentNullException.ThrowIfNull(syntaxTree);
         cancellationToken.ThrowIfCancellationRequested();
-        if (services.GetDocumentSetupDiagnostic() is { } failure)
+        if (services.GetSetupDiagnostic() is { } failure)
             return [failure];
 
         var trees = GetDocumentSemanticTrees(syntaxTree);

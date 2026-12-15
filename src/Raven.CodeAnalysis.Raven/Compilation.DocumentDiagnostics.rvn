@@ -8,11 +8,13 @@ import System.Threading.*
 import Raven.CodeAnalysis.Macros.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal interface DocumentDiagnosticServices {
-    func GetDocumentSetupDiagnostic() -> Diagnostic?
+internal interface DiagnosticSetupServices {
+    func GetSetupDiagnostic() -> Diagnostic?
 
     val MacroPartitionDiagnostics: ImmutableArray<Diagnostic> { get; }
+}
 
+internal interface DocumentDiagnosticServices : DiagnosticSetupServices {
     func GetSemanticDiagnostics(tree: SyntaxTree, cancellationToken: CancellationToken) -> IImmutableList<Diagnostic>
 }
 
@@ -22,7 +24,7 @@ public open partial class Compilation {
         cancellationToken: CancellationToken = default) -> ImmutableArray<Diagnostic> {
         ArgumentNullException.ThrowIfNull(syntaxTree, nameof(syntaxTree))
         cancellationToken.ThrowIfCancellationRequested()
-        if let failure: Diagnostic = services.GetDocumentSetupDiagnostic() {
+        if let failure: Diagnostic = services.GetSetupDiagnostic() {
             return [failure]
         }
 

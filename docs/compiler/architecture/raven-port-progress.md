@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Compilation and tree diagnostic collection (2026-12-15)
+
+Both compilers use one collector for the whole compilation and individual
+syntax trees. The public C# entry points supply setup, semantic-model,
+registry, entry-point and bound-body services. Macro-only requests avoid
+consumer binding. The file-scope check reports the first executable
+statement in each affected file without building an intermediate array.
+Async warnings only consult bound bodies when syntax cannot settle the query.
+
+On .NET 11, 261 focused tests and 6,890 C# parity tests passed. The isolated
+Raven assembly passed IL verification and 72 tests, including 15 new
+collection cases. The probe used the integration snapshot for compilation
+inputs and test services for binding. Full binding ran on the C# host.
+
 ## Document diagnostics and local macro projections (2026-12-15)
 
 Ported document diagnostic collection behind setup, semantic-model and

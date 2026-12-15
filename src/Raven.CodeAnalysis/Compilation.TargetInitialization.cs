@@ -8,12 +8,6 @@ public partial class Compilation
         "RAVT004", "Target initialization failed", "", "",
         "Cannot initialize compilation target: {0}", "compiler", DiagnosticSeverity.Error, true);
 
-    private bool TryEnsureSetup(out Diagnostic? diagnostic)
-    {
-        diagnostic = GetSetupDiagnostic(BootstrapCompilationServices.Instance);
-        return diagnostic is null;
-    }
-
     private Diagnostic? GetSetupDiagnostic(CompilationEmissionServices services)
     {
         if (services.GetTargetOptionsDiagnostic(this) is { } diagnostic)
