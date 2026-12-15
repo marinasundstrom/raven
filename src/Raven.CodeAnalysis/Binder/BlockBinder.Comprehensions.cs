@@ -2,7 +2,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-partial class BlockBinder : ComprehensionSourceServices, CollectionLengthServices
+partial class BlockBinder : ComprehensionSourceServices, CollectionLengthServices, CollectionElementServices
 {
     object? CollectionLengthServices.EndpointValue(BoundExpression expression)
     {
@@ -33,9 +33,12 @@ partial class BlockBinder : ComprehensionSourceServices, CollectionLengthService
         return HasExpressionErrors(source) ? AsErrorExpression(source) : source;
     }
 
-    bool ComprehensionSourceServices.IsEnumerable(TypeSymbol type) => IsSpreadEnumerable(type);
+    SpreadSource ComprehensionSourceServices.Spread(TypeSymbol type) => CollectionElementInference.Spread(this, type);
 
-    TypeSymbol ComprehensionSourceServices.ElementType(TypeSymbol type) => GetSpreadElementType(type);
+    TypeSymbol CollectionElementServices.ObjectType => Compilation.GetSpecialType(SpecialType.System_Object);
+
+    TypeSymbol? CollectionElementServices.CommonType(TypeSymbol left, TypeSymbol right)
+        => TryInferBestCommonType(left, right, out var common) ? common : null;
 
     TypeSymbol ComprehensionSourceServices.ArrayType(TypeSymbol element) => Compilation.CreateArrayTypeSymbol(element);
 

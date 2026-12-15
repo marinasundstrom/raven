@@ -10,6 +10,76 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 public sealed class ComprehensionBindingTests
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SpreadInfersImplementedContractBeforeContainerArgument(bool useSpecialType)
+    {
+        var services = new Services();
+        var contract = Named("A", "Example.IEnumerable`1");
+        Set(contract, "get_TypeArguments", ImmutableArray.Create(services.Item));
+        if (useSpecialType)
+            Set(contract, "get_SpecialType", SpecialType.System_Collections_Generic_IEnumerable_T);
+        else
+        {
+            var ns = Make<NamespaceSymbol>(SymbolKind.Namespace, "");
+            Set(ns, "get_IsGlobalNamespace", true);
+            foreach (var name in new[] { "System", "Collections", "Generic" })
+            {
+                var child = Make<NamespaceSymbol>(SymbolKind.Namespace, name);
+                Set(child, "get_ContainingNamespace", ns);
+                ns = child;
+            }
+            Set(contract, "get_ContainingNamespace", ns);
+        }
+
+        var container = Named("A", "Example.Container");
+        Set(container, "get_TypeArguments", ImmutableArray.Create(services.Key));
+        Set(container, "get_AllInterfaces", ImmutableArray.Create(contract));
+        ((IdentityProxy)container).ReadOnce.Add("get_AllInterfaces");
+        var spread = CollectionElementInference.Spread(services, container);
+        Assert.True(spread.IsEnumerable);
+        Assert.Same(services.Item, spread.Element);
+    }
+
+    [Fact]
+    public void InferenceReportsFirstConflictAfterMergingArraySpread()
+    {
+        var services = new Services();
+        var array = Make<ArrayTypeSymbol>(SymbolKind.Type, "Values", TypeKind.Array);
+        Set(array, "get_ElementType", services.Item);
+        var result = CollectionElementInference.Infer(services, [
+            new BoundSpreadElement(new BoundTypeExpression(array)),
+            new BoundTypeExpression(services.Key),
+            new BoundTypeExpression(services.Item),
+            new BoundTypeExpression(services.Key)
+        ]);
+        Assert.Same(services.Value, result.Element);
+        Assert.Same(services.Item, result.Conflict);
+    }
+
+    [Fact]
+    public void ErrorElementsDoNotSupplyACommonType()
+    {
+        var services = new Services();
+        var error = Make<TypeSymbol>(SymbolKind.Type, "Error", TypeKind.Error);
+        var result = CollectionElementInference.Infer(services, [new BoundErrorExpression(error)]);
+        Assert.Same(services.ObjectType, result.Element);
+        Assert.Null(result.Conflict);
+    }
+
+    [Fact]
+    public void NonGenericSpreadUsesHostValidationAndObjectFallback()
+    {
+        var services = new Services();
+        Set(services.Key, "get_AllInterfaces", ImmutableArray<NamedTypeSymbol>.Empty);
+        Set(services.Item, "get_AllInterfaces", ImmutableArray<NamedTypeSymbol>.Empty);
+        var spread = CollectionElementInference.Spread(services, services.Key);
+        Assert.True(spread.IsEnumerable);
+        Assert.Same(services.ObjectType, spread.Element);
+        Assert.False(CollectionElementInference.Spread(services, services.Item).IsEnumerable);
+    }
+
+    [Theory]
     [InlineData(0, int.MaxValue, true, 2147483647L)]
     [InlineData(0, int.MaxValue, false, 2147483648L)]
     [InlineData(4, 2, false, 0L)]
@@ -183,7 +253,7 @@ public sealed class ComprehensionBindingTests
         return result;
     }
 
-    private sealed class Services : ComprehensionSourceServices, CollectionLengthServices
+    private sealed class Services : ComprehensionSourceServices, CollectionLengthServices, CollectionElementServices
     {
         public TypeSymbol ErrorType { get; } = Named("A", "Example.Error");
         public bool HasDictionaryEntryType { get; init; } = true;
@@ -209,8 +279,13 @@ public sealed class ComprehensionBindingTests
             return InvalidSource ? new BoundErrorExpression(ErrorType) : new BoundTypeExpression(Key);
         }
 
-        public bool IsEnumerable(TypeSymbol type) => ReferenceEquals(type, Key);
-        public TypeSymbol ElementType(TypeSymbol type) => Item;
+        public SpreadSource Spread(TypeSymbol type) => new(ReferenceEquals(type, Key), Item);
+
+        public TypeSymbol ObjectType => Value;
+        public bool IsEnumerableFallback(NamedTypeSymbol type) => ReferenceEquals(type, Key);
+        public TypeSymbol? CommonType(TypeSymbol left, TypeSymbol right) =>
+            ReferenceEquals(left, Item) && ReferenceEquals(right, Key) ? Value : null;
+
         public TypeSymbol ArrayType(TypeSymbol element) => element;
 
         public ComprehensionBody BindCollectionBody(CollectionComprehensionElementSyntax syntax, TypeSymbol item, TypeSymbol? target)

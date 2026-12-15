@@ -13,9 +13,7 @@ internal interface ComprehensionSourceServices : ComprehensionServices {
 
     func BindSource(syntax: ExpressionSyntax) -> BoundExpression
 
-    func IsEnumerable(type: TypeSymbol) -> bool
-
-    func ElementType(type: TypeSymbol) -> TypeSymbol
+    func Spread(type: TypeSymbol) -> SpreadSource
 
     func ArrayType(element: TypeSymbol) -> TypeSymbol
 
@@ -108,10 +106,11 @@ internal static class ComprehensionSourceBinding {
         }
 
         let type = expression.Type ?? services.ErrorType
-        if !services.IsEnumerable(type) {
+        let spread = services.Spread(type)
+        if !spread.IsEnumerable {
             DiagnosticBagExtensions.ReportSpreadSourceMustBeEnumerable(diagnostics,
                 type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation())
         }
-        return ComprehensionSource(expression, services.ElementType(type))
+        return ComprehensionSource(expression, spread.Element)
     }
 }

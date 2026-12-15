@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Collection element inference and spread contracts (2026-12-15)
+
+C# and Raven now infer collection elements in source order, preserving the
+first conflicting pair. Spreads, comprehension sources and `params` inference
+share the generic enumerable lookup. An imported `IEnumerable<T>` identified
+by its qualified metadata name supplies T even when its special type is
+missing and the container has a different type argument. Arrays and recognized
+generic contracts bypass the host metadata fallback. The host still supplies
+common-type conversions, object and fallback enumerable validation.
+
+On .NET 11, 252 focused tests and 6,444 C# parity cases passed, including
+host-side neoCLR collection checks. The isolated Raven assembly passed IL
+verification and 274 shared tests. The probe used temporary friend access
+and relaxed closure on the reference copy of BoundPattern. An assembly alias
+routed direct parameter collection checks to the new Raven implementation.
+This does not establish a full bootstrap or native neoCLR execution.
+
 ## Comprehension sources and bare ranges (2026-12-15)
 
 C# and Raven share one source-binding path for collection and dictionary

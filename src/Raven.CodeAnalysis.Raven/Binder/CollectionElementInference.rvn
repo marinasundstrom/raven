@@ -1,0 +1,98 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+
+internal interface CollectionElementServices {
+    val ObjectType: TypeSymbol { get; }
+
+    func CommonType(left: TypeSymbol, right: TypeSymbol) -> TypeSymbol?
+
+    func IsEnumerableFallback(type: NamedTypeSymbol) -> bool
+}
+
+internal readonly record struct SpreadSource(val IsEnumerable: bool, val Element: TypeSymbol)
+
+internal readonly record struct CollectionElementResult(val Element: TypeSymbol, val Conflict: TypeSymbol?)
+
+internal static class CollectionElementInference {
+    internal static func Infer(services: CollectionElementServices, elements: IReadOnlyList<BoundExpression>) -> CollectionElementResult {
+        var inferred: TypeSymbol? = null
+        for i in 0..elements.Count {
+            let element = elements[i]
+            let type: TypeSymbol = element.Type else {
+                continue
+            }
+
+            let candidate = TypeSymbolNormalization.NormalizeForInference(
+                if element is BoundSpreadElement then Spread(services, type).Element else type)
+            if candidate.TypeKind == TypeKind.Error {
+                continue
+            }
+
+            let current: TypeSymbol = inferred else {
+                inferred = candidate
+                continue
+            }
+
+            let merged: TypeSymbol = services.CommonType(current, candidate) else {
+                return CollectionElementResult(current, candidate)
+            }
+
+            inferred = merged
+        }
+        return CollectionElementResult(inferred ?? services.ObjectType, null)
+    }
+
+    internal static func Spread(services: CollectionElementServices, type: TypeSymbol) -> SpreadSource {
+        if let array: ArrayTypeSymbol = type {
+            return SpreadSource(true, array.ElementType)
+        }
+
+        let named: NamedTypeSymbol = type else {
+            return SpreadSource(false, services.ObjectType)
+        }
+
+        if let item: TypeSymbol = EnumerableElement(named) {
+            return SpreadSource(true, item)
+        }
+
+        let valid = services.IsEnumerableFallback(named)
+        return SpreadSource(valid, if named.TypeArguments.Length == 1 then named.TypeArguments[0] else services.ObjectType)
+    }
+
+    internal static func EnumerableElement(type: NamedTypeSymbol) -> TypeSymbol? {
+        if let direct: TypeSymbol = DirectElement(type) {
+            return direct
+        }
+
+        for contract in type.AllInterfaces {
+            if let inherited: TypeSymbol = DirectElement(contract) {
+                return inherited
+            }
+        }
+        return null
+    }
+
+    private static func DirectElement(type: NamedTypeSymbol) -> TypeSymbol? {
+        if type.SpecialType != SpecialType.System_Collections_Generic_IEnumerable_T &&
+            !IsEnumerableDefinition(type.OriginalDefinition ?? type) {
+            return null
+        }
+
+        let arguments = type.TypeArguments
+        return if arguments.Length == 1 then arguments[0] else null
+    }
+
+    private static func IsEnumerableDefinition(definition: TypeSymbol) -> bool {
+        return definition.MetadataName == "IEnumerable`1" && definition.ContainingNamespace is {
+            Name: "Generic",
+            ContainingNamespace: {
+                Name: "Collections",
+                ContainingNamespace: {
+                    Name: "System",
+                    ContainingNamespace.IsGlobalNamespace: true
+                }
+            }
+        }
+    }
+}

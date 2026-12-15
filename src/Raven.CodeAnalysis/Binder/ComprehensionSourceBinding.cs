@@ -9,8 +9,7 @@ internal interface ComprehensionSourceServices : ComprehensionServices
     ComprehensionSource BindRange(RangeExpressionSyntax syntax);
     void CacheRange(RangeExpressionSyntax syntax, BoundExpression range);
     BoundExpression BindSource(ExpressionSyntax syntax);
-    bool IsEnumerable(TypeSymbol type);
-    TypeSymbol ElementType(TypeSymbol type);
+    SpreadSource Spread(TypeSymbol type);
     TypeSymbol ArrayType(TypeSymbol element);
     ComprehensionBody BindCollectionBody(CollectionComprehensionElementSyntax syntax, TypeSymbol item, TypeSymbol? target);
     ComprehensionBody BindDictionaryBody(DictionaryComprehensionElementSyntax syntax, TypeSymbol item, TypeSymbol? key, TypeSymbol? value);
@@ -87,9 +86,10 @@ internal static class ComprehensionSourceBinding
             return new ComprehensionSource(expression, services.ErrorType);
 
         var type = expression.Type ?? services.ErrorType;
-        if (!services.IsEnumerable(type))
+        var spread = services.Spread(type);
+        if (!spread.IsEnumerable)
             diagnostics.ReportSpreadSourceMustBeEnumerable(
                 type.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), syntax.GetLocation());
-        return new ComprehensionSource(expression, services.ElementType(type));
+        return new ComprehensionSource(expression, spread.Element);
     }
 }

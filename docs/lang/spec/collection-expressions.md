@@ -117,7 +117,9 @@ let array = [|0, ...middle, 6|]
 The spread source must implement `System.Collections.IEnumerable`, either
 directly or through a generic interface such as `IEnumerable<T>`. Its elements
 must be convertible to the destination element type. A source that is not
-enumerable reports `RAV2022`.
+enumerable reports `RAV2022`. When a source implements `IEnumerable<T>`,
+the spread contributes `T` to element inference. For example, spreading a
+`Container<string>` that implements `IEnumerable<int>` contributes `int`.
 
 Spreading an array copies its elements into the destination collection. A lone
 array spread does not alias the source array, including when the expected type

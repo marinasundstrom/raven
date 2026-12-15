@@ -9378,7 +9378,8 @@ partial class BlockBinder : BlockDeclarationBinder
 
                         if (paramsArgument.IsSpread)
                         {
-                            if (paramsExpression.Type is null || !IsSpreadEnumerable(paramsExpression.Type))
+                            if (paramsExpression.Type is not { } sourceType ||
+                                CollectionElementInference.Spread(this, sourceType) is not { IsEnumerable: true, Element: var spreadElementType })
                             {
                                 var typeName = paramsExpression.Type?.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat) ?? "unknown";
                                 _diagnostics.ReportSpreadSourceMustBeEnumerable(typeName, paramsSyntaxNode?.GetLocation() ?? Location.None);
@@ -9386,7 +9387,6 @@ partial class BlockBinder : BlockDeclarationBinder
                                 continue;
                             }
 
-                            var spreadElementType = GetSpreadElementType(paramsExpression.Type);
                             if (!IsAssignable(elementType, spreadElementType, out _))
                             {
                                 var fromType = spreadElementType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat);
@@ -10151,7 +10151,7 @@ partial class BlockBinder : BlockDeclarationBinder
                     break;
                 case SpreadElementSyntax spreadElem:
                     var spreadExpr = BindExpression(spreadElem.Expression);
-                    if (!IsSpreadEnumerable(spreadExpr.Type!))
+                    if (!CollectionElementInference.Spread(this, spreadExpr.Type!).IsEnumerable)
                     {
                         _diagnostics.ReportSpreadSourceMustBeEnumerable(
                             spreadExpr.Type!.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
@@ -10357,12 +10357,12 @@ partial class BlockBinder : BlockDeclarationBinder
             return implicitlyConvertedCollection;
         }
 
-        // Fallback to array if target type couldn't be determined
-        if (!TryInferCollectionElementType(elements, out var inferredElementType, out var inferenceConflict))
+        var (inferredElementType, conflict) = CollectionElementInference.Infer(this, elements);
+        if (conflict is not null)
         {
             ReportCannotConvertFromTypeToType(
-                inferenceConflict.Left.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
-                inferenceConflict.Right.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                inferredElementType.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                conflict.ToDisplayStringForTypeMismatchDiagnostic(SymbolDisplayFormat.MinimallyQualifiedFormat),
                 syntax.GetLocation());
             return ErrorExpression(reason: BoundExpressionReason.TypeMismatch);
         }
@@ -11667,101 +11667,6 @@ partial class BlockBinder : BlockDeclarationBinder
         }
     }
 
-    private bool TryGetConcreteSpreadCollectionType(TypeSymbol spreadType, out TypeSymbol concreteType)
-    {
-        concreteType = null!;
-
-        var normalized = TypeSymbolNormalization.NormalizeForInference(spreadType);
-        if (normalized.TypeKind == TypeKind.Error)
-            return false;
-
-        if (normalized is ArrayTypeSymbol { Rank: 1 } arrayType)
-        {
-            concreteType = Compilation.CreateArrayTypeSymbol(arrayType.ElementType);
-            return true;
-        }
-
-        if (normalized is not NamedTypeSymbol namedType)
-            return false;
-
-        if (!IsSpreadEnumerable(namedType))
-            return false;
-
-        if (!IsConcreteCollectionTargetType(namedType))
-            return false;
-
-        concreteType = namedType;
-        return true;
-    }
-
-    private bool IsConcreteCollectionTargetType(NamedTypeSymbol type)
-    {
-        if (type.TypeKind is TypeKind.Interface or TypeKind.TypeParameter or TypeKind.Error)
-            return false;
-
-        if (type.SpecialType == SpecialType.System_String)
-            return false;
-
-        if (TryGetCollectionBuilderInfo(type, out _, out _))
-            return true;
-
-        var hasParameterlessConstructor = type.Constructors.Any(static ctor => !ctor.IsStatic && ctor.Parameters.Length == 0);
-        if (!hasParameterlessConstructor)
-            return false;
-
-        var addMethod = new SymbolQuery("Add", type, IsStatic: false)
-            .Lookup(this)
-            .OfType<MethodSymbol>()
-            .FirstOrDefault(static method => method.Parameters.Length == 1);
-
-        return addMethod is not null;
-    }
-
-    private bool TryInferCollectionElementType(
-        IEnumerable<BoundExpression> elements,
-        out TypeSymbol inferredType,
-        out (TypeSymbol Left, TypeSymbol Right) conflict)
-    {
-        inferredType = Compilation.ErrorTypeSymbol;
-        conflict = default;
-        TypeSymbol? inferred = null;
-
-        foreach (var element in elements)
-        {
-            TypeSymbol? elementType = element switch
-            {
-                BoundSpreadElement spread when spread.Expression.Type is TypeSymbol spreadType
-                    => GetSpreadElementType(spreadType),
-                _ => element.Type
-            };
-
-            if (elementType is null)
-                continue;
-
-            elementType = TypeSymbolNormalization.NormalizeForInference(elementType);
-
-            if (elementType.TypeKind == TypeKind.Error)
-                continue;
-
-            if (inferred is null)
-            {
-                inferred = elementType;
-                continue;
-            }
-
-            if (!TryInferBestCommonType(inferred, elementType, out var mergedType))
-            {
-                conflict = (inferred, elementType);
-                return false;
-            }
-
-            inferred = mergedType;
-        }
-
-        inferredType = inferred ?? Compilation.GetSpecialType(SpecialType.System_Object);
-        return true;
-    }
-
     protected override bool TryInferBestCommonType(TypeSymbol left, TypeSymbol right, out TypeSymbol bestCommonType)
     {
         bestCommonType = Compilation.ErrorTypeSymbol;
@@ -12198,102 +12103,78 @@ partial class BlockBinder : BlockDeclarationBinder
     }
 
     private TypeSymbol GetSpreadElementType(TypeSymbol type)
+        => CollectionElementInference.Spread(this, type).Element;
+
+    bool CollectionElementServices.IsEnumerableFallback(NamedTypeSymbol named)
     {
-        if (type is NamedTypeSymbol named)
+        var enumerable = Compilation.GetTypeByMetadataName("System.Collections.IEnumerable") as NamedTypeSymbol;
+        var genericEnumerable = Compilation.GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1") as NamedTypeSymbol;
+
+        bool MatchesEnumerable(NamedTypeSymbol candidate)
         {
-            foreach (var iface in named.AllInterfaces)
+            if (candidate.SpecialType == SpecialType.System_Collections_IEnumerable ||
+                candidate.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)
             {
-                if (iface.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T && iface.TypeArguments.Length == 1)
-                    return iface.TypeArguments[0];
-            }
-        }
-
-        if (type is ArrayTypeSymbol array)
-            return array.ElementType;
-
-        if (type is NamedTypeSymbol namedType && namedType.TypeArguments.Length == 1)
-            return namedType.TypeArguments[0];
-
-        return Compilation.GetSpecialType(SpecialType.System_Object);
-    }
-
-    private bool IsSpreadEnumerable(TypeSymbol type)
-    {
-        if (type is ArrayTypeSymbol)
-            return true;
-
-        if (type is NamedTypeSymbol named)
-        {
-            var enumerable = Compilation.GetTypeByMetadataName("System.Collections.IEnumerable") as NamedTypeSymbol;
-            var genericEnumerable = Compilation.GetTypeByMetadataName("System.Collections.Generic.IEnumerable`1") as NamedTypeSymbol;
-
-            bool MatchesEnumerable(NamedTypeSymbol candidate)
-            {
-                if (candidate.SpecialType == SpecialType.System_Collections_IEnumerable ||
-                    candidate.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)
-                {
-                    return true;
-                }
-
-                var definition = candidate.OriginalDefinition ?? candidate;
-                if (enumerable is not null && SymbolEqualityComparer.Default.Equals(definition, enumerable))
-                    return true;
-                if (genericEnumerable is not null && SymbolEqualityComparer.Default.Equals(definition, genericEnumerable))
-                    return true;
-
-                if (definition.MetadataName == "IEnumerable" &&
-                    IsInNamespace(definition.ContainingNamespace, "System.Collections"))
-                {
-                    return true;
-                }
-
-                if (definition.MetadataName == "IEnumerable`1" &&
-                    IsInNamespace(definition.ContainingNamespace, "System.Collections.Generic"))
-                {
-                    return true;
-                }
-
-                return false;
+                return true;
             }
 
-            static bool IsInNamespace(NamespaceSymbol? namespaceSymbol, string qualifiedNamespace)
-            {
-                if (namespaceSymbol is null)
-                    return false;
-
-                var remaining = qualifiedNamespace;
-
-                while (!namespaceSymbol.IsGlobalNamespace)
-                {
-                    var lastDot = remaining.LastIndexOf('.');
-                    var segment = lastDot >= 0 ? remaining[(lastDot + 1)..] : remaining;
-
-                    if (!string.Equals(namespaceSymbol.Name, segment, StringComparison.Ordinal))
-                        return false;
-
-                    if (lastDot < 0)
-                        return namespaceSymbol.ContainingNamespace.IsGlobalNamespace;
-
-                    remaining = remaining[..lastDot];
-                    namespaceSymbol = namespaceSymbol.ContainingNamespace;
-
-                    if (namespaceSymbol is null)
-                        return false;
-                }
-
-                return false;
-            }
-
-            if (MatchesEnumerable(named))
+            var definition = candidate.OriginalDefinition ?? candidate;
+            if (enumerable is not null && SymbolEqualityComparer.Default.Equals(definition, enumerable))
+                return true;
+            if (genericEnumerable is not null && SymbolEqualityComparer.Default.Equals(definition, genericEnumerable))
                 return true;
 
-            foreach (var iface in named.AllInterfaces)
+            if (definition.MetadataName == "IEnumerable" &&
+                IsInNamespace(definition.ContainingNamespace, "System.Collections"))
             {
-                if (MatchesEnumerable(iface))
-                    return true;
+                return true;
             }
+
+            if (definition.MetadataName == "IEnumerable`1" &&
+                IsInNamespace(definition.ContainingNamespace, "System.Collections.Generic"))
+            {
+                return true;
+            }
+
+            return false;
         }
 
+        static bool IsInNamespace(NamespaceSymbol? namespaceSymbol, string qualifiedNamespace)
+        {
+            if (namespaceSymbol is null)
+                return false;
+
+            var remaining = qualifiedNamespace;
+
+            while (!namespaceSymbol.IsGlobalNamespace)
+            {
+                var lastDot = remaining.LastIndexOf('.');
+                var segment = lastDot >= 0 ? remaining[(lastDot + 1)..] : remaining;
+
+                if (!string.Equals(namespaceSymbol.Name, segment, StringComparison.Ordinal))
+                    return false;
+
+                if (lastDot < 0)
+                    return namespaceSymbol.ContainingNamespace.IsGlobalNamespace;
+
+                remaining = remaining[..lastDot];
+                namespaceSymbol = namespaceSymbol.ContainingNamespace;
+
+                if (namespaceSymbol is null)
+                    return false;
+            }
+
+            return false;
+        }
+
+        if (MatchesEnumerable(named))
+            return true;
+
+        foreach (var iface in named.AllInterfaces)
+        {
+            if (MatchesEnumerable(iface))
+                return true;
+        }
         return false;
     }
 
