@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Full Raven library integration at `7b30a2f1f` (2026-12-15)
+
+The frozen .NET 11 bootstrap driver built the Raven library from the
+archived revision in 54m29s with 3,387 warnings and zero errors. All
+5,619 C# parity cases and 5,683 Raven parity cases passed. The Raven
+harness includes additional cross-implementation checks.
+
+Verified the driver, seed compiler, library and test output SHA-256 hashes
+against the manifest in `artifacts/compiler-port/integration-7b30a2f1f`.
+This checkpoint covers target initialization through reflection core
+selection. It predates the subsequent metadata lookup, scope and generic
+signature changes. It exercises the ported library on .NET with the C#
+bootstrap driver. Self-hosting and native neoCLR execution remain open.
+
 ## Qualified named-type lookup (2026-12-15)
 
 Extracted the binder's scope walk into NamedTypeLookup and ported it to
