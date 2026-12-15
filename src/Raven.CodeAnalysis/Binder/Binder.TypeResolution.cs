@@ -116,13 +116,10 @@ internal abstract partial class Binder
                 return;
             }
 
-            var kind = result.IsAmbiguous
-                ? TypeResolutionFailureKind.TypeArgumentAmbiguous
-                : TypeResolutionFailureKind.TypeArgumentFailed;
-            _failures.Add(syntax, kind, result);
+            _failures.AddArgument(syntax, result);
         }
 
-        internal TypeArgumentResolution Finish(TypeConstructionServices services)
+        internal TypeArgumentResolution Finish<T>(T services) where T : RecursiveTypeServices
             => _failures.Any
                 ? new([], _failures.Finish(services.ErrorTypeSymbol))
                 : new(_arguments.DrainToImmutable(), null);
@@ -143,6 +140,14 @@ internal abstract partial class Binder
         private ImmutableArray<ResolveTypeResult.ResolutionIssue>.Builder? _issues;
 
         internal bool Any => _kinds is not null;
+
+        internal void AddArgument(TypeSyntax syntax, ResolveTypeResult result)
+        {
+            var kind = result.IsAmbiguous
+                ? TypeResolutionFailureKind.TypeArgumentAmbiguous
+                : TypeResolutionFailureKind.TypeArgumentFailed;
+            Add(syntax, kind, result);
+        }
 
         internal void Add(TypeSyntax syntax, TypeResolutionFailureKind kind, ResolveTypeResult result)
         {

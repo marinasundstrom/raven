@@ -3,7 +3,13 @@ using System.Collections.Immutable;
 
 namespace Raven.CodeAnalysis;
 
-internal interface IdentifierBindingServices
+internal interface SimpleNameLookupServices
+{
+    NamedTypeSymbol? LookupAccessibleType(string name, int arity);
+    NamedTypeLookupResult LookupImportedType(string name, int? arity);
+}
+
+internal interface IdentifierBindingServices : SimpleNameLookupServices
 {
     TypeSymbol ErrorTypeSymbol { get; }
     bool HasNativeSelfContract { get; }
@@ -11,8 +17,6 @@ internal interface IdentifierBindingServices
     NamedTypeSymbol? ResolveRuntimeSelfType();
     TypeSymbol? LookupSubstitution(string name);
     TypeSymbol? LookupLocalType(string name);
-    NamedTypeSymbol? FindZeroArityType(string name);
-    NamedTypeLookupResult LookupImportedType(string name, int? arity);
 }
 
 internal abstract partial class Binder
@@ -43,7 +47,7 @@ internal abstract partial class Binder
             var normalized = NormalizeDefinition(named);
             if (!RequiresExplicitTypeArguments(normalized))
                 return NamedResult(normalized);
-            if (context.FindZeroArityType(name) is { } accessible)
+            if (context.LookupAccessibleType(name, 0) is { } accessible)
                 return NamedResult(accessible);
 
             // Defer diagnostics until we know no import can satisfy the name.

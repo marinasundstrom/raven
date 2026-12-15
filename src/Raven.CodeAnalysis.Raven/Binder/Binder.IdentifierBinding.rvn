@@ -4,7 +4,13 @@ import System.*
 import System.Collections.Immutable.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal interface IdentifierBindingServices {
+internal interface SimpleNameLookupServices {
+    func LookupAccessibleType(name: string, arity: int) -> NamedTypeSymbol?
+
+    func LookupImportedType(name: string, arity: int?) -> NamedTypeLookupResult
+}
+
+internal interface IdentifierBindingServices : SimpleNameLookupServices {
     val ErrorTypeSymbol: TypeSymbol { get; }
 
     val HasNativeSelfContract: bool { get; }
@@ -16,10 +22,6 @@ internal interface IdentifierBindingServices {
     func LookupSubstitution(name: string) -> TypeSymbol?
 
     func LookupLocalType(name: string) -> TypeSymbol?
-
-    func FindZeroArityType(name: string) -> NamedTypeSymbol?
-
-    func LookupImportedType(name: string, arity: int?) -> NamedTypeLookupResult
 }
 
 internal abstract partial class Binder {
@@ -51,7 +53,7 @@ internal abstract partial class Binder {
                 if !RequiresExplicitTypeArguments(normalized) {
                     return NamedResult(normalized)
                 }
-                if let accessible: NamedTypeSymbol = context.FindZeroArityType(name) {
+                if let accessible: NamedTypeSymbol = context.LookupAccessibleType(name, 0) {
                     return NamedResult(accessible)
                 }
 

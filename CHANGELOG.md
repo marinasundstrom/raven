@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Generic and simple type names now share accessible and imported type lookup. The neoCLR binder resolves a single `ReturnType<T>` operand without building a generic argument array.
+
 - 2026-12-15: Simple type lookup now defers arity diagnostics until accessible and imported alternatives have been checked. Generic definition checks reuse the resolved parameter and argument lists.
 
 - 2026-12-15: Fixed false type ambiguity across import scopes. An unparameterized name now selects the sole nongeneric match even when another imported namespace defines a generic type of the same name.

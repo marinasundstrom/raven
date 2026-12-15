@@ -45,7 +45,7 @@ public sealed class IdentifierBindingTests
         var context = CreateContext();
         var plain = Definition(0);
         Set(context, "LookupLocalType", Definition(1));
-        Set(context, "FindZeroArityType", accessible ? plain : null);
+        Set(context, "LookupAccessibleType", accessible ? plain : null);
         if (!accessible)
         {
             Set(context, "LookupImportedType", new Func<object?[]?, object?>(args =>
@@ -69,7 +69,7 @@ public sealed class IdentifierBindingTests
         var context = CreateContext();
         var generic = Definition(1);
         Set(context, "LookupLocalType", local ? generic : null);
-        Set(context, "FindZeroArityType", null);
+        Set(context, "LookupAccessibleType", null);
         Set(context, "LookupImportedType", local ? new Lookup([]) : new Lookup([generic]));
         Set(context, "get_ErrorTypeSymbol", Error());
         var syntax = SyntaxFactory.IdentifierName("Value");
@@ -103,7 +103,7 @@ public sealed class IdentifierBindingTests
         var left = Definition(0);
         var right = Definition(0);
         Set(context, "LookupLocalType", Definition(1));
-        Set(context, "FindZeroArityType", null);
+        Set(context, "LookupAccessibleType", null);
         Set(context, "LookupImportedType", new Lookup([left, right]));
         Set(context, "get_ErrorTypeSymbol", Error());
         var result = BindIdentifier(SyntaxFactory.IdentifierName("Value"), context);

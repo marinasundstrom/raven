@@ -1267,11 +1267,6 @@ internal abstract partial class Binder : ExtensionBinder, NameLookup, BinderLook
         return null;
     }
 
-    private NamedTypeSymbol? FindNamedTypeForGeneric(GenericNameSyntax generic, int arity)
-    {
-        return FindAccessibleNamedType(generic.Identifier.ValueText, arity);
-    }
-
     protected bool IsValidAsyncReturnType(TypeSymbol? type)
         => AsyncReturnTypeUtilities.IsValidAsyncReturnType(type) ||
             AsyncReturnTypeUtilities.TryGetRuntimeIterator(Compilation, type, out _, out _);

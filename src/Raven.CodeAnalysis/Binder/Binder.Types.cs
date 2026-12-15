@@ -48,52 +48,6 @@ internal abstract partial class Binder
         => BindTypeCore(syntax, new TypeBindingContext(this, typeParams, importedScopes, allowBinderLookup));
 
     // -----------------------------
-    // GenericName: Foo<T>
-    // -----------------------------
-
-    private ResolveTypeResult BindGenericName(
-        GenericNameSyntax g,
-        IReadOnlyDictionary<string, TypeSymbol> typeParams,
-        IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
-        bool allowBinderLookup)
-    {
-        var name = g.Identifier.ValueText;
-
-        if (name == "ReturnType" && Compilation.SupportsFunctionReturnTypeProjection)
-        {
-            var arguments = BindTypeArguments(g.TypeArgumentList, typeParams, importedScopes, allowBinderLookup);
-            if (arguments.Failure is { } failure) return failure;
-            if (arguments.Arguments.Length != 1) return Fail(g, TypeResolutionFailureKind.GenericTypeNotFound);
-            var operand = arguments.Arguments[0];
-            if (operand is StructuralFunctionTypeSymbol function)
-                return new ResolveTypeResult { ResolvedType = function.ReturnType.SpecialType == SpecialType.System_Void ? Compilation.GetSpecialType(SpecialType.System_Unit) : function.ReturnType };
-            if (operand is TypeParameterSymbol parameter && parameter.ConstraintKind.HasFlag(TypeParameterConstraintKind.FunctionType))
-                return new ResolveTypeResult { ResolvedType = new FunctionReturnTypeSymbolImplementation(operand, Compilation.GetSpecialType(SpecialType.System_Unit)) };
-            return Fail(g, TypeResolutionFailureKind.GenericTypeNotFound);
-        }
-
-        var arity = TypeNameSyntaxFacts.Arity(g);
-        NamedTypeSymbol? definition = null;
-
-        if (allowBinderLookup)
-            definition = FindNamedTypeForGeneric(g, arity);
-
-        if (definition is null)
-        {
-            var lookup = LookupNamedTypeByParts(new[] { name }, importedScopes, arity);
-            if (lookup.IsAmbiguous)
-                return Ambiguous(g, lookup.Candidates);
-
-            definition = lookup.Definition;
-        }
-
-        if (definition is null)
-            return Fail(g, TypeResolutionFailureKind.GenericTypeNotFound);
-
-        return BindGenericDefinition(definition, g.TypeArgumentList, typeParams, importedScopes, allowBinderLookup);
-    }
-
-    // -----------------------------
     // QualifiedName: A.B.C or A.B.C<T>  (critical: uses SAME arg resolver)
     // -----------------------------
 
@@ -294,7 +248,7 @@ internal abstract partial class Binder
     private readonly struct TypeBindingContext(Binder binder,
         IReadOnlyDictionary<string, TypeSymbol> typeParams,
         IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
-        bool allowBinderLookup) : TypeDispatchServices, IdentifierBindingServices
+        bool allowBinderLookup) : TypeDispatchServices, IdentifierBindingServices, GenericNameBindingServices
     {
         public TypeBindingServices Services => binder.Compilation;
         public bool IsUnsafeEnabled => binder.IsUnsafeEnabled;
@@ -326,13 +280,17 @@ internal abstract partial class Binder
         public TypeSymbol? LookupLocalType(string name)
             => allowBinderLookup ? binder.LookupType(name) : null;
 
-        public NamedTypeSymbol? FindZeroArityType(string name) => binder.FindAccessibleNamedType(name, 0);
+        public NamedTypeSymbol? LookupAccessibleType(string name, int arity)
+            => allowBinderLookup ? binder.FindAccessibleNamedType(name, arity) : null;
 
         public NamedTypeLookupResult LookupImportedType(string name, int? arity)
             => binder.LookupNamedTypeByParts([name], importedScopes, arity);
 
-        public ResolveTypeResult ResolveGeneric(GenericNameSyntax syntax)
-            => binder.BindGenericName(syntax, typeParams, importedScopes, allowBinderLookup);
+        public GenericTypeConstructionServices Construction => binder.Compilation;
+        public bool SupportsFunctionReturnTypeProjection => binder.Compilation.SupportsFunctionReturnTypeProjection;
+        public TypeSymbol UnitType => binder.Compilation.GetSpecialType(SpecialType.System_Unit);
+
+        public ResolveTypeResult ResolveGeneric(GenericNameSyntax syntax) => BindGenericName(syntax, this);
 
         public ResolveTypeResult ResolveQualified(QualifiedNameSyntax syntax)
             => binder.BindQualifiedName(syntax, typeParams, importedScopes, allowBinderLookup);
@@ -369,30 +327,14 @@ internal abstract partial class Binder
         IReadOnlyDictionary<string, TypeSymbol> typeParams,
         IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
         bool allowBinderLookup)
-    {
-        if (TypeNameSyntaxFacts.HasOmittedTypeArguments(list))
-            return new ResolveTypeResult { ResolvedType = definition, ResolvedNamedDefinition = definition };
-
-        var result = BindTypeArguments(list, typeParams, importedScopes, allowBinderLookup);
-        return result.Failure ?? ConstructGeneric(Compilation, definition, result.Arguments);
-    }
+        => BindGenericDefinition(definition, list, new TypeBindingContext(this, typeParams, importedScopes, allowBinderLookup));
 
     private TypeArgumentResolution BindTypeArguments(
         TypeArgumentListSyntax list,
         IReadOnlyDictionary<string, TypeSymbol> typeParams,
         IReadOnlyList<NamespaceOrTypeSymbol> importedScopes,
         bool allowBinderLookup)
-    {
-        var arguments = list.Arguments;
-        var builder = new TypeArgumentBuilder(arguments.Count);
-        for (var i = 0; i < arguments.Count; i++)
-        {
-            var syntax = arguments[i].Type;
-            builder.Add(syntax, BindTypeCore(syntax, typeParams, importedScopes, allowBinderLookup));
-        }
-
-        return builder.Finish(Compilation);
-    }
+        => BindTypeArguments(list, new TypeBindingContext(this, typeParams, importedScopes, allowBinderLookup));
 
     private ResolveTypeResult Ambiguous(TypeSyntax syntax, ImmutableArray<NamedTypeSymbol> candidates)
         => Ambiguous(Compilation.ErrorTypeSymbol, syntax, candidates);

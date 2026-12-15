@@ -94,6 +94,19 @@ including spaces inside backticks. A fully omitted argument list selects
 an open definition. A partially supplied list remains incomplete. Closed
 generic aliases still bind their arguments before construction.
 
+## Generic name binding
+
+A generic name selects an accessible definition by identifier and arity,
+then checks imports if needed. Missing and ambiguous names stop lookup
+before argument binding. Open names such as `Pair<,>` return the definition
+without resolving the empty slots.
+
+On .NET, `ReturnType<T>` follows ordinary generic lookup. **neoCLR only**
+— When the target enables result projection, a structural function yields
+its return type, with void mapped to unit. A function-constrained parameter
+retains a projection until substitution. Invalid operands retain their
+nested diagnostics.
+
 ## Generic argument resolution
 
 The binder collects type arguments in source order. A successful argument

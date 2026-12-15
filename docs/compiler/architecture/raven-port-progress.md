@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Generic names and result projection (2026-12-15)
+
+Ported generic name binding, recursive argument resolution and the
+target-controlled `ReturnType<T>` projection. Simple and generic names
+share accessible and imported lookup. The argument builder only needs
+the recursive binding context. A valid projection resolves its operand
+directly without allocating an argument array. Both paths use the same
+failure accumulator and preserve nested issues.
+
+On .NET 11, 5,773 C# parity cases and 593 focused compiler tests passed.
+The isolated Raven assembly passed IL verification and 113 C# tests,
+including 12 new generic name cases. This covers target selection on
+the .NET host. Qualified names and the live binder adapter remain in C#.
+
 ## Simple type identifiers and import arity (2026-12-15)
 
 Ported substitution and alias precedence, generic definition checks,

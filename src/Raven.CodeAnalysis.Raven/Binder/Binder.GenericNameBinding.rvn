@@ -1,0 +1,90 @@
+namespace Raven.CodeAnalysis
+
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal interface GenericNameBindingServices : RecursiveTypeServices, SimpleNameLookupServices {
+    val Construction: GenericTypeConstructionServices { get; }
+
+    val SupportsFunctionReturnTypeProjection: bool { get; }
+
+    val UnitType: TypeSymbol { get; }
+}
+
+internal abstract partial class Binder {
+    internal static func BindGenericName<T>(syntax: GenericNameSyntax, context: T) -> ResolveTypeResult where T: GenericNameBindingServices {
+        let name = syntax.Identifier.ValueText
+        if name == "ReturnType" && context.SupportsFunctionReturnTypeProjection {
+            return BindReturnTypeProjection(syntax, context)
+        }
+
+        let arity = TypeNameSyntaxFacts.Arity(syntax)
+        var definition = context.LookupAccessibleType(name, arity)
+        if definition is null {
+            let lookup = context.LookupImportedType(name, arity)
+            if lookup.IsAmbiguous {
+                return Ambiguous(context.ErrorTypeSymbol, syntax, lookup.Candidates)
+            }
+            definition = lookup.Definition
+        }
+
+        return if let type: NamedTypeSymbol = definition {
+            BindGenericDefinition(type, syntax.TypeArgumentList, context)
+        } else {
+            Fail(context.ErrorTypeSymbol, syntax, TypeResolutionFailureKind.GenericTypeNotFound)
+        }
+    }
+
+    private static func BindGenericDefinition<T>(definition: NamedTypeSymbol, list: TypeArgumentListSyntax, context: T) -> ResolveTypeResult where T: GenericNameBindingServices {
+        if TypeNameSyntaxFacts.HasOmittedTypeArguments(list) {
+            return NamedResult(definition)
+        }
+
+        let result = BindTypeArguments(list, context)
+        return result.Failure ?? ConstructGeneric(context.Construction, definition, result.Arguments)
+    }
+
+    private static func BindTypeArguments<T>(list: TypeArgumentListSyntax, context: T) -> TypeArgumentResolution where T: RecursiveTypeServices {
+        let arguments = list.Arguments
+        let count = arguments.Count
+        var builder = TypeArgumentBuilder(count)
+        for i in 0..count {
+            let syntax = arguments[i].Type
+            builder.Add(syntax, context.Resolve(syntax))
+        }
+
+        return builder.Finish(context)
+    }
+
+    private static func BindReturnTypeProjection<T>(syntax: GenericNameSyntax, context: T) -> ResolveTypeResult where T: GenericNameBindingServices {
+        let list = syntax.TypeArgumentList
+        let arguments = list.Arguments
+        if arguments.Count != 1 {
+            // Preserve nested diagnostics before reporting a malformed projection.
+            return BindTypeArguments(list, context).Failure ??
+                Fail(context.ErrorTypeSymbol, syntax, TypeResolutionFailureKind.GenericTypeNotFound)
+        }
+
+        let argument = arguments[0].Type
+        let result = context.Resolve(argument)
+        if !result.Success {
+            var failures = ResolutionFailures()
+            failures.AddArgument(argument, result)
+            return failures.Finish(context.ErrorTypeSymbol)
+        }
+
+        let operand = result.ResolvedType
+        if let function: StructuralFunctionTypeSymbol = operand {
+            let returnType = function.ReturnType
+            return ResolveTypeResult() {
+                ResolvedType = if returnType.SpecialType == SpecialType.System_Void then context.UnitType else returnType
+            }
+        }
+
+        if operand is TypeParameterSymbol parameter && parameter.ConstraintKind.HasFlag(TypeParameterConstraintKind.FunctionType) {
+            return ResolveTypeResult() { ResolvedType = FunctionReturnTypeSymbolImplementation(operand, context.UnitType) }
+        }
+
+        return Fail(context.ErrorTypeSymbol, syntax, TypeResolutionFailureKind.GenericTypeNotFound)
+    }
+}

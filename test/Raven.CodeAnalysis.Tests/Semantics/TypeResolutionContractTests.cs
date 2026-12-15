@@ -36,7 +36,7 @@ public sealed class TypeResolutionContractTests
     [Fact]
     public void SuccessPreservesOrderWithoutRequestingAnyFrameworkType()
     {
-        var services = Make<TypeConstructionServices>(SymbolKind.Assembly, "Unused");
+        var services = Make<RecursiveTypeServices>(SymbolKind.Assembly, "Unused");
         var first = Named("A", "Example.Left");
         var second = Named("B", "Example.Right");
         var builder = new TypeArgumentBuilder(2);
@@ -50,7 +50,7 @@ public sealed class TypeResolutionContractTests
     [Fact]
     public void FailureReportsNestedAndAmbiguousArgumentsInSourceOrderWithoutPartialArguments()
     {
-        var services = Make<TypeConstructionServices>(SymbolKind.Assembly, "Compilation");
+        var services = Make<RecursiveTypeServices>(SymbolKind.Assembly, "Compilation");
         var error = Error();
         Set(services, "get_ErrorTypeSymbol", error);
         var first = SyntaxFactory.IdentifierName("Missing");

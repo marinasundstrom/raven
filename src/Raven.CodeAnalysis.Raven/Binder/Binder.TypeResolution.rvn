@@ -99,15 +99,10 @@ internal abstract partial class Binder {
                 return
             }
 
-            let kind = if result.IsAmbiguous {
-                TypeResolutionFailureKind.TypeArgumentAmbiguous
-            } else {
-                TypeResolutionFailureKind.TypeArgumentFailed
-            }
-            _failures.Add(syntax, kind, result)
+            _failures.AddArgument(syntax, result)
         }
 
-        internal func Finish(services: TypeConstructionServices) -> TypeArgumentResolution =>
+        internal func Finish<T>(services: T) -> TypeArgumentResolution where T: RecursiveTypeServices =>
             if _failures.Any {
                 TypeArgumentResolution(ImmutableArray<TypeSymbol>.Empty, _failures.Finish(services.ErrorTypeSymbol))
             } else {
@@ -130,6 +125,15 @@ internal abstract partial class Binder {
         private field _issues: ImmutableArray<ResolveTypeResult.ResolutionIssue>.Builder?
 
         internal val Any: bool => _kinds is not null
+
+        internal func AddArgument(syntax: TypeSyntax, result: ResolveTypeResult) -> () {
+            let kind = if result.IsAmbiguous {
+                TypeResolutionFailureKind.TypeArgumentAmbiguous
+            } else {
+                TypeResolutionFailureKind.TypeArgumentFailed
+            }
+            Add(syntax, kind, result)
+        }
 
         internal func Add(syntax: TypeSyntax, kind: TypeResolutionFailureKind, result: ResolveTypeResult) -> () {
             let kinds = _kinds ?? ImmutableArray.CreateBuilder<TypeResolutionFailureKind>()
