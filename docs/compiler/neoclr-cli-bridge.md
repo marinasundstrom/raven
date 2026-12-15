@@ -25185,3 +25185,20 @@ copying does not prove full typed equality or custom equality parity.
 The source-core probe's RecordCopy image checks derived initializer values
 1 and 2, base initializer value 3, exactly three side effects, constructor
 delegation and derived record copying. It returned 42 in the neoCLR interpreter.
+
+## Imported extension conversions (2026-12-15)
+
+The native emitter uses a container-level `ExtensionAttribute` and static
+`op_Implicit` and `op_Explicit` methods. The native module now indexes those
+marked owners during import and shares them through the imported assembly
+contract. The ordinary .NET importer retains its existing method markers.
+There is no new encoding or fallback through reflection. A dedicated native
+extension table could eventually replace marker discovery without changing
+operator selection.
+
+The source-core probe reproduced a missing Quantity conversion with the
+previous empty index. It now checks both conversion kinds and the imported
+owner, then emits a consumer. ImportedConversions, RecordCopy and Consumer
+each returned 42 with the debug neoCLR interpreter, the empty System seed
+and SourceCore as the explicit Object root. This verifies nongeneric imported
+conversions. Native generic extension execution, JIT and AOT remain untested.

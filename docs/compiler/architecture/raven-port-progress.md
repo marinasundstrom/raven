@@ -16,6 +16,16 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Native extension conversion imports (2026-12-15)
+
+The C# native adapter now supplies imported operators to the shared selection
+and construction paths. The .NET 10 source-core probe reproduced missing
+implicit lookup before the fix. With the new module index, the probe checks
+the owner and explicitness of both operators. ImportedConversions, RecordCopy
+and Consumer each returned 42 in the neoCLR interpreter. This exercises the
+C# compiler and native images. The Raven compiler is still hosted on .NET
+for component tests.
+
 ## Constructor field stores on neoCLR (2026-12-15)
 
 The native metadata writer rejected class receiver access before the base
@@ -65,11 +75,6 @@ On .NET 11, 326 focused cases passed. The 6,785 C# parity cases and 663
 isolated Raven cases include nine shared discovery and construction tests.
 The isolated build passed ILVerify. The compilation adapter still runs in
 the C# host. Native neoCLR execution and self-hosting remain unverified.
-
-Follow up on the native metadata adapter. `NativeAssemblySymbol` returns
-an empty container set even though native types already read extension
-markers and native methods recognize conversion operators. Verify imported
-operators against a native image before claiming parity for this path.
 
 ## User-defined conversion selection (2026-12-15)
 

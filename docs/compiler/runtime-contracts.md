@@ -12,8 +12,10 @@ leaves the lookup available for retry.
 
 Generic construction still depends on the actual receiver and its constraints.
 Duplicate applicable methods are filtered by user-defined conversion selection.
-This shared logic does not add native metadata discovery. The neoCLR native
-assembly adapter currently returns no imported extension conversion containers.
+The neoCLR native module indexes marked extension containers with static
+`op_Implicit` or `op_Explicit` methods. Signature resolution waits until
+the full module type table is available. The same compilation lookup
+then handles source and imported operators.
 
 ## User-defined conversion selection (2026-12-15)
 

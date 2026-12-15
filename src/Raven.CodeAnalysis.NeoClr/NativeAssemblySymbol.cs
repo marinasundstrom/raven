@@ -28,7 +28,7 @@ internal sealed class NativeAssemblySymbol : SymbolBase, ImportedAssemblySymbol
     public IEnumerable<ModuleSymbol> Modules => [Module];
     public NamedTypeSymbol? GetTypeByMetadataName(string name) => Module.Types.SingleOrDefault(t => ((TypeSymbol)t).ToFullyQualifiedMetadataName() == name);
     public NamedTypeSymbol? GetTypeBySimpleName(string name, int arity) => Module.Types.Where(t => t.ContainingType is null && t.Name == name && t.Arity == arity).Take(2).ToArray() is [var only] ? only : null;
-    public ImmutableArray<NamedTypeSymbol> GetExtensionConversionContainers() => [];
+    public ImmutableArray<NamedTypeSymbol> GetExtensionConversionContainers() => Module.ExtensionConversionContainers;
     public override void Accept(SymbolVisitor visitor) => visitor.VisitAssembly(this);
     public override TResult Accept<TResult>(SymbolVisitor<TResult> visitor) => visitor.VisitAssembly(this);
 }
@@ -82,6 +82,7 @@ internal sealed class NativeModuleSymbol : SymbolBase, ModuleSymbol
                     union.AddNestedType(typeSymbols[item.Token]);
         }
         Types = [.. typeSymbols.Values];
+        ExtensionConversionContainers = [.. Types.Where(static type => type.HasExtensionConversions)];
         NativeNamespaceSymbol Namespace(string name)
         {
             var ns = root;
@@ -104,6 +105,7 @@ internal sealed class NativeModuleSymbol : SymbolBase, ModuleSymbol
         }
     }
     internal ImmutableArray<NativeNamedTypeSymbol> Types { get; }
+    internal ImmutableArray<NamedTypeSymbol> ExtensionConversionContainers { get; }
     private NamedTypeSymbol Resolve(NominalTypeInfo view)
     {
         if (view.Module.Assembly.Identity.Equals(assembly.Reference.Definition.Identity))

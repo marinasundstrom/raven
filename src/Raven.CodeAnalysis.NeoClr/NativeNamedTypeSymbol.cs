@@ -98,6 +98,10 @@ internal partial class NativeNamedTypeSymbol : SymbolBase, NamedTypeSymbol, IArr
         var methods = view.GetMethods().Concat(view.GetConstructors()).OrderBy(method => method.MetadataToken)
             .Select(method => new NativeMethodSymbol(compilation, method, this)).ToArray();
         var properties = view.GetProperties().Select(property => new NativePropertySymbol(property, this)).ToArray();
+        // Index only marked owners. Resolving signatures here would require the
+        // full module type table, which is still being populated.
+        HasExtensionConversions = IsExtensionContainer && methods.Any(static method =>
+            method.IsStatic && method.Name is "op_Implicit" or "op_Explicit");
         extensionMembers = new(() => BuildExtensionMembers(methods));
         // Accessors remain available through their property and the token map,
         // matching PE import; they are not directly invocable named members.
@@ -146,6 +150,7 @@ internal partial class NativeNamedTypeSymbol : SymbolBase, NamedTypeSymbol, IArr
     }
     internal void AddNestedType(NamedTypeSymbol type) => members = members.Add(type);
     internal bool IsExtensionContainer => isExtensionContainer;
+    internal bool HasExtensionConversions { get; }
     private bool ReadExtensionContainer()
     {
         var markers = view.GetCustomAttributes().Where(a =>

@@ -49,6 +49,11 @@ internal static class NativeSourceCoreChecks
                 case None
             }
             public record struct UnionKey(Value: Choice<int>)
+            public struct Quantity { val Value: int = 42 }
+            public extension QuantityConversions for Quantity {
+                static func implicit(value: Quantity) -> int => value.Value
+                static func explicit(value: Quantity) -> bool => true
+            }
             public struct Storage { val Value: int = 0 }
             public record struct GenericKey<T>(Value: int)
             public struct RuntimeTypeHandle {}
@@ -232,6 +237,27 @@ internal static class NativeSourceCoreChecks
             consumerOptions.RuntimeIterationContract?.AssemblyName != name ||
             !provider.GetInputPaths(consumerProject, nativeProperties).Contains(ownershipPath))
             throw new Exception("Native runtime contracts or editor inputs were lost.");
+        var conversions = Compilation.Create("ImportedConversions", [SyntaxTree.ParseText("""
+            func Main() -> int {
+                let quantity = System.Quantity()
+                let result: int = quantity
+                if (bool)quantity { return result }
+                return -1
+            }
+            """)], catalog.References.ToArray(), consumerOptions);
+        var quantity = conversions.GetTypeByMetadataName("System.Quantity")!;
+        foreach (var target in new[] { SpecialType.System_Int32, SpecialType.System_Boolean })
+        {
+            var conversion = conversions.ClassifyConversion(quantity, conversions.GetSpecialType(target));
+            if (!conversion.IsUserDefined || conversion.IsImplicit != (target == SpecialType.System_Int32) ||
+                conversion.MethodSymbol?.ContainingType?.Name != "QuantityConversions")
+                throw new Exception($"Missing native extension conversion from Quantity to {target}.");
+        }
+        using var conversionImage = new MemoryStream();
+        var conversionResult = conversions.Emit(conversionImage, null, new EmitOptions().WithBackend(new NeoClrEmissionBackend(
+            new(new("ImportedConversions", new Version(1, 0, 0, 0)), identity, catalog.Dependencies))));
+        if (!conversionResult.Success) throw new Exception(string.Join("\n", conversionResult.Diagnostics));
+        File.WriteAllBytes(Path.Combine(directory, "ImportedConversions.dll"), conversionImage.ToArray());
         NominalConstrainedCallChecks.Run(catalog.References.ToArray(), consumerOptions,
             assemblyName => new NeoClrEmissionBackend(new(new(assemblyName, new Version(1, 0, 0, 0)), identity, catalog.Dependencies)), directory);
         NativeSelfChecks.Run(catalog.References.ToArray(), consumerOptions,

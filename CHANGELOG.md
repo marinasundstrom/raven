@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: **neoCLR only** — Native metadata imports now expose marked extension containers with static implicit or explicit conversion operators to shared conversion lookup.
+
 - 2026-12-15: **neoCLR only** — Native record emission now distinguishes the synthesized equality getter from positional storage. Class initializers evaluate once in source order before the base call. Native field stores follow base construction.
 
 - 2026-12-15: Portable lowering now initializes synthesized record struct default constructors without attempting to bind the record declaration as a method body.

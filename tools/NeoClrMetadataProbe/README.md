@@ -44,7 +44,11 @@ contracts and rejected configurations. Runtime validation additionally needs a
 matching neoCLR executable, the empty System seed from neoCLR's
 `docs/experiments/native-core-bootstrap/System.neoil`, and the generated
 `SourceCore.dll` as an explicit Object root and module. `Consumer.dll` must return
-42; `ReadUninitialized.dll` and `NegativeLength.dll` must fault. The setup and
+42. `ReadUninitialized.dll` and `NegativeLength.dll` must fault.
+`ImportedConversions.dll` must return 42. The consumer imports a marked
+extension container from SourceCore, converts Quantity implicitly to int
+and explicitly to bool, and uses both results. The probe also verifies the
+selected method owner and conversion kind before emitting the consumer. The setup and
 interpreter/JIT/AOT ownership are described in neoCLR's
 `docs/validation/native-core-removal/validate-source-core-storage.py`.
 `RecordCopy.dll` must return 42: it copies a derived record through a base-typed
@@ -53,7 +57,8 @@ also checks that native metadata contains the generated clone operation. The
 consumer tests nullable reference `as` casts for null, incompatible and matching
 values, including single evaluation of a side-effecting operand. It also checks
 class, struct and generic `: self(...)` constructor delegation and single
-execution of field initializers. This requires the native metadata-builder
+execution of field initializers. The derived initializer expressions must
+produce 1 and 2 before the base initializer produces 3. This requires the native metadata-builder
 constructor-delegation correction (neoCLR `012474be0` or later).
 Compiler-only success does not establish execution or production-core coverage.
 
