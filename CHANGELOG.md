@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Preserve a local constant’s evaluated value when its declaration is queried before diagnostics.
+
 - 2026-12-15: Reuse local declarations when a symbol references the whole declarator and the semantic query uses its identifier.
 
 - 2026-12-15: Keep locals from distinct syntax trees separate during rebinding and type upgrades, even when their paths and source spans match.

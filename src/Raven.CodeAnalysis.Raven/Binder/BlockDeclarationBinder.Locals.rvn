@@ -50,8 +50,9 @@ internal abstract partial class BlockDeclarationBinder {
         }
 
         let kind = declaration.BindingKeyword.Kind
+        // A new constant needs initializer evaluation before its symbol can be published.
         if declaration.Parent is not UseDeclarationStatementSyntax &&
-            !BlockDeclarationSyntax.IsDeclarationBindingKeyword(kind) && kind != SyntaxKind.ConstKeyword {
+            !BlockDeclarationSyntax.IsDeclarationBindingKeyword(kind) {
             return null
         }
 
@@ -62,7 +63,7 @@ internal abstract partial class BlockDeclarationBinder {
         let type = inferred ?? BindingRuntime.ErrorTypeSymbol
         let upgrade = existing is LocalSymbol previous && ShouldUpgradeLocalDeclarationType(previous.Type, type)
         let local = CreateLocalSymbol(variableDeclarator, name, kind == SyntaxKind.VarKeyword, type,
-            kind == SyntaxKind.ConstKeyword, scopedKind: GetLocalScopedKind(declaration, type), recordDeclaration: !upgrade)
+            scopedKind: GetLocalScopedKind(declaration, type), recordDeclaration: !upgrade)
         if upgrade && existing is LocalSymbol oldLocal {
             _declarationState.ReplaceDeclaredLocal(oldLocal, local, variableDeclarator)
         }

@@ -1,5 +1,18 @@
 # Syntactic and semantic stabilization
 
+## Constant local queries before diagnostics (2026-12-15)
+
+Shallow binding could publish a typed constant before evaluating its
+initializer. Asking for the symbol of `const answer: int = 40 + 2` before
+diagnostics then returned a null constant value. Both shallow binders now
+reuse existing declarations but defer new constants to full binding, even
+when an explicit annotation supplies their type. This keeps initializer
+evaluation out of queries that disallow binding fallback.
+
+Shared tests check deferral during seeding and regular lookup. Compiler
+tests query the constant or a subsequent reference before diagnostics and
+check the evaluated value.
+
 ## Local references covering the whole declarator (2026-12-15)
 
 A source local retains the syntax reference for its whole declarator.

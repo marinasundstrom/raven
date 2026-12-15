@@ -50,8 +50,9 @@ internal abstract partial class BlockDeclarationBinder
         }
 
         var kind = declaration.BindingKeyword.Kind;
+        // A new constant needs initializer evaluation before its symbol can be published.
         if (declaration.Parent is not UseDeclarationStatementSyntax &&
-            !BlockDeclarationSyntax.IsDeclarationBindingKeyword(kind) && kind != SyntaxKind.ConstKeyword)
+            !BlockDeclarationSyntax.IsDeclarationBindingKeyword(kind))
             return null;
 
         var type = ResolveShallowType(variableDeclarator, allowInitializerBinding, allowBoundInitializerBinding);
@@ -64,7 +65,7 @@ internal abstract partial class BlockDeclarationBinder
 
         var upgrade = existing is not null && ShouldUpgradeLocalDeclarationType(existing.Type, type);
         var local = CreateLocalSymbol(variableDeclarator, name, kind == SyntaxKind.VarKeyword, type,
-            kind == SyntaxKind.ConstKeyword, scopedKind: GetLocalScopedKind(declaration, type), recordDeclaration: !upgrade);
+            scopedKind: GetLocalScopedKind(declaration, type), recordDeclaration: !upgrade);
         if (upgrade)
             _declarationState.ReplaceDeclaredLocal(existing!, local, variableDeclarator);
         return local;

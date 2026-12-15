@@ -112,12 +112,11 @@ public sealed class StatementDeclarationBindingTests
     }
 
     [Theory]
-    [InlineData("let", false, false, ScopedKind.None)]
-    [InlineData("var", true, false, ScopedKind.None)]
-    [InlineData("val", false, false, ScopedKind.None)]
-    [InlineData("const", false, true, ScopedKind.None)]
-    [InlineData("scoped let", false, false, ScopedKind.ScopedValue)]
-    public void ShallowAnnotatedLocalRetainsSourceAndBindingKind(string keyword, bool mutable, bool constant, ScopedKind scoped)
+    [InlineData("let", false, ScopedKind.None)]
+    [InlineData("var", true, ScopedKind.None)]
+    [InlineData("val", false, ScopedKind.None)]
+    [InlineData("scoped let", false, ScopedKind.ScopedValue)]
+    public void ShallowAnnotatedLocalRetainsSourceAndBindingKind(string keyword, bool mutable, ScopedKind scoped)
     {
         var node = Variable(Parse($"{keyword} item: int = Read()"), "item");
         var binder = new Scope();
@@ -125,7 +124,7 @@ public sealed class StatementDeclarationBindingTests
         Assert.Same(binder.Item, local.Type);
         Assert.Same(binder.ContainingSymbol, local.ContainingSymbol);
         Assert.Equal(mutable, local.IsMutable);
-        Assert.Equal(constant, local.IsConst);
+        Assert.False(local.IsConst);
         Assert.Equal(scoped, local.ScopedKind);
         Assert.Equal(node.Identifier.Span, Assert.Single(local.Locations).SourceSpan);
         Assert.Same(node, Assert.Single(local.DeclaringSyntaxReferences).GetSyntax());
@@ -133,6 +132,18 @@ public sealed class StatementDeclarationBindingTests
         Assert.Same(local, binder.Current);
         Assert.Equal(1, binder.Version);
         Assert.Equal(["validate"], binder.Events);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ShallowLookupDefersNewConstantsToInitializerEvaluation(bool allowInitializer)
+    {
+        var node = Variable(Parse("const item: int = 40 + 2"), "item");
+        var binder = new Scope();
+        Assert.Null(binder.TryDeclareLocalSymbolShallow(node, allowInitializerBinding: allowInitializer));
+        Assert.Equal(0, binder.Version);
+        Assert.Empty(binder.Events);
     }
 
     [Theory]

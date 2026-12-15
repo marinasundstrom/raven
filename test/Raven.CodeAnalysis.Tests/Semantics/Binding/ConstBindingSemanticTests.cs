@@ -12,6 +12,39 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public class ConstBindingSemanticTests : CompilationTestBase
 {
+    [Theory]
+    [Trait("Target", "Shared")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ConstLocal_QueryBeforeDiagnosticsPreservesValue(bool queryConstantFirst)
+    {
+        var (compilation, tree) = CreateCompilation("""
+            class Example {
+                static func Read() -> int {
+                    const answer: int = 40 + 2
+                    let copy = answer
+                    return copy
+                }
+            }
+            """);
+        var model = compilation.GetSemanticModel(tree);
+        var variables = tree.GetRoot().DescendantNodes().OfType<VariableDeclaratorSyntax>().ToArray();
+        if (queryConstantFirst)
+        {
+            var constant = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(variables[0]));
+            Assert.Equal(42, constant.ConstantValue);
+        }
+        else
+        {
+            Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(variables[1]));
+        }
+
+        Assert.DoesNotContain(compilation.GetDiagnostics(), item => item.Severity == DiagnosticSeverity.Error);
+        var local = Assert.IsAssignableFrom<LocalSymbol>(model.GetDeclaredSymbol(variables[0]));
+        Assert.True(local.IsConst);
+        Assert.Equal(42, local.ConstantValue);
+    }
+
     [Fact]
     public void ConstLocal_InferredStringConstant()
     {
