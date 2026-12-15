@@ -1,5 +1,9 @@
 # Runtime Contracts
 
+## Compilation setup retries (2026-12-15)
+
+If reference import or program initialization fails, the compilation clears the reference map, loader, source module, namespaces and macro state before releasing the setup lock. A retry calls the target provider again and imports references into the new session. The successful setup path still shares one published module across callers.
+
 ## Metadata-name lookup and provider policy (2026-12-15)
 
 Both sources consult `MetadataTypePolicy` for source-core ownership and explicit primitive or object providers. The selected runtime supplies special-type names. Explicit provider failure returns no type. During reference import, lookup can inspect already loaded references without entering source declaration completion. Results from incomplete setup or a query that skipped source declaration binding are provisional.

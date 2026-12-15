@@ -26,7 +26,7 @@ public open partial class Compilation {
 
     private field _setupComplete: bool
 
-    private field _semanticDataLoader: ISemanticDataLoader
+    private field _semanticDataLoader: ISemanticDataLoader?
 
     private readonly field _metadataReferenceSymbols: ConcurrentDictionary<MetadataReference, AssemblySymbol> =
         ConcurrentDictionary<MetadataReference, AssemblySymbol>()
@@ -39,7 +39,10 @@ public open partial class Compilation {
 
     private field _sourceModule: SourceModuleSymbol?
 
-    internal val SourceGlobalNamespace: SourceNamespaceSymbol { get; private set; }
+    private field _sourceGlobalNamespace: SourceNamespaceSymbol?
+
+    internal val SourceGlobalNamespace: SourceNamespaceSymbol =>
+        _sourceGlobalNamespace ?? throw InvalidOperationException("The source namespace is unavailable before module creation.")
 
     internal val IsSetupComplete: bool => Volatile.Read(ref _setupComplete)
 
@@ -59,6 +62,17 @@ public open partial class Compilation {
                 Setup(services)
                 Volatile.Write(ref _setupComplete, true)
             } finally {
+                if !_setupComplete {
+                    // A retry starts a new metadata session. Discard the failed session before releasing the lock.
+                    _metadataReferenceSymbols.Clear()
+                    _semanticDataLoader = null
+                    _sourceModule = null
+                    _sourceGlobalNamespace = null
+                    _globalNamespace = null
+                    _activeMacroReferences = default
+                    _macroRegistry = null
+                }
+
                 _settingUp = false
             }
         }
@@ -75,7 +89,7 @@ public open partial class Compilation {
         let assembly = SourceAssemblySymbol(containers, AssemblyName, declarations)
         let sourceModule = SourceModuleSymbol(AssemblyName, assembly, _metadataReferenceSymbols.Values, [], declarations)
         _sourceModule = sourceModule
-        SourceGlobalNamespace = (SourceNamespaceSymbol)sourceModule.GlobalNamespace
+        _sourceGlobalNamespace = (SourceNamespaceSymbol)sourceModule.GlobalNamespace
         _globalNamespace = null
 
         _activeMacroReferences = GetActiveMacroReferences(InitializeLocalMacros(services))
@@ -104,7 +118,7 @@ public open partial class Compilation {
             services.EnsureSourceTypesInitialized(source.Compilation)
             sourceModule.ContainingAssembly
         } else {
-            _semanticDataLoader.LoadReference(reference)
+            _semanticDataLoader?.LoadReference(reference)
         }
 
         return if let loaded: AssemblySymbol = symbol {
@@ -116,6 +130,10 @@ public open partial class Compilation {
 
     internal func GetGlobalNamespace(services: CompilationSetupServices) -> NamespaceSymbol {
         EnsureSetup(services)
+        if _sourceGlobalNamespace is null {
+            return MergedNamespaceSymbol(_metadataReferenceSymbols.Select(static func(pair) => pair.Value.GlobalNamespace), null)
+        }
+
         return Volatile.Read(ref _globalNamespace) ?? LazyInitializer.EnsureInitialized(ref _globalNamespace,
             func() => MergedNamespaceSymbol(_metadataReferenceSymbols.Select(static func(pair) => pair.Value.GlobalNamespace)
                 .Prepend(SourceGlobalNamespace).OfType<NamespaceSymbol>(), null))

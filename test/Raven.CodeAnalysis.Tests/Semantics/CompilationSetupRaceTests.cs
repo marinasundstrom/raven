@@ -108,6 +108,23 @@ public sealed class CompilationSetupRaceTests
         Assert.NotNull(Lookup(compilation));
     }
 
+    [Fact]
+    public void DotNetRetryRecreatesImportedAssemblyAfterLaterReferenceFails()
+    {
+        var original = Compilation.Create("Original").AddReferences(TestMetadataReferences.Default);
+        var replacement = Compilation.Create("Replacement").AddReferences(TestMetadataReferences.Default);
+        var last = Compilation.Create("Last").AddReferences(TestMetadataReferences.Default);
+        var imports = 0;
+        var attempts = 0;
+        var first = new CallbackReference(_ => ++imports == 1 ? original.Assembly : replacement.Assembly);
+        var second = new CallbackReference(_ => ++attempts == 1 ? throw new InvalidOperationException("import") : last.Assembly);
+        var compilation = Compilation.Create("Consumer").AddReferences(first, second);
+
+        Assert.Throws<InvalidOperationException>(compilation.EnsureSetup);
+        Assert.Same(replacement.Assembly, compilation.GetAssemblyOrModuleSymbol(first));
+        Assert.DoesNotContain(original.Assembly, compilation.ReferencedAssemblySymbols);
+    }
+
     private sealed class CallbackReference(Func<Compilation, AssemblySymbol> create) : MetadataReference, ISemanticMetadataReference
     {
         public string? Validate(Compilation compilation) => null;

@@ -8,7 +8,7 @@ public partial class Compilation : CompilationLookupServices
 {
     void CompilationLookupServices.EnsureSetup() => EnsureSetup();
 
-    SourceNamespaceSymbol? CompilationLookupServices.SourceGlobalNamespace => SourceGlobalNamespace;
+    SourceNamespaceSymbol? CompilationLookupServices.SourceGlobalNamespace => _sourceGlobalNamespace;
 
     ImmutableArray<AssemblySymbol> CompilationLookupServices.ReferencedAssemblySymbols => Module.ReferencedAssemblySymbols;
 

@@ -63,6 +63,36 @@ public sealed class CompilationSetupTests
         Assert.Equal(2, services.Programs);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RetryImportsReferencesIntoTheNewSession(bool failDuringImport)
+    {
+        var reference = MetadataReference.CreateFromFile("example.dll");
+        var other = MetadataReference.CreateFromFile("other.dll");
+        var compilation = Compilation.Create("Consumer").AddReferences(reference, other);
+        var first = new Services { FailFirst = !failDuringImport };
+        if (failDuringImport)
+            first.Import = item => item == other ? throw new InvalidOperationException("import") : first.Metadata;
+
+        Assert.Throws<InvalidOperationException>(() => compilation.EnsureSetup(first));
+        Assert.False(compilation.IsSetupComplete);
+        Assert.Throws<InvalidOperationException>(() => compilation.SourceGlobalNamespace);
+        var next = new Services();
+        next.Import = item =>
+        {
+            if (item == other)
+            {
+                var provisional = Assert.IsType<MergedNamespaceSymbol>(compilation.GetGlobalNamespace(next));
+                Assert.Same(next.Metadata.GlobalNamespace, Assert.Single(provisional.GetMergedNamespaces()));
+            }
+            return next.Metadata;
+        };
+        Assert.Same(next.Metadata, compilation.GetAssemblyOrModuleSymbol(next, reference));
+        Assert.Equal(2, next.Loads);
+        Assert.DoesNotContain(first.Metadata, compilation.GetSourceModule(next).ReferencedAssemblySymbols);
+    }
+
     [Fact]
     public void FirstReferenceQueryUsesProviderOnceAndIncludesSourceReferences()
     {

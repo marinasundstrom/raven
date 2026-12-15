@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Compilation setup retry parity (2026-12-15)
+
+A failed import or program initialization left provisional assemblies in
+the reference map. Both implementations now discard that state before a
+retry. During the next import, a namespace query sees only references
+already loaded by the current session.
+
+On .NET 11, 150 focused compiler tests and 5,638 C# parity cases passed.
+The isolated Raven assembly passed IL verification and 112 tests, including
+the two shared retry cases. Native neoCLR execution remains unverified.
+
 ## Metadata-name lookup (2026-12-15)
 
 Ported ordinary, scoped and assembly-qualified metadata-name lookup.

@@ -27,7 +27,7 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     private readonly ConcurrentDictionary<SyntaxTree, SourceDiagnosticSuppressionMap> _sourceDiagnosticSuppressionMaps = new();
     private readonly ConcurrentDictionary<SpecialType, NamedTypeSymbol> _specialTypeCache = new();
     private readonly CompilationTarget _target;
-    private ISemanticDataLoader _semanticDataLoader;
+    private ISemanticDataLoader? _semanticDataLoader;
     private GlobalBinder _globalBinder;
     private ErrorTypeSymbolImplementation _errorTypeSymbol;
     private NullTypeSymbol _nullTypeSymbol;
@@ -204,8 +204,6 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     public ImmutableArray<Diagnostic> GeneratorDiagnostics => _generatorDiagnostics;
 
     public NamespaceSymbol GlobalNamespace => GetGlobalNamespace(BootstrapCompilationServices.Instance);
-
-    internal SourceNamespaceSymbol SourceGlobalNamespace { get; private set; }
 
     public NamespaceSymbol GetSourceGlobalNamespace()
     {

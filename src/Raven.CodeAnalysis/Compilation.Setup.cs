@@ -19,8 +19,12 @@ public partial class Compilation
 {
     private readonly object _setupLock = new();
     private SourceModuleSymbol? _sourceModule;
+    private SourceNamespaceSymbol? _sourceGlobalNamespace;
     private bool _settingUp;
     private bool _setupComplete;
+
+    internal SourceNamespaceSymbol SourceGlobalNamespace =>
+        _sourceGlobalNamespace ?? throw new InvalidOperationException("The source namespace is unavailable before module creation.");
 
     internal bool IsSetupComplete => Volatile.Read(ref _setupComplete);
 
@@ -43,6 +47,18 @@ public partial class Compilation
             }
             finally
             {
+                if (!_setupComplete)
+                {
+                    // A retry starts a new metadata session. Discard the failed session before releasing the lock.
+                    _metadataReferenceSymbols.Clear();
+                    _semanticDataLoader = null;
+                    _sourceModule = null;
+                    _sourceGlobalNamespace = null;
+                    _globalNamespace = null;
+                    _activeMacroReferences = default;
+                    _macroRegistry = null;
+                }
+
                 _settingUp = false;
             }
         }
@@ -58,7 +74,7 @@ public partial class Compilation
         var declarations = SyntaxTrees.Select(static tree => tree.GetRoot().GetReference()).ToArray();
         var assembly = new SourceAssemblySymbol(containers, AssemblyName, declarations);
         _sourceModule = new SourceModuleSymbol(AssemblyName, assembly, _metadataReferenceSymbols.Values, [], declarations);
-        SourceGlobalNamespace = (SourceNamespaceSymbol)_sourceModule.GlobalNamespace;
+        _sourceGlobalNamespace = (SourceNamespaceSymbol)_sourceModule.GlobalNamespace;
         _globalNamespace = null;
 
         _activeMacroReferences = GetActiveMacroReferences(InitializeLocalMacros(services));
@@ -91,7 +107,7 @@ public partial class Compilation
         }
         else
         {
-            symbol = _semanticDataLoader.LoadReference(reference);
+            symbol = _semanticDataLoader?.LoadReference(reference);
         }
 
         return symbol is null ? null : _metadataReferenceSymbols.GetOrAdd(reference, symbol);
@@ -100,6 +116,9 @@ public partial class Compilation
     internal NamespaceSymbol GetGlobalNamespace(CompilationSetupServices services)
     {
         EnsureSetup(services);
+        if (_sourceGlobalNamespace is null)
+            return new MergedNamespaceSymbol(_metadataReferenceSymbols.Select(static pair => pair.Value.GlobalNamespace), null);
+
         return Volatile.Read(ref _globalNamespace) ?? LazyInitializer.EnsureInitialized(ref _globalNamespace,
             () => new MergedNamespaceSymbol(_metadataReferenceSymbols.Select(static pair => pair.Value.GlobalNamespace)
                 .Prepend(SourceGlobalNamespace).OfType<NamespaceSymbol>(), null));

@@ -1,5 +1,9 @@
 # Syntactic and semantic stabilization
 
+## Metadata references after failed setup (2026-12-15)
+
+Both failure points in `CompilationSetupTests.RetryImportsReferencesIntoTheNewSession` returned an assembly from the previous provider before the fix. Reset provisional setup state under the lock in both implementations. The .NET callback reference regression also exercises the compiler's own metadata loader and checks assembly identity after retry.
+
 ## Public metadata-name queries during reference import (2026-12-15)
 
 A .NET semantic provider calling `GetTypeByMetadataName("System.String")`

@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Compilation setup now reloads references after a failed attempt so the new module does not retain imported assemblies from the failed metadata session.
+
 - 2026-12-15: Fixed public metadata-name queries during import attempting to complete an unavailable source module. Ported source, macro and reference precedence to Raven.
 
 - 2026-12-15: Fixed provisional reference lookups hiding types loaded later. Ported reference type selection to Raven and removed repeated name splitting and redundant assembly probes.
