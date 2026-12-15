@@ -234,6 +234,7 @@ public class RuntimeIterationContractTests
     }
 
     [Fact]
+    [Trait("Target", "DotNet")]
     public void UnrelatedInheritedIndexersDoNotChooseAnArbitraryInterface()
     {
         WithContracts("bool", (references, _) =>
@@ -242,8 +243,8 @@ public class RuntimeIterationContractTests
                 import Contracts.*
                 func Read(values: AmbiguousRead<int>) -> int { return values[0] }
                 """)], references, new CompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-            Assert.Contains(compilation.GetDiagnostics(), d => d.Severity == DiagnosticSeverity.Error &&
-                d.GetMessage().Contains("ambiguous", StringComparison.OrdinalIgnoreCase));
+            var errors = compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error);
+            Assert.Equal("RAV0121", Assert.Single(errors).Id);
         });
     }
 
