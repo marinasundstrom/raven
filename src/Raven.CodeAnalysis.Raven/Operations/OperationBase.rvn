@@ -33,10 +33,10 @@ public abstract class OperationBase : Operation {
     val Parent: Operation? => _parent
 
     virtual func Accept(visitor: OperationVisitor) {
-        visitor.DefaultVisit(self)
+        visitor.Dispatch(self)
     }
 
-    virtual func Accept<TResult>(visitor: OperationVisitor<TResult>) -> TResult => visitor.DefaultVisit(self)
+    virtual func Accept<TResult>(visitor: OperationVisitor<TResult>) -> TResult => visitor.Dispatch(self)
 
     protected abstract func GetChildrenCore() -> ImmutableArray<Operation>
 

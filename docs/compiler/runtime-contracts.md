@@ -1,5 +1,12 @@
 # Runtime Contracts
 
+## Typed operation visitors (2026-12-15)
+
+The generated visitors use the operation kind and its interface before
+calling an override. A missing interface or an unknown kind falls back to
+DefaultVisit. The rewriter inherits generic dispatch. This affects compiler
+API traversal only and leaves target runtime contracts unchanged.
+
 ## Generic parameter nullability (.NET only) (2026-12-15)
 
 In a non-nullable CLI context, unconstrained and constructor-only parameters

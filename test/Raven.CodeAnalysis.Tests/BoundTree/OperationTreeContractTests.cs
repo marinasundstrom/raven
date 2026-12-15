@@ -94,6 +94,74 @@ public sealed class OperationTreeContractTests
         Assert.Empty(reference.ChildOperations);
     }
 
+    [Fact]
+    public void TypedVisitorsDistinguishStatementsAndExpressionsWithTheSameContract()
+    {
+        var model = Model();
+        var syntax = model.SyntaxTree.GetRoot();
+        var statement = new Ops.BreakOperationImplementation(model, new BoundBreakStatement(null), syntax, false);
+        var expression = new Ops.BreakExpressionOperationImplementation(model,
+            new BoundBreakExpression(null, Named("Core", "Never")), syntax, false);
+        // Composite has the Block kind but does not implement BlockOperation.
+        var root = new Composite(model, [statement, expression]);
+        var walker = new BreakWalker();
+        walker.Visit(root);
+        Assert.Equal(new[] { "statement", "expression" }, walker.Seen);
+
+        var visitor = new BreakVisitor();
+        Assert.Equal("statement", statement.Accept(visitor));
+        Assert.Equal("expression", visitor.Visit(expression));
+        Assert.Equal("fallback", visitor.Visit(root));
+
+        var rewriter = new DropBreakExpression();
+        Assert.Same(statement, rewriter.Visit(statement));
+        Assert.Null(rewriter.Visit(expression));
+    }
+
+    [Fact]
+    public void BothVisitorsExposeTypedHooksForEverySpecificKind()
+    {
+        foreach (var kind in Enum.GetValues<Ops.OperationKind>())
+        {
+            if (kind == Ops.OperationKind.None)
+                continue;
+
+            var name = "Visit" + kind;
+            var action = typeof(Ops.OperationVisitor).GetMethod(name)!;
+            var function = typeof(Ops.OperationVisitor<int>).GetMethod(name)!;
+            Assert.True(action.IsVirtual && !action.IsFinal, name);
+            Assert.True(function.IsVirtual && !function.IsFinal, name);
+            Assert.Equal(typeof(void), action.ReturnType);
+            Assert.Equal(typeof(int), function.ReturnType);
+            var contract = Assert.Single(action.GetParameters()).ParameterType;
+            Assert.True(contract.IsInterface && typeof(Ops.Operation).IsAssignableFrom(contract), name);
+            Assert.Equal(contract, Assert.Single(function.GetParameters()).ParameterType);
+        }
+    }
+
+    private sealed class BreakWalker : Ops.OperationWalker
+    {
+        internal List<string> Seen { get; } = [];
+
+        public override void VisitBreak(Ops.BreakOperation operation) => Seen.Add("statement");
+
+        public override void VisitBreakExpression(Ops.BreakOperation operation) => Seen.Add("expression");
+    }
+
+    private sealed class BreakVisitor : Ops.OperationVisitor<string>
+    {
+        public override string VisitBreak(Ops.BreakOperation operation) => "statement";
+
+        public override string VisitBreakExpression(Ops.BreakOperation operation) => "expression";
+
+        public override string DefaultVisit(Ops.Operation operation) => "fallback";
+    }
+
+    private sealed class DropBreakExpression : Ops.OperationRewriter
+    {
+        public override Ops.Operation? VisitBreakExpression(Ops.BreakOperation operation) => null;
+    }
+
     private static SemanticModel Model()
     {
         var tree = SyntaxTree.ParseText("");

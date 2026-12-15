@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-15: Added typed operation visitor hooks and OperationWalker to both compiler libraries. Operations sharing an interface dispatch by kind.
+
 - 2026-12-15: Fixed accidental notnull constraints seen by C# consumers of Raven generic types and methods on .NET.
 
 - 2026-12-15: Annotated nullable literal and constant-pattern values in the operations API. Ported operation contracts, visitor bases and initial nodes to Raven.

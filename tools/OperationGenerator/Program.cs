@@ -1,211 +1,110 @@
 using System;
-using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
-var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-var kindFile = Path.Combine(repoRoot, "src", "Raven.CodeAnalysis", "Operations", "OperationKind.cs");
-var kinds = ParseKinds(kindFile);
+var root = new DirectoryInfo(AppContext.BaseDirectory);
+while (root is not null && !File.Exists(Path.Combine(root.FullName, "src", "Raven.CodeAnalysis", "Operations", "OperationKind.cs")))
+    root = root.Parent;
 
-var typeMap = new Dictionary<string, string>(StringComparer.Ordinal)
+if (root is null)
+    throw new DirectoryNotFoundException("Cannot locate the Raven source tree.");
+
+var source = Path.Combine(root.FullName, "src");
+var operations = Path.Combine(source, "Raven.CodeAnalysis", "Operations");
+var kinds = File.ReadLines(Path.Combine(operations, "OperationKind.cs"))
+    .Select(line => Regex.Match(line, @"^\s*(\w+)\s*(?:=\s*\d+\s*)?,"))
+    .Where(match => match.Success)
+    .Select(match => match.Groups[1].Value)
+    .Where(name => name != "None")
+    .ToArray();
+
+if (kinds.Length == 0)
+    throw new InvalidDataException("No operation kinds found.");
+
+WriteVisitors(Path.Combine(operations, "OperationVisitor.g.cs"), raven: false);
+WriteVisitors(Path.Combine(source, "Raven.CodeAnalysis.Raven", "Operations", "OperationVisitor.g.rvn"), raven: true);
+
+static string Contract(string kind) => kind switch
 {
-    ["Block"] = "BlockOperation",
-    ["BlockExpression"] = "BlockOperation",
-    ["ExpressionStatement"] = "ExpressionStatementOperation",
-    ["LocalDeclaration"] = "VariableDeclarationOperation",
-    ["Function"] = "FunctionOperation",
-    ["VariableDeclarator"] = "VariableDeclaratorOperation",
-    ["Return"] = "ReturnOperation",
-    ["Throw"] = "ThrowOperation",
-    ["Break"] = "BreakOperation",
-    ["Continue"] = "ContinueOperation",
-    ["Goto"] = "GotoOperation",
-    ["Labeled"] = "LabeledOperation",
-    ["Try"] = "TryOperation",
-    ["CatchClause"] = "CatchClauseOperation",
-    ["Literal"] = "LiteralOperation",
-    ["DefaultValue"] = "DefaultValueOperation",
-    ["LocalReference"] = "LocalReferenceOperation",
-    ["ParameterReference"] = "ParameterReferenceOperation",
-    ["FieldReference"] = "FieldReferenceOperation",
-    ["PropertyReference"] = "PropertyReferenceOperation",
-    ["MethodReference"] = "MethodReferenceOperation",
-    ["Unary"] = "UnaryOperation",
-    ["Binary"] = "BinaryOperation",
-    ["Parenthesized"] = "ParenthesizedOperation",
-    ["Conversion"] = "ConversionOperation",
-    ["Conditional"] = "ConditionalOperation",
-    ["ConditionalAccess"] = "ConditionalAccessOperation",
-    ["TryExpression"] = "TryExpressionOperation",
-    ["WhileLoop"] = "WhileLoopOperation",
-    ["ForLoop"] = "ForLoopOperation",
-    ["Invocation"] = "InvocationOperation",
-    ["ObjectCreation"] = "ObjectCreationOperation",
-    ["Assignment"] = "AssignmentOperation",
-    ["DelegateCreation"] = "DelegateCreationOperation",
-    ["Tuple"] = "TupleOperation",
-    ["AddressOf"] = "AddressOfOperation",
-    ["ArrayElement"] = "ElementAccessOperation",
-    ["IndexerElement"] = "ElementAccessOperation",
-    ["TypeOf"] = "TypeOfOperation",
-    ["Lambda"] = "LambdaOperation",
-    ["Switch"] = "SwitchOperation",
-    ["Collection"] = "CollectionOperation",
-    ["TypeExpression"] = "TypeOperation",
-    ["NamespaceExpression"] = "NamespaceOperation",
-    ["SelfReference"] = "SelfOperation",
-    ["Unit"] = "UnitOperation",
-    ["Invalid"] = "InvalidOperation",
+    "BlockExpression" => "BlockOperation",
+    "LocalDeclaration" => "VariableDeclarationOperation",
+    "ReturnExpression" or "YieldExpression" or "ThrowExpression" or "BreakExpression" or "ContinueExpression"
+        => kind[..^"Expression".Length] + "Operation",
+    "Propagate" => "PropagationOperation",
+    "ArrayElement" or "IndexerElement" => "ElementAccessOperation",
+    "TypeExpression" => "TypeOperation",
+    "NamespaceExpression" => "NamespaceOperation",
+    "SelfReference" => "SelfOperation",
+    _ => kind + "Operation"
 };
 
-var outputDir = Path.Combine(repoRoot, "src", "Raven.CodeAnalysis", "Operations", "generated");
-Directory.CreateDirectory(outputDir);
-
-File.WriteAllText(Path.Combine(outputDir, "OperationVisitor.g.cs"), GenerateVisitors(kinds, typeMap));
-File.WriteAllText(Path.Combine(outputDir, "OperationRewriter.g.cs"), GenerateRewriter(kinds, typeMap));
-File.WriteAllText(Path.Combine(outputDir, "OperationWalker.g.cs"), GenerateWalker(kinds, typeMap));
-
-static ImmutableArray<string> ParseKinds(string filePath)
+void WriteVisitors(string path, bool raven)
 {
-    var builder = ImmutableArray.CreateBuilder<string>();
-    var regex = new Regex("^(?<name>[A-Za-z0-9_]+)\\s*,", RegexOptions.Compiled);
+    var code = new StringBuilder();
+    code.AppendLine("// <auto-generated />");
+    if (!raven)
+        code.AppendLine("#nullable enable");
+    code.AppendLine();
+    code.AppendLine("namespace Raven.CodeAnalysis.Operations" + (raven ? "" : ";"));
+    code.AppendLine();
+    code.AppendLine(raven
+        ? "public open class OperationWalker : OperationVisitor {"
+        : "public class OperationWalker : OperationVisitor\n{");
+    code.AppendLine("}");
 
-    foreach (var line in File.ReadAllLines(filePath))
+    foreach (var generic in new[] { false, true })
     {
-        var trimmed = line.Trim();
-        if (trimmed.StartsWith("/", StringComparison.Ordinal))
-            continue;
+        var suffix = generic ? "<TResult>" : "";
+        var result = generic ? "TResult" : "void";
+        var returns = generic ? " -> TResult" : "";
+        code.AppendLine();
+        code.Append($"public abstract partial class OperationVisitor{suffix}");
+        code.AppendLine(raven ? " {" : "\n{");
+        if (raven)
+        {
+            code.AppendLine($"    internal func Dispatch(operation: Operation){returns} {{");
+            code.AppendLine(generic ? "        return operation.Kind match {" : "        match operation.Kind {");
+            foreach (var kind in kinds)
+                code.AppendLine($"            OperationKind.{kind} when operation is {Contract(kind)} node => Visit{kind}(node)");
+            code.AppendLine("            _ => DefaultVisit(operation)");
+            code.AppendLine("        }");
+        }
+        else
+        {
+            code.AppendLine($"    internal {result} Dispatch(Operation operation)");
+            code.AppendLine("    {");
+            code.AppendLine("        switch (operation.Kind)");
+            code.AppendLine("        {");
+            foreach (var kind in kinds)
+            {
+                code.AppendLine($"            case OperationKind.{kind} when operation is {Contract(kind)} node:");
+                if (generic)
+                    code.AppendLine($"                return Visit{kind}(node);");
+                else
+                {
+                    code.AppendLine($"                Visit{kind}(node);");
+                    code.AppendLine("                return;");
+                }
+            }
+            code.AppendLine("        }");
+            code.AppendLine();
+            code.AppendLine(generic ? "        return DefaultVisit(operation);" : "        DefaultVisit(operation);");
+        }
+        code.AppendLine("    }");
 
-        var match = regex.Match(trimmed);
-        if (!match.Success)
-            continue;
-
-        var name = match.Groups["name"].Value;
-        if (name is "None")
-            continue;
-
-        builder.Add(name);
+        foreach (var kind in kinds)
+        {
+            code.AppendLine();
+            code.AppendLine(raven
+                ? $"    virtual func Visit{kind}(operation: {Contract(kind)}){returns} => DefaultVisit(operation)"
+                : $"    public virtual {result} Visit{kind}({Contract(kind)} operation) => DefaultVisit(operation);");
+        }
+        code.AppendLine("}");
     }
 
-    return builder.ToImmutable();
-}
-
-static string GenerateVisitors(ImmutableArray<string> kinds, IReadOnlyDictionary<string, string> typeMap)
-{
-    var builder = new StringBuilder();
-    builder.AppendLine("// <auto-generated />");
-    builder.AppendLine("#nullable enable");
-    builder.AppendLine();
-    builder.AppendLine("namespace Raven.CodeAnalysis.Operations;");
-    builder.AppendLine();
-    builder.AppendLine("public partial class OperationVisitor");
-    builder.AppendLine("{");
-
-    foreach (var kind in kinds)
-    {
-        if (!typeMap.TryGetValue(kind, out var typeName))
-            continue;
-
-        builder.AppendLine($"    public virtual void Visit{kind}({typeName} operation) => DefaultVisit(operation);");
-    }
-
-    builder.AppendLine("}");
-    builder.AppendLine();
-    builder.AppendLine("public partial class OperationVisitor<TResult>");
-    builder.AppendLine("{");
-
-    foreach (var kind in kinds)
-    {
-        if (!typeMap.TryGetValue(kind, out var typeName))
-            continue;
-
-        builder.AppendLine($"    public virtual TResult Visit{kind}({typeName} operation) => DefaultVisit(operation);");
-    }
-
-    builder.AppendLine("}");
-    return builder.ToString();
-}
-
-static string GenerateRewriter(ImmutableArray<string> kinds, IReadOnlyDictionary<string, string> typeMap)
-{
-    var builder = new StringBuilder();
-    builder.AppendLine("// <auto-generated />");
-    builder.AppendLine("#nullable enable");
-    builder.AppendLine();
-    builder.AppendLine("namespace Raven.CodeAnalysis.Operations;");
-    builder.AppendLine();
-    builder.AppendLine("internal partial class OperationRewriter : OperationVisitor<Operation?>");
-    builder.AppendLine("{");
-    builder.AppendLine("    public override Operation? Visit(Operation operation)");
-    builder.AppendLine("    {");
-    builder.AppendLine("        return operation switch");
-    builder.AppendLine("        {");
-
-    var seenTypes = new HashSet<string>(StringComparer.Ordinal);
-
-    foreach (var kind in kinds)
-    {
-        if (!typeMap.TryGetValue(kind, out var typeName))
-            continue;
-
-        if (!seenTypes.Add(typeName))
-            continue;
-
-        builder.AppendLine($"            {typeName} op => Visit{kind}(op),");
-    }
-
-    builder.AppendLine("            _ => base.Visit(operation),");
-    builder.AppendLine("        };\n    }");
-    builder.AppendLine();
-
-    foreach (var kind in kinds)
-    {
-        if (!typeMap.TryGetValue(kind, out var typeName))
-            continue;
-
-        builder.AppendLine($"    public virtual Operation? Visit{kind}({typeName} operation) => DefaultVisit(operation);");
-    }
-
-    builder.AppendLine("}");
-    return builder.ToString();
-}
-
-static string GenerateWalker(ImmutableArray<string> kinds, IReadOnlyDictionary<string, string> typeMap)
-{
-    var builder = new StringBuilder();
-    builder.AppendLine("// <auto-generated />");
-    builder.AppendLine("#nullable enable");
-    builder.AppendLine();
-    builder.AppendLine("namespace Raven.CodeAnalysis.Operations;");
-    builder.AppendLine();
-    builder.AppendLine("public partial class OperationWalker : OperationVisitor");
-    builder.AppendLine("{");
-    builder.AppendLine("    public override void Visit(Operation operation)");
-    builder.AppendLine("    {");
-    builder.AppendLine("        switch (operation)");
-    builder.AppendLine("        {");
-
-    var seenTypes = new HashSet<string>(StringComparer.Ordinal);
-
-    foreach (var kind in kinds)
-    {
-        if (!typeMap.TryGetValue(kind, out var typeName))
-            continue;
-
-        if (!seenTypes.Add(typeName))
-            continue;
-
-        builder.AppendLine($"            case {typeName} op:");
-        builder.AppendLine($"                Visit{kind}(op);");
-        builder.AppendLine("                break;");
-    }
-
-    builder.AppendLine("            default:");
-    builder.AppendLine("                base.Visit(operation);");
-    builder.AppendLine("                break;");
-    builder.AppendLine("        }\n    }");
-    builder.AppendLine("}");
-    return builder.ToString();
+    var content = code.ToString().ReplaceLineEndings("\n");
+    if (!File.Exists(path) || File.ReadAllText(path) != content)
+        File.WriteAllText(path, content);
 }

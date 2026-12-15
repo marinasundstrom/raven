@@ -53,13 +53,13 @@ public abstract class OperationBase : Operation
     /// <inheritdoc />
     public virtual void Accept(OperationVisitor visitor)
     {
-        visitor.DefaultVisit(this);
+        visitor.Dispatch(this);
     }
 
     /// <inheritdoc />
     public virtual TResult Accept<TResult>(OperationVisitor<TResult> visitor)
     {
-        return visitor.DefaultVisit(this);
+        return visitor.Dispatch(this);
     }
 
     /// <summary>

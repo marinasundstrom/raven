@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Generated operation visitors (2026-12-15)
+
+OperationGenerator now writes the C# and Raven visitors and walker from
+one mapping. Both operation bases route Accept through generated dispatch.
+All 99 specific kinds have hooks on both visitor families. Statement and
+expression forms sharing a contract can be overridden independently.
+
+On .NET 11, 5,491 C# parity cases and 245 focused tests passed. All eight
+operation contract tests passed against the isolated Raven assembly.
+IL verification succeeded, including the documented walker example.
+The 486 reflected interface and visitor entries matched across the two
+assemblies. The Raven operation factory and full semantic model are pending.
+
 ## Operation contracts and traversal (2026-12-15)
 
 Ported 100 operation interfaces, the lazy operation base, both visitor

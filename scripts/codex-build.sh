@@ -18,6 +18,7 @@ echo "==> Restoring dependencies"
 (cd "$ROOT_DIR" && dotnet restore)
 
 echo "==> Running generators"
+(cd "$ROOT_DIR" && dotnet run --project tools/OperationGenerator)
 (cd "$ROOT_DIR/src/Raven.CodeAnalysis/Syntax" && dotnet run --no-restore --project ../../../tools/NodeGenerator -- -f)
 (cd "$ROOT_DIR/src/Raven.CodeAnalysis" && dotnet run --no-restore --project ../../tools/BoundNodeGenerator -- -f)
 (cd "$ROOT_DIR/src/Raven.CodeAnalysis" && dotnet run --no-restore --project ../../tools/DiagnosticsGenerator -- -f)

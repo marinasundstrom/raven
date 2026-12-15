@@ -62,10 +62,20 @@ instead keep propagation inside the operand, as in `await (Foo()?)`.
 ### Walking and rewriting
 
 `OperationVisitor` and `OperationVisitor<TResult>` call `Accept` on each
-node. The base implementation calls `DefaultVisit`, which visits children
-in order. Override it and call the base method to continue traversal.
-The internal rewriter returns the original node after visiting its children.
-The optional visitor generator is separate from this default traversal.
+node. `OperationBase.Accept` selects a typed `Visit{Kind}` hook by operation
+kind and checks its interface. For example, `VisitBreak` and
+`VisitBreakExpression` both take a `BreakOperation`. An unknown kind or
+a node lacking the expected interface goes directly to `DefaultVisit`.
+
+The default hooks call `DefaultVisit`, which visits children in order.
+Override a hook on `OperationWalker` and call its base implementation to
+keep walking the subtree. The internal rewriter inherits the same generic
+dispatch and returns the original node after visiting its children.
+
+Run `dotnet run --project tools/OperationGenerator` from the repository root
+after adding operation kinds. Commit both generated visitor files. The tool
+uses `OperationKind.cs` and a shared mapping for exceptional contract names.
+The compiler build script also runs this generator.
 
 `LiteralOperation.Value` and `ConstantPatternOperation.ConstantValue` are
 nullable. A null payload can represent a null constant in a valid operation.
@@ -105,16 +115,12 @@ traversed with the provided visitor base types:
 ```raven
 import Raven.CodeAnalysis.Operations.*
 
-class ControlFlowCollector : OperationVisitor {
-    override func DefaultVisit(operation: Operation) {
-        if operation.Kind == OperationKind.Conditional ||
-            operation.Kind == OperationKind.WhileLoop ||
-            operation.Kind == OperationKind.ForLoop ||
-            operation.Kind == OperationKind.Try {
-            // Record the construct for later analysis.
-        }
+class LoopCounter : OperationWalker {
+    val Count: int { private set; } = 0
 
-        base.DefaultVisit(operation)
+    override func VisitWhileLoop(operation: WhileLoopOperation) {
+        Count += 1
+        base.VisitWhileLoop(operation)
     }
 }
 ```
