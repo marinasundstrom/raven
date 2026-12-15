@@ -16,6 +16,16 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Retired declaration walker (2026-12-15)
+
+Removed the private `Compilation.AnalyzeMemberDeclaration` recursion and its
+unused type-parameter, variance and delegate type-syntax helpers. A repository
+search found no entry point into the recursion. The active source declaration
+path in `SemanticModel.Binding.cs` remains in scope for the port.
+
+The .NET 11 bootstrap library built successfully and 13 focused tests passed
+for delegates, type parameters, direct type resolution and target binding.
+
 ## Special-type resolution and primitive member providers (2026-12-15)
 
 Ported special-type lookup and primitive member selection. Metadata-name
