@@ -138,7 +138,7 @@ internal partial class PEPropertySymbol : PESymbol, PropertySymbol
                 return _explicitInterfaceImplementations.Value;
             }
 
-            var ifaceMetadataName = metadataName.Substring(0, lastDot);   // "Namespace.IFoo`1"
+            var ifaceMetadataName = PEExplicitInterfaceNames.Normalize(metadataName.Substring(0, lastDot));   // "Namespace.IFoo`1"
             var ifaceAccessorName = metadataName.Substring(lastDot + 1);  // "get_Value" / "set_Value"
 
             var builder = ImmutableArray.CreateBuilder<PropertySymbol>();

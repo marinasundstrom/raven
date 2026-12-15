@@ -6,6 +6,14 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 public sealed class PEExplicitInterfaceNameContractTests
 {
     [Theory]
+    [InlineData("INumberBase<nuint>", "INumberBase<System.UIntPtr>")]
+    [InlineData("I<A<nint[]>,nuint>", "I<A<System.IntPtr[]>,System.UIntPtr>")]
+    [InlineData("I<System.UIntPtr,nint>", "I<System.UIntPtr,System.IntPtr>")]
+    [InlineData("nint.I<nuintSuffix,N.nint>", "nint.I<nuintSuffix,N.nint>")]
+    public void NormalizesOnlyNativeTypeArguments(string encoded, string expected)
+        => Assert.Equal(expected, PEExplicitInterfaceNames.Normalize(encoded));
+
+    [Theory]
     [InlineData(typeof(int), "System.Int32")]
     [InlineData(typeof(string[]), "System.String[]")]
     [InlineData(typeof(int[,,]), "System.Int32[,,]")]

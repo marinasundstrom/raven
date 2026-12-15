@@ -5,6 +5,15 @@ import System.Globalization.*
 import System.Linq.*
 
 internal static class PEExplicitInterfaceNames {
+    // C# may encode native integer type arguments using their keyword names.
+    static func Normalize(name: string) -> string {
+        if !name.Contains("nint") && !name.Contains("nuint") {
+            return name
+        }
+        return System.Text.RegularExpressions.Regex.Replace(name, "(?<=[<,])nu?int(?=[,>]|\\[)",
+            func(token) => if token.Value == "nint" { "System.IntPtr" } else { "System.UIntPtr" })
+    }
+
     // Explicit implementation names encode actual interface type arguments.
     static func Format(type: Type) -> string {
         if type.IsGenericParameter {

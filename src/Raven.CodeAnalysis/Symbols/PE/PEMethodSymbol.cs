@@ -587,7 +587,7 @@ internal partial class PEMethodSymbol : PESymbol, MethodSymbol, Raven.CodeAnalys
                 return _explicitInterfaceImplementations.Value;
             }
 
-            var ifaceMetadataName = metadataName.Substring(0, lastDot);     // "Namespace.IFoo`1"
+            var ifaceMetadataName = PEExplicitInterfaceNames.Normalize(metadataName.Substring(0, lastDot));     // "Namespace.IFoo`1"
             var memberName = metadataName.Substring(lastDot + 1);           // "Bar" or "get_Bar"
 
             var builder = ImmutableArray.CreateBuilder<MethodSymbol>();

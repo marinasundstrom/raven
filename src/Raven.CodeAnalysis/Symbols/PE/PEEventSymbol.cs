@@ -110,7 +110,7 @@ internal sealed partial class PEEventSymbol : PESymbol, EventSymbol
                 return _explicitInterfaceImplementations.Value;
             }
 
-            var ifaceMetadataName = metadataName.Substring(0, lastDot);
+            var ifaceMetadataName = PEExplicitInterfaceNames.Normalize(metadataName.Substring(0, lastDot));
             var ifaceAccessorName = metadataName.Substring(lastDot + 1);
 
             var builder = ImmutableArray.CreateBuilder<EventSymbol>();

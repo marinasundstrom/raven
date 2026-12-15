@@ -133,7 +133,7 @@ internal partial open class PEPropertySymbol : PESymbol, PropertySymbol {
                 _explicitInterfaceImplementations = ImmutableArray<PropertySymbol>.Empty
                 return _explicitInterfaceImplementations.Value
             }
-            let ifaceMetadataName = metadataName.Substring(0, lastDot)
+            let ifaceMetadataName = PEExplicitInterfaceNames.Normalize(metadataName.Substring(0, lastDot))
             let ifaceAccessorName = metadataName.Substring(lastDot + 1)
             let builder = ImmutableArray.CreateBuilder<PropertySymbol>()
             for iface in declaringType.GetInterfaces() {

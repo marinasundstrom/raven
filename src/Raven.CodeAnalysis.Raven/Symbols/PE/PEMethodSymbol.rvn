@@ -476,7 +476,7 @@ internal partial open class PEMethodSymbol : PESymbol, MethodSymbol, ReflectionM
                 _explicitInterfaceImplementations = ImmutableArray<MethodSymbol>.Empty
                 return _explicitInterfaceImplementations.Value
             }
-            let ifaceMetadataName = metadataName.Substring(0, lastDot)
+            let ifaceMetadataName = PEExplicitInterfaceNames.Normalize(metadataName.Substring(0, lastDot))
             let memberName = metadataName.Substring(lastDot + 1)
             let builder = ImmutableArray.CreateBuilder<MethodSymbol>()
             for iface in resolvedDeclaringType.GetInterfaces() {

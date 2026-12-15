@@ -23,6 +23,7 @@ public sealed class NativeUnsignedConversionTests
     [InlineData("value == 0")]
     [InlineData("0 == value")]
     [InlineData("value == (nuint)0")]
+    [InlineData("value == UIntPtr.Zero")]
     [InlineData("value == Zero")]
     [InlineData("value == TypedZero()")]
     public void DotNet_ZeroComparisonMatchesCSharp(string comparison)

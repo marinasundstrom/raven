@@ -2,6 +2,16 @@ namespace Raven.CodeAnalysis.Symbols;
 
 internal static class PEExplicitInterfaceNames
 {
+    // C# may encode native integer type arguments using their keyword names.
+    public static string Normalize(string name)
+    {
+        if (!name.Contains("nint") && !name.Contains("nuint"))
+            return name;
+
+        return System.Text.RegularExpressions.Regex.Replace(name, @"(?<=[<,])nu?int(?=[,>]|\[)",
+            static token => token.Value == "nint" ? "System.IntPtr" : "System.UIntPtr");
+    }
+
     // Explicit implementation names encode the implemented interface, including
     // its actual type arguments, rather than its generic definition's parameters.
     public static string Format(Type type)

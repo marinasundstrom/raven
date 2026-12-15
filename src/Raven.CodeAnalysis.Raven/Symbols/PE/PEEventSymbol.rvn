@@ -92,7 +92,7 @@ internal partial class PEEventSymbol : PESymbol, EventSymbol {
                 _explicitInterfaceImplementations = ImmutableArray<EventSymbol>.Empty
                 return _explicitInterfaceImplementations.Value
             }
-            let ifaceMetadataName = metadataName.Substring(0, lastDot)
+            let ifaceMetadataName = PEExplicitInterfaceNames.Normalize(metadataName.Substring(0, lastDot))
             let ifaceAccessorName = metadataName.Substring(lastDot + 1)
             let builder = ImmutableArray.CreateBuilder<EventSymbol>()
             for iface in declaringType.GetInterfaces() {

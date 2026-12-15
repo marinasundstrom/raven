@@ -16,6 +16,17 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Explicit interface native aliases (2026-12-15)
+
+Both PE importers normalize native integer aliases in explicit interface
+type arguments. This restores public UIntPtr.Zero lookup. On .NET 11,
+80 focused tests and 6,838 C# parity tests passed. The isolated Raven
+assembly passed IL verification and 759 tests, including the name helper.
+Full PE member lookup ran in the C# compiler. The neoCLR source-core
+metadata probe passed and ImportedConversions, RecordCopy and Consumer
+returned 42 in the interpreter. These probes do not execute native nuint
+comparisons.
+
 ## Direct native integer zero tests (2026-12-15)
 
 Removed both widening casts in the Raven classifier after fixing native

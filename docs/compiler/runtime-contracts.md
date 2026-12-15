@@ -1264,6 +1264,16 @@ Tests use CLR reflection and compiler import on modern .NET (Target=DotNet).
 Native neoCLR descriptor visibility remains a separate contract; native execution
 is not claimed.
 
+## Native integers in explicit interface names (.NET only, 2026-12-15)
+
+PE method, property and event import normalize C# native integer aliases in
+the interface portion of an explicit implementation name before matching
+constructed interfaces. For example, `INumberBase<nuint>.Zero` implements
+`INumberBase<System.UIntPtr>.Zero` and stays out of ordinary member lookup.
+This leaves the public `UIntPtr.Zero` field accessible. The transformation
+applies to generic type arguments, including array elements, and preserves
+qualified identifiers. It does not change native neoCLR metadata.
+
 ## PE explicit-interface name formatting (2026-11-14)
 
 PEExplicitInterfaceNames now has matching C# and Raven implementations. It retains
