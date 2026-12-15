@@ -1445,7 +1445,7 @@ let result: int[4] = [...values, 3]
             [
                 new DiagnosticResult(CompilerDiagnostics.PositionalDeconstructionElementCountMismatch.Id)
                     .WithAnySpan()
-                    .WithArguments(3, 4)
+                    .WithArguments(4, 3)
             ]);
 
         verifier.Verify();

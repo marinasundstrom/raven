@@ -42,17 +42,17 @@ partial class BlockBinder : DictionaryExpressionServices, CollectionLengthServic
         if (IsAssignable(target, source, out var conversion))
             return ApplyConversion(expression, target, conversion, syntax);
 
-        ReportDictionaryConversion(syntax, source, target);
+        ReportCollectionConversion(syntax, source, target);
         return expression;
     }
 
     void DictionaryExpressionServices.CheckSpread(ExpressionSyntax syntax, TypeSymbol source, TypeSymbol target)
     {
         if (!IsAssignable(target, source, out _))
-            ReportDictionaryConversion(syntax, source, target);
+            ReportCollectionConversion(syntax, source, target);
     }
 
-    private void ReportDictionaryConversion(ExpressionSyntax syntax, TypeSymbol source, TypeSymbol target)
+    private void ReportCollectionConversion(SyntaxNode syntax, TypeSymbol source, TypeSymbol target)
         => ReportCannotConvertFromTypeToType(
             source.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
             target.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),

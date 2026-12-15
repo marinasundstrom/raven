@@ -408,7 +408,7 @@ public sealed class ComprehensionBindingTests
         return result;
     }
 
-    private sealed class Services : DictionaryExpressionServices, CollectionLengthServices
+    internal class Services : DictionaryExpressionServices, CollectionLengthServices
     {
         public NamedTypeSymbol Exposed { get; } = Named("A", "System.Collections.Generic.IReadOnlyDictionary`2");
         public NamedTypeSymbol Provider { get; } = Named("A", "Example.Provider");
@@ -519,7 +519,7 @@ public sealed class ComprehensionBindingTests
         public TypeSymbol? CommonType(TypeSymbol left, TypeSymbol right) =>
             ReferenceEquals(left, Item) && ReferenceEquals(right, Key) ? Value : null;
 
-        public TypeSymbol ArrayType(TypeSymbol element) => element;
+        public virtual TypeSymbol ArrayType(TypeSymbol element) => element;
 
         public ComprehensionBody BindCollectionBody(CollectionComprehensionElementSyntax syntax, TypeSymbol item, TypeSymbol? target)
             => ComprehensionBinding.Bind(this, new DiagnosticBag(), syntax, syntax.BindingKeyword, syntax.Target,

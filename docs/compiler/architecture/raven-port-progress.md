@@ -16,6 +16,29 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Collection expression binding (2026-12-15)
+
+C# and Raven now share the same binding sequence for contextual, inferred
+and explicit array literals. The binder dispatches keyed syntax, selects
+a unique collection member of a union, contextualizes ordinary items,
+and handles spreads, ranges and comprehensions. Union selection stops at
+a second distinct candidate without allocating a list. A single conversion
+loop covers arrays, spans, Add methods, implicit enumerable conversions and
+inferred items. Its exact-capacity builder transfers the result without a
+final copy. RAV0133 now reports declared length before actual length.
+
+The host still supplies builder invocation, lookup and conversions,
+runtime defaults and array construction. Typed captures make nullable
+operands explicit where Raven did not narrow a null check across a
+short-circuit condition. Revisit that flow analysis during stabilization.
+
+On .NET 11, 419 combined focused tests passed, including host-side neoCLR
+checks. All 6,472 C# parity cases and 306 isolated Raven cases passed,
+including the three additional builder and range cases added after the
+combined run. The Raven probe passed IL verification using temporary
+friend access and relaxed BoundPattern closure in a reference copy.
+These results do not establish native neoCLR execution or a full bootstrap.
+
 ## Loop transfers in value-producing match arms (2026-12-15)
 
 The collection binder port exposed an emission failure for a block ending

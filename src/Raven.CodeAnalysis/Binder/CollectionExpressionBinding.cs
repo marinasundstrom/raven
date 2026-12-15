@@ -1,0 +1,217 @@
+using System.Collections.Generic;
+using System.Collections.Immutable;
+
+using Raven.CodeAnalysis.Symbols;
+using Raven.CodeAnalysis.Syntax;
+
+namespace Raven.CodeAnalysis;
+
+internal interface CollectionExpressionServices : DictionaryExpressionServices
+{
+    TypeSymbol? SpanItem(TypeSymbol? target);
+    bool HasBuilder(NamedTypeSymbol target);
+    bool AcceptsArray(NamedTypeSymbol target);
+    MethodSymbol? LookupAdd(NamedTypeSymbol target);
+    BoundExpression ConvertUnion(BoundExpression expression, TypeSymbol target, SyntaxNode syntax);
+    BoundExpression? Build(SyntaxNode syntax, TypeSymbol target, IReadOnlyList<BoundExpression> elements, IReadOnlyList<SyntaxNode> nodes);
+    BoundExpression? BindEnumerable(SyntaxNode syntax, NamedTypeSymbol target, IReadOnlyList<BoundExpression> elements, IReadOnlyList<SyntaxNode> nodes);
+    BoundExpression ConvertItem(BoundExpression item, TypeSymbol target, SyntaxNode node, SyntaxNode? diagnosticSite);
+    void ValidateSpread(TypeSymbol source, TypeSymbol target, SyntaxNode syntax);
+    int? KnownLength(IReadOnlyList<BoundExpression> elements, SyntaxNode syntax);
+    TypeSymbol InferredArray(TypeSymbol element, int? length);
+    BoundExpression DefaultCollection(SyntaxNode syntax, TypeSymbol element, ImmutableArray<BoundExpression> elements);
+    BoundExpression InvalidCollection(SyntaxNode syntax, TypeSymbol? invalidArray);
+}
+
+internal static class CollectionExpressionBinding
+{
+    internal static BoundExpression Bind(CollectionExpressionServices services, DiagnosticBag diagnostics,
+        SyntaxNode syntax, SeparatedSyntaxList<CollectionElementSyntax> elements, TypeSymbol? target, bool array)
+    {
+        var dictionary = false;
+        for (var i = 0; i < elements.Count; i++)
+        {
+            if (elements[i] is DictionaryElementSyntax or DictionarySpreadElementSyntax or DictionaryComprehensionElementSyntax)
+            {
+                dictionary = true;
+                break;
+            }
+        }
+
+        target = Normalize(target);
+        if (target.TryGetUnion() is { } union && UniqueTarget(services, union.MemberTypes, dictionary) is { } member)
+        {
+            var expression = BindCore(services, diagnostics, syntax, elements, Normalize(member), array, dictionary);
+            return services.ConvertUnion(expression, target!, syntax);
+        }
+        return BindCore(services, diagnostics, syntax, elements, target, array, dictionary);
+    }
+
+    private static TypeSymbol? Normalize(TypeSymbol? target) => target switch
+    {
+        { SpecialType: SpecialType.System_Unit or SpecialType.System_Void } => null,
+        NullableTypeSymbol nullable => nullable.UnderlyingType,
+        _ => target
+    };
+
+    internal static TypeSymbol? UniqueTarget(CollectionExpressionServices services, ImmutableArray<TypeSymbol> members, bool dictionary)
+    {
+        TypeSymbol? selected = null;
+        foreach (var member in members)
+        {
+            var type = member;
+            while (type.IsAlias && type.UnderlyingSymbol is TypeSymbol alias)
+                type = alias;
+
+            if (!IsCandidate(services, type, dictionary))
+                continue;
+            if (selected is null)
+                selected = type;
+            else if (!SymbolEqualityComparer.Default.Equals(selected, type))
+                return null;
+        }
+        return selected;
+    }
+
+    private static bool IsCandidate(CollectionExpressionServices services, TypeSymbol type, bool dictionary)
+    {
+        if (dictionary)
+            return type is NamedTypeSymbol keyed && DictionaryExpressionBinding.IsCandidate(keyed);
+        if (type is ArrayTypeSymbol array)
+            return array.Rank == 1;
+        return type is NamedTypeSymbol named && (services.HasBuilder(named) ||
+            FindItem(named) is not null && HasConstructor(named) || services.AcceptsArray(named));
+    }
+
+    private static TypeSymbol? FindItem(NamedTypeSymbol type)
+    {
+        foreach (var member in type.GetMembers("Add"))
+        {
+            if (member is MethodSymbol { IsStatic: false, Parameters.Length: 1 } method)
+                return method.Parameters[0].Type;
+        }
+        return null;
+    }
+
+    private static bool HasConstructor(NamedTypeSymbol type)
+    {
+        foreach (var ctor in type.Constructors)
+        {
+            if (!ctor.IsStatic && ctor.Parameters.IsEmpty)
+                return true;
+        }
+        return false;
+    }
+
+    private static BoundExpression BindCore(CollectionExpressionServices services, DiagnosticBag diagnostics,
+        SyntaxNode syntax, SeparatedSyntaxList<CollectionElementSyntax> elements, TypeSymbol? target, bool array, bool dictionary)
+    {
+        if (elements.Count == 0)
+        {
+            if (target is not null)
+                return services.Build(syntax, target, [], []) ?? new BoundEmptyCollectionExpression(target);
+
+            diagnostics.ReportEmptyCollectionLiteralRequiresTargetType(syntax.GetLocation());
+            return services.InvalidCollection(syntax, null);
+        }
+
+        if (dictionary)
+            return DictionaryExpressionBinding.Bind(services, diagnostics, syntax, elements, target, array);
+
+        var span = target is ArrayTypeSymbol ? null : services.SpanItem(target);
+        var item = target is ArrayTypeSymbol vector ? vector.ElementType :
+            span ?? (target is NamedTypeSymbol named ? FindItem(named) : null);
+        var expressions = new List<BoundExpression>(elements.Count);
+        var nodes = new List<SyntaxNode>(elements.Count);
+        var hasSpread = false;
+        for (var i = 0; i < elements.Count; i++)
+        {
+            BoundExpression expression;
+            switch (elements[i])
+            {
+                case ExpressionElementSyntax entry:
+                    expression = entry.Expression is RangeExpressionSyntax range &&
+                        ComprehensionSourceBinding.BindRangeElement(services, range) is { } expansion
+                        ? expansion : services.BindPart(entry.Expression, item);
+                    nodes.Add(entry.Expression);
+                    break;
+                case SpreadElementSyntax spread:
+                    var source = services.BindPart(spread.Expression, null);
+                    if (source.Type is not { } type || !CollectionElementInference.Spread(services, type).IsEnumerable)
+                        diagnostics.ReportSpreadSourceMustBeEnumerable(
+                            source.Type?.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat) ?? "error", spread.GetLocation());
+                    expression = new BoundSpreadElement(source);
+                    nodes.Add(spread.Expression);
+                    break;
+                case CollectionComprehensionElementSyntax comprehension:
+                    expression = ComprehensionSourceBinding.BindCollection(services, diagnostics, comprehension, item);
+                    nodes.Add(comprehension.Source);
+                    break;
+                default:
+                    continue;
+            }
+            hasSpread |= expression is BoundSpreadElement;
+            expressions.Add(expression);
+        }
+
+        if (target is ArrayTypeSymbol arrayType)
+        {
+            if (arrayType.Rank != 1)
+                return services.InvalidCollection(syntax, arrayType);
+
+            var length = hasSpread ? services.KnownLength(expressions, syntax) : expressions.Count;
+            if (arrayType.FixedLength is int expected && length is int actual && expected != actual)
+                diagnostics.ReportPositionalDeconstructionElementCountMismatch(expected, actual, syntax.GetLocation());
+            return new BoundCollectionExpression(arrayType, ConvertItems(services, expressions, nodes, arrayType.ElementType, syntax));
+        }
+
+        if (target is not null)
+        {
+            if (span is not null)
+                return new BoundCollectionExpression(target, ConvertItems(services, expressions, nodes, span, syntax));
+            if (services.Build(syntax, target, expressions, nodes) is { } built)
+                return built;
+            if (target is NamedTypeSymbol collection)
+            {
+                if (services.LookupAdd(collection) is { } add && HasConstructor(collection))
+                    return new BoundCollectionExpression(collection, ConvertItems(services, expressions, nodes, add.Parameters[0].Type, syntax), add);
+                if (services.BindEnumerable(syntax, collection, expressions, nodes) is { } enumerable)
+                    return enumerable;
+            }
+        }
+
+        var inferred = CollectionElementInference.Infer(services, expressions);
+        if (inferred.Conflict is { } conflict)
+        {
+            services.ReportConflict(inferred.Element, conflict, syntax);
+            return services.InvalidCollection(syntax, null);
+        }
+
+        var converted = ConvertItems(services, expressions, nodes, inferred.Element, null);
+        if (!array)
+            return services.DefaultCollection(syntax, inferred.Element, converted);
+
+        var size = hasSpread ? services.KnownLength(expressions, syntax) : expressions.Count;
+        return new BoundCollectionExpression(services.InferredArray(inferred.Element, size), converted);
+    }
+
+    // Only explicit targets diagnose conversions here. Inference already checked compatibility.
+    internal static ImmutableArray<BoundExpression> ConvertItems(CollectionExpressionServices services,
+        IReadOnlyList<BoundExpression> expressions, IReadOnlyList<SyntaxNode> nodes, TypeSymbol item, SyntaxNode? diagnosticSite)
+    {
+        var converted = ImmutableArray.CreateBuilder<BoundExpression>(expressions.Count);
+        for (var i = 0; i < expressions.Count; i++)
+        {
+            var expression = expressions[i];
+            if (expression is BoundSpreadElement spread)
+            {
+                if (diagnosticSite is not null && spread.Expression.Type is { } source)
+                    services.ValidateSpread(CollectionElementInference.Spread(services, source).Element, item, diagnosticSite);
+                converted.Add(expression);
+            }
+            else
+                converted.Add(services.ConvertItem(expression, item, nodes[i], diagnosticSite));
+        }
+        return converted.MoveToImmutable();
+    }
+}
