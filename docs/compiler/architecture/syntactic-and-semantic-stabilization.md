@@ -1,5 +1,17 @@
 # Syntactic and semantic stabilization
 
+## Nested dictionary value patterns (2026-12-15)
+
+The binder supplied the dictionary value type when binding each entry,
+but match validation skipped the resulting dictionary node. A dictionary
+of integers therefore accepted both a string type pattern and a null
+pattern without RAV2102. Both regressions reproduced on 02e880b51.
+
+Validate each nested pattern against the value type and use its own
+syntax for the diagnostic. Skip this step if dictionary lookup failed
+and the value type is unknown. An explicit reference conversion still
+allows an open type to match a more specific runtime type.
+
 ## Shadowed match locals (2026-12-15)
 
 `MatchArmsRestoreShadowedLocal` reproduced two RAV0103 errors per syntax

@@ -9,8 +9,6 @@ namespace Raven.CodeAnalysis;
 
 internal abstract partial class BlockDeclarationBinder
 {
-    protected abstract void EnsureMatchArmPatternValid(TypeSymbol scrutineeType, PatternSyntax patternSyntax, BoundPattern pattern);
-
     protected abstract void EnsureMatchExhaustive(SyntaxNode syntax, SyntaxList<MatchArmSyntax> armSyntaxes,
         BoundExpression scrutinee, ImmutableArray<BoundMatchArm> arms, TypeSymbol scrutineeType, int catchAllIndex);
 

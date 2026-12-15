@@ -15,7 +15,10 @@ written key exists, and every nested value pattern succeeds.
 Raven supports `IDictionary<TKey, TValue>`,
 `IReadOnlyDictionary<TKey, TValue>`, and types that implement either interface.
 Each key expression is converted to `TKey`; its nested pattern is checked
-against `TValue`.
+against `TValue`. In a `match` arm, an incompatible value pattern reports
+`RAV2102` at that pattern. For example, when the values are non-nullable
+integers, `["count": null]` is invalid. A missing key makes the pattern
+fail even when the value type permits null.
 
 Entries are evaluated from left to right. A key is evaluated before its value
 is read and matched.

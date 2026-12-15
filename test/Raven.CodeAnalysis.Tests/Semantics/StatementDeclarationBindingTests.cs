@@ -16,6 +16,72 @@ namespace Raven.CodeAnalysis.Tests;
 public sealed class StatementDeclarationBindingTests
 {
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MatchCaseNeedsItsOwnCarrier(bool matchingCarrier)
+    {
+        var scope = new Scope();
+        var carrier = Make<UnionSymbol>(SymbolKind.Type, "Choice", TypeKind.Class);
+        Set(carrier, "get_IsUnion", true);
+        Set(carrier, "get_IsNullable", false);
+        var variant = Make<UnionCaseTypeSymbol>(SymbolKind.Type, "Found");
+        Set(variant, "get_Union", carrier);
+        var method = Make<MethodSymbol>(SymbolKind.Method, "TryGetFound");
+        scope.Condition = new BoundTypeExpression(matchingCarrier ? carrier : scope.Item);
+        scope.MatchPatterns.Enqueue(new BoundCasePattern(variant, method, []));
+        var syntax = Parse("let result = match input { .Found => 1 }")
+            .DescendantNodes().OfType<MatchExpressionSyntax>().Single();
+        scope.MatchValue(syntax);
+
+        if (matchingCarrier)
+        {
+            Assert.Empty(scope.Diagnostics.AsEnumerable());
+            return;
+        }
+
+        var diagnostic = Assert.Single(scope.Diagnostics.AsEnumerable());
+        Assert.Equal(CompilerDiagnostics.MatchExpressionArmPatternInvalid.Id, diagnostic.Id);
+        Assert.Equal(new object?[] { "for case 'Found'", "Item" }, diagnostic.GetMessageArgs());
+        Assert.Equal(syntax.Arms[0].Pattern.Span, diagnostic.Location.SourceSpan);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public void MatchDictionaryValidatesNestedValuesUsingTheValueType(bool referenceConversion, bool unknownValueType)
+    {
+        var scope = new Scope();
+        scope.Condition = new BoundTypeExpression(scope.Item);
+        var other = Named("Core", "Other");
+        Set(other, "get_Arity", 0);
+        Set(other, "get_IsUnion", false);
+        Set(other, "get_IsUnionCase", false);
+        Set(other, "get_IsNullable", false);
+        scope.ConfigurePatternConversion(new Conversion(isReference: referenceConversion));
+        var syntax = Parse("let result = match input { [1: Other] => 1\n _ => 0 }")
+            .DescendantNodes().OfType<MatchExpressionSyntax>().Single();
+        var key = new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 1, scope.Item);
+        var child = new BoundDeclarationPattern(other, new BoundDiscardDesignator(other));
+        scope.MatchPatterns.Enqueue(new BoundDictionaryPattern(scope.Item, scope.Item, other,
+            unknownValueType ? scope.Error : scope.Item, null, [new(key, child)]));
+        scope.MatchPatterns.Enqueue(new BoundDiscardPattern(scope.Item));
+        scope.MatchValue(syntax);
+
+        if (referenceConversion || unknownValueType)
+        {
+            Assert.Empty(scope.Diagnostics.AsEnumerable());
+            return;
+        }
+
+        var diagnostic = Assert.Single(scope.Diagnostics.AsEnumerable());
+        Assert.Equal(CompilerDiagnostics.MatchExpressionArmPatternInvalid.Id, diagnostic.Id);
+        Assert.Equal(new object?[] { "for type 'Other'", "Item" }, diagnostic.GetMessageArgs());
+        var dictionary = Assert.IsType<DictionaryPatternSyntax>(syntax.Arms[0].Pattern);
+        Assert.Equal(dictionary.Entries[0].Pattern.Span, diagnostic.Location.SourceSpan);
+    }
+
+    [Theory]
     [InlineData(true, 0)]
     [InlineData(false, 1)]
     public void MatchReachabilityOnlyCountsGuaranteedCatchAlls(bool guaranteed, int firstCatchAll)
@@ -2278,9 +2344,12 @@ public sealed class StatementDeclarationBindingTests
                 MatchArmSyntax arm => arm.BindingKeyword.Kind,
                 _ => SyntaxKind.LetKeyword
             }, PatternKeyword);
-            Assert.Same(Item, inputType);
             if (MatchPatterns.TryDequeue(out var pattern))
+            {
+                Assert.Same(Condition!.Type, inputType);
                 return pattern;
+            }
+            Assert.Same(Item, inputType);
             var capture = GetOrCreatePatternLocal(syntax, "item", false, Item);
             if (CancelPattern)
                 throw new OperationCanceledException();
@@ -2533,15 +2602,17 @@ public sealed class StatementDeclarationBindingTests
 
         protected override BoundExpression BindLambdaToDelegateIfNeeded(BoundExpression expression, TypeSymbol targetType) => expression;
 
+        public void ConfigurePatternConversion(Conversion conversion) => Set(BindingRuntime, "ClassifyConversion", conversion);
+
         public Queue<BoundPattern> MatchPatterns { get; set; } = new();
         public BoundExpression? MatchGuard { get; set; }
         public int? CatchAllIndex { get; private set; }
 
-        protected override void EnsureMatchArmPatternValid(TypeSymbol scrutineeType, PatternSyntax patternSyntax, BoundPattern pattern)
-        {
-            Assert.Equal(0, Depth);
-            Assert.Same(Item, scrutineeType);
-        }
+        protected override TypeSymbol? GetSequenceInputElementType(TypeSymbol input) => Item;
+
+        protected override TypeSymbol GetSequencePatternElementType(TypeSymbol valueType, TypeSymbol elementType,
+            ImmutableArray<int> elementWidths, ImmutableArray<BoundPositionalPattern.SequenceElementKind> elementKinds,
+            int restIndex, int elementIndex) => elementType;
 
         protected override void EnsureMatchExhaustive(SyntaxNode syntax, SyntaxList<MatchArmSyntax> armSyntaxes,
             BoundExpression scrutinee, ImmutableArray<BoundMatchArm> arms, TypeSymbol scrutineeType, int catchAllIndex)

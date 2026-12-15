@@ -193,6 +193,26 @@ let result = match values {
         Assert.IsType<BoundConstantPattern>(dictionaryPattern.Entries[1].Pattern);
     }
 
+    [Theory]
+    [InlineData("string")]
+    [InlineData("null")]
+    public void MatchExpression_InvalidDictionaryValuePatternReportsOnNestedPattern(string pattern)
+    {
+        var code = $$"""
+import System.Collections.Generic.*
+
+let values: Dictionary<string, int> = ["a": 1, "b": 2]
+let result = match values {
+    ["a": 1, "b": {{pattern}}] => 1
+    _ => 0
+}
+""";
+        var compilation = CreateVerifier(code).GetResult().Compilation;
+        var diagnostic = Assert.Single(compilation.GetDiagnostics(),
+            d => d.Descriptor == CompilerDiagnostics.MatchExpressionArmPatternInvalid);
+        Assert.Equal(new TextSpan(code.LastIndexOf(pattern, StringComparison.Ordinal), pattern.Length), diagnostic.Location.SourceSpan);
+    }
+
     [Fact]
     public void MatchExpression_WithDictionaryPatternOnNonDictionaryType_ReportsDictionaryDiagnostic()
     {

@@ -6,8 +6,6 @@ import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
 internal abstract partial class BlockDeclarationBinder {
-    protected abstract func EnsureMatchArmPatternValid(scrutineeType: TypeSymbol, patternSyntax: PatternSyntax, pattern: BoundPattern)
-
     protected abstract func EnsureMatchExhaustive(syntax: SyntaxNode, armSyntaxes: SyntaxList<MatchArmSyntax>,
         scrutinee: BoundExpression, arms: ImmutableArray<BoundMatchArm>, scrutineeType: TypeSymbol, catchAllIndex: int)
 

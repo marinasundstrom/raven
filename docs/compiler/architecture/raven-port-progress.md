@@ -16,6 +16,24 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Recursive match pattern validation (2026-12-15)
+
+Both declaration binders now validate individual patterns, including
+nested union cases, dictionaries, deconstruction, properties, logical
+patterns, tuples and sequences. The host still supplies sequence element
+and slice types and performs exhaustiveness checks. Runtime reference
+conversions use the binder contract. An identical type symbol can pass
+without looking up conversions.
+
+Two .NET regressions for dictionary values failed before the fix and now
+report RAV2102 at the offending pattern. Shared fixtures cover missing
+value types, reference conversions and union carrier checks. The .NET 11
+runs passed 762 focused tests, 6,178 C# parity cases and 627 isolated
+Raven binder cases. The last two include two new carrier checks added
+after the focused run began. The isolated assembly passed IL verification
+using the same temporary reference adjustment as the reachability slice
+below. No native runtime was exercised.
+
 ## Match arm reachability (2026-12-15)
 
 The paired declaration binders now check arm order and recursively compare
