@@ -1,5 +1,11 @@
 # Syntactic and semantic stabilization
 
+## Special-type resolution during reference import (2026-12-15)
+
+The live .NET regression queried `System.String` before the core library loaded. With no references imported, creating the error type tried to merge an empty set of namespaces and threw. With another assembly present, the compiler cached the error and returned it even after loading the core library.
+
+Both implementations now allow a provisional error type without an owner and publish special-type cache entries only after setup. The shared tests cover a provisional hit as well as a miss, so an earlier assembly cannot displace the preferred provider. The cache uses a direct lookup on hits and avoids binding a resolver delegate on each request.
+
 ## Metadata references after failed setup (2026-12-15)
 
 Both failure points in `CompilationSetupTests.RetryImportsReferencesIntoTheNewSession` returned an assembly from the previous provider before the fix. Reset provisional setup state under the lock in both implementations. The .NET callback reference regression also exercises the compiler's own metadata loader and checks assembly identity after retry.

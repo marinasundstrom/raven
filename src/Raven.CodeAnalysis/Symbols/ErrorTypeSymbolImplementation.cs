@@ -3,7 +3,7 @@ using System.Collections.Immutable;
 namespace Raven.CodeAnalysis.Symbols;
 
 
-internal partial class ErrorTypeSymbolImplementation(string name, Symbol containingSymbol, Location[] locations, SyntaxReference[] declaringSyntaxReferences)
+internal partial class ErrorTypeSymbolImplementation(string name, Symbol? containingSymbol, Location[] locations, SyntaxReference[] declaringSyntaxReferences)
     : SourceSymbol(SymbolKind.ErrorType, name, containingSymbol, null, null, locations, declaringSyntaxReferences), ErrorTypeSymbol
 {
     public ImmutableArray<MethodSymbol> Constructors => [];

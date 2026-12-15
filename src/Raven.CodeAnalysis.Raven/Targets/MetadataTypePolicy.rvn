@@ -4,6 +4,20 @@ internal static class MetadataTypePolicy {
     internal static func UsesSourceCore(options: CompilationOptions) -> bool =>
         options.TargetPlatform == TargetPlatform.NeoCLR && options.MetadataImportOptions?.UseSourceCore == true
 
+    internal static func UsesSourcePrimitive(options: CompilationOptions, type: SpecialType) -> bool =>
+        options.TargetPlatform == TargetPlatform.NeoCLR && options.MetadataImportOptions?.SourcePrimitiveTypes.Contains(type) == true
+
+    internal static func IsImportedObjectRoot(options: CompilationOptions, type: NamedTypeSymbol?) -> bool =>
+        options.TargetPlatform == TargetPlatform.NeoCLR &&
+        type is { SpecialType: SpecialType.System_Object, ContainingAssembly: Raven.CodeAnalysis.Metadata.ImportedAssemblySymbol { ResolvedArtifact: not null } }
+
+    internal static func IsAsyncContractType(type: SpecialType) -> bool =>
+        type is SpecialType.System_Threading_Tasks_Task_T or SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T
+            or SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine
+
+    internal static func UsesSourceAsyncProvider(options: CompilationOptions, assemblyName: string) -> bool =>
+        options.TargetPlatform == TargetPlatform.NeoCLR && options.MetadataImportOptions?.AsyncAssemblyName == assemblyName
+
     internal static func GetSelectedSpecialType(runtime: CliRuntimeContract, imports: MetadataImportOptions?, name: string) -> SpecialType {
         if name == "System.Object" && (runtime.UsesSourceObjectRoot || imports?.ObjectAssemblyName is not null) {
             return SpecialType.System_Object

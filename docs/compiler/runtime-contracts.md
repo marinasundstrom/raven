@@ -1,5 +1,11 @@
 # Runtime Contracts
 
+## Special types during metadata import (2026-12-15)
+
+A metadata provider can query a special type before the core assembly has loaded. A miss at that point returns an error type with no containing symbol. The compiler does not cache import-time hits or misses. Once setup completes, ordinary queries prefer the configured core assembly and stable misses use the compilation error symbol.
+
+The runtime supplies metadata names. `MetadataTypePolicy` controls neoCLR source primitive members, imported object identity and source async ownership. Source primitive members can come from a different declaration than the storage type. Explicit providers must supply the requested special type. The default .NET target and existing unit contract are unchanged.
+
 ## Compilation setup retries (2026-12-15)
 
 If reference import or program initialization fails, the compilation clears the reference map, loader, source module, namespaces and macro state before releasing the setup lock. A retry calls the target provider again and imports references into the new session. The successful setup path still shares one published module across callers.

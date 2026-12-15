@@ -4,12 +4,14 @@ import System.*
 import System.Collections.Concurrent.*
 import Raven.CodeAnalysis.Targets.*
 
-internal interface MetadataTypeLookupServices {
+internal interface SourceTypeLookupServices {
     val Runtime: CliRuntimeContract { get; }
 
-    val IsDeclaringSourceTypes: bool { get; }
-
     func LookupSourceType(name: string, typesOnly: bool) -> NamedTypeSymbol?
+}
+
+internal interface MetadataTypeLookupServices : SourceTypeLookupServices {
+    val IsDeclaringSourceTypes: bool { get; }
 
     func LookupMacroType(name: string) -> NamedTypeSymbol?
 

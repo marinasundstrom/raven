@@ -5,11 +5,15 @@ using Raven.CodeAnalysis.Targets;
 
 namespace Raven.CodeAnalysis;
 
-internal interface MetadataTypeLookupServices
+internal interface SourceTypeLookupServices
 {
     CliRuntimeContract Runtime { get; }
-    bool IsDeclaringSourceTypes { get; }
     NamedTypeSymbol? LookupSourceType(string name, bool typesOnly);
+}
+
+internal interface MetadataTypeLookupServices : SourceTypeLookupServices
+{
+    bool IsDeclaringSourceTypes { get; }
     NamedTypeSymbol? LookupMacroType(string name);
     NamedTypeSymbol GetSpecialType(SpecialType specialType);
 }
@@ -21,11 +25,11 @@ public partial class Compilation : MetadataTypeLookupServices
     private readonly ConcurrentDictionary<string, NamedTypeSymbol?> _metadataTypeCache = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<ScopedTypeKey, NamedTypeSymbol?> _scopedMetadataTypeCache = new();
 
-    CliRuntimeContract MetadataTypeLookupServices.Runtime => _target.RuntimeContract;
+    CliRuntimeContract SourceTypeLookupServices.Runtime => _target.RuntimeContract;
 
     bool MetadataTypeLookupServices.IsDeclaringSourceTypes => _isDeclaringSourceTypes;
 
-    NamedTypeSymbol? MetadataTypeLookupServices.LookupSourceType(string name, bool typesOnly)
+    NamedTypeSymbol? SourceTypeLookupServices.LookupSourceType(string name, bool typesOnly)
     {
         if (typesOnly)
             EnsureSourceTypeDeclarationsDeclared();

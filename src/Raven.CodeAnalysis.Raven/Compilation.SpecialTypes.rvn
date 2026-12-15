@@ -1,0 +1,105 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Concurrent.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Targets.*
+
+internal interface SpecialTypeLookupServices : SourceTypeLookupServices {
+    val UnitTypeSymbol: NamedTypeSymbol { get; }
+
+    val MissingSpecialType: NamedTypeSymbol { get; }
+
+    func EnsureObjectRootDeclared() -> bool
+}
+
+public open partial class Compilation {
+    private readonly field _specialTypeCache: ConcurrentDictionary<SpecialType, NamedTypeSymbol> =
+        ConcurrentDictionary<SpecialType, NamedTypeSymbol>()
+
+    internal func LookupSpecialType(services: SpecialTypeLookupServices, specialType: SpecialType) -> NamedTypeSymbol {
+        if specialType == SpecialType.System_Unit {
+            return services.UnitTypeSymbol
+        }
+
+        if MetadataTypePolicy.UsesSourceCore(Options) {
+            return LookupSpecialTypeDeclaration(services, services.Runtime.GetSpecialTypeMetadataName(specialType))
+                ?? MissingSpecialType(services)
+        }
+
+        if specialType == SpecialType.System_Object && services.Runtime.UsesSourceObjectRoot && services.EnsureObjectRootDeclared() {
+            return _sourceObjectRoot ?? MissingSpecialType(services)
+        }
+
+        if _specialTypeCache.TryGetValue(specialType, out let cached) {
+            return cached
+        }
+
+        // A provider can query a special type before its preferred owner has loaded.
+        let resolved = ResolveSpecialType(services, specialType) ?? MissingSpecialType(services)
+        return if IsSetupComplete {
+            _specialTypeCache.GetOrAdd(specialType, resolved)
+        } else {
+            resolved
+        }
+    }
+
+    private func MissingSpecialType(services: SpecialTypeLookupServices) -> NamedTypeSymbol {
+        return if IsSetupComplete {
+            services.MissingSpecialType
+        } else {
+            ErrorTypeSymbolImplementation("Error", null, [], [])
+        }
+    }
+
+    private func LookupSpecialTypeDeclaration(services: SpecialTypeLookupServices, name: string) -> NamedTypeSymbol? {
+        if IsSetupComplete {
+            return services.LookupSourceType(name, typesOnly: true)
+        }
+
+        return _sourceModule?.ContainingAssembly.GetTypeByMetadataName(name)
+    }
+
+    internal func LookupPrimitiveMemberProvider(services: SpecialTypeLookupServices, specialType: SpecialType) -> NamedTypeSymbol {
+        let storage = LookupSpecialType(services, specialType)
+        if !MetadataTypePolicy.UsesSourcePrimitive(Options, specialType) {
+            return storage
+        }
+
+        return LookupSpecialTypeDeclaration(services, storage.ToFullyQualifiedMetadataName()) ?? MissingSpecialType(services)
+    }
+
+    private func ResolveSpecialType(services: SpecialTypeLookupServices, specialType: SpecialType) -> NamedTypeSymbol? {
+        let name = services.Runtime.GetSpecialTypeMetadataName(specialType)
+        if let imports: MetadataImportOptions = Options.MetadataImportOptions {
+            if specialType == SpecialType.System_Object && imports.ObjectAssemblyName is string objectProvider {
+                let selected = LookupReferenceType(name, objectProvider)
+                return if MetadataTypePolicy.IsImportedObjectRoot(Options, selected) then selected else null
+            }
+
+            if imports.PrimitiveAssemblies.TryGetValue(specialType, out let provider) {
+                let selected = LookupReferenceType(name, provider)
+                return if selected?.SpecialType == specialType then selected else null
+            }
+
+            if MetadataTypePolicy.IsAsyncContractType(specialType) && imports.AsyncAssemblyName is string asyncProvider {
+                let selected = if MetadataTypePolicy.UsesSourceAsyncProvider(Options, AssemblyName) {
+                    LookupSpecialTypeDeclaration(services, name)
+                } else {
+                    LookupReferenceType(name, asyncProvider)
+                }
+                return if selected?.SpecialType == specialType then selected else null
+            }
+        }
+
+        let type = LookupReferenceType(name)
+        let preferred = services.Runtime.PreferredSpecialTypeAssemblyName
+        if let assembly: AssemblySymbol = type?.ContainingAssembly {
+            if !string.Equals(assembly.Name, preferred, StringComparison.OrdinalIgnoreCase) {
+                return LookupReferenceType(name, preferred) ?? type
+            }
+        }
+
+        return type
+    }
+}

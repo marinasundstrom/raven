@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Special-type resolution and primitive member providers (2026-12-15)
+
+Ported special-type lookup and primitive member selection. Metadata-name
+and special-type lookup share a source declaration contract. The bootstrap
+host supplies the unit symbol, the completed error symbol and the source
+object declaration phase. Both implementations now handle provisional
+lookups before any namespace exists and avoid caching those results.
+
+On .NET 11, 5,652 C# parity cases and 259 focused compiler and target tests
+passed. The isolated Raven assembly passed IL verification and 126 tests.
+Both runs included 14 new shared cases covering .NET core preference and
+neoCLR metadata ownership. Native neoCLR execution remains unverified.
+
 ## Compilation setup retry parity (2026-12-15)
 
 A failed import or program initialization left provisional assemblies in

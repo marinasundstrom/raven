@@ -25,7 +25,6 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     private readonly MacroReference[] _macroReferences;
     private readonly ConcurrentDictionary<MetadataReference, AssemblySymbol> _metadataReferenceSymbols = new();
     private readonly ConcurrentDictionary<SyntaxTree, SourceDiagnosticSuppressionMap> _sourceDiagnosticSuppressionMaps = new();
-    private readonly ConcurrentDictionary<SpecialType, NamedTypeSymbol> _specialTypeCache = new();
     private readonly CompilationTarget _target;
     private ISemanticDataLoader? _semanticDataLoader;
     private GlobalBinder _globalBinder;
@@ -1268,86 +1267,6 @@ public partial class Compilation : NamespaceLookupServices, SourceNamespaceServi
     {
         EnsureSetup();
         return LookupMetadataType(this, metadataName, preferredAssembly);
-    }
-
-    public NamedTypeSymbol GetSpecialType(SpecialType specialType)
-    {
-        if (MetadataTypePolicy.UsesSourceCore(Options) &&
-            specialType != SpecialType.System_Unit)
-        {
-            EnsureSetup();
-            if (IsSetupComplete) EnsureSourceTypeDeclarationsDeclared();
-            return Assembly.GetTypeByMetadataName(_target.RuntimeContract.GetSpecialTypeMetadataName(specialType))
-                ?? (NamedTypeSymbol)ErrorTypeSymbol;
-        }
-        if (specialType == SpecialType.System_Object && UsesSourceObjectRoot)
-        {
-            EnsureSetup();
-            if (IsSetupComplete)
-                EnsureSourceTypeDeclarationsDeclared();
-            if (_sourceTypeDeclarationsDeclared)
-                return _sourceObjectRoot ?? (NamedTypeSymbol)ErrorTypeSymbol;
-        }
-        if (specialType is SpecialType.System_Unit)
-            return UnitTypeSymbol;
-
-        return _specialTypeCache.GetOrAdd(specialType, ResolveSpecialType);
-    }
-
-    internal NamedTypeSymbol GetPrimitiveMemberProvider(SpecialType specialType)
-    {
-        var storage = GetSpecialType(specialType);
-        if (Options.TargetPlatform == TargetPlatform.NeoCLR &&
-            Options.MetadataImportOptions?.SourcePrimitiveTypes.Contains(specialType) == true)
-        {
-            EnsureSourceTypeDeclarationsDeclared();
-            return Assembly.GetTypeByMetadataName(storage.ToFullyQualifiedMetadataName()) ?? (NamedTypeSymbol)ErrorTypeSymbol;
-        }
-        return storage;
-    }
-
-    private NamedTypeSymbol ResolveSpecialType(SpecialType specialType)
-    {
-        var metadataName = _target.RuntimeContract.GetSpecialTypeMetadataName(specialType);
-        if (specialType == SpecialType.System_Object && Options.MetadataImportOptions?.ObjectAssemblyName is { } objectProvider)
-        {
-            var selected = GetTypeByMetadataName(metadataName, objectProvider);
-            return Options.TargetPlatform == TargetPlatform.NeoCLR && selected?.ContainingAssembly is Raven.CodeAnalysis.Metadata.ImportedAssemblySymbol { ResolvedArtifact: not null } &&
-                selected.SpecialType == SpecialType.System_Object ? selected : (NamedTypeSymbol)ErrorTypeSymbol;
-        }
-        if (Options.MetadataImportOptions?.PrimitiveAssemblies.TryGetValue(specialType, out var provider) == true)
-        {
-            var selected = GetTypeByMetadataName(metadataName, provider);
-            return selected?.SpecialType == specialType ? selected : (NamedTypeSymbol)ErrorTypeSymbol;
-        }
-        if (Options.MetadataImportOptions?.AsyncAssemblyName is { } asyncProvider &&
-            specialType is SpecialType.System_Threading_Tasks_Task_T or SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T or SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine)
-        {
-            NamedTypeSymbol? selected;
-            if (Options.TargetPlatform == TargetPlatform.NeoCLR && AssemblyName == asyncProvider)
-            {
-                EnsureSourceTypeDeclarationsDeclared();
-                selected = Assembly.GetTypeByMetadataName(metadataName);
-            }
-            else
-            {
-                selected = GetTypeByMetadataName(metadataName, asyncProvider);
-            }
-            return selected?.SpecialType == specialType ? selected : (NamedTypeSymbol)ErrorTypeSymbol;
-        }
-        var preferredAssembly = _target.RuntimeContract.PreferredSpecialTypeAssemblyName;
-
-        var type = TryGetMetadataReferenceTypeByMetadataName(metadataName);
-
-        if (type is NamedTypeSymbol { ContainingAssembly: { Name: var assemblyName } } &&
-            !string.Equals(assemblyName, preferredAssembly, StringComparison.OrdinalIgnoreCase))
-        {
-            var preferred = GetTypeByMetadataName(metadataName, preferredAssembly);
-            if (preferred is not null)
-                type = preferred;
-        }
-
-        return type ?? (NamedTypeSymbol)ErrorTypeSymbol;
     }
 
     private static void InitializeTypeParameters(

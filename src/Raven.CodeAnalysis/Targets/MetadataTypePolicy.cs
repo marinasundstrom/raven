@@ -5,6 +5,20 @@ internal static class MetadataTypePolicy
     internal static bool UsesSourceCore(CompilationOptions options) =>
         options.TargetPlatform == TargetPlatform.NeoCLR && options.MetadataImportOptions?.UseSourceCore == true;
 
+    internal static bool UsesSourcePrimitive(CompilationOptions options, SpecialType type) =>
+        options.TargetPlatform == TargetPlatform.NeoCLR && options.MetadataImportOptions?.SourcePrimitiveTypes.Contains(type) == true;
+
+    internal static bool IsImportedObjectRoot(CompilationOptions options, NamedTypeSymbol? type) =>
+        options.TargetPlatform == TargetPlatform.NeoCLR &&
+        type is { SpecialType: SpecialType.System_Object, ContainingAssembly: Metadata.ImportedAssemblySymbol { ResolvedArtifact: not null } };
+
+    internal static bool IsAsyncContractType(SpecialType type) =>
+        type is SpecialType.System_Threading_Tasks_Task_T or SpecialType.System_Runtime_CompilerServices_AsyncTaskMethodBuilder_T
+            or SpecialType.System_Runtime_CompilerServices_IAsyncStateMachine;
+
+    internal static bool UsesSourceAsyncProvider(CompilationOptions options, string assemblyName) =>
+        options.TargetPlatform == TargetPlatform.NeoCLR && options.MetadataImportOptions?.AsyncAssemblyName == assemblyName;
+
     internal static SpecialType GetSelectedSpecialType(CliRuntimeContract runtime, MetadataImportOptions? imports, string name)
     {
         if (name == "System.Object" && (runtime.UsesSourceObjectRoot || imports?.ObjectAssemblyName is not null))

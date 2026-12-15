@@ -125,6 +125,27 @@ public sealed class CompilationSetupRaceTests
         Assert.DoesNotContain(original.Assembly, compilation.ReferencedAssemblySymbols);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DotNetSpecialTypeMissDuringImportDoesNotHideTheCoreLibrary(bool first)
+    {
+        var source = Compilation.Create("Source").AddReferences(TestMetadataReferences.Default);
+        var probe = new CallbackReference(owner =>
+        {
+            Assert.Equal(TypeKind.Error, owner.GetSpecialType(SpecialType.System_String).TypeKind);
+            return source.Assembly;
+        });
+        var compilation = Compilation.Create("Consumer");
+        if (!first)
+            compilation = compilation.AddReferences(new CallbackReference(_ => Compilation.Create("Earlier").AddReferences(TestMetadataReferences.Default).Assembly));
+        compilation = compilation.AddReferences(probe, MetadataReference.CreateFromFile(typeof(object).Assembly.Location));
+
+        var result = compilation.GetSpecialType(SpecialType.System_String);
+        Assert.Equal(SpecialType.System_String, result.SpecialType);
+        Assert.Same(result, compilation.GetSpecialType(SpecialType.System_String));
+    }
+
     private sealed class CallbackReference(Func<Compilation, AssemblySymbol> create) : MetadataReference, ISemanticMetadataReference
     {
         public string? Validate(Compilation compilation) => null;
