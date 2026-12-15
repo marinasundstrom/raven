@@ -37,7 +37,7 @@ public sealed class IteratorLoopLoweringContractTests
         protected override BoundStatement LowerMatchStatement(BoundMatchStatement statement) => statement;
     }
 
-    internal class BodyServices(bool awaits) : IteratorBodyServices
+    internal class BodyServices : IteratorBodyServices
     {
         private readonly PortableLoopLoweringContractTests.Services _operators = new();
         private readonly UseDisposalContractTests.Services _disposal = new();
@@ -62,8 +62,6 @@ public sealed class IteratorLoopLoweringContractTests
             return new MoveNext(_operators, _disposal, machine, owner);
         }
 
-        public bool ContainsAwait(BoundBlockStatement body) => awaits;
-
         public BoundBlockStatement RewriteAsync(SourceMethodSymbol method, BoundBlockStatement body)
         {
             AsyncMethods.Add(method);
@@ -77,7 +75,7 @@ public sealed class IteratorLoopLoweringContractTests
     [InlineData(true, true)]
     public void IteratorBodiesAreAssignedOnceAndOnlyAsyncMethodsUseAsyncLowering(bool asyncIterator, bool awaits)
     {
-        var services = new BodyServices(awaits);
+        var services = new BodyServices();
         var symbols = IteratorServices();
         var boolean = symbols.GetSpecialType(SpecialType.System_Boolean);
         Set(boolean, "get_IsValueType", true);
@@ -90,7 +88,16 @@ public sealed class IteratorLoopLoweringContractTests
             null, null, [], [], isStatic: true, isAsync: asyncIterator);
         var kind = asyncIterator ? IteratorMethodKind.AsyncEnumerable : IteratorMethodKind.Enumerable;
         var machine = new SynthesizedIteratorTypeSymbol(symbols, method, "Iterator", kind, item);
-        var body = new BoundBlockStatement([new BoundYieldStatement(new BoundDefaultValueExpression(item), item, kind)]);
+        BoundExpression value = new BoundDefaultValueExpression(item);
+        if (awaits)
+        {
+            value = new BoundAwaitExpression(value, item, item,
+                Make<MethodSymbol>(SymbolKind.Method, "GetAwaiter"),
+                Make<MethodSymbol>(SymbolKind.Method, "GetResult"),
+                Make<PropertySymbol>(SymbolKind.Property, "IsCompleted"));
+        }
+
+        var body = new BoundBlockStatement([new BoundYieldStatement(value, item, kind)]);
 
         IteratorBodyLowering.Ensure(services, machine, body);
         var move = machine.MoveNextBody;
@@ -172,7 +179,7 @@ public sealed class IteratorLoopLoweringContractTests
         Assert.Empty(machine.HoistedLocals);
         Assert.False(machine.TryGetHoistedLocalField(local, out _));
 
-        var factory = IteratorConstructionLowering.Rewrite(new BodyServices(false), lambda, machine);
+        var factory = IteratorConstructionLowering.Rewrite(new BodyServices(), lambda, machine);
         var assignment = Assert.IsType<BoundAssignmentStatement>(factory.Statements.ElementAt(1));
         var store = Assert.IsType<BoundFieldAssignmentExpression>(assignment.Expression);
         Assert.Same(machine.ClosureField, store.Field);

@@ -12,8 +12,6 @@ internal interface IteratorBodyServices : AwaitForServices {
 
     func CreateMoveNextRewriter(machine: SynthesizedIteratorTypeSymbol, owner: SourceMethodSymbol) -> IteratorMoveNextRewriter
 
-    func ContainsAwait(body: BoundBlockStatement) -> bool
-
     func RewriteAsync(method: SourceMethodSymbol, body: BoundBlockStatement) -> BoundBlockStatement
 }
 
@@ -43,7 +41,7 @@ internal static class IteratorBodyLowering {
 
         if machine.IteratorMethod is not SourceLambdaSymbol {
             if let method: SourceMethodSymbol = machine.AsyncMoveNextMethod {
-                if services.ContainsAwait(moveNext) {
+                if BoundAwaitAnalysis.ContainsAwait(moveNext) {
                     machine.SetAsyncMoveNextBody(services.RewriteAsync(method, moveNext))
                     let result = BoundLiteralExpression(BoundLiteralExpressionKind.FalseLiteral, false,
                         services.GetSpecialType(SpecialType.System_Boolean))

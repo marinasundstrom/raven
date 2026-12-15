@@ -16,7 +16,7 @@ public sealed class IteratorEntryContractTests
         internal NamedTypeSymbol Result => _symbols.GetSpecialType(SpecialType.System_Collections_IEnumerator);
         internal int Creations { get; private set; }
 
-        internal Services() : base(false)
+        internal Services()
         {
             Set(ReturnTypes, "get_ErrorTypeSymbol", _symbols.ErrorTypeSymbol);
             Set(ReturnTypes, "GetSpecialType", _symbols.GetSpecialType(SpecialType.System_Object));

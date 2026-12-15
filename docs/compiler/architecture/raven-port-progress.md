@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Iterator suspension analysis (2026-12-15)
+
+Both iterator lowerers now inspect the rewritten MoveNext body directly with
+BoundAwaitAnalysis. The compilation no longer supplies an await predicate.
+Shared tests place an actual await in the yielded value and verify that the
+async rewrite is selected only when needed.
+
+On .NET 11 the 214 iterator and related tests passed before and after the
+change, as did 6,898 C# parity cases after the change. The isolated Raven
+iterator entry, body and await components passed IL verification and 67 shared
+cases against the bootstrap snapshot. Async rewriting itself remains host-owned.
+
 ## Bound async diagnostic decisions (2026-12-15)
 
 The Raven diagnostic collector now checks the bound body for suspension and tests

@@ -18,8 +18,6 @@ public partial class Compilation : IteratorLoweringServices
     IteratorMoveNextRewriter IteratorBodyServices.CreateMoveNextRewriter(SynthesizedIteratorTypeSymbol machine, SourceMethodSymbol owner) =>
         new MoveNextBuilder(this, machine, owner);
 
-    bool IteratorBodyServices.ContainsAwait(BoundBlockStatement body) => AsyncLowerer.ContainsAwait(body);
-
     BoundBlockStatement IteratorBodyServices.RewriteAsync(SourceMethodSymbol method, BoundBlockStatement body) =>
         AsyncLowerer.Rewrite(method, body);
 

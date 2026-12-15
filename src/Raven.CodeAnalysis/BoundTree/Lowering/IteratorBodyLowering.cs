@@ -8,7 +8,6 @@ internal interface IteratorBodyServices : AwaitForServices
     UseLoweringServices Disposal { get; }
     NamedTypeSymbol? ResetExceptionType { get; }
     IteratorMoveNextRewriter CreateMoveNextRewriter(SynthesizedIteratorTypeSymbol machine, SourceMethodSymbol owner);
-    bool ContainsAwait(BoundBlockStatement body);
     BoundBlockStatement RewriteAsync(SourceMethodSymbol method, BoundBlockStatement body);
 }
 
@@ -39,7 +38,7 @@ internal static class IteratorBodyLowering
 
         if (stateMachine.IteratorMethod is not SourceLambdaSymbol &&
             stateMachine.AsyncMoveNextMethod is { } asyncMoveNextMethod &&
-            services.ContainsAwait(moveNext))
+            BoundAwaitAnalysis.ContainsAwait(moveNext))
         {
             var asyncMoveNextBody = services.RewriteAsync(asyncMoveNextMethod, moveNext);
             stateMachine.SetAsyncMoveNextBody(asyncMoveNextBody);
