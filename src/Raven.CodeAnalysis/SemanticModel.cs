@@ -8815,7 +8815,7 @@ public partial class SemanticModel : MacroLoweringServices
         if (unionType is null &&
             inputType is NamedTypeSymbol inputCaseType &&
             inputCaseType.TryGetUnionCase() is { } inputCaseSymbol &&
-            TryProjectUnionFromCaseArguments(inputCaseType, inputCaseSymbol, out var projectedUnion))
+            UnionCarrierInference.Project(inputCaseType, inputCaseSymbol) is { } projectedUnion)
         {
             unionType = projectedUnion;
         }
@@ -10361,8 +10361,7 @@ public partial class SemanticModel : MacroLoweringServices
         if (parameterType is not NamedTypeSymbol parameterNamed ||
             naturalType is not NamedTypeSymbol naturalNamed ||
             naturalNamed.TryGetUnionCase() is not { } naturalCase ||
-            !TryProjectUnionFromCaseArguments(naturalNamed, naturalCase, out var projectedUnion) ||
-            projectedUnion is null)
+            UnionCarrierInference.Project(naturalNamed, naturalCase) is not { } projectedUnion)
         {
             return parameterType;
         }
@@ -10380,77 +10379,6 @@ public partial class SemanticModel : MacroLoweringServices
         }
 
         return parameterType;
-    }
-
-    private static bool TryProjectUnionFromCaseArguments(
-        NamedTypeSymbol caseType,
-        UnionCaseTypeSymbol caseSymbol,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out NamedTypeSymbol? projectedUnion)
-    {
-        projectedUnion = null;
-
-        if (caseType.TypeArguments.IsDefaultOrEmpty)
-            return false;
-
-        var caseDefinition = caseSymbol.OriginalDefinition as UnionCaseTypeSymbol ?? caseSymbol;
-        if (caseDefinition is not NamedTypeSymbol caseDefinitionNamed ||
-            caseDefinitionNamed.TypeParameters.IsDefaultOrEmpty ||
-            caseDefinitionNamed.TypeParameters.Length != caseType.TypeArguments.Length)
-        {
-            return false;
-        }
-
-        var unionDefinition = caseDefinition.Union.OriginalDefinition as NamedTypeSymbol ?? caseDefinition.Union as NamedTypeSymbol;
-        if (unionDefinition is null || unionDefinition.TypeParameters.IsDefaultOrEmpty)
-            return false;
-
-        var unionTypeArguments = unionDefinition.TypeParameters
-            .Select(typeParameter => (TypeSymbol)typeParameter)
-            .ToArray();
-
-        var changed = false;
-
-        for (var i = 0; i < caseDefinitionNamed.TypeParameters.Length; i++)
-        {
-            var caseTypeParameter = caseDefinitionNamed.TypeParameters[i];
-            TypeParameterSymbol? unionTypeParameter = null;
-
-            if (caseDefinition is UnionCaseTypeParameterMapping mappingProvider &&
-                mappingProvider.TryGetProjectedUnionTypeParameter(caseTypeParameter, out var mapped))
-            {
-                unionTypeParameter = mapped;
-            }
-            else
-            {
-                unionTypeParameter = unionDefinition.TypeParameters
-                    .FirstOrDefault(tp => string.Equals(tp.Name, caseTypeParameter.Name, StringComparison.Ordinal));
-            }
-
-            if (unionTypeParameter is null)
-                continue;
-
-            var unionIndex = -1;
-            for (var unionParameterIndex = 0; unionParameterIndex < unionDefinition.TypeParameters.Length; unionParameterIndex++)
-            {
-                if (SymbolEqualityComparer.Default.Equals(unionDefinition.TypeParameters[unionParameterIndex], unionTypeParameter))
-                {
-                    unionIndex = unionParameterIndex;
-                    break;
-                }
-            }
-
-            if (unionIndex < 0 || unionIndex >= unionTypeArguments.Length)
-                continue;
-
-            unionTypeArguments[unionIndex] = caseType.TypeArguments[i];
-            changed = true;
-        }
-
-        if (!changed)
-            return false;
-
-        projectedUnion = (NamedTypeSymbol)unionDefinition.Construct(unionTypeArguments);
-        return true;
     }
 
     private static ParameterSymbol? GetParameterForArgument(

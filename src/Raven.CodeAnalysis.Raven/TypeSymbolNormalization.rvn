@@ -167,13 +167,8 @@ internal static class TypeSymbolNormalization {
             }
             if discriminatedUnion is null {
                 discriminatedUnion = currentUnion
-            } else if !SymbolEqualityComparer.Default.Equals(discriminatedUnion, currentUnion) {
-                let leftDefinition = discriminatedUnion!.OriginalDefinition as NamedTypeSymbol ?? discriminatedUnion!
-                let rightDefinition = currentUnion!.OriginalDefinition as NamedTypeSymbol ?? currentUnion!
-                if !SymbolEqualityComparer.Default.Equals(leftDefinition, rightDefinition) {
-                    return false
-                }
-                if !TryMergeConstructedUnion(discriminatedUnion!, currentUnion!, out let mergedUnion) {
+            } else {
+                let mergedUnion: NamedTypeSymbol = UnionCarrierInference.Merge(discriminatedUnion!, currentUnion!) else {
                     return false
                 }
                 discriminatedUnion = mergedUnion
@@ -181,51 +176,6 @@ internal static class TypeSymbolNormalization {
         }
         result = discriminatedUnion as TypeSymbol
         return result is not null
-    }
-
-    private static func TryMergeConstructedUnion(left: NamedTypeSymbol, right: NamedTypeSymbol, out merged: NamedTypeSymbol) -> bool {
-        merged = left
-        if SymbolEqualityComparer.Default.Equals(left, right) {
-            return true
-        }
-        let leftDefinition = left.OriginalDefinition as NamedTypeSymbol ?? left
-        let rightDefinition = right.OriginalDefinition as NamedTypeSymbol ?? right
-        if !SymbolEqualityComparer.Default.Equals(leftDefinition, rightDefinition) {
-            return false
-        }
-        if left.TypeArguments.IsDefaultOrEmpty && right.TypeArguments.IsDefaultOrEmpty {
-            merged = left
-            return true
-        }
-        if left.TypeArguments.Length != right.TypeArguments.Length {
-            return false
-        }
-        let mergedArguments = TypeSymbol[](left.TypeArguments.Length)
-        var changed = false
-        for i in 0..mergedArguments.Length {
-            let leftArgument = left.TypeArguments[i]
-            let rightArgument = right.TypeArguments[i]
-            if SymbolEqualityComparer.Default.Equals(leftArgument, rightArgument) {
-                mergedArguments[i] = leftArgument
-                continue
-            }
-            if leftArgument is TypeParameterSymbol && rightArgument is not TypeParameterSymbol {
-                mergedArguments[i] = rightArgument
-                changed = true
-                continue
-            }
-            if rightArgument is TypeParameterSymbol && leftArgument is not TypeParameterSymbol {
-                mergedArguments[i] = leftArgument
-                continue
-            }
-            return false
-        }
-        if !changed {
-            merged = left
-            return true
-        }
-        merged = (NamedTypeSymbol)leftDefinition.Construct(mergedArguments)
-        return true
     }
 
     private static func TryGetObjectType(members: ImmutableArray<TypeSymbol>) -> NamedTypeSymbol? {
@@ -248,7 +198,7 @@ internal static class TypeSymbolNormalization {
             return true
         }
         if let caseSymbol: UnionCaseTypeSymbol = UnionSymbolExtensions.TryGetUnionCase(member) {
-            if member is NamedTypeSymbol caseNamed && TryProjectUnionFromCaseArguments(caseNamed, caseSymbol, out let projectedUnion) {
+            if member is NamedTypeSymbol caseNamed && UnionCarrierInference.Project(caseNamed, caseSymbol) is NamedTypeSymbol projectedUnion {
                 @union = projectedUnion
                 return true
             }
@@ -274,55 +224,6 @@ internal static class TypeSymbolNormalization {
             return false
         }
         @union = containingType
-        return true
-    }
-
-    private static func TryProjectUnionFromCaseArguments(caseType: NamedTypeSymbol, caseSymbol: UnionCaseTypeSymbol,
-        [NotNullWhen(true)] out projectedUnion: NamedTypeSymbol?) -> bool {
-        projectedUnion = null
-        if caseType.TypeArguments.IsDefaultOrEmpty {
-            return false
-        }
-        let caseDefinition = caseSymbol.OriginalDefinition as UnionCaseTypeSymbol ?? caseSymbol
-        if caseDefinition is not NamedTypeSymbol caseDefinitionNamed || caseDefinitionNamed.TypeParameters.IsDefaultOrEmpty ||
-            caseDefinitionNamed.TypeParameters.Length != caseType.TypeArguments.Length {
-            return false
-        }
-        let unionDefinition = caseDefinition.Union.OriginalDefinition as NamedTypeSymbol ?? caseDefinition.Union as NamedTypeSymbol
-        if unionDefinition is null || unionDefinition!.TypeParameters.IsDefaultOrEmpty {
-            return false
-        }
-        let unionTypeArguments = unionDefinition!.TypeParameters.Select(typeParameter => (TypeSymbol)typeParameter).ToArray()
-        var changed = false
-        for i in 0..caseDefinitionNamed.TypeParameters.Length {
-            let caseTypeParameter = caseDefinitionNamed.TypeParameters[i]
-            var unionTypeParameter: TypeParameterSymbol? = null
-            if caseDefinition is UnionCaseTypeParameterMapping mappingProvider &&
-                mappingProvider.TryGetProjectedUnionTypeParameter(caseTypeParameter, out let mapped) {
-                unionTypeParameter = mapped
-            } else {
-                unionTypeParameter = unionDefinition!.TypeParameters.FirstOrDefault(tp => string.Equals(tp.Name, caseTypeParameter.Name, StringComparison.Ordinal))
-            }
-            if unionTypeParameter is null {
-                continue
-            }
-            var unionIndex = -1
-            for unionParameterIndex in 0..unionDefinition!.TypeParameters.Length {
-                if SymbolEqualityComparer.Default.Equals(unionDefinition!.TypeParameters[unionParameterIndex], unionTypeParameter) {
-                    unionIndex = unionParameterIndex
-                    break
-                }
-            }
-            if unionIndex < 0 || unionIndex >= unionTypeArguments.Length {
-                continue
-            }
-            unionTypeArguments[unionIndex] = caseType.TypeArguments[i]
-            changed = true
-        }
-        if !changed {
-            return false
-        }
-        projectedUnion = (NamedTypeSymbol)unionDefinition!.Construct(unionTypeArguments)
         return true
     }
 

@@ -1,0 +1,164 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import Raven.CodeAnalysis.Symbols.*
+
+internal interface CommonTypeServices {
+    func NumericType(kind: SpecialType) -> TypeSymbol
+
+    func CanAssign(target: TypeSymbol, source: TypeSymbol) -> bool
+}
+
+internal static class CommonTypeBinding {
+    private static readonly field NumericOrder: SpecialType[] = [
+        SpecialType.System_Byte, SpecialType.System_SByte, SpecialType.System_Int16,
+        SpecialType.System_UInt16, SpecialType.System_Int32, SpecialType.System_UInt32,
+        SpecialType.System_Int64, SpecialType.System_UInt64, SpecialType.System_Single,
+        SpecialType.System_Double, SpecialType.System_Decimal
+    ]
+
+    private static func IsNumeric(kind: SpecialType) -> bool => kind is
+        SpecialType.System_Byte or SpecialType.System_SByte or SpecialType.System_Int16 or
+        SpecialType.System_UInt16 or SpecialType.System_Int32 or SpecialType.System_UInt32 or
+        SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_Single or
+        SpecialType.System_Double or SpecialType.System_Decimal
+
+    internal static func Infer(services: CommonTypeServices, left: TypeSymbol, right: TypeSymbol) -> TypeSymbol? {
+        if left.TypeKind == TypeKind.Error || right.TypeKind == TypeKind.Error {
+            return null
+        }
+        if SymbolEqualityComparer.Default.Equals(left, right) {
+            return left
+        }
+
+        if IsNumeric(left.SpecialType) && IsNumeric(right.SpecialType) {
+            for kind in NumericOrder {
+                let candidate = services.NumericType(kind)
+                if candidate.TypeKind != TypeKind.Error && services.CanAssign(candidate, left) && services.CanAssign(candidate, right) {
+                    return candidate
+                }
+            }
+        }
+
+        if services.CanAssign(left, right) {
+            return left
+        }
+        if services.CanAssign(right, left) {
+            return right
+        }
+
+        if Carrier(left) is NamedTypeSymbol first && Carrier(right) is NamedTypeSymbol second &&
+            UnionCarrierInference.Merge(first, second) is NamedTypeSymbol carrier {
+            return carrier
+        }
+
+        let a: NamedTypeSymbol = left else {
+            return null
+        }
+        let b: NamedTypeSymbol = right else {
+            return null
+        }
+        return ImplicitTarget(services, a, b) ?? CommonBase(services, a, b)
+    }
+
+    private static func Carrier(type: TypeSymbol) -> NamedTypeSymbol? {
+        if let carrier: UnionSymbol = type.TryGetUnion() {
+            return carrier
+        }
+        let variant: UnionCaseTypeSymbol = type.TryGetUnionCase() else {
+            return null
+        }
+        if let named: NamedTypeSymbol = type {
+            return UnionCarrierInference.Project(named, variant) ?? variant.Union
+        }
+        return variant.Union
+    }
+
+    private static func ImplicitTarget(services: CommonTypeServices, left: NamedTypeSymbol, right: NamedTypeSymbol) -> TypeSymbol? {
+        let candidates: List<TypeSymbol> = Targets(left) else {
+            return null
+        }
+        let other: List<TypeSymbol> = Targets(right) else {
+            return null
+        }
+
+        var best: TypeSymbol? = null
+        for candidate in candidates {
+            if !Contains(other, candidate) || !services.CanAssign(candidate, left) || !services.CanAssign(candidate, right) {
+                continue
+            }
+            let previous: TypeSymbol = best else {
+                best = candidate
+                continue
+            }
+            if services.CanAssign(previous, candidate) && !services.CanAssign(candidate, previous) {
+                best = candidate
+            }
+        }
+        return best
+    }
+
+    private static func Targets(source: NamedTypeSymbol) -> List<TypeSymbol>? {
+        var targets: List<TypeSymbol>? = null
+        for member in source.GetMembers() {
+            let MethodSymbol { IsStatic: true, MethodKind: MethodKind.Conversion, Name: "op_Implicit", Parameters.Length: 1 } method = member else {
+                continue
+            }
+
+            let target = method.ReturnType
+            if target.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType ||
+                target.TypeKind is TypeKind.Interface or TypeKind.TypeParameter {
+                continue
+            }
+
+            let found = targets ?? List<TypeSymbol>()
+            if !Contains(found, target) {
+                found.Add(target)
+            }
+            targets = found
+        }
+        return targets
+    }
+
+    private static func Contains(types: List<TypeSymbol>, candidate: TypeSymbol) -> bool {
+        for type in types {
+            if SymbolEqualityComparer.Default.Equals(type, candidate) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func CommonBase(services: CommonTypeServices, left: NamedTypeSymbol, right: NamedTypeSymbol) -> NamedTypeSymbol? {
+        // Mark each chain separately so malformed cycles terminate on either side.
+        let visited = Dictionary<NamedTypeSymbol, bool>(SymbolEqualityComparer.Default)
+        var current: NamedTypeSymbol? = right
+        while let ancestor: NamedTypeSymbol = current {
+            if !visited.TryAdd(ancestor, false) {
+                break
+            }
+            current = ancestor.BaseType
+        }
+
+        current = left
+        while let ancestor: NamedTypeSymbol = current {
+            let shared = visited.TryGetValue(ancestor, out let seenOnLeft)
+            if seenOnLeft {
+                break
+            }
+            visited[ancestor] = true
+            current = ancestor.BaseType
+            if !shared || ancestor.SpecialType == SpecialType.System_ValueType || ancestor.TypeKind == TypeKind.Interface {
+                continue
+            }
+            if ancestor.SpecialType == SpecialType.System_Object && (left.IsValueType || right.IsValueType) {
+                continue
+            }
+            if services.CanAssign(ancestor, left) && services.CanAssign(ancestor, right) {
+                return ancestor
+            }
+        }
+        return null
+    }
+}

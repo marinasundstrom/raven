@@ -16,6 +16,37 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Common-type inference and union projection (2026-12-15)
+
+C# and Raven share the decision order for pairs of types in collections,
+range endpoints and conditional expressions. Identity and numeric
+promotion precede assignment, union reconciliation, implicit conversion
+targets and the common base class. The binder supplies target special
+types and assignment checks. Conversion target lists are allocated only
+for viable operators, and base traversal terminates on repeated symbols
+in either chain. Enumerable lookup reuses the same symbol-based helper
+as spread binding.
+
+One union projection routine now serves binding, normalization,
+conversion classification and semantic queries. Declared parameter
+mappings take precedence over names from imported metadata. Projection
+keeps unspecified slots open, and merging copies arguments only when
+a concrete type replaces a parameter. The Raven port uses the same
+helpers in common-type binding and normalization. Keep them when porting
+the remaining conversion and semantic-model callers.
+
+On .NET 11, 6,499 C# parity cases and 329 isolated Raven component tests
+passed, including nine new shared cases. ILVerify accepted the component
+with the ported normalization source. It used the same temporary
+`7b30a2f1f` reference adjustments as builder discovery. No native neoCLR
+execution was involved.
+
+The broader .NET run passed 579 of 580 cases with the original fixture.
+Its only failure also occurred on the baseline. The display fixture
+declared a one-parameter union but supplied two arguments and omitted the
+case argument. With a well-formed signature and an explicit diagnostic
+check, all 24 display tests passed against the same compiler binary.
+
 ## Collection-builder discovery (2026-12-15)
 
 C# and Raven inspect the original definition's attributes by metadata name
