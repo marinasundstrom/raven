@@ -1,5 +1,21 @@
 # Syntactic and semantic stabilization
 
+## Conditional pattern scopes (2026-12-15)
+
+Three compiler regressions showed that an `if let` capture could resolve in
+`else` and after the conditional, and a `while let` capture could resolve
+after the loop. The old binder saved the previous lookup after binding the
+pattern had already overwritten it. Both implementations now open the scope
+before binding the pattern and restore it in `finally`. Without an outer
+binding, a later reference reports RAV0103 at the use. Shadowing an outer
+local preserves RAV0168.
+
+The shared fixture checks cancellation during pattern creation and during
+body binding, retry on the same binder, and preservation of the outer
+symbol's identity. The compiler tests also check diagnostic locations on
+unbound references. The scope change applies to the shared statement rules
+and introduces no target-specific policy.
+
 ## Labels and resource lifetimes (2026-12-15)
 
 Two local-function regressions reproduced in the C# compiler. An inner

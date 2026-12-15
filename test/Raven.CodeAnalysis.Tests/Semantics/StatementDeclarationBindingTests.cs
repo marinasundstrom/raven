@@ -785,6 +785,83 @@ public sealed class StatementDeclarationBindingTests
         Assert.Equal(next.ContinueKeyword.Span, diagnostics[1].Location.SourceSpan);
     }
 
+    [Theory]
+    [InlineData("if let item: int = input { Work() } else { Other() }", false)]
+    [InlineData("while let item: int = input { Work() }", true)]
+    public void HeaderBindingsRestoreShadowedLocalsBeforeElseAndAfterLoop(string text, bool loop)
+    {
+        var scope = new Scope();
+        var outer = scope.BindLocal(Variable(Parse("let item = Read()"), "item")).Local;
+        scope.Condition = new BoundTypeExpression(scope.Item);
+        var statement = Parse("func Read() { " + text + " }").DescendantNodes()
+            .OfType<FunctionStatementSyntax>().Single().Body!.Statements[0];
+        var bound = scope.BindStatement(statement);
+        var condition = loop ? Assert.IsType<BoundWhileStatement>(bound).Condition : Assert.IsType<BoundIfStatement>(bound).Condition;
+        var pattern = Assert.IsType<BoundDeclarationPattern>(Assert.IsType<BoundIsPatternExpression>(condition).Pattern);
+        var capture = Assert.IsType<BoundSingleVariableDesignator>(pattern.Designator).Local;
+        Assert.Equal("RAV0168", Assert.Single(scope.Diagnostics.AsEnumerable()).Id);
+        Assert.NotSame(outer, capture);
+        Assert.Same(capture, scope.BranchLocals[0]);
+        if (!loop)
+            Assert.Same(outer, scope.BranchLocals[1]);
+        Assert.Same(outer, scope.Current);
+        Assert.Equal(0, scope.Depth);
+        Assert.Equal(SyntaxKind.None, scope.PatternKeyword);
+    }
+
+    [Theory]
+    [InlineData("if", true)]
+    [InlineData("if", false)]
+    [InlineData("while", true)]
+    [InlineData("while", false)]
+    public void CancelledPatternsRestoreLookupAndBindingMode(string keyword, bool duringPattern)
+    {
+        var scope = new Scope { CancelPattern = duringPattern, CancelOnExpression = !duringPattern };
+        scope.Condition = new BoundTypeExpression(scope.Item);
+        var statement = Parse("func Read() { " + keyword + " let item: int = input { Work() } }")
+            .DescendantNodes().OfType<FunctionStatementSyntax>().Single().Body!.Statements[0];
+        Assert.Throws<OperationCanceledException>(() => scope.BindStatement(statement));
+        Assert.Equal(0, scope.Depth);
+        Assert.Equal(0, scope.VisibleLocals);
+        Assert.Equal(SyntaxKind.None, scope.PatternKeyword);
+        scope.CancelOnExpression = scope.CancelPattern = false;
+        scope.BindStatement(statement);
+        Assert.Equal(0, scope.VisibleLocals);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+    }
+
+    [Theory]
+    [InlineData("loop { break }")]
+    [InlineData("while flag { continue }")]
+    [InlineData("while let item: int = input { break }")]
+    public void LoopBodiesAllowUnlabeledTransfers(string text)
+    {
+        var scope = new Scope();
+        scope.Condition = new BoundTypeExpression(scope.Item);
+        var statement = Parse("func Read() { " + text + " }").DescendantNodes()
+            .OfType<FunctionStatementSyntax>().Single().Body!.Statements[0];
+        scope.BindStatement(statement);
+        Assert.Empty(scope.Diagnostics.AsEnumerable());
+        Assert.Equal(0, scope.VisibleLocals);
+    }
+
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("After()", true)]
+    public void OnlyTrailingBranchesSupplyImplicitReturnValues(string after, bool warns)
+    {
+        var scope = new Scope();
+        Set(scope.Item, "get_SpecialType", SpecialType.System_Int32);
+        scope.Condition = new BoundTypeExpression(scope.Item);
+        var syntax = Parse("func Read() -> int { if flag { First() } else { Second() }\n" + after + "\n}")
+            .DescendantNodes().OfType<IfStatementSyntax>().Single();
+        scope.BindStatement(syntax);
+        if (warns)
+            Assert.Equal("RAV2108", Assert.Single(scope.Diagnostics.AsEnumerable()).Id);
+        else
+            Assert.Empty(scope.Diagnostics.AsEnumerable());
+    }
+
     private static CompilationUnitSyntax Parse(string source)
     {
         var tree = SyntaxTree.ParseText(source);
@@ -856,8 +933,29 @@ public sealed class StatementDeclarationBindingTests
 
         protected override IDisposable EnterInitializerQuery() => Diagnostics.CreateNonReportingScope();
 
+        public BoundExpression? Condition { get; set; }
+        public List<LocalSymbol?> BranchLocals { get; } = [];
+        public bool CancelPattern { get; set; }
+        public SyntaxKind PatternKeyword => _ambientPatternDeclarationBindingKeyword;
+        protected override bool EnableIsNotNullNarrowing => true;
+        protected override bool HasBranchErrors(BoundExpression expression) => expression is BoundErrorExpression;
+        protected override TypeSymbol GetReturnTargetType(MethodSymbol method) => Item;
+        protected override BoundExpression BindBooleanCondition(BoundExpression condition, SyntaxNode syntax) => condition;
+
+        public override BoundPattern BindPattern(PatternSyntax syntax, TypeSymbol? inputType = null)
+        {
+            Assert.Equal(SyntaxKind.LetKeyword, PatternKeyword);
+            Assert.Same(Item, inputType);
+            var capture = GetOrCreatePatternLocal(syntax, "item", false, Item);
+            if (CancelPattern)
+                throw new OperationCanceledException();
+            return new BoundDeclarationPattern(Item, new BoundSingleVariableDesignator(capture));
+        }
+
         public override BoundExpression BindExpression(ExpressionSyntax expression)
         {
+            if (Condition is not null)
+                return Condition;
             Assert.True(Diagnostics.IsReportingDisabled);
             Events.Add("bind");
             return new BoundTypeExpression(Item);
@@ -1009,6 +1107,8 @@ public sealed class StatementDeclarationBindingTests
         {
             if (CancelOnExpression)
                 throw new OperationCanceledException();
+            if (Condition is not null)
+                BranchLocals.Add(_locals.TryGetValue("item", out var entry) ? entry.Item1 : null);
             FunctionsAtExpression = VisibleFunctions;
             TypeAtExpression = CurrentType;
             if (preserveValue)
@@ -1026,6 +1126,12 @@ public sealed class StatementDeclarationBindingTests
 
         public override BoundStatement BindStatement(StatementSyntax statement) => statement switch
         {
+            BlockStatementSyntax block => BindBlockStatement(block),
+            IfStatementSyntax conditional => BindIfStatement(conditional),
+            IfPatternStatementSyntax pattern => BindIfPatternStatement(pattern),
+            WhileStatementSyntax loop => BindWhileStatement(loop),
+            WhilePatternStatementSyntax loop => BindWhilePatternStatement(loop),
+            LoopStatementSyntax loop => BindLoopStatement(loop),
             LabeledStatementSyntax label => BindLabeledStatement(label),
             GotoStatementSyntax jump => BindGotoStatement(jump),
             BreakStatementSyntax stop => BindBreakStatement(stop),

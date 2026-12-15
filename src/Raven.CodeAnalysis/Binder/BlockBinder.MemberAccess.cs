@@ -3894,8 +3894,7 @@ partial class BlockBinder
                     syntax.ElseClause.GetLocation()));
         }
 
-        if (condition is BoundIsPatternExpression isPattern)
-            RegisterPatternLocalsForCurrentLookup(isPattern.Pattern);
+        RegisterPatternLocalsForCurrentLookup(condition.Pattern);
 
         return new BoundIfStatement(
             condition,
@@ -3916,25 +3915,6 @@ partial class BlockBinder
             block,
             analyzeJumpPoints: false);
         return flow is { Succeeded: true, EndPointIsReachable: false };
-    }
-
-    private static SyntaxToken FindFirstInlinePatternBindingKeyword(PatternSyntax pattern)
-    {
-        foreach (var variablePattern in pattern.DescendantNodesAndSelf().OfType<VariablePatternSyntax>())
-        {
-            var keyword = variablePattern.BindingKeyword;
-            if (keyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword)
-                return keyword;
-        }
-
-        foreach (var single in pattern.DescendantNodesAndSelf().OfType<SingleVariableDesignationSyntax>())
-        {
-            var keyword = single.BindingKeyword;
-            if (keyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword)
-                return keyword;
-        }
-
-        return SyntaxFactory.Token(SyntaxKind.None);
     }
 
     private BoundExpression BindAssignment(ExpressionOrPatternSyntax leftSyntax, ExpressionSyntax rightSyntax, SyntaxNode node, SyntaxKind operatorTokenKind)

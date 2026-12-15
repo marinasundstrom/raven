@@ -92,7 +92,9 @@ let value = if let Some(number) = option {
 
 The value on the right is evaluated once. The leading `let`, `val`, or `var`
 sets the binding mode for bare captures and an optional whole-pattern
-designation. The bindings are not visible in the `else` branch. See
+designation. The bindings are visible only in the successful branch. An
+`else` branch and statements after the conditional see any previous binding
+of the same name. See
 [Pattern matching](pattern-matching.md) for the complete pattern rules.
 
 ## `while`
@@ -112,8 +114,9 @@ reachable `break`. Other conditions are treated conservatively because they may
 be false before the first iteration.
 
 `while let` evaluates and matches a value before each iteration. A successful
-match runs the body with the pattern bindings in scope; a failed match ends the
-loop.
+match makes the pattern bindings visible in the body for that iteration.
+A failed match ends the loop. Code after the loop sees any previous binding
+of the same name.
 
 ```raven
 while let Ok(value) = next() {

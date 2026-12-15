@@ -14,6 +14,30 @@ namespace Raven.CodeAnalysis.Semantics.Tests;
 
 public sealed class PatternStatementSemanticTests : CompilationTestBase
 {
+    [Theory]
+    [InlineData("if let item: int = input { Consume(item) }")]
+    [InlineData("while let item: int = input { Consume(item) }")]
+    [InlineData("if let item: int = input { Consume(item) } else { Consume(item) }")]
+    public void PatternCapturesAreVisibleOnlyInTheSuccessfulBody(string statement)
+    {
+        var tree = SyntaxTree.ParseText($$"""
+            class C {
+                func Consume(value: int) {}
+                func Test(input: int?) {
+                    {{statement}}
+                    Consume(item)
+                }
+            }
+            """);
+        var compilation = CreateCompilation(tree);
+        var uses = tree.GetRoot().DescendantNodes().OfType<IdentifierNameSyntax>()
+            .Where(node => node.Identifier.ValueText == "item" && node.Parent is ArgumentSyntax).ToArray();
+        Assert.Equal(statement.Contains("else") ? 3 : 2, uses.Length);
+        var errors = compilation.GetDiagnostics().Where(d => d.Id == "RAV0103")
+            .Select(d => d.Location.SourceSpan).OrderBy(span => span.Start);
+        Assert.Equal(uses.Skip(1).Select(node => node.Span), errors);
+    }
+
     [Fact]
     public void IfPatternStatement_BindsAsIfStatementWithPatternCondition()
     {

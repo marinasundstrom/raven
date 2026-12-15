@@ -1,0 +1,211 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal abstract partial class BlockDeclarationBinder {
+    protected field _ambientPatternDeclarationBindingKeyword: SyntaxKind
+
+    protected readonly field _isNotNullNarrowedSymbols = HashSet<Symbol>(SymbolEqualityComparer.Default)
+
+    protected abstract val EnableIsNotNullNarrowing: bool { get; }
+
+    protected abstract func HasBranchErrors(expression: BoundExpression) -> bool
+
+    protected abstract func GetReturnTargetType(method: MethodSymbol) -> TypeSymbol
+
+    protected abstract func BindBooleanCondition(condition: BoundExpression, syntax: SyntaxNode) -> BoundExpression
+
+    abstract func BindPattern(syntax: PatternSyntax, inputType: TypeSymbol? = null) -> BoundPattern
+
+    protected func BindIfStatement(syntax: IfStatementSyntax) -> BoundStatement {
+        let test = BindExpression(syntax.Condition)
+        let condition = BindBooleanCondition(test, syntax.Condition)
+        let narrowed: Symbol? = if EnableIsNotNullNarrowing { DirectNotNullSymbol(condition) } else { null }
+        let thenNode = BindThen(test, syntax.ThenStatement, narrowed)
+        return FinishIf(condition, thenNode, syntax.ElseClause, syntax, syntax.IfKeyword)
+    }
+
+    private func BindThen(test: BoundExpression, body: StatementSyntax, narrowed: Symbol?) -> BoundStatement {
+        let added = narrowed is Symbol value && _isNotNullNarrowedSymbols.Add(value)
+        try {
+            return if let pattern: BoundIsPatternExpression = test {
+                BindPatternBody(pattern.Pattern, body)
+            } else {
+                BindStatement(body)
+            }
+        } finally {
+            if added && narrowed is Symbol symbol {
+                _isNotNullNarrowedSymbols.Remove(symbol)
+            }
+        }
+    }
+
+    protected func BindIfPatternStatement(syntax: IfPatternStatementSyntax) -> BoundStatement {
+        let branch = BindPatternBranch(syntax.BindingKeyword, syntax.Pattern, syntax.Expression, syntax.ThenStatement, isLoop: false)
+        return FinishIf(branch.Condition, branch.Body, syntax.ElseClause, syntax, syntax.IfKeyword)
+    }
+
+    private func FinishIf(condition: BoundExpression, thenNode: BoundStatement, elseClause: ElseClauseSyntax?,
+        syntax: StatementSyntax, keyword: SyntaxToken) -> BoundStatement {
+        let elseNode: BoundStatement? = if let clause: ElseClauseSyntax = elseClause {
+            BindStatement(clause.Statement)
+        } else {
+            null
+        }
+        if elseNode is BoundStatement other && _containingSymbol is MethodSymbol method &&
+            GetReturnTargetType(method).SpecialType is not (SpecialType.System_Void or SpecialType.System_Unit) &&
+            !IsIfStatementImplicitReturn(syntax) && ProducesIgnoredValue(thenNode) && ProducesIgnoredValue(other) {
+            DiagnosticBagExtensions.ReportIfStatementValueIgnored(_diagnostics, keyword.GetLocation())
+        }
+        return BoundIfStatement(condition, thenNode, elseNode)
+    }
+
+    protected func BindWhileStatement(syntax: WhileStatementSyntax) -> BoundStatement {
+        let condition = BindBooleanCondition(BindExpression(syntax.Condition), syntax.Condition)
+        return BoundWhileStatement(condition, BindLoopBody(syntax.Statement))
+    }
+
+    protected func BindWhilePatternStatement(syntax: WhilePatternStatementSyntax) -> BoundStatement {
+        let branch = BindPatternBranch(syntax.BindingKeyword, syntax.Pattern, syntax.Expression, syntax.Statement, isLoop: true)
+        return BoundWhileStatement(branch.Condition, branch.Body)
+    }
+
+    private func BindPatternBranch(keyword: SyntaxToken, pattern: PatternSyntax, expression: ExpressionSyntax,
+        body: StatementSyntax, isLoop: bool) -> (Condition: BoundExpression, Body: BoundStatement) {
+        // Binding the pattern itself can introduce locals before the body is visited.
+        let scope = EnterBlockScope()
+        try {
+            let test = BindPatternStatementCondition(keyword, pattern, expression)
+            let condition: BoundExpression = if isLoop { test } else { BindBooleanCondition(test, expression) }
+            RegisterConditionLocals(test.Pattern)
+            let statement = if isLoop { BindLoopBody(body) } else { BindStatement(body) }
+            return (condition, statement)
+        } finally {
+            ExitBlockScope(scope)
+        }
+    }
+
+    protected func BindLoopStatement(syntax: LoopStatementSyntax) -> BoundStatement =>
+        BoundLoopStatement(BindLoopBody(syntax.Statement))
+
+    private func BindPatternBody(pattern: BoundPattern, body: StatementSyntax) -> BoundStatement {
+        let scope = EnterBlockScope()
+        try {
+            RegisterConditionLocals(pattern)
+            return BindStatement(body)
+        } finally {
+            ExitBlockScope(scope)
+        }
+    }
+
+    private func RegisterConditionLocals(pattern: BoundPattern) {
+        for designator in pattern.GetDesignators() {
+            if let single: BoundSingleVariableDesignator = designator {
+                RegisterLocalForCurrentLookup(single.Local.Name, single.Local)
+            }
+        }
+    }
+
+    protected func GetOrCreatePatternLocal(syntax: SyntaxNode, name: string, isMutable: bool, type: TypeSymbol) -> LocalSymbol {
+        if TryGetDeclaredLocal(syntax, out let declared) && declared is LocalSymbol local {
+            RegisterLocalForCurrentLookup(name, local)
+            return local
+        }
+
+        if _locals.TryGetValue(name, out let existing) {
+            if existing.Depth == _scopeDepth &&
+                existing.Symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax().Parent == syntax.Parent {
+                DiagnosticBagExtensions.ReportVariableAlreadyDefined(_diagnostics, name, syntax.GetLocation())
+                return existing.Symbol
+            }
+            DiagnosticBagExtensions.ReportVariableShadowsPreviousDeclaration(_diagnostics, name, syntax.GetLocation())
+        }
+        return CreateLocalSymbol(syntax, name, isMutable, type)
+    }
+
+    private static func DirectNotNullSymbol(condition: BoundExpression) -> Symbol? {
+        let test: BoundIsPatternExpression = condition else {
+            return null
+        }
+        if test.Pattern is not BoundNotPattern { Pattern: BoundConstantPattern { ConstantValue: null } } {
+            return null
+        }
+        return match test.Expression {
+            BoundLocalAccess access when !access.Local.IsMutable => access.Local
+            BoundParameterAccess access => access.Parameter
+            _ => null
+        }
+    }
+
+    protected func BindIfPatternCondition(syntax: IfPatternExpressionSyntax) -> BoundExpression =>
+        BindPatternStatementCondition(syntax.BindingKeyword, syntax.Pattern, syntax.Value)
+
+    protected func BindPatternStatementCondition(bindingKeyword: SyntaxToken, patternSyntax: PatternSyntax,
+        expressionSyntax: ExpressionSyntax) -> BoundIsPatternExpression {
+        let expression = BindExpression(expressionSyntax)
+        let inlineKeyword = FindFirstInlinePatternBindingKeyword(patternSyntax)
+        if BlockDeclarationSyntax.IsDeclarationBindingKeyword(inlineKeyword.Kind) {
+            DiagnosticBagExtensions.ReportPatternDeclarationBindingKeywordConflict(_diagnostics,
+                bindingKeyword.Text, inlineKeyword.Text, inlineKeyword.GetLocation())
+        }
+
+        let pattern = BindHeaderPattern(bindingKeyword.Kind, patternSyntax, expression.Type)
+        let booleanType = BindingRuntime.GetSpecialType(SpecialType.System_Boolean)
+        return BoundIsPatternExpression(expression, pattern, booleanType)
+    }
+
+    private func BindHeaderPattern(keyword: SyntaxKind, syntax: PatternSyntax, inputType: TypeSymbol?) -> BoundPattern {
+        let previous = _ambientPatternDeclarationBindingKeyword
+        _ambientPatternDeclarationBindingKeyword = keyword
+        try {
+            return BindPattern(syntax, inputType)
+        } finally {
+            _ambientPatternDeclarationBindingKeyword = previous
+        }
+    }
+
+    protected static func FindFirstInlinePatternBindingKeyword(pattern: PatternSyntax) -> SyntaxToken {
+        // Variable patterns take precedence over individual designations.
+        var fallback: SyntaxToken = default
+        for node in pattern.DescendantNodesAndSelf() {
+            if node is VariablePatternSyntax variable && BlockDeclarationSyntax.IsDeclarationBindingKeyword(variable.BindingKeyword.Kind) {
+                return variable.BindingKeyword
+            }
+            if fallback.Kind == SyntaxKind.None && node is SingleVariableDesignationSyntax single &&
+                BlockDeclarationSyntax.IsDeclarationBindingKeyword(single.BindingKeyword.Kind) {
+                fallback = single.BindingKeyword
+            }
+        }
+        return fallback
+    }
+
+    private static func IsIfStatementImplicitReturn(syntax: StatementSyntax) -> bool {
+        let parentNode: SyntaxNode = syntax.Parent else {
+            return false
+        }
+        if parentNode.Parent is not (BaseMethodDeclarationSyntax or FunctionStatementSyntax or AccessorDeclarationSyntax or FunctionExpressionSyntax) {
+            return false
+        }
+        let statements: SyntaxList<StatementSyntax> = match parentNode {
+            BlockStatementSyntax body => body.Statements
+            BlockSyntax block => block.Statements
+            _ => default
+        }
+        return statements.Count > 0 && statements[statements.Count - 1].Span == syntax.Span
+    }
+
+    protected func ProducesIgnoredValue(statement: BoundStatement) -> bool {
+        var current = statement
+        while current is BoundBlockStatement block && block.Statements.Count() == 1 {
+            current = block.Statements.First()
+        }
+        let value: BoundExpressionStatement = current else {
+            return false
+        }
+        return !HasBranchErrors(value.Expression) && value.Expression.Type is TypeSymbol type &&
+            type.SpecialType is not (SpecialType.System_Void or SpecialType.System_Unit)
+    }
+}

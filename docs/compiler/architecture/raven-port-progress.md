@@ -16,6 +16,25 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Conditional and loop statements (2026-12-15)
+
+Ported `if`, `if let`, `while`, `while let` and `loop` statement binding,
+including pattern-local creation, binding keyword checks, direct null
+narrowing and ignored-value diagnostics. Pattern headers now share the
+block binder's cleanup and restoration logic. The keyword lookup visits
+the pattern once. Ordinary conditions avoid an empty shadow dictionary.
+The host still supplies the complete pattern and expression binders,
+Boolean conversions, return type resolution and expression error checks.
+
+On .NET 11, 489 focused tests, 86 adjacent tests and 6,047 C# parity
+tests passed. The isolated Raven assembly passed ILVerify and 497 C#
+tests. The 11 new shared cases include cancellation, shadowing, loop
+transfers and implicit returns. The test outputs matched the verified
+assemblies by hash. Native neoCLR and full self-hosting were not exercised.
+
+A separate analyzer fixture cleanup gives immutable lists an explicit
+target type and tests the inferred mutable .NET list independently.
+
 ## Labels and control transfers (2026-12-15)
 
 Ported label discovery, labeled statements, `goto`, loop-depth management

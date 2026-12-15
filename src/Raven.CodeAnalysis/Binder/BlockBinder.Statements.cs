@@ -10,17 +10,6 @@ namespace Raven.CodeAnalysis;
 
 partial class BlockBinder
 {
-    private BoundStatement BindIfPatternStatement(IfPatternStatementSyntax ifPatternStmt)
-    {
-        var condition = BindIfPatternCondition(ifPatternStmt);
-        return BindIfCore(
-            condition,
-            ifPatternStmt.ThenStatement,
-            ifPatternStmt.ElseClause,
-            ifPatternStmt.Expression,
-            ifPatternStmt.IfKeyword.GetLocation());
-    }
-
     protected override BoundStatement BindExpressionStatement(
         ExpressionStatementSyntax expressionStmt,
         TypeSymbol? contextualTargetType = null,
@@ -125,221 +114,6 @@ partial class BlockBinder
             Compilation.GetSpecialType(SpecialType.System_Unit));
     }
 
-    private BoundStatement BindIfStatement(IfStatementSyntax ifStmt)
-    {
-        var condition = BindExpression(ifStmt.Condition);
-        return BindIfCore(
-            condition,
-            ifStmt.ThenStatement,
-            ifStmt.ElseClause,
-            ifStmt.Condition,
-            ifStmt.IfKeyword.GetLocation());
-    }
-
-    private BoundStatement BindIfCore(
-        BoundExpression condition,
-        StatementSyntax thenStatementSyntax,
-        ElseClauseSyntax? elseClauseSyntax,
-        SyntaxNode conditionSyntax,
-        Location ifKeywordLocation)
-    {
-        var patternLocals = condition is BoundIsPatternExpression isPattern
-            ? CollectPatternDesignatorLocals(isPattern.Pattern)
-            : ImmutableArray<LocalSymbol>.Empty;
-        var patternDepth = _scopeDepth + 1;
-        var shadowedLocals = new Dictionary<string, (LocalSymbol Symbol, int Depth)?>(StringComparer.Ordinal);
-
-        condition = BindBooleanCondition(condition, conditionSyntax);
-
-        Symbol? narrowedSymbol = null;
-        var narrowedSymbolWasAlreadyActive = false;
-        if (Compilation.Options.EnableIsNotNullNarrowing &&
-            TryGetDirectIsNotNullNarrowedSymbol(condition, out narrowedSymbol))
-        {
-            narrowedSymbolWasAlreadyActive = !_isNotNullNarrowedSymbols.Add(narrowedSymbol);
-        }
-
-        foreach (var local in patternLocals)
-        {
-            if (!shadowedLocals.ContainsKey(local.Name))
-                shadowedLocals[local.Name] = _locals.TryGetValue(local.Name, out var existing) ? existing : null;
-
-            _locals[local.Name] = (local, patternDepth);
-        }
-
-        BoundStatement thenBound;
-        try
-        {
-            thenBound = BindStatement(thenStatementSyntax);
-        }
-        finally
-        {
-            if (narrowedSymbol is not null && !narrowedSymbolWasAlreadyActive)
-                _isNotNullNarrowedSymbols.Remove(narrowedSymbol);
-        }
-        foreach (var local in patternLocals)
-        {
-            if (!shadowedLocals.TryGetValue(local.Name, out var shadowed) || shadowed is null)
-                _locals.Remove(local.Name);
-            else
-                _locals[local.Name] = shadowed.Value;
-        }
-
-        BoundStatement? elseBound = null;
-        if (elseClauseSyntax is not null)
-            elseBound = BindStatement(elseClauseSyntax.Statement);
-
-        if (_containingSymbol is MethodSymbol containingMethod &&
-            GetReturnTargetType(containingMethod) is { } methodReturnType &&
-            methodReturnType.SpecialType is not SpecialType.System_Void and not SpecialType.System_Unit &&
-            elseBound is not null &&
-            TryGetIgnoredValueExpression(thenBound, out var thenExpression) &&
-            TryGetIgnoredValueExpression(elseBound, out var elseExpression) &&
-            !HasExpressionErrors(thenExpression) &&
-            !HasExpressionErrors(elseExpression) &&
-            thenExpression.Type is { SpecialType: not SpecialType.System_Void and not SpecialType.System_Unit } &&
-            elseExpression.Type is { SpecialType: not SpecialType.System_Void and not SpecialType.System_Unit })
-        {
-            // If the if/else is the last statement in a value-returning function body, the
-            // implicit-return machinery (ImplicitReturnRewriter / codegen) will insert returns
-            // into each branch — no warning needed in that position.
-            if (!IsIfStatementImplicitReturn(thenStatementSyntax.Parent as SyntaxNode))
-            {
-                _diagnostics.ReportIfStatementValueIgnored(ifKeywordLocation);
-            }
-        }
-
-        return new BoundIfStatement(condition, thenBound, elseBound);
-    }
-
-    private static bool TryGetDirectIsNotNullNarrowedSymbol(
-        BoundExpression condition,
-        out Symbol symbol)
-    {
-        if (condition is BoundIsPatternExpression
-            {
-                Expression: var testedExpression,
-                Pattern: BoundNotPattern
-                {
-                    Pattern: BoundConstantPattern { ConstantValue: null }
-                }
-            })
-        {
-            switch (testedExpression)
-            {
-                case BoundLocalAccess { Local.IsMutable: false } localAccess:
-                    symbol = localAccess.Local;
-                    return true;
-                case BoundParameterAccess parameterAccess:
-                    symbol = parameterAccess.Parameter;
-                    return true;
-            }
-        }
-
-        symbol = null!;
-        return false;
-    }
-
-    private BoundExpression BindIfPatternCondition(IfPatternStatementSyntax syntax)
-        => BindPatternStatementCondition(syntax.BindingKeyword, syntax.Pattern, syntax.Expression);
-
-    private BoundExpression BindIfPatternCondition(IfPatternExpressionSyntax syntax)
-        => BindPatternStatementCondition(syntax.BindingKeyword, syntax.Pattern, syntax.Value);
-
-    private BoundExpression BindWhilePatternCondition(WhilePatternStatementSyntax syntax)
-        => BindPatternStatementCondition(syntax.BindingKeyword, syntax.Pattern, syntax.Expression);
-
-    private BoundExpression BindPatternStatementCondition(
-        SyntaxToken bindingKeyword,
-        PatternSyntax patternSyntax,
-        ExpressionSyntax expressionSyntax)
-    {
-        var expression = BindExpression(expressionSyntax);
-        var inlineBindingKeyword = FindFirstInlinePatternBindingKeyword(patternSyntax);
-        if (inlineBindingKeyword.Kind is SyntaxKind.LetKeyword or SyntaxKind.ValKeyword or SyntaxKind.VarKeyword)
-        {
-            _diagnostics.ReportPatternDeclarationBindingKeywordConflict(
-                bindingKeyword.Text,
-                inlineBindingKeyword.Text,
-                inlineBindingKeyword.GetLocation());
-        }
-
-        BoundPattern pattern;
-        var previousBindingKeyword = _ambientPatternDeclarationBindingKeyword;
-        _ambientPatternDeclarationBindingKeyword = bindingKeyword.Kind;
-        try
-        {
-            pattern = BindPattern(patternSyntax, expression.Type);
-        }
-        finally
-        {
-            _ambientPatternDeclarationBindingKeyword = previousBindingKeyword;
-        }
-        var booleanType = Compilation.GetSpecialType(SpecialType.System_Boolean);
-        return new BoundIsPatternExpression(expression, pattern, booleanType);
-    }
-
-    private bool IsIfStatementImplicitReturn(SyntaxNode? ifSyntax)
-    {
-        if (ifSyntax is not IfStatementSyntax and not IfPatternStatementSyntax)
-            return false;
-
-        if (_containingSymbol is not MethodSymbol method)
-            return false;
-
-        var returnType = GetReturnTargetType(method);
-        if (returnType is null ||
-            returnType.SpecialType is SpecialType.System_Void or SpecialType.System_Unit)
-            return false;
-
-        if (ifSyntax.Parent is BlockStatementSyntax blockStatement)
-        {
-            if (blockStatement.Statements.Count == 0 || blockStatement.Statements.LastOrDefault() != ifSyntax)
-                return false;
-
-            return blockStatement.Parent switch
-            {
-                BaseMethodDeclarationSyntax => true,
-                FunctionStatementSyntax => true,
-                AccessorDeclarationSyntax => true,
-                FunctionExpressionSyntax => true,
-                _ => false,
-            };
-        }
-
-        if (ifSyntax.Parent is BlockSyntax blockExpression)
-        {
-            if (blockExpression.Statements.Count == 0 || blockExpression.Statements.LastOrDefault() != ifSyntax)
-                return false;
-
-            return blockExpression.Parent switch
-            {
-                BaseMethodDeclarationSyntax => true,
-                FunctionStatementSyntax => true,
-                AccessorDeclarationSyntax => true,
-                FunctionExpressionSyntax => true,
-                _ => false,
-            };
-        }
-
-        return false;
-    }
-
-    private static bool TryGetIgnoredValueExpression(BoundStatement statement, out BoundExpression expression)
-    {
-        switch (statement)
-        {
-            case BoundExpressionStatement expressionStatement:
-                expression = expressionStatement.Expression;
-                return true;
-            case BoundBlockStatement blockStatement when blockStatement.Statements.Count() == 1:
-                return TryGetIgnoredValueExpression(blockStatement.Statements.First(), out expression);
-            default:
-                expression = null!;
-                return false;
-        }
-    }
-
     private static bool IsEarlyExitStatement(StatementSyntax statement)
     {
         return statement switch
@@ -359,49 +133,6 @@ partial class BlockBinder
                 IsEarlyExitStatement(elseClause.Statement),
             _ => false
         };
-    }
-
-    private BoundStatement BindWhileStatement(WhileStatementSyntax whileStmt)
-    {
-        var condition = BindBooleanCondition(BindExpression(whileStmt.Condition), whileStmt.Condition);
-        var body = BindStatementInLoop(whileStmt.Statement);
-        return new BoundWhileStatement(condition, body);
-    }
-
-    private BoundStatement BindWhilePatternStatement(WhilePatternStatementSyntax whileStmt)
-    {
-        var condition = BindWhilePatternCondition(whileStmt);
-        var patternLocals = condition is BoundIsPatternExpression isPattern
-            ? CollectPatternDesignatorLocals(isPattern.Pattern)
-            : ImmutableArray<LocalSymbol>.Empty;
-        var patternDepth = _scopeDepth + 1;
-        var shadowedLocals = new Dictionary<string, (LocalSymbol Symbol, int Depth)?>(StringComparer.Ordinal);
-
-        foreach (var local in patternLocals)
-        {
-            if (!shadowedLocals.ContainsKey(local.Name))
-                shadowedLocals[local.Name] = _locals.TryGetValue(local.Name, out var existing) ? existing : null;
-
-            _locals[local.Name] = (local, patternDepth);
-        }
-
-        var body = BindStatementInLoop(whileStmt.Statement);
-
-        foreach (var local in patternLocals)
-        {
-            if (!shadowedLocals.TryGetValue(local.Name, out var shadowed) || shadowed is null)
-                _locals.Remove(local.Name);
-            else
-                _locals[local.Name] = shadowed.Value;
-        }
-
-        return new BoundWhileStatement(condition, body);
-    }
-
-    private BoundStatement BindLoopStatement(LoopStatementSyntax loopStmt)
-    {
-        var body = BindStatementInLoop(loopStmt.Statement);
-        return new BoundLoopStatement(body);
     }
 
     private BoundStatement BindLockStatement(LockStatementSyntax lockStmt)
@@ -440,9 +171,7 @@ partial class BlockBinder
         if (_containingSymbol is MethodSymbol containingMethod &&
             GetReturnTargetType(containingMethod) is { } methodReturnType &&
             methodReturnType.SpecialType is not SpecialType.System_Void and not SpecialType.System_Unit &&
-            TryGetIgnoredValueExpression(tryBlock, out var tryExpression) &&
-            !HasExpressionErrors(tryExpression) &&
-            tryExpression.Type is { SpecialType: not SpecialType.System_Void and not SpecialType.System_Unit } &&
+            ProducesIgnoredValue(tryBlock) &&
             (catchBuilder.Count == 0 || AllCatchBlocksProduceIgnoredValues(catchBuilder)))
         {
             _diagnostics.ReportTryStatementValueIgnored(tryStmt.TryKeyword.GetLocation());
@@ -458,9 +187,7 @@ partial class BlockBinder
     {
         foreach (var catchClause in catchBuilder)
         {
-            if (!TryGetIgnoredValueExpression(catchClause.Block, out var catchExpression) ||
-                HasExpressionErrors(catchExpression) ||
-                catchExpression.Type is not { SpecialType: not SpecialType.System_Void and not SpecialType.System_Unit })
+            if (!ProducesIgnoredValue(catchClause.Block))
             {
                 return false;
             }

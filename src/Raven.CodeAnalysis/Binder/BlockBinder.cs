@@ -64,7 +64,6 @@ partial class BlockBinder : BlockDeclarationBinder
     private readonly Stack<TargetTypeFrame> _targetTypeStack = new();
     private readonly InvocationResolver _invocationResolver;
     private readonly HashSet<SyntaxReferenceKey> _localDeclarationUpgradesInProgress = new();
-    private readonly HashSet<Symbol> _isNotNullNarrowedSymbols = new(SymbolEqualityComparer.Default);
     private bool _allowReturnsInExpression;
     private bool _allowReturnsInBlockExpressionsOnly;
     private int _tempCounter;
@@ -72,7 +71,6 @@ partial class BlockBinder : BlockDeclarationBinder
     private int _withInitializerDepth;
     private int _unsafeBlockDepth;
     private int _semanticQueryScopeDepth;
-    private SyntaxKind _ambientPatternDeclarationBindingKeyword;
 
     private bool IsInObjectInitializer => _objectInitializerDepth > 0;
     private bool IsInWithInitializer => _withInitializerDepth > 0;
@@ -5840,7 +5838,7 @@ partial class BlockBinder : BlockDeclarationBinder
         return parameterType;
     }
 
-    private TypeSymbol GetReturnTargetType(MethodSymbol method)
+    protected override TypeSymbol GetReturnTargetType(MethodSymbol method)
     {
         if (method is SourceMethodSymbol { HasAsyncReturnTypeError: true } or SourceLambdaSymbol { HasAsyncReturnTypeError: true })
             return method.ReturnType;
@@ -9240,7 +9238,11 @@ partial class BlockBinder : BlockDeclarationBinder
         return ErrorExpression(reason: BoundExpressionReason.UnsupportedOperation);
     }
 
-    private BoundExpression BindBooleanCondition(BoundExpression condition, SyntaxNode syntax)
+    protected override bool EnableIsNotNullNarrowing => Compilation.Options.EnableIsNotNullNarrowing;
+
+    protected override bool HasBranchErrors(BoundExpression expression) => HasExpressionErrors(expression);
+
+    protected override BoundExpression BindBooleanCondition(BoundExpression condition, SyntaxNode syntax)
     {
         if (HasExpressionErrors(condition))
             return condition;
@@ -11888,38 +11890,6 @@ partial class BlockBinder : BlockDeclarationBinder
             narrowedType: null,
             deconstructMethod: deconstructMethod,
             arguments: boundElements.ToImmutable());
-    }
-
-    private LocalSymbol GetOrCreatePatternLocal(
-        SyntaxNode designationSyntax,
-        string name,
-        bool isMutable,
-        TypeSymbol type)
-    {
-        if (TryGetDeclaredLocal(designationSyntax, out var declaredLocal))
-        {
-            RegisterLocalForCurrentLookup(name, declaredLocal);
-            return declaredLocal;
-        }
-
-        var isShadowingExistingInScope = false;
-
-        if (_locals.TryGetValue(name, out var existing) && existing.Depth == _scopeDepth)
-        {
-            var existingSyntax = existing.Symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
-            if (existingSyntax?.Parent == designationSyntax.Parent)
-            {
-                _diagnostics.ReportVariableAlreadyDefined(name, designationSyntax.GetLocation());
-                return existing.Symbol;
-            }
-
-            isShadowingExistingInScope = true;
-        }
-
-        if (isShadowingExistingInScope)
-            _diagnostics.ReportVariableShadowsPreviousDeclaration(name, designationSyntax.GetLocation());
-
-        return CreateLocalSymbol(designationSyntax, name, isMutable, type);
     }
 
     private bool HasAccessibleOrdinarySetter(PropertySymbol property)

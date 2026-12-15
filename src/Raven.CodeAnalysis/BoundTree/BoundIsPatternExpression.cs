@@ -482,7 +482,7 @@ internal sealed class BoundDiscardDesignator : BoundDesignator
 
 internal partial class BlockBinder
 {
-    public virtual BoundPattern BindPattern(PatternSyntax syntax, TypeSymbol? inputType = null)
+    public override BoundPattern BindPattern(PatternSyntax syntax, TypeSymbol? inputType = null)
     {
         // Disambiguate bare identifiers in pattern position.
         // The parser currently represents a lone identifier in a match arm as a DeclarationPatternSyntax
