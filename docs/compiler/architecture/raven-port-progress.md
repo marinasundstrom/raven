@@ -16,6 +16,16 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Native async lowering integration (2026-12-15)
+
+The native runtime async adapter still called the two-argument await-loop
+rewriter. Passing its compilation through the shared `AwaitForServices`
+contract restores the adapter build and keeps target-selected await types
+available during lowering. This retains the existing cleanup strategy.
+The .NET 10 metadata probe and adapter built against the local metadata
+project, and 25 focused .NET 11 lowering tests passed. Native async execution
+was not exercised.
+
 ## Extension conversion discovery and construction (2026-12-15)
 
 C# and Raven now use a per-compilation snapshot of operators and receivers.

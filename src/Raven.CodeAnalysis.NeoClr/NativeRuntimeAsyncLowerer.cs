@@ -90,7 +90,7 @@ internal static class NativeRuntimeAsyncLowerer
         // Expose implicit awaits and loop transfers before replacing waits with
         // runtime suspension. Cleanup scopes then remain explicit on every exit.
         if (generator) body = YieldFromLowerer.Rewrite(method, compilation, body);
-        body = AwaitForLowerer.Rewrite(method, body);
+        body = AwaitForLowerer.Rewrite(compilation, method, body);
         body = AsyncForLowerer.Rewrite(method, body, useExceptionHandling: false);
         body = (BoundBlockStatement)new CleanupScopes(compilation, lambda, Unsupported).VisitStatement(body)!;
         var rewriter = new Rewriter(lambda, unit, resultType, complete, cancel, waits, Unsupported, yieldMethod, producer);
