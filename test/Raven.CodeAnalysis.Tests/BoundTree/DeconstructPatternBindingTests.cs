@@ -9,6 +9,141 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 [Trait("Target", "Shared")]
 public sealed class DeconstructPatternBindingTests
 {
+    private static SingleVariableDesignationSyntax Single(string name, SyntaxKind keyword = SyntaxKind.None)
+        => SyntaxFactory.SingleVariableDesignation(SyntaxFactory.Token(keyword), SyntaxFactory.Identifier(name));
+
+    private static TypedVariableDesignationSyntax Typed(VariableDesignationSyntax designation, string type = "Narrowed")
+        => SyntaxFactory.TypedVariableDesignation(designation,
+            SyntaxFactory.TypeAnnotationClause(SyntaxFactory.IdentifierName(SyntaxFactory.Identifier(type))));
+
+    [Theory]
+    [InlineData(SyntaxKind.VarKeyword, SyntaxKind.None, SyntaxKind.None, true)]
+    [InlineData(SyntaxKind.VarKeyword, SyntaxKind.LetKeyword, SyntaxKind.None, false)]
+    [InlineData(SyntaxKind.LetKeyword, SyntaxKind.VarKeyword, SyntaxKind.ValKeyword, false)]
+    [InlineData(SyntaxKind.None, SyntaxKind.LetKeyword, SyntaxKind.VarKeyword, true)]
+    public void ClosestVariableKeywordControlsMutability(SyntaxKind ambient, SyntaxKind outer, SyntaxKind inner, bool writable)
+    {
+        var services = new Services { AmbientKeyword = ambient };
+        var syntax = SyntaxFactory.VariablePattern(SyntaxFactory.Token(outer), Typed(Single("item", inner)));
+        var diagnostics = new DiagnosticBag();
+        var result = Assert.IsType<BoundDeclarationPattern>(VariablePatternBinding.Bind(services, diagnostics, syntax, null));
+        Assert.True(diagnostics.IsEmpty);
+        Assert.Same(services.Narrowed, result.DeclaredType);
+        Assert.Equal(("item", writable, (TypeSymbol)services.Narrowed), Assert.Single(services.Captures));
+    }
+
+    [Fact]
+    public void IncompatibleTypedBindingReportsMismatchButRetainsDeclaredType()
+    {
+        var services = new Services { Compatible = false };
+        var diagnostics = new DiagnosticBag();
+        var syntax = Typed(Single("item", SyntaxKind.LetKeyword));
+        var result = Assert.IsType<BoundDeclarationPattern>(VariablePatternBinding.BindVariable(
+            services, diagnostics, syntax, true, services.Input));
+        Assert.True(diagnostics.IsEmpty);
+        Assert.Same(services.Narrowed, result.DeclaredType);
+        Assert.Equal((services.Input, (TypeSymbol)services.Narrowed), Assert.Single(services.Mismatches));
+    }
+
+    [Theory]
+    [InlineData(true, SyntaxKind.None, true)]
+    [InlineData(true, SyntaxKind.LetKeyword, false)]
+    [InlineData(false, SyntaxKind.None, false)]
+    public void NamedElementsRequireTheirOwnBindingKeyword(bool named, SyntaxKind keyword, bool missing)
+    {
+        var label = SyntaxFactory.NameColon(SyntaxFactory.IdentifierName(SyntaxFactory.Identifier("Name")));
+        var pattern = SyntaxFactory.VariablePattern(SyntaxFactory.Token(keyword), Typed(Single("item")));
+        var element = SyntaxFactory.PositionalPatternElement(named ? label : null, pattern);
+        var typed = element.DescendantNodes().OfType<TypedVariableDesignationSyntax>().Single();
+        var diagnostics = new DiagnosticBag();
+        VariablePatternBinding.CheckKeywords(diagnostics, typed, true);
+        if (missing)
+            Assert.Equal("RAV1607", Assert.Single(diagnostics.AsEnumerable()).Id);
+        else
+            Assert.True(diagnostics.IsEmpty);
+    }
+
+    [Fact]
+    public void NamedElementRecoveryPreservesTheDeclaredTypeAndReason()
+    {
+        var services = new Services();
+        var label = SyntaxFactory.NameColon(SyntaxFactory.IdentifierName(SyntaxFactory.Identifier("item")));
+        var syntax = SyntaxFactory.PositionalPatternElement(label,
+            SyntaxFactory.DeclarationPattern(SyntaxFactory.IdentifierName(SyntaxFactory.Identifier("Input"))));
+        var declaration = new BoundDeclarationPattern(services.Input, new BoundDiscardDesignator(services.Input),
+            BoundExpressionReason.TypeMismatch);
+        var diagnostics = new DiagnosticBag();
+        var result = Assert.IsType<BoundDeclarationPattern>(
+            VariablePatternBinding.BindNamedElement(services, diagnostics, syntax, declaration));
+        Assert.Equal("RAV1607", Assert.Single(diagnostics.AsEnumerable()).Id);
+        Assert.Equal(("item", false, services.Input), Assert.Single(services.Captures));
+        Assert.Same(services.Input, result.DeclaredType);
+        Assert.Equal(BoundExpressionReason.TypeMismatch, result.Reason);
+    }
+
+    [Fact]
+    public void NestedKeywordDiagnosticsUseNearestAnnotationAndIgnoreDiscards()
+    {
+        var tuple = SyntaxFactory.ParenthesizedVariableDesignation(SyntaxFactory.SeparatedList<VariableDesignationSyntax>(
+            Single("first"), SyntaxFactory.Token(SyntaxKind.CommaToken),
+            Typed(Single("second"), "Inner"), SyntaxFactory.Token(SyntaxKind.CommaToken),
+            Single("_"), SyntaxFactory.Token(SyntaxKind.CommaToken), Single("last", SyntaxKind.LetKeyword)));
+        var diagnostics = new DiagnosticBag();
+        var root = SyntaxTree.ParseText("let result = value is _").GetRoot();
+        var original = root.DescendantNodes().OfType<IsPatternExpressionSyntax>().Single().Pattern;
+        var replacement = SyntaxFactory.VariablePattern(SyntaxFactory.Token(SyntaxKind.None), Typed(tuple, "Outer"));
+        var tree = SyntaxTree.Create((CompilationUnitSyntax)root.ReplaceNode(original, replacement));
+        var typed = tree.GetRoot().DescendantNodes().OfType<TypedVariableDesignationSyntax>().First();
+        VariablePatternBinding.CheckKeywords(diagnostics, typed, false);
+        var errors = diagnostics.AsEnumerable().ToArray();
+        Assert.Equal(2, errors.Length);
+        Assert.All(errors, error => Assert.Equal("RAV1607", error.Id));
+        var names = typed.DescendantNodes().OfType<SingleVariableDesignationSyntax>().ToArray();
+        Assert.Contains(errors, error => error.Location.SourceSpan == names[0].Identifier.Span &&
+            error.GetMessage().Contains("first: Outer", StringComparison.Ordinal));
+        Assert.Contains(errors, error => error.Location.SourceSpan == names[1].Identifier.Span &&
+            error.GetMessage().Contains("second: Inner", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("item")]
+    [InlineData("_")]
+    public void WholeCaptureCachesTypedDesignationAndHonorsAmbientVar(string name)
+    {
+        var services = new Services { AmbientKeyword = SyntaxKind.VarKeyword };
+        var syntax = Typed(Single(name));
+        var result = VariablePatternBinding.BindWhole(services, syntax, services.Input);
+        Assert.NotNull(result);
+        Assert.Same(result, services.Cached[syntax]);
+        if (name == "_")
+        {
+            Assert.Same(result, services.Cached[syntax.Designation]);
+            Assert.Empty(services.Captures);
+        }
+        else
+            Assert.Equal((name, true, (TypeSymbol)services.Narrowed), Assert.Single(services.Captures));
+        Assert.Null(VariablePatternBinding.BindWhole(services, null, services.Input));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StandaloneLookupUsesTheAnnotatedTypeAndChecksEnclosingKeyword(bool hasKeyword)
+    {
+        var services = new Services();
+        var pattern = SyntaxFactory.VariablePattern(SyntaxFactory.Token(hasKeyword ? SyntaxKind.LetKeyword : SyntaxKind.None),
+            Typed(Single("item")));
+        var single = pattern.DescendantNodes().OfType<SingleVariableDesignationSyntax>().Single();
+        var diagnostics = new DiagnosticBag();
+        Assert.NotNull(VariablePatternBinding.BindStandalone(services, diagnostics, single));
+        Assert.Same(services.Narrowed, Assert.Single(services.Captures).Type);
+        if (hasKeyword)
+            Assert.True(diagnostics.IsEmpty);
+        else
+            Assert.Equal("RAV1607", Assert.Single(diagnostics.AsEnumerable()).Id);
+        Assert.Null(VariablePatternBinding.BindStandalone(services, diagnostics, Single("_")));
+    }
+
     [Theory]
     [InlineData("Narrowed", true)]
     [InlineData("Narrowed<T>", false)]
@@ -693,7 +828,7 @@ public sealed class DeconstructPatternBindingTests
         => SyntaxTree.ParseText($"let ({elements}) = input").GetRoot().DescendantNodes()
             .OfType<PositionalPatternSyntax>().Single();
 
-    private sealed class Services : NominalPatternDispatchServices, UnionCasePatternServices, PropertyPatternServices, DeclarationPatternServices
+    private sealed class Services : NominalPatternDispatchServices, UnionCasePatternServices, PropertyPatternServices, VariablePatternServices
     {
         public Services()
         {
@@ -709,6 +844,15 @@ public sealed class DeconstructPatternBindingTests
                 Set(type, "get_TypeParameters", ImmutableArray<TypeParameterSymbol>.Empty);
             }
         }
+
+        public SyntaxKind AmbientKeyword { get; set; }
+        public PositionalPatternServices Positional => this;
+        public List<(TypeSymbol Input, TypeSymbol Declared)> Mismatches { get; } = [];
+        public Dictionary<VariableDesignationSyntax, BoundDesignator> Cached { get; } = [];
+        public TypeSymbol ResolveAnnotation(TypeSyntax syntax) => Narrowed;
+        public bool PatternMatches(TypeSymbol input, TypeSymbol declared) => Compatible;
+        public void ReportMismatch(TypeSymbol input, TypeSymbol declared, Location location) => Mismatches.Add((input, declared));
+        public void CacheDesignation(VariableDesignationSyntax syntax, BoundDesignator designator) => Cached[syntax] = designator;
 
         public List<(string Name, bool Mutable, TypeSymbol Type)> Captures { get; } = [];
 

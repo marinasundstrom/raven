@@ -16,6 +16,23 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Variable pattern binding (2026-12-15)
+
+C# and Raven share the binding rules for variable patterns, typed and
+parenthesized designations, whole-pattern captures, named element recovery
+and standalone symbol queries. Typed groups check their enclosing binding
+keyword once. Individual names retain their own mutability overrides and
+nested diagnostics use the closest type annotation. The host still owns
+local creation, semantic caching and conversion diagnostics.
+
+On .NET 11, 781 of 782 focused cases passed on the first run. The new
+diagnostic test assumed dictionary enumeration order. After attaching
+its syntax to a tree and checking messages by source span, all 85 tests
+in the affected fixture passed, including four added cases for named
+elements. All 6,332 C# parity cases and 113 isolated Raven cases passed.
+IL verification passed. The suite exercised neoCLR semantic checks on
+the host. Full bootstrap and native neoCLR execution remain unverified.
+
 ## Declaration pattern binding (2026-12-15)
 
 C# and Raven now bind declaration patterns through the same service
