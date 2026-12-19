@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Constructor accessibility during overload resolution (2026-12-20)
+
+Porting async resource lowering exposed a private exact-match constructor hiding
+an applicable public overload. Filter candidates before inference and ranking in
+the bootstrap binder. Mirror the policy and accessibility contract in Raven.
+Keep the inaccessible group for diagnostics when no constructor is visible.
+
+The reduced source failed with RAV0500 before the fix. Both source regressions
+passed in the 201-test .NET run. The shared policy ran in the 6,998-test C#
+parity suite and the 194-test isolated Raven run with IL verification. Full
+call-site integration remains in the C# binder until BlockBinder is ported.
+
 ## .NET async protected-region coordination (2026-12-20)
 
 Ported AsyncProtectedRegionLowerer for methods and lambdas, using the

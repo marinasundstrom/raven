@@ -1705,7 +1705,8 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
         EnsureImplicitDefaultConstructorAvailable(typeSymbol);
 
         // Bind constructor arguments while supplying best-effort target types based on ctor parameter types.
-        var ctorsForArgumentBinding = FilterInvocationCandidatesForArgumentBinding(typeSymbol.Constructors, invocation.ArgumentList.Arguments);
+        var ctorsForArgumentBinding = FilterInvocationCandidatesForArgumentBinding(
+            ConstructorCandidateLookup.ForBinding(this, typeSymbol.Constructors), invocation.ArgumentList.Arguments);
         var boundArguments = BindInvocationArgumentsWithCandidateTargetTypes(ctorsForArgumentBinding, invocation.ArgumentList.Arguments, out var hasErrors);
 
         if (hasErrors)
@@ -1857,7 +1858,16 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
             return new BoundErrorExpression(typeSymbol, null, BoundExpressionReason.OtherError);
         }
 
-        var resolution = OverloadResolver.ResolveOverload(typeSymbol.Constructors, boundArguments, Compilation, binder: this, canBindLambda: EnsureLambdaCompatible, callSyntax: callSyntax);
+        var constructors = typeSymbol.Constructors;
+        var candidates = ConstructorCandidateLookup.ForBinding(this, constructors);
+        var resolution = OverloadResolver.ResolveOverload(candidates, boundArguments, Compilation, binder: this, canBindLambda: EnsureLambdaCompatible, callSyntax: callSyntax);
+        if (!resolution.Success && !resolution.IsAmbiguous && candidates.Length != constructors.Length)
+        {
+            // Recover an applicable hidden constructor only to report its accessibility.
+            var fallback = OverloadResolver.ResolveOverload(constructors, boundArguments, Compilation, binder: this, canBindLambda: EnsureLambdaCompatible, callSyntax: callSyntax);
+            if (fallback.Success && !EnsureMemberAccessible(fallback.Method!, GetReceiverLocation(), "constructor"))
+                return new BoundErrorExpression(typeSymbol, null, BoundExpressionReason.Inaccessible);
+        }
         if (resolution.Success)
         {
             var constructor = resolution.Method!;
@@ -2088,7 +2098,7 @@ partial class BlockBinder : ConditionalChainServices, ElementAccessServices, Ind
         var definitionForInference = (typeSymbol.OriginalDefinition is NamedTypeSymbol origDef &&
                                       !SymbolEqualityComparer.Default.Equals(origDef, typeSymbol))
             ? origDef : typeSymbol;
-        var candidates = definitionForInference.Constructors;
+        var candidates = ConstructorCandidateLookup.ForBinding(this, definitionForInference.Constructors);
         if (candidates.IsDefaultOrEmpty)
             return false;
 

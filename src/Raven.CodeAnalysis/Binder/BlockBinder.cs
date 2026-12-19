@@ -3258,7 +3258,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
             placeholderArguments[i] = new BoundArgument(BoundFactory.NullLiteral(), RefKind.None, name, syntax);
         }
 
-        var constructors = typeSymbol.Constructors
+        var constructors = ConstructorCandidateLookup.ForBinding(this, typeSymbol.Constructors)
             .Where(m => AreArgumentsCompatibleWithMethod(m, argumentCount, receiver: null, placeholderArguments))
             .ToImmutableArray();
 
@@ -6408,7 +6408,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
         using var nonReportingScope = _diagnostics.CreateNonReportingScope();
 
         var constructors = FilterInvocationCandidatesForArgumentBinding(
-            type.Constructors,
+            ConstructorCandidateLookup.ForBinding(this, type.Constructors),
             syntax.ArgumentList.Arguments);
 
         if (constructors.IsDefaultOrEmpty)
@@ -6511,7 +6511,7 @@ partial class BlockBinder : BlockDeclarationBinder, IfExpressionServices
                 continue;
 
             var constructors = FilterInvocationCandidatesForArgumentBinding(
-                candidate.Constructors,
+                ConstructorCandidateLookup.ForBinding(this, candidate.Constructors),
                 syntax.ArgumentList.Arguments);
 
             if (constructors.IsDefaultOrEmpty)

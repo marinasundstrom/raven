@@ -55,6 +55,13 @@ containing type.
   objects.
 * [Interfaces](interfaces.md) covers interface inheritance and implementation.
 
+### Constructor accessibility
+
+For an ordinary constructor call, overload resolution ranks constructors
+accessible at the call site. A private exact match cannot hide an accessible
+overload that accepts the argument through an implicit conversion. If only
+a private constructor matches, the call reports an accessibility error.
+
 ### Struct constructor delegation
 
 A struct or record struct with parameterized constructors retains its implicit

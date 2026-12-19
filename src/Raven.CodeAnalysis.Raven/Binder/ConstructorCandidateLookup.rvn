@@ -1,0 +1,36 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Immutable.*
+
+internal interface ConstructorAccessibility {
+    func IsConstructorAccessible(constructor: MethodSymbol) -> bool
+}
+
+internal static class ConstructorCandidateLookup {
+    // Keep an entirely inaccessible group for the normal constructor diagnostic.
+    internal static func ForBinding(binder: ConstructorAccessibility, constructors: ImmutableArray<MethodSymbol>) -> ImmutableArray<MethodSymbol> {
+        if constructors.IsDefaultOrEmpty || constructors.Length == 1 {
+            return constructors
+        }
+
+        var visible: ImmutableArray<MethodSymbol>.Builder? = null
+        for index in 0..constructors.Length {
+            let constructor = constructors[index]
+            if constructor.DeclaredAccessibility is (Accessibility.Public or Accessibility.NotApplicable) ||
+                binder.IsConstructorAccessible(constructor) {
+                visible?.Add(constructor)
+            } else if visible is null {
+                let builder = ImmutableArray.CreateBuilder<MethodSymbol>(constructors.Length - 1)
+                builder.AddRange(constructors, index)
+                visible = builder
+            }
+        }
+
+        if let builder: ImmutableArray<MethodSymbol>.Builder = visible {
+            if builder.Count > 0 {
+                return builder.DrainToImmutable()
+            }
+        }
+        return constructors
+    }
+}

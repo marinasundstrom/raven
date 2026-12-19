@@ -5,7 +5,7 @@ import System.Linq.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
 
-internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, UnionCaseScope {
+internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, UnionCaseScope, ConstructorAccessibility {
     protected readonly field _diagnostics: DiagnosticBag
 
     protected init(parent: Binder?, diagnostics: DiagnosticBag? = null) {
@@ -70,6 +70,8 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, U
 
     virtual func LookupSymbols(name: string) -> IEnumerable<Symbol> =>
         ParentBinder?.LookupSymbols(name) ?? Enumerable.Empty<Symbol>()
+
+    func ConstructorAccessibility.IsConstructorAccessible(constructor: MethodSymbol) -> bool => IsSymbolAccessible(constructor)
 
     internal func IsSymbolAccessible(candidate: Symbol?) -> bool {
         let symbol: Symbol = candidate else {

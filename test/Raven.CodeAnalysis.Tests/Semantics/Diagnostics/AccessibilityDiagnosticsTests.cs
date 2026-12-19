@@ -26,6 +26,41 @@ public class AccessibilityDiagnosticsTests : DiagnosticTestBase
     }
 
     [Fact]
+    [Trait("Target", "Shared")]
+    public void AccessibleConstructorWinsOverPrivateExactMatch()
+    {
+        const string source = """
+            class Container {
+                private init(value: string) {}
+                init(value: object) {}
+            }
+
+            let instance = Container("value")
+            """;
+
+        CreateVerifier(source, [],
+            disabledDiagnostics: [CompilerDiagnostics.ConsoleApplicationRequiresEntryPoint.Id]).Verify();
+    }
+
+    [Fact]
+    [Trait("Target", "Shared")]
+    public void PrivateApplicableConstructorStillReportsInaccessibility()
+    {
+        const string source = """
+            class Container {
+                private init(value: string) {}
+                init() {}
+            }
+
+            let instance = Container("value")
+            """;
+
+        CreateVerifier(source,
+            [new DiagnosticResult(CompilerDiagnostics.SymbolIsInaccessible.Id).WithAnySpan().WithArguments("constructor", "init(value: string) -> ()")],
+            disabledDiagnostics: [CompilerDiagnostics.ConsoleApplicationRequiresEntryPoint.Id]).Verify();
+    }
+
+    [Fact]
     public void PrivateConstructorInvocation_ReportsRAV0500()
     {
         const string source = """

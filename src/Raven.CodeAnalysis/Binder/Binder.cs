@@ -8,7 +8,7 @@ using Raven.CodeAnalysis.Syntax;
 
 namespace Raven.CodeAnalysis;
 
-internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, ExtensionScopeLookupServices, ExtensionCacheScope, UnionCaseScope
+internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, ExtensionScopeLookupServices, ExtensionCacheScope, UnionCaseScope, ConstructorAccessibility
 {
     protected readonly DiagnosticBag _diagnostics;
 
@@ -52,6 +52,8 @@ internal abstract partial class Binder : ExtensionBinder, TypeResolutionScope, E
         BoundExpressionReason reason = BoundExpressionReason.None,
         ImmutableArray<Symbol> candidates = default)
         => BoundFactory.ErrorExpression(type, symbol, reason, candidates);
+
+    bool ConstructorAccessibility.IsConstructorAccessible(MethodSymbol constructor) => IsSymbolAccessible(constructor);
 
     protected internal bool IsSymbolAccessible(Symbol? symbol)
     {
