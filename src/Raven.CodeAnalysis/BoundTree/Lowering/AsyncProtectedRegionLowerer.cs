@@ -257,16 +257,8 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
         var pendingDispatch = CreateLocal("asyncFinallyDispatch", dispatchType);
         var returnValue = exits.ReturnType is null ? null : CreateLocal("asyncFinallyReturn", exits.ReturnType);
         var exitLabel = CreateProtectedRegionExitLabel("asyncFinallyExit");
-        var gotoIds = new Dictionary<LabelSymbol, int>(exits.ExternalGotoTargets.Length, SymbolEqualityComparer.Default);
-        for (var index = 0; index < exits.ExternalGotoTargets.Length; index++)
-            gotoIds.Add(exits.ExternalGotoTargets[index], index + 2);
-
-        var rewrittenProtectedBlock = (BoundBlockStatement)new ProtectedExitRewriter(
-            exitKind,
-            returnValue,
-            exitLabel,
-            gotoIds,
-            _compilation).VisitBlockStatement(protectedBlock)!;
+        var rewrittenProtectedBlock = AsyncProtectedExitRewriter.Rewrite(protectedBlock, exits,
+            exitKind, returnValue, exitLabel, _compilation.GetSpecialType(SpecialType.System_Unit));
 
         var caughtException = CreateLocal("asyncFinallyCaught", exceptionType);
         var catchBlock = new BoundBlockStatement([
@@ -316,7 +308,7 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
         for (var index = 0; index < exits.ExternalGotoTargets.Length; index++)
         {
             statements.Add(new BoundIfStatement(
-                CreateIntEquality(exitKind, index + 2),
+                CreateIntEquality(exitKind, AsyncProtectedExitRewriter.GotoId(index)),
                 new BoundBlockStatement([new BoundGotoStatement(exits.ExternalGotoTargets[index])])));
         }
 
@@ -422,55 +414,6 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
         public override BoundNode? VisitFunctionExpression(BoundFunctionExpression node) => node;
 
         public override BoundNode? VisitFunctionStatement(BoundFunctionStatement node) => node;
-    }
-
-    private sealed class ProtectedExitRewriter(
-        LocalSymbol exitKind,
-        LocalSymbol? returnValue,
-        LabelSymbol exitLabel,
-        IReadOnlyDictionary<LabelSymbol, int> gotoIds,
-        Compilation compilation) : BoundTreeRewriter
-    {
-        private readonly TypeSymbol _unitType = compilation.GetSpecialType(SpecialType.System_Unit);
-        private readonly TypeSymbol _intType = compilation.GetSpecialType(SpecialType.System_Int32);
-
-        public override BoundNode? VisitReturnStatement(BoundReturnStatement node)
-        {
-            var statements = new List<BoundStatement>();
-            if (node.Expression is not null && returnValue is not null)
-            {
-                statements.Add(CreateAssignment(returnValue, (BoundExpression)VisitExpression(node.Expression)!));
-            }
-
-            statements.Add(CreateAssignment(exitKind, CreateIntLiteral(1)));
-            statements.Add(new BoundGotoStatement(exitLabel));
-            return new BoundBlockStatement(statements);
-        }
-
-        public override BoundNode? VisitGotoStatement(BoundGotoStatement node)
-        {
-            if (!gotoIds.TryGetValue(node.Target, out var id))
-                return node;
-
-            return new BoundBlockStatement([
-                CreateAssignment(exitKind, CreateIntLiteral(id)),
-                new BoundGotoStatement(exitLabel)
-            ]);
-        }
-
-        public override BoundNode? VisitFunctionExpression(BoundFunctionExpression node) => node;
-
-        public override BoundNode? VisitFunctionStatement(BoundFunctionStatement node) => node;
-
-        private BoundStatement CreateAssignment(LocalSymbol local, BoundExpression value)
-            => new BoundExpressionStatement(new BoundLocalAssignmentExpression(
-                local,
-                new BoundLocalAccess(local),
-                value,
-                _unitType));
-
-        private BoundLiteralExpression CreateIntLiteral(int value)
-            => new(BoundLiteralExpressionKind.NumericLiteral, value, _intType);
     }
 }
 

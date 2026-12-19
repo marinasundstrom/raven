@@ -1,0 +1,81 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+internal class AsyncProtectedExitRewriter(
+    exitKind: LocalSymbol,
+    returnValue: LocalSymbol?,
+    exitLabel: LabelSymbol,
+    gotoIds: IReadOnlyDictionary<LabelSymbol, int>,
+    unitType: TypeSymbol
+) : BoundTreeRewriter {
+    // Zero means fallthrough, one means return. Jumps follow in first-use order.
+    internal static func GotoId(index: int) -> int => index + 2
+
+    internal static func Rewrite(body: BoundBlockStatement, exits: AsyncProtectedExits,
+        exitKind: LocalSymbol, returnValue: LocalSymbol?, exitLabel: LabelSymbol, unitType: TypeSymbol) -> BoundBlockStatement {
+        let targets = exits.ExternalGotoTargets
+        if !exits.HasReturn && targets.IsEmpty {
+            return body
+        }
+
+        let ids = Dictionary<LabelSymbol, int>(targets.Length, SymbolEqualityComparer.Default)
+        var index = 0
+        while index < targets.Length {
+            ids.Add(targets[index], GotoId(index))
+            index += 1
+        }
+
+        let rewriter = AsyncProtectedExitRewriter(exitKind, returnValue, exitLabel, ids, unitType)
+        return (rewriter.VisitBlockStatement(body) as BoundBlockStatement) ?? throw InvalidOperationException("Expected a protected block.")
+    }
+
+    override func VisitReturnStatement(node: BoundReturnStatement) -> BoundNode? {
+        if let local: LocalSymbol = returnValue {
+            if let value: BoundExpression = VisitExpression(node.Expression) {
+                return Transfer(1, Assign(local, value))
+            }
+        }
+        return Transfer(1)
+    }
+
+    override func VisitGotoStatement(node: BoundGotoStatement) -> BoundNode? {
+        if gotoIds.TryGetValue(node.Target, out let id) {
+            return Transfer(id)
+        }
+        return node
+    }
+
+    override func VisitConditionalGotoStatement(node: BoundConditionalGotoStatement) -> BoundNode? {
+        if !gotoIds.TryGetValue(node.Target, out let id) {
+            return base.VisitConditionalGotoStatement(node)
+        }
+
+        let condition = VisitExpression(node.Condition) ?? node.Condition
+        let transfer = Transfer(id)
+        return if node.JumpIfTrue {
+            BoundIfStatement(condition, transfer)
+        } else {
+            BoundIfStatement(condition, BoundBlockStatement([]), transfer)
+        }
+    }
+
+    override func VisitFunctionExpression(node: BoundFunctionExpression) -> BoundNode? => node
+
+    override func VisitFunctionStatement(node: BoundFunctionStatement) -> BoundNode? => node
+
+    private func Transfer(id: int, payload: BoundStatement? = null) -> BoundBlockStatement {
+        let save = Assign(exitKind, BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, id, exitKind.Type))
+        let jump = BoundGotoStatement(exitLabel)
+        return if let statement: BoundStatement = payload {
+            BoundBlockStatement(ImmutableArray.Create<BoundStatement>(statement, save, jump))
+        } else {
+            BoundBlockStatement(ImmutableArray.Create<BoundStatement>(save, jump))
+        }
+    }
+
+    private func Assign(local: LocalSymbol, value: BoundExpression) -> BoundStatement
+        => BoundExpressionStatement(BoundLocalAssignmentExpression(local, BoundLocalAccess(local), value, unitType))
+}

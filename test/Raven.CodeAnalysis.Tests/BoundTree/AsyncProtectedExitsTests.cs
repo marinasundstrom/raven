@@ -7,6 +7,67 @@ namespace Raven.CodeAnalysis.Tests.BoundTree;
 [Trait("Target", "Shared")]
 public sealed class AsyncProtectedExitsTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ConditionalTransfersDistinguishExternalAndForwardInternalTargets(bool jumpIfTrue)
+    {
+        var inside = Label("inside");
+        var outside = Label("outside");
+        var condition = new BoundDefaultValueExpression(Named("Core", "Boolean"));
+        var block = new BoundBlockStatement([
+            new BoundConditionalGotoStatement(inside, condition, jumpIfTrue),
+            new BoundConditionalGotoStatement(outside, condition, jumpIfTrue),
+            new BoundLabeledStatement(inside, new BoundBlockStatement([]))
+        ]);
+
+        Assert.Same(outside, Assert.Single(AsyncProtectedExits.Collect(block).ExternalGotoTargets));
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void OnlyTakenConditionalTransfersLeaveThroughFinally(bool condition, bool jumpIfTrue)
+    {
+        var literal = new BoundLiteralExpression(condition ? BoundLiteralExpressionKind.TrueLiteral : BoundLiteralExpressionKind.FalseLiteral,
+            condition, Named("Core", "Boolean"));
+        var body = new BoundBlockStatement([new BoundConditionalGotoStatement(Label("outside"), literal, jumpIfTrue)]);
+        var cleanup = Label("finally");
+        var rewritten = AsyncProtectedExitRewriter.Rewrite(body, AsyncProtectedExits.Collect(body),
+            Local("exitKind"), null, cleanup, Named("Core", "Unit"));
+        var reachable = AsyncProtectedExits.Collect(ControlFlowOptimizer.Rewrite(rewritten));
+        if (condition == jumpIfTrue)
+            Assert.Same(cleanup, Assert.Single(reachable.ExternalGotoTargets));
+        else
+            Assert.Empty(reachable.ExternalGotoTargets);
+    }
+
+    [Fact]
+    public void ReturningAnAwaitedValuePreservesSuspensionBeforeCleanup()
+    {
+        var type = Named("Core", "Result");
+        var awaited = new BoundAwaitExpression(new BoundDefaultValueExpression(type), type, type,
+            Make<MethodSymbol>(SymbolKind.Method, "GetAwaiter"), Make<MethodSymbol>(SymbolKind.Method, "GetResult"),
+            Make<PropertySymbol>(SymbolKind.Property, "IsCompleted"));
+        var body = new BoundBlockStatement([new BoundReturnStatement(awaited)]);
+        var cleanup = Label("finally");
+        var rewritten = AsyncProtectedExitRewriter.Rewrite(body, AsyncProtectedExits.Collect(body),
+            Local("exitKind"), Local("result"), cleanup, Named("Core", "Unit"));
+        Assert.True(BoundAwaitAnalysis.ContainsAwait(rewritten));
+        var exits = AsyncProtectedExits.Collect(rewritten);
+        Assert.False(exits.HasReturn);
+        Assert.Same(cleanup, Assert.Single(exits.ExternalGotoTargets));
+    }
+
+    private static LocalSymbol Local(string name)
+    {
+        var local = Make<LocalSymbol>(SymbolKind.Local, name);
+        Set(local, "get_Type", Named("Core", "Int32"));
+        return local;
+    }
+
     [Fact]
     public void ForwardAndBackwardJumpsStayLocalAndExternalTargetsKeepFirstUseOrder()
     {

@@ -303,7 +303,10 @@ What runtime-async fills:
 - Raven marks async methods with runtime async metadata and emits `AsyncHelpers.Await(...)` calls.
 - It shares the same exception-handler normalization as classic lowering, so
   single or repeated awaits in `catch` and `finally` preserve the same behavior
-  without synthesizing a Raven state-machine type.
+  without synthesizing a Raven state-machine type. Before suspension, both
+  paths record returns and jumps leaving the protected block. A conditional
+  jump records an exit only when taken. Jumps to labels inside the block stay
+  local. The pending transfer resumes after the awaited `finally` completes.
 - `Task` and `Task<int>` entry points are bootstrapped with `AsyncHelpers.HandleAsyncEntryPoint(...)` when targeting a .NET 11 runtime surface that exposes it.
 - .NET 11 runtime provides the core async suspension/resume machinery, reducing compiler-generated state-machine complexity.
 - Await support for core BCL shapes is now direct (`Task`, `Task<T>`, `ValueTask`, `ValueTask<T>`, and configured awaitables).

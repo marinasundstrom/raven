@@ -53,6 +53,12 @@ internal readonly record struct AsyncProtectedExits(
 
         public override void VisitGotoStatement(BoundGotoStatement node) => _targets.Add(node.Target);
 
+        public override void VisitConditionalGotoStatement(BoundConditionalGotoStatement node)
+        {
+            base.VisitConditionalGotoStatement(node);
+            _targets.Add(node.Target);
+        }
+
         public override void VisitFunctionExpression(BoundFunctionExpression node) { }
 
         public override void VisitFunctionStatement(BoundFunctionStatement node) { }

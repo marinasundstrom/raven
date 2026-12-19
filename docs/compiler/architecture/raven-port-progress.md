@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Protected async returns and conditional branches (2026-12-20)
+
+Ported the exit rewriter and skipped its traversal when no exits need
+redirection. Shared tests exposed missing conditional jump targets for
+both branch directions. Both implementations now redirect only a taken
+external branch through the awaited finally, preserving local labels and
+return payload evaluation. This is a bound-tree regression. No source-level
+change to conditional syntax or neoCLR exception handling is implied.
+
+On .NET 11, 88 focused tests and 6,986 C# parity tests passed. The isolated
+Raven assembly passed IL verification and 182 tests. The new tests check
+reachable exits after constant folding and suspension in a returned value.
+
 ## Async protected-region exit analysis (2026-12-20)
 
 Ported return and jump analysis for suspending finally blocks. Both sources

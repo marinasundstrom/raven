@@ -56,6 +56,11 @@ internal readonly record struct AsyncProtectedExits(
 
         override func VisitGotoStatement(node: BoundGotoStatement) => _targets.Add(node.Target)
 
+        override func VisitConditionalGotoStatement(node: BoundConditionalGotoStatement) {
+            base.VisitConditionalGotoStatement(node)
+            _targets.Add(node.Target)
+        }
+
         override func VisitFunctionExpression(node: BoundFunctionExpression) { }
 
         override func VisitFunctionStatement(node: BoundFunctionStatement) { }
