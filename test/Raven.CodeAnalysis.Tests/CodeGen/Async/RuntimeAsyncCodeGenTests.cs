@@ -355,6 +355,44 @@ class Program {
         Assert.Equal(42, task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult());
     }
 
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DotNet_AwaitInFinallyCompletesBeforeContinueAndBreak(bool useRuntimeAsync)
+    {
+        const string code = """
+import System.Threading.Tasks.*
+
+class Program {
+    static async func Run() -> Task<string> {
+        var trace = ""
+        var step = 0
+        while step < 3 {
+            step += 1
+            try {
+                if step == 1 {
+                    trace += "continue;"
+                    continue
+                }
+                trace += "break;"
+                break
+            } finally {
+                await Task.Yield()
+                trace += "finally:$step;"
+            }
+        }
+        return trace
+    }
+}
+""";
+
+        using var loaded = EmitAssembly(code, useRuntimeAsync);
+        var method = loaded.Assembly.GetType("Program", throwOnError: true)!.GetMethod("Run")!;
+        var task = Assert.IsAssignableFrom<Task<string>>(method.Invoke(null, null));
+        Assert.Equal("continue;finally:1;break;finally:2;", await task.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+
     [Fact]
     public void RuntimeAsyncEnabled_AwaitInCatchAndFinally_MatchesStateMachineBehaviorWithoutGeneratedType()
     {

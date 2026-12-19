@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async protected-region exit analysis (2026-12-20)
+
+Ported return and jump analysis for suspending finally blocks. Both sources
+now collect labels, jump targets and return information in one tree walk.
+Filtering after traversal handles forward references and preserves the first
+use of each external target. The C# lowerer consumes one immutable target
+array for both dispatch IDs and replay, avoiding repeated copies and sorting.
+
+On .NET 11, 81 focused tests and 6,979 C# parity tests passed. The isolated
+Raven assembly passed IL verification and 175 tests. Shared tests cover jump
+order, nested functions and return payloads. A C# compiler execution test
+verified that an awaited finally finishes before continue and break with
+runtime async enabled and disabled. No native neoCLR execution was tested.
+
 ## .NET runtime async custom awaiters (2026-12-20)
 
 Ported RuntimeAsyncLowerer and passed the current compilation through

@@ -1,0 +1,63 @@
+namespace Raven.CodeAnalysis
+
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+
+internal readonly record struct AsyncProtectedExits(
+    val HasReturn: bool,
+    val ReturnType: TypeSymbol?,
+    val ExternalGotoTargets: ImmutableArray<LabelSymbol>
+) {
+    internal static func Collect(node: BoundNode) -> AsyncProtectedExits {
+        let collector = Collector()
+        collector.Visit(node)
+        return collector.Finish()
+    }
+
+    private class Collector : BoundTreeWalker {
+        private val _labels: HashSet<LabelSymbol> = HashSet<LabelSymbol>(SymbolEqualityComparer.Default)
+
+        private val _targets: ImmutableArray<LabelSymbol>.Builder = ImmutableArray.CreateBuilder<LabelSymbol>(0)
+
+        private var _hasReturn: bool = false
+
+        private var _returnType: TypeSymbol? = null
+
+        internal func Finish() -> AsyncProtectedExits {
+            // Resolve forward jumps after seeing every label. Adding external targets
+            // to the same set keeps only their first occurrence, in encounter order.
+            var count = 0
+            var i = 0
+            while i < _targets.Count {
+                let target = _targets[i]
+                if _labels.Add(target) {
+                    _targets[count] = target
+                    count += 1
+                }
+                i += 1
+            }
+
+            _targets.Count = count
+            return AsyncProtectedExits(_hasReturn, _returnType, _targets.DrainToImmutable())
+        }
+
+        override func VisitLabeledStatement(node: BoundLabeledStatement) {
+            _labels.Add(node.Label)
+            base.VisitLabeledStatement(node)
+        }
+
+        override func VisitReturnStatement(node: BoundReturnStatement) {
+            _hasReturn = true
+            if _returnType is null {
+                _returnType = node.Expression?.Type
+            }
+            base.VisitReturnStatement(node)
+        }
+
+        override func VisitGotoStatement(node: BoundGotoStatement) => _targets.Add(node.Target)
+
+        override func VisitFunctionExpression(node: BoundFunctionExpression) { }
+
+        override func VisitFunctionStatement(node: BoundFunctionStatement) { }
+    }
+}

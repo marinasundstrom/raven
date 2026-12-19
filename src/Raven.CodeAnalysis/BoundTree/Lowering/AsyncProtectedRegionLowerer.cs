@@ -249,8 +249,7 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
         _needsFinalThrow = true;
         var protectedBlock = protectedBody as BoundBlockStatement
             ?? new BoundBlockStatement([protectedBody]);
-        var labels = LabelCollector.Collect(protectedBlock);
-        var exits = ExitCollector.Collect(protectedBlock, labels);
+        var exits = AsyncProtectedExits.Collect(protectedBlock);
         var intType = _compilation.GetSpecialType(SpecialType.System_Int32);
         var exceptionType = _compilation.GetSpecialType(SpecialType.System_Exception);
         var exitKind = CreateLocal("asyncFinallyExit", intType);
@@ -258,7 +257,7 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
         var pendingDispatch = CreateLocal("asyncFinallyDispatch", dispatchType);
         var returnValue = exits.ReturnType is null ? null : CreateLocal("asyncFinallyReturn", exits.ReturnType);
         var exitLabel = CreateProtectedRegionExitLabel("asyncFinallyExit");
-        var gotoIds = new Dictionary<LabelSymbol, int>(SymbolEqualityComparer.Default);
+        var gotoIds = new Dictionary<LabelSymbol, int>(exits.ExternalGotoTargets.Length, SymbolEqualityComparer.Default);
         for (var index = 0; index < exits.ExternalGotoTargets.Length; index++)
             gotoIds.Add(exits.ExternalGotoTargets[index], index + 2);
 
@@ -314,11 +313,11 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
                 ])));
         }
 
-        foreach (var pair in gotoIds.OrderBy(static pair => pair.Value))
+        for (var index = 0; index < exits.ExternalGotoTargets.Length; index++)
         {
             statements.Add(new BoundIfStatement(
-                CreateIntEquality(exitKind, pair.Value),
-                new BoundBlockStatement([new BoundGotoStatement(pair.Key)])));
+                CreateIntEquality(exitKind, index + 2),
+                new BoundBlockStatement([new BoundGotoStatement(exits.ExternalGotoTargets[index])])));
         }
 
         return new BoundBlockStatement(statements);
@@ -423,80 +422,6 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
         public override BoundNode? VisitFunctionExpression(BoundFunctionExpression node) => node;
 
         public override BoundNode? VisitFunctionStatement(BoundFunctionStatement node) => node;
-    }
-
-    private sealed class LabelCollector : BoundTreeWalker
-    {
-        private readonly HashSet<LabelSymbol> _labels = new(SymbolEqualityComparer.Default);
-
-        public static HashSet<LabelSymbol> Collect(BoundNode node)
-        {
-            var collector = new LabelCollector();
-            collector.Visit(node);
-            return collector._labels;
-        }
-
-        public override void VisitLabeledStatement(BoundLabeledStatement node)
-        {
-            _labels.Add(node.Label);
-            base.VisitLabeledStatement(node);
-        }
-
-        public override void VisitFunctionExpression(BoundFunctionExpression node)
-        {
-        }
-
-        public override void VisitFunctionStatement(BoundFunctionStatement node)
-        {
-        }
-    }
-
-    private sealed class ExitCollector : BoundTreeWalker
-    {
-        private readonly HashSet<LabelSymbol> _internalLabels;
-        private readonly List<LabelSymbol> _externalGotoTargets = new();
-
-        private ExitCollector(HashSet<LabelSymbol> internalLabels)
-        {
-            _internalLabels = internalLabels;
-        }
-
-        public bool HasReturn { get; private set; }
-
-        public TypeSymbol? ReturnType { get; private set; }
-
-        public ImmutableArray<LabelSymbol> ExternalGotoTargets => _externalGotoTargets.ToImmutableArray();
-
-        public static ExitCollector Collect(BoundNode node, HashSet<LabelSymbol> internalLabels)
-        {
-            var collector = new ExitCollector(internalLabels);
-            collector.Visit(node);
-            return collector;
-        }
-
-        public override void VisitReturnStatement(BoundReturnStatement node)
-        {
-            HasReturn = true;
-            ReturnType ??= node.Expression?.Type;
-            base.VisitReturnStatement(node);
-        }
-
-        public override void VisitGotoStatement(BoundGotoStatement node)
-        {
-            if (!_internalLabels.Contains(node.Target) &&
-                !_externalGotoTargets.Contains(node.Target, SymbolEqualityComparer.Default))
-            {
-                _externalGotoTargets.Add(node.Target);
-            }
-        }
-
-        public override void VisitFunctionExpression(BoundFunctionExpression node)
-        {
-        }
-
-        public override void VisitFunctionStatement(BoundFunctionStatement node)
-        {
-        }
     }
 
     private sealed class ProtectedExitRewriter(
