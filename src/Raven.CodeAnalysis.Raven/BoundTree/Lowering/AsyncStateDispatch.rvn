@@ -1,0 +1,200 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly record struct AsyncResumePoint(State: int, Label: LabelSymbol, GuardPath: ImmutableArray<BoundBlockStatement>)
+
+internal class AsyncStateDispatch : BoundTreeRewriter {
+    private val _entries: Dictionary<BoundBlockStatement, LabelSymbol> =
+        Dictionary<BoundBlockStatement, LabelSymbol>(ReferenceEqualityComparer.Instance)
+
+    private val _branches: Dictionary<BoundNode, List<BoundStatement>> =
+        Dictionary<BoundNode, List<BoundStatement>>(ReferenceEqualityComparer.Instance)
+
+    internal static func Rewrite(operators: BinaryOperatorServices, owner: MethodSymbol, state: FieldSymbol,
+        body: BoundBlockStatement, entry: LabelSymbol, points: ImmutableArray<AsyncResumePoint>,
+        prologue: List<BoundStatement>) -> BoundBlockStatement {
+        if !BoundBinaryOperator.TryLookup(operators, SyntaxKind.EqualsEqualsToken, state.Type, state.Type, out let equality) {
+            throw InvalidOperationException("Async lowering requires integer equality operator.")
+        }
+
+        prologue.Add(Branch(state, equality, -1, entry))
+        if points.IsDefaultOrEmpty {
+            prologue.Add(BoundGotoStatement(entry))
+            return body
+        }
+
+        let collector = Collector(points)
+        collector.VisitBlockStatement(body)
+        let rewriter = AsyncStateDispatch()
+        // States are allocated in order. Route each branch from the resume label
+        // outwards so the prologue never jumps into a protected region.
+        for point in points {
+            let location = collector.Locations[point.Label]
+            let guards = if location.Guards.IsDefaultOrEmpty {
+                point.GuardPath
+            } else {
+                location.Guards
+            }
+            var target = point.Label
+            if !guards.IsDefaultOrEmpty {
+                var i = guards.Length
+                while i > 0 {
+                    i -= 1
+                    let guard = guards[i]
+                    rewriter.Add(guard, Branch(state, equality, point.State, target))
+                    if rewriter._entries.TryGetValue(guard, out let label) {
+                        target = label
+                    } else {
+                        target = LabelSymbolImplementation("guard${rewriter._entries.Count}", owner,
+                            owner.ContainingType, owner.ContainingNamespace, [Location.None], [])
+                        rewriter._entries.Add(guard, target)
+                    }
+                }
+            }
+
+            if let block: BoundNode = location.Block {
+                if guards.IsDefaultOrEmpty || !Object.ReferenceEquals(block, guards[guards.Length - 1]) {
+                    rewriter.Add(block, Branch(state, equality, point.State, point.Label))
+                }
+            }
+
+            prologue.Add(Branch(state, equality, point.State, target))
+        }
+
+        prologue.Add(BoundGotoStatement(entry))
+        return if rewriter._branches.Count == 0 {
+            body
+        } else {
+            (BoundBlockStatement)rewriter.VisitBlockStatement(body)
+        }
+    }
+
+    private static func Branch(stateField: FieldSymbol, equality: BoundBinaryOperator, state: int, target: LabelSymbol) -> BoundStatement {
+        let literal = BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, state, stateField.Type)
+        let condition = BoundBinaryExpression(BoundFieldAccess(stateField), equality, literal)
+        return BoundIfStatement(condition, BoundBlockStatement([BoundGotoStatement(target)]))
+    }
+
+    private func Add(block: BoundNode, branch: BoundStatement) {
+        if _branches.TryGetValue(block, out let branches) {
+            branches.Add(branch)
+        } else {
+            _branches.Add(block, [branch])
+        }
+    }
+
+    override func DefaultVisit(boundNode: BoundNode) -> BoundNode => boundNode
+
+    override func VisitBlockStatement(node: BoundBlockStatement) -> BoundNode {
+        let statements = RewriteStatements(node, node.Statements)
+        return if statements.IsDefault {
+            node
+        } else {
+            BoundBlockStatement(statements, node.LocalsToDispose, node.IntroduceILScope)
+        }
+    }
+
+    override func VisitBlockExpression(node: BoundBlockExpression) -> BoundNode {
+        let statements = RewriteStatements(node, node.Statements)
+        return if statements.IsDefault {
+            node
+        } else {
+            BoundBlockExpression(statements, node.UnitType, node.LocalsToDispose, node.IntroduceILScope)
+        }
+    }
+
+    private func RewriteStatements(node: BoundNode, statements: IEnumerable<BoundStatement>) -> ImmutableArray<BoundStatement> {
+        let items = statements.ToImmutableArray()
+        var changes: ImmutableArray<BoundStatement>.Builder? = null
+        if _branches.TryGetValue(node, out let branches) {
+            let builder = ImmutableArray.CreateBuilder<BoundStatement>(branches.Count + items.Length)
+            builder.AddRange(branches)
+            changes = builder
+        }
+
+        for i in 0..items.Length {
+            let original = items[i]
+            let rewritten = VisitStatement(original) ?? original
+            if changes is null && !Object.ReferenceEquals(original, rewritten) {
+                let builder = ImmutableArray.CreateBuilder<BoundStatement>(items.Length)
+                builder.AddRange(items, i)
+                changes = builder
+            }
+            changes?.Add(rewritten)
+        }
+
+        return if let builder: ImmutableArray<BoundStatement>.Builder = changes {
+            builder.MoveToImmutable()
+        } else {
+            default
+        }
+    }
+
+    override func VisitTryStatement(node: BoundTryStatement) -> BoundNode {
+        let rewritten = (base.VisitTryStatement(node) as BoundTryStatement) ?? throw InvalidOperationException("Expected a try statement.")
+        return if _entries.TryGetValue(node.TryBlock, out let label) {
+            BoundLabeledStatement(label, rewritten)
+        } else {
+            rewritten
+        }
+    }
+
+    private readonly record struct ResumeLocation(Block: BoundNode?, Guards: ImmutableArray<BoundBlockStatement>)
+
+    private class Collector : BoundTreeWalker {
+        val Locations: Dictionary<LabelSymbol, ResumeLocation> =
+            Dictionary<LabelSymbol, ResumeLocation>(SymbolEqualityComparer.Default)
+
+        private val _guards: List<BoundBlockStatement> = List<BoundBlockStatement>()
+
+        private var _block: BoundNode? = null
+
+        init(points: ImmutableArray<AsyncResumePoint>) {
+            for point in points {
+                Locations.Add(point.Label, default)
+            }
+        }
+
+        override func VisitBlockStatement(node: BoundBlockStatement) {
+            VisitStatements(node, node.Statements)
+        }
+
+        override func VisitBlockExpression(node: BoundBlockExpression) {
+            VisitStatements(node, node.Statements)
+        }
+
+        private func VisitStatements(block: BoundNode, statements: IEnumerable<BoundStatement>) {
+            let previous = _block
+            _block = block
+            for statement in statements {
+                VisitStatement(statement)
+            }
+            _block = previous
+        }
+
+        override func VisitTryStatement(node: BoundTryStatement) {
+            _guards.Add(node.TryBlock)
+            VisitBlockStatement(node.TryBlock)
+            _guards.RemoveAt(_guards.Count - 1)
+            for clause in node.CatchClauses {
+                VisitCatchClause(clause)
+            }
+            if let cleanup: BoundBlockStatement = node.FinallyBlock {
+                VisitBlockStatement(cleanup)
+            }
+        }
+
+        override func VisitLabeledStatement(node: BoundLabeledStatement) {
+            if Locations.ContainsKey(node.Label) {
+                Locations[node.Label] = ResumeLocation(_block, _guards.ToImmutableArray())
+            }
+            base.VisitLabeledStatement(node)
+        }
+    }
+}

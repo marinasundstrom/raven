@@ -310,6 +310,10 @@ What runtime-async fills:
   When the lowerer adds a completion path, it preserves the enclosing block’s
   scope and disposal locals. For a bare rethrow in a suspending handler, it
   captures the original exception before evaluating the catch guard.
+- In classic .NET state machines, resuming inside nested `try` blocks enters
+  each protected region from the outside before jumping to the resume label.
+  Inserting these branches preserves statement and expression block scopes
+  and their disposal locals.
 - Disposal follows the callable that declares the resource. When a synchronous
   lambda declares `use` inside an async method, the lambda calls `Dispose`
   even if both the resource and the enclosing method support asynchronous

@@ -18,6 +18,45 @@ public sealed class RuntimeAsyncCodeGenTests
     [Trait("Target", "DotNet")]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task DotNet_ResumeEntersNestedTryRegionsWithoutRepeatingEffects(bool useRuntimeAsync)
+    {
+        const string code = """
+import System.Threading.Tasks.*
+
+class Program {
+    static var Trace: string = ""
+
+    static async func Run() -> Task {
+        try {
+            Program.Trace += "outer;"
+            await Task.Yield()
+            try {
+                Program.Trace += "inner;"
+                await Task.Yield()
+                Program.Trace += "resumed;"
+            } finally {
+                Program.Trace += "inner-finally;"
+            }
+            await Task.Yield()
+            Program.Trace += "done;"
+        } finally {
+            Program.Trace += "outer-finally;"
+        }
+    }
+}
+""";
+
+        using var loaded = EmitAssembly(code, useRuntimeAsync);
+        var program = loaded.Assembly.GetType("Program", throwOnError: true)!;
+        var task = Assert.IsAssignableFrom<Task>(program.GetMethod("Run")!.Invoke(null, null));
+        await task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("outer;inner;resumed;inner-finally;done;outer-finally;", program.GetProperty("Trace")!.GetValue(null));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task DotNet_SynchronousLambdaOwnsDisposalInsideAsyncUse(bool useRuntimeAsync)
     {
         const string code = """

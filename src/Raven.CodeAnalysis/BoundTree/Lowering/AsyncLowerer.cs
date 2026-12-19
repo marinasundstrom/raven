@@ -475,21 +475,12 @@ internal static class AsyncLowerer
         if (cleanupAnalysis.HasUsingDeclaration)
             rewrittenBody = Lowerer.LowerBlock(stateMachine.MoveNextMethod, rewrittenBody);
 
-        rewrittenBody = StateDispatchInjector.Inject(
-            rewrittenBody,
-            stateMachine,
-            awaitRewriter.Dispatches,
-            out var guardEntryLabels);
+        var tryStatements = new List<BoundStatement>();
+        rewrittenBody = AsyncStateDispatch.Rewrite(context.Compilation, stateMachine.MoveNextMethod,
+            stateMachine.StateField, rewrittenBody, entryLabel, awaitRewriter.Dispatches, tryStatements);
 
         if (closureRewriter is not null)
             rewrittenBody = closureRewriter.Rewrite(rewrittenBody);
-
-        var tryStatements = new List<BoundStatement>();
-        tryStatements.AddRange(CreateStateDispatchStatements(
-            context,
-            entryLabel,
-            awaitRewriter.Dispatches,
-            guardEntryLabels));
 
         var entryStatements = awaitRewriter.CompletionLabel is null
             ? new List<BoundStatement>(rewrittenBody.Statements)
@@ -662,56 +653,6 @@ internal static class AsyncLowerer
         var cleanup = new AsyncCleanupLowering(context.Compilation, context.StateMachine);
         return cleanup.Catch(exceptionLocal, context.StateMachine.StateField, context.BuilderMembers.BuilderField,
             context.BuilderMembers.SetException, ImmutableArray<FieldSymbol>.CastUp(context.StateMachine.HoistedLocalsToDispose));
-    }
-
-    private static IEnumerable<BoundStatement> CreateStateDispatchStatements(
-        MoveNextLoweringContext context,
-        LabelSymbol entryLabel,
-        ImmutableArray<StateDispatch> dispatches,
-        ImmutableDictionary<int, LabelSymbol> guardEntryLabels)
-    {
-        var statements = new List<BoundStatement>();
-
-        var stateField = context.StateMachine.StateField;
-        var stateType = stateField.Type;
-        if (!BoundBinaryOperator.TryLookup(context.Compilation, SyntaxKind.EqualsEqualsToken, stateType, stateType, out var equals))
-            throw new InvalidOperationException("Async lowering requires integer equality operator.");
-
-        statements.Add(CreateStateDispatchStatement(stateField, equals, -1, entryLabel));
-
-        if (!dispatches.IsDefaultOrEmpty)
-        {
-            foreach (var dispatch in dispatches)
-            {
-                LabelSymbol targetLabel = dispatch.Label;
-                if (!guardEntryLabels.IsEmpty && guardEntryLabels.TryGetValue(dispatch.State, out var guardEntryLabel))
-                    targetLabel = guardEntryLabel;
-
-                statements.Add(CreateStateDispatchStatement(stateField, equals, dispatch.State, targetLabel));
-            }
-        }
-
-        statements.Add(new BoundGotoStatement(entryLabel));
-
-        return statements;
-    }
-
-    private static BoundStatement CreateStateDispatchStatement(
-        SourceFieldSymbol stateField,
-        BoundBinaryOperator equals,
-        int state,
-        LabelSymbol targetLabel)
-    {
-        var stateAccess = new BoundFieldAccess(stateField);
-        var stateLiteral = new BoundLiteralExpression(
-            BoundLiteralExpressionKind.NumericLiteral,
-            state,
-            stateField.Type);
-
-        var condition = new BoundBinaryExpression(stateAccess, equals, stateLiteral);
-        var gotoTarget = new BoundGotoStatement(targetLabel);
-        var thenBlock = new BoundBlockStatement(new BoundStatement[] { gotoTarget });
-        return new BoundIfStatement(condition, thenBlock);
     }
 
     private static IEnumerable<BoundStatement> CreateCompletionStatements(MoveNextLoweringContext context, BoundExpression? result = null)
@@ -1266,7 +1207,7 @@ internal static class AsyncLowerer
     {
         private readonly SynthesizedAsyncStateMachineTypeSymbol _stateMachine;
         private readonly SynthesizedAsyncStateMachineTypeSymbol.BuilderMembers _builderMembers;
-        private readonly List<StateDispatch> _dispatches = new();
+        private readonly List<AsyncResumePoint> _dispatches = new();
         private readonly Dictionary<LocalSymbol, SourceFieldSymbol> _hoistedLocals = new(ReferenceEqualityComparer.Instance);
         private ImmutableDictionary<LocalSymbol, bool> _hoistableLocals =
             ImmutableDictionary<LocalSymbol, bool>.Empty.WithComparers(ReferenceEqualityComparer.Instance);
@@ -1320,7 +1261,7 @@ internal static class AsyncLowerer
         public SourceLocalSymbol? CompletionResult { get; }
         public LabelSymbolImplementation? CancellationLabel { get; private set; }
 
-        public ImmutableArray<StateDispatch> Dispatches => _dispatches.ToImmutableArray();
+        public ImmutableArray<AsyncResumePoint> Dispatches => _dispatches.ToImmutableArray();
 
         public BoundBlockStatement Rewrite(BoundBlockStatement body)
         {
@@ -1500,7 +1441,7 @@ internal static class AsyncLowerer
                 }
 
                 if (changed)
-                    _dispatches[i] = new StateDispatch(dispatch.State, dispatch.Label, builder.MoveToImmutable());
+                    _dispatches[i] = new AsyncResumePoint(dispatch.State, dispatch.Label, builder.MoveToImmutable());
             }
         }
 
@@ -2835,7 +2776,7 @@ internal static class AsyncLowerer
             var awaiterField = _stateMachine.AddHoistedLocal($"<>awaiter{state}", awaiterType);
             var resumeLabel = CreateLabel(_stateMachine, $"state{state}");
             var guardPath = GetCurrentGuardPath();
-            _dispatches.Add(new StateDispatch(state, resumeLabel, guardPath));
+            _dispatches.Add(new AsyncResumePoint(state, resumeLabel, guardPath));
 
             var awaiterStore = CreateAwaiterStoreStatement(awaitExpression, awaiterField);
             yield return awaiterStore;
@@ -3141,407 +3082,6 @@ internal static class AsyncLowerer
             return new BoundMemberAccessExpression(
                 new BoundSelfExpression(_asyncStateMachine),
                 _iteratorField);
-        }
-    }
-
-    private static class StateDispatchInjector
-    {
-        public static BoundBlockStatement Inject(
-            BoundBlockStatement body,
-            SynthesizedAsyncStateMachineTypeSymbol stateMachine,
-        ImmutableArray<StateDispatch> dispatches,
-        out ImmutableDictionary<int, LabelSymbol> guardEntryLabels)
-        {
-            if (body is null)
-                throw new ArgumentNullException(nameof(body));
-
-            guardEntryLabels = ImmutableDictionary<int, LabelSymbol>.Empty;
-
-            if (dispatches.IsDefaultOrEmpty)
-                return body;
-
-            var labelMap = dispatches.ToImmutableDictionary(
-                d => (Symbol)d.Label,
-                d => d,
-                SymbolEqualityComparer.Default);
-            var collector = new DispatchCollector(labelMap);
-            var blockDispatches = collector.Collect(body);
-            var effectiveDispatches = collector.GetEffectiveDispatches(dispatches);
-            var preparedDispatches = PrepareBlockDispatches(
-                stateMachine,
-                blockDispatches,
-                effectiveDispatches,
-                out guardEntryLabels);
-
-            if (preparedDispatches.Count == 0)
-                return body;
-
-            var rewriter = new DispatchInsertionRewriter(stateMachine, preparedDispatches);
-            return (BoundBlockStatement)rewriter.VisitBlockStatement(body)!;
-        }
-
-        private static Dictionary<BoundNode, BlockDispatchInfo> PrepareBlockDispatches(
-            SynthesizedAsyncStateMachineTypeSymbol stateMachine,
-            Dictionary<BoundNode, List<StateDispatch>> blockDispatches,
-            ImmutableArray<StateDispatch> dispatches,
-            out ImmutableDictionary<int, LabelSymbol> guardEntryLabels)
-        {
-            if (blockDispatches is null)
-                throw new ArgumentNullException(nameof(blockDispatches));
-
-            var guardBlocks = new HashSet<BoundBlockStatement>(ReferenceEqualityComparer.Instance);
-
-            foreach (var dispatch in dispatches)
-            {
-                if (!dispatch.HasGuards)
-                    continue;
-
-                foreach (var guard in dispatch.GuardPath)
-                {
-                    guardBlocks.Add(guard);
-
-                    if (!blockDispatches.TryGetValue(guard, out var list))
-                    {
-                        list = new List<StateDispatch>();
-                        blockDispatches[guard] = list;
-                    }
-
-                    if (!list.Contains(dispatch))
-                        list.Add(dispatch);
-                }
-            }
-
-            var guardEntryByBlock = new Dictionary<BoundBlockStatement, LabelSymbolImplementation>(guardBlocks.Count, ReferenceEqualityComparer.Instance);
-            var guardId = 0;
-
-            foreach (var guard in guardBlocks)
-                guardEntryByBlock[guard] = CreateLabel(stateMachine, $"guard{guardId++}");
-
-            var result = new Dictionary<BoundNode, BlockDispatchInfo>(blockDispatches.Count, ReferenceEqualityComparer.Instance);
-
-            foreach (var pair in blockDispatches)
-            {
-                var block = pair.Key;
-                var dispatchList = pair.Value
-                    .OrderBy(d => d.State)
-                    .ToImmutableArray();
-
-                var blockDispatchesBuilder = ImmutableArray.CreateBuilder<BlockDispatch>(dispatchList.Length);
-                foreach (var dispatch in dispatchList)
-                {
-                    var target = ResolveBlockDispatchTarget(dispatch, block, guardEntryByBlock);
-                    blockDispatchesBuilder.Add(new BlockDispatch(dispatch.State, target));
-                }
-
-                LabelSymbol? entryLabel = null;
-                if (block is BoundBlockStatement blockStatement)
-                {
-                    if (guardEntryByBlock.TryGetValue(blockStatement, out var guardEntry))
-                        entryLabel = guardEntry;
-                }
-
-                result[block] = new BlockDispatchInfo(blockDispatchesBuilder.MoveToImmutable(), entryLabel);
-            }
-
-            var entryLabelBuilder = ImmutableDictionary.CreateBuilder<int, LabelSymbol>();
-            foreach (var dispatch in dispatches)
-            {
-                if (!dispatch.HasGuards)
-                    continue;
-
-                var firstGuard = dispatch.GuardPath[0];
-                if (guardEntryByBlock.TryGetValue(firstGuard, out var entryLabel) &&
-                    result.ContainsKey(firstGuard))
-                {
-                    entryLabelBuilder[dispatch.State] = entryLabel;
-                }
-            }
-
-            guardEntryLabels = entryLabelBuilder.ToImmutable();
-            return result;
-        }
-
-        private static LabelSymbol ResolveBlockDispatchTarget(
-            StateDispatch dispatch,
-            BoundNode block,
-            Dictionary<BoundBlockStatement, LabelSymbolImplementation> guardEntryByBlock)
-        {
-            if (block is BoundBlockStatement blockStatement && dispatch.TryGetGuardIndex(blockStatement, out var guardIndex))
-            {
-                if (guardIndex < dispatch.GuardPath.Length - 1)
-                {
-                    var nextGuard = dispatch.GuardPath[guardIndex + 1];
-                    if (!guardEntryByBlock.TryGetValue(nextGuard, out var nextEntry))
-                        throw new InvalidOperationException("Missing guard entry label for nested protected region.");
-
-                    return nextEntry;
-                }
-
-                return dispatch.Label;
-            }
-
-            return dispatch.Label;
-        }
-
-        private sealed class DispatchCollector : BoundTreeWalker
-        {
-            private readonly ImmutableDictionary<Symbol, StateDispatch> _dispatches;
-            private readonly Dictionary<BoundNode, List<StateDispatch>> _blockDispatches = new(ReferenceEqualityComparer.Instance);
-            private readonly Dictionary<int, StateDispatch> _effectiveDispatches = new();
-            private readonly Stack<BoundNode> _blocks = new();
-            private readonly Stack<BoundBlockStatement> _tryBlocks = new();
-
-            public DispatchCollector(ImmutableDictionary<Symbol, StateDispatch> dispatches)
-            {
-                _dispatches = dispatches;
-            }
-
-            public Dictionary<BoundNode, List<StateDispatch>> Collect(BoundBlockStatement root)
-            {
-                VisitBlockStatement(root);
-                return _blockDispatches;
-            }
-
-            public ImmutableArray<StateDispatch> GetEffectiveDispatches(ImmutableArray<StateDispatch> dispatches)
-            {
-                var builder = ImmutableArray.CreateBuilder<StateDispatch>(dispatches.Length);
-                foreach (var dispatch in dispatches)
-                {
-                    builder.Add(_effectiveDispatches.TryGetValue(dispatch.State, out var effective)
-                        ? effective
-                        : dispatch);
-                }
-
-                return builder.MoveToImmutable();
-            }
-
-            public override void VisitBlockStatement(BoundBlockStatement node)
-            {
-                if (node is null)
-                    return;
-
-                _blocks.Push(node);
-                foreach (var statement in node.Statements)
-                    VisitStatement(statement);
-                _blocks.Pop();
-            }
-
-            public override void VisitTryStatement(BoundTryStatement node)
-            {
-                if (node is null)
-                    return;
-
-                _tryBlocks.Push(node.TryBlock);
-                VisitBlockStatement(node.TryBlock);
-                _tryBlocks.Pop();
-
-                foreach (var catchClause in node.CatchClauses)
-                    VisitCatchClause(catchClause);
-
-                if (node.FinallyBlock is not null)
-                    VisitBlockStatement(node.FinallyBlock);
-            }
-
-            public override void VisitBlockExpression(BoundBlockExpression node)
-            {
-                if (node is null)
-                    return;
-
-                _blocks.Push(node);
-
-                foreach (var statement in node.Statements)
-                    VisitStatement(statement);
-
-                _blocks.Pop();
-            }
-
-            public override void VisitLabeledStatement(BoundLabeledStatement node)
-            {
-                if (node is null)
-                    return;
-
-                if (_dispatches.TryGetValue(node.Label, out var dispatch) &&
-                    _blocks.TryPeek(out var block))
-                {
-                    if (_tryBlocks.Count > 0)
-                    {
-                        var guards = _tryBlocks.ToArray();
-                        Array.Reverse(guards);
-                        dispatch = new StateDispatch(
-                            dispatch.State,
-                            dispatch.Label,
-                            ImmutableArray.Create(guards));
-                    }
-
-                    _effectiveDispatches[dispatch.State] = dispatch;
-
-                    if (!_blockDispatches.TryGetValue(block, out var list))
-                    {
-                        list = new List<StateDispatch>();
-                        _blockDispatches[block] = list;
-                    }
-
-                    list.Add(dispatch);
-                }
-
-                base.VisitLabeledStatement(node);
-            }
-        }
-
-        private sealed class DispatchInsertionRewriter : BoundTreeRewriter
-        {
-            private readonly SynthesizedAsyncStateMachineTypeSymbol _stateMachine;
-            private readonly Dictionary<BoundNode, BlockDispatchInfo> _blockDispatches;
-
-            public DispatchInsertionRewriter(
-                SynthesizedAsyncStateMachineTypeSymbol stateMachine,
-                Dictionary<BoundNode, BlockDispatchInfo> blockDispatches)
-            {
-                _stateMachine = stateMachine;
-                _blockDispatches = blockDispatches;
-            }
-
-            public override BoundNode DefaultVisit(BoundNode boundNode)
-            {
-                return boundNode;
-            }
-
-            public override BoundNode? VisitBlockStatement(BoundBlockStatement node)
-            {
-                if (node is null)
-                    return null;
-
-                var statements = new List<BoundStatement>();
-                foreach (var statement in node.Statements)
-                    statements.Add((BoundStatement)VisitStatement(statement));
-
-                if (_blockDispatches.TryGetValue(node, out var dispatchInfo) && dispatchInfo.Dispatches.Length > 0)
-                {
-                    var dispatchStatements = CreateDispatchStatements(dispatchInfo.Dispatches);
-                    statements.InsertRange(0, dispatchStatements);
-                }
-
-                return new BoundBlockStatement(statements, node.LocalsToDispose);
-            }
-
-            public override BoundNode? VisitBlockExpression(BoundBlockExpression node)
-            {
-                if (node is null)
-                    return null;
-
-                var statements = new List<BoundStatement>();
-                foreach (var statement in node.Statements)
-                    statements.Add((BoundStatement)VisitStatement(statement));
-
-                if (_blockDispatches.TryGetValue(node, out var dispatchInfo) && dispatchInfo.Dispatches.Length > 0)
-                {
-                    var dispatchStatements = CreateDispatchStatements(dispatchInfo.Dispatches);
-                    statements.InsertRange(0, dispatchStatements);
-                }
-
-                return new BoundBlockExpression(statements, node.UnitType, node.LocalsToDispose);
-            }
-
-            public override BoundNode? VisitTryStatement(BoundTryStatement node)
-            {
-                if (node is null)
-                    return null;
-
-                var entryLabel = _blockDispatches.TryGetValue(node.TryBlock, out var dispatchInfo)
-                    ? dispatchInfo.EntryLabel
-                    : null;
-                var rewritten = (BoundTryStatement)base.VisitTryStatement(node)!;
-
-                return entryLabel is null
-                    ? rewritten
-                    : new BoundLabeledStatement(entryLabel, rewritten);
-            }
-
-            private IEnumerable<BoundStatement> CreateDispatchStatements(ImmutableArray<BlockDispatch> dispatches)
-            {
-                var stateType = _stateMachine.StateField.Type;
-                if (!BoundBinaryOperator.TryLookup(_stateMachine.Compilation, SyntaxKind.EqualsEqualsToken, stateType, stateType, out var equals))
-                    throw new InvalidOperationException("Async lowering requires integer equality operator.");
-
-                foreach (var dispatch in dispatches)
-                {
-                    var stateAccess = new BoundFieldAccess(_stateMachine.StateField);
-                    var stateLiteral = new BoundLiteralExpression(
-                        BoundLiteralExpressionKind.NumericLiteral,
-                        dispatch.State,
-                        stateType);
-
-                    var condition = new BoundBinaryExpression(stateAccess, equals, stateLiteral);
-                    var gotoStatement = new BoundGotoStatement(dispatch.Target);
-                    var gotoBlock = new BoundBlockStatement(new BoundStatement[] { gotoStatement });
-                    yield return new BoundIfStatement(condition, gotoBlock);
-                }
-            }
-        }
-
-        private sealed class BlockDispatchInfo
-        {
-            public BlockDispatchInfo(ImmutableArray<BlockDispatch> dispatches, LabelSymbol? entryLabel)
-            {
-                Dispatches = dispatches;
-                EntryLabel = entryLabel;
-            }
-
-            public ImmutableArray<BlockDispatch> Dispatches { get; }
-
-            public LabelSymbol? EntryLabel { get; }
-        }
-
-        private readonly struct BlockDispatch
-        {
-            public BlockDispatch(int state, LabelSymbol target)
-            {
-                State = state;
-                Target = target ?? throw new ArgumentNullException(nameof(target));
-            }
-
-            public int State { get; }
-
-            public LabelSymbol Target { get; }
-        }
-    }
-
-    private readonly struct StateDispatch
-    {
-        public StateDispatch(int state, LabelSymbolImplementation label, ImmutableArray<BoundBlockStatement> guardPath)
-        {
-            State = state;
-            Label = label ?? throw new ArgumentNullException(nameof(label));
-            GuardPath = guardPath;
-        }
-
-        public int State { get; }
-
-        public LabelSymbolImplementation Label { get; }
-
-        public ImmutableArray<BoundBlockStatement> GuardPath { get; }
-
-        public bool HasGuards => !GuardPath.IsDefaultOrEmpty && GuardPath.Length > 0;
-
-        public bool TryGetGuardIndex(BoundBlockStatement block, out int index)
-        {
-            if (block is null || GuardPath.IsDefaultOrEmpty || GuardPath.Length == 0)
-            {
-                index = -1;
-                return false;
-            }
-
-            for (var i = 0; i < GuardPath.Length; i++)
-            {
-                if (ReferenceEquals(GuardPath[i], block))
-                {
-                    index = i;
-                    return true;
-                }
-            }
-
-            index = -1;
-            return false;
         }
     }
 

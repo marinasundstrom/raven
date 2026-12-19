@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async resume dispatch through protected regions (2026-12-20)
+
+Extract and port the classic .NET state-machine dispatch pass. Resolve the
+integer equality operator once per machine. Collect final label locations and
+route each state through enclosing try entries in allocation order. This avoids
+sorting every block and scanning guard paths for each target. Preserve disposal
+locals and scope flags, and reuse unchanged blocks. The scope test failed before
+the rewrite preserved the original flags.
+
+Passed 111 focused lowering and codegen tests, a separate 40-test run covering
+both runtime async settings, 7,003 C# parity tests and 210 isolated Raven tests
+with IL verification. The nested runtime case checks effects across three
+suspensions, including both finally blocks. Native neoCLR owns a different
+suspension strategy and does not use this pass.
+
 ## Async for-loop adapter (2026-12-20)
 
 Port AsyncForLowerer. Pass operator and disposal services from each caller
