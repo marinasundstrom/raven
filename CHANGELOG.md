@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-20: Preserve explicit field assignment receivers and receiver address requirements during .NET async iterator lowering. Static assignments no longer acquire an instance receiver.
+
 - 2026-12-20: Preserve block scopes when inserting resume branches in classic .NET async state machines.
 
 - 2026-12-20: Preserve nullable arguments on generic base classes across .NET assembly boundaries so overrides see the declared return type.

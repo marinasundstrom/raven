@@ -1,0 +1,30 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+
+internal class AsyncIteratorReceiverRewriter(
+    asyncStateMachine: NamedTypeSymbol, iteratorType: NamedTypeSymbol, iteratorField: FieldSymbol) : BoundTreeRewriter {
+    internal func Rewrite(body: BoundBlockStatement) -> BoundBlockStatement =>
+        (VisitBlockStatement(body) as BoundBlockStatement) ?? throw InvalidOperationException("Expected an iterator block.")
+
+    override func VisitFieldAssignmentExpression(node: BoundFieldAssignmentExpression) -> BoundNode? {
+        // Explicit receivers can designate another iterator. Visit their self references normally.
+        if node.Receiver is not null || node.Field.IsStatic ||
+            !SymbolEqualityComparer.Default.Equals(node.Field.ContainingType, iteratorType) {
+            return base.VisitFieldAssignmentExpression(node)
+        }
+
+        let right = VisitExpression(node.Right) ?? node.Right
+        return node.Update(CapturedIterator(), node.Field, right, node.UnitType, node.RequiresReceiverAddress)
+    }
+
+    override func VisitSelfExpression(node: BoundSelfExpression) -> BoundNode =>
+        if SymbolEqualityComparer.Default.Equals(node.Type, iteratorType) {
+            CapturedIterator()
+        } else {
+            node
+        }
+
+    private func CapturedIterator() -> BoundMemberAccessExpression =>
+        BoundMemberAccessExpression(BoundSelfExpression(asyncStateMachine), iteratorField)
+}

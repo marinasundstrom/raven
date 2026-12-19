@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async iterator receiver rewriting (2026-12-20)
+
+Extract and port the receiver pass using the two named types and capture field
+it needs. Only synthesize a missing instance receiver. Let ordinary traversal
+rewrite explicit self references in receivers and values. Preserve the target
+of assignments to another iterator, static access and receiver address flags.
+
+All four shared cases failed against the original logic. Passed 28 focused
+.NET tests, 7,007 C# parity tests and 214 isolated Raven tests with IL
+verification. The native neoCLR async adapter does not use this nested .NET
+state-machine representation.
+
 ## Async resume dispatch through protected regions (2026-12-20)
 
 Extract and port the classic .NET state-machine dispatch pass. Resolve the

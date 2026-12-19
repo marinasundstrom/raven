@@ -314,6 +314,10 @@ What runtime-async fills:
   each protected region from the outside before jumping to the resume label.
   Inserting these branches preserves statement and expression block scopes
   and their disposal locals.
+- For .NET async iterators, the generated async state machine captures the
+  iterator instance. An implicit instance field assignment uses that capture.
+  An explicit receiver still selects its original instance, and a static field
+  has no receiver. Rewriting preserves the receiver address requirement.
 - Disposal follows the callable that declares the resource. When a synchronous
   lambda declares `use` inside an async method, the lambda calls `Dispose`
   even if both the resource and the enclosing method support asynchronous

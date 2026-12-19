@@ -3034,57 +3034,6 @@ internal static class AsyncLowerer
         }
     }
 
-    private sealed class AsyncIteratorReceiverRewriter : BoundTreeRewriter
-    {
-        private readonly SynthesizedAsyncStateMachineTypeSymbol _asyncStateMachine;
-        private readonly SynthesizedIteratorTypeSymbol _iteratorType;
-        private readonly FieldSymbol _iteratorField;
-
-        public AsyncIteratorReceiverRewriter(
-            SynthesizedAsyncStateMachineTypeSymbol asyncStateMachine,
-            SynthesizedIteratorTypeSymbol iteratorType,
-            FieldSymbol iteratorField)
-        {
-            _asyncStateMachine = asyncStateMachine;
-            _iteratorType = iteratorType;
-            _iteratorField = iteratorField;
-        }
-
-        public BoundBlockStatement Rewrite(BoundBlockStatement body)
-            => (BoundBlockStatement)VisitBlockStatement(body)!;
-
-        public override BoundNode? VisitFieldAssignmentExpression(BoundFieldAssignmentExpression node)
-        {
-            if (node is not BoundFieldAssignmentExpression fieldAssignment ||
-                fieldAssignment.Field.ContainingType is not { } containingType ||
-                !SymbolEqualityComparer.Default.Equals(containingType, _iteratorType))
-            {
-                return base.VisitFieldAssignmentExpression(node);
-            }
-
-            var receiver = new BoundMemberAccessExpression(
-                new BoundSelfExpression(_asyncStateMachine),
-                _iteratorField);
-            var right = (BoundExpression)(VisitExpression(fieldAssignment.Right) ?? fieldAssignment.Right);
-
-            return new BoundFieldAssignmentExpression(
-                receiver,
-                fieldAssignment.Field,
-                right,
-                fieldAssignment.UnitType);
-        }
-
-        public override BoundExpression? VisitSelfExpression(BoundSelfExpression node)
-        {
-            if (!SymbolEqualityComparer.Default.Equals(node.Type, _iteratorType))
-                return (BoundExpression?)base.VisitSelfExpression(node);
-
-            return new BoundMemberAccessExpression(
-                new BoundSelfExpression(_asyncStateMachine),
-                _iteratorField);
-        }
-    }
-
     internal readonly struct AsyncRewriteResult
     {
         public AsyncRewriteResult(
