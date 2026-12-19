@@ -307,6 +307,9 @@ What runtime-async fills:
   paths record returns and jumps leaving the protected block. A conditional
   jump records an exit only when taken. Jumps to labels inside the block stay
   local. The pending transfer resumes after the awaited `finally` completes.
+  When the lowerer adds a completion path, it preserves the enclosing block’s
+  scope and disposal locals. For a bare rethrow in a suspending handler, it
+  captures the original exception before evaluating the catch guard.
 - `Task` and `Task<int>` entry points are bootstrapped with `AsyncHelpers.HandleAsyncEntryPoint(...)` when targeting a .NET 11 runtime surface that exposes it.
 - .NET 11 runtime provides the core async suspension/resume machinery, reducing compiler-generated state-machine complexity.
 - Await support for core BCL shapes is now direct (`Task`, `Task<T>`, `ValueTask`, `ValueTask<T>`, and configured awaitables).

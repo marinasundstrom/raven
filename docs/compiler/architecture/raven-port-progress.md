@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## .NET async protected-region coordination (2026-12-20)
+
+Ported AsyncProtectedRegionLowerer for methods and lambdas, using the
+existing binary operator and async return contracts instead of discovering
+Compilation through the owner. Both implementations retain the enclosing
+scope flag when adding the completion path, use the handler map to deduplicate
+catch locals, and size the dispatch collections from known counts.
+
+All 110 focused .NET 11 tests and 6,993 C# parity tests passed. The isolated
+Raven assembly passed IL verification and 189 tests. Shared C# tests cover
+all four combinations of suspending catch and finally, including a guarded
+rethrow, scope preservation and dispatch lookup reuse. Native neoCLR
+exception handling was not exercised.
+
 ## .NET exception dispatch across suspension (2026-12-20)
 
 Ported bare rethrow discovery and rewriting, keeping nested handlers and

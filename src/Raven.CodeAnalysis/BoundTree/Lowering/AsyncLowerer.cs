@@ -52,7 +52,7 @@ internal static class AsyncLowerer
         if (analysis.ContainsAwait)
         {
             body = LowerBeforeAsyncRewrite(compilation, method, body);
-            body = AsyncProtectedRegionLowerer.Rewrite(method, body);
+            body = AsyncProtectedRegionLowerer.Rewrite(compilation, method, body);
             if (compilation.IsRuntimeAsyncEnabled)
                 body = RuntimeAsyncLowerer.Rewrite(compilation, method, body);
         }
@@ -78,7 +78,7 @@ internal static class AsyncLowerer
         if (analysis.ContainsAwait)
         {
             body = LowerBeforeAsyncRewrite(compilation, lambda, body);
-            body = AsyncProtectedRegionLowerer.Rewrite(lambda, body);
+            body = AsyncProtectedRegionLowerer.Rewrite(compilation, lambda, body);
             if (compilation.IsRuntimeAsyncEnabled)
                 body = RuntimeAsyncLowerer.Rewrite(compilation, lambda, body);
         }

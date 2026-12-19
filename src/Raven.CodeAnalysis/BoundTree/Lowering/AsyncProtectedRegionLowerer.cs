@@ -9,42 +9,34 @@ using Raven.CodeAnalysis.Targets;
 
 namespace Raven.CodeAnalysis;
 
+internal interface AsyncProtectedRegionServices : BinaryOperatorServices, AsyncReturnTypeServices { }
+
 /// <summary>
 /// Moves suspending catch and finally bodies out of CLR exception handlers before the
 /// generated async state machine is built. CLR handlers cannot be left and resumed by
 /// the state dispatch branch, so their observable control flow is recorded in locals
 /// and replayed from ordinary code after the protected region.
 /// </summary>
-internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
+internal sealed class AsyncProtectedRegionLowerer(
+    Symbol owner, BinaryOperatorServices operators, AsyncReturnTypeServices types) : BoundTreeRewriter
 {
-    private readonly Symbol _containingSymbol;
-    private readonly Compilation _compilation;
     private int _localOrdinal;
     private int _labelOrdinal;
     private bool _needsFinalThrow;
     private DotNetExceptionDispatch? _dispatch;
 
-    private AsyncProtectedRegionLowerer(Symbol containingSymbol, Compilation compilation)
-    {
-        _containingSymbol = containingSymbol;
-        _compilation = compilation;
-    }
+    internal static BoundBlockStatement Rewrite(AsyncProtectedRegionServices services, Symbol owner, BoundBlockStatement body)
+        => new AsyncProtectedRegionLowerer(owner, services, services).RewriteBody(body);
 
-    public static BoundBlockStatement Rewrite(Symbol containingSymbol, BoundBlockStatement body)
+    private BoundBlockStatement RewriteBody(BoundBlockStatement body)
     {
-        if (containingSymbol.ContainingAssembly is not SourceAssemblySymbol sourceAssembly)
-            return body;
-
-        var rewriter = new AsyncProtectedRegionLowerer(
-            containingSymbol,
-            sourceAssembly.Compilation);
-        var rewritten = (BoundBlockStatement)rewriter.VisitBlockStatement(body)!;
-        if (!rewriter._needsFinalThrow)
+        var rewritten = (BoundBlockStatement)VisitBlockStatement(body)!;
+        if (!_needsFinalThrow)
             return rewritten;
 
         var statements = rewritten.Statements.ToList();
-        if (containingSymbol is MethodSymbol method &&
-            AsyncReturnTypeUtilities.ExtractAsyncResultType(sourceAssembly.Compilation, method.ReturnType) is
+        if (owner is MethodSymbol method &&
+            AsyncReturnTypeUtilities.ExtractAsyncResultType(types, method.ReturnType) is
             { SpecialType: SpecialType.System_Unit or SpecialType.System_Void })
         {
             // Raven does not synthesize a source-level return for a Task method that
@@ -54,8 +46,8 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
         }
 
         statements.Add(new BoundThrowStatement(new BoundDefaultValueExpression(
-            sourceAssembly.Compilation.GetSpecialType(SpecialType.System_Exception))));
-        return new BoundBlockStatement(statements, rewritten.LocalsToDispose);
+            types.GetSpecialType(SpecialType.System_Exception))));
+        return new BoundBlockStatement(statements, rewritten.LocalsToDispose, rewritten.IntroduceILScope);
     }
 
     public override BoundNode? VisitFunctionExpression(BoundFunctionExpression node) => node;
@@ -65,14 +57,18 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
     public override BoundNode? VisitTryStatement(BoundTryStatement node)
     {
         var tryBlock = (BoundBlockStatement)VisitBlockStatement(node.TryBlock)!;
-        var catches = node.CatchClauses
-            .Select(clause => new BoundCatchClause(
-                clause.ExceptionType,
-                clause.Local,
-                clause.Pattern,
-                clause.Guard,
-                (BoundBlockStatement)VisitBlockStatement(clause.Block)!))
-            .ToImmutableArray();
+        var catches = node.CatchClauses;
+        if (!catches.IsDefaultOrEmpty)
+        {
+            var builder = ImmutableArray.CreateBuilder<BoundCatchClause>(catches.Length);
+            foreach (var clause in catches)
+            {
+                var block = (BoundBlockStatement)VisitBlockStatement(clause.Block)!;
+                builder.Add(new BoundCatchClause(clause.ExceptionType, clause.Local, clause.Pattern, clause.Guard, block));
+            }
+            catches = builder.MoveToImmutable();
+        }
+
         var finallyBlock = node.FinallyBlock is null
             ? null
             : (BoundBlockStatement)VisitBlockStatement(node.FinallyBlock)!;
@@ -82,7 +78,7 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
         if (finallyBlock is null)
             return protectedBody;
 
-        if (!AsyncLowerer.ContainsAwait(finallyBlock))
+        if (!BoundAwaitAnalysis.ContainsAwait(finallyBlock))
         {
             var block = protectedBody as BoundBlockStatement
                 ?? new BoundBlockStatement([protectedBody]);
@@ -105,14 +101,14 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
             return tryBlock;
 
         var firstSuspending = 0;
-        while (firstSuspending < catches.Length && !AsyncLowerer.ContainsAwait(catches[firstSuspending].Block))
+        while (firstSuspending < catches.Length && !BoundAwaitAnalysis.ContainsAwait(catches[firstSuspending].Block))
             firstSuspending++;
         if (firstSuspending == catches.Length)
             return new BoundTryStatement(tryBlock, catches, finallyBlock: null, kind);
 
         _needsFinalThrow = true;
 
-        var intType = _compilation.GetSpecialType(SpecialType.System_Int32);
+        var intType = types.GetSpecialType(SpecialType.System_Int32);
         var catchId = CreateLocal("asyncCatch", intType);
         var declarations = new List<BoundVariableDeclarator>
         {
@@ -125,7 +121,7 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
         for (var index = 0; index < catches.Length; index++)
         {
             var clause = catches[index];
-            if (index < firstSuspending || (index > firstSuspending && !AsyncLowerer.ContainsAwait(clause.Block)))
+            if (index < firstSuspending || (index > firstSuspending && !BoundAwaitAnalysis.ContainsAwait(clause.Block)))
             {
                 rewrittenCatches.Add(clause);
                 continue;
@@ -133,7 +129,18 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
 
             var handlerMap = new Dictionary<LocalSymbol, LocalSymbol>(ReferenceEqualityComparer.Instance);
             var storageMap = new Dictionary<LocalSymbol, LocalSymbol>(ReferenceEqualityComparer.Instance);
-            foreach (var local in GetCatchLocals(clause))
+            if (clause.Local is { } exception)
+                AddLocal(exception);
+            if (clause.Pattern is { } pattern)
+            {
+                foreach (var designator in pattern.GetDesignators())
+                {
+                    if (designator is BoundSingleVariableDesignator single && !handlerMap.ContainsKey(single.Local))
+                        AddLocal(single.Local);
+                }
+            }
+
+            void AddLocal(LocalSymbol local)
             {
                 var handlerLocal = CreateLocal("asyncCatchHandler", local.Type);
                 var storageLocal = CreateLocal("asyncCatchValue", local.Type);
@@ -174,7 +181,7 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
                 handlerPattern = new BoundDeclarationPattern(clause.ExceptionType, new BoundSingleVariableDesignator(handlerException!));
                 handlerGuard = new BoundBlockExpression(
                     [captureDispatch, new BoundExpressionStatement(handlerGuard)],
-                    _compilation.GetSpecialType(SpecialType.System_Unit));
+                    types.GetSpecialType(SpecialType.System_Unit));
             }
             rewrittenCatches.Add(new BoundCatchClause(
                 clause.ExceptionType,
@@ -187,7 +194,7 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
                 .VisitBlockStatement(clause.Block)!;
             if (dispatchInfo is not null)
                 movedBody = (BoundBlockStatement)new AsyncRethrowRewriter(ExceptionDispatch, dispatchInfo,
-                    _compilation.GetSpecialType(SpecialType.System_Exception))
+                    types.GetSpecialType(SpecialType.System_Exception))
                     .VisitBlockStatement(movedBody)!;
             dispatches.Add(new BoundIfStatement(
                 CreateIntEquality(catchId, nextCatchId),
@@ -195,7 +202,7 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
             nextCatchId++;
         }
 
-        var statements = new List<BoundStatement>
+        var statements = new List<BoundStatement>(dispatches.Count + 2)
         {
             new BoundLocalDeclarationStatement(declarations),
             new BoundTryStatement(tryBlock, rewrittenCatches.MoveToImmutable(), finallyBlock: null, kind)
@@ -205,7 +212,7 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
     }
 
     private DotNetExceptionDispatch ExceptionDispatch => _dispatch ??= DotNetExceptionDispatch.Resolve(
-        _compilation.GetTypeByMetadataName("System.Runtime.ExceptionServices.ExceptionDispatchInfo")
+        types.GetTypeByMetadataName("System.Runtime.ExceptionServices.ExceptionDispatchInfo")
             ?? throw new InvalidOperationException("Suspending exception handlers require ExceptionDispatchInfo."));
 
     private BoundStatement RewriteSuspendingFinally(
@@ -217,15 +224,15 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
         var protectedBlock = protectedBody as BoundBlockStatement
             ?? new BoundBlockStatement([protectedBody]);
         var exits = AsyncProtectedExits.Collect(protectedBlock);
-        var intType = _compilation.GetSpecialType(SpecialType.System_Int32);
-        var exceptionType = _compilation.GetSpecialType(SpecialType.System_Exception);
+        var intType = types.GetSpecialType(SpecialType.System_Int32);
+        var exceptionType = types.GetSpecialType(SpecialType.System_Exception);
         var exitKind = CreateLocal("asyncFinallyExit", intType);
         var dispatch = ExceptionDispatch;
         var pendingDispatch = CreateLocal("asyncFinallyDispatch", dispatch.Type);
         var returnValue = exits.ReturnType is null ? null : CreateLocal("asyncFinallyReturn", exits.ReturnType);
         var exitLabel = CreateProtectedRegionExitLabel("asyncFinallyExit");
         var rewrittenProtectedBlock = AsyncProtectedExitRewriter.Rewrite(protectedBlock, exits,
-            exitKind, returnValue, exitLabel, _compilation.GetSpecialType(SpecialType.System_Unit));
+            exitKind, returnValue, exitLabel, types.GetSpecialType(SpecialType.System_Unit));
 
         var caughtException = CreateLocal("asyncFinallyCaught", exceptionType);
         var catchBlock = new BoundBlockStatement([
@@ -246,7 +253,7 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
         if (returnValue is not null)
             declarations.Add(new BoundVariableDeclarator(returnValue, new BoundDefaultValueExpression(returnValue.Type)));
 
-        var statements = new List<BoundStatement>
+        var statements = new List<BoundStatement>(4 + (exits.HasReturn ? 1 : 0) + exits.ExternalGotoTargets.Length)
         {
             new BoundLocalDeclarationStatement(declarations),
             new BoundTryStatement(
@@ -279,22 +286,6 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
         return new BoundBlockStatement(statements);
     }
 
-    private IEnumerable<LocalSymbol> GetCatchLocals(BoundCatchClause clause)
-    {
-        var seen = new HashSet<LocalSymbol>(ReferenceEqualityComparer.Instance);
-        if (clause.Local is not null && seen.Add(clause.Local))
-            yield return clause.Local;
-
-        if (clause.Pattern is null)
-            yield break;
-
-        foreach (var designator in clause.Pattern.GetDesignators())
-        {
-            if (designator is BoundSingleVariableDesignator single && seen.Add(single.Local))
-                yield return single.Local;
-        }
-    }
-
     private SourceLocalSymbol CreateLocal(string prefix, TypeSymbol type)
     {
         var name = $"<{prefix}>__{_localOrdinal++}";
@@ -302,9 +293,9 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
             name,
             type,
             isMutable: true,
-            _containingSymbol,
-            _containingSymbol.ContainingType,
-            _containingSymbol.ContainingNamespace,
+            owner,
+            owner.ContainingType,
+            owner.ContainingNamespace,
             [Location.None],
             Array.Empty<SyntaxReference>(),
             isImplicitlyDeclared: true);
@@ -313,9 +304,9 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
     private AsyncProtectedRegionExitLabelSymbol CreateProtectedRegionExitLabel(string prefix)
         => new(
             $"<{prefix}>__{_labelOrdinal++}",
-            _containingSymbol,
-            _containingSymbol.ContainingType,
-            _containingSymbol.ContainingNamespace,
+            owner,
+            owner.ContainingType,
+            owner.ContainingNamespace,
             [Location.None],
             Array.Empty<SyntaxReference>());
 
@@ -324,10 +315,10 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
         var left = new BoundLocalAccess(local);
         var right = CreateIntLiteral(value);
         if (!BoundBinaryOperator.TryLookup(
-                _compilation,
+                operators,
                 SyntaxKind.EqualsEqualsToken,
-                left.Type!,
-                right.Type!,
+                local.Type,
+                local.Type,
                 out var equals))
         {
             throw new InvalidOperationException("Async protected-region lowering requires integer equality.");
@@ -344,7 +335,7 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
             null!,
             local.Type);
         if (!BoundBinaryOperator.TryLookup(
-                _compilation,
+                operators,
                 SyntaxKind.NotEqualsToken,
                 local.Type,
                 local.Type,
@@ -360,14 +351,14 @@ internal sealed class AsyncProtectedRegionLowerer : BoundTreeRewriter
         => new(
             BoundLiteralExpressionKind.NumericLiteral,
             value,
-            _compilation.GetSpecialType(SpecialType.System_Int32));
+            types.GetSpecialType(SpecialType.System_Int32));
 
     private BoundStatement CreateAssignment(LocalSymbol local, BoundExpression value)
         => new BoundExpressionStatement(new BoundLocalAssignmentExpression(
             local,
             new BoundLocalAccess(local),
             value,
-            _compilation.GetSpecialType(SpecialType.System_Unit)));
+            types.GetSpecialType(SpecialType.System_Unit)));
 
     private sealed class LocalSubstitutionRewriter(
         IReadOnlyDictionary<LocalSymbol, LocalSymbol> replacements) : BoundTreeRewriter
