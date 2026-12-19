@@ -126,7 +126,7 @@ internal static class AsyncLowerer
             throw new ArgumentNullException(nameof(body));
 
         body = ConditionalCallRewriter.Rewrite(body);
-        body = AsyncForLowerer.Rewrite(symbol, body,
+        body = AsyncForLowerer.Rewrite(symbol, body, compilation, compilation,
             useExceptionHandling: compilation.Options.RuntimeDisposalContract is not { UseExceptionHandling: false });
         if (!compilation.IsRuntimeAsyncEnabled)
         {

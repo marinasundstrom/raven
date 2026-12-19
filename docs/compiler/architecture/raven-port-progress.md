@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async for-loop adapter (2026-12-20)
+
+Port AsyncForLowerer. Pass operator and disposal services from each caller
+instead of looking up a concrete compilation through the owner assembly.
+The target still selects exception handling. A shared test exercises the
+adapter with an independent owner and checks temporary and label ownership.
+
+Validation passed for 52 focused .NET tests including iterator lifetime
+across awaits, 7,000 C# parity tests and 207 isolated Raven tests with IL
+verification. The neoCLR backend built against the local metadata project
+on net10.0. No native guest was executed.
+
 ## Nullable arguments in generic base signatures (2026-12-20)
 
 A nullable visitor result was lost at an assembly boundary. Emit the .NET

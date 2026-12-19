@@ -2,15 +2,15 @@ using Raven.CodeAnalysis.Symbols;
 
 namespace Raven.CodeAnalysis;
 
-internal sealed class AsyncForLowerer(Symbol owner, Compilation compilation) : AsyncLoopLoweringServices
+internal sealed class AsyncForLowerer(Symbol owner, BinaryOperatorServices operators) : AsyncLoopLoweringServices
 {
     private int _ordinal;
 
-    internal static BoundBlockStatement Rewrite(Symbol owner, BoundBlockStatement body, bool useExceptionHandling)
+    internal static BoundBlockStatement Rewrite(Symbol owner, BoundBlockStatement body, BinaryOperatorServices operators,
+        UseLoweringServices disposal, bool useExceptionHandling)
     {
-        var compilation = ((SourceAssemblySymbol)owner.ContainingAssembly).Compilation;
-        var services = new AsyncForLowerer(owner, compilation);
-        return (BoundBlockStatement)new AsyncLoopLowering(services, compilation, compilation, useExceptionHandling).VisitStatement(body);
+        var services = new AsyncForLowerer(owner, operators);
+        return (BoundBlockStatement)new AsyncLoopLowering(services, operators, disposal, useExceptionHandling).VisitStatement(body);
     }
 
     public LocalSymbol Temporary(string name, TypeSymbol type) => new SourceLocalSymbol(
@@ -22,5 +22,5 @@ internal sealed class AsyncForLowerer(Symbol owner, Compilation compilation) : A
 
     public BoundExpression Convert(BoundExpression value, TypeSymbol type)
         => SymbolEqualityComparer.Default.Equals(value.Type, type) ? value
-            : new BoundConversionExpression(value, type, compilation.ClassifyConversion(value.Type, type));
+            : new BoundConversionExpression(value, type, operators.ClassifyConversion(value.Type!, type, includeUserDefined: true));
 }

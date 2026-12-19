@@ -36,6 +36,27 @@ public sealed class AsyncLoopLoweringContractTests
     }
 
     [Fact]
+    public void AsyncForUsesProvidedServicesAndScopesGeneratedSymbolsToOwner()
+    {
+        var host = new Host();
+        var owner = Make<MethodSymbol>(SymbolKind.Method, "Run");
+        var type = host.Operators.GetSpecialType(SpecialType.System_Int32);
+        BoundExpression Number(int n) => new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, n, type);
+        var start = Number(0);
+        var iteration = ForIterationInfo.ForRange(type, start, Number(3), Number(1), rangeUpperExclusive: true);
+        var loop = new BoundForStatement(host.Temporary("item", type), iteration, start, new BoundContinueStatement());
+        var result = AsyncForLowerer.Rewrite(owner, new BoundBlockStatement([loop]), host.Operators, host.Disposal, useExceptionHandling: true);
+
+        var block = Assert.IsType<BoundBlockStatement>(Assert.Single(result.Statements));
+        var locals = block.Statements.OfType<BoundLocalDeclarationStatement>().SelectMany(s => s.Declarators).Select(d => d.Local);
+        var labels = block.Statements.OfType<BoundLabeledStatement>().Select(s => s.Label);
+        Assert.NotEmpty(locals);
+        Assert.NotEmpty(labels);
+        Assert.All(locals, local => Assert.Same(owner, local.ContainingSymbol));
+        Assert.All(labels, label => Assert.Same(owner, label.ContainingSymbol));
+    }
+
+    [Fact]
     public void LabeledTransfersCrossAnInnerLoopWhileUnlabeledTransfersStayInside()
     {
         var host = new Host();
