@@ -54,7 +54,7 @@ internal static class AsyncLowerer
             body = LowerBeforeAsyncRewrite(compilation, method, body);
             body = AsyncProtectedRegionLowerer.Rewrite(method, body);
             if (compilation.IsRuntimeAsyncEnabled)
-                body = RuntimeAsyncLowerer.Rewrite(method, body);
+                body = RuntimeAsyncLowerer.Rewrite(compilation, method, body);
         }
 
         return RewriteMethod(compilation, method, body, analysis);
@@ -80,7 +80,7 @@ internal static class AsyncLowerer
             body = LowerBeforeAsyncRewrite(compilation, lambda, body);
             body = AsyncProtectedRegionLowerer.Rewrite(lambda, body);
             if (compilation.IsRuntimeAsyncEnabled)
-                body = RuntimeAsyncLowerer.Rewrite(lambda, body);
+                body = RuntimeAsyncLowerer.Rewrite(compilation, lambda, body);
         }
 
         if (!analysis.ContainsAwait && !compilation.IsRuntimeAsyncEnabled && !compilation.Options.UseHeapAsyncStateMachines)

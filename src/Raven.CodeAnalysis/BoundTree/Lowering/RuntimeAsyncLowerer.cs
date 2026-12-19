@@ -3,132 +3,78 @@ using System.Linq;
 
 using Raven.CodeAnalysis.Symbols;
 using Raven.CodeAnalysis.Syntax;
+using Raven.CodeAnalysis.Targets;
 
 namespace Raven.CodeAnalysis;
 
-internal static class RuntimeAsyncLowerer
+internal interface RuntimeAsyncServices : OperatorTypeProvider
 {
-    public static BoundBlockStatement Rewrite(Symbol symbol, BoundBlockStatement body)
-    {
-        if (symbol.ContainingAssembly is not SourceAssemblySymbol sourceAssembly)
-            throw new InvalidOperationException("Runtime-async lowering requires a source assembly containing symbol.");
+    NamedTypeSymbol? GetTypeByMetadataName(string metadataName);
+}
 
-        var rewriter = new Rewriter(symbol, sourceAssembly.Compilation);
+internal sealed class RuntimeAsyncLowerer(RuntimeAsyncServices services, Symbol owner) : BoundTreeRewriter
+{
+    private readonly TypeSymbol _unitType = services.GetSpecialType(SpecialType.System_Unit);
+    private int _awaiterOrdinal;
+    private NamedTypeSymbol? _helpers;
+    private MethodSymbol? _safeHelper;
+    private MethodSymbol? _unsafeHelper;
+
+    internal static BoundBlockStatement Rewrite(RuntimeAsyncServices services, Symbol owner, BoundBlockStatement body)
+    {
+        var rewriter = new RuntimeAsyncLowerer(services, owner);
         return (BoundBlockStatement)rewriter.VisitStatement(body)!;
     }
 
-    private sealed class Rewriter : BoundTreeRewriter
+    public override BoundNode? VisitAwaitExpression(BoundAwaitExpression node)
     {
-        private readonly Symbol _containingSymbol;
-        private readonly Compilation _compilation;
-        private readonly TypeSymbol _unitType;
-        private int _awaiterOrdinal;
-
-        public Rewriter(Symbol containingSymbol, Compilation compilation)
+        var expression = VisitExpression(node.Expression) ?? node.Expression;
+        if (DotNetRuntimeAsync.DirectAwaitParameter(expression.Type) is not null)
         {
-            _containingSymbol = containingSymbol;
-            _compilation = compilation;
-            _unitType = compilation.GetSpecialType(SpecialType.System_Unit);
+            if (ReferenceEquals(expression, node.Expression))
+                return node;
+
+            return new BoundAwaitExpression(expression, node.ResultType, node.AwaiterType,
+                node.GetAwaiterMethod, node.GetResultMethod, node.IsCompletedProperty);
         }
 
-        public override BoundNode? VisitAwaitExpression(BoundAwaitExpression node)
+        var awaiter = new SourceLocalSymbol($"<runtimeAwaiter>__{_awaiterOrdinal++}", node.AwaiterType, true,
+            owner, owner.ContainingType, owner.ContainingNamespace, [Location.None], [], isImplicitlyDeclared: true);
+        var getAwaiter = new BoundInvocationExpression(node.GetAwaiterMethod, [], receiver: expression);
+        var declaration = new BoundLocalDeclarationStatement([new BoundVariableDeclarator(awaiter, getAwaiter)]);
+
+        var completed = new BoundMemberAccessExpression(new BoundLocalAccess(awaiter), node.IsCompletedProperty);
+        if (!BoundUnaryOperator.TryLookup(services, SyntaxKind.ExclamationToken, completed.Type!, out var logicalNot))
+            throw new InvalidOperationException("Failed to bind the runtime-async IsCompleted guard.");
+
+        var suspend = new BoundInvocationExpression(ResolveSuspensionHelper(node.AwaiterType), [new BoundLocalAccess(awaiter)]);
+        var suspendIfIncomplete = new BoundIfStatement(new BoundUnaryExpression(logicalNot, completed),
+            new BoundBlockStatement([new BoundExpressionStatement(suspend)]));
+        var getResult = new BoundInvocationExpression(node.GetResultMethod, [],
+            receiver: new BoundLocalAccess(awaiter), requiresReceiverAddress: node.AwaiterType.IsValueType);
+        return new BoundBlockExpression([declaration, suspendIfIncomplete, new BoundExpressionStatement(getResult)],
+            _unitType);
+    }
+
+    // Nested functions are lowered against their own symbol and async mode.
+    public override BoundNode? VisitFunctionExpression(BoundFunctionExpression node) => node;
+
+    private MethodSymbol ResolveSuspensionHelper(TypeSymbol awaiterType)
+    {
+        foreach (var contract in awaiterType.AllInterfaces)
         {
-            var expression = VisitExpression(node.Expression) ?? node.Expression;
-            if (Targets.DotNetRuntimeAsync.DirectAwaitParameter(expression.Type) is not null)
-            {
-                return ReferenceEquals(expression, node.Expression)
-                    ? node
-                    : new BoundAwaitExpression(
-                        expression,
-                        node.ResultType,
-                        node.AwaiterType,
-                        node.GetAwaiterMethod,
-                        node.GetResultMethod,
-                        node.IsCompletedProperty);
-            }
-
-            var awaiterLocal = CreateAwaiterLocal(node.AwaiterType);
-            var getAwaiter = new BoundInvocationExpression(
-                node.GetAwaiterMethod,
-                Array.Empty<BoundExpression>(),
-                receiver: expression);
-            var awaiterDeclaration = new BoundLocalDeclarationStatement(
-                new[] { new BoundVariableDeclarator(awaiterLocal, getAwaiter) });
-
-            var isCompleted = new BoundMemberAccessExpression(
-                new BoundLocalAccess(awaiterLocal),
-                node.IsCompletedProperty);
-            if (!BoundUnaryOperator.TryLookup(
-                    _compilation,
-                    SyntaxKind.ExclamationToken,
-                    isCompleted.Type,
-                    out var logicalNot))
-            {
-                throw new InvalidOperationException("Failed to bind the runtime-async IsCompleted guard.");
-            }
-
-            var suspensionHelper = ResolveSuspensionHelper(node.AwaiterType);
-            var suspend = new BoundInvocationExpression(
-                suspensionHelper,
-                new BoundExpression[] { new BoundLocalAccess(awaiterLocal) });
-            var suspendIfIncomplete = new BoundIfStatement(
-                new BoundUnaryExpression(logicalNot, isCompleted),
-                new BoundBlockStatement(new BoundStatement[] { new BoundExpressionStatement(suspend) }));
-
-            var getResult = new BoundInvocationExpression(
-                node.GetResultMethod,
-                Array.Empty<BoundExpression>(),
-                receiver: new BoundLocalAccess(awaiterLocal),
-                requiresReceiverAddress: node.AwaiterType.IsValueType);
-
-            return new BoundBlockExpression(
-                new BoundStatement[]
-                {
-                    awaiterDeclaration,
-                    suspendIfIncomplete,
-                    new BoundExpressionStatement(getResult)
-                },
-                _unitType);
+            if (contract.ToFullyQualifiedMetadataName() == "System.Runtime.CompilerServices.ICriticalNotifyCompletion")
+                return (_unsafeHelper ??= FindHelper("UnsafeAwaitAwaiter")).Construct(awaiterType);
         }
 
-        public override BoundNode? VisitFunctionExpression(BoundFunctionExpression node)
-        {
-            // Nested functions are lowered against their own symbol and async mode.
-            return node;
-        }
+        return (_safeHelper ??= FindHelper("AwaitAwaiter")).Construct(awaiterType);
+    }
 
-        private MethodSymbol ResolveSuspensionHelper(TypeSymbol awaiterType)
-        {
-            var implementsCriticalNotifyCompletion = awaiterType.AllInterfaces.Any(static @interface =>
-                string.Equals(
-                    @interface.ToFullyQualifiedMetadataName(),
-                    "System.Runtime.CompilerServices.ICriticalNotifyCompletion",
-                    StringComparison.Ordinal));
-            var helperName = implementsCriticalNotifyCompletion ? "UnsafeAwaitAwaiter" : "AwaitAwaiter";
-            var asyncHelpers = _compilation.GetTypeByMetadataName("System.Runtime.CompilerServices.AsyncHelpers")
-                ?? throw new InvalidOperationException("The target runtime does not expose AsyncHelpers.");
-            var helper = asyncHelpers.GetMembers(helperName)
-                .OfType<MethodSymbol>()
-                .Single(method =>
-                    method.IsStatic &&
-                    method.Arity == 1 &&
-                    method.Parameters.Length == 1);
-
-            return helper.Construct(awaiterType);
-        }
-
-        private SourceLocalSymbol CreateAwaiterLocal(TypeSymbol awaiterType)
-        {
-            return new SourceLocalSymbol(
-                $"<runtimeAwaiter>__{_awaiterOrdinal++}",
-                awaiterType,
-                isMutable: true,
-                _containingSymbol,
-                _containingSymbol.ContainingType,
-                _containingSymbol.ContainingNamespace,
-                [Location.None],
-                Array.Empty<SyntaxReference>(),
-                isImplicitlyDeclared: true);
-        }
+    private MethodSymbol FindHelper(string name)
+    {
+        _helpers ??= services.GetTypeByMetadataName("System.Runtime.CompilerServices.AsyncHelpers")
+            ?? throw new InvalidOperationException("The target runtime does not expose AsyncHelpers.");
+        return _helpers.GetMembers(name).OfType<MethodSymbol>().Single(static method =>
+            method.IsStatic && method.Arity == 1 && method.Parameters.Length == 1);
     }
 }

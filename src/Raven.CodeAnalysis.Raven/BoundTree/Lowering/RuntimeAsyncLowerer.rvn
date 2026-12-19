@@ -1,0 +1,83 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Linq.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+import Raven.CodeAnalysis.Targets.*
+
+internal interface RuntimeAsyncServices : OperatorTypeProvider {
+    func GetTypeByMetadataName(metadataName: string) -> NamedTypeSymbol?
+}
+
+internal class RuntimeAsyncLowerer(services: RuntimeAsyncServices, owner: Symbol) : BoundTreeRewriter {
+    private val _unitType: TypeSymbol = services.GetSpecialType(SpecialType.System_Unit)
+
+    private var _awaiterOrdinal: int = 0
+
+    private var _helpers: NamedTypeSymbol? = null
+
+    private var _safeHelper: MethodSymbol? = null
+
+    private var _unsafeHelper: MethodSymbol? = null
+
+    internal static func Rewrite(services: RuntimeAsyncServices, owner: Symbol, body: BoundBlockStatement) -> BoundBlockStatement {
+        let rewriter = RuntimeAsyncLowerer(services, owner)
+        return (rewriter.VisitStatement(body) as BoundBlockStatement) ?? throw InvalidOperationException("Expected a rewritten async block.")
+    }
+
+    override func VisitAwaitExpression(node: BoundAwaitExpression) -> BoundNode? {
+        let expression = VisitExpression(node.Expression) ?? node.Expression
+        if DotNetRuntimeAsync.DirectAwaitParameter(expression.Type) is not null {
+            if Object.ReferenceEquals(expression, node.Expression) {
+                return node
+            }
+            return BoundAwaitExpression(expression, node.ResultType, node.AwaiterType,
+                node.GetAwaiterMethod, node.GetResultMethod, node.IsCompletedProperty)
+        }
+
+        let awaiter = SourceLocalSymbol("<runtimeAwaiter>__${_awaiterOrdinal}", node.AwaiterType, true,
+            owner, owner.ContainingType, owner.ContainingNamespace, [Location.None], [], isImplicitlyDeclared: true)
+        _awaiterOrdinal += 1
+        let getAwaiter = BoundInvocationExpression(node.GetAwaiterMethod, Array.Empty<BoundExpression>(), receiver: expression)
+        let declaration = BoundLocalDeclarationStatement([BoundVariableDeclarator(awaiter, getAwaiter)])
+
+        let completed = BoundMemberAccessExpression(BoundLocalAccess(awaiter), node.IsCompletedProperty)
+        if !BoundUnaryOperator.TryLookup(services, SyntaxKind.ExclamationToken, completed.Type ?? services.ErrorTypeSymbol, out let logicalNot) {
+            throw InvalidOperationException("Failed to bind the runtime-async IsCompleted guard.")
+        }
+
+        let suspend = BoundInvocationExpression(ResolveSuspensionHelper(node.AwaiterType), [BoundLocalAccess(awaiter)])
+        let suspendIfIncomplete = BoundIfStatement(BoundUnaryExpression(logicalNot, completed),
+            BoundBlockStatement([BoundExpressionStatement(suspend)]))
+        let getResult = BoundInvocationExpression(node.GetResultMethod, Array.Empty<BoundExpression>(),
+            receiver: BoundLocalAccess(awaiter), requiresReceiverAddress: node.AwaiterType.IsValueType)
+        return BoundBlockExpression([declaration, suspendIfIncomplete, BoundExpressionStatement(getResult)],
+            _unitType)
+    }
+
+    // Nested functions are lowered against their own symbol and async mode.
+    override func VisitFunctionExpression(node: BoundFunctionExpression) -> BoundNode? => node
+
+    private func ResolveSuspensionHelper(awaiterType: TypeSymbol) -> MethodSymbol {
+        for contract in awaiterType.AllInterfaces {
+            if contract.ToFullyQualifiedMetadataName() == "System.Runtime.CompilerServices.ICriticalNotifyCompletion" {
+                let helper = _unsafeHelper ?? FindHelper("UnsafeAwaitAwaiter")
+                _unsafeHelper = helper
+                return helper.Construct(awaiterType)
+            }
+        }
+
+        let helper = _safeHelper ?? FindHelper("AwaitAwaiter")
+        _safeHelper = helper
+        return helper.Construct(awaiterType)
+    }
+
+    private func FindHelper(name: string) -> MethodSymbol {
+        let helpers = _helpers ?? services.GetTypeByMetadataName("System.Runtime.CompilerServices.AsyncHelpers")
+            ?? throw InvalidOperationException("The target runtime does not expose AsyncHelpers.")
+        _helpers = helpers
+        return helpers.GetMembers(name).OfType<MethodSymbol>().Single(method =>
+            method.IsStatic && method.Arity == 1 && method.Parameters.Length == 1)
+    }
+}

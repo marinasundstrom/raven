@@ -16,6 +16,19 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## .NET runtime async custom awaiters (2026-12-20)
+
+Ported RuntimeAsyncLowerer and passed the current compilation through
+RuntimeAsyncServices for both methods and lambdas. The rewriter resolves
+AsyncHelpers lazily and reuses the ordinary and critical helper definitions
+per body. Each call still closes the helper over its own awaiter type.
+The native neoCLR lowering path has its own contract and was unchanged.
+
+On .NET 11, 135 focused async tests and 6,976 C# parity tests passed.
+The isolated Raven assembly passed IL verification and 172 tests, including
+direct await identity and alternating custom awaiters. The .NET runtime
+execution tests still use the C# compiler.
+
 ## .NET runtime async helper selection (2026-12-15)
 
 Ported direct awaitable classification to Raven. C# lowering and emission now
