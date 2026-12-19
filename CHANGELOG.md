@@ -6,6 +6,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 - 2026-12-20: Resolve constructor calls against accessible overloads before ranking conversions. A private exact match no longer hides a public applicable overload.
 
+- 2026-12-20: Fix .NET runtime async lowering choosing `DisposeAsync` for a synchronous lambda’s `use` declaration when the enclosing method also declares a resource. The lambda now calls `Dispose`.
+
 - 2026-12-20: Preserve the enclosing block’s scope when .NET async lowering adds a completion path for a suspending `catch` or `finally`.
 
 - 2026-12-20: Route conditional branches that leave a protected block through its awaited `finally` in both .NET async lowering modes.

@@ -158,6 +158,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/BoundAwaitAnalysisTests.cs" Link="BoundAwaitAnalysisTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/AsyncProtectedExitsTests.cs" Link="AsyncProtectedExitsTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/ConstructorCandidateLookupTests.cs" Link="ConstructorCandidateLookupTests.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/AsyncUseDeclarationTests.cs" Link="AsyncUseDeclarationTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/AsyncProtectedRegionTests.cs" Link="AsyncProtectedRegionTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/AsyncRethrowTests.cs" Link="AsyncRethrowTests.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Raven.CodeAnalysis.Tests/BoundTree/AsyncMethodAnalysisTests.cs" Link="AsyncMethodAnalysisTests.cs" />

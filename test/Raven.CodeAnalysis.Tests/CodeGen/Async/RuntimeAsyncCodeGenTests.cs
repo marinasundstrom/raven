@@ -15,6 +15,49 @@ public sealed class RuntimeAsyncCodeGenTests
     private const int RuntimeAsyncMethodImplBit = 0x2000;
 
     [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DotNet_SynchronousLambdaOwnsDisposalInsideAsyncUse(bool useRuntimeAsync)
+    {
+        const string code = """
+import System.*
+import System.Threading.Tasks.*
+
+class Probe : IDisposable, IAsyncDisposable {
+    func Dispose() -> unit {
+        Program.Trace += "sync;"
+    }
+
+    func DisposeAsync() -> ValueTask {
+        Program.Trace += "async;"
+        return ValueTask.CompletedTask
+    }
+}
+
+class Program {
+    static var Trace: string = ""
+
+    static async func Run() -> Task {
+        use outer = Probe()
+        let run = () => {
+            use inner = Probe()
+            Program.Trace += "body;"
+        }
+        run()
+        await Task.Yield()
+    }
+}
+""";
+
+        using var loaded = EmitAssembly(code, useRuntimeAsync);
+        var program = loaded.Assembly.GetType("Program", throwOnError: true)!;
+        var task = Assert.IsAssignableFrom<Task>(program.GetMethod("Run")!.Invoke(null, null));
+        await task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("body;sync;async;", program.GetProperty("Trace")!.GetValue(null));
+    }
+
+    [Theory]
     [InlineData("Task", "{}")]
     [InlineData("ValueTask", "{}")]
     [InlineData("Task", "{ return await Task.FromResult(()).ConfigureAwait(false) }")]

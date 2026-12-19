@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Async resource declaration lowering (2026-12-20)
+
+Extract AsyncUseDeclarationLowerer and port it to Raven. Leave lambda and
+local function bodies to their own lowering pass. Before the fix a synchronous
+lambda inside an async method disposed its resource asynchronously when runtime
+async was enabled. The .NET regression now observes synchronous disposal inside
+the lambda and asynchronous disposal in the enclosing method in both modes.
+
+Validation passed for 201 focused .NET tests, 6,998 C# parity tests and 194
+isolated Raven tests with IL verification. The isolated run exercises the
+rewriter. The runtime regression uses the C# bootstrap compiler.
+
 ## Constructor accessibility during overload resolution (2026-12-20)
 
 Porting async resource lowering exposed a private exact-match constructor hiding

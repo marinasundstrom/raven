@@ -348,54 +348,6 @@ internal static class AsyncLowerer
         }
     }
 
-    private sealed class AsyncUseDeclarationLowerer : BoundTreeRewriter
-    {
-        private readonly Compilation _compilation;
-
-        public AsyncUseDeclarationLowerer(Compilation compilation)
-        {
-            _compilation = compilation ?? throw new ArgumentNullException(nameof(compilation));
-        }
-
-        public BoundBlockStatement Rewrite(BoundBlockStatement body)
-        {
-            return (BoundBlockStatement)VisitBlockStatement(body)!;
-        }
-
-        public override BoundNode DefaultVisit(BoundNode boundNode)
-        {
-            return boundNode;
-        }
-
-        public override BoundNode? VisitBlockStatement(BoundBlockStatement node)
-        {
-            if (node is null)
-                return null;
-
-            var scope = RewriteScope(node.Statements, node.LocalsToDispose);
-            return new BoundBlockStatement(scope.Statements, scope.LocalsToDispose, node.IntroduceILScope);
-        }
-
-        public override BoundNode? VisitBlockExpression(BoundBlockExpression node)
-        {
-            if (node is null)
-                return null;
-
-            var scope = RewriteScope(node.Statements, node.LocalsToDispose);
-            return new BoundBlockExpression(scope.Statements, node.UnitType, scope.LocalsToDispose, node.IntroduceILScope);
-        }
-
-        private UseScope RewriteScope(IEnumerable<BoundStatement> statements, ImmutableArray<LocalSymbol> locals)
-        {
-            var items = statements.ToImmutableArray();
-            var rewritten = ImmutableArray.CreateBuilder<BoundStatement>(items.Length);
-            foreach (var statement in items)
-                rewritten.Add((BoundStatement)VisitStatement(statement)!);
-
-            return new UseDeclarationLowering(_compilation, UseDisposalMode.Await).Rewrite(rewritten.MoveToImmutable(), locals);
-        }
-    }
-
     private static AsyncRewriteResult RewriteMethod(
         Compilation compilation,
         SourceMethodSymbol method,

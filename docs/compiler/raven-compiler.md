@@ -310,6 +310,10 @@ What runtime-async fills:
   When the lowerer adds a completion path, it preserves the enclosing block’s
   scope and disposal locals. For a bare rethrow in a suspending handler, it
   captures the original exception before evaluating the catch guard.
+- Disposal follows the callable that declares the resource. When a synchronous
+  lambda declares `use` inside an async method, the lambda calls `Dispose`
+  even if both the resource and the enclosing method support asynchronous
+  disposal. The enclosing method can still await its own `DisposeAsync` calls.
 - `Task` and `Task<int>` entry points are bootstrapped with `AsyncHelpers.HandleAsyncEntryPoint(...)` when targeting a .NET 11 runtime surface that exposes it.
 - .NET 11 runtime provides the core async suspension/resume machinery, reducing compiler-generated state-machine complexity.
 - Await support for core BCL shapes is now direct (`Task`, `Task<T>`, `ValueTask`, `ValueTask<T>`, and configured awaitables).
