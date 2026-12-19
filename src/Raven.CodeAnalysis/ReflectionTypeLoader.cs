@@ -56,6 +56,17 @@ internal class ReflectionTypeLoader(ReflectionTypeServices services, Func<System
     NamedTypeSymbol? ReflectionAttributeTypeProvider.GetTypeByMetadataName(string metadataName)
         => services.GetTypeByMetadataName(metadataName);
 
+    public NamedTypeSymbol? ResolveBaseType(System.Reflection.TypeInfo type)
+    {
+        if (type.BaseType is not { } baseType || ResolveType(baseType) is not NamedTypeSymbol resolved)
+            return null;
+
+        if (baseType.IsGenericType && TryGetDeclaredNullableFlags(type.GetCustomAttributesData(), type, out var flags))
+            return ApplyExplicitNullableFlags(resolved, flags).GetNonNullableType() as NamedTypeSymbol;
+
+        return resolved;
+    }
+
     public ImmutableArray<NamedTypeSymbol> ResolveInterfaces(System.Reflection.TypeInfo type)
     {
         var declarations = readInterfaces?.Invoke(type) ?? default;

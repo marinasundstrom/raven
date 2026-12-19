@@ -917,7 +917,7 @@ internal partial class PENamedTypeSymbol : PESymbol, NamedTypeSymbol, ICliRuntim
 
     public SpecialType SpecialType => _reflectionTypeLoader.GetMetadataSpecialType(_typeInfo.AsType());
 
-    public NamedTypeSymbol? BaseType => _baseType ??= (_typeInfo.BaseType is not null ? (NamedTypeSymbol?)_reflectionTypeLoader.ResolveType(_typeInfo.BaseType) : null);
+    public NamedTypeSymbol? BaseType => _baseType ??= _reflectionTypeLoader.ResolveBaseType(_typeInfo);
 
     public TypeKind TypeKind { get; }
 

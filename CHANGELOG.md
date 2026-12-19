@@ -4,6 +4,8 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- 2026-12-20: Preserve nullable arguments on generic base classes across .NET assembly boundaries so overrides see the declared return type.
+
 - 2026-12-20: Resolve constructor calls against accessible overloads before ranking conversions. A private exact match no longer hides a public applicable overload.
 
 - 2026-12-20: Fix .NET runtime async lowering choosing `DisposeAsync` for a synchronous lambda’s `use` declaration when the enclosing method also declares a resource. The lambda now calls `Dispose`.

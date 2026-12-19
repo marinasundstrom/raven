@@ -796,12 +796,7 @@ internal partial open class PENamedTypeSymbol : PESymbol, NamedTypeSymbol, ICliR
     val SpecialType: SpecialType => _reflectionTypeLoader.GetMetadataSpecialType(_typeInfo.AsType())
 
     val BaseType: NamedTypeSymbol? => {
-        _baseType ??= ((if let reflectedBase: Type = _typeInfo.BaseType {
-            (NamedTypeSymbol?)_reflectionTypeLoader.ResolveType(reflectedBase)
-        } else {
-            null
-        }
-        ))
+        _baseType ??= _reflectionTypeLoader.ResolveBaseType(_typeInfo)
         _baseType
     }
 

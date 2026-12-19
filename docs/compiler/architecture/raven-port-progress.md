@@ -16,6 +16,18 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Nullable arguments in generic base signatures (2026-12-20)
+
+A nullable visitor result was lost at an assembly boundary. Emit the .NET
+base transform on the derived declaration and decode it in both reflection
+loaders. Keep the nominal base non-null and avoid changing the cached CLR type.
+The cross-assembly override regression failed on the imported argument before
+the fix. The C# fixture also covers two declarations sharing the same CLR base.
+
+Validation passed for 83 focused .NET tests, 6,999 C# parity tests and 78
+isolated Raven reflection tests. The emitter is still C# only. Native neoCLR
+base annotations remain a separate metadata gap.
+
 ## Async resource declaration lowering (2026-12-20)
 
 Extract AsyncUseDeclarationLowerer and port it to Raven. Leave lambda and

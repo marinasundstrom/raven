@@ -17,5 +17,7 @@ internal interface ReflectionNamedTypeProvider : ReflectionMethodTypeProvider,
 
     TypeParameterSymbol ResolveTypeParameter(Type type, NamedTypeSymbol declaringType);
 
+    NamedTypeSymbol? ResolveBaseType(System.Reflection.TypeInfo type);
+
     ImmutableArray<NamedTypeSymbol> ResolveInterfaces(System.Reflection.TypeInfo type);
 }

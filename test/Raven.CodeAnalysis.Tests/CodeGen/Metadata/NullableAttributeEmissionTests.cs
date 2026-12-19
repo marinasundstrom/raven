@@ -17,6 +17,31 @@ namespace Raven.CodeAnalysis.Tests.CodeGen;
 public class NullableAttributeEmissionTests
 {
     [Fact]
+    [Trait("Target", "DotNet")]
+    public void GenericBase_PreservesNullableOverrideContractAcrossAssemblies()
+    {
+        var options = new CompilationOptions(OutputKind.DynamicallyLinkedLibrary);
+        var library = Compilation.Create("Visitors", [SyntaxTree.ParseText("""
+            open class Visitor<T> {
+                virtual func Visit() -> T { throw System.Exception() }
+            }
+            open class Rewriter : Visitor<string?> { }
+            """)], options).AddReferences(TestMetadataReferences.Default);
+        using var stream = new MemoryStream();
+        var result = library.Emit(stream);
+        Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+        Assert.True(library.GetTypeByMetadataName("Rewriter")!.BaseType!.TypeArguments.Single().IsNullable);
+
+        var consumer = Compilation.Create("Consumer", [SyntaxTree.ParseText("""
+            class Concrete : Rewriter {
+                override func Visit() -> string? => null
+            }
+            """)], options).AddReferences([.. TestMetadataReferences.Default, MetadataReference.CreateFromImage(stream.ToArray())]);
+        Assert.True(consumer.GetTypeByMetadataName("Rewriter")!.BaseType!.TypeArguments.Single().IsNullable);
+        Assert.Empty(consumer.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
+    }
+
+    [Fact]
     public void GeneratedRecordEquals_NullGuardsIgnoreCustomOperators()
     {
         var compilation = Compilation.Create("RecordNullGuard", [SyntaxTree.ParseText("""

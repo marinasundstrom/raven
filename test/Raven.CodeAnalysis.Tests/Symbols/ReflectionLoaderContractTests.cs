@@ -9,6 +9,25 @@ namespace Raven.CodeAnalysis.Tests.Symbols;
 [Trait("Target", "DotNet")]
 public sealed class ReflectionLoaderContractTests
 {
+    private sealed class NullableItems : List<string?>;
+
+    private sealed class RequiredItems : List<string>;
+
+    [Fact]
+    public void BaseTypeAnnotationsAreSpecificToTheDerivedDeclaration()
+    {
+        var loader = CreateLoader();
+        var nullable = loader.ResolveBaseType(typeof(NullableItems).GetTypeInfo());
+        var required = loader.ResolveBaseType(typeof(RequiredItems).GetTypeInfo());
+
+        Assert.NotNull(nullable);
+        Assert.NotNull(required);
+        Assert.False(nullable.IsNullable);
+        Assert.True(nullable.TypeArguments.Single().IsNullable);
+        Assert.False(required.TypeArguments.Single().IsNullable);
+        Assert.Null(loader.ResolveBaseType(typeof(object).GetTypeInfo()));
+    }
+
     [Theory]
     [InlineData(typeof(int))]
     [InlineData(typeof(string))]

@@ -1383,6 +1383,8 @@ internal class TypeGenerator
     {
         CodeGen.ApplyCustomAttributes(TypeSymbol.GetAttributes(), attribute => TypeBuilder!.SetCustomAttribute(attribute));
         CodeGen.ApplyNullableContextAttribute(TypeBuilder!.SetCustomAttribute);
+        if (TypeSymbol.BaseType is { IsGenericType: true } baseType)
+            CodeGen.ApplyNullableAttribute(baseType, TypeBuilder!.SetCustomAttribute);
         ApplyDefaultIndexerMemberAttribute();
         ApplyExtensionContainerAttribute();
     }

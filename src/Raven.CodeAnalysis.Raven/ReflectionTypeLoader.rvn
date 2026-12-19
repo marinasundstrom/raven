@@ -57,6 +57,21 @@ internal open class ReflectionTypeLoader(services: ReflectionTypeServices, readI
 
     func ReflectionAttributeTypeProvider.GetTypeByMetadataName(metadataName: string) -> NamedTypeSymbol? => services.GetTypeByMetadataName(metadataName)
 
+    func ResolveBaseType(type: System.Reflection.TypeInfo) -> NamedTypeSymbol? {
+        let baseType: Type = type.BaseType else {
+            return null
+        }
+        let resolved: NamedTypeSymbol = ResolveType(baseType) else {
+            return null
+        }
+
+        if baseType.IsGenericType && TryGetDeclaredNullableFlags(type.GetCustomAttributesData(), type, out let flags) {
+            return ApplyExplicitNullableFlags(resolved, flags).GetNonNullableType() as NamedTypeSymbol
+        }
+
+        return resolved
+    }
+
     func ResolveInterfaces(type: System.Reflection.TypeInfo) -> ImmutableArray<NamedTypeSymbol> {
         let declarations = readInterfaces?.Invoke(type) ?? default
         if declarations.IsDefault {

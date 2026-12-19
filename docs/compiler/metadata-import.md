@@ -307,6 +307,21 @@ projector and host handles. Native-only import does not open a .NET session.
 See [bootstrap target boundaries](architecture/bootstrap-target-boundaries.md).
 Historical checkpoints below retain their original implementation names.
 
+## Nullable generic base classes
+
+For .NET metadata, a derived class carries the nullable transform for its
+generic base signature. For example, emitting `Rewriter : Visitor<string?>`
+places the transform on `Rewriter`. The reflection loader applies the declared
+flags or enclosing nullable context to the resolved base type before exposing
+`BaseType`. The base itself remains nominal. The annotated arguments participate
+in substitution, so a consumer can override a method returning `T` with a
+`string?` return type. The loader keeps annotations specific to each declaration
+even when two classes share the same CLR base type.
+
+This also applies to CLI references used by neoCLR. Native neoCLR currently
+maps the base type without a separate nullable transform. Revisit this when
+native metadata can supply annotations for inheritance edges.
+
 ## Nullable interface declarations
 
 The .NET metadata session captures each selected module's metadata image when it

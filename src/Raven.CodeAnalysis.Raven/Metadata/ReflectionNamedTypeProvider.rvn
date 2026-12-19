@@ -16,5 +16,7 @@ internal interface ReflectionNamedTypeProvider : ReflectionMethodTypeProvider,
 
     func ResolveTypeParameter(type: Type, declaringType: NamedTypeSymbol) -> TypeParameterSymbol
 
+    func ResolveBaseType(type: System.Reflection.TypeInfo) -> NamedTypeSymbol?
+
     func ResolveInterfaces(type: System.Reflection.TypeInfo) -> ImmutableArray<NamedTypeSymbol>
 }
