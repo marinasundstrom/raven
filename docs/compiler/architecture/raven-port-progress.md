@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## .NET exception dispatch across suspension (2026-12-20)
+
+Ported bare rethrow discovery and rewriting, keeping nested handlers and
+callables independent. DotNetExceptionDispatch resolves the instance Throw
+and static Capture methods and builds the terminal rethrow used by both
+moved catches and suspending finally blocks. The C# coordinator caches that
+contract per body and checks each catch for suspension only once.
+
+On .NET 11, 106 focused tests and 6,989 C# parity tests passed. The isolated
+Raven assembly passed IL verification and 185 tests. A C# compiler runtime
+test combined synchronous and suspending catches with an awaited finally
+in both async modes, including identity of the rethrown exception.
+This .NET exception mechanism does not imply catch support on neoCLR.
+
 ## Protected async returns and conditional branches (2026-12-20)
 
 Ported the exit rewriter and skipped its traversal when no exits need

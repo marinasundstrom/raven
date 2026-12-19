@@ -359,6 +359,46 @@ class Program {
     [Trait("Target", "DotNet")]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task DotNet_AsyncMixedHandlersPreserveExceptionAcrossRethrowAndFinally(bool useRuntimeAsync)
+    {
+        const string code = """
+import System.*
+import System.Threading.Tasks.*
+
+class Program {
+    static async func Run(error: Exception) -> Task<string> {
+        try {
+            throw error
+        } catch (ArgumentException argument) {
+            return "immediate"
+        } catch (InvalidOperationException failure) {
+            await Task.Yield()
+            throw
+        } catch (Exception other) {
+            await Task.Yield()
+            return other.Message
+        } finally {
+            await Task.Yield()
+        }
+    }
+}
+""";
+
+        using var loaded = EmitAssembly(code, useRuntimeAsync);
+        var method = loaded.Assembly.GetType("Program", throwOnError: true)!.GetMethod("Run")!;
+        Task<string> Run(Exception ex) => Assert.IsAssignableFrom<Task<string>>(method.Invoke(null, [ex]))
+            .WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal("immediate", await Run(new ArgumentException()));
+        var original = new InvalidOperationException("original");
+        Assert.Same(original, await Assert.ThrowsAsync<InvalidOperationException>(() => Run(original)));
+        Assert.Equal("fallback", await Run(new Exception("fallback")));
+    }
+
+    [Theory]
+    [Trait("Target", "DotNet")]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task DotNet_AwaitInFinallyCompletesBeforeContinueAndBreak(bool useRuntimeAsync)
     {
         const string code = """
