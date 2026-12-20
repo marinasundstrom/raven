@@ -1,0 +1,358 @@
+namespace Raven.CodeAnalysis
+
+import System.*
+import System.Collections.Generic.*
+import System.Collections.Immutable.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal open partial class TypeMemberBinder {
+    func BindEventDeclaration(eventDecl: EventDeclarationSyntax) -> Dictionary<AccessorDeclarationSyntax, Binder> {
+        let eventType = ResolveTypeSyntaxForSignature(self, eventDecl.Type.Type, RefKind.None)
+        let modifiers = eventDecl.Modifiers
+        ReportOpenMemberModifier(modifiers, "event", eventDecl.Identifier.ValueText)
+        ReportRedundantPublicModifierIfNeeded(modifiers)
+        var isStatic = false
+        var isAbstract = false
+        var isVirtual = false
+        var isOverride = false
+        var isSealed = false
+        var isPartial = false
+        var hasNewModifier = false
+        var hasInternalModifier = false
+        for modifier in modifiers {
+            modifier.Kind match {
+                SyntaxKind.StaticKeyword => isStatic = true
+                SyntaxKind.AbstractKeyword => isAbstract = true
+                SyntaxKind.VirtualKeyword => isVirtual = true
+                SyntaxKind.OverrideKeyword => isOverride = true
+                SyntaxKind.SealedKeyword or SyntaxKind.FinalKeyword => isSealed = true
+                SyntaxKind.PartialKeyword => isPartial = true
+                SyntaxKind.NewKeyword => hasNewModifier = true
+                SyntaxKind.InternalKeyword => hasInternalModifier = true
+                _ => {}
+            }
+        }
+
+        var eventAccessibility = AccessibilityUtilities.DetermineAccessibility(modifiers, GetDefaultMemberAccessibility())
+        let explicitInterfaceSpecifier = eventDecl.ExplicitInterfaceSpecifier
+        let identifierToken = ResolveExplicitInterfaceIdentifier(eventDecl.Identifier, explicitInterfaceSpecifier)
+        let eventName = identifierToken.ValueText
+        let location = identifierToken.GetLocation()
+        ReportMemberNameMatchesContainingTypeIfNeeded(eventName, location)
+        var metadataName = eventName
+        var explicitInterfaceType: NamedTypeSymbol? = null
+        var explicitInterfaceMetadataName: string? = null
+        var explicitInterfaceEvent: EventSymbol? = null
+
+        let isExtensionContainer = IsExtensionContainer
+        let isExtensionMember = isExtensionContainer && !isStatic
+        if isPartial && _containingType is not SourceNamedTypeSymbol { HasPartialModifier: true } {
+            DiagnosticBagExtensions.ReportPartialEventRequiresPartialType(_diagnostics, eventName, location)
+        }
+
+        if isExtensionContainer {
+            isAbstract = false
+            isVirtual = false
+            isOverride = false
+            isSealed = false
+            eventAccessibility = if hasInternalModifier then Accessibility.Internal else Accessibility.Public
+        }
+
+        if isPartial {
+            if isExtensionContainer {
+                DiagnosticBagExtensions.ReportModifierNotValidOnMember(_diagnostics, "partial", "extension event", eventName, location)
+            }
+
+            if _containingType.TypeKind == TypeKind.Interface {
+                DiagnosticBagExtensions.ReportModifierNotValidOnMember(_diagnostics, "partial", "interface event", eventName, location)
+            }
+
+            if explicitInterfaceSpecifier is not null {
+                DiagnosticBagExtensions.ReportModifierNotValidOnMember(_diagnostics, "partial", "explicit interface event", eventName, location)
+            }
+
+            if isAbstract {
+                DiagnosticBagExtensions.ReportModifierNotValidOnMember(_diagnostics, "partial", "abstract event", eventName, location)
+            }
+        }
+
+        if let specifier: ExplicitInterfaceSpecifierSyntax = explicitInterfaceSpecifier {
+            let resolved = ResolveNamedTypeSyntax(self, specifier.Name)
+            if resolved is NamedTypeSymbol { TypeKind: TypeKind.Interface } interfaceType {
+                explicitInterfaceType = interfaceType
+                let interfaceMetadataName = GetInterfaceMetadataName(interfaceType)
+                metadataName = "${interfaceMetadataName}.${eventName}"
+                explicitInterfaceMetadataName = interfaceMetadataName
+                eventAccessibility = Accessibility.Private
+                if !ImplementsInterface(interfaceType) {
+                    DiagnosticBagExtensions.ReportContainingTypeDoesNotImplementInterface(_diagnostics, _containingType.Name,
+                        interfaceType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), specifier.Name.GetLocation())
+                }
+
+                explicitInterfaceEvent = FindExplicitInterfaceEventImplementation(interfaceType, eventName, eventType)
+                if explicitInterfaceEvent is null {
+                    DiagnosticBagExtensions.ReportExplicitInterfaceMemberNotFound(_diagnostics,
+                        interfaceType.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat), eventName, location)
+                }
+            } else {
+                DiagnosticBagExtensions.ReportExplicitInterfaceSpecifierMustBeInterface(_diagnostics, specifier.Name.GetLocation())
+            }
+        }
+
+        if explicitInterfaceType is not null {
+            isStatic = false
+            isVirtual = false
+            isOverride = false
+            isSealed = false
+            isAbstract = false
+        }
+
+        ReportInstanceMemberInStaticTypeIfNeeded(isStatic, eventName, location)
+        ValidateInheritanceModifiers(ref isAbstract, ref isVirtual, isOverride, ref isSealed, isStatic, eventName, location)
+        ValidateAbstractMemberInNonAbstractType(isAbstract, eventName, location)
+        if isSealed && !isOverride && _containingType.TypeKind != TypeKind.Interface {
+            DiagnosticBagExtensions.ReportSealedMemberMustOverride(_diagnostics, eventName, location)
+            isSealed = false
+        }
+
+        if isStatic && (isVirtual || isOverride) {
+            if isVirtual {
+                DiagnosticBagExtensions.ReportStaticMemberCannotBeVirtualOrOverride(_diagnostics, eventName, "virtual", location)
+            }
+
+            if isOverride {
+                DiagnosticBagExtensions.ReportStaticMemberCannotBeVirtualOrOverride(_diagnostics, eventName, "override", location)
+            }
+
+            isVirtual = false
+            isOverride = false
+            isSealed = false
+        }
+
+        if isVirtual && !isOverride && _containingType.IsClosed && _containingType.TypeKind != TypeKind.Interface {
+            DiagnosticBagExtensions.ReportVirtualMemberInClosedType(_diagnostics, eventName, _containingType.Name, location)
+            isVirtual = false
+        }
+
+        let memberName = GetMemberDisplayName(eventName)
+        ValidateTypeAccessibility(eventType, eventAccessibility, "event", memberName, "event", eventDecl.Type.Type.GetLocation())
+        let receiverType: TypeSymbol? = if isExtensionMember then GetExtensionReceiverType() else null
+        if receiverType is TypeSymbol receiver && _extensionReceiverTypeSyntax is TypeSyntax receiverSyntax {
+            ValidateTypeAccessibility(receiver, eventAccessibility, "event", memberName, "receiver", receiverSyntax.GetLocation())
+        }
+
+        var hasBody = false
+        var allBodies = eventDecl.AccessorList is not null
+        if let list: AccessorListSyntax = eventDecl.AccessorList {
+            for accessor in list.Accessors {
+                let body = accessor.Body is not null || accessor.ExpressionBody is not null
+                hasBody = hasBody || body
+                allBodies = allBodies && body
+            }
+        }
+
+        if _containingType.TypeKind == TypeKind.Interface && explicitInterfaceType is null {
+            isAbstract = isAbstract || (!allBodies && !isStatic)
+            ValidateInterfaceMemberAccessibility(eventAccessibility, allBodies, isStatic, isAbstract, ref isVirtual, isSealed, eventName, location)
+        }
+
+        // Reuse a complementary part before constructing its accessors. Their value
+        // parameters and body binders must belong to the published methods.
+        var existingEvent: SourceEventSymbol? = null
+        if !isExtensionContainer && explicitInterfaceType is null &&
+            Compilation!.TryGetEventSymbol(eventDecl, out let registered) &&
+            registered is SourceEventSymbol existing && ReferenceEquals(existing.ContainingType, _containingType) &&
+            SymbolEqualityComparer.Default.Equals(existing.Type, eventType) {
+            existingEvent = existing
+        }
+
+        for member in _containingType.GetMembers(eventName) {
+            let other: EventSymbol = member else {
+                continue
+            }
+
+            if ReferenceEquals(other, existingEvent) || other.IsStatic != isStatic || other.MetadataName != metadataName ||
+                !TypesMatchForExplicitImplementation(other.Type, eventType) || IsSameEffectiveDeclaration(other, eventDecl) {
+                continue
+            }
+
+            if isPartial && existingEvent is null && other is SourceEventSymbol { IsPartialMember: true } part &&
+                !(if hasBody then part.HasPartialImplementation else part.HasPartialDefinition) {
+                existingEvent = part
+                part.AddDeclaration(eventDecl.GetLocation(), eventDecl.GetReference(), preferAsPrimary: hasBody)
+            } else {
+                DiagnosticBagExtensions.ReportTypeAlreadyDefinesMember(_diagnostics, _containingType.Name, eventName, location)
+            }
+            break
+        }
+
+        let eventSymbol = existingEvent ?? SourceEventSymbol(eventName, eventType, _containingType, _containingType,
+            NamespaceSymbolExtensions.AsSourceNamespace(CurrentNamespace), [eventDecl.GetLocation()], [eventDecl.GetReference()],
+            isStatic: isStatic, metadataName: metadataName, declaredAccessibility: eventAccessibility)
+        if isExtensionMember {
+            eventSymbol.MarkDeclaredInExtension(receiverType)
+        }
+
+        if isPartial {
+            SemanticModel.RegisterEventSymbol(eventDecl, eventSymbol)
+            if hasBody {
+                eventSymbol.MarkAsPartialImplementation()
+            } else {
+                eventSymbol.MarkAsPartialDefinition()
+            }
+        } else if !hasBody && !isExtensionContainer && _containingType.TypeKind != TypeKind.Interface &&
+            eventSymbol.BackingField is null {
+            eventSymbol.SetBackingField(SourceFieldSymbol("<${eventSymbol.Name}>k__BackingField", eventType, isStatic, true, false, null,
+                _containingType, _containingType, NamespaceSymbolExtensions.AsSourceNamespace(CurrentNamespace),
+                [eventDecl.GetLocation()], [eventDecl.GetReference()], declaredAccessibility: Accessibility.Private))
+        }
+
+        var overridden: EventSymbol? = null
+        if isOverride {
+            let candidate = FindEventOverrideCandidate(eventName, eventType, isStatic)
+            if candidate is not EventSymbol { AddMethod: { IsVirtual: true } } {
+                DiagnosticBagExtensions.ReportOverrideMemberNotFound(_diagnostics, eventName, "event", location)
+            } else if candidate is EventSymbol { AddMethod: { IsFinal: true } } sealedAdder {
+                DiagnosticBagExtensions.ReportCannotOverrideSealedMember(_diagnostics, eventName, sealedAdder.Name, location)
+            } else if candidate is not EventSymbol { RemoveMethod: { IsVirtual: true } } {
+                DiagnosticBagExtensions.ReportOverrideMemberNotFound(_diagnostics, eventName, "event", location)
+            } else if candidate is EventSymbol { RemoveMethod: { IsFinal: true } } sealedRemover {
+                DiagnosticBagExtensions.ReportCannotOverrideSealedMember(_diagnostics, eventName, sealedRemover.Name, location)
+            } else {
+                overridden = candidate
+            }
+
+            isVirtual = overridden is not null
+            isSealed = isSealed && isVirtual
+        } else if explicitInterfaceType is null && !isExtensionContainer && !hasNewModifier {
+            let hidden = FindEventOverrideCandidate(eventName, eventType, isStatic)
+            ReportMemberHidingIfNeeded(hidden, eventName, hasNewModifier, location)
+        }
+
+        let binders = Dictionary<AccessorDeclarationSyntax, Binder>()
+        var addMethod: SourceMethodSymbol? = null
+        var removeMethod: SourceMethodSymbol? = null
+        let prefix = if let qualifier: string = explicitInterfaceMetadataName then qualifier + "." else string.Empty
+        if let accessorList: AccessorListSyntax = eventDecl.AccessorList {
+            for accessor in accessorList.Accessors {
+                let isAdd = accessor.Kind == SyntaxKind.AddAccessorDeclaration
+                if !isAdd && accessor.Kind != SyntaxKind.RemoveAccessorDeclaration {
+                    continue
+                }
+
+                let method = BindEventAccessor(eventSymbol, accessor, isAdd, prefix, isVirtual, isSealed, isAbstract,
+                    overridden, explicitInterfaceType, explicitInterfaceEvent, location, binders)
+                if isAdd {
+                    addMethod = method
+                } else {
+                    removeMethod = method
+                }
+            }
+        } else {
+            addMethod = BindEventAccessor(eventSymbol, eventDecl, true, prefix, isVirtual, isSealed, isAbstract,
+                overridden, explicitInterfaceType, explicitInterfaceEvent, location, binders)
+            removeMethod = BindEventAccessor(eventSymbol, eventDecl, false, prefix, isVirtual, isSealed, isAbstract,
+                overridden, explicitInterfaceType, explicitInterfaceEvent, location, binders)
+        }
+
+        eventSymbol.SetAccessors(addMethod, removeMethod)
+        return binders
+    }
+
+    private func BindEventAccessor(owner: SourceEventSymbol, syntax: SyntaxNode, isAdd: bool,
+        prefix: string, isVirtual: bool, isSealed: bool, isAbstract: bool, overridden: EventSymbol?,
+        interfaceType: NamedTypeSymbol?, interfaceEvent: EventSymbol?, location: Location,
+        binders: Dictionary<AccessorDeclarationSyntax, Binder>) -> SourceMethodSymbol {
+        let accessor = syntax as AccessorDeclarationSyntax
+        let name = prefix + (if isAdd then "add_" else "remove_") + owner.Name
+        let inherited = if isAdd then overridden?.AddMethod else overridden?.RemoveMethod
+        let sealedAccessor = isSealed && (inherited is not null || _containingType.TypeKind == TypeKind.Interface)
+        let hasBody = accessor?.Body is not null || accessor?.ExpressionBody is not null
+        if isAbstract && hasBody {
+            DiagnosticBagExtensions.ReportAbstractMemberCannotHaveBody(_diagnostics, name, location)
+        }
+
+        let sourceNamespace = NamespaceSymbolExtensions.AsSourceNamespace(CurrentNamespace)
+        let previous = if isAdd then owner.AddMethod else owner.RemoveMethod
+        let method = if let existing: SourceMethodSymbol = previous {
+            if owner.IsPartialMember && !IsSameEffectiveDeclaration(existing, syntax) {
+                existing.AddDeclaration(syntax.GetLocation(), syntax.GetReference(), preferAsPrimary: hasBody)
+            }
+
+            if !hasBody && owner.HasPartialImplementation {
+                return existing
+            }
+
+            existing.UpdateModifiers(isVirtual, inherited is not null, sealedAccessor, isAbstract)
+            existing
+        } else {
+            SourceMethodSymbol(name, Compilation!.GetSpecialType(SpecialType.System_Unit),
+                ImmutableArray<SourceParameterSymbol>.Empty, owner, _containingType, sourceNamespace,
+                [syntax.GetLocation()], [syntax.GetReference()], isStatic: owner.IsStatic || IsExtensionContainer,
+                methodKind: if isAdd then MethodKind.EventAdd else MethodKind.EventRemove, isVirtual: isVirtual,
+                isOverride: inherited is not null, isSealed: sealedAccessor, isAbstract: isAbstract,
+                declaredAccessibility: owner.DeclaredAccessibility)
+        }
+
+        var binder: MethodBinder? = null
+        let value = SourceParameterSymbol("value", owner.Type, method, _containingType, sourceNamespace,
+            [syntax.GetLocation()], [syntax.GetReference()])
+        if owner.IsDeclaredInExtension && _extensionReceiverTypeSyntax is TypeSyntax receiverSyntax {
+            method.MarkDeclaredInExtension()
+            let typeParameters = CreateExtensionTypeParameters(method)
+            if !typeParameters.IsDefaultOrEmpty {
+                method.SetTypeParameters(typeParameters)
+            }
+
+            let scope = MethodBinder(method, self)
+            binder = scope
+            let receiverType = ResolveTypeSyntaxForSignature(scope, receiverSyntax, RefKind.None)
+            let receiver = SourceParameterSymbol("self", receiverType, method, _containingType, sourceNamespace,
+                [receiverSyntax.GetLocation()], [receiverSyntax.GetReference()])
+            method.SetParameters(ImmutableArray.Create<SourceParameterSymbol>(receiver, value))
+        } else {
+            method.SetParameters(ImmutableArray.Create<SourceParameterSymbol>(value))
+        }
+
+        if interfaceType is NamedTypeSymbol contract && interfaceEvent is EventSymbol target {
+            let slot = if isAdd then target.AddMethod else target.RemoveMethod
+            if let implementation: MethodSymbol = slot {
+                method.SetExplicitInterfaceImplementations(ImmutableArray.Create<MethodSymbol>(implementation))
+            } else if accessor is AccessorDeclarationSyntax declaration {
+                DiagnosticBagExtensions.ReportExplicitInterfaceMemberNotFound(_diagnostics,
+                    contract.ToDisplayStringKeywordAware(SymbolDisplayFormat.MinimallyQualifiedFormat),
+                    owner.Name, declaration.Keyword.GetLocation())
+            }
+        }
+
+        if let parent: MethodSymbol = inherited {
+            method.SetOverriddenMethod(parent)
+        }
+
+        method.MarkSignatureBindingComplete()
+        if let body: AccessorDeclarationSyntax = accessor {
+            binders[body] = MethodBodyBinder(method, binder ?? MethodBinder(method, self))
+        }
+
+        return method
+    }
+
+    private func FindEventOverrideCandidate(name: string, eventType: TypeSymbol, isStatic: bool) -> EventSymbol? {
+        let type = StripNullableReference(eventType)
+        var current = _containingType.BaseType
+        while let parent: NamedTypeSymbol = current {
+            SemanticModel.TryEnsureSourceTypeMemberSignatureDeclared(parent, name, out let lookupType)
+            for member in lookupType.GetMembers(name) {
+                if member is EventSymbol candidate && candidate.IsStatic == isStatic &&
+                    AccessibilityUtilities.IsAccessible(candidate, _containingType) &&
+                    SymbolEqualityComparer.Default.Equals(StripNullableReference(candidate.Type), type) {
+                    return candidate
+                }
+            }
+            current = parent.BaseType
+        }
+
+        return null
+    }
+}

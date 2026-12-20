@@ -175,8 +175,9 @@ class Button {
 
 ### Auto-implemented events
 
-When an event declaration ends with `;`, the compiler synthesizes a hidden
-backing field and trivial `add`/`remove` accessors. Auto-events are the only
+A field-like event in a concrete class normally gets a hidden backing field
+and synthesized `add`/`remove` accessors. A [partial event declaration](inheritance-and-partial-types.md)
+instead gets its accessors from the implementation part. Auto-events are the only
 events that can be invoked directly, and invocation is only permitted inside
 the declaring type:
 

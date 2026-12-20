@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed partial events synthesizing an unused backing field. Both declaration
+  orders now share the custom accessors. Event declarations no longer report
+  hiding for inaccessible base events or alongside a failed override.
+
 - Fixed explicit interface implementations accepting an incompatible member
   solely because its name was unique. Generic methods now match by type
   parameter position even when the implementation uses different names.

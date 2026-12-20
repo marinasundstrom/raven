@@ -328,7 +328,8 @@ partial class Person {
 ```
 
 Partial events follow the same pattern. Field-like `partial event` declarations act as the declaration part, and the
-implementation part provides `add`/`remove` bodies.
+implementation part provides `add`/`remove` bodies. These are custom events in either declaration order.
+The compiler does not synthesize a backing field for the declaration part.
 
 ```raven
 partial class Notifier {

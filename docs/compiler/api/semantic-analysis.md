@@ -837,9 +837,14 @@ expose abstract accessors. Default interface implementations retain their
 virtual dispatch semantics.
 
 Preliminary event accessors carry the event’s inheritance modifiers.
-Full binding completes the matching source event in place so the published
-symbol owns its accessors and any synthesized backing field. Partial,
-extension and explicit interface events still require the full binder.
+Full binding completes the matching source event and its accessors in place.
+Partial, extension and explicit interface events require the full binder.
+
+Both parts of a partial event resolve to the same event symbol. Each accessor
+owns its implicit `value` parameter and lists its implementation syntax first,
+regardless of syntax tree order. A partial definition contributes no backing
+field. Event hiding checks ignore inaccessible inherited events. An invalid
+override reports its override diagnostic without a second hiding warning.
 
 Preliminary named-type lookup checks enclosing namespaces after the current
 scope and its effective imports, without jumping from the current scope directly

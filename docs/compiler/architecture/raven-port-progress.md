@@ -16,6 +16,22 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port event declaration binding and preserve custom partial events (2026-12-20)
+
+The C# and Raven binders complete existing event symbols and their add and
+remove methods in place. Both use a common accessor path for field-like and
+custom declarations. Partial declarations share one pair of accessors, keep
+the implementation syntax first and no longer create unused backing fields.
+Event hiding ignores inaccessible base events. Failed override resolution
+no longer also reports a hiding warning.
+
+All 198 baseline cases passed. Six of eight new C# tests failed before
+the corrections. Both .NET 11 runs then passed the same 206 focused and
+7,447 parity cases. The hybrid C# host routed event declaration, accessor
+and override binding to IL-verified Raven code. Runtime tests invoked the
+custom accessors and checked emitted storage in both tree orders. These
+checks do not establish native neoCLR execution or a standalone self-build.
+
 ## Port method declaration binding (2026-12-20)
 
 Both implementations now collect method flags in one pass, reserve the
