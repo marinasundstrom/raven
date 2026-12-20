@@ -96,8 +96,7 @@ internal class DeclaredSymbolLookup(semanticModel: SemanticModel) {
                 }
                 if property.Parent is TypeDeclarationSyntax propertyType &&
                     semanticModel.GetDeclaredSymbol(propertyType) is NamedTypeSymbol propertyOwner {
-                    let name = property.ExplicitInterfaceSpecifier?.Identifier ?? property.Identifier
-                    if let candidate: PropertySymbol = LookupMember<PropertySymbol>(propertyOwner, name.ValueText, property) {
+                    if let candidate: PropertySymbol = LookupProperty(propertyOwner, property) {
                         return candidate
                     }
                 }
@@ -227,7 +226,17 @@ internal class DeclaredSymbolLookup(semanticModel: SemanticModel) {
         return null
     }
 
-    private static func LookupEvent(owner: NamedTypeSymbol, declaration: EventDeclarationSyntax) -> EventSymbol? {
+    internal static func LookupProperty(owner: NamedTypeSymbol, declaration: BasePropertyDeclarationSyntax) -> PropertySymbol? =>
+        declaration match {
+            PropertyDeclarationSyntax property => {
+                let name = property.ExplicitInterfaceSpecifier?.Identifier ?? property.Identifier
+                LookupMember<PropertySymbol>(owner, name.ValueText, property)
+            }
+            IndexerDeclarationSyntax indexer => LookupMember<PropertySymbol>(owner, "Item", indexer)
+            _ => null
+        }
+
+    internal static func LookupEvent(owner: NamedTypeSymbol, declaration: EventDeclarationSyntax) -> EventSymbol? {
         let name = declaration.ExplicitInterfaceSpecifier?.Identifier ?? declaration.Identifier
         return LookupMember<EventSymbol>(owner, name.ValueText, declaration)
     }
@@ -243,33 +252,29 @@ internal class DeclaredSymbolLookup(semanticModel: SemanticModel) {
             }
             fallback ??= candidate
         }
-        return fallback
+        // Overloaded indexers share a metadata name. Only an exact declaration is safe.
+        return if declaration is IndexerDeclarationSyntax then null else fallback
     }
 
-    private func LookupAccessorFast(accessor: AccessorDeclarationSyntax) -> MethodSymbol? {
-        if accessor.Ancestors().OfType<PropertyDeclarationSyntax>().FirstOrDefault() is PropertyDeclarationSyntax property &&
-            LookupKnownDeclaredSymbolFast(property) is PropertySymbol owner {
-            if accessor.Kind == SyntaxKind.GetAccessorDeclaration || accessor.Keyword.Kind == SyntaxKind.GetKeyword {
-                return owner.GetMethod
-            }
-            if accessor.Kind is SyntaxKind.SetAccessorDeclaration or SyntaxKind.InitAccessorDeclaration ||
-                accessor.Keyword.Kind is SyntaxKind.SetKeyword or SyntaxKind.InitKeyword {
-                return owner.SetMethod
-            }
-            return null
+    private func LookupAccessorFast(accessor: AccessorDeclarationSyntax) -> MethodSymbol? =>
+        accessor.Parent?.Parent match {
+            PropertyDeclarationSyntax property => LookupAccessor(accessor, LookupKnownDeclaredSymbolFast(property))
+            EventDeclarationSyntax evt => LookupAccessor(accessor, LookupEventFast(evt))
+            _ => null
         }
 
-        if accessor.Ancestors().OfType<EventDeclarationSyntax>().FirstOrDefault() is EventDeclarationSyntax evt &&
-            LookupEventFast(evt) is EventSymbol eventSymbol {
-            if accessor.Kind == SyntaxKind.AddAccessorDeclaration || accessor.Keyword.Kind == SyntaxKind.AddKeyword {
-                return eventSymbol.AddMethod
-            }
-            if accessor.Kind == SyntaxKind.RemoveAccessorDeclaration || accessor.Keyword.Kind == SyntaxKind.RemoveKeyword {
-                return eventSymbol.RemoveMethod
-            }
+    internal static func LookupAccessor(accessor: AccessorDeclarationSyntax, owner: Symbol?) -> MethodSymbol? =>
+        owner match {
+            PropertySymbol property when accessor.Kind == SyntaxKind.GetAccessorDeclaration ||
+                accessor.Keyword.Kind == SyntaxKind.GetKeyword => property.GetMethod
+            PropertySymbol property when accessor.Kind is SyntaxKind.SetAccessorDeclaration or SyntaxKind.InitAccessorDeclaration ||
+                accessor.Keyword.Kind is SyntaxKind.SetKeyword or SyntaxKind.InitKeyword => property.SetMethod
+            EventSymbol evt when accessor.Kind == SyntaxKind.AddAccessorDeclaration ||
+                accessor.Keyword.Kind == SyntaxKind.AddKeyword => evt.AddMethod
+            EventSymbol evt when accessor.Kind == SyntaxKind.RemoveAccessorDeclaration ||
+                accessor.Keyword.Kind == SyntaxKind.RemoveKeyword => evt.RemoveMethod
+            _ => null
         }
-        return null
-    }
 
     private static func RequiresDeclarationBinding(node: SyntaxNode) -> bool =>
         node is AccessorDeclarationSyntax || node is ParameterSyntax { Parent.Parent: CaseDeclarationSyntax }

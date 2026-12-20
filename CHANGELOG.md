@@ -4,6 +4,9 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Fixed semantic queries that could bind a `static init` body to the instance
+  constructor when both initializers were present.
+
 - Early symbol queries now resolve escaped nested namespace names consistently
   with full declaration binding.
 

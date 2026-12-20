@@ -9151,36 +9151,20 @@ public partial class SemanticModel : MacroLoweringServices
         return Compilation.TryGetMethodSymbol(functionStatement, out methodSymbol) && methodSymbol is not null;
     }
 
-    private bool TryResolveAvailableAccessorSymbol(AccessorDeclarationSyntax accessorDeclaration, out MethodSymbol? accessorSymbol)
+    private bool TryResolveAvailableAccessorSymbol(AccessorDeclarationSyntax accessor, [NotNullWhen(true)] out MethodSymbol? symbol)
     {
-        // Indexer overloads share a metadata name. Resolve the owning declaration
-        // before consulting body binders, which can hold a separate accessor symbol.
-        if (accessorDeclaration.Parent?.Parent is IndexerDeclarationSyntax)
-            return TryResolveShallowAccessorSymbol(accessorDeclaration, out accessorSymbol);
+        if (accessor.Parent?.Parent is IndexerDeclarationSyntax)
+            return TryResolveShallowAccessorSymbol(accessor, out symbol);
 
-        accessorSymbol = null;
-
-        if (accessorDeclaration.Ancestors().OfType<PropertyDeclarationSyntax>().FirstOrDefault() is { } propertyDeclaration &&
-            TryGetPropertySymbol(propertyDeclaration, out var propertySymbol))
+        symbol = accessor.Parent?.Parent switch
         {
-            accessorSymbol = accessorDeclaration.Kind == SyntaxKind.GetAccessorDeclaration ||
-                             accessorDeclaration.Keyword.Kind == SyntaxKind.GetKeyword
-                ? propertySymbol.GetMethod
-                : propertySymbol.SetMethod;
-            return accessorSymbol is not null;
-        }
-
-        if (accessorDeclaration.Ancestors().OfType<EventDeclarationSyntax>().FirstOrDefault() is { } eventDeclaration &&
-            TryGetEventSymbol(eventDeclaration, out var eventSymbol))
-        {
-            accessorSymbol = accessorDeclaration.Kind == SyntaxKind.AddAccessorDeclaration ||
-                             accessorDeclaration.Keyword.Kind == SyntaxKind.AddKeyword
-                ? eventSymbol.AddMethod
-                : eventSymbol.RemoveMethod;
-            return accessorSymbol is not null;
-        }
-
-        return false;
+            PropertyDeclarationSyntax property when TryGetPropertySymbol(property, out var owner)
+                => DeclaredSymbolLookup.LookupAccessor(accessor, owner),
+            EventDeclarationSyntax evt when TryGetEventSymbol(evt, out var eventSymbol)
+                => DeclaredSymbolLookup.LookupAccessor(accessor, eventSymbol),
+            _ => null
+        };
+        return symbol is not null;
     }
 
     internal void ReportTopLevelFunctionAlreadyDefined(string name, Location location)
@@ -10565,312 +10549,54 @@ public partial class SemanticModel : MacroLoweringServices
         return true;
     }
 
-    private bool TryGetContainingExecutableOwnerSymbol(
-        SyntaxNode node,
-        out Symbol? symbol)
-    {
-        for (var current = node.Parent; current is not null; current = current.Parent)
-        {
-            switch (current)
-            {
-                case FunctionExpressionSyntax functionExpression:
-                    if (TryGetFunctionExpressionSymbol(functionExpression, out var functionSymbol))
-                    {
-                        symbol = functionSymbol;
-                        return true;
-                    }
-
-                    symbol = null;
-                    return false;
-
-                case BaseConstructorDeclarationSyntax:
-                case BaseMethodDeclarationSyntax:
-                case MacroDeclarationSyntax:
-                case ParameterlessConstructorDeclarationSyntax:
-                case PropertyDeclarationSyntax:
-                case EventDeclarationSyntax:
-                case AccessorDeclarationSyntax:
-                case GlobalStatementSyntax:
-                    return TryGetShallowDeclaredExecutableOwnerSymbol(current, out symbol);
-
-                case CompilationUnitSyntax:
-                    symbol = Compilation.GlobalNamespace;
-                    return true;
-            }
-        }
-
-        symbol = null;
-        return false;
-    }
-
-    private bool TryGetExecutableOwnerSymbol(
-        SyntaxNode node,
-        out Symbol? symbol)
-    {
-        if (!TryGetExecutableOwner(node, out var owner))
-        {
-            symbol = null;
-            return false;
-        }
-
-        switch (owner)
-        {
-            case FunctionExpressionSyntax functionExpression:
-                if (TryGetFunctionExpressionSymbol(functionExpression, out var functionSymbol))
-                {
-                    symbol = functionSymbol;
-                    return true;
-                }
-
-                symbol = null;
-                return false;
-
-            case BaseConstructorDeclarationSyntax:
-            case BaseMethodDeclarationSyntax:
-            case MacroDeclarationSyntax:
-            case ParameterlessConstructorDeclarationSyntax:
-            case PropertyDeclarationSyntax:
-            case EventDeclarationSyntax:
-            case AccessorDeclarationSyntax:
-            case GlobalStatementSyntax:
-                return TryGetShallowDeclaredExecutableOwnerSymbol(owner, out symbol);
-
-            case CompilationUnitSyntax:
-                symbol = Compilation.GlobalNamespace;
-                return true;
-        }
-
-        symbol = null;
-        return false;
-    }
-
-    private bool TryGetShallowDeclaredExecutableOwnerSymbol(
-        SyntaxNode owner,
-        out Symbol? symbol)
-    {
-        switch (owner)
-        {
-            case MethodDeclarationSyntax methodDeclaration when
-                TryResolveMethodSymbolForDeclaration(methodDeclaration, out var methodSymbol):
-                symbol = methodSymbol;
-                return true;
-
-            case MacroDeclarationSyntax macroDeclaration when
-                TryGetMacroSymbol(macroDeclaration, out var macroSymbol):
-                symbol = macroSymbol;
-                return true;
-
-            case BaseConstructorDeclarationSyntax constructorDeclaration when
-                TryResolveShallowConstructorSymbol(constructorDeclaration, out var constructorSymbol):
-                symbol = constructorSymbol;
-                return true;
-
-            case ParameterlessConstructorDeclarationSyntax parameterlessConstructor when
-                TryResolveShallowParameterlessConstructorSymbol(parameterlessConstructor, out var parameterlessConstructorSymbol):
-                symbol = parameterlessConstructorSymbol;
-                return true;
-
-            case PropertyDeclarationSyntax propertyDeclaration when
-                TryResolveShallowPropertySymbol(propertyDeclaration, out var propertySymbol):
-                symbol = propertySymbol;
-                return true;
-
-            case EventDeclarationSyntax eventDeclaration when
-                TryResolveShallowEventSymbol(eventDeclaration, out var eventSymbol):
-                symbol = eventSymbol;
-                return true;
-
-            case AccessorDeclarationSyntax accessorDeclaration when
-                TryResolveShallowAccessorSymbol(accessorDeclaration, out var accessorSymbol):
-                symbol = accessorSymbol;
-                return true;
-
-            case GlobalStatementSyntax:
-                symbol = Compilation.GlobalNamespace;
-                return true;
-        }
-
-        symbol = null;
-        return false;
-    }
-
-    private bool TryResolveShallowConstructorSymbol(
-        BaseConstructorDeclarationSyntax constructorDeclaration,
-        out MethodSymbol? constructorSymbol)
-    {
-        constructorSymbol = null;
-
-        if (constructorDeclaration.Parent is not TypeDeclarationSyntax containingTypeSyntax ||
-            !TryGetClassSymbol(containingTypeSyntax, out var containingType))
-        {
-            return false;
-        }
-
-        var parameterCount = constructorDeclaration.ParameterList?.Parameters.Count ?? 0;
-        var targetTree = constructorDeclaration.SyntaxTree;
-        var targetSpan = constructorDeclaration.Span;
-
-        constructorSymbol = containingType
-            .GetMembers(".ctor")
-            .OfType<MethodSymbol>()
-            .FirstOrDefault(method =>
-                method.Parameters.Length == parameterCount &&
-                method.DeclaringSyntaxReferences.Any(reference =>
-                    reference.SyntaxTree == targetTree &&
-                    reference.Span == targetSpan))
-            ?? containingType
-                .GetMembers(".ctor")
-                .OfType<MethodSymbol>()
-                .FirstOrDefault(method => method.Parameters.Length == parameterCount);
-
-        return constructorSymbol is not null;
-    }
-
     private bool TryResolveShallowParameterlessConstructorSymbol(
-        ParameterlessConstructorDeclarationSyntax constructorDeclaration,
-        out MethodSymbol? constructorSymbol)
+        ParameterlessConstructorDeclarationSyntax declaration,
+        [NotNullWhen(true)] out MethodSymbol? symbol)
     {
-        constructorSymbol = null;
+        if (TryGetMethodSymbol(declaration, out symbol))
+            return true;
 
-        if (constructorDeclaration.Parent is not TypeDeclarationSyntax containingTypeSyntax ||
-            !TryGetClassSymbol(containingTypeSyntax, out var containingType))
-        {
+        if (declaration.Parent is not TypeDeclarationSyntax type || !TryGetClassSymbol(type, out var owner))
             return false;
+
+        var name = HasStaticModifier(declaration.Modifiers) ? ".cctor" : ".ctor";
+        foreach (var member in owner.GetMembers(name))
+        {
+            if (member is not MethodSymbol { Parameters.Length: 0 } candidate)
+                continue;
+            if (SymbolDeclarationUtilities.HasDeclaringSpan(candidate, declaration))
+            {
+                symbol = candidate;
+                return true;
+            }
+            symbol ??= candidate;
         }
-
-        var targetTree = constructorDeclaration.SyntaxTree;
-        var targetSpan = constructorDeclaration.Span;
-
-        constructorSymbol = containingType
-            .GetMembers(".ctor")
-            .OfType<MethodSymbol>()
-            .FirstOrDefault(method =>
-                method.Parameters.Length == 0 &&
-                method.DeclaringSyntaxReferences.Any(reference =>
-                    reference.SyntaxTree == targetTree &&
-                    reference.Span == targetSpan))
-            ?? containingType
-                .GetMembers(".ctor")
-                .OfType<MethodSymbol>()
-                .FirstOrDefault(method => method.Parameters.Length == 0);
-
-        return constructorSymbol is not null;
+        return symbol is not null;
     }
 
     private bool TryResolveShallowPropertySymbol(
-        BasePropertyDeclarationSyntax propertyDeclaration,
-        out PropertySymbol? propertySymbol)
+        BasePropertyDeclarationSyntax declaration,
+        [NotNullWhen(true)] out PropertySymbol? symbol)
     {
-        propertySymbol = null;
-
-        if (propertyDeclaration.Parent is not { } containingDeclaration ||
-            !Compilation.TryGetDeclaredTypeSymbol(containingDeclaration, out var containingType))
-        {
-            return false;
-        }
-
-        var memberName = propertyDeclaration switch
-        {
-            PropertyDeclarationSyntax property => property.ExplicitInterfaceSpecifier is null
-                ? property.Identifier.ValueText
-                : property.ExplicitInterfaceSpecifier.Identifier.ValueText,
-            IndexerDeclarationSyntax => "Item",
-            _ => null
-        };
-        if (memberName is null)
-            return false;
-
-        var targetTree = propertyDeclaration.SyntaxTree;
-        var targetSpan = propertyDeclaration.Span;
-
-        propertySymbol = containingType
-            .GetMembers(memberName)
-            .OfType<PropertySymbol>()
-            .FirstOrDefault(property =>
-                property.DeclaringSyntaxReferences.Any(reference =>
-                    reference.SyntaxTree == targetTree &&
-                    reference.Span == targetSpan));
-
-        // Indexers may have overloads with the same metadata name. Recover only
-        // the accessor belonging to this declaration, never an arbitrary overload.
-        if (propertySymbol is null && propertyDeclaration is PropertyDeclarationSyntax)
-        {
-            propertySymbol = containingType.GetMembers(memberName)
-                .OfType<PropertySymbol>()
-                .FirstOrDefault();
-        }
-
-        return propertySymbol is not null;
-    }
-
-    private bool TryResolveShallowEventSymbol(
-        EventDeclarationSyntax eventDeclaration,
-        out EventSymbol? eventSymbol)
-    {
-        eventSymbol = null;
-
-        if (eventDeclaration.Parent is not TypeDeclarationSyntax containingTypeSyntax ||
-            !TryGetClassSymbol(containingTypeSyntax, out var containingType))
-        {
-            return false;
-        }
-
-        var identifierToken = eventDeclaration.ExplicitInterfaceSpecifier is null
-            ? eventDeclaration.Identifier
-            : eventDeclaration.ExplicitInterfaceSpecifier.Identifier;
-
-        var targetTree = eventDeclaration.SyntaxTree;
-        var targetSpan = eventDeclaration.Span;
-
-        eventSymbol = containingType
-            .GetMembers(identifierToken.ValueText)
-            .OfType<EventSymbol>()
-            .FirstOrDefault(@event =>
-                @event.DeclaringSyntaxReferences.Any(reference =>
-                    reference.SyntaxTree == targetTree &&
-                    reference.Span == targetSpan))
-            ?? containingType
-                .GetMembers(identifierToken.ValueText)
-                .OfType<EventSymbol>()
-                .FirstOrDefault();
-
-        return eventSymbol is not null;
+        symbol = declaration.Parent is { } parent && Compilation.TryGetDeclaredTypeSymbol(parent, out var owner)
+            ? DeclaredSymbolLookup.LookupProperty(owner, declaration)
+            : null;
+        return symbol is not null;
     }
 
     private bool TryResolveShallowAccessorSymbol(
-        AccessorDeclarationSyntax accessorDeclaration,
-        out MethodSymbol? accessorSymbol)
+        AccessorDeclarationSyntax accessor,
+        [NotNullWhen(true)] out MethodSymbol? symbol)
     {
-        accessorSymbol = null;
-
-        if (accessorDeclaration.Ancestors().OfType<BasePropertyDeclarationSyntax>()
-                .FirstOrDefault(property => property is PropertyDeclarationSyntax or IndexerDeclarationSyntax) is { } propertyDeclaration &&
-            TryResolveShallowPropertySymbol(propertyDeclaration, out var propertySymbol))
+        symbol = accessor.Parent?.Parent switch
         {
-            accessorSymbol = accessorDeclaration.Keyword.Kind switch
-            {
-                SyntaxKind.GetKeyword => propertySymbol.GetMethod,
-                SyntaxKind.SetKeyword or SyntaxKind.InitKeyword => propertySymbol.SetMethod,
-                _ => null
-            };
-
-            return accessorSymbol is not null;
-        }
-
-        if (accessorDeclaration.Ancestors().OfType<EventDeclarationSyntax>().FirstOrDefault() is { } eventDeclaration &&
-            TryResolveShallowEventSymbol(eventDeclaration, out var eventSymbol))
-        {
-            accessorSymbol = accessorDeclaration.Keyword.Kind switch
-            {
-                SyntaxKind.AddKeyword => eventSymbol.AddMethod,
-                SyntaxKind.RemoveKeyword => eventSymbol.RemoveMethod,
-                _ => null
-            };
-
-            return accessorSymbol is not null;
-        }
-
-        return false;
+            BasePropertyDeclarationSyntax property when TryResolveShallowPropertySymbol(property, out var owner)
+                => DeclaredSymbolLookup.LookupAccessor(accessor, owner),
+            EventDeclarationSyntax evt when evt.Parent is TypeDeclarationSyntax type && TryGetClassSymbol(type, out var eventOwner)
+                => DeclaredSymbolLookup.LookupAccessor(accessor, DeclaredSymbolLookup.LookupEvent(eventOwner, evt)),
+            _ => null
+        };
+        return symbol is not null;
     }
 
     private SourceParameterSymbol CreateShallowFunctionExpressionParameter(

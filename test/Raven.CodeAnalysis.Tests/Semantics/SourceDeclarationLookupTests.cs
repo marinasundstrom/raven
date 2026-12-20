@@ -173,6 +173,28 @@ public sealed class SourceDeclarationLookupTests
         }
     }
 
+    [Theory, Trait("Target", "Shared")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void InitializerBodyRetainsItsConstructor(bool recoverFromType)
+    {
+        var tree = SyntaxTree.ParseText("class Box { init {}\n static init {} }");
+        var compilation = Compilation.Create("Test", [tree]);
+        var model = compilation.GetSemanticModel(tree);
+        var type = Assert.Single(tree.GetRoot().Members.OfType<ClassDeclarationSyntax>());
+        var initializers = type.Members.OfType<ParameterlessConstructorDeclarationSyntax>().ToArray();
+        Assert.Equal(2, initializers.Length);
+        var parent = recoverFromType ? model.GetBinder(type) : null;
+
+        foreach (var initializer in initializers.Reverse())
+        {
+            var binder = model.GetBinder(initializer.Body!, parent);
+            var expected = Assert.IsAssignableFrom<MethodSymbol>(model.GetDeclaredSymbol(initializer));
+            Assert.Equal(initializer == initializers[1] ? MethodKind.StaticConstructor : MethodKind.Constructor, expected.MethodKind);
+            Assert.Same(expected, binder.ContainingSymbol);
+        }
+    }
+
     private const string PathName = "file.rvn";
     private const string Source = "class C { [Obsolete(\"old\")] func F() -> int => 1 }";
 

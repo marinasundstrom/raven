@@ -2,7 +2,6 @@ namespace Raven.CodeAnalysis
 
 import System.Collections.Immutable.*
 import System.Diagnostics.CodeAnalysis.*
-import System.Linq.*
 import System.Threading.*
 import Raven.CodeAnalysis.Symbols.*
 import Raven.CodeAnalysis.Syntax.*
@@ -101,34 +100,20 @@ public open partial class SemanticModel {
         return false
     }
 
-    private func TryResolveAvailableAccessorSymbol(accessor: AccessorDeclarationSyntax, out accessorSymbol: MethodSymbol?) -> bool {
-        // Overloaded indexers share a metadata name. Resolve the owning declaration first.
+    private func TryResolveAvailableAccessorSymbol(accessor: AccessorDeclarationSyntax,
+        [NotNullWhen(true)] out symbol: MethodSymbol?) -> bool {
         if accessor.Parent?.Parent is IndexerDeclarationSyntax {
-            return TryResolveShallowAccessorSymbol(accessor, out accessorSymbol)
+            return TryResolveShallowAccessorSymbol(accessor, out symbol)
         }
 
-        if accessor.Ancestors().OfType<PropertyDeclarationSyntax>().FirstOrDefault() is PropertyDeclarationSyntax prop &&
-            TryGetPropertySymbol(prop, out let propertySymbol) && propertySymbol is PropertySymbol owner {
-            accessorSymbol = if accessor.Kind == SyntaxKind.GetAccessorDeclaration || accessor.Keyword.Kind == SyntaxKind.GetKeyword {
-                owner.GetMethod
-            } else {
-                owner.SetMethod
-            }
-            return accessorSymbol is not null
+        symbol = accessor.Parent?.Parent match {
+            PropertyDeclarationSyntax property when TryGetPropertySymbol(property, out let owner) =>
+                DeclaredSymbolLookup.LookupAccessor(accessor, owner)
+            EventDeclarationSyntax evt when TryGetEventSymbol(evt, out let eventSymbol) =>
+                DeclaredSymbolLookup.LookupAccessor(accessor, eventSymbol)
+            _ => null
         }
-
-        if accessor.Ancestors().OfType<EventDeclarationSyntax>().FirstOrDefault() is EventDeclarationSyntax evt &&
-            TryGetEventSymbol(evt, out let eventSymbol) && eventSymbol is EventSymbol eventOwner {
-            accessorSymbol = if accessor.Kind == SyntaxKind.AddAccessorDeclaration || accessor.Keyword.Kind == SyntaxKind.AddKeyword {
-                eventOwner.AddMethod
-            } else {
-                eventOwner.RemoveMethod
-            }
-            return accessorSymbol is not null
-        }
-
-        accessorSymbol = null
-        return false
+        return symbol is not null
     }
 
     private func StoreSymbolInfo(node: SyntaxNode, symbol: Symbol) {

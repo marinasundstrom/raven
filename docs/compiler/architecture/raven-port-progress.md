@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Port accessor and initializer recovery (2026-12-20)
+
+Property and event queries now share a single member scan and select
+accessors from their direct owner. Indexers still require the exact tree
+and span. Removed the unused executable owner walks and their constructor
+scan. Both implementations consult the registered initializer first and
+distinguish static from instance constructors during recovery.
+
+The .NET 11 baseline passed 573 tests. Both new static initializer body
+queries returned the instance constructor before the fix. With lifecycle
+and node interest coverage added, C# and the IL-verified hybrid passed
+identical sets of 607 focused and 7,468 parity tests. These runs include
+neoCLR semantic queries on .NET. Native execution and a standalone
+bootstrap were outside this slice.
+
 ## Port GetDeclaredSymbol and member symbol state (2026-12-20)
 
 The semantic model registers and retrieves source members, resolves functions

@@ -1,5 +1,15 @@
 # Syntactic and semantic stabilization
 
+## Static initializer body ownership (2026-12-20)
+
+Early body binding looked for `.ctor` even for a `static init` declaration.
+With both initializers present, the declaration returned the static symbol
+while the body reported the instance constructor. The semantic model now
+prefers the registered symbol and restricts recovery to the appropriate
+constructor name. `SourceDeclarationLookupTests.InitializerBodyRetainsItsConstructor`
+checks both recursive lookup and recovery from the type binder. This changes
+shared symbol lookup without changing either target’s metadata format.
+
 ## Escaped names in on-demand declarations (2026-12-20)
 
 Early namespace lookup appended the source spelling of each nested name to

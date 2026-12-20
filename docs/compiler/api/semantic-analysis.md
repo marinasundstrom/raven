@@ -420,6 +420,11 @@ syntax tree and span. Both `set` and `init` resolve to the property's
 `SetMethod`, with `MethodKind.InitOnly` distinguishing an initializer.
 Method lookup prefers a completed signature over a matching provisional one.
 
+When resolving an initializer body before its declaration, the semantic
+model first checks for a registered constructor. Recovery searches static
+and instance constructors separately. An overloaded indexer requires a
+matching syntax tree and span even if only one candidate is available.
+
 For a generic type or method, `GetDeclaredSymbol` on a type parameter
 returns the symbol at that position in the owner's `TypeParameters`.
 A query can start with the last parameter before requesting the owner or

@@ -123,8 +123,7 @@ internal sealed class DeclaredSymbolLookup(SemanticModel semanticModel)
             propertyDeclaration.Parent is TypeDeclarationSyntax propertyContainingType &&
             semanticModel.GetDeclaredSymbol(propertyContainingType) is NamedTypeSymbol propertyOwner)
         {
-            var name = propertyDeclaration.ExplicitInterfaceSpecifier?.Identifier ?? propertyDeclaration.Identifier;
-            if (LookupMember<PropertySymbol>(propertyOwner, name.ValueText, propertyDeclaration) is { } property)
+            if (LookupProperty(propertyOwner, propertyDeclaration) is { } property)
                 return property;
         }
 
@@ -324,7 +323,16 @@ internal sealed class DeclaredSymbolLookup(SemanticModel semanticModel)
         return eventSymbol is not null;
     }
 
-    private static EventSymbol? LookupEvent(NamedTypeSymbol owner, EventDeclarationSyntax declaration)
+    internal static PropertySymbol? LookupProperty(NamedTypeSymbol owner, BasePropertyDeclarationSyntax declaration)
+        => declaration switch
+        {
+            PropertyDeclarationSyntax property => LookupMember<PropertySymbol>(owner,
+                (property.ExplicitInterfaceSpecifier?.Identifier ?? property.Identifier).ValueText, property),
+            IndexerDeclarationSyntax indexer => LookupMember<PropertySymbol>(owner, "Item", indexer),
+            _ => null
+        };
+
+    internal static EventSymbol? LookupEvent(NamedTypeSymbol owner, EventDeclarationSyntax declaration)
     {
         var name = declaration.ExplicitInterfaceSpecifier?.Identifier ?? declaration.Identifier;
         return LookupMember<EventSymbol>(owner, name.ValueText, declaration);
@@ -341,40 +349,34 @@ internal sealed class DeclaredSymbolLookup(SemanticModel semanticModel)
                 return candidate;
             fallback ??= candidate;
         }
-        return fallback;
+        // Overloaded indexers share a metadata name. Only an exact declaration is safe.
+        return declaration is IndexerDeclarationSyntax ? null : fallback;
     }
 
     private bool TryLookupAccessorSymbolFast(
         AccessorDeclarationSyntax accessorDeclaration,
         out MethodSymbol? accessorSymbol)
     {
-        accessorSymbol = null;
-
-        if (accessorDeclaration.Ancestors().OfType<PropertyDeclarationSyntax>().FirstOrDefault() is { } propertyDeclaration &&
-            TryLookupKnownDeclaredSymbolFast(propertyDeclaration, out var propertySymbol) &&
-            propertySymbol is PropertySymbol property)
+        accessorSymbol = accessorDeclaration.Parent?.Parent switch
         {
-            if (IsGetAccessor(accessorDeclaration))
-                accessorSymbol = property.GetMethod;
-            else if (IsSetAccessor(accessorDeclaration))
-                accessorSymbol = property.SetMethod;
-
-            return accessorSymbol is not null;
-        }
-
-        if (accessorDeclaration.Ancestors().OfType<EventDeclarationSyntax>().FirstOrDefault() is { } eventDeclaration &&
-            TryLookupEventSymbolFast(eventDeclaration, out var eventSymbol))
-        {
-            if (IsAddAccessor(accessorDeclaration))
-                accessorSymbol = eventSymbol.AddMethod;
-            else if (IsRemoveAccessor(accessorDeclaration))
-                accessorSymbol = eventSymbol.RemoveMethod;
-
-            return accessorSymbol is not null;
-        }
-
-        return false;
+            PropertyDeclarationSyntax property when TryLookupKnownDeclaredSymbolFast(property, out var owner)
+                => LookupAccessor(accessorDeclaration, owner),
+            EventDeclarationSyntax evt when TryLookupEventSymbolFast(evt, out var eventSymbol)
+                => LookupAccessor(accessorDeclaration, eventSymbol),
+            _ => null
+        };
+        return accessorSymbol is not null;
     }
+
+    internal static MethodSymbol? LookupAccessor(AccessorDeclarationSyntax accessor, Symbol? owner)
+        => owner switch
+        {
+            PropertySymbol property when IsGetAccessor(accessor) => property.GetMethod,
+            PropertySymbol property when IsSetAccessor(accessor) => property.SetMethod,
+            EventSymbol evt when IsAddAccessor(accessor) => evt.AddMethod,
+            EventSymbol evt when IsRemoveAccessor(accessor) => evt.RemoveMethod,
+            _ => null
+        };
 
     private static bool IsGetAccessor(AccessorDeclarationSyntax accessor)
         => accessor.Kind == SyntaxKind.GetAccessorDeclaration || accessor.Keyword.Kind == SyntaxKind.GetKeyword;
