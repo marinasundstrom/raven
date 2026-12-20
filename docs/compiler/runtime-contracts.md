@@ -2364,6 +2364,20 @@ semantic algorithms, gated by explicit capabilities. No public API or Runtime
 Contract option was added; grammar and language-service entry points are unchanged.
 See [bootstrap boundary validation](architecture/bootstrap-target-boundaries.md#third-slice-feature-capabilities-and-special-types).
 
+## Portable index and range construction
+
+`LinearIndexValues` requires a unique matching member for each construction.
+`FromStart` and `FromEnd` take an integer. `StartAt` and `EndAt` take an index.
+These factories must be static and non-generic, take a by-value argument
+and return the requested type. A complete range uses the two-index
+constructor. An unbounded range uses the static `Range.All` getter.
+Missing or ambiguous matches reject the original expression.
+
+For inclusive upper bounds, construct the end index once after the start.
+Read its instance `Value` and check for overflow before adding one, or for
+zero before subtracting one from a distance measured from the end. Use the
+configured runtime failure function when present.
+
 ## Array range-access contracts
 
 Array range syntax, bound evaluation, conversion to `System.Range`, rank checks

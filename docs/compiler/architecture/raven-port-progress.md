@@ -16,6 +16,20 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Portable index and range values (2026-12-20)
+
+Ported index factories, open and bounded ranges, and checked inclusive
+end conversion to LinearIndexValues. The driver receives the resulting
+expression or reports the original source on missing or ambiguous members.
+Both implementations evaluate the start before saving the end once and
+respect the configured failure contract.
+
+On .NET 11, 247 focused C# tests and 7,348 C# parity cases passed.
+The four new shared tests passed against the isolated Raven component.
+The hybrid host passed the 243 existing focused cases with 173 references
+redirected. Both Raven component builds passed IL verification. These
+checks did not execute native neoCLR or perform a compiler self-rebuild.
+
 ## Runtime failure lookup for inclusive ranges (2026-12-20)
 
 Unified neoCLR runtime contract validation and inclusive range lowering

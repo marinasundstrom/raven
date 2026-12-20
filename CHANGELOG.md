@@ -4,6 +4,10 @@ Behavior-focused timeline covering **2025-09-12** to **2026-11-01**.
 
 ## Unreleased
 
+- Portable lowering now reports missing or ambiguous `System.Index` and
+  `System.Range` construction members at the source expression. It ignores
+  generic factories, by-reference parameters and incorrect return types.
+
 - Fixed neoCLR failure-function lookup so ambiguous namespaces or
   functions report an unsupported runtime contract instead of throwing.
 

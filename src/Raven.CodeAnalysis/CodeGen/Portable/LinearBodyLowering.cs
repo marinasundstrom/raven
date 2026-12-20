@@ -27,6 +27,7 @@ internal partial struct LinearBodyLowering
     private readonly LinearOperandLowering operands;
     private readonly LinearStatementLowering statementLowering;
     private readonly LinearConditionalValues conditionalValues;
+    private readonly LinearIndexValues indexValues;
     private readonly LinearPatternAssignments patternAssignments;
     private LinearBodyFailure? rejected;
 
@@ -46,6 +47,7 @@ internal partial struct LinearBodyLowering
         instructions = new(capabilities);
         locals = new();
         patterns = new(bodyTypes, memberAccess, locals, instructions);
+        indexValues = new(source, model.Compilation, capabilities);
         conditionalValues = new(bodyTypes, memberAccess, locals, instructions);
         arrays = new(bodyTypes, memberAccess, locals, instructions, model.Compilation);
         references = new(source, frame, bodyTypes, memberAccess, locals, instructions);

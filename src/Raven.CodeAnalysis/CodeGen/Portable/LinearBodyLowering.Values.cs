@@ -5,8 +5,13 @@ using OperatorKind = Raven.CodeAnalysis.BinaryOperatorKind;
 
 namespace Raven.CodeAnalysis.CodeGen.Portable;
 
-internal partial struct LinearBodyLowering : LinearConditionalEmitter
+internal partial struct LinearBodyLowering : LinearConditionalEmitter, LinearIndexEmitter
 {
+    RuntimeFailureContract? LinearIndexEmitter.FailureContract => model.Compilation.Options.RuntimeFailureContract;
+    NamespaceSymbol LinearIndexEmitter.FailureNamespace => model.Compilation.GlobalNamespace;
+    bool LinearIndexEmitter.IndexValue(BoundExpression expression) => LowerValue(expression);
+    bool LinearIndexEmitter.RejectIndex(string detail, BoundExpression expression) => Reject(detail, Syntax(expression));
+
     bool LinearConditionalEmitter.ConditionalValue(BoundExpression expression, TypeSymbol? expected, bool boundary) =>
         LowerValue(expression, expected, boundary);
 
@@ -41,68 +46,9 @@ internal partial struct LinearBodyLowering : LinearConditionalEmitter
                 (capabilities is null || capabilities.Allows(defaultType)):
                 instructions.Add(new(LinearInstructionKind.DefaultValue, Syntax(expression), Type: value.Type)); return true;
             case BoundIndexExpression indexValue when indexValue.Type is NamedTypeSymbol indexOwner:
-                var indexFactory = indexOwner.GetMembers(indexValue.IsFromEnd ? "FromEnd" : "FromStart").OfType<MethodSymbol>()
-                    .FirstOrDefault(m => m.IsStatic && m.Parameters is [{ Type.SpecialType: SpecialType.System_Int32 }] &&
-                        SymbolEqualityComparer.Default.Equals(m.ReturnType, indexOwner));
-                if (indexFactory is null) return Reject("missing System.Index factory", Syntax(expression));
-                return LowerValue(new BoundInvocationExpression(indexFactory, [indexValue.Value], receiver: null, extensionReceiver: null));
+                return indexValues.Index(ref this, indexValue, indexOwner);
             case BoundRangeExpression range when range.Type is NamedTypeSymbol rangeOwner:
-                if (!range.IsUpperExclusive && range.Right is { } inclusiveEnd)
-                {
-                    if (capabilities?.Allows(LinearInstructionKind.CompilerFailure) != true ||
-                        inclusiveEnd.Type is not NamedTypeSymbol indexType ||
-                        indexType.GetMembers("Value").OfType<PropertySymbol>().FirstOrDefault(p =>
-                            !p.IsStatic && p.Type.SpecialType == SpecialType.System_Int32 && p.GetMethod is not null) is not { } distance)
-                        return Reject("inclusive System.Range endpoints require target-supported checked Index conversion", Syntax(expression));
-                    // Construct the original Index first: negative distances must
-                    // fault before translation. The saved Index also ensures the
-                    // source end is evaluated exactly once, after the start.
-                    var saved = new SourceLocalSymbol("<inclusiveEnd>", indexType, false, source,
-                        source.ContainingType, source.ContainingNamespace, [Location.None], []);
-                    var intType = model.Compilation.GetSpecialType(SpecialType.System_Int32);
-                    BoundExpression Number(int value) => new BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, value, intType);
-                    BoundExpression ReadDistance() => new BoundMemberAccessExpression(new BoundLocalAccess(saved), distance);
-                    if (!BoundBinaryOperator.TryLookup(model.Compilation, SyntaxKind.EqualsEqualsToken, intType, intType, out var equality) ||
-                        !BoundBinaryOperator.TryLookup(model.Compilation, inclusiveEnd.IsFromEnd ? SyntaxKind.MinusToken : SyntaxKind.PlusToken,
-                            intType, intType, out var arithmetic))
-                        return Reject("missing checked Index conversion operators", Syntax(expression));
-                    const string failureMessage = "Inclusive range endpoint has no representable exclusive boundary";
-                    BoundStatement invalidEnd = new BoundThrowStatement(new BoundDefaultValueExpression(intType), compilerFailure: failureMessage);
-                    if (model.Compilation.Options.RuntimeFailureContract is { } failureContract)
-                    {
-                        var failMethod = RuntimeFailureLookup.Resolve(failureContract, model.Compilation.GlobalNamespace);
-                        if (failMethod is null) return Reject("inclusive Index conversion requires the configured runtime failure function", Syntax(expression));
-                        // A call propagates terminal faults through the normal ABI,
-                        // even when an enclosing expression has pending operands.
-                        invalidEnd = new BoundExpressionStatement(new BoundInvocationExpression(failMethod,
-                            [new BoundLiteralExpression(BoundLiteralExpressionKind.StringLiteral, failureMessage,
-                                model.Compilation.GetSpecialType(SpecialType.System_String))], receiver: null, extensionReceiver: null));
-                    }
-                    var translated = new BoundBlockExpression([
-                        new BoundLocalDeclarationStatement([new BoundVariableDeclarator(saved, inclusiveEnd)]),
-                        new BoundIfStatement(new BoundBinaryExpression(ReadDistance(), equality, Number(inclusiveEnd.IsFromEnd ? 0 : int.MaxValue)),
-                            invalidEnd),
-                        new BoundExpressionStatement(new BoundBinaryExpression(ReadDistance(), arithmetic, Number(1)))
-                    ], intType, []);
-                    return LowerValue(new BoundRangeExpression(range.Left,
-                        new BoundIndexExpression(translated, inclusiveEnd.IsFromEnd, indexType), range.Type));
-                }
-                if (range.Left is null && range.Right is null)
-                {
-                    var all = rangeOwner.GetMembers("All").OfType<PropertySymbol>().FirstOrDefault(p => p.IsStatic)?.GetMethod;
-                    return all is not null && LowerValue(new BoundInvocationExpression(all, [], receiver: null, extensionReceiver: null));
-                }
-                if (range.Left is null || range.Right is null)
-                {
-                    var boundary = range.Left ?? range.Right!;
-                    var factory = rangeOwner.GetMembers(range.Left is null ? "EndAt" : "StartAt").OfType<MethodSymbol>()
-                        .FirstOrDefault(m => m.IsStatic && m.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(m.Parameters[0].Type, boundary.Type));
-                    return factory is not null && LowerValue(new BoundInvocationExpression(factory, [boundary], receiver: null, extensionReceiver: null));
-                }
-                var rangeConstructor = rangeOwner.Constructors.FirstOrDefault(c => !c.IsStatic && c.Parameters.Length == 2 &&
-                    SymbolEqualityComparer.Default.Equals(c.Parameters[0].Type, range.Left.Type) &&
-                    SymbolEqualityComparer.Default.Equals(c.Parameters[1].Type, range.Right.Type));
-                return rangeConstructor is not null && LowerValue(new BoundObjectCreationExpression(rangeConstructor, [range.Left, range.Right]));
+                return indexValues.Range(ref this, range, rangeOwner);
             case BoundIndexerAccessExpression indexer when indexer.Indexer.GetMethod is { } indexGetter:
                 if (!LowerIndexerReceiverAndArguments(indexer, indexGetter, false)) return false;
                 Add(indexGetter.IsStatic ? LinearInstructionKind.Call : LinearBodyMembers.InstanceCallKind(indexGetter, indexer.Receiver), Syntax(expression), method: indexGetter); return true;

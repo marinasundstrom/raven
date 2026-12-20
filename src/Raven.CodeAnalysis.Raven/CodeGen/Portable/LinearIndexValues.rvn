@@ -1,0 +1,128 @@
+namespace Raven.CodeAnalysis.CodeGen.Portable
+
+import Raven.CodeAnalysis.*
+import Raven.CodeAnalysis.Symbols.*
+import Raven.CodeAnalysis.Syntax.*
+
+internal readonly struct LinearIndexValues(private val source: MethodSymbol, private val operators: BinaryOperatorServices,
+    private val target: EmissionCapabilities?) {
+    private static func Factory(owner: NamedTypeSymbol, name: string, input: TypeSymbol) -> MethodSymbol? {
+        var result: MethodSymbol? = null
+        for member in owner.GetMembers(name) {
+            if member is not MethodSymbol { IsStatic: true, IsGenericMethod: false } method ||
+                method.Parameters is not [{ RefKind: RefKind.None } parameter] ||
+                !SymbolEqualityComparer.Default.Equals(parameter.Type, input) ||
+                !SymbolEqualityComparer.Default.Equals(method.ReturnType, owner) {
+                continue
+            }
+            if result is not null {
+                return null
+            }
+            result = method
+        }
+        return result
+    }
+
+    private static func Property(owner: NamedTypeSymbol, name: string, isStatic: bool, resultType: TypeSymbol) -> PropertySymbol? {
+        var result: PropertySymbol? = null
+        for member in owner.GetMembers(name) {
+            if member is not PropertySymbol property || property.IsStatic != isStatic ||
+                property.GetMethod is not { Parameters.IsEmpty: true } ||
+                !SymbolEqualityComparer.Default.Equals(property.Type, resultType) {
+                continue
+            }
+            if result is not null {
+                return null
+            }
+            result = property
+        }
+        return result
+    }
+
+    private static func Constructor(owner: NamedTypeSymbol, left: BoundIndexExpression, right: BoundIndexExpression) -> MethodSymbol? {
+        var result: MethodSymbol? = null
+        for method in owner.Constructors {
+            if method.IsStatic || method.Parameters is not [{ RefKind: RefKind.None } first, { RefKind: RefKind.None } second] ||
+                !SymbolEqualityComparer.Default.Equals(first.Type, left.Type) ||
+                !SymbolEqualityComparer.Default.Equals(second.Type, right.Type) {
+                continue
+            }
+            if result is not null {
+                return null
+            }
+            result = method
+        }
+        return result
+    }
+
+    internal func Index<T>(ref emitter: T, index: BoundIndexExpression, owner: NamedTypeSymbol) -> bool where T: LinearIndexEmitter {
+        let name = if index.IsFromEnd { "FromEnd" } else { "FromStart" }
+        let factory: MethodSymbol = Factory(owner, name, operators.GetSpecialType(SpecialType.System_Int32)) else {
+            return emitter.RejectIndex("missing or ambiguous System.Index factory", index)
+        }
+        return emitter.IndexValue(BoundInvocationExpression(factory, [index.Value]))
+    }
+
+    internal func Range<T>(ref emitter: T, range: BoundRangeExpression, owner: NamedTypeSymbol) -> bool where T: LinearIndexEmitter {
+        let left = range.Left
+        let right = range.Right
+        if !range.IsUpperExclusive && right is {} inclusive {
+            return Inclusive<T>(ref emitter, range, inclusive, owner)
+        }
+        if left is {} start && right is {} end {
+            let constructor: MethodSymbol = Constructor(owner, start, end) else {
+                return emitter.RejectIndex("missing or ambiguous System.Range constructor", range)
+            }
+            return emitter.IndexValue(BoundObjectCreationExpression(constructor, [start, end]))
+        }
+        if let endpoint: BoundIndexExpression = left ?? right {
+            let name = if left is null { "EndAt" } else { "StartAt" }
+            if endpoint.Type is not {} input || Factory(owner, name, input) is not {} factory {
+                return emitter.RejectIndex("missing or ambiguous System.Range factory", range)
+            }
+            return emitter.IndexValue(BoundInvocationExpression(factory, [endpoint]))
+        }
+        let getter: MethodSymbol = Property(owner, "All", true, owner)?.GetMethod else {
+            return emitter.RejectIndex("missing or ambiguous System.Range.All getter", range)
+        }
+        return emitter.IndexValue(BoundInvocationExpression(getter, []))
+    }
+
+    private func Inclusive<T>(ref emitter: T, range: BoundRangeExpression, endpoint: BoundIndexExpression,
+        owner: NamedTypeSymbol) -> bool where T: LinearIndexEmitter {
+        let integer = operators.GetSpecialType(SpecialType.System_Int32)
+        if target?.Allows(LinearInstructionKind.CompilerFailure) != true ||
+            endpoint.Type is not NamedTypeSymbol indexType || Property(indexType, "Value", false, integer) is not {} distance {
+            return emitter.RejectIndex("inclusive System.Range endpoints require target-supported checked Index conversion", range)
+        }
+        let fromEnd = endpoint.IsFromEnd
+        let token = if fromEnd { SyntaxKind.MinusToken } else { SyntaxKind.PlusToken }
+        if !BoundBinaryOperator.TryLookup(operators, SyntaxKind.EqualsEqualsToken, integer, integer, out let equality) ||
+            !BoundBinaryOperator.TryLookup(operators, token, integer, integer, out let arithmetic) {
+            return emitter.RejectIndex("missing checked Index conversion operators", range)
+        }
+        let message = "Inclusive range endpoint has no representable exclusive boundary"
+        let invalid: BoundStatement = if let contract: RuntimeFailureContract = emitter.FailureContract {
+            let failure: MethodSymbol = RuntimeFailureLookup.Resolve(contract, emitter.FailureNamespace) else {
+                return emitter.RejectIndex("inclusive Index conversion requires the configured runtime failure function", range)
+            }
+            let text = BoundLiteralExpression(BoundLiteralExpressionKind.StringLiteral, message, operators.GetSpecialType(SpecialType.System_String))
+            BoundExpressionStatement(BoundInvocationExpression(failure, [text]))
+        } else {
+            BoundThrowStatement(BoundDefaultValueExpression(integer), compilerFailure: message)
+        }
+
+        // Construct the original Index once after the start so negative distances fault before translation.
+        let saved = SourceLocalSymbol("<inclusiveEnd>", indexType, false, source,
+            source.ContainingType, source.ContainingNamespace, [Location.None], [])
+        let read = BoundMemberAccessExpression(BoundLocalAccess(saved), distance)
+        let limit = BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, if fromEnd { 0 } else { int.MaxValue }, integer)
+        let one = BoundLiteralExpression(BoundLiteralExpressionKind.NumericLiteral, 1, integer)
+        let translated = BoundBlockExpression([
+            BoundLocalDeclarationStatement([BoundVariableDeclarator(saved, endpoint)]),
+            BoundIfStatement(BoundBinaryExpression(read, equality, limit), invalid),
+            BoundExpressionStatement(BoundBinaryExpression(read, arithmetic, one))
+        ], integer, [])
+        return emitter.IndexValue(BoundRangeExpression(range.Left, BoundIndexExpression(translated, fromEnd, indexType), owner))
+    }
+}
