@@ -16,6 +16,21 @@ alongside the Raven sources as the maintained reference and future bootstrap see
 
 Record deferred proposals in the [post-port Raven idiom list](post-port-raven-idioms.md) as each slice reveals them.
 
+## Separate recursive portable lowering from the completed method plan (2026-12-20)
+
+Moved the C# driver's 37 local functions into a per-method
+`LinearBodyLowering` struct. The builder, locals, target capabilities and
+failure location remain shared by recursive calls. This separates the
+immutable plan from construction and lets the remaining lowering routines
+move to Raven by responsibility without allocating callbacks. The method
+bodies were checked against the previous source after whitespace formatting.
+
+On .NET 11, 543 tests from the fixtures that call the body planner passed
+before and after extraction. The same 543 passed with 256 calls redirected
+to the existing Raven helpers. IL verification passed for that component
+assembly and all 7,252 C# parity tests passed. The driver itself is still C#.
+No native neoCLR execution was performed.
+
 ## Portable constant patterns and null comparisons (2026-12-20)
 
 Ported scalar pattern admission, enum normalization, literal widening,
